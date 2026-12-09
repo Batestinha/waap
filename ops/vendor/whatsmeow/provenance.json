@@ -86,9 +86,14 @@
       "path": "patches/0015-event-messages.patch",
       "sha256": "e45ba3fcf9c55996b82cbaa08e346ad4f5005f5f63e938f4a11193aaa56cab39",
       "reason": "Send scheduled events as WhatsApp does: classify creation, response and edit stanzas with their event meta, mark event edits as edits, and encrypt RSVPs and creator edits under the event's message secret."
+    },
+    {
+      "path": "patches/0016-group-history-upload.patch",
+      "sha256": "17cffaa2807153135d0468c75ec558af9479215a20ebb98c2444ad7889b112ed",
+      "reason": "Send recent group history to added members: the group-history media type (HKDF info \"Group History\", MMS path group-history), its application/protobuf upload, and access to the message send lock for group-direct encryption."
     }
   ],
-  "vendoredTreeSha256": "69df532fddc689efd9702d64cc7c954e9eb9e48aa81bf710abc1371f8394288f",
+  "vendoredTreeSha256": "b4b6b474b2c7895dcbc30cd233ab11ccab2669de44190c45b37661fa305e6793",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

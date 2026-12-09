@@ -1,0 +1,1613 @@
+{
+  "now": 1796817600,
+  "own": {
+    "id": "5511900000001:7@s.whatsapp.net",
+    "lid": "200000000000001:7@lid"
+  },
+  "scenarios": [
+    {
+      "name": "admin adds a member by phone number",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid",
+          "200000000000033@lid": "200000000000033@lid",
+          "5511933333333@s.whatsapp.net": "200000000000033@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "two members, earliest join, sorted",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000022@lid",
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid",
+          "200000000000022@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid",
+          "200000000000033@lid": "200000000000033@lid",
+          "5511933333333@s.whatsapp.net": "200000000000033@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "post-join share uses the after-join flags",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgB+AVPI/+DJkUfIJs=",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid",
+          "200000000000033@lid": "200000000000033@lid",
+          "5511933333333@s.whatsapp.net": "200000000000033@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "error": "unexpected IQ groupProps"
+      },
+      "gateCalls": [
+        "accountProps",
+        "groupProps"
+      ]
+    },
+    {
+      "name": "post-join share disabled at the account, group off",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgB+AVPI/+DFTE/IJs=",
+        "groupProps": "APgIGQQUCFwGA/gB+ARcX/wBaPgB+AVPI/+DMJBfIOwP"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "messages": [],
+      "result": {
+        "state": "disabled"
+      },
+      "calls": [
+        "accountProps",
+        "groupProps"
+      ],
+      "gate": {
+        "error": "unexpected IQ group"
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "account off, group on",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgB+AVPI/+DFTE/IOwP",
+        "groupProps": "APgIGQQUCFwGA/gB+ARcX/wBaPgB+AVPifweZ3JvdXBfaGlzdG9yeV9zZW5kX2dyb3VwX2xldmVsbJs=",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid",
+          "200000000000033@lid": "200000000000033@lid",
+          "5511933333333@s.whatsapp.net": "200000000000033@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "groupProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "groupProps",
+        "group"
+      ]
+    },
+    {
+      "name": "account off, group off",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgB+AVPI/+DFTE/IOwP",
+        "groupProps": "APgIGQQUCFwGA/gB+ARcX/wBaPgB+AVPI/+DIyRfIC0="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "disabled"
+      },
+      "calls": [
+        "accountProps",
+        "groupProps"
+      ],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": [
+        "accountProps",
+        "groupProps"
+      ]
+    },
+    {
+      "name": "limits from the account",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgE+AVPI/+DFTE/IJv4BU+J/CFncm91cF9oaXN0b3J5X21lc3NhZ2VfY291bnRfbGltaXRs7KT4BU8j/4MYQG8g/4QwAAAP+AVPI/+DMDM/IP+DhkAP",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid",
+          "200000000000033@lid": "200000000000033@lid",
+          "5511933333333@s.whatsapp.net": "200000000000033@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "limit not a number",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MYQF8g/AM1ZTE="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "disabled"
+      },
+      "calls": [
+        "accountProps"
+      ],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": [
+        "accountProps"
+      ]
+    },
+    {
+      "name": "limit zero",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MYQG8gLQ=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "disabled"
+      },
+      "calls": [
+        "accountProps"
+      ],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": [
+        "accountProps"
+      ]
+    },
+    {
+      "name": "small message limit",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MYQF8g7Ts=",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid",
+          "200000000000033@lid": "200000000000033@lid",
+          "5511933333333@s.whatsapp.net": "200000000000033@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 20,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "props missing",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgFGQQUCPwBcA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "error",
+        "error": "WhatsApp did not return a complete group-history policy."
+      },
+      "calls": [
+        "accountProps"
+      ],
+      "gate": {
+        "error": "WhatsApp did not return a complete group-history policy."
+      },
+      "gateCalls": [
+        "accountProps"
+      ]
+    },
+    {
+      "name": "props delta update",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+Ahc7ANVX/wBaPwMZGVsdGFfdXBkYXRlm/gB+AVPI/+DFTE/IJs="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "error",
+        "error": "WhatsApp did not return a complete group-history policy."
+      },
+      "calls": [
+        "accountProps"
+      ],
+      "gate": {
+        "error": "WhatsApp did not return a complete group-history policy."
+      },
+      "gateCalls": [
+        "accountProps"
+      ]
+    },
+    {
+      "name": "props conflict",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU+J/BJncm91cF9oaXN0b3J5X3NlbmRs7A8="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "error",
+        "error": "Conflicting WhatsApp group-history policy."
+      },
+      "calls": [
+        "accountProps"
+      ],
+      "gate": {
+        "error": "Conflicting WhatsApp group-history policy."
+      },
+      "gateCalls": [
+        "accountProps"
+      ]
+    },
+    {
+      "name": "props error result",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgGGQSoCPwBcPgB+ANc7ANV"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "error",
+        "error": "WhatsApp did not return a complete group-history policy."
+      },
+      "calls": [
+        "accountProps"
+      ],
+      "gate": {
+        "error": "WhatsApp did not return a complete group-history policy."
+      },
+      "gateCalls": [
+        "accountProps"
+      ]
+    },
+    {
+      "name": "group record for another group",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAC7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4AvgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUA="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "group record with the full JID as id",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCPr/CRIDYwAAAAAAARzspvr/iCAAAAAAAAAfdjz/BRd5U3YA7H/8BlBhcml0efwPYWRkcmVzc2luZ19tb2RldvgC+AcFDPr/iCAAAAAAAAAfdvwMcGhvbmVfbnVtYmVy+v+HVRGQAAAAHwME7JT4BwUM+v+IIAAAAAAAAR92/AxwaG9uZV9udW1iZXL6/4dVEZEREREfA/wJam9pbl90aW1l/wUXloF1QA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "community parent",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4A/wGcGFyZW50/CBkZWZhdWx0X21lbWJlcnNoaXBfYXBwcm92YWxfbW9kZfwQcmVxdWVzdF9yZXF1aXJlZA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "terminated group",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4AfwKdGVybWluYXRlZA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "not a participant",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4AfgHBQz6/4ggAAAAAAABH3b8DHBob25lX251bWJlcvr/h1URkRERER8D/Alqb2luX3RpbWX/BReWgXVA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "member without share mode",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4AvgFBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8D+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUA="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "member where every member shares",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gFBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8D+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4AvwfbWVtYmVyX3NoYXJlX2dyb3VwX2hpc3RvcnlfbW9kZfwQYWxsX21lbWJlcl9zaGFyZQ=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "member in a community announcement group",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBAX4BwUM+v+IIAAAAAAAAR92/AxwaG9uZV9udW1iZXL6/4dVEZEREREfA/wJam9pbl90aW1l/wUXloF1QPgB/BFkZWZhdWx0X3N1Yl9ncm91cPgC/B9tZW1iZXJfc2hhcmVfZ3JvdXBfaGlzdG9yeV9tb2Rl/BBhbGxfbWVtYmVyX3NoYXJl"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "own row found by phone number only",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4AvgHBQz6/4ggAAAAAAAJn3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOxW+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUA="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "duplicate member rows",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAR92/AxwaG9uZV9udW1iZXL6/4dVEZEREREfA/wJam9pbl90aW1l/wUXloF1QA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "alias claimed by two members",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZEREREfA/wJam9pbl90aW1l/wUXloF1QA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "bot participant is no receiver",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZexR+AP4BwUM+v+IIAAAAAAAAB92/AxwaG9uZV9udW1iZXL6/4dVEZAAAAAfAwTslPgHBQz6/4ggAAAAAAABH3b8DHBob25lX251bWJlcvr/h1URkRERER8D/Alqb2luX3RpbWX/BReWgXVA+AUFDPr/hhMTVVAAHwP8CWpvaW5fdGltZf8FF5aBdUA="
+      },
+      "requested": [
+        "13135550001@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "row without jid",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4AvgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AUF/AxwaG9uZV9udW1iZXL6/4dVEZEREREfA/wJam9pbl90aW1l/wUXloF1QA=="
+      },
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "requested member not in the group",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "5511944444444@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "no join time, joined from an observed add",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AUFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [
+        "Ch0KFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaABjchOXYBsABG9IBSXsiaWQiOiIyMDAwMDAwMDAwMDAwMTFAbGlkIiwicGhvbmVOdW1iZXIiOiI1NTExOTExMTExMTExQHMud2hhdHNhcHAubmV0In0="
+      ],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid"
+        },
+        "joinTime": 1796817500,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "no join time, observed invite by plain JID",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AUFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [
+        "Ch0KFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaABjmhOXYBsABH9IBHDU1MTE5MTExMTExMTFAcy53aGF0c2FwcC5uZXQ="
+      ],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid"
+        },
+        "joinTime": 1796817510,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "no join time, add start",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AUFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817580,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid"
+        },
+        "joinTime": 1796817580,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "no join time, post-join, nothing observed",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AUFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "join time not a number",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZfwEc29vbvgHBQz6/4ggAAAAAAACL3b8DHBob25lX251bWJlcvr/h1URkiIiIi8D/Alqb2luX3RpbWX/BReWgXVw"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "join time in exponent form",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZfwLMTc5NjgxNzU1ZTH4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid"
+        },
+        "joinTime": 1796817550,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "join time in the future",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdgX4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "joined before the new-member window",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5QTkgD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "joined before this add started",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBcwD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "removed after joining",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [
+        "Ch0KFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaABi2heXYBsABHNIBEzIwMDAwMDAwMDAwMDAxMUBsaWQ="
+      ],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "left before joining again",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [
+        "Ch0KFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaABjMgeXYBsABINIBHDU1MTE5MTExMTExMTFAcy53aGF0c2FwcC5uZXQ="
+      ],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid",
+          "200000000000033@lid": "200000000000033@lid",
+          "5511933333333@s.whatsapp.net": "200000000000033@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "already received a notice",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [
+        "Cj0KFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaC04xNzk2ODE3NTk1IhMyMDAwMDAwMDAwMDAwMzNAbGlkEiOyBiASHgocNTUxMTkxMTExMTExMUBzLndoYXRzYXBwLm5ldBi7heXYBg=="
+      ],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "already received a bundle",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [
+        "Cj0KFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaC0gxNzk2ODE3NTQwIhMyMDAwMDAwMDAwMDAwMzNAbGlkEhqyBBdCFQoTMjAwMDAwMDAwMDAwMDExQGxpZBiEheXYBg=="
+      ],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "notice before joining",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [
+        "Cj0KFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaC04xNzk2ODE3NTM5IhMyMDAwMDAwMDAwMDAwMzNAbGlkEhqyBhcSFQoTMjAwMDAwMDAwMDAwMDExQGxpZBiDheXYBg==",
+        "Ch0KFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaABiDheXYBsABHNIBCm5vdCBqc29uIHvSAQl7YmFkIGpzb24="
+      ],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid",
+          "200000000000033@lid": "200000000000033@lid",
+          "5511933333333@s.whatsapp.net": "200000000000033@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "history already sent",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AkFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD8Emdyb3VwX2hpc3Rvcnlfc2VudJv4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "history not sent (0)",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AkFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD8Emdyb3VwX2hpc3Rvcnlfc2VudC34BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "not addressable",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AkFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD8C2FkZHJlc3NhYmxl7A/4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cA=="
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "addressable (1)",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AkFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD8C2FkZHJlc3NhYmxlVfgHBQz6/4ggAAAAAAACL3b8DHBob25lX251bWJlcvr/h1URkiIiIi8D/Alqb2luX3RpbWX/BReWgXVw"
+      },
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid",
+          "200000000000022@lid": "200000000000022@lid",
+          "5511922222222@s.whatsapp.net": "200000000000022@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "phone number group, disappearing on",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4CuyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn4A/gFBQz6/4dVEZAAAAAfAwTsVvgFBQz6/4dVEZEREREfA/wJam9pbl90aW1l/wUXloF1QPgD7ci7/4OGQA8="
+      },
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "5511911111111@s.whatsapp.net"
+        ],
+        "aliases": {
+          "5511911111111@s.whatsapp.net": "5511911111111@s.whatsapp.net"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "pn",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": true
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "no addressing mode, LID participants, disappearing off",
+      "group": "120363000000000001@g.us",
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4CuyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4A+3Iuy0="
+      },
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "ready",
+        "receivers": [
+          "200000000000011@lid"
+        ],
+        "aliases": {
+          "200000000000011@lid": "200000000000011@lid",
+          "5511911111111@s.whatsapp.net": "200000000000011@lid"
+        },
+        "joinTime": 1796817540,
+        "addressingMode": "lid",
+        "maxMessages": 100,
+        "windowSeconds": 1209600,
+        "disappearing": false
+      },
+      "calls": [
+        "accountProps",
+        "group"
+      ],
+      "gate": {
+        "enabled": true
+      },
+      "gateCalls": [
+        "accountProps",
+        "group"
+      ]
+    },
+    {
+      "name": "no members requested",
+      "group": "120363000000000001@g.us",
+      "iq": {},
+      "requested": [],
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [],
+      "gate": {
+        "error": "unexpected IQ accountProps"
+      },
+      "gateCalls": [
+        "accountProps"
+      ]
+    },
+    {
+      "name": "not a group",
+      "group": "5511911111111@s.whatsapp.net",
+      "iq": {},
+      "requested": [
+        "200000000000011@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "messages": [],
+      "result": {
+        "state": "none"
+      },
+      "calls": [],
+      "gate": {
+        "enabled": false
+      },
+      "gateCalls": []
+    }
+  ]
+}

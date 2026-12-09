@@ -1,0 +1,509 @@
+{
+  "group": "120363000000000001@g.us",
+  "ownGroupJid": "200000000000001@lid",
+  "aliases": {
+    "5511911111111@s.whatsapp.net": "200000000000011@lid",
+    "200000000000011@lid": "200000000000011@lid",
+    "5511922222222@s.whatsapp.net": "200000000000022@lid",
+    "200000000000022@lid": "200000000000022@lid",
+    "5511955555555@s.whatsapp.net": ""
+  },
+  "textRows": [
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA01_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796816700,
+      "authorWid": "200000000000011@lid",
+      "text": "from A by LID"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA02_5511911111111@c.us",
+      "fromMe": false,
+      "timestamp": 1796816700.3,
+      "text": "from A by contact id"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA03",
+      "fromMe": false,
+      "timestamp": 1796816702,
+      "authorWid": "5511922222222:3@c.us",
+      "text": "author with device"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA04_not-a-jid",
+      "fromMe": false,
+      "timestamp": 1796816703,
+      "authorWid": "200000000000022@lid",
+      "text": "second candidate"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA05_5511966666666@c.us",
+      "fromMe": false,
+      "timestamp": 1796816704,
+      "text": "former member"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA06_5511955555555@c.us",
+      "fromMe": false,
+      "timestamp": 1796816705,
+      "text": "alias without a primary"
+    },
+    {
+      "id": "true_120363000000000001@g.us_3EB0AA07_5511900000001@s.whatsapp.net",
+      "fromMe": true,
+      "timestamp": 1796816706,
+      "text": "mine"
+    },
+    {
+      "id": "true_120363000000000001@g.us_3EB0AA08_5511900000001@s.whatsapp.net",
+      "fromMe": false,
+      "timestamp": 1796816707,
+      "text": "prefix disagrees"
+    },
+    {
+      "id": "false_120363000000000002@g.us_3EB0AA09_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796816708,
+      "text": "other group"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0-AA10_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796816709,
+      "text": "bad stanza id"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA11_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796816710,
+      "text": "  ﻿ \t"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA12_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796816711,
+      "text": "  padded ﻿"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA13_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 0,
+      "text": "epoch"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA14",
+      "fromMe": false,
+      "timestamp": 1796816712,
+      "text": "nobody"
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA15_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796816713,
+      "text": "caption",
+      "media": {
+        "kind": "image",
+        "mimeType": "image/jpeg"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_3EB0AA16_5511922222222@c.us",
+      "fromMe": false,
+      "timestamp": 1796816714,
+      "text": "next line"
+    }
+  ],
+  "textRecords": [
+    "CjoKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaCDNFQjBBQTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEg8KDWZyb20gQSBieSBMSUQYvP7k2AYgAioTMjAwMDAwMDAwMDAwMDExQGxpZA==",
+    "CjoKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaCDNFQjBBQTAyIhMyMDAwMDAwMDAwMDAwMTFAbGlkEhYKFGZyb20gQSBieSBjb250YWN0IGlkGLz+5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+    "CjoKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaCDNFQjBBQTAzIhMyMDAwMDAwMDAwMDAwMjJAbGlkEhQKEmF1dGhvciB3aXRoIGRldmljZRi+/uTYBiACKhMyMDAwMDAwMDAwMDAwMjJAbGlk",
+    "CjoKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaCDNFQjBBQTA0IhMyMDAwMDAwMDAwMDAwMjJAbGlkEhIKEHNlY29uZCBjYW5kaWRhdGUYv/7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZA==",
+    "CkMKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaCDNFQjBBQTA1Ihw1NTExOTY2NjY2NjY2QHMud2hhdHNhcHAubmV0Eg8KDWZvcm1lciBtZW1iZXIYwP7k2AYgAiocNTUxMTk2NjY2NjY2NkBzLndoYXRzYXBwLm5ldA==",
+    "CkMKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaCDNFQjBBQTA2Ihw1NTExOTU1NTU1NTU1QHMud2hhdHNhcHAubmV0EhkKF2FsaWFzIHdpdGhvdXQgYSBwcmltYXJ5GMH+5NgGIAIqHDU1MTE5NTU1NTU1NTVAcy53aGF0c2FwcC5uZXQ=",
+    "CjoKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaCDNFQjBBQTA3IhMyMDAwMDAwMDAwMDAwMDFAbGlkEgYKBG1pbmUYwv7k2AYgAioTMjAwMDAwMDAwMDAwMDAxQGxpZA==",
+    "CjoKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaCDNFQjBBQTEyIhMyMDAwMDAwMDAwMDAwMTFAbGlkEg8KDcKgIHBhZGRlZCDvu78Yx/7k2AYgAioTMjAwMDAwMDAwMDAwMDExQGxpZA==",
+    "CjoKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaCDNFQjBBQTE2IhMyMDAwMDAwMDAwMDAwMjJAbGlkEg8KDcKFbmV4dCBsaW5lwoUYyv7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZA=="
+  ],
+  "selected": [
+    "CjQKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzGgRTRUwwIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgMKAXMY3ITl2AY=",
+    "CjQKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzGgRTRUwxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgMKAXMYlIPl2AY=",
+    "CjQKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzGgRTRUwyIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgMKAXMYzIHl2AY="
+  ],
+  "held": [
+    "HELD",
+    "SEL0"
+  ],
+  "pending": [
+    {
+      "id": "false_120363000000000001@g.us_MEDIA1_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817550,
+      "text": "",
+      "media": {
+        "kind": "image",
+        "mimeType": "image/jpeg"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_MEDIA2_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817400,
+      "text": "",
+      "media": {
+        "kind": "video",
+        "mimeType": "video/mp4"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_HELD_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817350,
+      "text": "",
+      "media": {
+        "kind": "audio",
+        "mimeType": "audio/ogg"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_MEDIA3_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817200,
+      "text": "",
+      "media": {
+        "kind": "ptt",
+        "mimeType": "audio/ogg"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_TEXT_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817150,
+      "text": "not media"
+    },
+    {
+      "id": "false_120363000000000001@g.us_MEDIA4_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817300,
+      "text": "",
+      "media": {
+        "kind": "sticker",
+        "mimeType": "image/webp"
+      }
+    },
+    {
+      "id": "false_bad",
+      "fromMe": false,
+      "timestamp": 1796817590,
+      "text": "",
+      "media": {
+        "kind": "image",
+        "mimeType": "image/jpeg"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_MEDIA5_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796816700,
+      "text": "",
+      "media": {
+        "kind": "document",
+        "mimeType": "application/pdf"
+      }
+    }
+  ],
+  "toUpload": [
+    {
+      "limit": 2,
+      "ids": [
+        "false_120363000000000001@g.us_MEDIA1_200000000000011@lid"
+      ]
+    },
+    {
+      "limit": 4,
+      "ids": [
+        "false_120363000000000001@g.us_MEDIA1_200000000000011@lid",
+        "false_120363000000000001@g.us_MEDIA2_200000000000011@lid"
+      ]
+    },
+    {
+      "limit": 6,
+      "ids": [
+        "false_120363000000000001@g.us_MEDIA1_200000000000011@lid",
+        "false_120363000000000001@g.us_MEDIA2_200000000000011@lid",
+        "false_120363000000000001@g.us_MEDIA4_200000000000011@lid",
+        "false_120363000000000001@g.us_MEDIA3_200000000000011@lid"
+      ]
+    }
+  ],
+  "coverageArchived": [
+    {
+      "id": "false_120363000000000001@g.us_MEDIA1_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817550,
+      "text": "",
+      "media": {
+        "kind": "image",
+        "mimeType": "image/jpeg"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_MEDIA2_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817400,
+      "text": "",
+      "media": {
+        "kind": "video",
+        "mimeType": "video/mp4"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_HELD_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817350,
+      "text": "",
+      "media": {
+        "kind": "audio",
+        "mimeType": "audio/ogg"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_MEDIA3_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817200,
+      "text": "",
+      "media": {
+        "kind": "ptt",
+        "mimeType": "audio/ogg"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_TEXT_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817150,
+      "text": "not media"
+    },
+    {
+      "id": "false_120363000000000001@g.us_MEDIA4_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817300,
+      "text": "",
+      "media": {
+        "kind": "sticker",
+        "mimeType": "image/webp"
+      }
+    },
+    {
+      "id": "false_bad",
+      "fromMe": false,
+      "timestamp": 1796817590,
+      "text": "",
+      "media": {
+        "kind": "image",
+        "mimeType": "image/jpeg"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_MEDIA5_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796816700,
+      "text": "",
+      "media": {
+        "kind": "document",
+        "mimeType": "application/pdf"
+      }
+    },
+    {
+      "id": "false_120363000000000001@g.us_SEL1_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817300,
+      "text": "carried"
+    },
+    {
+      "id": "false_120363000000000001@g.us_SEL0_200000000000011@lid",
+      "fromMe": false,
+      "timestamp": 1796817500,
+      "text": "carried"
+    }
+  ],
+  "coverage": [
+    {
+      "limit": 3,
+      "coverage": {
+        "leftOut": 8,
+        "capacity": 3
+      }
+    },
+    {
+      "limit": 4,
+      "coverage": {
+        "leftOut": 7,
+        "capacity": 4
+      }
+    },
+    {
+      "limit": 25,
+      "coverage": {
+        "leftOut": 7,
+        "capacity": 25
+      }
+    }
+  ],
+  "mediaRecords": [
+    {
+      "row": {
+        "id": "false_120363000000000001@g.us_UPIMG_200000000000011@lid",
+        "fromMe": false,
+        "timestamp": 1796816900,
+        "text": " a photo  ",
+        "media": {
+          "kind": "image",
+          "mimeType": "image/jpeg"
+        }
+      },
+      "upload": {
+        "id": "false_120363000000000001@g.us_UPIMG_200000000000011@lid",
+        "directPath": "/v/t62.7118-24/archived-image-false_120363000000000001@g.us_UPIMG_200000000000011@lid",
+        "mediaKey": "qZW16W5GKu5uvrTLE2/Qgs5MTlKzh5qOMXByKhNDdwg=",
+        "fileSha256": "7SxkGjlKI//utoFPWaole8TP5/I9/P2aXbskN2remeE=",
+        "fileEncSha256": "Pij0QiTeXbXwqTiKrqtSgkwUmOGFVrUlRA1Ghc4rN2w=",
+        "fileLength": 60,
+        "mediaKeyTimestamp": 1796817600
+      },
+      "record": "CjcKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaBVVQSU1HIhMyMDAwMDAwMDAwMDAwMTFAbGlkEt0BGtoBEgppbWFnZS9qcGVnGgdhIHBob3RvIiDtLGQaOUoj/+62gU9ZqiV7xM/n8j38/ZpduyQ3at6Z4Sg8QiCplbXpbkYq7m6+tMsTb9CCzkxOUrOHmo4xcHIqE0N3CEogPij0QiTeXbXwqTiKrqtSgkwUmOGFVrUlRA1Ghc4rN2xaVS92L3Q2Mi43MTE4LTI0L2FyY2hpdmVkLWltYWdlLWZhbHNlXzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzX1VQSU1HXzIwMDAwMDAwMDAwMDAxMUBsaWRgwIXl2AYYhIDl2AYgAioTMjAwMDAwMDAwMDAwMDExQGxpZA=="
+    },
+    {
+      "row": {
+        "id": "false_120363000000000001@g.us_UPVID_5511922222222@c.us",
+        "fromMe": false,
+        "timestamp": 1796816899,
+        "text": "   ",
+        "media": {
+          "kind": "video",
+          "mimeType": "video/mp4"
+        }
+      },
+      "upload": {
+        "id": "false_120363000000000001@g.us_UPVID_5511922222222@c.us",
+        "directPath": "/v/t62.7118-24/archived-video-false_120363000000000001@g.us_UPVID_5511922222222@c.us",
+        "mediaKey": "S0bx1hpVlsfSXucq040qfczU9+kMUmxUoy6OKzuvCiU=",
+        "fileSha256": "9rLrhL7Vj1HQWBD9RBxWe5f0RVhHl8VkXTEuYpfNGpA=",
+        "fileEncSha256": "6d9K4QbQ/IuCccqAqJVAN6dwGg+TQ0f8rO5Tfm/JZvw=",
+        "fileLength": 59,
+        "mediaKeyTimestamp": 1796817600
+      },
+      "record": "CjcKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaBVVQVklEIhMyMDAwMDAwMDAwMDAwMjJAbGlkEtIBSs8BEgl2aWRlby9tcDQaIPay64S+1Y9R0FgQ/UQcVnuX9EVYR5fFZF0xLmKXzRqQIDsyIEtG8dYaVZbH0l7nKtONKn3M1PfpDFJsVKMujis7rwolWiDp30rhBtD8i4JxyoColUA3p3AaD5NDR/ys7lN+b8lm/GpUL3YvdDYyLjcxMTgtMjQvYXJjaGl2ZWQtdmlkZW8tZmFsc2VfMTIwMzYzMDAwMDAwMDAwMDAxQGcudXNfVVBWSURfNTUxMTkyMjIyMjIyMkBjLnVzcMCF5dgGGIOA5dgGIAIqEzIwMDAwMDAwMDAwMDAyMkBsaWQ="
+    },
+    {
+      "row": {
+        "id": "true_120363000000000001@g.us_UPAUD_5511900000001@s.whatsapp.net",
+        "fromMe": true,
+        "timestamp": 1796816898,
+        "text": "no caption on audio",
+        "media": {
+          "kind": "audio",
+          "mimeType": "audio/mpeg"
+        }
+      },
+      "upload": {
+        "id": "true_120363000000000001@g.us_UPAUD_5511900000001@s.whatsapp.net",
+        "directPath": "/v/t62.7118-24/archived-audio-true_120363000000000001@g.us_UPAUD_5511900000001@s.whatsapp.net",
+        "mediaKey": "IK1H/ky2puEVcKFQMIPnperAsFeQ/O0Y2UcOeN4Pvao=",
+        "fileSha256": "tozQ6dYtOF2Kq7pY7NI92kc+2CC0NOdS/t6EI5eGe/c=",
+        "fileEncSha256": "nXztuW7douY4o05ueblpWsPfSWFofzN/mm/loGBzmyk=",
+        "fileLength": 68,
+        "mediaKeyTimestamp": 1796817600
+      },
+      "record": "CjcKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaBVVQQVVEIhMyMDAwMDAwMDAwMDAwMDFAbGlkEtwBQtkBEgphdWRpby9tcGVnGiC2jNDp1i04XYqruljs0j3aRz7YILQ051L+3oQjl4Z79yBEOiAgrUf+TLam4RVwoVAwg+el6sCwV5D87RjZRw543g+9qkIgnXztuW7douY4o05ueblpWsPfSWFofzN/mm/loGBzmylKXS92L3Q2Mi43MTE4LTI0L2FyY2hpdmVkLWF1ZGlvLXRydWVfMTIwMzYzMDAwMDAwMDAwMDAxQGcudXNfVVBBVURfNTUxMTkwMDAwMDAwMUBzLndoYXRzYXBwLm5ldFDAheXYBhiCgOXYBiACKhMyMDAwMDAwMDAwMDAwMDFAbGlk"
+    },
+    {
+      "row": {
+        "id": "false_120363000000000001@g.us_UPPTT_200000000000011@lid",
+        "fromMe": false,
+        "timestamp": 1796816897,
+        "text": "",
+        "media": {
+          "kind": "ptt",
+          "mimeType": "audio/ogg; codecs=opus"
+        }
+      },
+      "upload": {
+        "id": "false_120363000000000001@g.us_UPPTT_200000000000011@lid",
+        "directPath": "/v/t62.7118-24/archived-audio-false_120363000000000001@g.us_UPPTT_200000000000011@lid",
+        "mediaKey": "L3lBXvP4y/6F6Ns6iWPlTGR+GhsaQdNUF3b8Xmovg2k=",
+        "fileSha256": "7qvkHByCjctrX6ZrlS9bGvaxLj9zOlV7gPqWPqKDMbM=",
+        "fileEncSha256": "NKtKPP1VNVq7DO3qwfhbYjQI+NeKkk+b6KNqgwsKH4Q=",
+        "fileLength": 60,
+        "mediaKeyTimestamp": 1796817600
+      },
+      "record": "CjcKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaBVVQUFRUIhMyMDAwMDAwMDAwMDAwMTFAbGlkEuIBQt8BEhZhdWRpby9vZ2c7IGNvZGVjcz1vcHVzGiDuq+QcHIKNy2tfpmuVL1sa9rEuP3M6VXuA+pY+ooMxsyA8MAE6IC95QV7z+Mv+hejbOolj5UxkfhobGkHTVBd2/F5qL4NpQiA0q0o8/VU1WrsM7erB+FtiNAj414qST5voo2qDCwofhEpVL3YvdDYyLjcxMTgtMjQvYXJjaGl2ZWQtYXVkaW8tZmFsc2VfMTIwMzYzMDAwMDAwMDAwMDAxQGcudXNfVVBQVFRfMjAwMDAwMDAwMDAwMDExQGxpZFDAheXYBhiBgOXYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlk"
+    },
+    {
+      "row": {
+        "id": "false_120363000000000001@g.us_UPDOC_200000000000011@lid",
+        "fromMe": false,
+        "timestamp": 1796816896,
+        "text": "the report",
+        "media": {
+          "kind": "document",
+          "mimeType": "application/pdf",
+          "filename": "report.pdf"
+        }
+      },
+      "upload": {
+        "id": "false_120363000000000001@g.us_UPDOC_200000000000011@lid",
+        "directPath": "/v/t62.7118-24/archived-document-false_120363000000000001@g.us_UPDOC_200000000000011@lid",
+        "mediaKey": "IfHeLhwJpvZFdYEZHgjIp2nWwUhiuUiuWOV2Rc5Uz70=",
+        "fileSha256": "pHnSqUqtXhYixSei63i4q5sZjNpLixEw/8YyqYxBdPU=",
+        "fileEncSha256": "Rgep9yhZOnA8ljso5RbbmeAs3pvfMJHn04UpqW05r7w=",
+        "fileLength": 60,
+        "mediaKeyTimestamp": 1796817600
+      },
+      "record": "CjcKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaBVVQRE9DIhMyMDAwMDAwMDAwMDAwMTFAbGlkEvUBOvIBEg9hcHBsaWNhdGlvbi9wZGYiIKR50qlKrV4WIsUnout4uKubGYzaS4sRMP/GMqmMQXT1KDw6ICHx3i4cCab2RXWBGR4IyKdp1sFIYrlIrljldkXOVM+9QgpyZXBvcnQucGRmSiBGB6n3KFk6cDyWOyjlFtuZ4Czem98wkefThSmpbTmvvFJYL3YvdDYyLjcxMTgtMjQvYXJjaGl2ZWQtZG9jdW1lbnQtZmFsc2VfMTIwMzYzMDAwMDAwMDAwMDAxQGcudXNfVVBET0NfMjAwMDAwMDAwMDAwMDExQGxpZFjAheXYBqIBCnRoZSByZXBvcnQYgIDl2AYgAioTMjAwMDAwMDAwMDAwMDExQGxpZA=="
+    },
+    {
+      "row": {
+        "id": "false_120363000000000001@g.us_UPDOC2_200000000000011@lid",
+        "fromMe": false,
+        "timestamp": 1796816895,
+        "text": "",
+        "media": {
+          "kind": "document",
+          "mimeType": "",
+          "filename": ""
+        }
+      },
+      "upload": {
+        "id": "false_120363000000000001@g.us_UPDOC2_200000000000011@lid",
+        "directPath": "/v/t62.7118-24/archived-document-false_120363000000000001@g.us_UPDOC2_200000000000011@lid",
+        "mediaKey": "pNW7xyYYI4K6r4Pu2lYBJjz+GKCbVwfIqws9SLU7nsM=",
+        "fileSha256": "lSj3rwpoTllxHby2a5RZytMNc5CN2DAevB8YDwb4HIg=",
+        "fileEncSha256": "X1DJgExPP3Qa7y+qvxD4evZmBB2jSktRGApN1EP/aFI=",
+        "fileLength": 61,
+        "mediaKeyTimestamp": 1796817600
+      },
+      "record": "CjgKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaBlVQRE9DMiITMjAwMDAwMDAwMDAwMDExQGxpZBLOATrLARIAIiCVKPevCmhOWXEdvLZrlFnK0w1zkI3YMB68HxgPBvgciCg9OiCk1bvHJhgjgrqvg+7aVgEmPP4YoJtXB8irCz1ItTuew0ogX1DJgExPP3Qa7y+qvxD4evZmBB2jSktRGApN1EP/aFJSWS92L3Q2Mi43MTE4LTI0L2FyY2hpdmVkLWRvY3VtZW50LWZhbHNlXzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzX1VQRE9DMl8yMDAwMDAwMDAwMDAwMTFAbGlkWMCF5dgGGP//5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ="
+    },
+    {
+      "row": {
+        "id": "false_120363000000000001@g.us_UPSTK_200000000000011@lid",
+        "fromMe": false,
+        "timestamp": 1796816894,
+        "text": "sticker text",
+        "media": {
+          "kind": "sticker",
+          "mimeType": "image/webp"
+        }
+      },
+      "upload": {
+        "id": "false_120363000000000001@g.us_UPSTK_200000000000011@lid",
+        "directPath": "/v/t62.7118-24/archived-sticker-false_120363000000000001@g.us_UPSTK_200000000000011@lid",
+        "mediaKey": "S6eQBHl3liXnGH+ksNGQ6p+opieJr5tutLmtXBMz7xU=",
+        "fileSha256": "hvPmOqQGqLyu+f1gs8pdZmvHKsBra0iY8N5YRV5oK+o=",
+        "fileEncSha256": "3CnAXQ4fn/4wx/n5iDWpiLBIyiItOQ4JGghGG+Tra/A=",
+        "fileLength": 60,
+        "mediaKeyTimestamp": 1796817600
+      },
+      "record": "CjcKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaBVVQU1RLIhMyMDAwMDAwMDAwMDAwMTFAbGlkEtcB0gHTARIghvPmOqQGqLyu+f1gs8pdZmvHKsBra0iY8N5YRV5oK+oaINwpwF0OH5/+MMf5+Yg1qYiwSMoiLTkOCRoIRhvk62vwIiBLp5AEeXeWJecYf6Sw0ZDqn6imJ4mvm260ua1cEzPvFSoKaW1hZ2Uvd2VicEJXL3YvdDYyLjcxMTgtMjQvYXJjaGl2ZWQtc3RpY2tlci1mYWxzZV8xMjAzNjMwMDAwMDAwMDAwMDFAZy51c19VUFNUS18yMDAwMDAwMDAwMDAwMTFAbGlkSDxQwIXl2AYY/v/k2AYgAioTMjAwMDAwMDAwMDAwMDExQGxpZA=="
+    }
+  ]
+}

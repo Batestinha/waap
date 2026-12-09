@@ -2016,6 +2016,193 @@ describe('WhatsmeowRpcAdapter', () => {
       expect(findTransportRateLimitError(failure)).toMatchObject({ providerId: 'whatsmeow' });
     });
 
+    describe('group history shares', () => {
+      const group = '120363000000000011@g.us';
+      const audience = {
+        receivers: ['100000000000031@lid'], joinTime: 1_765_000_000, addressingMode: 'lid',
+        maxMessages: 100, windowSeconds: 1_209_600, disappearing: false
+      };
+
+      function historyDaemon(overrides: Record<string, (body: unknown) => unknown> = {}) {
+        const bodies: Record<string, unknown[]> = {};
+        const record = (route: string, handler: (body: unknown) => unknown) => (body: unknown) => {
+          (bodies[route] ??= []).push(body);
+          return handler(body);
+        };
+        const routes: Record<string, (body: unknown) => unknown> = {
+          'POST /v1/group-history/gate': () => ({ enabled: true }),
+          'POST /v1/group-history/audience': () => ({ shareToken: 'share-1', audience, cachedEligible: 0 }),
+          'POST /v1/group-history/prepare': () => ({
+            archivedMediaToUpload: ['archived-photo'],
+            messageSources: { cached: 0, linked: 0, archived: 2, archivedMediaUploaded: 0, phone: 0 }
+          }),
+          'POST /v1/media/upload': () => ({
+            directPath: '/v/t62/x', mediaKey: 'a2V5', fileSha256: 'c2hh', fileEncSha256: 'ZW5j', fileLength: 4, mediaKeyTimestamp: 1_765_000_100
+          }),
+          'POST /v1/group-history/send': () => ({
+            historyReceiverCount: 1, nonHistoryReceiverCount: 0, sharedMessageCount: 2,
+            messageSources: { cached: 0, linked: 0, archived: 2, archivedMediaUploaded: 1, phone: 0 },
+            archiveCoverage: { leftOut: 0, capacity: 25 }, bundleMessageId: '3EB0BUNDLE', noticeMessageId: '3EB0NOTICE'
+          }),
+          ...overrides
+        };
+        const daemon = fakeProtocolDaemon({
+          answer: () => { throw new Error('no stanza expected'); },
+          routes: Object.fromEntries(Object.entries(routes).map(([route, handler]) => [route, record(route, handler)]))
+        });
+        return { daemon, bodies };
+      }
+
+      function archive() {
+        const reads: unknown[] = [];
+        const photo = vi.fn(async () => Buffer.from('JPEG'));
+        const rows = [
+          { id: 'archived-text', fromMe: false, authorWid: '351900000031@c.us', timestamp: new Date(1_764_999_000_500), text: 'Hello' },
+          {
+            id: 'archived-photo', fromMe: true, timestamp: new Date(1_764_999_100_000), text: 'A caption',
+            media: { kind: 'image' as const, mimeType: 'image/jpeg', sizeBytes: 4, read: photo }
+          }
+        ];
+        return {
+          reads, photo,
+          read: async (chat: string, window: { since: Date; until: Date; limit: number }) => {
+            reads.push({ chat, window });
+            return rows;
+          }
+        };
+      }
+
+      it('shares the selected history with the archive and its retained files, as the Baileys sender did', async () => {
+        const { daemon, bodies } = historyDaemon();
+        const chatArchive = archive();
+        const adapter = new WhatsmeowRpcAdapter(config(), {
+          spawnDaemon: false, fetchImpl: daemon.fetchImpl, readArchivedGroupHistory: chatArchive.read
+        });
+
+        const result = await adapter.sendGroupHistoryBundle(group, ['100000000000031@lid', '100000000000031@lid'], { selectedMessageCount: 25 });
+
+        expect(bodies['POST /v1/group-history/audience']).toEqual([{ chatId: group, requested: ['100000000000031@lid'] }]);
+        expect(chatArchive.reads).toEqual([{ chat: group, window: {
+          since: new Date((audience.joinTime - audience.windowSeconds) * 1000), until: new Date(audience.joinTime * 1000), limit: 25
+        } }]);
+        // The file stays with the runtime: the daemon gets the record, then the uploaded copy.
+        expect(bodies['POST /v1/group-history/prepare']).toEqual([{
+          shareToken: 'share-1', count: 25, archiveRead: true,
+          archived: [
+            { id: 'archived-text', fromMe: false, timestamp: 1_764_999_000, authorWid: '351900000031@c.us', text: 'Hello' },
+            { id: 'archived-photo', fromMe: true, timestamp: 1_764_999_100, text: 'A caption', media: { kind: 'image', mimeType: 'image/jpeg' } }
+          ]
+        }]);
+        const upload = bodies['POST /v1/media/upload']![0] as { raw: Uint8Array; query: Record<string, string> };
+        expect(upload.query).toEqual({ kind: 'image' });
+        expect(Buffer.from(upload.raw).toString()).toBe('JPEG');
+        expect(bodies['POST /v1/group-history/send']).toEqual([{ shareToken: 'share-1', uploadedMedia: [{
+          id: 'archived-photo', directPath: '/v/t62/x', mediaKey: 'a2V5', fileSha256: 'c2hh', fileEncSha256: 'ZW5j',
+          fileLength: 4, mediaKeyTimestamp: 1_765_000_100
+        }] }]);
+        expect(result).toEqual({
+          chatId: group, requestedParticipantWids: ['100000000000031@lid'], selectedMessageCount: 25,
+          historyReceiverCount: 1, nonHistoryReceiverCount: 0, sharedMessageCount: 2,
+          messageSources: { cached: 0, linked: 0, archived: 2, archivedMediaUploaded: 1, phone: 0 },
+          archiveCoverage: { leftOut: 0, capacity: 25 }, providerId: 'whatsmeow',
+          bundleMessageId: '3EB0BUNDLE', noticeMessageId: '3EB0NOTICE'
+        });
+      });
+
+      it('skips like the Baileys sender: no audience, no archive in disappearing groups, oversized files left out', async () => {
+        const skipped = historyDaemon({ 'POST /v1/group-history/audience': () => ({ skippedReason: 'no-history-receivers' }) });
+        const skippedAdapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: skipped.daemon.fetchImpl });
+        await expect(skippedAdapter.sendGroupHistoryBundle(group, ['100000000000031@lid'], { selectedMessageCount: 50 })).resolves.toEqual({
+          chatId: group, requestedParticipantWids: ['100000000000031@lid'], selectedMessageCount: 50,
+          historyReceiverCount: 0, nonHistoryReceiverCount: 0, skippedReason: 'no-history-receivers', providerId: 'whatsmeow'
+        });
+        expect(skipped.bodies['POST /v1/group-history/prepare']).toBeUndefined();
+        await expect(skippedAdapter.sendGroupHistoryBundle(group, [], { selectedMessageCount: 50 }))
+          .resolves.toMatchObject({ skippedReason: 'no-participants', providerId: 'whatsmeow' });
+
+        const disappearing = historyDaemon({
+          'POST /v1/group-history/audience': () => ({ shareToken: 'share-2', audience: { ...audience, disappearing: true }, cachedEligible: 0 }),
+          'POST /v1/group-history/prepare': () => ({ skippedReason: 'no-history-messages', messageSources: { cached: 0, linked: 0, archived: 0, archivedMediaUploaded: 0, phone: 3 } })
+        });
+        const chatArchive = archive();
+        const disappearingAdapter = new WhatsmeowRpcAdapter(config(), {
+          spawnDaemon: false, fetchImpl: disappearing.daemon.fetchImpl, readArchivedGroupHistory: chatArchive.read
+        });
+        await expect(disappearingAdapter.sendGroupHistoryBundle(group, ['100000000000031@lid'], { selectedMessageCount: 25 }))
+          .resolves.toMatchObject({ skippedReason: 'no-history-messages', messageSources: { phone: 3 } });
+        expect(chatArchive.reads).toEqual([]);
+        expect(disappearing.bodies['POST /v1/group-history/prepare']).toEqual([{ shareToken: 'share-2', count: 25, archiveRead: false, archived: [] }]);
+
+        const oversized = historyDaemon();
+        const big = archive();
+        const adapter = new WhatsmeowRpcAdapter(config(), {
+          spawnDaemon: false, fetchImpl: oversized.daemon.fetchImpl,
+          readArchivedGroupHistory: async (chat, window) => (await big.read(chat, window)).map((row) =>
+            row.media ? { ...row, media: { ...row.media, sizeBytes: 17 * 1024 * 1024 } } : row)
+        });
+        await adapter.sendGroupHistoryBundle(group, ['100000000000031@lid'], { selectedMessageCount: 25 });
+        expect(big.photo).not.toHaveBeenCalled();
+        expect(oversized.bodies['POST /v1/group-history/send']).toEqual([{ shareToken: 'share-1', uploadedMedia: [] }]);
+      });
+
+      it('adds members, invites a refused one with the comment, and shares history with the added member only', async () => {
+        const { daemon, bodies } = historyDaemon({
+          'POST /v1/groups/participants/add': (body) => {
+            const { participantWid } = body as { participantWid: string };
+            return participantWid === '351900000032@s.whatsapp.net'
+              ? { participantWid, statusCode: 403, message: 'privacy', isInviteV4Sent: true }
+              : { participantWid, statusCode: 200 };
+          }
+        });
+        const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: daemon.fetchImpl });
+
+        const result = await adapter.addParticipantsWithHistory(group, ['351900000031@s.whatsapp.net', '351900000032@s.whatsapp.net'], {
+          selectedMessageCount: 25, comment: 'Welcome'
+        });
+
+        expect(bodies['POST /v1/groups/participants/add']).toEqual([
+          expect.objectContaining({ chatId: group, participantWid: '351900000031@s.whatsapp.net', autoSendInviteV4: true, inviteComment: 'Welcome' }),
+          expect.objectContaining({ chatId: group, participantWid: '351900000032@s.whatsapp.net', autoSendInviteV4: true, inviteComment: 'Welcome' })
+        ]);
+        const audienceBody = bodies['POST /v1/group-history/audience']![0] as { requested: string[]; addStartedAt: number };
+        expect(audienceBody.requested).toEqual(['351900000031@s.whatsapp.net']);
+        expect(audienceBody.addStartedAt).toEqual(expect.any(Number));
+        expect(result.participants).toEqual([
+          { participantWid: '351900000031@s.whatsapp.net', code: 200, isInviteV4Sent: false, historyRequested: true },
+          { participantWid: '351900000032@s.whatsapp.net', code: 403, isInviteV4Sent: true, historyRequested: false }
+        ]);
+        expect(result.history).toMatchObject({ requestedParticipantWids: ['351900000031@s.whatsapp.net'], historyReceiverCount: 1 });
+      });
+
+      it('stops adding at a rate limit and shares no history', async () => {
+        const { daemon, bodies } = historyDaemon({
+          'POST /v1/groups/participants/add': () => new Response(JSON.stringify({ message: 'rate-overlimit', code: 'rate_overlimit' }), { status: 429 })
+        });
+        const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: daemon.fetchImpl });
+
+        const result = await adapter.addParticipantsWithHistory(group, ['351900000031@s.whatsapp.net', '351900000032@s.whatsapp.net'], {
+          selectedMessageCount: 25
+        });
+
+        expect(bodies['POST /v1/groups/participants/add']).toHaveLength(1);
+        expect(bodies['POST /v1/group-history/audience']).toBeUndefined();
+        expect(result.participants).toEqual([
+          { participantWid: '351900000031@s.whatsapp.net', code: 429, message: 'rate-overlimit', isInviteV4Sent: false, historyRequested: false },
+          { participantWid: '351900000032@s.whatsapp.net', isInviteV4Sent: false, historyRequested: false }
+        ]);
+        expect(consumeTransportRateLimitObservation(result)).toMatchObject({ providerId: 'whatsmeow' });
+      });
+
+      it('refuses to add with history when WhatsApp does not offer it for the group', async () => {
+        const { daemon, bodies } = historyDaemon({ 'POST /v1/group-history/gate': () => ({ enabled: false }) });
+        const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: daemon.fetchImpl });
+        await expect(adapter.addParticipantsWithHistory(group, ['351900000031@s.whatsapp.net'], { selectedMessageCount: 25 }))
+          .rejects.toThrow('WhatsApp group-history sender is not enabled for this group.');
+        expect(bodies['POST /v1/groups/participants/add']).toBeUndefined();
+        await expect(adapter.canSendGroupHistoryBundle('351900000031@s.whatsapp.net')).resolves.toBe(false);
+      });
+    });
+
     it('reads the former provider ledger until the daemon holds one, then keeps it in the daemon', async () => {
       const legacyDirectory = await mkdtemp(path.join(os.tmpdir(), 'wabp-legacy-ledger-'));
       try {

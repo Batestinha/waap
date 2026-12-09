@@ -244,9 +244,11 @@ type DownloadedMediaResponse struct {
 }
 
 type ChatParticipantRequest struct {
-	ChatID               string                     `json:"chatId"`
-	ParticipantWID       string                     `json:"participantWid"`
-	AutoSendInviteV4     bool                       `json:"autoSendInviteV4,omitempty"`
+	ChatID           string `json:"chatId"`
+	ParticipantWID   string `json:"participantWid"`
+	AutoSendInviteV4 bool   `json:"autoSendInviteV4,omitempty"`
+	// InviteComment is the text on the invitation sent when a direct add is refused.
+	InviteComment        string                     `json:"inviteComment,omitempty"`
 	NativeMutationPacing *NativeGroupMutationPacing `json:"nativeMutationPacing,omitempty"`
 }
 

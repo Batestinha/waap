@@ -22,7 +22,10 @@ export interface FakeProtocolDaemonOptions {
   ready?: boolean | undefined;
   privacyTokens?: Map<string, Uint8Array> | undefined;
   ledgerPayload?: string | undefined;
-  /** Other daemon routes, as `METHOD /path` → JSON body. */
+  /**
+   * Other daemon routes, as `METHOD /path` → JSON response. A JSON request arrives parsed; a raw one as
+   * `{ raw, query }`. A handler may return a Response to choose the status itself.
+   */
   routes?: Record<string, (body: unknown) => unknown> | undefined;
 }
 
@@ -54,7 +57,12 @@ export function fakeProtocolDaemon(options: FakeProtocolDaemonOptions): FakeProt
     const method = (init?.method ?? 'GET').toUpperCase();
     const route = `${method} ${url.pathname}`;
     daemon.calls.push(route);
-    const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+    const contentType = new Headers(init?.headers).get('content-type') ?? '';
+    const body = init?.body === undefined || init.body === null
+      ? undefined
+      : contentType.includes('application/json')
+        ? JSON.parse(String(init.body)) as Record<string, unknown>
+        : { raw: init.body as Uint8Array, query: Object.fromEntries(url.searchParams) };
     switch (route) {
       case 'GET /v1/health':
         return json({
@@ -95,7 +103,8 @@ export function fakeProtocolDaemon(options: FakeProtocolDaemonOptions): FakeProt
       default: {
         const handler = options.routes?.[route];
         if (handler) {
-          return json(handler(body) ?? { ok: true });
+          const response = await handler(body);
+          return response instanceof Response ? response : json(response ?? { ok: true });
         }
         return json({ error: `fake daemon has no route ${route}` }, 404);
       }

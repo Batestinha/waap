@@ -1,0 +1,26 @@
+{
+  "group": "120363000000000001@g.us",
+  "receivers": [
+    "200000000000011@lid",
+    "200000000000022@lid"
+  ],
+  "joinTime": 1796817540,
+  "windowSeconds": 1209600,
+  "messageCount": 17,
+  "oldestInBundle": 1796814600,
+  "mediaKeyTimestamp": 1796817600,
+  "upload": {
+    "directPath": "/v/t62.group-history/fixture",
+    "mediaKey": "ERERERERERERERERERERERERERERERERERERERERERE=",
+    "fileSha256": "SNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlko=",
+    "fileEncSha256": "8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsI="
+  },
+  "bundle": "sgTaAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCOAoTMjAwMDAwMDAwMDAwMDExQGxpZAoTMjAwMDAwMDAwMDAwMDIyQGxpZBCEm5vYBhgRKIju5NgG",
+  "notice": "sgY6EjgKEzIwMDAwMDAwMDAwMDAxMUBsaWQKEzIwMDAwMDAwMDAwMDAyMkBsaWQQhJub2AYYESiI7uTYBg==",
+  "selfCopy": "+gH6AQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMS3gGyBNoBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkI4ChMyMDAwMDAwMDAwMDAwMTFAbGlkChMyMDAwMDAwMDAwMDAwMjJAbGlkEISbm9gGGBEoiO7k2AY=",
+  "mediaKeys": {
+    "iv": "d1MOH1UWmNwv+q1unOiF4Q==",
+    "cipherKey": "L87JurGAK2DMFxhe1JgYNH9QenQgZFxqrL0lrWPatCQ=",
+    "macKey": "REgD1IOtK3goyshhM9Cj7Yhx7o2/flnqINtrnm6AO4I="
+  }
+}

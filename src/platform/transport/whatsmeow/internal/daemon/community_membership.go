@@ -14,21 +14,28 @@ type communityMembershipReader interface {
 }
 
 func participantChangeTarget(ctx context.Context, reader communityMembershipReader, chat types.JID, action whatsmeow.ParticipantChange) (types.JID, error) {
+	target, _, err := participantChangeTargetInfo(ctx, reader, chat, action)
+	return target, err
+}
+
+// participantChangeTargetInfo also returns the target group's name when the read already has it
+// (adds and removes), so an invitation card can carry the group's real name.
+func participantChangeTargetInfo(ctx context.Context, reader communityMembershipReader, chat types.JID, action whatsmeow.ParticipantChange) (types.JID, string, error) {
 	if action != whatsmeow.ParticipantChangeAdd && action != whatsmeow.ParticipantChangeRemove {
-		return chat, nil
+		return chat, "", nil
 	}
 	info, err := reader.GetGroupInfo(ctx, chat)
 	if err != nil {
-		return types.EmptyJID, err
+		return types.EmptyJID, "", err
 	}
 	if !info.IsParent {
-		return chat, nil
+		return chat, info.Name, nil
 	}
 	announcement, err := communityAnnouncementGroup(ctx, reader, chat)
 	if err != nil {
-		return types.EmptyJID, err
+		return types.EmptyJID, "", err
 	}
-	return announcement.JID, nil
+	return announcement.JID, announcement.Name, nil
 }
 
 // The parent holds community administrators. Membership additions and removals belong to

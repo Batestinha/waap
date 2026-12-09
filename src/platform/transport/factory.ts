@@ -109,7 +109,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     nativeGroupMutationPolicy,
     isIngressOpen: options.isIngressOpen,
     identityAddresses: options.identityAddresses,
-    nativeGroupMutationPacer: featureNativeGroupMutations
+    nativeGroupMutationPacer: featureNativeGroupMutations,
+    readArchivedGroupHistory: options.readArchivedGroupHistory
   });
   const transport: TransportAdapter = createTransportRouter([
     createWhatsmeowTransportProvider(whatsmeow, options.providerEventModes?.whatsmeow, 'hybrid'),

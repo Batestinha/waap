@@ -102,3 +102,20 @@ func TestCommunityMemberRemovalUsesAnnouncementsButAdminRolesUseParent(t *testin
 		}
 	}
 }
+
+func TestParticipantAddTargetCarriesTheGroupNameForInvitations(t *testing.T) {
+	f, parent, announcement := membershipFixture()
+	parent.Name = "Climbing club"
+	announcement.Name = "Climbing club announcements"
+	target, name, err := participantChangeTargetInfo(context.Background(), f, parent.JID, whatsmeow.ParticipantChangeAdd)
+	if err != nil || target != announcement.JID || name != "Climbing club announcements" {
+		t.Fatalf("community add target = %v %q %v", target, name, err)
+	}
+	target, name, err = participantChangeTargetInfo(context.Background(), f, announcement.JID, whatsmeow.ParticipantChangeAdd)
+	if err != nil || target != announcement.JID || name != "Climbing club announcements" {
+		t.Fatalf("group add target = %v %q %v", target, name, err)
+	}
+	if _, name, _ = participantChangeTargetInfo(context.Background(), f, parent.JID, whatsmeow.ParticipantChangePromote); name != "" {
+		t.Fatalf("a promotion reads no group: %q", name)
+	}
+}

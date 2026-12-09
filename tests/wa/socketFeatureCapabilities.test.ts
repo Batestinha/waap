@@ -33,7 +33,8 @@ describe('Feature transport capabilities', () => {
       expect(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET.has(methodName), methodName).toBe(true);
     }
     for (const methodName of ['canSendGroupHistoryBundle', 'addParticipantsWithHistory', 'sendGroupHistoryBundle'] as const) {
-      expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName), methodName).toBe(true);
+      expect(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET.has(methodName), methodName).toBe(true);
+      expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName), methodName).toBe(false);
     }
     // The console viewer keeps its own linked device; it routes nothing and the bot never links it.
     expect(transportProviderMetadata('web')).toMatchObject({ primaryEligible: false, linkable: false, capabilities: [] });

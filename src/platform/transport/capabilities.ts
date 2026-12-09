@@ -186,7 +186,7 @@ export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
   'stop'
 ] as const satisfies readonly TransportMethodName[];
 
-// The community and catalog operations moved to whatsmeow on 12-09; Baileys no longer serves them.
+// The community, catalog and group-history operations moved to whatsmeow on 12-09; Baileys no longer serves them.
 export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'start',
   'stop',
@@ -195,9 +195,6 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'sendText',
   'sendPoll',
   'getChatMessages',
-  'canSendGroupHistoryBundle',
-  'sendGroupHistoryBundle',
-  'addParticipantsWithHistory',
   'sendMedia',
   'sendDocument',
   'downloadMedia',
@@ -325,6 +322,9 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
 
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   ...WHATSMEOW_NATIVE_METHODS,
+  'canSendGroupHistoryBundle',
+  'sendGroupHistoryBundle',
+  'addParticipantsWithHistory',
   'getBusinessCatalog',
   'operateCommunitySuggestions',
   'listCommunityGroupSuggestions',
@@ -420,6 +420,9 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
 
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   ...WHATSMEOW_NATIVE_METHODS,
+  'canSendGroupHistoryBundle',
+  'sendGroupHistoryBundle',
+  'addParticipantsWithHistory',
   'getBusinessCatalog',
   'operateCommunitySuggestions',
   'listCommunityGroupSuggestions',

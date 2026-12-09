@@ -222,12 +222,15 @@ type Server struct {
 		types.JID,
 		types.JID,
 	) error
+	groupHistory groupHistoryState
 }
 
 type journalMessage struct {
 	message         rpc.NormalizedMessage
 	info            types.MessageInfo
 	raw             *waE2E.Message
+	wire            *waE2E.Message            // as received, before unwrapping (shared group history)
+	source          *groupHistorySourceRecord // the history sync record, when it came from one
 	sourceEventID   string
 	revision        string
 	mutation        messageMutationKind
@@ -358,6 +361,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/groups/leave", s.handleLeaveGroup)
 	// Requests the runtime builds itself (community links, suggestions, catalog); see protocol_bridge.go.
 	mux.HandleFunc("POST /v1/protocol/iq", s.handleProtocolIQ)
+	mux.HandleFunc("POST /v1/group-history/gate", s.handleGroupHistoryGate)
+	mux.HandleFunc("POST /v1/group-history/audience", s.handleGroupHistoryAudience)
+	mux.HandleFunc("POST /v1/group-history/prepare", s.handleGroupHistoryPrepare)
+	mux.HandleFunc("POST /v1/group-history/send", s.handleGroupHistorySend)
+	mux.HandleFunc("POST /v1/media/upload", s.handleMediaUpload)
 	mux.HandleFunc("POST /v1/protocol/privacy-token", s.handleProtocolPrivacyToken)
 	mux.HandleFunc("GET /v1/community-mutation-ledger", s.handleReadCommunityMutationLedger)
 	mux.HandleFunc("PUT /v1/community-mutation-ledger", s.handleWriteCommunityMutationLedger)
@@ -3256,6 +3264,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
 	case *events.GroupInfo:
 		s.observeGroupDepartures(event)
+		s.observeGroupHistoryInfo(event)
 		for _, change := range s.normalizeGroupInfoParticipantChanges(event) {
 			s.publishParticipantChange(change)
 		}
@@ -4086,6 +4095,7 @@ func (s *Server) storeHistorySync(event *events.HistorySync) {
 		return
 	}
 	s.observeGroupHistory(event)
+	s.observeGroupHistorySync(event)
 	for _, conversation := range event.Data.GetConversations() {
 		chat, err := parseJID(conversation.GetID())
 		if err != nil {
@@ -6279,12 +6289,15 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	target, readErr := participantChangeTarget(r.Context(), client, chat, action)
+	target, targetName, readErr := participantChangeTargetInfo(r.Context(), client, chat, action)
 	if readErr != nil {
 		writeProviderError(w, readErr)
 		return
 	}
 	chat = target
+	if strings.TrimSpace(targetName) == "" {
+		targetName = chat.String()
+	}
 	var participants []types.GroupParticipant
 	if action == whatsmeow.ParticipantChangeAdd && request.AutoSendInviteV4 {
 		if _, _, err := nativeGroupMutationPacingDurations(request.NativeMutationPacing); err != nil {
@@ -6340,9 +6353,9 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 							r.Context(),
 							client,
 							chat,
-							chat.String(),
+							targetName,
 							participantResult,
-							"",
+							request.InviteComment,
 						)
 					},
 				)

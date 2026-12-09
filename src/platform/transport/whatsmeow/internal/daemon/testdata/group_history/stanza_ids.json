@@ -1,0 +1,33 @@
+[
+  {
+    "ownJid": "5511900000001:7@s.whatsapp.net",
+    "chatId": "120363000000000001@g.us",
+    "joinTime": 1796817540,
+    "receivers": [
+      "200000000000011@lid"
+    ],
+    "bundle": "3EB0936ECB812BF96BC53D",
+    "notice": "3EB04FC4730996F4A80AE1"
+  },
+  {
+    "ownJid": "5511900000001:7@s.whatsapp.net",
+    "chatId": "120363000000000001@g.us",
+    "joinTime": 1796817540,
+    "receivers": [
+      "200000000000011@lid",
+      "200000000000022@lid"
+    ],
+    "bundle": "3EB00EF5C5426B083F43C4",
+    "notice": "3EB0833CB629409A2191EF"
+  },
+  {
+    "ownJid": "5511900000001@s.whatsapp.net",
+    "chatId": "120363000000000003@g.us",
+    "joinTime": 1700000000,
+    "receivers": [
+      "5511911111111@s.whatsapp.net"
+    ],
+    "bundle": "3EB03F571FDCA4E21F86C4",
+    "notice": "3EB05CCF4D4E5AF3BF19A8"
+  }
+]

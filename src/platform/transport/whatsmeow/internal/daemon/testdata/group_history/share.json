@@ -1,0 +1,1863 @@
+{
+  "now": 1796817600,
+  "group": "120363000000000001@g.us",
+  "own": {
+    "id": "5511900000001:7@s.whatsapp.net",
+    "lid": "200000000000001:7@lid"
+  },
+  "scenarios": [
+    {
+      "name": "journal only",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgLGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6Rnd3alp3",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 1,
+          "nonHistoryReceiverCount": 0,
+          "sharedMessageCount": 6,
+          "messageSources": {
+            "cached": 6,
+            "linked": 0,
+            "archived": 0,
+            "archivedMediaUploaded": 0,
+            "phone": 0
+          },
+          "bundleMessageId": "3EB0936ECB812BF96BC53D",
+          "noticeMessageId": "3EB04FC4730996F4A80AE1"
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": {
+          "jid": "120363000000000001@g.us",
+          "id": "3EB04FC4730996F4A80AE1",
+          "message": "sgYlEiMKEzIwMDAwMDAwMDAwMDAxMUBsaWQQhJub2AYYBiig5uTYBg=="
+        },
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "archive, archived media and the phone",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 50,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA5IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhAKDmFmdGVyIHRoZSBqb2luGJiF5dgG"
+      ],
+      "archived": [
+        {
+          "id": "false_120363000000000001@g.us_3EB00000000000000101_200000000000011@lid",
+          "fromMe": false,
+          "timestamp": 1796813600,
+          "authorWid": "200000000000011@lid",
+          "text": "first"
+        },
+        {
+          "id": "false_120363000000000001@g.us_ARCHTEXT1_200000000000011@lid",
+          "fromMe": false,
+          "timestamp": 1796812600,
+          "authorWid": "200000000000011@lid",
+          "text": "archived text"
+        },
+        {
+          "id": "false_120363000000000001@g.us_ARCHIMG1_5511922222222@c.us",
+          "fromMe": false,
+          "timestamp": 1796811600,
+          "text": "archived photo",
+          "media": {
+            "kind": "image",
+            "mimeType": "image/jpeg"
+          }
+        },
+        {
+          "id": "true_120363000000000001@g.us_ARCHDOC1_5511900000001@s.whatsapp.net",
+          "fromMe": true,
+          "timestamp": 1796810600,
+          "text": "",
+          "media": {
+            "kind": "document",
+            "mimeType": "application/pdf",
+            "filename": "old.pdf"
+          }
+        },
+        {
+          "id": "false_120363000000000001@g.us_3EB00000000000000108_200000000000011@lid",
+          "fromMe": false,
+          "timestamp": 1796816650,
+          "text": "revoked live, kept by the archive"
+        },
+        {
+          "id": "false_120363000000000001@g.us_ARCHBAD_nobody",
+          "fromMe": false,
+          "timestamp": 1796809600,
+          "text": "unaddressable"
+        }
+      ],
+      "phonePages": [
+        [
+          "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTEwIhMyMDAwMDAwMDAwMDAwMzNAbGlkEhAKDmZyb20gdGhlIHBob25lGKDp49gG",
+          "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTExIhMyMDAwMDAwMDAwMDAwMzNAbGlkEg4yDAoKcGhvbmUgbGluaxiI8ePYBg==",
+          "CjUKFzEyMDM2MzAwMDAwMDAwMDAwMkBnLnVzGgVPVEhFUiITMjAwMDAwMDAwMDAwMDMzQGxpZBIMCgpvdGhlciBjaGF0GPD449gG"
+        ]
+      ],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgLGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6Rnd3alp3",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 1,
+          "nonHistoryReceiverCount": 0,
+          "sharedMessageCount": 11,
+          "messageSources": {
+            "cached": 6,
+            "linked": 0,
+            "archived": 6,
+            "archivedMediaUploaded": 2,
+            "phone": 2
+          },
+          "archiveCoverage": {
+            "leftOut": 1,
+            "capacity": 50
+          },
+          "bundleMessageId": "3EB0936ECB812BF96BC53D",
+          "noticeMessageId": "3EB04FC4730996F4A80AE1"
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgLKKDp49gG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAsooOnj2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQKawo7ChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGglBUkNIVEVYVDEiEzIwMDAwMDAwMDAwMDAxMUBsaWQSDwoNYXJjaGl2ZWQgdGV4dBi43uTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCsICCjoKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaCEFSQ0hJTUcxIhMyMDAwMDAwMDAwMDAwMjJAbGlkEuYBGuMBEgppbWFnZS9qcGVnGg5hcmNoaXZlZCBwaG90byIg1YOcM9Gbe3EcVYBGy40kVl1+DWrsvzEgbT90gZlTHRwoPkIg1QQSU4vEzC4UZ+dj56R51YGQhfDjYyrdKCBvt3KoRW5KIPP5+lersoufH0vyqW95MflqS+5icHDsThD3aYtDxDjkWlcvdi90NjIuNzExOC0yNC9hcmNoaXZlZC1pbWFnZS1mYWxzZV8xMjAzNjMwMDAwMDAwMDAwMDFAZy51c19BUkNISU1HMV81NTExOTIyMjIyMjIyQGMudXNgwIXl2AYY0Nbk2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZArMAgo6ChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxABGghBUkNIRE9DMSITMjAwMDAwMDAwMDAwMDAxQGxpZBLwATrtARIPYXBwbGljYXRpb24vcGRmIiCNOaAT+2xbziaKgWluA0bHmkJMfJEWCioWlaHjahSlQShHOiCBcqIT5QDoOXm+8Xd+nrR2BFCLdkAhK7oyaz0iPLznOEIHb2xkLnBkZkogkKO0cvC3FIjA+sOQiKZXMidzrJPDeUIRMf+pqg9iUu5SYy92L3Q2Mi43MTE4LTI0L2FyY2hpdmVkLWRvY3VtZW50LXRydWVfMTIwMzYzMDAwMDAwMDAwMDAxQGcudXNfQVJDSERPQzFfNTUxMTkwMDAwMDAwMUBzLndoYXRzYXBwLm5ldFjAheXYBhjozuTYBiACKhMyMDAwMDAwMDAwMDAwMDFAbGlkCnMKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMTEiEzIwMDAwMDAwMDAwMDAzM0BsaWQSDAoKcGhvbmUgbGluaxiI8ePYBiACKhMyMDAwMDAwMDAwMDAwMzNAbGlkCncKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMTAiEzIwMDAwMDAwMDAwMDAzM0BsaWQSEAoOZnJvbSB0aGUgcGhvbmUYoOnj2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZA==",
+        "notice": {
+          "jid": "120363000000000001@g.us",
+          "id": "3EB04FC4730996F4A80AE1",
+          "message": "sgYlEiMKEzIwMDAwMDAwMDAwMDAxMUBsaWQQhJub2AYYCyig6ePYBg=="
+        },
+        "uploaded": [
+          {
+            "id": "false_120363000000000001@g.us_ARCHIMG1_5511922222222@c.us",
+            "directPath": "/v/t62.7118-24/archived-image-false_120363000000000001@g.us_ARCHIMG1_5511922222222@c.us",
+            "mediaKey": "1QQSU4vEzC4UZ+dj56R51YGQhfDjYyrdKCBvt3KoRW4=",
+            "fileSha256": "1YOcM9Gbe3EcVYBGy40kVl1+DWrsvzEgbT90gZlTHRw=",
+            "fileEncSha256": "8/n6V6uyi58fS/Kpb3kx+WpL7mJwcOxOEPdpi0PEOOQ=",
+            "fileLength": 62,
+            "mediaKeyTimestamp": 1796817600
+          },
+          {
+            "id": "true_120363000000000001@g.us_ARCHDOC1_5511900000001@s.whatsapp.net",
+            "directPath": "/v/t62.7118-24/archived-document-true_120363000000000001@g.us_ARCHDOC1_5511900000001@s.whatsapp.net",
+            "mediaKey": "gXKiE+UA6Dl5vvF3fp60dgRQi3ZAISu6Mms9Ijy85zg=",
+            "fileSha256": "jTmgE/tsW84mioFpbgNGx5pCTHyRFgoqFpWh42oUpUE=",
+            "fileEncSha256": "kKO0cvC3FIjA+sOQiKZXMidzrJPDeUIRMf+pqg9iUu4=",
+            "fileLength": 71,
+            "mediaKeyTimestamp": 1796817600
+          }
+        ],
+        "phone": [
+          {
+            "count": 50,
+            "id": "3EB00000000000000109",
+            "fromMe": false,
+            "remoteJid": "120363000000000001@g.us",
+            "timestamp": 1796817560
+          }
+        ],
+        "archiveWindow": {
+          "since": 1795607940,
+          "until": 1796817540,
+          "limit": 50
+        }
+      }
+    },
+    {
+      "name": "phone number group, no new sessions",
+      "requested": [
+        "5511911111111@s.whatsapp.net",
+        "5511922222222@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZexR+AP4BQUM+v+HVRGQAAAAHwME7Fb4BQUM+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BQUM+v+HVRGSIiIiLwP8CWpvaW5fdGltZf8FF5aBdXA="
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "5511911111111@s.whatsapp.net",
+        "5511911111111:3@s.whatsapp.net",
+        "5511922222222@s.whatsapp.net",
+        "5511900000001@s.whatsapp.net",
+        "5511900000001:7@s.whatsapp.net",
+        "5511900000001:9@s.whatsapp.net"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [],
+      "bundleAck": "APgLGxUTCPsLPrDGWfxYan7w1AgG+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6S0g4d054",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 2,
+          "nonHistoryReceiverCount": 0,
+          "sharedMessageCount": 6,
+          "messageSources": {
+            "cached": 6,
+            "linked": 0,
+            "archived": 0,
+            "archivedMediaUploaded": 0,
+            "phone": 0
+          },
+          "bundleMessageId": "3EB0C659FC586A7EF0D408",
+          "noticeMessageId": "3EB0F96354650DE0413B13"
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "5511911111111@s.whatsapp.net",
+            "5511922222222@s.whatsapp.net",
+            "5511900000001@s.whatsapp.net"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "5511911111111@s.whatsapp.net",
+          "5511911111111:3@s.whatsapp.net",
+          "5511922222222@s.whatsapp.net",
+          "5511900000001@s.whatsapp.net",
+          "5511900000001:9@s.whatsapp.net"
+        ],
+        "envelope": "APgKEwj7Cz6wxln8WGp+8NQIEfr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2Rl7FH4AvgCa/gF+AQRDPr/h1URkRERER8D+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefwnY2lwaGVydGV4dDo1NTExOTExMTExMTExQHMud2hhdHNhcHAubmV0+AQRDPcAA/+HVRGRERERH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8KWNpcGhlcnRleHQ6NTUxMTkxMTExMTExMTozQHMud2hhdHNhcHAubmV0+AQRDPr/h1URkiIiIi8D+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefwnY2lwaGVydGV4dDo1NTExOTIyMjIyMjIyQHMud2hhdHNhcHAubmV0+AQRDPr/h1URkAAAAB8D+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefwnY2lwaGVydGV4dDo1NTExOTAwMDAwMDAxQHMud2hhdHNhcHAubmV0+AQRDPcACf+HVRGQAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8KWNpcGhlcnRleHQ6NTUxMTkwMDAwMDAwMTo5QHMud2hhdHNhcHAubmV0+AcdUUUEMib8DWdyb3VwX2hpc3Rvcnk=",
+        "bundle": "sgTsAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCSgocNTUxMTkxMTExMTExMUBzLndoYXRzYXBwLm5ldAocNTUxMTkyMjIyMjIyMkBzLndoYXRzYXBwLm5ldBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gGMAgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMS8AGyBOwBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkJKChw1NTExOTExMTExMTExQHMud2hhdHNhcHAubmV0Chw1NTExOTIyMjIyMjIyQHMud2hhdHNhcHAubmV0EISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCocBCk8KFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0Ihw1NTExOTAwMDAwMDAxQHMud2hhdHNhcHAubmV0Eg4KDG1pbmUsIHF1b3RlZBjw9eTYBiACKhw1NTExOTAwMDAwMDAxQHMud2hhdHNhcHAubmV0CoYBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgGIAIqEzIwMDAwMDAwMDAwMDAzM0BsaWQKhQIKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDIiEzIwMDAwMDAwMDAwMDAyMkBsaWQSnQEamgESCmltYWdlL2pwZWcaA3BpYyIgPfdPAN22NgNlEDnAR0sfeb0xdjHfMoBa7S9Y1f7yykAouWBCIMWqIQG5EOGcXSS+zm3PaXyyBaDMmmLZv9KzdGIctD2QSiCvG+gR5itwBqEiB+pJ3eTadjLYeYZPQJAyvs8LHy3FPFoYL3YvdDYyLjcxMTgtMjQvZTJlLWltYWdlYLje5NgGGIju5NgGIAIqEzIwMDAwMDAwMDAwMDAyMkBsaWQKbgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMSITMjAwMDAwMDAwMDAwMDExQGxpZBIHCgVmaXJzdBig5uTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlk",
+        "notice": {
+          "jid": "120363000000000001@g.us",
+          "id": "3EB0F96354650DE0413B13",
+          "message": "sgZMEkoKHDU1MTE5MTExMTExMTFAcy53aGF0c2FwcC5uZXQKHDU1MTE5MjIyMjIyMjJAcy53aGF0c2FwcC5uZXQQhJub2AYYBiig5uTYBg=="
+        },
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "disappearing group skips the archive",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4A/gHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4A+3Iu/8DYEgA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": [
+        {
+          "id": "false_120363000000000001@g.us_3EB00000000000000101_200000000000011@lid",
+          "fromMe": false,
+          "timestamp": 1796813600,
+          "authorWid": "200000000000011@lid",
+          "text": "first"
+        },
+        {
+          "id": "false_120363000000000001@g.us_ARCHTEXT1_200000000000011@lid",
+          "fromMe": false,
+          "timestamp": 1796812600,
+          "authorWid": "200000000000011@lid",
+          "text": "archived text"
+        },
+        {
+          "id": "false_120363000000000001@g.us_ARCHIMG1_5511922222222@c.us",
+          "fromMe": false,
+          "timestamp": 1796811600,
+          "text": "archived photo",
+          "media": {
+            "kind": "image",
+            "mimeType": "image/jpeg"
+          }
+        },
+        {
+          "id": "true_120363000000000001@g.us_ARCHDOC1_5511900000001@s.whatsapp.net",
+          "fromMe": true,
+          "timestamp": 1796810600,
+          "text": "",
+          "media": {
+            "kind": "document",
+            "mimeType": "application/pdf",
+            "filename": "old.pdf"
+          }
+        },
+        {
+          "id": "false_120363000000000001@g.us_3EB00000000000000108_200000000000011@lid",
+          "fromMe": false,
+          "timestamp": 1796816650,
+          "text": "revoked live, kept by the archive"
+        },
+        {
+          "id": "false_120363000000000001@g.us_ARCHBAD_nobody",
+          "fromMe": false,
+          "timestamp": 1796809600,
+          "text": "unaddressable"
+        }
+      ],
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgLGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6Rnd3alp3",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 1,
+          "nonHistoryReceiverCount": 0,
+          "sharedMessageCount": 6,
+          "messageSources": {
+            "cached": 6,
+            "linked": 0,
+            "archived": 0,
+            "archivedMediaUploaded": 0,
+            "phone": 0
+          },
+          "bundleMessageId": "3EB0936ECB812BF96BC53D",
+          "noticeMessageId": "3EB04FC4730996F4A80AE1"
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": {
+          "jid": "120363000000000001@g.us",
+          "id": "3EB04FC4730996F4A80AE1",
+          "message": "sgYlEiMKEzIwMDAwMDAwMDAwMDAxMUBsaWQQhJub2AYYBiig5uTYBg=="
+        },
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "history disabled",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgB+AVPI/+DFTE/IOwP",
+        "groupProps": "APgIGQQUCFwGA/gB+ARcX/wBaPgB+AVPI/+DIyRfIC0="
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "history-disabled"
+        },
+        "calls": [
+          "accountProps",
+          "groupProps"
+        ],
+        "usync": null,
+        "targets": null,
+        "envelope": null,
+        "bundle": null,
+        "selfCopy": null,
+        "plaintext": null,
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "no receivers",
+      "requested": [
+        "200000000000033@lid"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "no-history-receivers"
+        },
+        "calls": [
+          "accountProps",
+          "group"
+        ],
+        "usync": null,
+        "targets": null,
+        "envelope": null,
+        "bundle": null,
+        "selfCopy": null,
+        "plaintext": null,
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "no participants",
+      "requested": [],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "no-participants"
+        },
+        "calls": [],
+        "usync": null,
+        "targets": null,
+        "envelope": null,
+        "bundle": null,
+        "selfCopy": null,
+        "plaintext": null,
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "no messages",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTEzIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWFmdGVyGLaF5dgG"
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "no-history-messages",
+          "messageSources": {
+            "cached": 0,
+            "linked": 0,
+            "archived": 0,
+            "archivedMediaUploaded": 0,
+            "phone": 0
+          }
+        },
+        "calls": [
+          "accountProps",
+          "group"
+        ],
+        "usync": null,
+        "targets": null,
+        "envelope": null,
+        "bundle": null,
+        "selfCopy": null,
+        "plaintext": null,
+        "notice": null,
+        "uploaded": [],
+        "phone": [
+          {
+            "count": 25,
+            "id": "3EB00000000000000113",
+            "fromMe": false,
+            "remoteJid": "120363000000000001@g.us",
+            "timestamp": 1796817590
+          }
+        ],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "device of a member who is no receiver",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid",
+        "200000000000033@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "no-history-receivers"
+        },
+        "calls": [
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": null,
+        "envelope": null,
+        "bundle": null,
+        "selfCopy": null,
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "receiver without devices",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000001@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "no-history-receivers"
+        },
+        "calls": [
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": null,
+        "envelope": null,
+        "bundle": null,
+        "selfCopy": null,
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "a device was not encrypted for",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [
+        "200000000000001:8@lid"
+      ],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "no-history-receivers"
+        },
+        "calls": [
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": null,
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "membership changed during the upload",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA",
+        "groupReread": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4AvgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AkFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD8Emdyb3VwX2hpc3Rvcnlfc2VudJs="
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "no-history-receivers"
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "groupReread"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": null,
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "addressing changed during the upload",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA",
+        "groupReread": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZexR+AL4BwUM+v+IIAAAAAAAAB92/AxwaG9uZV9udW1iZXL6/4dVEZAAAAAfAwTslPgHBQz6/4ggAAAAAAABH3b8DHBob25lX251bWJlcvr/h1URkRERER8D/Alqb2luX3RpbWX/BReWgXVA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "no-history-receivers"
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "groupReread"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": null,
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "join time changed during the upload",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA",
+        "groupReread": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4AvgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdVA="
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": null,
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 0,
+          "nonHistoryReceiverCount": 0,
+          "skippedReason": "no-history-receivers"
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "groupReread"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": null,
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "ack is a receipt",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgFBwj7Cz6wk27LgSv5a8U9Bvr/CRIDYwAAAAAAARw=",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "error": "WhatsApp did not acknowledge the group-history bundle with a matching group message receipt."
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "ack for another message",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgJGxUTCPwJM0VCME9USEVSBvr/CRIDYwAAAAAAARzsX/wIMjpGd3dqWnc=",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "error": "WhatsApp did not acknowledge the group-history bundle with a matching group message receipt."
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "ack from another chat",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgHGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAACHA==",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "error": "WhatsApp did not acknowledge the group-history bundle with a matching group message receipt."
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "ack with error 479",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgNGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6Rnd3alp3qP+CR58=",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "error": "WhatsApp did not acknowledge the group-history bundle: server rejected it (479)."
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "ack with code and error type",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgPGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6Rnd3alp3cOykBKg=",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "error": "WhatsApp did not acknowledge the group-history bundle: server rejected it (500)."
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "ack with error type only",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgNGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6Rnd3alp3BKg=",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "error": "WhatsApp did not acknowledge the group-history bundle: server rejected it."
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "ack with a non-status error",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgNGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6Rnd3alp3qPwLYmFkLXJlcXVlc3Q=",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "error": "WhatsApp did not acknowledge the group-history bundle: server rejected it."
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "ack for another device list",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgLGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6QUFBQUFB",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "error": "WhatsApp did not acknowledge the group-history bundle for the selected device list."
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": null,
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "ack without phash",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgHGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHA==",
+      "noticeError": "",
+      "expect": {
+        "result": {
+          "historyReceiverCount": 1,
+          "nonHistoryReceiverCount": 0,
+          "sharedMessageCount": 6,
+          "messageSources": {
+            "cached": 6,
+            "linked": 0,
+            "archived": 0,
+            "archivedMediaUploaded": 0,
+            "phone": 0
+          },
+          "bundleMessageId": "3EB0936ECB812BF96BC53D",
+          "noticeMessageId": "3EB04FC4730996F4A80AE1"
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": {
+          "jid": "120363000000000001@g.us",
+          "id": "3EB04FC4730996F4A80AE1",
+          "message": "sgYlEiMKEzIwMDAwMDAwMDAwMDAxMUBsaWQQhJub2AYYBiig5uTYBg=="
+        },
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    },
+    {
+      "name": "notice rejected",
+      "requested": [
+        "5511911111111@s.whatsapp.net"
+      ],
+      "addStartedAt": 1796817480,
+      "count": 25,
+      "iq": {
+        "accountProps": "APgIGQQUCFwGA/gB+AZc7ANVX/wBaPgC+AVPI/+DFTE/IJv4BU8j/4MmRR8gVQ==",
+        "group": "APgIGQQUCPwBZwb6/wkSA2MAAAAAAAEc+AH4DOyqCP8JEgNjAAAAAAAB7Kb6/4ggAAAAAAAAH3Y8/wUXeVN2AOx//AZQYXJpdHn8D2FkZHJlc3NpbmdfbW9kZXb4BPgHBQz6/4ggAAAAAAAAH3b8DHBob25lX251bWJlcvr/h1URkAAAAB8DBOyU+AcFDPr/iCAAAAAAAAEfdvwMcGhvbmVfbnVtYmVy+v+HVRGRERERHwP8CWpvaW5fdGltZf8FF5aBdUD4BwUM+v+IIAAAAAAAAi92/AxwaG9uZV9udW1iZXL6/4dVEZIiIiIvA/wJam9pbl90aW1l/wUXloF1cPgHBQz6/4ggAAAAAAADP3b8DHBob25lX251bWJlcvr/h1URkzMzMz8D/Alqb2luX3RpbWX/BReJBBYA"
+      },
+      "journal": [
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgG",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAyIhMyMDAwMDAwMDAwMDAwMjJAbGlkEp0BGpoBEgppbWFnZS9qcGVnGgNwaWMiID33TwDdtjYDZRA5wEdLH3m9MXYx3zKAWu0vWNX+8spAKLlgQiDFqiEBuRDhnF0kvs5tz2l8sgWgzJpi2b/Ss3RiHLQ9kEogrxvoEeYrcAahIgfqSd3k2nYy2HmGT0CQMr7PCx8txTxaGC92L3Q2Mi43MTE4LTI0L2UyZS1pbWFnZWC43uTYBhiI7uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAzIhMyMDAwMDAwMDAwMDAwMzNAbGlkEh8iHQoDQW5hggEVQkVHSU46VkNBUkQKRU5EOlZDQVJEGPzx5NgG",
+        "CjEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAEaFDNFQjAwMDAwMDAwMDAwMDAwMTA0EhgyFgoMbWluZSwgcXVvdGVkigEFGgMKAXgY8PXk2AYgAg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBg==",
+        "ClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AY=",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA3IhMyMDAwMDAwMDAwMDAwMTFAbGlkEjViMwovChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxoUM0VCMDAwMDAwMDAwMDAwMDAxMDgQABi8/uTYBg==",
+        "CkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA4IhMyMDAwMDAwMDAwMDAwMTFAbGlkEgkKB3Jldm9rZWQYiv7k2AY="
+      ],
+      "archived": null,
+      "phonePages": [],
+      "devices": [
+        "200000000000011@lid",
+        "200000000000011:2@lid",
+        "200000000000001@lid",
+        "200000000000001:7@lid",
+        "200000000000001:8@lid"
+      ],
+      "dropEncrypt": [],
+      "pkmsg": [
+        "200000000000011:2@lid"
+      ],
+      "bundleAck": "APgLGxUTCPsLPrCTbsuBK/lrxT0G+v8JEgNjAAAAAAABHBr/BReWgXYA7F/8CDI6Rnd3alp3",
+      "noticeError": "421",
+      "expect": {
+        "result": {
+          "error": "WhatsApp did not acknowledge the group-history notice: server rejected it (421)."
+        },
+        "calls": [
+          "accountProps",
+          "group",
+          "accountProps",
+          "group"
+        ],
+        "usync": {
+          "jids": [
+            "200000000000011@lid",
+            "200000000000001@lid"
+          ],
+          "useCache": false,
+          "ignoreZeroDevices": false
+        },
+        "targets": [
+          "200000000000011@lid",
+          "200000000000011:2@lid",
+          "200000000000001@lid",
+          "200000000000001:8@lid"
+        ],
+        "envelope": "APgKEwj7Cz6wk27LgSv5a8U9Efr/CRIDYwAAAAAAARwEN/wPYWRkcmVzc2luZ19tb2RldvgD+AJr+AT4BBEM+v+IIAAAAAAAAR92+AH4CB1RRQRNJvwNZ3JvdXBfaGlzdG9yefweY2lwaGVydGV4dDoyMDAwMDAwMDAwMDAwMTFAbGlk+AQRDPcBAv+IIAAAAAAAAR/4AfgIHVFFBFMm/A1ncm91cF9oaXN0b3J5/CBjaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAxMToyQGxpZPgEEQz6/4ggAAAAAAAAH3b4AfgIHVFFBE0m/A1ncm91cF9oaXN0b3J5/B5jaXBoZXJ0ZXh0OjIwMDAwMDAwMDAwMDAwMUBsaWT4BBEM9wEI/4ggAAAAAAAAH/gB+AgdUUUETSb8DWdyb3VwX2hpc3Rvcnn8IGNpcGhlcnRleHQ6MjAwMDAwMDAwMDAwMDAxOjhAbGlk+ALm/BdkZXZpY2UtaWRlbnRpdHktZml4dHVyZfgHHVFFBDIm/A1ncm91cF9oaXN0b3J5",
+        "bundle": "sgTFAQoUYXBwbGljYXRpb24vcHJvdG9idWYSIEjcuALZDMhtpF2R4B0OCo8lYfNvARdHY8tyG3XpEpZKGiARERERERERERERERERERERERERERERERERERERERERESIg8rBZ+S6jnSaHccaoAMzsVEo/QzisAO5BJXXsJ0tjRsIqHC92L3Q2Mi5ncm91cC1oaXN0b3J5L2ZpeHR1cmUwwIXl2AZCIwoTMjAwMDAwMDAwMDAwMDExQGxpZBCEm5vYBhgGKKDm5NgG",
+        "selfCopy": "+gHlAQoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMSyQGyBMUBChRhcHBsaWNhdGlvbi9wcm90b2J1ZhIgSNy4AtkMyG2kXZHgHQ4KjyVh828BF0djy3IbdekSlkoaIBERERERERERERERERERERERERERERERERERERERERERIiDysFn5LqOdJodxxqgAzOxUSj9DOKwA7kEldewnS2NGwiocL3YvdDYyLmdyb3VwLWhpc3RvcnkvZml4dHVyZTDAheXYBkIjChMyMDAwMDAwMDAwMDAwMTFAbGlkEISbm9gGGAYooObk2AY=",
+        "plaintext": "CqACClEKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA2Ih41NTExOTMzMzMzMzMzOjRAcy53aGF0c2FwcC5uZXQSogE6nwESD2FwcGxpY2F0aW9uL3BkZiIg/h2hSy+28V8DfF3EKCpbLepx3VYC0pw5YNi+4bQoZBgouWA6ILvVV17h76fwV4LnEqUBKft8rg8Xo8P4SVwvXc5u3OYRQgVhLnBkZkog/e/QKsxzB728n4nNMhUxmuDB2iniinDxPTvwQJujEL1SFi92L3Q2Mi43MTE4LTI0L2UyZS1kb2NYuN7k2AYY2P3k2AYgAioeNTUxMTkzMzMzMzMzMzo0QHMud2hhdHNhcHAubmV0CoEBCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTA1IhMyMDAwMDAwMDAwMDAwMTFAbGlkEhoqGAkAAAAAAIA3wBHNzMzMzExHwBoESGVyZRjk+eTYBiACKhMyMDAwMDAwMDAwMDAwMTFAbGlkCnUKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQARoUM0VCMDAwMDAwMDAwMDAwMDAxMDQiEzIwMDAwMDAwMDAwMDAwMUBsaWQSDgoMbWluZSwgcXVvdGVkGPD15NgGIAIqEzIwMDAwMDAwMDAwMDAwMUBsaWQKhgEKRgoXMTIwMzYzMDAwMDAwMDAwMDAxQGcudXMQABoUM0VCMDAwMDAwMDAwMDAwMDAxMDMiEzIwMDAwMDAwMDAwMDAzM0BsaWQSHyIdCgNBbmGCARVCRUdJTjpWQ0FSRApFTkQ6VkNBUkQY/PHk2AYgAioTMjAwMDAwMDAwMDAwMDMzQGxpZAqFAgpGChcxMjAzNjMwMDAwMDAwMDAwMDFAZy51cxAAGhQzRUIwMDAwMDAwMDAwMDAwMDEwMiITMjAwMDAwMDAwMDAwMDIyQGxpZBKdARqaARIKaW1hZ2UvanBlZxoDcGljIiA9908A3bY2A2UQOcBHSx95vTF2Md8ygFrtL1jV/vLKQCi5YEIgxaohAbkQ4ZxdJL7Obc9pfLIFoMyaYtm/0rN0Yhy0PZBKIK8b6BHmK3AGoSIH6knd5Np2Mth5hk9AkDK+zwsfLcU8Whgvdi90NjIuNzExOC0yNC9lMmUtaW1hZ2VguN7k2AYYiO7k2AYgAioTMjAwMDAwMDAwMDAwMDIyQGxpZApuCkYKFzEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzEAAaFDNFQjAwMDAwMDAwMDAwMDAwMTAxIhMyMDAwMDAwMDAwMDAwMTFAbGlkEgcKBWZpcnN0GKDm5NgGIAIqEzIwMDAwMDAwMDAwMDAxMUBsaWQ=",
+        "notice": {
+          "jid": "120363000000000001@g.us",
+          "id": "3EB04FC4730996F4A80AE1",
+          "message": "sgYlEiMKEzIwMDAwMDAwMDAwMDAxMUBsaWQQhJub2AYYBiig5uTYBg=="
+        },
+        "uploaded": [],
+        "phone": [],
+        "archiveWindow": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "devices": [
+      "200000000000011@lid",
+      "200000000000011:2@lid",
+      "200000000000001@lid",
+      "200000000000001:8@lid"
+    ],
+    "hash": "2:FwwjZw"
+  },
+  {
+    "devices": [
+      "5511911111111@s.whatsapp.net",
+      "5511911111111:4@s.whatsapp.net",
+      "5511900000001:3@s.whatsapp.net",
+      "5511911111111:9@hosted"
+    ],
+    "hash": "2:a7Wwzk"
+  },
+  {
+    "devices": [
+      "5511922222222@s.whatsapp.net"
+    ],
+    "hash": "2:cAMZ+W"
+  }
+]

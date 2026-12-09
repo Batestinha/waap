@@ -1,0 +1,196 @@
+{
+  "message": {
+    "conversation": 1,
+    "senderKeyDistributionMessage": 2,
+    "messageContextInfo": 35
+  },
+  "kinds": {
+    "imageMessage": {
+      "field": 3,
+      "allowed": {
+        "directPath": 11,
+        "mediaKey": 8,
+        "mediaKeyTimestamp": 12,
+        "fileSha256": 4,
+        "fileEncSha256": 9,
+        "fileLength": 5,
+        "mimetype": 2,
+        "caption": 3,
+        "width": 7,
+        "height": 6,
+        "jpegThumbnail": 16
+      },
+      "required": [
+        11,
+        8,
+        4,
+        9
+      ],
+      "viewOnce": 25,
+      "isLive": 0,
+      "contextInfo": 17
+    },
+    "videoMessage": {
+      "field": 9,
+      "allowed": {
+        "directPath": 13,
+        "mediaKey": 6,
+        "mediaKeyTimestamp": 14,
+        "fileSha256": 3,
+        "fileEncSha256": 11,
+        "fileLength": 4,
+        "mimetype": 2,
+        "caption": 7,
+        "width": 10,
+        "height": 9,
+        "seconds": 5,
+        "gifPlayback": 8,
+        "jpegThumbnail": 16
+      },
+      "required": [
+        13,
+        6,
+        3,
+        11
+      ],
+      "viewOnce": 20,
+      "isLive": 0,
+      "contextInfo": 17
+    },
+    "ptvMessage": {
+      "field": 66,
+      "allowed": {
+        "directPath": 13,
+        "mediaKey": 6,
+        "mediaKeyTimestamp": 14,
+        "fileSha256": 3,
+        "fileEncSha256": 11,
+        "fileLength": 4,
+        "mimetype": 2,
+        "caption": 7,
+        "width": 10,
+        "height": 9,
+        "seconds": 5,
+        "gifPlayback": 8,
+        "jpegThumbnail": 16
+      },
+      "required": [
+        13,
+        6,
+        3,
+        11
+      ],
+      "viewOnce": 20,
+      "isLive": 0,
+      "contextInfo": 17
+    },
+    "audioMessage": {
+      "field": 8,
+      "allowed": {
+        "directPath": 9,
+        "mediaKey": 7,
+        "mediaKeyTimestamp": 10,
+        "fileSha256": 3,
+        "fileEncSha256": 8,
+        "fileLength": 4,
+        "mimetype": 2,
+        "seconds": 5,
+        "ptt": 6,
+        "waveform": 19
+      },
+      "required": [
+        9,
+        7,
+        3,
+        8
+      ],
+      "viewOnce": 21,
+      "isLive": 0,
+      "contextInfo": 17
+    },
+    "documentMessage": {
+      "field": 7,
+      "allowed": {
+        "directPath": 10,
+        "mediaKey": 7,
+        "mediaKeyTimestamp": 11,
+        "fileSha256": 4,
+        "fileEncSha256": 9,
+        "fileLength": 5,
+        "mimetype": 2,
+        "caption": 20,
+        "fileName": 8,
+        "title": 3,
+        "pageCount": 6,
+        "jpegThumbnail": 16
+      },
+      "required": [
+        10,
+        7,
+        4,
+        9
+      ],
+      "viewOnce": 0,
+      "isLive": 0,
+      "contextInfo": 17
+    },
+    "stickerMessage": {
+      "field": 26,
+      "allowed": {
+        "directPath": 8,
+        "mediaKey": 4,
+        "mediaKeyTimestamp": 10,
+        "fileSha256": 2,
+        "fileEncSha256": 3,
+        "fileLength": 9,
+        "mimetype": 5,
+        "width": 7,
+        "height": 6,
+        "isAnimated": 13
+      },
+      "required": [
+        8,
+        4,
+        2,
+        3
+      ],
+      "viewOnce": 0,
+      "isLive": 0,
+      "contextInfo": 17
+    },
+    "contactMessage": {
+      "field": 4,
+      "allowed": {
+        "displayName": 1,
+        "vcard": 16
+      },
+      "required": [],
+      "viewOnce": 0,
+      "isLive": 0,
+      "contextInfo": 17
+    },
+    "locationMessage": {
+      "field": 5,
+      "allowed": {
+        "degreesLatitude": 1,
+        "degreesLongitude": 2,
+        "name": 3,
+        "address": 4,
+        "url": 5,
+        "jpegThumbnail": 16
+      },
+      "required": [],
+      "viewOnce": 0,
+      "isLive": 6,
+      "contextInfo": 17
+    },
+    "extendedTextMessage": {
+      "field": 6,
+      "allowed": {},
+      "required": [],
+      "viewOnce": 30,
+      "isLive": 0,
+      "contextInfo": 17
+    }
+  }
+}

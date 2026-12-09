@@ -24,6 +24,17 @@ import {
 import { createBridgeProtocolSocket, type BridgeIqResponse } from './protocol/bridgeProtocolSocket';
 import type { ProtocolSocket } from './protocol/protocolSocket';
 import { readBusinessCatalog } from './protocol/businessCatalog';
+import {
+  groupHistoryMessageCount,
+  skippedGroupHistoryBundle,
+  type ArchivedGroupHistoryMessage,
+  type GroupHistoryArchiveCoverage,
+  type GroupHistoryMessageSources,
+  type ReadArchivedGroupHistory,
+  type SendGroupHistoryBundleOptions,
+  type SendGroupHistoryBundleResult,
+  type SendGroupHistoryBundleSkipReason
+} from './groupHistoryBundle';
 import { normalizePairingPhoneNumber } from './clientFactory';
 import { acceptedPairingCode } from './pairingCode';
 import { assertStickerSendable, whatsappOutboundMimeType } from './mediaMimeType';
@@ -38,7 +49,9 @@ import { preparePollContent } from './pollContract';
 import type {
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
+  AddParticipantWithHistoryResult,
   AddParticipantResult,
+  GroupHistoryMessageCount,
   RequiredGroupCreatorAddResult,
   RequiredGroupCreatorAddClaim,
   RequiredGroupCreatorAddClaimMode,
@@ -126,6 +139,7 @@ import {
   quotePolicyFromQuotedMessageId
 } from './transportTypes';
 import {
+  findTransportRateLimitError,
   isDefinitelyNotSentTransportError,
   isPrivateAddressUnavailableTransportError,
   isTransportProviderUnavailableError,
@@ -174,6 +188,8 @@ interface WhatsmeowRpcAdapterOptions {
   nativeGroupMutationPacer?: NativeGroupMutationPacer | undefined;
   /** Where the former provider kept the community mutation ledger, read until the daemon holds one. */
   legacyCommunityLedgerDirectory?: string | undefined;
+  /** The chat archive, which keeps group messages across restarts, for native history shares. */
+  readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
 }
 
 const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
@@ -185,6 +201,72 @@ const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
 /** HTTP allowance on top of a bridged request's own WhatsApp timeout. */
 const WHATSMEOW_PROTOCOL_IQ_HTTP_MARGIN_MS = 5_000;
+/** A history share step reads the group and may ask the phone for older messages. */
+const GROUP_HISTORY_STEP_TIMEOUT_MS = 60_000;
+/** The send uploads the bundle and waits for both acknowledgements (15 s each). */
+const GROUP_HISTORY_SEND_TIMEOUT_MS = 90_000;
+/** Archived files a share may upload again: per file, in all, and in time (as the former provider). */
+const ARCHIVED_MEDIA_MAX_FILE_BYTES = 16 * 1024 * 1024;
+const ARCHIVED_MEDIA_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+const ARCHIVED_MEDIA_UPLOAD_BUDGET_MS = 90_000;
+const ARCHIVED_MEDIA_UPLOAD_TIMEOUT_MS = 30_000;
+
+interface GroupHistoryAudienceResponse {
+  skippedReason?: SendGroupHistoryBundleSkipReason | undefined;
+  shareToken?: string | undefined;
+  audience?: {
+    receivers: string[];
+    joinTime: number;
+    addressingMode: string;
+    maxMessages: number;
+    windowSeconds: number;
+    disappearing: boolean;
+  } | undefined;
+  cachedEligible?: number | undefined;
+}
+
+interface GroupHistoryPrepareResponse {
+  skippedReason?: SendGroupHistoryBundleSkipReason | undefined;
+  archivedMediaToUpload?: string[] | undefined;
+  messageSources?: GroupHistoryMessageSources | undefined;
+}
+
+interface GroupHistoryUploadedMedia {
+  id: string;
+  directPath: string;
+  mediaKey: string;
+  fileSha256: string;
+  fileEncSha256: string;
+  fileLength: number;
+  mediaKeyTimestamp: number;
+}
+
+interface GroupHistorySendResponse {
+  skippedReason?: SendGroupHistoryBundleSkipReason | undefined;
+  historyReceiverCount?: number | undefined;
+  nonHistoryReceiverCount?: number | undefined;
+  sharedMessageCount?: number | undefined;
+  messageSources?: GroupHistoryMessageSources | undefined;
+  archiveCoverage?: GroupHistoryArchiveCoverage | undefined;
+  bundleMessageId?: string | undefined;
+  noticeMessageId?: string | undefined;
+}
+
+/** An archived record as the daemon's share reads it: the file itself stays with the runtime. */
+function groupHistoryArchivedRow(row: ArchivedGroupHistoryMessage) {
+  return {
+    id: row.id,
+    fromMe: row.fromMe,
+    timestamp: Math.floor(row.timestamp.getTime() / 1000),
+    ...(row.authorWid ? { authorWid: row.authorWid } : {}),
+    text: row.text,
+    ...(row.media ? { media: {
+      kind: row.media.kind,
+      mimeType: row.media.mimeType,
+      ...(row.media.filename ? { filename: row.media.filename } : {})
+    } } : {})
+  };
+}
 const WHATSMEOW_APP_STATE_STATUS_TIMEOUT_MS = 5_000;
 export const WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS = 5_000;
 
@@ -401,6 +483,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private protocolSocketState: { generation: number; socket: ProtocolSocket } | undefined;
   private readonly identityAddresses: WhatsmeowRpcAdapterOptions['identityAddresses'];
   private readonly community: CommunityOperations;
+  private readonly groupHistoryMutations: NativeGroupMutationPacer;
+  private readonly readArchivedGroupHistory: ReadArchivedGroupHistory | undefined;
   private readonly expectedAccountPhoneNumber: string | undefined;
   private readonly createNewDevice: boolean;
 
@@ -420,6 +504,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.restartRuntime = options.restartRuntime ?? (() => process.exit(75));
     this.identityAddresses = options.identityAddresses;
     const nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
+    this.groupHistoryMutations = nativeGroupMutations;
+    this.readArchivedGroupHistory = options.readArchivedGroupHistory;
     const legacyLedgerDirectory = options.legacyCommunityLedgerDirectory ?? config.WA_BAILEYS_AUTH_PATH ?? '';
     this.community = new CommunityOperations({
       providerId: 'whatsmeow',
@@ -1626,8 +1712,127 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     );
   }
 
-  canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
-    return this.unsupported('canSendGroupHistoryBundle');
+  /** Whether WhatsApp lets this account share recent messages with members it adds to the group. */
+  async canSendGroupHistoryBundle(chatId: string): Promise<boolean> {
+    if (!chatId.endsWith('@g.us')) return false;
+    const response = await this.request<{ enabled?: boolean }>(
+      'POST', '/v1/group-history/gate', { chatId }, WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS, false, 'canSendGroupHistoryBundle'
+    );
+    return response.enabled === true;
+  }
+
+  async sendGroupHistoryBundle(
+    chatId: string,
+    participantWids: string[],
+    options: SendGroupHistoryBundleOptions
+  ): Promise<SendGroupHistoryBundleResult> {
+    const count = groupHistoryMessageCount(options.selectedMessageCount);
+    const requested = [...new Set(participantWids)];
+    if (!requested.length) {
+      return { ...skippedGroupHistoryBundle(chatId, [], count, 'no-participants'), providerId: 'whatsmeow' };
+    }
+    return this.groupHistoryMutations.run(() => this.shareGroupHistory(chatId, requested, count));
+  }
+
+  /**
+   * The native history share: the daemon reads the audience and selects and sends the bundle; the
+   * runtime adds what only it holds, the chat archive and its retained files. The same steps, limits
+   * and results as the share the former Baileys provider sent.
+   */
+  private async shareGroupHistory(
+    chatId: string,
+    requested: string[],
+    count: GroupHistoryMessageCount,
+    addStartedAt?: number
+  ): Promise<SendGroupHistoryBundleResult> {
+    const skip = (reason: SendGroupHistoryBundleSkipReason, messageSources?: GroupHistoryMessageSources) => ({
+      ...skippedGroupHistoryBundle(chatId, requested, count, reason),
+      providerId: 'whatsmeow' as const,
+      ...(messageSources ? { messageSources } : {})
+    });
+    const audience = await this.request<GroupHistoryAudienceResponse>(
+      'POST', '/v1/group-history/audience',
+      { chatId, requested, ...(addStartedAt !== undefined ? { addStartedAt } : {}) },
+      GROUP_HISTORY_STEP_TIMEOUT_MS, false, 'sendGroupHistoryBundle'
+    );
+    if (audience.skippedReason || !audience.shareToken || !audience.audience) {
+      return skip(audience.skippedReason ?? 'history-disabled');
+    }
+    const { joinTime, windowSeconds, maxMessages, disappearing } = audience.audience;
+    const limit = Math.min(count, maxMessages);
+    // An archived record does not carry the live expiration, so a group with disappearing messages reads none.
+    let archivedRows: ArchivedGroupHistoryMessage[] = [];
+    let archiveRead = false;
+    if (this.readArchivedGroupHistory && !disappearing && (audience.cachedEligible ?? 0) < limit) {
+      try {
+        archivedRows = await this.readArchivedGroupHistory(chatId, {
+          since: new Date((joinTime - windowSeconds) * 1000), until: new Date(joinTime * 1000), limit
+        });
+        archiveRead = true;
+      } catch (error) {
+        logger.warn({ chatId, error: errorMessage(error) }, 'Could not read the chat archive for the native history share');
+      }
+    }
+    const prepared = await this.request<GroupHistoryPrepareResponse>(
+      'POST', '/v1/group-history/prepare',
+      { shareToken: audience.shareToken, count, archived: archivedRows.map(groupHistoryArchivedRow), archiveRead },
+      GROUP_HISTORY_STEP_TIMEOUT_MS, false, 'sendGroupHistoryBundle'
+    );
+    if (prepared.skippedReason) return skip(prepared.skippedReason, prepared.messageSources);
+    const uploadedMedia = await this.uploadArchivedGroupHistoryMedia(chatId, prepared.archivedMediaToUpload ?? [], archivedRows);
+    const sent = await this.request<GroupHistorySendResponse>(
+      'POST', '/v1/group-history/send', { shareToken: audience.shareToken, uploadedMedia },
+      GROUP_HISTORY_SEND_TIMEOUT_MS, false, 'sendGroupHistoryBundle'
+    );
+    if (sent.skippedReason) return skip(sent.skippedReason, sent.messageSources);
+    return {
+      chatId,
+      requestedParticipantWids: requested,
+      selectedMessageCount: count,
+      historyReceiverCount: sent.historyReceiverCount ?? 0,
+      nonHistoryReceiverCount: sent.nonHistoryReceiverCount ?? 0,
+      ...(sent.sharedMessageCount !== undefined ? { sharedMessageCount: sent.sharedMessageCount } : {}),
+      ...(sent.messageSources ? { messageSources: sent.messageSources } : {}),
+      ...(sent.archiveCoverage ? { archiveCoverage: sent.archiveCoverage } : {}),
+      providerId: 'whatsmeow',
+      ...(sent.bundleMessageId ? { bundleMessageId: sent.bundleMessageId } : {}),
+      ...(sent.noticeMessageId ? { noticeMessageId: sent.noticeMessageId } : {})
+    };
+  }
+
+  /** Newest first, within the per-file, total and time budgets. A failed upload leaves that record out. */
+  private async uploadArchivedGroupHistoryMedia(
+    chatId: string,
+    ids: readonly string[],
+    rows: readonly ArchivedGroupHistoryMessage[]
+  ): Promise<GroupHistoryUploadedMedia[]> {
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const uploaded: GroupHistoryUploadedMedia[] = [];
+    const deadline = Date.now() + ARCHIVED_MEDIA_UPLOAD_BUDGET_MS;
+    let bytes = 0;
+    for (const id of ids) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || bytes >= ARCHIVED_MEDIA_MAX_TOTAL_BYTES) break;
+      const media = byId.get(id)?.media;
+      if (!media) continue;
+      const maxBytes = Math.min(ARCHIVED_MEDIA_MAX_FILE_BYTES, ARCHIVED_MEDIA_MAX_TOTAL_BYTES - bytes);
+      try {
+        if (media.sizeBytes !== undefined && media.sizeBytes > maxBytes) continue;
+        const file = await media.read();
+        if (!file?.length || file.length > maxBytes) continue;
+        const upload = await this.request<Omit<GroupHistoryUploadedMedia, 'id'>>(
+          'POST', `/v1/media/upload?kind=${encodeURIComponent(media.kind)}`, new Uint8Array(file),
+          Math.min(ARCHIVED_MEDIA_UPLOAD_TIMEOUT_MS, remaining), false, 'sendGroupHistoryBundle'
+        );
+        uploaded.push({ id, ...upload });
+        bytes += file.length;
+      } catch (error) {
+        logger.warn({ chatId, kind: media.kind, error: errorMessage(error) },
+          'Could not upload an archived file for the native history share');
+        if (findTransportRateLimitError(error)) break;
+      }
+    }
+    return uploaded;
   }
 
   async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
@@ -1783,8 +1988,94 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return normalized;
   }
 
-  addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
-    return this.unsupported('addParticipantsWithHistory');
+  /**
+   * Adds members and sends them the group's recent messages, as WhatsApp does when an admin adds someone with history.
+   * A member who cannot be added directly (403) gets an invitation instead, and no history.
+   */
+  async addParticipantsWithHistory(
+    chatId: string,
+    participantWids: string[],
+    options: AddParticipantsWithHistoryOptions
+  ): Promise<AddParticipantsWithHistoryResult> {
+    const requested = [...new Set(participantWids)];
+    if (!requested.length) return { chatId, participants: [] };
+    if (!await this.canSendGroupHistoryBundle(chatId)) throw new Error('WhatsApp group-history sender is not enabled for this group.');
+    const count = groupHistoryMessageCount(options.selectedMessageCount);
+    const addedAfter = Math.floor(Date.now() / 1000);
+    const participants: AddParticipantWithHistoryResult[] = [];
+    let rateLimit: TransportRateLimitError | undefined;
+    const nativeMutationPacing = await this.nativeGroupMutationPolicy();
+    for (const participantWid of requested) {
+      let row: { participantWid?: string; statusCode?: number; message?: string; isInviteV4Sent?: boolean };
+      try {
+        row = await this.request(
+          'POST', '/v1/groups/participants/add',
+          {
+            chatId,
+            participantWid,
+            autoSendInviteV4: options.autoSendInviteV4 !== false,
+            ...(options.comment ? { inviteComment: options.comment } : {}),
+            nativeMutationPacing
+          },
+          nativeGroupMutationRequestTimeoutMs(nativeMutationPacing, 2), false, 'addParticipantsWithHistory'
+        );
+      } catch (error) {
+        rateLimit = findTransportRateLimitError(error) ?? undefined;
+        if (!rateLimit) throw error;
+        participants.push({ participantWid, code: 429, message: rateLimit.message, isInviteV4Sent: false, historyRequested: false });
+        break;
+      }
+      const code = Number(row.statusCode ?? 200);
+      if (code === 429) {
+        rateLimit = new TransportRateLimitError({
+          providerId: 'whatsmeow', method: 'addParticipantsWithHistory', source: 'provider', outcome: 'rejected',
+          message: row.message || `WhatsApp rate-limited participant ${participantWid}.`
+        });
+        participants.push({ participantWid, code: 429, message: rateLimit.message, isInviteV4Sent: false, historyRequested: false });
+        break;
+      }
+      const isInviteV4Sent = row.isInviteV4Sent === true;
+      participants.push({
+        participantWid,
+        code: Number.isFinite(code) ? code : 200,
+        isInviteV4Sent,
+        historyRequested: false,
+        // A refused add whose invitation could not be sent says why, as before.
+        ...(code === 403 && options.autoSendInviteV4 !== false && !isInviteV4Sent && row.message
+          ? { message: `Not added. The invitation was not sent: ${row.message}` } : {})
+      });
+    }
+    for (const participantWid of requested.slice(participants.length)) {
+      participants.push({ participantWid, isInviteV4Sent: false, historyRequested: false });
+    }
+    const added = participants.filter((participant) => participant.code === 200).map((participant) => participant.participantWid);
+    let history: SendGroupHistoryBundleResult | undefined;
+    let historyFailure: string | undefined;
+    if (added.length && !rateLimit) {
+      try {
+        // The audience check reads the group's server record, so it only counts members the add really joined.
+        const delivered = await this.groupHistoryMutations.run(() => this.shareGroupHistory(chatId, added, count, addedAfter));
+        if (!delivered.skippedReason && delivered.historyReceiverCount === added.length) {
+          history = { ...delivered, requestedParticipantWids: added };
+        } else {
+          historyFailure = delivered.skippedReason ?? 'incomplete recipient confirmation';
+        }
+      } catch (error) {
+        // The members were added; report that even when the history could not be confirmed.
+        rateLimit = findTransportRateLimitError(error) ?? undefined;
+        historyFailure = errorMessage(error);
+      }
+    }
+    const result: AddParticipantsWithHistoryResult = {
+      chatId,
+      participants: participants.map((participant) => ({
+        ...participant,
+        ...(participant.code === 200 && historyFailure ? { message: `Added. History delivery unconfirmed: ${historyFailure}` } : {}),
+        historyRequested: history !== undefined && added.includes(participant.participantWid)
+      })),
+      ...(history ? { history } : {})
+    };
+    return rateLimit ? observeTransportRateLimit(result, rateLimit) : result;
   }
 
   async removeParticipant(chatId: string, participantWid: string): Promise<void> {
@@ -2575,7 +2866,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         method,
         signal: controller.signal
       };
-      if (body !== undefined) {
+      if (body instanceof Uint8Array) {
+        init.headers = { 'content-type': 'application/octet-stream' };
+        init.body = body;
+      } else if (body !== undefined) {
         init.headers = { 'content-type': 'application/json' };
         init.body = JSON.stringify(body);
       }
