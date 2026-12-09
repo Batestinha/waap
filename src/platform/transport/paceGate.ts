@@ -18,6 +18,7 @@ import {
   PrivateMessageHeldError,
   groupMessageTargetChatId,
   isGroupMessageOperation,
+  isReachoutTimelockError,
   privateSendTargetChatId,
   type PrivateMessageSafety
 } from './privateMessageSafety';
@@ -483,6 +484,7 @@ export class PaceGate {
       return await operation();
     } catch (error) {
       if (privateChatId) await safety.noteSendFailure(error);
+      if (isReachoutTimelockError(error)) await safety.noteReachoutTimelock({ active: true });
       await this.noteRateLimit(method, error);
       throw error;
     }

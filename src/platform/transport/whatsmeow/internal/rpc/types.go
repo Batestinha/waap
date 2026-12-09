@@ -48,6 +48,7 @@ type Event struct {
 	PollVote           *PollVoteUpdate                   `json:"pollVote,omitempty"`
 	ObjectStateUpdate  *ObjectStateUpdate                `json:"objectStateUpdate,omitempty"`
 	ParticipantChange  *NormalizedParticipantChangeEvent `json:"participantChange,omitempty"`
+	ReachoutTimelock   *ReachoutTimelock                 `json:"reachoutTimelock,omitempty"`
 }
 
 type PendingMessage struct {
@@ -917,4 +918,12 @@ type SyncChatHistoryResponse struct {
 	Requested bool   `json:"requested"`
 	Started   bool   `json:"started"`
 	Error     string `json:"error,omitempty"`
+}
+
+// ReachoutTimelock is WhatsApp's notice that it time-locked (or released) this account for messaging people who never
+// wrote to it (WABP pace gate, 12-09). EndsAt is RFC 3339, empty when WhatsApp gave no end.
+type ReachoutTimelock struct {
+	Active          bool   `json:"active"`
+	EndsAt          string `json:"endsAt,omitempty"`
+	EnforcementType string `json:"enforcementType,omitempty"`
 }

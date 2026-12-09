@@ -192,6 +192,8 @@ interface WhatsmeowRpcAdapterOptions {
   legacyCommunityLedgerDirectory?: string | undefined;
   /** The chat archive, which keeps group messages across restarts, for native history shares. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
+  /** WhatsApp's notice that it time-locked (or released) messaging people who never wrote; the pace gate holds them. */
+  onReachoutTimelock?: ((lock: { active: boolean; endsAt?: number | undefined }) => void | Promise<void>) | undefined;
 }
 
 const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
@@ -355,6 +357,7 @@ interface RpcEvent {
   pollVote?: RpcPollVoteEvent | undefined;
   objectStateUpdate?: unknown;
   participantChange?: RpcParticipantChangeEvent | undefined;
+  reachoutTimelock?: { active?: unknown; endsAt?: unknown } | undefined;
 }
 
 interface PendingRpcMessage {
@@ -462,6 +465,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private readonly nativeGroupMutationPolicy: NativeGroupMutationPacingPolicyProvider;
   private readonly isIngressOpen: () => boolean;
   private readonly restartRuntime: () => void;
+  private readonly onReachoutTimelock: WhatsmeowRpcAdapterOptions['onReachoutTimelock'];
   private daemonProcess: ChildProcessWithoutNullStreams | undefined;
   private eventAbortController: AbortController | undefined;
   private eventStreamTask: Promise<void> | undefined;
@@ -547,6 +551,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
           : undefined
       })
     });
+    this.onReachoutTimelock = options.onReachoutTimelock;
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -2845,6 +2850,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       await this.handlers.onObjectStateUpdate?.(parseObjectStateUpdate(event.objectStateUpdate));
       return;
     }
+    if (event.type === 'reachout_timelock' && event.reachoutTimelock) {
+      const endsAt = typeof event.reachoutTimelock.endsAt === 'string' ? Date.parse(event.reachoutTimelock.endsAt) : Number.NaN;
+      await this.onReachoutTimelock?.({ active: event.reachoutTimelock.active === true, ...(Number.isFinite(endsAt) ? { endsAt } : {}) });
+      return;
+    }
     if (event.type === 'participant_change' && event.participantChange) {
       await this.handlers.onParticipantChange?.(normalizeRpcParticipantChange(event.participantChange));
       return;
@@ -2967,6 +2977,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         }
         if (isRpcErrorResponse(parsed) && parsed.code === 'group_not_member') {
           throw new TransportGroupNotMemberError(message);
+        }
+        if (isRpcErrorResponse(parsed) && parsed.code === 'reachout_timelock') {
+          // WhatsApp refused it (463): not sent. The pace gate pauses people who never wrote (cause.code).
+          throw new TransportDeliveryError(message, 'not_sent', 'delivery_rejected', { cause: parsed });
         }
         if (isRpcErrorResponse(parsed) && parsed.code === 'rate_overlimit') {
           throw new TransportRateLimitError({
