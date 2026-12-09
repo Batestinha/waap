@@ -512,11 +512,8 @@ export class IdentityAddressService {
   }
 
   /**
-   * Resolve the provider-specific address carried by group participant IQs.
-   *
-   * This is intentionally distinct from private-chat delivery. Baileys group
-   * mutations require the participant's PN JID even when the identity has a
-   * preferred LID for message delivery.
+   * Resolve the address carried by group participant IQs: the delivery address. (Baileys needed the PN JID
+   * here; it was removed on 12-09 and whatsmeow takes the preferred address.)
    */
   async resolveGroupParticipantAddress(
     wid: string,
@@ -525,17 +522,7 @@ export class IdentityAddressService {
     if (!isPrivateWid(wid)) {
       return wid;
     }
-    const resolution = await this.resolve(wid, providerId);
-    if (providerId !== 'baileys') {
-      return resolution.deliveryChatId;
-    }
-    const phoneWid = resolution.phoneWid;
-    if (!phoneWid) {
-      throw new Error(
-        `Authoritative number address is unavailable for Baileys group participant ${resolution.originalWid || wid}.`
-      );
-    }
-    return projectPhoneWid(phoneWid, providerId);
+    return (await this.resolve(wid, providerId)).deliveryChatId;
   }
 
   async resolveMentionAddress(wid: string, providerId: TransportProviderRuntimeId): Promise<string> {
