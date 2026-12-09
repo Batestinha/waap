@@ -17,14 +17,19 @@ interface Fixture {
   memberOf: Array<{ chatId: string; displayName: string }>;
   privateProfiles?: Array<string | null>;
   profiles: Record<string, string>;
+  /** Another crew bot's setup with the person, and whether this bot wrote to them for it. */
+  employer?: { acting: Fixture['acting']; memberOf: Fixture['memberOf']; privateProfiles?: Array<string | null> };
+  handedOff?: boolean;
 }
 
 function setup(input: Fixture) {
   let now = 1_000_000;
   const choices = new Map<string, { unitId: string | null; botProfileId: string; expiresAt: Date }>();
   const db = {
-    privateChatProfile: { findMany: vi.fn(async () => (input.privateProfiles ?? []).map((botProfileId) => ({ botProfileId }))) },
-    identityAccessRecord: { findMany: vi.fn(async () => input.memberOf.map((group) => ({ group }))) },
+    privateChatProfile: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string } }) =>
+      ((where.runtimeBindingId === 'mag' ? input.employer?.privateProfiles : input.privateProfiles) ?? []).map((botProfileId) => ({ botProfileId }))) },
+    identityAccessRecord: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string } }) =>
+      (where.runtimeBindingId === 'mag' ? input.employer?.memberOf ?? [] : input.memberOf).map((group) => ({ group }))) },
     unit: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => input.units.filter((unit) => where.id.in.includes(unit.id))) },
     botProfile: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
       where.id.in.filter((id) => input.profiles[id]).map((id) => ({ id, name: input.profiles[id]! }))) },
@@ -43,9 +48,10 @@ function setup(input: Fixture) {
   };
   const units = {
     profilesMode: async () => ({ v2: input.v2 ?? true }),
-    actingChats: async () => input.acting.map((chat) => ({ ...chat, unitName: null, isUnitRoot: false }))
+    actingChats: async (binding?: string) => (binding === 'mag' ? input.employer?.acting ?? [] : input.acting)
+      .map((chat) => ({ ...chat, unitName: null, isUnitRoot: false }))
   } as unknown as UnitResolver;
-  const resolver = new PrivateContextResolver(db as never, 'giz', units, () => now);
+  const resolver = new PrivateContextResolver(db as never, 'giz', units, () => now, async () => input.handedOff ? 'mag' : null);
   return { resolver, db, choices, advance: (ms: number) => { now += ms; } };
 }
 
@@ -67,6 +73,17 @@ const walkingClub: Fixture = {
 };
 
 describe('private contexts', () => {
+  it('adds the employer\'s contexts when this worker wrote to the person for it (a crew hand-off)', async () => {
+    const employer = { acting: [{ chatId: 'chess@g.us', botProfileId: 'chess', unitId: 'unit-chess' }], memberOf: [{ chatId: 'chess@g.us', displayName: 'Chess night' }] };
+    const alone = setup({ ...walkingClub, memberOf: [], employer });
+    expect(await alone.resolver.contextsFor('id-ana')).toEqual([]);
+    const handedOff = setup({ ...walkingClub, memberOf: [], employer, handedOff: true });
+    expect((await handedOff.resolver.contextsFor('id-ana')).map((context) => context.key)).toEqual(['GROUP:unit-chess:chess']);
+    // This bot staying out of the person's private chat wins over the hand-off.
+    const out = setup({ ...walkingClub, memberOf: [], employer, handedOff: true, privateProfiles: [null] });
+    expect(await out.resolver.contextsFor('id-ana')).toEqual([]);
+  });
+
   it('gives every profile of a community, each ungoverned group\'s profile and each private-only profile', async () => {
     const { resolver } = setup({ ...walkingClub, privateProfiles: ['helpdesk'] });
     expect(await resolver.contextsFor('id-ana')).toEqual([

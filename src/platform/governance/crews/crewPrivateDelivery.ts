@@ -196,3 +196,27 @@ export class CrewPrivateDelivery {
 export function rendezvous(chatId: string, bindingId: string): string {
   return createHash('sha256').update(`${chatId}\u0000${bindingId}`).digest('hex');
 }
+
+/** How long after a crew hand-off the worker still treats the person's private chat as the employer's (Bot Profiles v2). */
+export const CREW_HANDOFF_CONTEXT_MS = 14 * 24 * 60 * 60_000;
+
+/**
+ * The employer this worker most recently sent a handed-off private message to the person for, within
+ * CREW_HANDOFF_CONTEXT_MS; null when there is none. The person's chats are their identity's wid and aliases (phone
+ * number and @lid).
+ */
+export function crewHandOffEmployer(db: Pick<PrismaClient, 'waIdentity' | 'outboxMessage'>, workerBindingId: string, now: () => number = Date.now) {
+  return async (identityId: string): Promise<string | null> => {
+    const identity = await db.waIdentity.findUnique({ where: { id: identityId }, select: { wid: true, aliases: { select: { wid: true } } } });
+    if (!identity) return null;
+    const chats = [...new Set([identity.wid, ...identity.aliases.map((alias) => alias.wid)])];
+    const row = await db.outboxMessage.findFirst({
+      where: { runtimeBindingId: workerBindingId, chatId: { in: chats }, dedupeKey: { endsWith: CREW_HANDOFF_SUFFIX },
+        status: OutboxStatus.SENT, createdAt: { gte: new Date(now() - CREW_HANDOFF_CONTEXT_MS) } },
+      orderBy: { createdAt: 'desc' },
+      select: { payloadJson: true }
+    });
+    const marker = (row?.payloadJson as { crewReservation?: Partial<CrewReservationMarker> } | null | undefined)?.crewReservation;
+    return typeof marker?.employerBindingId === 'string' ? marker.employerBindingId : null;
+  };
+}

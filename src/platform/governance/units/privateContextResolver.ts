@@ -48,7 +48,12 @@ export class PrivateContextResolver {
     private readonly db: ContextDb,
     private readonly runtimeBindingId: string,
     private readonly units: UnitResolver,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    /**
+     * The crew bot this bot recently wrote to the person for (a crew hand-off of private messages), if any: its
+     * contexts with the person are this bot's too, so a reply to the handed-off message finds its plugin.
+     */
+    private readonly handOffFrom?: ((identityId: string) => Promise<string | null>) | undefined
   ) {}
 
   /** Forget cached contexts (after a membership sync, a profile change or a Governor layout change). */
@@ -67,24 +72,34 @@ export class PrivateContextResolver {
   }
 
   private async compute(identityId: string): Promise<PrivateContext[]> {
+    const own = await this.computeFor(this.runtimeBindingId, identityId);
+    if (own === null) return [];
+    const employer = await this.handOffFrom?.(identityId).catch(() => null);
+    const handedOff = employer && employer !== this.runtimeBindingId ? await this.computeFor(employer, identityId) ?? [] : [];
+    const merged = [...new Map([...own, ...handedOff].map((context) => [context.key, context])).values()];
+    return merged.sort((left, right) => sourceOrder(left.source) - sourceOrder(right.source) || left.label.localeCompare(right.label));
+  }
+
+  /** One bot's contexts with the person; null when that bot doesn't act in their private chat. */
+  private async computeFor(runtimeBindingId: string, identityId: string): Promise<PrivateContext[] | null> {
     const privateRows = await this.db.privateChatProfile.findMany({
-      where: { runtimeBindingId: this.runtimeBindingId, identityId },
+      where: { runtimeBindingId, identityId },
       select: { botProfileId: true },
       orderBy: { createdAt: 'asc' }
     });
     // A "doesn't act" row excludes everything else: this bot stays out of the person's private chat.
-    if (privateRows.some((row) => row.botProfileId === null)) return [];
+    if (privateRows.some((row) => row.botProfileId === null)) return null;
 
     const memberships = await this.db.identityAccessRecord.findMany({
       where: {
-        runtimeBindingId: this.runtimeBindingId, identityId, active: true,
+        runtimeBindingId, identityId, active: true,
         sourceKind: { in: [KnownAccessSourceKind.MANAGED_GROUP_MEMBER, KnownAccessSourceKind.MANAGED_GROUP_ADMIN] },
-        group: { is: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED } }
+        group: { is: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED } }
       },
       select: { group: { select: { chatId: true, displayName: true } } }
     });
     const memberChats = new Map(memberships.flatMap((row) => row.group ? [[row.group.chatId, row.group.displayName] as const] : []));
-    const acting = await this.units.actingChats();
+    const acting = await this.units.actingChats(runtimeBindingId);
     const unitIds = [...new Set(acting.filter((chat) => memberChats.has(chat.chatId) && chat.unitId).map((chat) => chat.unitId!))];
     const units = unitIds.length
       ? await this.db.unit.findMany({ where: { id: { in: unitIds } }, select: { id: true, kind: true, name: true } })
@@ -125,7 +140,7 @@ export class PrivateContextResolver {
         : context.source === 'COMMUNITY'
           ? `${unitName ?? context.unitId} · ${profileName.get(context.botProfileId) ?? context.botProfileId}`
           : profileName.get(context.botProfileId) ?? context.botProfileId
-    })).sort((left, right) => sourceOrder(left.source) - sourceOrder(right.source) || left.label.localeCompare(right.label));
+    }));
   }
 
   /** The person's remembered answer for a plugin (or for commands), while its context still exists. */

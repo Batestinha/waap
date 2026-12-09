@@ -84,7 +84,7 @@ import {
   getOutboxQueueName,
   type OutboxDeliveryQueue
 } from '../../platform/outbox/outboxDeliveryQueue';
-import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
+import { CrewPrivateDelivery, crewHandOffEmployer } from '../../platform/governance/crews/crewPrivateDelivery';
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
 import { cachedCrewRoleDrain, cachedCrewStanding, CrewRoleServingRecorder } from '../../platform/governance/crews/crewRoles';
 import { CrewRecycleTurn, CrewRoleReadinessPublisher } from '../../platform/governance/crews/crewRecycleTurn';
@@ -573,7 +573,8 @@ async function main(): Promise<void> {
   // Plugins name a unit (community or group); settings belong to the Bot Profile this bot uses there.
   const scopeSettings = new PluginScopeSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
   // Bot Profiles v2: a person's private contexts with this bot (none until v2 is on).
-  const privateContexts = new PrivateContextResolver(prisma, config.RUNTIME_BINDING_ID, new UnitResolver(prisma, config.RUNTIME_BINDING_ID));
+  const privateContexts = new PrivateContextResolver(prisma, config.RUNTIME_BINDING_ID, new UnitResolver(prisma, config.RUNTIME_BINDING_ID),
+    Date.now, crewHandOffEmployer(prisma, config.RUNTIME_BINDING_ID));
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }

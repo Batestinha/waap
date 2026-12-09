@@ -105,9 +105,9 @@ export class UnitResolver {
    * Bot Profiles v2: every group this bot acts in, with the profile it uses there and the chat's unit (null when the
    * chat belongs to no unit yet).
    */
-  async actingChats(): Promise<Array<{ chatId: string; botProfileId: string; unitId: string | null; unitName: string | null; isUnitRoot: boolean }>> {
+  async actingChats(runtimeBindingId: string = this.runtimeBindingId): Promise<Array<{ chatId: string; botProfileId: string; unitId: string | null; unitName: string | null; isUnitRoot: boolean }>> {
     const groups = await this.db.groupRegistry.findMany({
-      where: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false },
+      where: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false },
       select: { chatId: true, chatProfiles: { select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } },
       orderBy: { chatId: 'asc' }
     });
