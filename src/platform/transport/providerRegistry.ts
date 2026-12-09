@@ -1,6 +1,5 @@
 import {
-  BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES,
-  WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES,
+  WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES,
   type TransportMethodName
 } from './capabilities';
 
@@ -18,6 +17,11 @@ export interface TransportProviderMetadata {
 
 export const DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID = 'whatsmeow';
 const TEST_ONLY_TRANSPORT_PROVIDER_IDS = new Set(['mock']);
+/**
+ * Providers WABP no longer has. Stored settings and session rows may still name them; they are never primary,
+ * never linked. Baileys was removed on 12-09 after R1 moved its operations to whatsmeow.
+ */
+const RETIRED_TRANSPORT_PROVIDER_IDS: ReadonlySet<string> = new Set(['baileys']);
 
 export const BUILTIN_TRANSPORT_PROVIDERS = [
   {
@@ -27,16 +31,7 @@ export const BUILTIN_TRANSPORT_PROVIDERS = [
     primaryEligible: true,
     linkable: true,
     defaultOrder: 10,
-    capabilities: WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES
-  },
-  {
-    id: 'baileys',
-    label: 'Baileys',
-    kind: 'socket',
-    primaryEligible: true,
-    linkable: true,
-    defaultOrder: 20,
-    capabilities: BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES
+    capabilities: WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES
   },
   // The operator console's WhatsApp Web viewer: a linked device of its own, not a bot transport. It routes no
   // transport methods and the bot runtime never starts, pairs or logs it out; the viewer links it itself.
@@ -86,15 +81,21 @@ export function transportProviderDefaultOrder(providerId: string): number {
 }
 
 export function isPrimaryEligibleTransportProviderId(providerId: string): boolean {
-  return transportProviderMetadata(providerId)?.primaryEligible ?? !isTestOnlyTransportProviderId(providerId);
+  return transportProviderMetadata(providerId)?.primaryEligible
+    ?? (!isTestOnlyTransportProviderId(providerId) && !isRetiredTransportProviderId(providerId));
 }
 
 export function isLinkableTransportProviderId(providerId: string): boolean {
-  return transportProviderMetadata(providerId)?.linkable ?? !isTestOnlyTransportProviderId(providerId);
+  return transportProviderMetadata(providerId)?.linkable
+    ?? (!isTestOnlyTransportProviderId(providerId) && !isRetiredTransportProviderId(providerId));
 }
 
 function isTestOnlyTransportProviderId(providerId: string): boolean {
   return TEST_ONLY_TRANSPORT_PROVIDER_IDS.has(providerId);
+}
+
+export function isRetiredTransportProviderId(providerId: string): boolean {
+  return RETIRED_TRANSPORT_PROVIDER_IDS.has(providerId);
 }
 
 export function primaryEligibleTransportProviders(

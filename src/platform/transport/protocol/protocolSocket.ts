@@ -61,7 +61,7 @@ export interface ProtocolSocketUser {
  */
 export interface ProtocolSocket {
   /** The provider the session belongs to, for error and identity attribution. */
-  readonly providerId: 'baileys' | 'whatsmeow';
+  readonly providerId: 'whatsmeow';
   readonly user: ProtocolSocketUser | undefined;
   generateMessageTag(): string;
   query(node: ProtocolNode, timeoutMs?: number): Promise<ProtocolNode>;

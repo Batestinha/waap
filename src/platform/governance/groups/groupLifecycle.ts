@@ -177,7 +177,7 @@ export async function dismantleManagedGroup(input: {
       communityUnlinkSettled = true;
     } catch (error) {
       communityUnlinkFailed = errorMessage(error);
-      // Leaving as the last member can remove the subgroup before Baileys can
+      // Leaving as the last member can remove the subgroup before the transport can
       // verify the old link. A still-linked group must not be deleted locally.
       if (await communityLinkCleared(input.transport, input.chatId, linkedParentChatId)) {
         communityUnlinked = true;

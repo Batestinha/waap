@@ -6,7 +6,7 @@ export type TransportMethodName = {
   [K in keyof TransportAdapter]-?: NonNullable<TransportAdapter[K]> extends (...args: never[]) => unknown ? K : never;
 }[keyof TransportAdapter] & string;
 
-/** Native operations only the whatsmeow daemon implements (it once shared some with the retired WhatsApp Web provider). */
+/** Native operations of the whatsmeow daemon (it once shared some with the retired WhatsApp Web provider). */
 const WHATSMEOW_NATIVE_METHODS = [
   'sendNativeAlbumPart', 'sendNativePrompt', 'operateNativeAccount', 'operateNativeContact', 'operateNativeChatSettings',
   'operateNativeGroupSettings', 'canRenderNativeCarousel', 'sendNativeWebMessage', 'operateContact', 'operateChat'
@@ -186,395 +186,44 @@ export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
   'stop'
 ] as const satisfies readonly TransportMethodName[];
 
-// The community, catalog and group-history operations moved to whatsmeow on 12-09; Baileys no longer serves them.
-export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
-  'start',
-  'stop',
-  'requestPairingCode',
-  'unpair',
-  'sendText',
-  'sendPoll',
-  'getChatMessages',
-  'sendMedia',
-  'sendDocument',
-  'downloadMedia',
-  'downloadProfilePicture',
-  'deleteMessage',
-  'getCurrentBotWid',
-  'setAccountDisplayName',
-  'getKnownGroups',
-  'getKnownContacts',
-  'isKnownContact',
-  'createGroup',
-  'createCommunity',
-  'getGroupParticipants',
-  'getGroupCapabilities',
-  'addParticipant',
-  'removeParticipant',
-  'promoteParticipant',
-  'demoteParticipant',
-  'setGroupMemberTag',
-  'approveMembershipRequest',
-  'rejectMembershipRequest',
-  'setCommunityMemberAddEveryoneAllowed',
-  'setCommunityGroupCreateEveryoneAllowed',
-  'setGroupSubject',
-  'setGroupPicture',
-  'deleteGroupPicture',
-  'getGroupInviteCode',
-  'revokeGroupInvite',
-  'leaveGroup',
-  'sendScheduledEvent'
-] as const satisfies readonly TransportMethodName[];
+/**
+ * Routed methods no transport serves: the private probes of the retired WhatsApp Web provider. The whatsmeow
+ * daemon answers them as unsupported, so the router leaves them absent.
+ */
+export const UNSERVED_TRANSPORT_METHOD_NAMES = [
+  'getPrivateProbeStatuses'
+] as const satisfies readonly RoutedTransportMethodName[];
 
-export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES = [
-  'start',
-  'stop',
-  'requestPairingCode',
-  'unpair',
-  'getCurrentBotWid'
-] as const satisfies readonly TransportMethodName[];
+type UnservedTransportMethodName = (typeof UNSERVED_TRANSPORT_METHOD_NAMES)[number];
+const UNSERVED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(UNSERVED_TRANSPORT_METHOD_NAMES);
 
-export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
-  ...WHATSMEOW_NATIVE_METHODS,
-  'voteInPoll',
-  'deleteChat',
-  'sendScheduledEvent',
-  'getGroupMembershipRequests', 'joinGroupByInvite',
-  'start',
-  'stop',
-  'requestPairingCode',
-  'unpair',
-  'sendText',
-  'sendPoll',
-  'getPollSendReceipt',
-  'releasePollSendReceipt',
-  'releasePollSendReceiptsByOwner',
-  'reactivatePollSendHistoryOwner',
-  'getPollVotes',
-  'deleteArchiveShadows',
-  'pruneArchiveShadows',
-  'sendMedia',
-  'sendStickerPack',
-  'sendContacts',
-  'sendDocument',
-  'downloadMedia',
-  'downloadProfilePicture',
-  'deleteMessage',
-  'markMessageRead',
-  'editMessage',
-  'pinMessage',
-  'unpinMessage',
-  'getCurrentBotWid',
-  'setAccountDisplayName',
-  'syncChatHistory',
-  'prepareChatHistoryForArchive',
-  'getChatMessages',
-  'getChatHistoryForArchive',
-  'getPendingObjectStateUpdates',
-  'acknowledgeObjectStateUpdates',
-  'getQuotedMessageChain',
-  'getContactAliases',
-  'getKnownGroups',
-  'getKnownChats',
-  'getCommunityLinkedGroups',
-  'getKnownContacts',
-  'getUserProfileNames',
-  'isKnownContact',
-  'saveContactToAddressBook',
-  'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
-  'getAppStateStatus',
-  'createGroup',
-  'createCommunity',
-  'getGroupMetadataSnapshot',
-  'getGroupParticipants',
-  'getGroupParticipantSnapshot',
-  'getGroupCapabilities',
-  'addParticipant',
-  'claimRequiredGroupCreatorAdd',
-  'addRequiredGroupCreatorOnce',
-  'removeParticipant',
-  'promoteParticipant',
-  'demoteParticipant',
-  'approveMembershipRequest',
-  'rejectMembershipRequest',
-  'setGroupMessagesAdminsOnly',
-  'setGroupInfoAdminsOnly',
-  'setGroupAddMembersAdminsOnly',
-  'setGroupInviteLinkAdminsOnly',
-  'setGroupMembershipApprovalMode',
-  'setGroupDisappearingMessages',
-  'reconcileGroupSettings',
-  'setGroupSubject',
-  'setGroupDescription',
-  'setGroupPicture',
-  'deleteGroupPicture',
-  'getGroupInviteCode',
-  'revokeGroupInvite',
-  'leaveGroup',
-  'deactivateCommunity',
-  'setGroupMemberTag',
-  'setGroupHistoryShareMode',
-  'setGroupReportToAdminMode',
-  'setCommunityMemberAddEveryoneAllowed',
-  'setCommunityGroupCreateEveryoneAllowed',
-] as const satisfies readonly TransportMethodName[];
+/**
+ * Every routed method whatsmeow serves: all of them but the unserved ones. WABP runs on whatsmeow only; Baileys
+ * was removed on 12-09 after R1 moved its operations (tests/wa/whatsmeowCoverage.test.ts keeps the proof).
+ */
+export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES: readonly Exclude<RoutedTransportMethodName, UnservedTransportMethodName>[] =
+  TRANSPORT_METHOD_NAMES.filter((methodName): methodName is Exclude<RoutedTransportMethodName, UnservedTransportMethodName> =>
+    !UNSERVED_TRANSPORT_METHOD_NAME_SET.has(methodName));
 
-export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
-  ...WHATSMEOW_NATIVE_METHODS,
-  'canSendGroupHistoryBundle',
-  'sendGroupHistoryBundle',
-  'addParticipantsWithHistory',
-  'getBusinessCatalog',
-  'operateCommunitySuggestions',
-  'listCommunityGroupSuggestions',
-  'rejectCommunityGroupSuggestion',
-  'createCommunitySubgroupCandidate',
-  'probeCommunitySubgroupLink',
-  'rearmNeverAttemptedCommunitySubgroupLink',
-  'clearCommunityPendingInviteV4Participants',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup',
-  'voteInPoll',
-  'deleteChat',
-  'sendScheduledEvent',
-  'getGroupMembershipRequests', 'joinGroupByInvite',
-  'start',
-  'stop',
-  'requestPairingCode',
-  'unpair',
-  'sendText',
-  'sendPoll',
-  'getPollSendReceipt',
-  'releasePollSendReceipt',
-  'releasePollSendReceiptsByOwner',
-  'reactivatePollSendHistoryOwner',
-  'getPollVotes',
-  'deleteArchiveShadows',
-  'pruneArchiveShadows',
-  'sendMedia',
-  'sendStickerPack',
-  'sendContacts',
-  'sendDocument',
-  'downloadMedia',
-  'downloadProfilePicture',
-  'deleteMessage',
-  'markMessageRead',
-  'editMessage',
-  'pinMessage',
-  'unpinMessage',
-  'getCurrentBotWid',
-  'setAccountDisplayName',
-  'syncChatHistory',
-  'prepareChatHistoryForArchive',
-  'getChatMessages',
-  'getChatHistoryForArchive',
-  'getPendingObjectStateUpdates',
-  'acknowledgeObjectStateUpdates',
-  'getQuotedMessageChain',
-  'getContactAliases',
-  'getKnownGroups',
-  'getKnownChats',
-  'getCommunityLinkedGroups',
-  'getKnownContacts',
-  'getUserProfileNames',
-  'isKnownContact',
-  'saveContactToAddressBook',
-  'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
-  'getAppStateStatus',
-  'createGroup',
-  'createCommunity',
-  'getGroupMetadataSnapshot',
-  'getGroupParticipants',
-  'getGroupParticipantSnapshot',
-  'getGroupCapabilities',
-  'addParticipant',
-  'claimRequiredGroupCreatorAdd',
-  'addRequiredGroupCreatorOnce',
-  'removeParticipant',
-  'promoteParticipant',
-  'demoteParticipant',
-  'approveMembershipRequest',
-  'rejectMembershipRequest',
-  'setGroupMessagesAdminsOnly',
-  'setGroupInfoAdminsOnly',
-  'setGroupAddMembersAdminsOnly',
-  'setGroupInviteLinkAdminsOnly',
-  'setGroupMembershipApprovalMode',
-  'setGroupDisappearingMessages',
-  'reconcileGroupSettings',
-  'setGroupSubject',
-  'setGroupDescription',
-  'setGroupPicture',
-  'deleteGroupPicture',
-  'getGroupInviteCode',
-  'revokeGroupInvite',
-  'leaveGroup',
-  'deactivateCommunity',
-  'setGroupMemberTag',
-  'setGroupHistoryShareMode',
-  'setGroupReportToAdminMode',
-  'setCommunityMemberAddEveryoneAllowed',
-  'setCommunityGroupCreateEveryoneAllowed',
-] as const satisfies readonly TransportMethodName[];
-
-export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
-  ...WHATSMEOW_NATIVE_METHODS,
-  'canSendGroupHistoryBundle',
-  'sendGroupHistoryBundle',
-  'addParticipantsWithHistory',
-  'getBusinessCatalog',
-  'operateCommunitySuggestions',
-  'listCommunityGroupSuggestions',
-  'rejectCommunityGroupSuggestion',
-  'createCommunitySubgroupCandidate',
-  'probeCommunitySubgroupLink',
-  'rearmNeverAttemptedCommunitySubgroupLink',
-  'clearCommunityPendingInviteV4Participants',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup',
-  'voteInPoll',
-  'deleteChat',
-  'sendScheduledEvent',
-  'getGroupMembershipRequests', 'joinGroupByInvite',
-  'start',
-  'stop',
-  'requestPairingCode',
-  'unpair',
-  'sendText',
-  'sendPoll',
-  'getPollSendReceipt',
-  'releasePollSendReceipt',
-  'releasePollSendReceiptsByOwner',
-  'reactivatePollSendHistoryOwner',
-  'getPollVotes',
-  'deleteArchiveShadows',
-  'pruneArchiveShadows',
-  'syncChatHistory',
-  'prepareChatHistoryForArchive',
-  'getChatMessages',
-  'getChatHistoryForArchive',
-  'getPendingObjectStateUpdates',
-  'acknowledgeObjectStateUpdates',
-  'getQuotedMessageChain',
-  'sendMedia',
-  'sendStickerPack',
-  'sendContacts',
-  'sendDocument',
-  'downloadMedia',
-  'downloadProfilePicture',
-  'deleteMessage',
-  'markMessageRead',
-  'editMessage',
-  'pinMessage',
-  'unpinMessage',
-  'getCurrentBotWid',
-  'setAccountDisplayName',
-  'getContactAliases',
-  'getKnownGroups',
-  'getKnownChats',
-  'getCommunityLinkedGroups',
-  'getKnownContacts',
-  'getUserProfileNames',
-  'isKnownContact',
-  'saveContactToAddressBook',
-  'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
-  'getAppStateStatus',
-  'createGroup',
-  'createCommunity',
-  'getGroupMetadataSnapshot',
-  'getGroupParticipants',
-  'getGroupParticipantSnapshot',
-  'getGroupCapabilities',
-  'addParticipant',
-  'claimRequiredGroupCreatorAdd',
-  'addRequiredGroupCreatorOnce',
-  'removeParticipant',
-  'promoteParticipant',
-  'demoteParticipant',
-  'approveMembershipRequest',
-  'rejectMembershipRequest',
-  'setGroupMessagesAdminsOnly',
-  'setGroupInfoAdminsOnly',
-  'setGroupAddMembersAdminsOnly',
-  'setGroupInviteLinkAdminsOnly',
-  'setGroupMembershipApprovalMode',
-  'setGroupDisappearingMessages',
-  'reconcileGroupSettings',
-  'setGroupSubject',
-  'setGroupDescription',
-  'setGroupPicture',
-  'deleteGroupPicture',
-  'getGroupInviteCode',
-  'revokeGroupInvite',
-  'leaveGroup',
-  'deactivateCommunity',
-  'setGroupMemberTag',
-  'setGroupHistoryShareMode',
-  'setGroupReportToAdminMode',
-  'setCommunityMemberAddEveryoneAllowed',
-  'setCommunityGroupCreateEveryoneAllowed',
-] as const satisfies readonly TransportMethodName[];
+/** The same list under the name the image's dependency checks read from dist (ops/dependencies/*.test.mjs). */
+export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES;
 
 export const TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(TRANSPORT_METHOD_NAMES);
 export const OPTIONAL_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(OPTIONAL_TRANSPORT_METHOD_NAMES);
 export const TRANSPORT_LIFECYCLE_METHOD_NAME_SET = new Set<TransportMethodName>(TRANSPORT_LIFECYCLE_METHOD_NAMES);
-export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES);
-export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES);
-export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES);
-export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES);
-export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES);
+export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET: ReadonlySet<TransportMethodName> =
+  new Set<TransportMethodName>(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES);
+export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET;
 
-// Every operation Baileys once owned runs on whatsmeow (12-09). Nothing is fixed to Baileys any more.
-export const BAILEYS_OWNED_TRANSPORT_METHOD_NAMES = [] as const satisfies readonly TransportMethodName[];
+/**
+ * @deprecated Shim: only providerMethodCatalog.ts still reads it, and it goes with the console's provider-method
+ * page. Baileys serves nothing.
+ */
+export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET: ReadonlySet<TransportMethodName> = new Set<TransportMethodName>();
 
-export const BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(
-  BAILEYS_OWNED_TRANSPORT_METHOD_NAMES
-);
-
-export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
-  ...WHATSMEOW_NATIVE_METHODS,
-  'voteInPoll',
-  'deleteChat',
-  'getGroupMembershipRequests', 'joinGroupByInvite',
-  'getCommunityLinkedGroups',
-  'getUserProfileNames',
-  'getGroupMetadataSnapshot',
-  'markMessageRead',
-  'editMessage',
-  'pinMessage',
-  'unpinMessage',
-  'setGroupMessagesAdminsOnly',
-  'setGroupInfoAdminsOnly',
-  'setGroupAddMembersAdminsOnly',
-  'setGroupInviteLinkAdminsOnly',
-  'setGroupMembershipApprovalMode',
-  'setGroupDisappearingMessages',
-  'reconcileGroupSettings',
-  'setGroupDescription',
-  'claimRequiredGroupCreatorAdd',
-  'addRequiredGroupCreatorOnce',
-  'getBusinessCatalog',
-  'operateCommunitySuggestions',
-  'listCommunityGroupSuggestions',
-  'rejectCommunityGroupSuggestion',
-  'createCommunitySubgroupCandidate',
-  'probeCommunitySubgroupLink',
-  'rearmNeverAttemptedCommunitySubgroupLink',
-  'clearCommunityPendingInviteV4Participants',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup'
-] as const satisfies readonly TransportMethodName[];
-
-export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(
-  WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES
-);
-
+/** whatsmeow is the only transport: it owns every method it serves, and no provider policy moves one elsewhere. */
 export function transportMethodOwnerProviderId(methodName: TransportMethodName): TransportProviderId | undefined {
-  if (WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET.has(methodName)) {
-    return 'whatsmeow';
-  }
-  return BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET.has(methodName) ? 'baileys' : undefined;
+  return WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET.has(methodName) ? 'whatsmeow' : undefined;
 }
 
 export function transportMethodPolicyConfigurable(methodName: TransportMethodName): boolean {

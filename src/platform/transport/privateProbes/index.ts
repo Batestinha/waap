@@ -252,7 +252,7 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
 ];
 
 // Older direct adapter operations remain addressable for the console viewer. None is monitored: every transport
-// operation runs on a socket provider (group-history eligibility moved to Baileys on 12-06) and no bot runs Web.
+// operation runs on whatsmeow and no bot runs Web.
 const nativeProviderProbes = new Set<PrivateProbeId>([
   'group.historyBundle.check',
   'chat.historySync.request', 'community.create', 'community.linkedGroups.list',

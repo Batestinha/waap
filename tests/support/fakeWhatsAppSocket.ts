@@ -1,13 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import { vi, type Mock } from 'vitest';
 
 /**
  * A simulated WhatsApp session for the community tests: `query` answers the w:g2 create,
  * sub_groups, links, unlink and revoke stanzas, and `groupMetadata` answers metadata reads, from
- * one in-memory view of created groups and parent links. The Baileys tests wrap it in a fake
- * Baileys module (fakeBaileysModule); the whatsmeow tests answer the daemon's protocol bridge with
- * it (answerWithBaileysStyleSocket in fakeProtocolDaemon.ts).
+ * one in-memory view of created groups and parent links. The whatsmeow tests answer the daemon's
+ * protocol bridge with it (answerWithBaileysStyleSocket in fakeProtocolDaemon.ts). Its shape is the
+ * Baileys socket's: the community scenarios ran on Baileys first, and run on whatsmeow since 12-09.
  */
 export interface FakeWhatsAppSocketOptions {
   socketUser?: Record<string, unknown> | undefined;
@@ -63,10 +61,9 @@ export interface FakeWhatsAppSocket {
 }
 
 /**
- * Builds the bare simulated session without Baileys' makeWASocket. Pass `socket` to add the
- * session's methods to an existing object (the fake Baileys socket does). The methods look each
- * other up on the socket when called, so a test that replaces one (say communityLinkGroup) also
- * changes what `query` does for the matching stanza.
+ * Builds the simulated session. Pass `socket` to add the session's methods to an existing object.
+ * The methods look each other up on the socket when called, so a test that replaces one (say
+ * communityLinkGroup) also changes what `query` does for the matching stanza.
  */
 export function createFakeWhatsAppSocket(
   options: FakeWhatsAppSocketOptions = {},
@@ -315,129 +312,4 @@ export function baileysIqRejection(code: number, message: string): Error {
       headers: {}
     }
   });
-}
-
-export function fakeBaileysModule(
-  seenAuthState: Array<{ exists: boolean; registered?: unknown }>,
-  options: FakeWhatsAppSocketOptions & {
-    connectionUpdates?: unknown[] | unknown[][] | undefined;
-    authStateGates?: Array<Promise<void> | undefined> | undefined;
-    pairingUpdates?: unknown[] | undefined;
-    requestPairingCode?: (phoneNumber: string, requestOptions: unknown, creds: Record<string, unknown>) => Promise<string>;
-    fetchLatestWaWebVersion?: () => Promise<{ version: [number, number, number]; isLatest: boolean; error?: unknown }>;
-    participantUpdateStatus?: string | undefined;
-    participantUpdateResults?: Array<{ status?: string | number | undefined }> | undefined;
-    participantUpdateError?: unknown;
-  } = {}
-) {
-  const connectionUpdates = options.connectionUpdates ?? [{ qr: 'qr-for-pairing' }];
-  let socketStartCount = 0;
-  let authReadCount = 0;
-  return {
-    Browsers: {
-      ubuntu: vi.fn(() => ['Ubuntu', 'Chrome', '110'])
-    },
-    Curve: {
-      generateKeyPair: vi.fn(() => ({
-        public: Buffer.alloc(32, 1),
-        private: Buffer.alloc(32, 2)
-      }))
-    },
-    useMultiFileAuthState: vi.fn(async (authPath: string) => {
-      await options.authStateGates?.[authReadCount++];
-      mkdirSync(authPath, { recursive: true });
-      const credsPath = path.join(authPath, 'creds.json');
-      let creds: Record<string, unknown>;
-      if (existsSync(credsPath)) {
-        creds = JSON.parse(readFileSync(credsPath, 'utf8')) as Record<string, unknown>;
-        seenAuthState.push({ exists: true, registered: creds.registered });
-      } else {
-        creds = {};
-        seenAuthState.push({ exists: false });
-      }
-      const state = {
-        creds: {
-          noiseKey: { public: Buffer.from('noise-key') },
-          pairingEphemeralKeyPair: { public: Buffer.from('ephemeral-key') },
-          ...creds
-        },
-        keys: {
-          get: vi.fn(async () => ({})),
-          set: vi.fn(async () => undefined)
-        }
-      };
-      return {
-        state,
-        saveCreds: vi.fn(async () => {
-          writeFileSync(credsPath, JSON.stringify(state.creds));
-        })
-      };
-    }),
-    makeWASocket: vi.fn((config: { auth: { creds: Record<string, unknown> } }) => {
-      const updates = connectionUpdatesForStart(connectionUpdates, socketStartCount++);
-      const listeners = new Map<string, Array<(value: unknown) => void>>();
-      const emit = vi.fn((event: string, value: unknown) => {
-        for (const listener of listeners.get(event) ?? []) {
-          listener(value);
-        }
-      });
-      const socket: Record<string, unknown> = {};
-      createFakeWhatsAppSocket(options, socket);
-      Object.assign(socket, {
-        authState: config.auth,
-        ev: {
-          on: vi.fn((event: string, listener: (value: unknown) => void) => {
-            listeners.set(event, [...(listeners.get(event) ?? []), listener]);
-            if (event === 'connection.update') {
-              for (const update of updates) {
-                listener(update);
-              }
-            } else if (event === 'pairing.update') {
-              for (const update of options.pairingUpdates ?? []) {
-                listener(update);
-              }
-            }
-          }),
-          emit
-        },
-        end: vi.fn(async () => undefined),
-        logout: vi.fn(async () => undefined),
-        waitForSocketOpen: vi.fn(async () => undefined),
-        groupParticipantsUpdate: vi.fn(async () => {
-          if (options.participantUpdateError !== undefined) {
-            throw options.participantUpdateError;
-          }
-          return options.participantUpdateResults ?? [{ status: options.participantUpdateStatus ?? '200' }];
-        }),
-        groupRequestParticipantsUpdate: vi.fn(async () => {
-          if (options.participantUpdateError !== undefined) {
-            throw options.participantUpdateError;
-          }
-          return options.participantUpdateResults ?? [{ status: options.participantUpdateStatus ?? '200' }];
-        }),
-        requestPairingCode: vi.fn(async (phoneNumber: string, requestOptions: unknown) => {
-          const code = options.requestPairingCode
-            ? await options.requestPairingCode(phoneNumber, requestOptions, config.auth.creds)
-            : 'ABCD1234';
-          config.auth.creds.pairingCode = code;
-          emit('creds.update', config.auth.creds);
-          return code;
-        })
-      });
-      return socket;
-    }),
-    fetchLatestWaWebVersion: vi.fn(options.fetchLatestWaWebVersion ?? (async () => ({
-      version: [2, 3000, 1035194821],
-      isLatest: true
-    }))),
-    generateMessageIDV2: vi.fn(() => `create-key-${Date.now()}-${Math.random()}`),
-    jidEncode: vi.fn((phoneNumber: string, server: string) => `${phoneNumber}@${server}`)
-  } as never;
-}
-
-function connectionUpdatesForStart(connectionUpdates: unknown[] | unknown[][], startIndex: number): unknown[] {
-  const first = connectionUpdates[0];
-  return Array.isArray(first)
-    ? (connectionUpdates as unknown[][])[startIndex] ?? []
-    : connectionUpdates as unknown[];
 }

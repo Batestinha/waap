@@ -98,7 +98,6 @@ async function main(): Promise<void> {
     identityAddresses,
     groupControlPolicy: () => DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY,
     providerEventModes: {
-      ...(mode === 'link' && targetProviderId === 'baileys' ? { baileys: 'full' as const } : {}),
       ...(mode === 'link' && targetProviderId === 'web' ? { web: 'full' as const } : {})
     }
   });

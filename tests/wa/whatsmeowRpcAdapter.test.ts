@@ -3407,7 +3407,7 @@ describe('WhatsmeowRpcAdapter', () => {
   });
 
   it('advertises contextual sends for hybrid routing', () => {
-    const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'full', 'hybrid');
+    const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'full');
 
     expect(provider.capabilities.has('getGroupParticipants')).toBe(true);
     expect(provider.capabilities.has('getChatMessages')).toBe(true);

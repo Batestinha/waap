@@ -355,7 +355,7 @@ describe('createTransportRouter', () => {
     await stopping;
   });
 
-  it('routes stable calls to the primary provider and Web-only features to the Web provider', async () => {
+  it('routes every call to whatsmeow and never starts the Web viewer for one', async () => {
     const primary = new RecordingTransport('primary@mock');
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
@@ -375,25 +375,22 @@ describe('createTransportRouter', () => {
     const onReady = vi.fn();
 
     await transport.start({ onReady });
-    expect(webFeatures.calls).toEqual([]);
     await transport.sendText('chat@g.us', 'hello');
     await transport.deleteChat('chat@g.us');
-    expect(webFeatures.calls).toEqual([]);
-    await transport.setGroupMemberTag('chat@g.us', 'speaker');
+    await expect(transport.setGroupMemberTag('chat@g.us', 'speaker')).rejects.toBeInstanceOf(TransportCapabilityError);
 
     expect(onReady).toHaveBeenCalledWith('primary@mock', { providerId: 'whatsmeow' });
     expect(primary.calls).toEqual(['start', 'sendText:chat@g.us:hello', 'deleteChat:chat@g.us']);
-    expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
+    expect(webFeatures.calls).toEqual([]);
   });
 
-  it('does not let a never-settling Web history probe occupy the stable group-control lane', async () => {
+  it('does not let a never-settling history check occupy the stable group-control lane', async () => {
     let releaseHistoryProbe!: () => void;
     const historyProbeGate = new Promise<void>((resolve) => {
       releaseHistoryProbe = resolve;
     });
     const stable = new MockTransportAdapter('stable@mock');
-    const webFeatures = new MockTransportAdapter('web@mock');
-    const historyProbe = vi.spyOn(webFeatures, 'canSendGroupHistoryBundle').mockImplementation(async () => {
+    const historyProbe = vi.spyOn(stable, 'canSendGroupHistoryBundle').mockImplementation(async () => {
       await historyProbeGate;
       return true;
     });
@@ -402,14 +399,8 @@ describe('createTransportRouter', () => {
       {
         id: 'whatsmeow',
         adapter: stable,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getGroupParticipants']),
+        capabilities: transportCapabilitySet(['start', 'stop', 'getGroupParticipants', 'canSendGroupHistoryBundle']),
         eventMode: 'full'
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'canSendGroupHistoryBundle']),
-        eventMode: 'silent'
       }
     ], { mode: 'hybrid' });
 
@@ -457,91 +448,6 @@ describe('createTransportRouter', () => {
     await transport.stop();
   });
 
-  it('falls through incomplete whatsmeow and Baileys readback before accepting complete Web coverage', async () => {
-    const primary = new RecordingTransport('primary@mock', {
-      pollVotes: [],
-      pollCoverage: 'incomplete'
-    });
-    const baileysFeatures = new RecordingTransport('baileys@mock', {
-      pollVotes: [pollVote('poll-1', 'ignored@c.us', '1) Going', 1)],
-      pollCoverage: 'incomplete'
-    });
-    const webFeatures = new RecordingTransport('web@mock', {
-      pollVotes: [pollVote('poll-1', 'voter@c.us', '1) Going', 1)]
-    });
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
-        eventMode: 'full'
-      },
-      {
-        id: 'baileys',
-        adapter: baileysFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
-        eventMode: 'silent'
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
-        kind: 'web',
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid' });
-
-    await transport.start({});
-
-    await expect(transport.getPollVotes('poll-1')).resolves.toEqual({
-      pollWaMsgId: 'poll-1',
-      coverage: 'complete',
-      source: 'web@mock',
-      votes: [pollVote('poll-1', 'voter@c.us', '1) Going', 1)]
-    });
-    expect(primary.calls).toEqual(['start', 'getPollVotes:poll-1']);
-    expect(baileysFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
-    expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
-  });
-
-  it('falls back to a started socket feature provider for empty private primary history', async () => {
-    const primary = new RecordingTransport('primary@mock');
-    const baileysFeatures = new RecordingTransport('baileys@mock');
-    baileysFeatures.seedChatMessages('alice@s.whatsapp.net', [
-      message({
-        id: 'baileys-private-msg',
-        chatId: 'alice@s.whatsapp.net',
-        authorWid: 'alice@s.whatsapp.net',
-        senderWid: 'alice@s.whatsapp.net',
-        body: 'from baileys history',
-        context: 'private'
-      })
-    ]);
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
-        eventMode: 'full'
-      },
-      {
-        id: 'baileys',
-        adapter: baileysFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
-        eagerStart: true,
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid' });
-
-    await transport.start({});
-
-    await expect(transport.getChatMessages('alice@s.whatsapp.net', { limit: 20 })).resolves.toMatchObject([
-      { id: 'baileys-private-msg', body: 'from baileys history' }
-    ]);
-    expect(primary.calls).toEqual(['start', 'getChatMessages:alice@s.whatsapp.net:20']);
-    expect(baileysFeatures.calls).toEqual(['start', 'getChatMessages:alice@s.whatsapp.net:20']);
-  });
-
   it('does not start an idle feature provider to read back empty private primary history', async () => {
     const primary = new RecordingTransport('primary@mock');
     const idleFeatures = new RecordingTransport('feature@mock');
@@ -571,9 +477,9 @@ describe('createTransportRouter', () => {
 
   it('does not use feature readback for empty group primary history', async () => {
     const primary = new RecordingTransport('primary@mock');
-    const baileysFeatures = new RecordingTransport('baileys@mock');
-    baileysFeatures.seedChatMessages('group@g.us', [
-      message({ id: 'baileys-group-msg', chatId: 'group@g.us', body: 'group from baileys', context: 'group' })
+    const otherFeatures = new RecordingTransport('other@mock');
+    otherFeatures.seedChatMessages('group@g.us', [
+      message({ id: 'other-group-msg', chatId: 'group@g.us', body: 'group from another provider', context: 'group' })
     ]);
     const transport = createTransportRouter([
       {
@@ -583,8 +489,8 @@ describe('createTransportRouter', () => {
         eventMode: 'full'
       },
       {
-        id: 'baileys',
-        adapter: baileysFeatures,
+        id: 'other',
+        adapter: otherFeatures,
         capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
         eagerStart: true,
         eventMode: 'silent'
@@ -595,48 +501,7 @@ describe('createTransportRouter', () => {
 
     await expect(transport.getChatMessages('group@g.us', { limit: 20 })).resolves.toEqual([]);
     expect(primary.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
-    expect(baileysFeatures.calls).toEqual(['start']);
-    await expect(transport.getChatMessages('group@g.us', { limit: 20, requiredProviderId: 'baileys' }))
-      .resolves.toMatchObject([{ id: 'baileys-group-msg' }]);
-    expect(primary.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
-    expect(baileysFeatures.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
-  });
-
-  it('merges poll vote snapshots by voter and lets WhatsApp Web refresh primary cache entries', async () => {
-    const stalePrimaryVote = pollVote('poll-1', 'voter@c.us', undefined, undefined);
-    const currentWebVote = pollVote('poll-1', 'voter@c.us', '1) Going', 1);
-    const otherWebVote = pollVote('poll-1', 'other@c.us', '2) Maybe', 2);
-    const primary = new RecordingTransport('primary@mock', {
-      pollVotes: [stalePrimaryVote],
-      pollCoverage: 'incomplete'
-    });
-    const webFeatures = new RecordingTransport('web@mock', {
-      pollVotes: [currentWebVote, otherWebVote]
-    });
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
-        eventMode: 'full'
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'getPollVotes']),
-        kind: 'web',
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid' });
-
-    await transport.start({});
-
-    await expect(transport.getPollVotes('poll-1')).resolves.toEqual({
-      pollWaMsgId: 'poll-1',
-      coverage: 'complete',
-      source: 'web@mock',
-      votes: [currentWebVote, otherWebVote]
-    });
+    expect(otherFeatures.calls).toEqual(['start']);
   });
 
   it('keeps unsupported optional methods absent', () => {
@@ -682,14 +547,14 @@ describe('createTransportRouter', () => {
     const unacknowledged = new UnacknowledgedPairingTransport('primary@mock');
     const transport = createTransportRouter([
       {
-        id: 'baileys',
+        id: 'whatsmeow',
         adapter: unacknowledged,
         capabilities: transportCapabilitySet(['start', 'stop', 'requestPairingCode']),
         eventMode: 'full'
       }
-    ], { mode: 'hybrid', primaryProviderId: 'baileys' });
+    ], { mode: 'hybrid', primaryProviderId: 'whatsmeow' });
 
-    await expect(transport.requestProviderPairingCode?.('baileys', '+351 999 000 111')).rejects.toBeInstanceOf(
+    await expect(transport.requestProviderPairingCode?.('whatsmeow', '+351 999 000 111')).rejects.toBeInstanceOf(
       TransportPairingCodeNotAcknowledgedError
     );
   });
@@ -871,7 +736,7 @@ describe('createTransportRouter', () => {
     await expect(transport.setGroupMemberTag('chat@g.us', 'speaker')).rejects.toBeInstanceOf(TransportCapabilityError);
   });
 
-  it('falls back to a lower-ranked catalogued provider when the primary provider is unavailable', async () => {
+  it('does not fall back to another provider when whatsmeow is unavailable', async () => {
     const primary = new RecordingTransport('primary@mock', { unavailableSendText: true });
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
@@ -889,15 +754,13 @@ describe('createTransportRouter', () => {
       }
     ], { mode: 'hybrid' });
 
-    await expect(transport.sendText('chat@g.us', 'hello')).resolves.toMatchObject({
-      messageId: 'true_chat@g.us_mock-text-1_web@mock'
-    });
+    await expect(transport.sendText('chat@g.us', 'hello')).rejects.toBeInstanceOf(TransportProviderUnavailableError);
 
     expect(primary.calls).toEqual(['sendText:chat@g.us:hello']);
-    expect(webFeatures.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
+    expect(webFeatures.calls).toEqual([]);
   });
 
-  it('applies method provider preferences before the default provider order', async () => {
+  it('ignores method provider preferences: whatsmeow owns every method it serves', async () => {
     const primary = new RecordingTransport('primary@mock');
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
@@ -918,6 +781,7 @@ describe('createTransportRouter', () => {
       groupControlGovernor: createTestGroupControlGovernorRuntime(),
       mode: 'hybrid',
       methodPolicy: {
+        disabled: { whatsmeow: ['sendText'] },
         preferences: {
           sendText: ['web', 'whatsmeow']
         }
@@ -925,11 +789,11 @@ describe('createTransportRouter', () => {
     });
 
     await expect(transport.sendText('chat@g.us', 'hello')).resolves.toMatchObject({
-      messageId: 'true_chat@g.us_mock-text-1_web@mock'
+      messageId: 'true_chat@g.us_mock-text-1_primary@mock'
     });
 
-    expect(primary.calls).toEqual([]);
-    expect(webFeatures.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
+    expect(primary.calls).toEqual(['sendText:chat@g.us:hello']);
+    expect(webFeatures.calls).toEqual([]);
   });
 
   it('ignores provider policy that attempts to disable or redirect whatsmeow-owned community reads', async () => {
@@ -1027,18 +891,17 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('falls back to Baileys only when the primary createGroup provider is unavailable before dispatch', async () => {
-    const primary = new RecordingTransport('primary@mock', {
-      createGroupError: new TransportProviderUnavailableError(
-        'whatsmeow',
-        'Whatsmeow was unavailable before createGroup dispatch.'
-      )
-    });
-    const baileysFeatures = new RecordingTransport('baileys@mock');
+  it('keeps createGroup on whatsmeow when it is unavailable before dispatch', async () => {
+    const unavailable = new TransportProviderUnavailableError(
+      'whatsmeow',
+      'Whatsmeow was unavailable before createGroup dispatch.'
+    );
+    const primary = new RecordingTransport('primary@mock', { createGroupError: unavailable });
+    const otherFeatures = new RecordingTransport('other@mock');
     const resolveGroupParticipantAddress = vi.fn(async (
       wid: string,
-      providerId: TransportProviderRuntimeId
-    ) => providerId === 'baileys' ? 'voter@s.whatsapp.net' : wid);
+      _providerId: TransportProviderRuntimeId
+    ) => wid);
     const transport = createPlatformTransportRouter([
       {
         id: 'whatsmeow',
@@ -1047,8 +910,8 @@ describe('createTransportRouter', () => {
         eventMode: 'full'
       },
       {
-        id: 'baileys',
-        adapter: baileysFeatures,
+        id: 'other',
+        adapter: otherFeatures,
         capabilities: transportCapabilitySet(['start', 'stop', 'createGroup']),
         eventMode: 'silent'
       }
@@ -1064,22 +927,11 @@ describe('createTransportRouter', () => {
 
     await expect(transport.createGroup('Event Crew', ['voter@lid'], {
       autoSendInviteV4: true
-    })).resolves.toMatchObject({
-      chatId: 'mock-created-group-1@g.us',
-      title: 'Event Crew',
-      participants: {
-        'voter@s.whatsapp.net': {
-          statusCode: 200
-        }
-      }
-    });
+    })).rejects.toBe(unavailable);
 
     expect(primary.calls).toEqual(['createGroup:Event Crew:voter@lid']);
-    expect(baileysFeatures.calls).toEqual(['start', 'createGroup:Event Crew:voter@s.whatsapp.net']);
-    expect(resolveGroupParticipantAddress.mock.calls).toEqual([
-      ['voter@lid', 'whatsmeow'],
-      ['voter@lid', 'baileys']
-    ]);
+    expect(otherFeatures.calls).toEqual([]);
+    expect(resolveGroupParticipantAddress.mock.calls).toEqual([['voter@lid', 'whatsmeow']]);
   });
 
   it('does not replay an outcome-unknown createGroup failure through another socket', async () => {
@@ -1172,7 +1024,7 @@ describe('createTransportRouter', () => {
       providerId: TransportProviderRuntimeId
     ) => `${wid.split('@')[0]}@${providerId === 'web' ? 'c.us' : 's.whatsapp.net'}`);
     const transport = createPlatformTransportRouter([{
-      id: 'baileys',
+      id: 'whatsmeow',
       adapter: provider,
       capabilities: transportCapabilitySet([
         'addParticipant',
@@ -1220,7 +1072,7 @@ describe('createTransportRouter', () => {
       expect.objectContaining({ kind: 'rejectMembershipRequest', payload: { participantWid: 'member-8@s.whatsapp.net' } })
     ]);
     expect(resolveGroupParticipantAddress).toHaveBeenCalledTimes(8);
-    expect(resolveGroupParticipantAddress.mock.calls.every(([, providerId]) => providerId === 'baileys')).toBe(true);
+    expect(resolveGroupParticipantAddress.mock.calls.every(([, providerId]) => providerId === 'whatsmeow')).toBe(true);
   });
 
   it('preserves immutable IAS evidence for the required-creator claim and its frozen execute target', async () => {
@@ -1691,13 +1543,12 @@ describe('createTransportRouter', () => {
     expect(baileys.calls).toEqual([]);
   });
 
-  it('serializes community mutations across providers while ordinary sends remain available', async () => {
+  it('serializes community mutations while ordinary sends remain available', async () => {
     let releaseLink!: () => void;
     const linkGate = new Promise<void>((resolve) => {
       releaseLink = resolve;
     });
-    // whatsmeow owns the community mutations and serves the stable reads; the ordinary send goes
-    // through Baileys, so the mutation and the send still run on different providers.
+    // whatsmeow owns the community mutations, serves the stable reads and sends the ordinary message.
     const whatsmeowOwner: StableCommunityReadTransport = new StableCommunityReadTransport('whatsmeow@mock', {
       linkCommunityGroupGate: linkGate,
       onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
@@ -1705,7 +1556,6 @@ describe('createTransportRouter', () => {
       onCommunityUnlinkApplied: (childGroupJid, parentCommunityJid) =>
         whatsmeowOwner.observeUnlink(childGroupJid, parentCommunityJid)
     });
-    const baileys = new RecordingTransport('baileys@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
@@ -1713,24 +1563,13 @@ describe('createTransportRouter', () => {
         capabilities: transportCapabilitySet([
           'start',
           'stop',
+          'sendText',
           'getGroupMetadataSnapshot',
           'getCommunityLinkedGroups',
           'linkCommunityGroup',
           'unlinkCommunityGroup'
         ]),
         eventMode: 'full'
-      },
-      {
-        id: 'baileys',
-        adapter: baileys,
-        capabilities: transportCapabilitySet([
-          'start',
-          'stop',
-          'sendText',
-          'linkCommunityGroup',
-          'unlinkCommunityGroup'
-        ]),
-        eventMode: 'silent'
       }
     ], { mode: 'hybrid' });
 
@@ -1742,6 +1581,7 @@ describe('createTransportRouter', () => {
     const unlinking = transport.unlinkCommunityGroup('child@g.us', 'community@g.us');
 
     await expect(transport.sendText('other@g.us', 'unrelated')).resolves.toBeDefined();
+    expect(whatsmeowOwner.calls).toContain('sendText:other@g.us:unrelated');
     expect(whatsmeowOwner.calls.filter((call) =>
       call.startsWith('linkCommunityGroup:') || call.startsWith('unlinkCommunityGroup:')
     )).toEqual([
@@ -1759,10 +1599,6 @@ describe('createTransportRouter', () => {
       'linkCommunityGroup:child@g.us:community@g.us',
       'unlinkCommunityGroup:child@g.us:community@g.us'
     ]);
-    expect(baileys.calls).toContain('sendText:other@g.us:unrelated');
-    expect(baileys.calls.filter((call) =>
-      call.startsWith('linkCommunityGroup:') || call.startsWith('unlinkCommunityGroup:')
-    )).toEqual([]);
   });
 
   it('keeps the account quiet after an add falls back to a privacy invite', async () => {
@@ -1917,7 +1753,7 @@ describe('createTransportRouter', () => {
     expect(baileys.calls).toEqual([]);
   });
 
-  it('normalizes a raw structured feature-provider 429 and defers a different governed mutation', async () => {
+  it('normalizes a raw structured provider 429 and defers a different governed mutation', async () => {
     const rawRateLimit = { response: { status: 429 } };
     const provider = new MockTransportAdapter();
     const setTag = vi.spyOn(provider, 'setGroupMemberTag').mockRejectedValueOnce(rawRateLimit);
@@ -1925,22 +1761,15 @@ describe('createTransportRouter', () => {
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: new MockTransportAdapter(),
-        capabilities: transportCapabilitySet(['start', 'stop']),
-        eventMode: 'full'
-      },
-      {
-        id: 'web',
         adapter: provider,
         capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag', 'setGroupPicture']),
-        kind: 'web',
-        eventMode: 'silent'
+        eventMode: 'full'
       }
     ], { mode: 'hybrid' });
 
     await expect(transport.setGroupMemberTag('first@g.us', 'speaker')).rejects.toMatchObject({
       code: 'rate_overlimit',
-      providerId: 'web',
+      providerId: 'whatsmeow',
       method: 'setGroupMemberTag',
       source: 'provider',
       outcome: 'unknown',
@@ -2141,41 +1970,6 @@ describe('createTransportRouter', () => {
     expect(whatsmeowOwner.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
     expect(baileys.calls).toEqual([]);
     expect(webFeatures.calls).toEqual([]);
-  });
-
-  it('tries the next catalogued provider when a higher-ranked feature provider is unavailable', async () => {
-    const primary = new RecordingTransport('primary@mock');
-    const secondarySocket = new RecordingTransport('secondary@mock', { unavailableSetGroupMemberTag: true });
-    const webFeatures = new RecordingTransport('web@mock');
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
-        eventMode: 'full'
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
-        kind: 'web',
-        primaryEligible: false,
-        eventMode: 'silent'
-      },
-      {
-        id: 'whatsapp-rust',
-        adapter: secondarySocket,
-        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
-        kind: 'socket',
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid' });
-
-    await expect(transport.setGroupMemberTag('chat@g.us', 'speaker')).resolves.toBeUndefined();
-
-    expect(primary.calls).toEqual([]);
-    expect(secondarySocket.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
-    expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
   });
 
   it('routes pinning exclusively to the fixed whatsmeow owner', async () => {
@@ -2389,20 +2183,6 @@ describe('createTransportRouter', () => {
         { providerId: 'web', role: 'feature', ready: false, connected: false, state: 'idle', features: ['setGroupMemberTag'], effectiveFeatures: ['setGroupMemberTag'] }
       ]
     });
-
-    await transport.setGroupMemberTag('chat@g.us', 'speaker');
-    const startedStatus = await transport.getTransportStatus?.();
-
-    expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
-    expect(startedStatus).toMatchObject({
-      mode: 'hybrid',
-      activeProviderId: 'whatsmeow',
-      fallbackActive: false,
-      components: [
-        { providerId: 'whatsmeow', role: 'primary', ready: true, connected: true, features: ['sendText'], effectiveFeatures: ['sendText'] },
-        { providerId: 'web', role: 'feature', ready: true, connected: true, features: ['setGroupMemberTag'], effectiveFeatures: ['setGroupMemberTag'] }
-      ]
-    });
   });
 
   it('keeps a ready primary online when an eager feature provider cannot start', async () => {
@@ -2456,159 +2236,6 @@ describe('createTransportRouter', () => {
     });
   });
 
-  it('uses the configured socket provider as primary and starts all others lazily', async () => {
-    const whatsmeowFeatures = new RecordingTransport('whatsmeow@mock', {
-      statusProviderId: 'whatsmeow',
-      transportReady: true,
-      transportConnected: true,
-      transportState: 'ready'
-    });
-    const baileysPrimary = new RecordingTransport('baileys@mock', {
-      statusProviderId: 'baileys',
-      transportReady: true,
-      transportConnected: true,
-      transportState: 'ready'
-    });
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: whatsmeowFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
-        eventMode: 'silent'
-      },
-      {
-        id: 'baileys',
-        adapter: baileysPrimary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
-        eventMode: 'full'
-      }
-    ], { mode: 'hybrid', primaryProviderId: 'baileys' });
-
-    await transport.start({});
-    await transport.sendText('chat@g.us', 'hello');
-    await transport.setGroupMemberTag('chat@g.us', 'speaker');
-    const status = await transport.getTransportStatus?.();
-
-    expect(baileysPrimary.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
-    expect(whatsmeowFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
-    expect(status).toMatchObject({
-      mode: 'hybrid',
-      activeProviderId: 'baileys',
-      components: [
-        { providerId: 'baileys', role: 'primary', ready: true },
-        { providerId: 'whatsmeow', role: 'feature', ready: true }
-      ]
-    });
-  });
-
-  it('switches the primary socket provider at runtime', async () => {
-    const whatsmeowPrimary = new RecordingTransport('whatsmeow@mock', {
-      statusProviderId: 'whatsmeow',
-      transportReady: true,
-      transportConnected: true,
-      transportState: 'ready'
-    });
-    const baileysPrimary = new RecordingTransport('baileys@mock', {
-      statusProviderId: 'baileys',
-      transportReady: true,
-      transportConnected: true,
-      transportState: 'ready'
-    });
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: whatsmeowPrimary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText'])
-      },
-      {
-        id: 'baileys',
-        adapter: baileysPrimary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText'])
-      }
-    ], { mode: 'hybrid', primaryProviderId: 'whatsmeow' });
-    const onReady = vi.fn();
-
-    await transport.start({ onReady });
-    await transport.setPrimaryProviderId?.('baileys');
-    await transport.sendText('chat@g.us', 'hello from baileys');
-    const status = await transport.getTransportStatus?.();
-
-    expect(transport.getPrimaryProviderId?.()).toBe('baileys');
-    expect(onReady).toHaveBeenCalledWith('whatsmeow@mock', { providerId: 'whatsmeow' });
-    expect(onReady).toHaveBeenCalledWith('baileys@mock', { providerId: 'baileys' });
-    expect(whatsmeowPrimary.calls).toEqual(['start', 'stop']);
-    expect(baileysPrimary.calls).toEqual(['start', 'sendText:chat@g.us:hello from baileys']);
-    expect(status).toMatchObject({
-      mode: 'hybrid',
-      activeProviderId: 'baileys',
-      components: [
-        { providerId: 'baileys', role: 'primary', ready: true },
-        { providerId: 'whatsmeow', role: 'feature', ready: false, state: 'idle' }
-      ]
-    });
-  });
-
-  it('accepts a future socket provider binding as primary', async () => {
-    const futurePrimary = new RecordingTransport('future@mock', {
-      statusProviderId: 'wppconnect',
-      transportReady: true,
-      transportConnected: true,
-      transportState: 'ready'
-    });
-    const secondarySocket = new RecordingTransport('secondary@mock', {
-      statusProviderId: 'whatsapp-rust',
-      transportReady: true,
-      transportConnected: true,
-      transportState: 'ready'
-    });
-    const webFeatures = new RecordingTransport('web@mock', {
-      statusProviderId: 'web',
-      transportReady: true,
-      transportConnected: true,
-      transportState: 'ready'
-    });
-    const transport = createTransportRouter([
-      {
-        id: 'wppconnect',
-        adapter: futurePrimary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText'])
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
-        kind: 'web',
-        primaryEligible: false,
-        eventMode: 'silent'
-      },
-      {
-        id: 'whatsapp-rust',
-        adapter: secondarySocket,
-        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
-        kind: 'socket',
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid', primaryProviderId: 'wppconnect' });
-
-    await transport.start({});
-    await transport.sendText('chat@g.us', 'hello');
-    await transport.setGroupMemberTag('chat@g.us', 'speaker');
-    const status = await transport.getTransportStatus?.();
-
-    expect(futurePrimary.calls).toEqual(['start', 'sendText:chat@g.us:hello']);
-    expect(secondarySocket.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
-    expect(webFeatures.calls).toEqual([]);
-    expect(status).toMatchObject({
-      mode: 'hybrid',
-      activeProviderId: 'wppconnect',
-      components: [
-        { providerId: 'wppconnect', role: 'primary', ready: true },
-        { providerId: 'whatsapp-rust', role: 'feature', ready: true, effectiveFeatures: ['setGroupMemberTag'] },
-        { providerId: 'web', role: 'feature', ready: false, state: 'idle', effectiveFeatures: [] }
-      ]
-    });
-  });
-
   it('rejects non-primary-eligible providers as primary', () => {
     expect(() => createTransportRouter([
       {
@@ -2618,170 +2245,6 @@ describe('createTransportRouter', () => {
         primaryEligible: false
       }
     ], { mode: 'hybrid', primaryProviderId: 'web' })).toThrow('Primary transport provider web is not primary-eligible.');
-  });
-
-  it('stops a lazy Web feature provider after the configured idle timeout and restarts it on demand', async () => {
-    vi.useFakeTimers();
-    const primary = new RecordingTransport('primary@mock', {
-      statusProviderId: 'whatsmeow',
-      transportReady: true,
-      transportConnected: true,
-      transportState: 'ready'
-    });
-    const webFeatures = new RecordingTransport('web@mock', {
-      statusProviderId: 'web',
-      transportReady: true,
-      transportConnected: true,
-      transportState: 'ready'
-    });
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
-        eventMode: 'full'
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: 1000 });
-
-    try {
-      await transport.start({});
-      await transport.setGroupMemberTag('chat@g.us', 'speaker');
-      expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
-
-      await vi.advanceTimersByTimeAsync(999);
-      expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
-
-      await vi.advanceTimersByTimeAsync(1);
-      expect(webFeatures.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker', 'stop']);
-      await expect(transport.getTransportStatus?.()).resolves.toMatchObject({
-        components: [
-          { providerId: 'whatsmeow', ready: true, connected: true },
-          { providerId: 'web', ready: false, connected: false, state: 'idle' }
-        ]
-      });
-
-      await transport.setGroupMemberTag('chat@g.us', 'speaker-again');
-      expect(webFeatures.calls).toEqual([
-        'start',
-        'setGroupMemberTag:chat@g.us:speaker',
-        'stop',
-        'start',
-        'setGroupMemberTag:chat@g.us:speaker-again'
-      ]);
-    } finally {
-      await transport.stop();
-      vi.useRealTimers();
-    }
-  });
-
-  it('reschedules lazy Web feature provider idle teardown after repeated use', async () => {
-    vi.useFakeTimers();
-    const primary = new RecordingTransport('primary@mock');
-    const webFeatures = new RecordingTransport('web@mock');
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText']),
-        eventMode: 'full'
-      },
-      {
-        id: 'web',
-        adapter: webFeatures,
-        capabilities: transportCapabilitySet(['start', 'stop', 'setGroupMemberTag']),
-        eventMode: 'silent'
-      }
-    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: 1000 });
-
-    try {
-      await transport.start({});
-      await transport.setGroupMemberTag('chat@g.us', 'first');
-      await vi.advanceTimersByTimeAsync(750);
-      await transport.setGroupMemberTag('chat@g.us', 'second');
-      await vi.advanceTimersByTimeAsync(999);
-      expect(webFeatures.calls).toEqual([
-        'start',
-        'setGroupMemberTag:chat@g.us:first',
-        'setGroupMemberTag:chat@g.us:second'
-      ]);
-
-      await vi.advanceTimersByTimeAsync(1);
-      expect(webFeatures.calls).toEqual([
-        'start',
-        'setGroupMemberTag:chat@g.us:first',
-        'setGroupMemberTag:chat@g.us:second',
-        'stop'
-      ]);
-    } finally {
-      await transport.stop();
-      vi.useRealTimers();
-    }
-  });
-
-  it('protects active lazy Web calls and retries a failed idle stop', async () => {
-    vi.useFakeTimers();
-    const primary = new RecordingTransport('primary@mock');
-    const web = new RecordingTransport('web@mock');
-    const stop = vi.spyOn(web, 'stop').mockRejectedValueOnce(new Error('destroy failed'));
-    let finish: (available: boolean) => void = () => undefined;
-    const active = new Promise<boolean>((resolve) => { finish = resolve; });
-    const check = vi.spyOn(web, 'canSendGroupHistoryBundle').mockReturnValue(active);
-    const transport = createTransportRouter([
-      { id: 'whatsmeow', adapter: primary, capabilities: transportCapabilitySet(['start', 'stop']) },
-      { id: 'web', adapter: web, eventMode: 'silent', capabilities: transportCapabilitySet([
-        'start', 'stop', 'canSendGroupHistoryBundle'
-      ]) }
-    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: 1000 });
-
-    try {
-      await transport.start({});
-      const pending = transport.canSendGroupHistoryBundle('group@g.us');
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(check).toHaveBeenCalledTimes(1);
-      expect(stop).not.toHaveBeenCalled();
-      finish(true);
-      await pending;
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(stop).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(stop).toHaveBeenCalledTimes(2);
-      await expect(transport.canSendGroupHistoryBundle('group@g.us')).resolves.toBe(true);
-      expect(web.calls).toEqual(['start', 'stop', 'start']);
-    } finally {
-      await transport.stop();
-      vi.useRealTimers();
-    }
-  });
-
-  it.each([
-    { idleTimeout: 0, eventMode: 'silent' as const },
-    { idleTimeout: 1000, eventMode: 'full' as const }
-  ])('keeps Web running with idle timeout $idleTimeout and event mode $eventMode', async ({ idleTimeout, eventMode }) => {
-    vi.useFakeTimers();
-    const primary = new RecordingTransport('primary@mock');
-    const web = new RecordingTransport('web@mock');
-    const transport = createTransportRouter([
-      { id: 'whatsmeow', adapter: primary, capabilities: transportCapabilitySet(['start', 'stop']) },
-      { id: 'web', adapter: web, eventMode, capabilities: transportCapabilitySet([
-        'start', 'stop', 'setGroupMemberTag'
-      ]) }
-    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: idleTimeout });
-
-    try {
-      await transport.start({});
-      await transport.setGroupMemberTag('chat@g.us', 'speaker');
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(web.calls).toEqual(['start', 'setGroupMemberTag:chat@g.us:speaker']);
-    } finally {
-      await transport.stop();
-      vi.useRealTimers();
-    }
   });
 
   it('does not promote a Web feature provider when the whatsmeow event owner is not ready', async () => {

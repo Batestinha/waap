@@ -25,10 +25,11 @@ import {
 } from '../support/fakeWhatsAppSocket';
 
 /**
- * The community scenarios of baileysAdapter.test.ts, run on the whatsmeow adapter. Both adapters
- * host the same CommunityOperations; here it reaches the simulated WhatsApp (the fake socket the
- * Baileys tests use) through the daemon's protocol bridge, so every stanza, metadata read, privacy
- * token read and ledger write crosses the HTTP boundary the production daemon serves.
+ * The community suite: the community scenarios of the Baileys adapter tests (removed with Baileys on
+ * 12-09), run on the whatsmeow adapter. It hosts the CommunityOperations Baileys hosted; here it
+ * reaches the simulated WhatsApp (the fake socket the Baileys tests used) through the daemon's
+ * protocol bridge, so every stanza, metadata read, privacy token read and ledger write crosses the
+ * HTTP boundary the production daemon serves.
  *
  * Mapping from the Baileys tests: stanzas sent are read from `daemon.sent` (metadata reads appear
  * as w:g2 `query` stanzas), the ledger from the daemon instead of the auth-path file, Baileys
