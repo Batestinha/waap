@@ -204,11 +204,11 @@ describe('PluginScopeSettings keeps the event context for the profile', () => {
       clockFor: vi.fn(async () => ({ timezone: 'UTC' }) as never),
       listEnabledScopes: vi.fn(async () => [])
     };
-    const units = { profileForUnit: vi.fn(async () => 'profile-1') } as unknown as UnitResolver;
+    const units = { profileForUnit: vi.fn(async () => 'profile-1'), profileInContext: vi.fn(async () => 'profile-1') } as unknown as UnitResolver;
     const scoped = new PluginScopeSettings(units, settings);
     await withConfiguredTextLocale('unit-1', 'pt-PT', ['en'], () =>
       withScopeClockContext({ scopeId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.isEnabled('p', 'unit-1')));
-    expect(seen).toEqual([{ scopeId: 'profile-1', groupWid: 'g@g.us' }, { scopeId: 'profile-1', locale: 'pt-PT', fallbackLocales: ['en'] }]);
+    expect(seen).toEqual([{ scopeId: 'profile-1', groupWid: 'g@g.us', botProfileId: 'profile-1' }, { scopeId: 'profile-1', locale: 'pt-PT', fallbackLocales: ['en'] }]);
     await withScopeClockContext({ scopeId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.clockFor('unit-1'));
     expect(settings.clockFor).toHaveBeenCalledWith('profile-1', { scopeId: 'profile-1', groupWid: 'g@g.us' });
   });
