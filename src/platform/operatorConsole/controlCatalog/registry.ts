@@ -46,6 +46,7 @@ import { TRAFFIC_LIMITS_SETTING_KEY, trafficLimitsFromSetting, type TrafficLimit
 import type { TrafficLimitBounds } from '../../transport/trafficLimitBounds';
 import { pluginPackageControlDescriptors } from './pluginPackageControls';
 import { installedPluginPanelDescriptors } from './installedPluginPanels';
+import { pluginQueuePriorityDescriptors } from './pluginQueuePriorityControls';
 import type {
   ActionDescriptor,
   CatalogResponse,
@@ -1343,6 +1344,7 @@ export class ControlCatalogService {
           scopeClock: packageManifest.data.scopeClock
         }));
         controls.push(...installedPluginPanelDescriptors(packageManifest.data));
+        controls.push(...pluginQueuePriorityDescriptors(packageManifest.data));
         if (!packageManifest.data.configuration?.configuredMessages) {
           controls.push(messageCatalogControl(packageManifest.data.messageNamespace, packageManifest.data.pluginId));
         }

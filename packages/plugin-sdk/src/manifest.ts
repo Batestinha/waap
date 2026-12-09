@@ -1,10 +1,14 @@
 import { validateWorkspaceOwners, type WorkspaceCapability } from './workspace-capabilities';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { validatePluginConsoleOperations, type PluginConsoleOperationDeclaration } from './console-operations';
 import { validatePluginConfigurationMetadata, type PluginConfigurationMetadata } from './configuration';
 import { validatePluginAiTasks, type PluginAiTask } from './ai';
 import { validateMemberSubscriptions } from './member-subscriptions';
 import { scopeClockMetadataSchema, type ScopeClockMetadata } from './clock';
+
+/** A plugin's request for queue priority (PluginManifest.queuePriority). */
+export const pluginQueuePriorityDeclarationSchema = z.object({ reason: z.string().trim().min(1).max(300) }).strict();
+export type PluginQueuePriorityDeclaration = z.infer<typeof pluginQueuePriorityDeclarationSchema>;
 import { workflowActionDeclarationSchema, type WorkflowActionDeclaration } from './workflows';
 import type { MessageCatalog } from './i18n';
 import { isSemver, isSemverRange } from './semver';
@@ -339,6 +343,13 @@ export interface PluginManifest {
   configuration?: PluginConfigurationMetadata | undefined;
   aiTasks?: PluginAiTask[] | undefined;
   scopeClock?: ScopeClockMetadata | undefined;
+  /**
+   * Core API 0.3.80: asks for queue priority. Work this plugin starts (hooks, jobs, actions, outbox messages) then skips
+   * the account's pace: it never waits for it, though it still counts against it and WhatsApp's rate-limit pause still
+   * holds it. Nothing changes until an operator grants it to the plugin on an account (off by default). Meant for work
+   * a person is waiting on right now, such as a sign-in code. `reason` tells the operator why (shown next to the switch).
+   */
+  queuePriority?: PluginQueuePriorityDeclaration | undefined;
   pluginId: string;
   /**
    * The plugin's title, such as "Community Events". Plugins bundled into WABP
@@ -384,6 +395,7 @@ export interface PluginManifest {
 }
 
 export function validatePluginManifest(manifest: PluginManifest): PluginManifest {
+  if (manifest.queuePriority !== undefined) pluginQueuePriorityDeclarationSchema.parse(manifest.queuePriority);
   validateWorkspaceOwners([manifest]);
   validateMemberSubscriptions(manifest);
   validatePluginAiTasks(manifest.aiTasks, manifest.messageNamespace, manifest.coreApiRange);

@@ -15,6 +15,7 @@ import {
   validatePolicy as validateGroupControlGovernorPolicy,
   type GroupControlGovernorPolicy
 } from '../transport/groupControlGovernor';
+import { PLUGIN_QUEUE_PRIORITY_SETTING_KEY, grantsPluginQueuePriority } from '../transport/pluginQueuePriority';
 import {
   DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
   HUMAN_PACE_PRIVATE_KEYS,
@@ -316,6 +317,7 @@ export class RuntimeConfigService {
   private groupControlGovernorPolicyLoad: Promise<GroupControlGovernorPolicy> | undefined;
   private privateMessageSafetyPolicyCache: { value: PrivateMessageSafetyPolicy; expiresAtMs: number } | undefined;
   private privateMessageSafetyPolicyLoad: Promise<PrivateMessageSafetyPolicy> | undefined;
+  private pluginQueuePriorityCache: { value: unknown; expiresAtMs: number } | undefined;
   private readReceiptPolicyCache: { value: ReadReceiptPolicy; expiresAtMs: number } | undefined;
   private readReceiptPolicyLoad: Promise<ReadReceiptPolicy> | undefined;
   private nativeControlPolicyCache: { value: Promise<NativeControlPolicy>; expiresAtMs: number } | undefined;
@@ -451,6 +453,16 @@ export class RuntimeConfigService {
   async groupControlGovernorPolicy(): Promise<GroupControlGovernorPolicy> {
     const [setting, limits] = await Promise.all([this.findSetting(GROUP_CONTROL_GOVERNOR_SETTING_KEY), this.trafficLimits()]);
     return groupControlGovernorPolicyFromSetting(setting?.valueJson, limits);
+  }
+
+  /** Whether an operator granted the plugin queue priority on this account (pluginQueuePriority.ts). Off by default. */
+  async pluginHasQueuePriorityGrant(pluginId: string): Promise<boolean> {
+    const ttlMs = this.hotCacheTtlMs();
+    if (!this.pluginQueuePriorityCache || ttlMs <= 0 || this.pluginQueuePriorityCache.expiresAtMs <= this.now()) {
+      const setting = await this.findSetting(PLUGIN_QUEUE_PRIORITY_SETTING_KEY);
+      this.pluginQueuePriorityCache = { value: setting?.valueJson, expiresAtMs: this.now() + Math.max(0, ttlMs) };
+    }
+    return grantsPluginQueuePriority(this.pluginQueuePriorityCache.value, pluginId);
   }
 
   async cachedGroupControlGovernorPolicy(): Promise<GroupControlGovernorPolicy> {

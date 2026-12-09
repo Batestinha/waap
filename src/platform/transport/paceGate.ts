@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { TRANSPORT_METHOD_NAME_SET, type RoutedTransportMethodName } from './capabilities';
 import type { GroupControlBudgetStore, GroupControlPaceClass } from './groupControlBudgetStore';
+import { currentBotSendOrigin } from '../delivery/sendOrigin';
 import { CACHED_GROUP_READS, type CachedGroupRead, type GroupSnapshotCache } from './groupSnapshotCache';
 import {
   GroupControlGovernorClosedError,
@@ -296,6 +297,11 @@ export interface PaceGateOptions {
   policy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   /** Group snapshots (groupSnapshotCache.ts): the four group reads answered from what was read in the last 5 minutes. */
   snapshots?: GroupSnapshotCache | undefined;
+  /**
+   * Whether a plugin has queue priority on this account (declared and granted; pluginQueuePriority.ts). Work started by
+   * a plugin that has it runs at the critical tier.
+   */
+  pluginQueuePriority?: ((pluginId: string) => boolean | Promise<boolean>) | undefined;
   /** The bot's own address, to tell whether another bot's member list shows it (local, no WhatsApp call). */
   currentBotWid?: (() => Promise<string | undefined>) | undefined;
   logger?: { info(object: unknown, message: string): void; warn(object: unknown, message: string): void } | undefined;
@@ -330,6 +336,15 @@ export class PaceGate {
   }
 
   /** The tier a call runs at: the highest of the caller's context, a host-only login-code marker and an interactive read. */
+  /** Critical when the plugin that started this work has queue priority on the account. */
+  private async withPluginPriority(tier: PaceTier): Promise<PaceTier> {
+    if (tier === 'critical' || !this.options.pluginQueuePriority) return tier;
+    const pluginId = currentBotSendOrigin()?.pluginId;
+    if (!pluginId) return tier;
+    const granted = await Promise.resolve(this.options.pluginQueuePriority(pluginId)).catch(() => false);
+    return granted ? 'critical' : tier;
+  }
+
   tierFor(method: string, args: readonly unknown[]): PaceTier {
     let tier: PaceTier = higherTier('background', currentPaceTier());
     const optionsIndex = sendOptionsIndex(method);
@@ -342,7 +357,7 @@ export class PaceGate {
   async run(method: RoutedTransportMethodName | ControlName, args: readonly unknown[], operation: () => Promise<unknown>): Promise<unknown> {
     if (this.closed) throw new PaceGateClosedError(this.options.accountId);
     const rule = resolvePaceRule(method, args);
-    const tier = this.tierFor(method, args);
+    const tier = await this.withPluginPriority(this.tierFor(method, args));
     if (rule.lane === 'governed') {
       // The governor queues it, obeys WhatsApp's stop and records a rate limit on its own.
       const read = readOptions(method, args);

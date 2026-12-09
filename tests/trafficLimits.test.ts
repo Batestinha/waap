@@ -132,8 +132,9 @@ describe('traffic limit controls', () => {
   const limits = builtinControls.filter((control) => control.id.startsWith(TRAFFIC_LIMIT_CONTROL_PREFIX));
 
   it('offer a lowest and a highest allowed value for every traffic setting, each asking first', () => {
-    expect(traffic).toHaveLength(38);
-    expect(limits).toHaveLength(76);
+    // 12-09: + media downloads, read receipts and typing (one every, at once).
+    expect(traffic).toHaveLength(44);
+    expect(limits).toHaveLength(88);
     for (const control of traffic) {
       if (control.storage.kind !== 'runtime-setting') continue;
       const policy = TRAFFIC_LIMITED_SETTING_KEYS[control.storage.key]!;

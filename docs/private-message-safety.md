@@ -111,7 +111,10 @@ It keeps its own pace. The 6-hour pause for new people after a private-message r
 **Priority, not exceptions.** User, 2026-12-09: "formalize exemption by giving the queue priority rules".
 Every call runs at a tier (`pace.ts`):
 - **critical**: system work that must not wait (the host's login codes and their explanation) and plugins an
-  operator has granted queue priority (off by default). It never waits for the pace, skips "one message until
+  operator has granted queue priority. A plugin asks for it in its manifest (`queuePriority: { reason }`); the console
+  then shows a switch for it under Queue priority, per account, off by default, asking first. The gate tells a
+  plugin's work by its send origin (hooks, jobs, actions, outbox messages), and grants it only while the loaded plugin
+  still asks. It never waits for the pace, skips "one message until
   they reply", and still counts: the bucket may go below zero, so everything else slows down to make up for
   it. WhatsApp's stop still holds it.
 - **interactive**: direct requests, which are commands, the assistant, operator console actions, replies queued as
