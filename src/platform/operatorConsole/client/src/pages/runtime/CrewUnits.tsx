@@ -30,7 +30,7 @@ export function CrewUnits(props: { crewId: string; botNames: Record<string, stri
   return <Space direction="vertical" size="middle" className="full-width">
     {!props.profilesV2 ? <Alert type="info" showIcon message="Bot Profiles is off: communities and groups are shown as they will be once it is switched on." /> : null}
     {units.map(unit => <Card key={unit.id ?? 'none'} size="small" className="crew-card"
-      title={<Space wrap>{unit.name}{unit.kind ? <Tag color={unit.kind === 'COMMUNITY' ? 'blue' : undefined}>{unit.kind === 'COMMUNITY' ? 'Community' : 'Group'}</Tag> : null}</Space>}
+      title={<Space wrap>{unit.name}{unit.kind ? <Tag {...(unit.kind === 'COMMUNITY' ? { color: 'blue' } : {})}>{unit.kind === 'COMMUNITY' ? 'Community' : 'Group'}</Tag> : null}</Space>}
       extra={unit.id ? <Typography.Text type="secondary">{unit.members} {unit.members === 1 ? 'member' : 'members'}</Typography.Text> : null}>
       <Table<UnitChat> size="small" pagination={unit.chats.length > 12 ? { pageSize: 12 } : false} rowKey="chatId" dataSource={unit.chats} columns={[
         { title: 'Chat', render: (_, chat) => <Space wrap>{chat.displayName}{chat.origin && ORIGIN[chat.origin] ? <Tag>{ORIGIN[chat.origin]}</Tag> : null}</Space> },
