@@ -12,7 +12,7 @@ import {
   capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, roleConditions, rowRoleFields, sampleContext, stageVisible, stepStates, summaryBadges,
   textDefinition, withVariableSets, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent, type VariableSetOffer
 } from './model';
-import { useRowKeys } from './rowKeys';
+import { useRowKeys } from '../../components/rowKeys';
 import { FieldGroup, RowRoleSwitches, type FieldProps, type RemoveRowRequest } from './fields';
 import { PreviewBlocks, StageIcon, type PreviewSource } from './previews';
 

@@ -16,7 +16,7 @@ import {
   capabilityKey, fieldVisible, followIdFrom, newRow, optionsFor, rowRoleEligible, setRowRole, splitAdvanced, summaryBadges,
   type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path
 } from './model';
-import { useRowKeys } from './rowKeys';
+import { useRowKeys } from '../../components/rowKeys';
 import { endpointUrl } from './endpoints';
 
 export type PermissionRenderer = (props: { pluginId: string; action: string; savedAction: string; label: string; itemKey: string;

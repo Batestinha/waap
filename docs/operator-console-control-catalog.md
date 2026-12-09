@@ -267,7 +267,11 @@ draws exactly as before, and v2 words in a v1 layout are refused.
   `idFrom`), so the console never builds a React key from it: rows, cards and
   timeline steps keep their own keys, and IDs only tell which row is which when
   rows are added, removed or moved. A plugin cannot make a field lose focus by
-  how it names or derives its IDs.
+  how it names or derives its IDs. The schema settings form does the same for
+  key/value objects (a key being typed is never the row's key, and a row whose
+  key is cleared for a moment stays). Both use `useRowKeys`
+  (`client/src/components/rowKeys.ts`); a test fails on any key built from row
+  data in either editor.
 - **Previews** are WhatsApp surfaces rendered from the item's texts with the
   editor's sample event, counted against each surface's limit: `message`,
   `reply` (the member's sample answer), `poll`, `group`, `card`,

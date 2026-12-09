@@ -2,6 +2,7 @@ import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/confi
 import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { TranslationPreview } from './ConfiguredTextContext';
 import { TemplateMentionScopeContext } from './TemplateMentionEditor';
+import { useRowKeys } from './rowKeys';
 import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
@@ -685,27 +686,30 @@ function KeyValueObjectInput(props: {
   onChange: (value: Record<string, unknown>) => void;
   onCommit: (value: Record<string, unknown>) => void;
 }): ReactElement {
-  const rows = Object.entries(props.value).map(([key, value]) => ({ key, value: scalarText(value) }));
-  const update = (index: number, patch: Partial<{ key: string; value: string }>, commit = false) => {
-    const nextRows = rows.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row);
+  const fromValue = Object.entries(props.value).map(([key, value]) => ({ key, value: scalarText(value) }));
+  // The rows as typed: a key may be empty for a moment while it is retyped, and the row must not vanish meanwhile.
+  // A change from outside (another value, a reload) replaces them.
+  const [rows, setRows] = useState(fromValue);
+  const valueKey = JSON.stringify(objectFromRows(fromValue));
+  useEffect(() => {
+    setRows((current) => JSON.stringify(objectFromRows(current)) === valueKey ? current : fromValue);
+  }, [valueKey]); // fromValue is what valueKey is computed from.
+  // Typing in a key changes it, so a row's key is never its React key (USER 12-09: focus was lost on every character).
+  const keys = useRowKeys(rows.map((row) => row.key));
+  const apply = (nextRows: Array<{ key: string; value: string }>, commit: boolean) => {
+    setRows(nextRows);
     const next = objectFromRows(nextRows);
     props.onChange(next);
     if (commit) props.onCommit(next);
   };
-  const add = () => {
-    const next = { ...props.value, [`key${rows.length + 1}`]: '' };
-    props.onChange(next);
-    props.onCommit(next);
-  };
-  const remove = (index: number) => {
-    const next = objectFromRows(rows.filter((_, rowIndex) => rowIndex !== index));
-    props.onChange(next);
-    props.onCommit(next);
-  };
+  const update = (index: number, patch: Partial<{ key: string; value: string }>, commit = false) =>
+    apply(rows.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row), commit);
+  const add = () => apply([...rows, { key: `key${rows.length + 1}`, value: '' }], true);
+  const remove = (index: number) => apply(rows.filter((_, rowIndex) => rowIndex !== index), true);
   return (
     <Space direction="vertical" size="small" className="full-width">
       {rows.map((row, index) => (
-        <div className="schema-key-value-row" key={`${row.key}-${index}`}>
+        <div className="schema-key-value-row" key={keys[index]}>
           <Input
             disabled={Boolean(props.disabled)}
             value={row.key}

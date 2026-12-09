@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { followIdFrom, newRow, type Item } from './model';
+import { followIdFrom, newRow, type Item } from '../builders/structuredList/model';
 import { nextRowKeys, type RowKeyState } from './rowKeys';
 
 // 12-09 (USER: "typing in event manager unfocuses the field on each character"; "it should be wabp that determines this,
@@ -63,16 +63,22 @@ describe('row keys belong to the console, not to the plugin\'s IDs', () => {
     expect(draw(['b', 'a', 'c', ''], grown)).toEqual(grown);
   });
 
-  it('builds no React key in the structured-list editor from row data', () => {
-    // Keys come from useRowKeys, a field path, a stage or timeline ID of the layout, or a position; never from a row's
-    // values (structuredGet, idPath, a row ID or a provided token), which a plugin or a person typing may change.
-    const dir = dirname(fileURLToPath(import.meta.url));
-    const offending = readdirSync(dir).filter((name) => name.endsWith('.tsx') && !name.endsWith('.test.tsx')).flatMap((name) =>
-      keyExpressions(readFileSync(join(dir, name), 'utf8'))
-        .filter((expression) => /structuredGet|idPath|rowId|\btoken\b|\brow\b/u.test(expression))
+  it('builds no React key from row data in the editors where people type into rows', () => {
+    // The structured-list editor and the schema settings form draw rows that plugins define and people type into. Their
+    // keys come from useRowKeys, a field path, a stage or timeline ID of the layout, or a position; never from a row's
+    // values (structuredGet, idPath, a row ID, a key or a provided token), which a plugin or a person typing may change.
+    const here = dirname(fileURLToPath(import.meta.url));
+    const structuredList = join(here, '../builders/structuredList');
+    const files = [...readdirSync(structuredList).filter((name) => name.endsWith('.tsx') && !name.endsWith('.test.tsx'))
+      .map((name) => join(structuredList, name)), join(here, 'SchemaForm.tsx')];
+    const offending = files.flatMap((file) => {
+      const name = basename(file);
+      return keyExpressions(readFileSync(file, 'utf8'))
+        .filter((expression) => /structuredGet|idPath|rowId|\btoken\b|\brow\b|\.key\b/u.test(expression))
         // A sample event value is stored under its variable's token, and typing a sample value never changes the token.
         .filter((expression) => !(name === 'timeline.tsx' && expression === 'variable.token'))
-        .map((expression) => `${name}: key={${expression}}`));
+        .map((expression) => `${name}: key={${expression}}`);
+    });
     expect(offending).toEqual([]);
     // The scan itself: it finds the keys that dropped focus on 12-09.
     expect(keyExpressions("<div key={`${index}:${String(structuredGet(row, props.item.idPath) ?? '')}`} />")).toEqual(
