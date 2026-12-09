@@ -3,17 +3,29 @@
  * objects (event profiles, calendars, ...). The plugin's `layout` endpoint (a declared read operation) returns the
  * layout; WABP's generic.structured-list.v1 builder edits the list with it and saves the whole value through the
  * ordinary configuration save, which validates it against the plugin's schema. Paths are dot paths inside an item.
+ *
+ * structured-list.v2 (Core API 0.3.75, 12-09): the same builder with a richer vocabulary, so a plugin can lay out its
+ * editor as more than stacked sections without shipping code into the console. A v2 layout has a `view`: a `form`
+ * (v1's sections) or a `timeline` of stages, each with the fields it edits and WhatsApp-surface previews of what members
+ * get; a stage can expand a list into one step per row. Items and fields gain `provides` (rows that define template
+ * variables or choice values, so the editor finds their uses), `idFrom`, `summary`, `display`, `condition` fields,
+ * `keepWhenHidden`, typed `optionsFrom.where` and `rowRole`. A v1 layout parses exactly as before.
  */
 export const STRUCTURED_LIST_KIND = 'structured-list.v1' as const;
-export const STRUCTURED_LIST_LIMITS = { sections: 30, fields: 60, options: 300, depth: 3, text: 4000 } as const;
+export const STRUCTURED_LIST_V2_KIND = 'structured-list.v2' as const;
+export const STRUCTURED_LIST_LIMITS = { sections: 30, fields: 60, options: 300, depth: 3, text: 4000, stages: 20, previews: 6, summary: 6 } as const;
 
 export type StructuredValue = string | number | boolean;
 export interface StructuredOption { value: string; label: string }
 
+export type StructuredFieldKind = 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multiselect' | 'time' | 'string-list' | 'template' | 'list'
+  | 'permission' | 'condition';
+
 export interface StructuredField {
   path: string;
   label: string;
-  kind: 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multiselect' | 'time' | 'string-list' | 'template' | 'list' | 'permission';
+  /** `condition` (v2): a condition over the item's variables in the `{{#if …}}` language; '' means always. */
+  kind: StructuredFieldKind;
   help?: string | undefined;
   placeholder?: string | undefined;
   min?: number | undefined;
@@ -21,13 +33,16 @@ export interface StructuredField {
   unit?: string | undefined;
   /** select/multiselect: fixed options. */
   options?: StructuredOption[] | undefined;
-  /** select/multiselect: options from a list of the top-level item, e.g. { list: 'questions', value: 'key', label: 'prompt' }. */
-  optionsFrom?: { list: string; value: string; label?: string | undefined } | undefined;
+  /**
+   * select/multiselect: options from a list of the top-level item, e.g. { list: 'questions', value: 'key', label: 'prompt' }.
+   * v2: `where` keeps only rows whose `path` holds one of `values` (e.g. only date questions).
+   */
+  optionsFrom?: { list: string; value: string; label?: string | undefined; where?: { path: string; values: StructuredValue[] } | undefined } | undefined;
   /** Shown only while another path of the same item holds one of these values; a hidden field's value is left out when saving. */
   visibleWhen?: { path: string; values: StructuredValue[] } | undefined;
   /** Editable only on items not yet saved (stable ids). With `rename`, a saved value changes through that endpoint. */
   fixedOnceSaved?: boolean | undefined;
-  /** An endpoint key that renames a saved value: POST { itemId, parentId?, from, to }. */
+  /** An endpoint key that renames a saved value: POST { ids, from, to, runtimeBindingId }. */
   rename?: string | undefined;
   /** list: the nested items. */
   item?: StructuredItem | undefined;
@@ -37,6 +52,18 @@ export interface StructuredField {
   advanced?: boolean | undefined;
   /** permission: a boolean path of the item meaning "every scope member may do it" (shown with the permission editor). */
   memberAccessPath?: string | undefined;
+  /** v2: the value is kept while the field is hidden by visibleWhen (custom wording survives turning its switch off). */
+  keepWhenHidden?: boolean | undefined;
+  /** v2, a select with optionsFrom: also drawn as a one-of-a-kind switch with this label on each eligible row of that list. */
+  rowRole?: { label: string } | undefined;
+}
+
+/** v2: a badge on a row or step. `labels` maps the value; `label` is shown when the value is in `when` (or truthy). */
+export interface StructuredSummary {
+  path: string;
+  label?: string | undefined;
+  labels?: Record<string, string> | undefined;
+  when?: StructuredValue[] | undefined;
 }
 
 export interface StructuredItem {
@@ -47,6 +74,17 @@ export interface StructuredItem {
   fields: StructuredField[];
   orderable?: boolean | undefined;
   minItems?: number | undefined;
+  /**
+   * v2: what each row stands for in the item's texts. `variable`: the row defines the template variable named by that
+   * path (a question's key). `option`: the row is a value, at that path, of its parent row's variable (a choice's id).
+   */
+  provides?: { variable: string } | { option: string } | undefined;
+  /** v2: a new row's id is made from this path (slugged, unique), and follows it until the row is saved. */
+  idFrom?: string | undefined;
+  /** v2: badges shown on each row. */
+  summary?: StructuredSummary[] | undefined;
+  /** v2: `inline` draws one compact row per item (for small items such as answer choices). */
+  display?: 'cards' | 'inline' | undefined;
 }
 
 export interface StructuredSection {
@@ -59,18 +97,55 @@ export interface StructuredSection {
   panel?: { endpoint: string; params?: Record<string, string> | undefined } | undefined;
 }
 
+/**
+ * v2: what a stage or step shows members would get, rendered from the item's texts with the editor's sample event.
+ * Paths are dot paths in the item (in a step: in the row). `reply` without a variable is the row's own variable.
+ */
+export type StructuredPreviewBlock =
+  | { kind: 'message'; text: string; from?: 'bot' | 'member' | undefined }
+  | { kind: 'reply'; variable?: string | undefined }
+  | { kind: 'poll'; question: string; options: { list: string; label: string }; multiple?: string | undefined }
+  | { kind: 'group'; name: string; description?: string | undefined }
+  | { kind: 'card'; title: string; body?: string | undefined; reply?: string | undefined }
+  | { kind: 'calendar-entry'; title: string; description?: string | undefined }
+  | { kind: 'note'; text: string };
+
+export const STRUCTURED_ICONS = ['people', 'question', 'place', 'time', 'poll', 'group', 'invite', 'card', 'edit', 'calendar', 'weather', 'settings'] as const;
+export type StructuredIcon = typeof STRUCTURED_ICONS[number];
+
+/** v2: one stage of a timeline. `steps` draws the stage's list field `list` as one step per row. */
+export interface StructuredStage {
+  id: string;
+  title: string;
+  help?: string | undefined;
+  icon?: StructuredIcon | undefined;
+  /** A boolean path: the stage's on/off switch. Off stages are drawn dimmed; their values are kept. */
+  enabledPath?: string | undefined;
+  fields: StructuredField[];
+  preview?: StructuredPreviewBlock[] | undefined;
+  steps?: { list: string; title?: string | undefined; preview?: StructuredPreviewBlock[] | undefined; insertable?: boolean | undefined } | undefined;
+  panel?: { endpoint: string; params?: Record<string, string> | undefined } | undefined;
+}
+
+export type StructuredView = { kind: 'form'; sections: StructuredSection[] } | { kind: 'timeline'; stages: StructuredStage[] };
+
 export interface StructuredListLayout {
-  kind: typeof STRUCTURED_LIST_KIND;
+  kind: typeof STRUCTURED_LIST_KIND | typeof STRUCTURED_LIST_V2_KIND;
   item: Omit<StructuredItem, 'fields'>;
+  /** The form view's sections ([] for a timeline). */
   sections: StructuredSection[];
+  /** How one item is drawn; a v1 layout is a form. */
+  view: StructuredView;
 }
 
 export type StructuredListParseResult = { ok: true; layout: StructuredListLayout } | { ok: false; reason: string };
 
 class LayoutError extends Error {}
 const KINDS = new Set(['text', 'textarea', 'number', 'switch', 'select', 'multiselect', 'time', 'string-list', 'template', 'list', 'permission']);
+const V2_KINDS = new Set([...KINDS, 'condition']);
 const PATH = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*){0,5}$/;
 const KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+const TOKEN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 const record = (value: unknown, where: string): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new LayoutError(`${where} must be an object`);
@@ -85,6 +160,7 @@ const path = (value: unknown, where: string): string => {
   if (typeof value !== 'string' || !PATH.test(value)) throw new LayoutError(`${where} must be a dot path`);
   return value;
 };
+const optPath = (value: unknown, where: string) => value === undefined ? undefined : path(value, where);
 const list = (value: unknown, where: string, max: number): unknown[] => {
   if (!Array.isArray(value) || value.length > max) throw new LayoutError(`${where} must be a list of at most ${max}`);
   return value;
@@ -98,6 +174,16 @@ const endpointKey = (value: unknown, where: string, endpoints: ReadonlySet<strin
   if (typeof value !== 'string' || !KEY.test(value) || !endpoints.has(value)) throw new LayoutError(`${where} must be one of the control's endpoints`);
   return value;
 };
+const scalars = (value: unknown, where: string): StructuredValue[] => list(value, where, 50).map((entry, index) => {
+  if (typeof entry !== 'string' && typeof entry !== 'number' && typeof entry !== 'boolean') throw new LayoutError(`${where}[${index}] must be a scalar`);
+  return entry;
+});
+/** v2-only keys in a v1 layout are refused, so a v1 layout means exactly what it did. */
+const v2Only = (v2: boolean, raw: Record<string, unknown>, keys: string[], where: string) => {
+  if (v2) return;
+  const used = keys.find((key) => raw[key] !== undefined);
+  if (used) throw new LayoutError(`${where}.${used} needs a ${STRUCTURED_LIST_V2_KIND} layout`);
+};
 
 function options(value: unknown, where: string): StructuredOption[] {
   return list(value, where, STRUCTURED_LIST_LIMITS.options).map((entry, index) => {
@@ -106,11 +192,12 @@ function options(value: unknown, where: string): StructuredOption[] {
   });
 }
 
-function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, depth: number): StructuredField {
+function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, depth: number, v2 = false): StructuredField {
   const f = record(raw, where);
   const kind = f.kind;
-  if (typeof kind !== 'string' || !KINDS.has(kind)) throw new LayoutError(`${where}.kind is not a known field`);
-  const out: StructuredField = { path: path(f.path, `${where}.path`), label: text(f.label, `${where}.label`), kind: kind as StructuredField['kind'] };
+  if (typeof kind !== 'string' || !(v2 ? V2_KINDS : KINDS).has(kind)) throw new LayoutError(`${where}.kind is not a known field`);
+  v2Only(v2, f, ['keepWhenHidden', 'rowRole'], where);
+  const out: StructuredField = { path: path(f.path, `${where}.path`), label: text(f.label, `${where}.label`), kind: kind as StructuredFieldKind };
   const help = optText(f.help, `${where}.help`); if (help) out.help = help;
   const placeholder = optText(f.placeholder, `${where}.placeholder`); if (placeholder) out.placeholder = placeholder;
   const min = num(f.min, `${where}.min`); if (min !== undefined) out.min = min;
@@ -119,23 +206,28 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
   if (f.options !== undefined) out.options = options(f.options, `${where}.options`);
   if (f.optionsFrom !== undefined) {
     const from = record(f.optionsFrom, `${where}.optionsFrom`);
+    v2Only(v2, from, ['where'], `${where}.optionsFrom`);
+    const filter = from.where === undefined ? undefined : record(from.where, `${where}.optionsFrom.where`);
     out.optionsFrom = { list: path(from.list, `${where}.optionsFrom.list`), value: path(from.value, `${where}.optionsFrom.value`),
-      ...(from.label !== undefined ? { label: path(from.label, `${where}.optionsFrom.label`) } : {}) };
+      ...(from.label !== undefined ? { label: path(from.label, `${where}.optionsFrom.label`) } : {}),
+      ...(filter ? { where: { path: path(filter.path, `${where}.optionsFrom.where.path`), values: scalars(filter.values, `${where}.optionsFrom.where.values`) } } : {}) };
   }
   if ((kind === 'select' || kind === 'multiselect') && !out.options && !out.optionsFrom) throw new LayoutError(`${where} needs options or optionsFrom`);
   if (f.visibleWhen !== undefined) {
     const w = record(f.visibleWhen, `${where}.visibleWhen`);
-    out.visibleWhen = { path: path(w.path, `${where}.visibleWhen.path`), values: list(w.values, `${where}.visibleWhen.values`, 50).map((value, index) => {
-      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') throw new LayoutError(`${where}.visibleWhen.values[${index}] must be a scalar`);
-      return value;
-    }) };
+    out.visibleWhen = { path: path(w.path, `${where}.visibleWhen.path`), values: scalars(w.values, `${where}.visibleWhen.values`) };
   }
   if (f.advanced === true) out.advanced = true;
   if (f.fixedOnceSaved === true) out.fixedOnceSaved = true;
   if (f.rename !== undefined) out.rename = endpointKey(f.rename, `${where}.rename`, endpoints);
+  if (f.keepWhenHidden === true) out.keepWhenHidden = true;
+  if (f.rowRole !== undefined) {
+    if (kind !== 'select' || !out.optionsFrom) throw new LayoutError(`${where}.rowRole needs a select with optionsFrom`);
+    out.rowRole = { label: text(record(f.rowRole, `${where}.rowRole`).label, `${where}.rowRole.label`) };
+  }
   if (kind === 'list') {
     if (depth >= STRUCTURED_LIST_LIMITS.depth) throw new LayoutError(`${where} nests lists too deeply`);
-    out.item = item(f.item, `${where}.item`, endpoints, depth + 1, true) as StructuredItem;
+    out.item = item(f.item, `${where}.item`, endpoints, depth + 1, true, v2) as StructuredItem;
   }
   if (kind === 'permission') {
     out.action = text(f.action, `${where}.action`);
@@ -144,13 +236,98 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
   return out;
 }
 
-function item(raw: unknown, where: string, endpoints: ReadonlySet<string>, depth: number, withFields: boolean): StructuredItem | Omit<StructuredItem, 'fields'> {
+function summaries(value: unknown, where: string): StructuredSummary[] {
+  return list(value, where, STRUCTURED_LIST_LIMITS.summary).map((entry, index) => {
+    const s = record(entry, `${where}[${index}]`);
+    const labels = s.labels === undefined ? undefined : Object.fromEntries(Object.entries(record(s.labels, `${where}[${index}].labels`))
+      .map(([key, label]) => [key, text(label, `${where}[${index}].labels.${key}`)]));
+    return { path: path(s.path, `${where}[${index}].path`), ...(s.label !== undefined ? { label: text(s.label, `${where}[${index}].label`) } : {}),
+      ...(labels ? { labels } : {}), ...(s.when !== undefined ? { when: scalars(s.when, `${where}[${index}].when`) } : {}) };
+  });
+}
+
+function item(raw: unknown, where: string, endpoints: ReadonlySet<string>, depth: number, withFields: boolean, v2 = false): StructuredItem | Omit<StructuredItem, 'fields'> {
   const i = record(raw, where);
+  v2Only(v2, i, ['provides', 'idFrom', 'summary', 'display'], where);
+  const provides = i.provides === undefined ? undefined : (() => {
+    const p = record(i.provides, `${where}.provides`);
+    if ((p.variable === undefined) === (p.option === undefined)) throw new LayoutError(`${where}.provides needs exactly one of variable or option`);
+    return p.variable !== undefined ? { variable: path(p.variable, `${where}.provides.variable`) } : { option: path(p.option, `${where}.provides.option`) };
+  })();
+  if (i.display !== undefined && i.display !== 'cards' && i.display !== 'inline') throw new LayoutError(`${where}.display must be cards or inline`);
   const base = { idPath: path(i.idPath, `${where}.idPath`), labelPath: path(i.labelPath, `${where}.labelPath`), noun: text(i.noun, `${where}.noun`),
     newItem: record(i.newItem, `${where}.newItem`), ...(i.orderable === true ? { orderable: true } : {}),
-    ...(i.minItems !== undefined ? { minItems: num(i.minItems, `${where}.minItems`)! } : {}) };
+    ...(i.minItems !== undefined ? { minItems: num(i.minItems, `${where}.minItems`)! } : {}),
+    ...(provides ? { provides } : {}), ...(i.idFrom !== undefined ? { idFrom: path(i.idFrom, `${where}.idFrom`) } : {}),
+    ...(i.summary !== undefined ? { summary: summaries(i.summary, `${where}.summary`) } : {}),
+    ...(i.display !== undefined ? { display: i.display as 'cards' | 'inline' } : {}) };
   if (!withFields) return base;
-  return { ...base, fields: list(i.fields, `${where}.fields`, STRUCTURED_LIST_LIMITS.fields).map((f, index) => field(f, `${where}.fields[${index}]`, endpoints, depth)) };
+  return { ...base, fields: list(i.fields, `${where}.fields`, STRUCTURED_LIST_LIMITS.fields).map((f, index) => field(f, `${where}.fields[${index}]`, endpoints, depth, v2)) };
+}
+
+function panel(raw: unknown, where: string, endpoints: ReadonlySet<string>): StructuredSection['panel'] {
+  if (raw === undefined) return undefined;
+  const p = record(raw, where);
+  const params = p.params === undefined ? undefined : Object.fromEntries(Object.entries(record(p.params, `${where}.params`))
+    .map(([key, param]) => [key, text(param, `${where}.params.${key}`)]));
+  return { endpoint: endpointKey(p.endpoint, `${where}.endpoint`, endpoints), ...(params ? { params } : {}) };
+}
+
+function section(raw: unknown, where: string, endpoints: ReadonlySet<string>, v2: boolean): StructuredSection {
+  const s = record(raw, where);
+  const sectionPanel = panel(s.panel, `${where}.panel`, endpoints);
+  return { title: text(s.title, `${where}.title`), ...(s.help !== undefined ? { help: text(s.help, `${where}.help`) } : {}),
+    fields: list(s.fields ?? [], `${where}.fields`, STRUCTURED_LIST_LIMITS.fields).map((f, fieldIndex) => field(f, `${where}.fields[${fieldIndex}]`, endpoints, 1, v2)),
+    ...(s.collapsed === true ? { collapsed: true } : {}), ...(sectionPanel ? { panel: sectionPanel } : {}) };
+}
+
+function preview(raw: unknown, where: string): StructuredPreviewBlock {
+  const b = record(raw, where);
+  switch (b.kind) {
+    case 'message':
+      if (b.from !== undefined && b.from !== 'bot' && b.from !== 'member') throw new LayoutError(`${where}.from must be bot or member`);
+      return { kind: 'message', text: path(b.text, `${where}.text`), ...(b.from !== undefined ? { from: b.from as 'bot' | 'member' } : {}) };
+    case 'reply':
+      if (b.variable !== undefined && (typeof b.variable !== 'string' || !TOKEN.test(b.variable))) throw new LayoutError(`${where}.variable must be a variable name`);
+      return { kind: 'reply', ...(b.variable !== undefined ? { variable: b.variable as string } : {}) };
+    case 'poll': {
+      const from = record(b.options, `${where}.options`);
+      return { kind: 'poll', question: path(b.question, `${where}.question`),
+        options: { list: path(from.list, `${where}.options.list`), label: path(from.label, `${where}.options.label`) },
+        ...(b.multiple !== undefined ? { multiple: path(b.multiple, `${where}.multiple`) } : {}) };
+    }
+    case 'group': return { kind: 'group', name: path(b.name, `${where}.name`), ...(b.description !== undefined ? { description: path(b.description, `${where}.description`) } : {}) };
+    case 'card': return { kind: 'card', title: path(b.title, `${where}.title`), ...(b.body !== undefined ? { body: path(b.body, `${where}.body`) } : {}),
+      ...(b.reply !== undefined ? { reply: path(b.reply, `${where}.reply`) } : {}) };
+    case 'calendar-entry': return { kind: 'calendar-entry', title: path(b.title, `${where}.title`),
+      ...(b.description !== undefined ? { description: path(b.description, `${where}.description`) } : {}) };
+    case 'note': return { kind: 'note', text: text(b.text, `${where}.text`) };
+    default: throw new LayoutError(`${where}.kind is not a known preview`);
+  }
+}
+
+const previews = (raw: unknown, where: string) => raw === undefined ? undefined
+  : list(raw, where, STRUCTURED_LIST_LIMITS.previews).map((block, index) => preview(block, `${where}[${index}]`));
+
+function stage(raw: unknown, where: string, endpoints: ReadonlySet<string>): StructuredStage {
+  const s = record(raw, where);
+  if (typeof s.id !== 'string' || !KEY.test(s.id)) throw new LayoutError(`${where}.id must be a key`);
+  if (s.icon !== undefined && !(STRUCTURED_ICONS as readonly unknown[]).includes(s.icon)) throw new LayoutError(`${where}.icon is not a known icon`);
+  const fields = list(s.fields ?? [], `${where}.fields`, STRUCTURED_LIST_LIMITS.fields).map((f, index) => field(f, `${where}.fields[${index}]`, endpoints, 1, true));
+  const stagePreview = previews(s.preview, `${where}.preview`);
+  const steps = s.steps === undefined ? undefined : (() => {
+    const st = record(s.steps, `${where}.steps`);
+    const listPath = path(st.list, `${where}.steps.list`);
+    if (!fields.some((candidate) => candidate.kind === 'list' && candidate.path === listPath)) throw new LayoutError(`${where}.steps.list must name a list field of the stage`);
+    const stepPreview = previews(st.preview, `${where}.steps.preview`);
+    return { list: listPath, ...(st.title !== undefined ? { title: path(st.title, `${where}.steps.title`) } : {}),
+      ...(stepPreview ? { preview: stepPreview } : {}), ...(st.insertable === true ? { insertable: true } : {}) };
+  })();
+  const stagePanel = panel(s.panel, `${where}.panel`, endpoints);
+  const enabledPath = optPath(s.enabledPath, `${where}.enabledPath`);
+  return { id: s.id, title: text(s.title, `${where}.title`), ...(s.help !== undefined ? { help: text(s.help, `${where}.help`) } : {}),
+    ...(s.icon !== undefined ? { icon: s.icon as StructuredIcon } : {}), ...(enabledPath ? { enabledPath } : {}), fields,
+    ...(stagePreview ? { preview: stagePreview } : {}), ...(steps ? { steps } : {}), ...(stagePanel ? { panel: stagePanel } : {}) };
 }
 
 /** Checks a layout against the control's endpoint keys; anything unknown or oversized is refused whole. */
@@ -158,23 +335,49 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
   try {
     const endpoints = new Set(endpointKeys);
     const value = record(raw, 'layout');
-    if (value.kind !== STRUCTURED_LIST_KIND) throw new LayoutError(`layout.kind must be ${STRUCTURED_LIST_KIND}`);
-    const sections = list(value.sections, 'layout.sections', STRUCTURED_LIST_LIMITS.sections).map((s, index) => {
-      const section = record(s, `layout.sections[${index}]`);
-      const panel = section.panel === undefined ? undefined : (() => {
-        const p = record(section.panel, `layout.sections[${index}].panel`);
-        const params = p.params === undefined ? undefined : Object.fromEntries(Object.entries(record(p.params, `layout.sections[${index}].panel.params`))
-          .map(([key, param]) => [key, text(param, `layout.sections[${index}].panel.params.${key}`)]));
-        return { endpoint: endpointKey(p.endpoint, `layout.sections[${index}].panel.endpoint`, endpoints), ...(params ? { params } : {}) };
-      })();
-      return { title: text(section.title, `layout.sections[${index}].title`), ...(section.help !== undefined ? { help: text(section.help, `layout.sections[${index}].help`) } : {}),
-        fields: list(section.fields ?? [], `layout.sections[${index}].fields`, STRUCTURED_LIST_LIMITS.fields).map((f, fieldIndex) => field(f, `layout.sections[${index}].fields[${fieldIndex}]`, endpoints, 1)),
-        ...(section.collapsed === true ? { collapsed: true } : {}), ...(panel ? { panel } : {}) };
-    });
-    return { ok: true, layout: { kind: STRUCTURED_LIST_KIND, item: item(value.item, 'layout.item', endpoints, 0, false), sections } };
+    if (value.kind === STRUCTURED_LIST_KIND) {
+      v2Only(false, value, ['view'], 'layout');
+      const sections = list(value.sections, 'layout.sections', STRUCTURED_LIST_LIMITS.sections).map((s, index) => section(s, `layout.sections[${index}]`, endpoints, false));
+      return { ok: true, layout: { kind: STRUCTURED_LIST_KIND, item: item(value.item, 'layout.item', endpoints, 0, false), sections, view: { kind: 'form', sections } } };
+    }
+    if (value.kind !== STRUCTURED_LIST_V2_KIND) throw new LayoutError(`layout.kind must be ${STRUCTURED_LIST_KIND} or ${STRUCTURED_LIST_V2_KIND}`);
+    const view = record(value.view, 'layout.view');
+    const layoutItem = item(value.item, 'layout.item', endpoints, 0, false, true);
+    if (view.kind === 'form') {
+      const sections = list(view.sections, 'layout.view.sections', STRUCTURED_LIST_LIMITS.sections).map((s, index) => section(s, `layout.view.sections[${index}]`, endpoints, true));
+      return { ok: true, layout: { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections, view: { kind: 'form', sections } } };
+    }
+    if (view.kind !== 'timeline') throw new LayoutError('layout.view.kind must be form or timeline');
+    const stages = list(view.stages, 'layout.view.stages', STRUCTURED_LIST_LIMITS.stages).map((s, index) => stage(s, `layout.view.stages[${index}]`, endpoints));
+    const ids = new Set<string>();
+    for (const [index, entry] of stages.entries()) {
+      if (ids.has(entry.id)) throw new LayoutError(`layout.view.stages[${index}].id is used twice`);
+      ids.add(entry.id);
+    }
+    return { ok: true, layout: { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections: [], view: { kind: 'timeline', stages } } };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/** Every field the layout places directly in an item (sections or stages), in order. */
+export function structuredLayoutFields(layout: StructuredListLayout): StructuredField[] {
+  return layout.view.kind === 'timeline' ? layout.view.stages.flatMap((entry) => entry.fields) : layout.view.sections.flatMap((entry) => entry.fields);
+}
+
+/**
+ * v2 `idFrom`: an id for a new row made from its label — letters and digits of the label without accents, lower case,
+ * words joined by "-", starting with a letter — and not one of `taken` ("caminhada", "caminhada-2", ...).
+ */
+export function structuredSlug(source: string, taken: Iterable<string>, fallback = 'item'): string {
+  const words = source.normalize('NFKD').replace(/[̀-ͯ]/gu, '').toLowerCase().match(/[a-z0-9]+/gu) ?? [];
+  let base = words.join('-').slice(0, 48).replace(/-+$/u, '');
+  if (!/^[a-z]/u.test(base)) base = base ? `${fallback}-${base}` : fallback;
+  const used = new Set(taken);
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base}-${n}`)) n++;
+  return `${base}-${n}`;
 }
 
 /** Reads a dot path inside an item. */
@@ -208,7 +411,10 @@ export function structuredPrune(item: Record<string, unknown>, fields: readonly 
   for (const field of fields) {
     if (field.visibleWhen) {
       const current = structuredGet(next, field.visibleWhen.path);
-      if (!field.visibleWhen.values.some((value) => value === current || String(value) === String(current ?? ''))) { next = structuredDelete(next, field.path); continue; }
+      if (!field.visibleWhen.values.some((value) => value === current || String(value) === String(current ?? ''))) {
+        if (!field.keepWhenHidden) next = structuredDelete(next, field.path);
+        continue;
+      }
     }
     if (field.kind === 'list' && field.item) {
       const rows = structuredGet(next, field.path);

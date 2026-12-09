@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import {
+  parseTemplatePredicate, serializeTemplatePredicate, simplifyTemplatePredicateForMissingToken, simplifyTemplatePredicateForRemovedValue,
+  simplifyTemplatePredicateSource, simplifyValueTemplateForRemoval, validateTemplatePredicateIssues, validateValueTemplate,
+  valueTemplateUsesRemoval, type TemplateConditionVariable
+} from '../packages/plugin-sdk/src/templates';
+import { localizedTextIssuePath, localizedTextIssueTarget } from '../packages/plugin-sdk/src/configured-text';
+import { parseStructuredListLayout, structuredLayoutFields, structuredPrune, structuredSlug } from '../packages/plugin-sdk/src/structured-list';
+
+// 12-09: T&M removed the choice "Viagem" (id Travel) while its poll and group titles still said {{#if style == "Travel"}}.
+const style: TemplateConditionVariable = { token: 'style', label: 'What type of event?', valueType: 'enum',
+  options: [{ value: 'Boulder', label: 'Boulder' }, { value: 'Sport', label: 'Ropes' }, { value: 'Hike', label: 'Hike' }] };
+const fields: TemplateConditionVariable[] = [style, { token: 'place', label: 'Where?', optional: true }, { token: 'isMultiDay', label: 'Multi-day', valueType: 'boolean' }];
+const pollTitle = '{style} {{#if style == "Travel"}}a{{else}}em{{/if}} \'{place}\': {{#if isMultiDay == true}}de {weekday}{{else}}{weekday}{{/if}}';
+
+describe('condition issues say what is wrong (12-09)', () => {
+  it('names the removed choice, the question and the choices left', () => {
+    expect(validateTemplatePredicateIssues(parseTemplatePredicate('style == "Travel"'), fields)).toEqual([{
+      code: 'unknown-choice', token: 'style', value: 'Travel',
+      message: '"Travel" is not a choice of "What type of event?" any more (choices: Boulder, Ropes, Hike).'
+    }]);
+    expect(validateTemplatePredicateIssues(parseTemplatePredicate('style in ["Hike", "Travel"]'), fields).map((issue) => issue.value)).toEqual(['Travel']);
+    expect(validateTemplatePredicateIssues(parseTemplatePredicate('nope == "x"'), fields)).toEqual([{ code: 'unknown-field', token: 'nope', message: 'Unknown condition field {nope}.' }]);
+  });
+
+  it('passes the code, field and value through template validation', () => {
+    const issues = validateValueTemplate(pollTitle, { variables: [...fields, { token: 'weekday', label: 'Weekday' }], activation: 'always' });
+    expect(issues).toEqual([expect.objectContaining({ code: 'unknown-choice', token: 'style', value: 'Travel' })]);
+  });
+});
+
+describe('removing a choice or a field from conditions', () => {
+  const fold = (source: string, value: string) => {
+    const result = simplifyTemplatePredicateForRemovedValue(parseTemplatePredicate(source), 'style', value);
+    return typeof result === 'boolean' ? result : serializeTemplatePredicate(result);
+  };
+
+  it('keeps every comparison true exactly where it was for the answers still possible', () => {
+    expect(fold('style == "Travel"', 'Travel')).toBe(false);
+    expect(fold('style == "Hike"', 'Travel')).toBe('style == "Hike"');
+    expect(fold('style != "Travel"', 'Travel')).toBe('available(style)');
+    expect(fold('style in ["Hike", "Travel"]', 'Travel')).toBe('style in ["Hike"]');
+    expect(fold('style in ["Travel"]', 'Travel')).toBe(false);
+    expect(fold('style notIn ["Travel"]', 'Travel')).toBe('available(style)');
+    expect(fold('style == "Travel" || isMultiDay == true', 'Travel')).toBe('isMultiDay == true');
+    expect(fold('style == "Travel" && isMultiDay == true', 'Travel')).toBe(false);
+    expect(fold('(style != "Travel" || place == "x") && isMultiDay == true', 'Travel')).toBe('((available(style) || place == "x") && isMultiDay == true)');
+  });
+
+  it('reads a removed field as never available', () => {
+    const missing = (source: string) => {
+      const result = simplifyTemplatePredicateForMissingToken(parseTemplatePredicate(source), 'place');
+      return typeof result === 'boolean' ? result : serializeTemplatePredicate(result);
+    };
+    expect(missing('available(place)')).toBe(false);
+    expect(missing('unavailable(place)')).toBe(true);
+    expect(missing('place != "x"')).toBe(false);
+    expect(missing('place == "x" || style == "Hike"')).toBe('style == "Hike"');
+  });
+
+  it('rewrites a template so it reads the same for every answer still possible', () => {
+    expect(valueTemplateUsesRemoval(pollTitle, { token: 'style', value: 'Travel' })).toBe(true);
+    expect(valueTemplateUsesRemoval(pollTitle, { token: 'style', value: 'Hike' })).toBe(false);
+    expect(simplifyValueTemplateForRemoval(pollTitle, { token: 'style', value: 'Travel' })).toEqual({
+      changed: true, source: '{style} em \'{place}\': {{#if isMultiDay == true}}de {weekday}{{else}}{weekday}{{/if}}'
+    });
+    expect(simplifyValueTemplateForRemoval('{{#if style != "Travel"}}Go{{/if}}!', { token: 'style', value: 'Travel' }).source)
+      .toBe('{{#if available(style)}}Go{{/if}}!');
+    expect(simplifyValueTemplateForRemoval('{{#if style == "Travel"}}Trip{{/if}}', { token: 'style', value: 'Travel' }).source).toBe('');
+  });
+
+  it('removes a field from texts and leaves text that does not use it byte for byte', () => {
+    expect(simplifyValueTemplateForRemoval('At {place}{{#if available(place)}}!{{else}}?{{/if}}', { token: 'place' }).source).toBe('At ?');
+    const untouched = '{{#if (isMultiDay == true)}}x{{/if}}';
+    expect(simplifyValueTemplateForRemoval(untouched, { token: 'style', value: 'Travel' })).toEqual({ source: untouched, changed: false });
+    expect(simplifyValueTemplateForRemoval('broken {', { token: 'style' })).toEqual({ source: 'broken {', changed: false });
+  });
+
+  it('simplifies a stand-alone condition and reports when it no longer depends on anything', () => {
+    expect(simplifyTemplatePredicateSource('style == "Travel" || style == "Hike"', { token: 'style', value: 'Travel' }))
+      .toEqual({ source: 'style == "Hike"', changed: true });
+    expect(simplifyTemplatePredicateSource('style != "Travel"', { token: 'style', value: 'Travel' })).toEqual({ source: 'available(style)', changed: true });
+    expect(simplifyTemplatePredicateSource('unavailable(place)', { token: 'place' })).toEqual({ source: '', changed: true, constant: true });
+    expect(simplifyTemplatePredicateSource('style == "Travel"', { token: 'style', value: 'Travel' })).toEqual({ source: 'style == "Travel"', changed: false, constant: false });
+    expect(simplifyTemplatePredicateSource('', { token: 'style', value: 'Travel' })).toEqual({ source: '', changed: false });
+  });
+});
+
+describe('issues about one language of a saved text', () => {
+  it('end with $text and the language', () => {
+    const issuePath = localizedTextIssuePath(['eventProfiles', 0, 'poll', 'titleTemplate'], 'en');
+    expect(issuePath).toEqual(['eventProfiles', 0, 'poll', 'titleTemplate', '$text', 'en']);
+    expect(localizedTextIssueTarget(issuePath)).toEqual({ fieldPath: ['eventProfiles', 0, 'poll', 'titleTemplate'], locale: 'en' });
+    expect(localizedTextIssueTarget(['eventProfiles', 0, 'poll', 'titleTemplate'])).toBeUndefined();
+    expect(localizedTextIssueTarget(['x', '$text', 'Not a locale'])).toBeUndefined();
+  });
+});
+
+const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', orderable: true, newItem: { key: '', prompt: 'New question', type: 'text' },
+  provides: { variable: 'key' }, idFrom: 'prompt',
+  summary: [{ path: 'type', labels: { choice: 'Choice', date: 'Date' } }, { path: 'required', label: 'Optional', when: [false] }, { path: 'askWhen' }],
+  fields: [
+    { path: 'prompt', label: 'Prompt', kind: 'template' },
+    { path: 'type', label: 'Answer type', kind: 'select', options: [{ value: 'text', label: 'Text' }, { value: 'choice', label: 'Choice' }] },
+    { path: 'askWhen', label: 'Ask only when', kind: 'condition' },
+    { path: 'choices', label: 'Choices', kind: 'list', visibleWhen: { path: 'type', values: ['choice'] },
+      item: { idPath: 'id', labelPath: 'label', noun: 'Choice', newItem: { id: '', label: '' }, provides: { option: 'id' }, idFrom: 'label', display: 'inline',
+        fields: [{ path: 'label', label: 'Label', kind: 'text' }] } }
+  ] };
+const timeline = {
+  kind: 'structured-list.v2',
+  item: { idPath: 'id', labelPath: 'label', noun: 'Event profile', newItem: { id: '', label: 'Event', questions: [] }, idFrom: 'label' },
+  view: { kind: 'timeline', stages: [
+    { id: 'asks', title: 'The bot asks', icon: 'question', fields: [
+      { path: 'questions', label: 'Questions', kind: 'list', item: question },
+      { path: 'startsAtDateQuestionKey', label: 'Date question', kind: 'select', optionsFrom: { list: 'questions', value: 'key', label: 'prompt', where: { path: 'type', values: ['date'] } },
+        rowRole: { label: "Gives the event's date" } }],
+    steps: { list: 'questions', insertable: true, preview: [{ kind: 'message', text: 'prompt', from: 'bot' }, { kind: 'reply' }] } },
+    { id: 'poll', title: 'Attendance poll', icon: 'poll', fields: [{ path: 'poll.titleTemplate', label: 'Poll title', kind: 'template' }],
+      preview: [{ kind: 'poll', question: 'poll.titleTemplate', options: { list: 'poll.options', label: 'label' }, multiple: 'poll.allowMultipleAnswers' }] },
+    { id: 'card', title: 'Event card', icon: 'card', enabledPath: 'eventCard.enabled', fields: [
+      { path: 'eventCard.extrasTemplate', label: 'Reply below the card', kind: 'template', keepWhenHidden: true, visibleWhen: { path: 'eventCard.enabled', values: [true] } }],
+    preview: [{ kind: 'card', title: 'group.titleTemplate', reply: 'eventCard.extrasTemplate' }, { kind: 'note', text: 'Shown in the announcement group.' }] }
+  ] }
+};
+
+describe('structured-list.v2 layouts (Core API 0.3.75)', () => {
+  it('parses a timeline with steps, previews, roles and row metadata', () => {
+    const parsed = parseStructuredListLayout(timeline, ['layout']);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.layout.kind).toBe('structured-list.v2');
+    expect(parsed.layout.sections).toEqual([]);
+    if (parsed.layout.view.kind !== 'timeline') throw new Error('timeline expected');
+    const [asks, poll, card] = parsed.layout.view.stages;
+    expect(asks!.steps).toEqual({ list: 'questions', insertable: true, preview: [{ kind: 'message', text: 'prompt', from: 'bot' }, { kind: 'reply' }] });
+    expect(asks!.fields[0]!.item).toMatchObject({ provides: { variable: 'key' }, idFrom: 'prompt', summary: expect.arrayContaining([{ path: 'askWhen' }]) });
+    expect(asks!.fields[0]!.item!.fields[3]!.item).toMatchObject({ provides: { option: 'id' }, display: 'inline' });
+    expect(asks!.fields[1]).toMatchObject({ rowRole: { label: "Gives the event's date" }, optionsFrom: { where: { path: 'type', values: ['date'] } } });
+    expect(poll!.preview![0]).toMatchObject({ kind: 'poll', multiple: 'poll.allowMultipleAnswers' });
+    expect(card).toMatchObject({ enabledPath: 'eventCard.enabled', icon: 'card' });
+    expect(structuredLayoutFields(parsed.layout).map((field) => field.path)).toEqual(['questions', 'startsAtDateQuestionKey', 'poll.titleTemplate', 'eventCard.extrasTemplate']);
+  });
+
+  it('refuses what a timeline cannot draw', () => {
+    const stages = (patch: (copy: typeof timeline.view.stages) => unknown) => {
+      const copy = structuredClone(timeline.view.stages);
+      patch(copy);
+      return parseStructuredListLayout({ ...timeline, view: { kind: 'timeline', stages: copy } }, ['layout']);
+    };
+    expect(stages((copy) => { copy[0]!.steps!.list = 'poll'; })).toEqual({ ok: false, reason: expect.stringContaining('list field of the stage') });
+    expect(stages((copy) => { copy[1]!.id = 'asks'; })).toEqual({ ok: false, reason: expect.stringContaining('used twice') });
+    expect(stages((copy) => { (copy[1] as Record<string, unknown>).icon = 'rocket'; }).ok).toBe(false);
+    expect(stages((copy) => { (copy[1]!.preview as unknown[]).push({ kind: 'html', text: 'x' }); }).ok).toBe(false);
+    expect(stages((copy) => { (copy[0]!.fields[1] as Record<string, unknown>).kind = 'text'; })).toEqual({ ok: false, reason: expect.stringContaining('rowRole needs a select') });
+    expect(stages((copy) => { (copy[0]!.fields[0]!.item!.provides as Record<string, unknown>).option = 'x'; })).toEqual({ ok: false, reason: expect.stringContaining('exactly one') });
+  });
+
+  it('keeps v1 meaning exactly: v2 words in a v1 layout are refused, and a v1 layout is a form', () => {
+    const v1 = { kind: 'structured-list.v1', item: { idPath: 'id', labelPath: 'label', noun: 'Calendar', newItem: {} },
+      sections: [{ title: 'Calendar', fields: [{ path: 'label', label: 'Name', kind: 'text' }] }] };
+    const parsed = parseStructuredListLayout(v1, ['layout']);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.layout.view).toEqual({ kind: 'form', sections: parsed.layout.sections });
+    expect(parseStructuredListLayout({ ...v1, sections: [{ title: 'x', fields: [{ path: 'a', label: 'A', kind: 'condition' }] }] }, ['layout']).ok).toBe(false);
+    expect(parseStructuredListLayout({ ...v1, item: { ...v1.item, idFrom: 'label' } }, ['layout'])).toEqual({ ok: false, reason: expect.stringContaining('needs a structured-list.v2 layout') });
+    expect(parseStructuredListLayout({ ...v1, sections: [{ title: 'x', fields: [{ path: 'a', label: 'A', kind: 'text', keepWhenHidden: true }] }] }, ['layout']).ok).toBe(false);
+  });
+
+  it('keeps hidden wording when the field asks for it', () => {
+    const parsed = parseStructuredListLayout(timeline, ['layout']);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const item = { eventCard: { enabled: false, extrasTemplate: 'Join!' } };
+    expect(structuredPrune(item, structuredLayoutFields(parsed.layout))).toEqual(item);
+  });
+
+  it('makes ids from labels: plain letters, lower case, unique', () => {
+    expect(structuredSlug('Caminhada', [])).toBe('caminhada');
+    expect(structuredSlug('Viagem à Serra!', ['viagem-a-serra'])).toBe('viagem-a-serra-2');
+    expect(structuredSlug('2 dias', [])).toBe('item-2-dias');
+    expect(structuredSlug('???', [], 'choice')).toBe('choice');
+  });
+});

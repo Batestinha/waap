@@ -27,6 +27,26 @@ export function isLocalizedText(value: unknown): value is LocalizedText {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value) && '$text' in value);
 }
 
+/**
+ * 12-09 (Core API 0.3.75): a validation issue about ONE language of a saved text ends its path with `'$text', locale`,
+ * e.g. ['eventProfiles', 0, 'poll', 'titleTemplate', '$text', 'en']. It means the source wording passed and only that
+ * translation failed; the host then stores the source wording in that language until it is translated again, instead
+ * of refusing the save (an old translation must not block a fix of its source).
+ */
+export function localizedTextIssuePath(fieldPath: ReadonlyArray<string | number>, locale: string): Array<string | number> {
+  return [...fieldPath, '$text', locale];
+}
+
+/** The field and language of an issue path built by localizedTextIssuePath, or undefined for any other path. */
+export function localizedTextIssueTarget(path: ReadonlyArray<PropertyKey>): { fieldPath: Array<string | number>; locale: string } | undefined {
+  if (path.length < 3 || path[path.length - 2] !== '$text') return undefined;
+  const locale = path[path.length - 1];
+  if (typeof locale !== 'string' || !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(locale)) return undefined;
+  const fieldPath = path.slice(0, -2);
+  return fieldPath.every((part): part is string | number => typeof part === 'string' || typeof part === 'number')
+    ? { fieldPath: fieldPath as Array<string | number>, locale } : undefined;
+}
+
 export function savedText(value: LocalizedText, locale: string, fallbackLocales: string[] = []): string {
   for (const candidate of [...new Set([locale, locale.split('-')[0]!, ...fallbackLocales, value.defaultLocale])]) {
     if (Object.hasOwn(value.$text, candidate)) return value.$text[candidate]!;

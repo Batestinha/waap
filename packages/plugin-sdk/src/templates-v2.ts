@@ -1,7 +1,8 @@
 import {
   evaluateTemplatePredicate, parseTemplatePredicate, renameTemplatePredicate, serializeTemplatePredicate,
-  templatePredicateTokens, validateTemplatePredicate,
-  type TemplateConditionVariable, type TemplatePredicate, type TemplateScalar
+  simplifyTemplatePredicateForMissingToken, simplifyTemplatePredicateForRemovedValue, templatePredicateTokens, templatePredicateUsesValue,
+  validateTemplatePredicateIssues,
+  type TemplateConditionVariable, type TemplatePredicate, type TemplatePredicateIssue, type TemplateScalar
 } from './template-predicates';
 
 export * from './template-predicates';
@@ -36,7 +37,14 @@ export interface ValueTemplateContext {
   conditionValues?: Readonly<Record<string, TemplateScalar | null | undefined>> | undefined;
   defaultSource?: string | undefined;
 }
-export interface TemplateValidationIssue { message: string; offset?: number | undefined }
+export interface TemplateValidationIssue {
+  message: string;
+  offset?: number | undefined;
+  /** 12-09: for a condition problem, what it is and which field/value it names (see validateTemplatePredicateIssues). */
+  code?: TemplatePredicateIssue['code'] | undefined;
+  token?: string | undefined;
+  value?: TemplateScalar | undefined;
+}
 export interface ValueTemplateConditionPathSegment { index: number; branch?: 'truthy' | 'falsy' | undefined }
 export type ValueTemplateConditionPath = ValueTemplateConditionPathSegment[];
 export interface ValueTemplateConditionSummary {
@@ -158,9 +166,13 @@ export function validateValueTemplate(source: string, definition: ValueTemplateD
     const variables = new Set(definition.variables.map(field => field.token));
     const conditions = definition.conditionVariables ?? definition.variables;
     const messages: string[] = [];
+    const predicateIssues = new Map<string, TemplatePredicateIssue>();
     walk(nodes, node => {
       if (node.kind === 'variable' && !variables.has(node.token)) messages.push(`Unknown template variable {${node.token}}.`);
-      if (node.kind === 'condition') messages.push(...validateTemplatePredicate(node.predicate, conditions));
+      if (node.kind === 'condition') for (const issue of validateTemplatePredicateIssues(node.predicate, conditions)) {
+        messages.push(issue.message);
+        if (!predicateIssues.has(issue.message)) predicateIssues.set(issue.message, issue);
+      }
       if (node.kind === 'default' && !definition.allowDefault) messages.push('This field does not have a default fragment.');
       if (node.kind === 'mention') {
         const mention = node.reference;
@@ -171,7 +183,10 @@ export function validateValueTemplate(source: string, definition: ValueTemplateD
         if (!allowed) messages.push('This mention is unavailable in this field.');
       }
     });
-    return [...new Set(messages)].map(message => ({ message }));
+    return [...new Set(messages)].map(message => {
+      const issue = predicateIssues.get(message);
+      return issue ? { message, code: issue.code, ...(issue.token !== undefined ? { token: issue.token } : {}), ...(issue.value !== undefined ? { value: issue.value } : {}) } : { message };
+    });
   } catch (error) {
     return [{ message: error instanceof Error ? error.message : 'Invalid template.', ...(error instanceof ValueTemplateError && error.offset !== undefined ? { offset: error.offset } : {}) }];
   }
@@ -301,6 +316,50 @@ export function valueTemplateReferences(source: string): { tokens: string[]; men
   });
   return { tokens: [...tokens], mentions };
 }
+/**
+ * What a removal means for a template (12-09): `{ token, value }` when the choice `value` of `token` is gone,
+ * `{ token }` when the field itself is gone.
+ */
+export interface ValueTemplateRemoval { token: string; value?: TemplateScalar | undefined }
+
+/** Whether the template refers to what the removal takes away: the choice in a condition, or the field anywhere. */
+export function valueTemplateUsesRemoval(source: string, removal: ValueTemplateRemoval): boolean {
+  let nodes: ValueTemplateNode[];
+  try { nodes = parseValueTemplate(source); } catch { return false; }
+  let used = false;
+  walk(nodes, node => {
+    if (removal.value === undefined && node.kind === 'variable' && node.token === removal.token) used = true;
+    if (node.kind === 'condition' && (removal.value === undefined
+      ? templatePredicateTokens(node.predicate).includes(removal.token)
+      : templatePredicateUsesValue(node.predicate, removal.token, removal.value))) used = true;
+  });
+  return used;
+}
+
+/**
+ * The template once the removal happened, worded the same for every case still possible: a condition that can no longer
+ * be true keeps its Otherwise text, one that is now always true keeps its Then text, and a removed field's `{token}`
+ * goes. Text that does not parse, or does not use the removal, comes back unchanged byte for byte.
+ */
+export function simplifyValueTemplateForRemoval(source: string, removal: ValueTemplateRemoval): { source: string; changed: boolean } {
+  let nodes: ValueTemplateNode[];
+  try { nodes = parseValueTemplate(source); } catch { return { source, changed: false }; }
+  let changed = false;
+  const transform = (list: readonly ValueTemplateNode[]): ValueTemplateNode[] => list.flatMap((node): ValueTemplateNode[] => {
+    if (node.kind === 'variable' && removal.value === undefined && node.token === removal.token) { changed = true; return []; }
+    if (node.kind !== 'condition') return [node];
+    const folded = removal.value === undefined
+      ? simplifyTemplatePredicateForMissingToken(node.predicate, removal.token)
+      : simplifyTemplatePredicateForRemovedValue(node.predicate, removal.token, removal.value);
+    if (folded === true) { changed = true; return transform(node.truthy); }
+    if (folded === false) { changed = true; return node.hasElse ? transform(node.falsy) : []; }
+    if (serializeTemplatePredicate(folded) !== serializeTemplatePredicate(node.predicate)) changed = true;
+    return [{ ...node, predicate: folded, truthy: transform(node.truthy), falsy: transform(node.falsy) }];
+  });
+  const next = transform(nodes);
+  return changed ? { source: serializeValueTemplate(next), changed: true } : { source, changed: false };
+}
+
 function walk(nodes: readonly ValueTemplateNode[], visit: (node: ValueTemplateNode) => void): void {
   for (const node of nodes) { visit(node); if (node.kind === 'condition') { walk(node.truthy, visit); walk(node.falsy, visit); } }
 }

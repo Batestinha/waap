@@ -116,29 +116,132 @@ export function parseTemplatePredicate(source: string): TemplatePredicate {
   return result;
 }
 
-export function validateTemplatePredicate(predicate: TemplatePredicate, fields: readonly TemplateConditionVariable[]): string[] {
+/**
+ * One problem in a condition, with what an editor needs to point at it or fix it (12-09). `token` and `value` name the
+ * field and the refused comparison value, e.g. a choice that was removed (`code: 'unknown-choice'`).
+ */
+export interface TemplatePredicateIssue {
+  code: 'too-complex' | 'empty-group' | 'unknown-field' | 'unsupported-operator' | 'invalid-comparison' | 'value-count' | 'unknown-choice' | 'invalid-value';
+  message: string;
+  token?: string | undefined;
+  value?: TemplateScalar | undefined;
+}
+
+const quoted = (value: unknown) => JSON.stringify(String(value));
+
+export function validateTemplatePredicateIssues(predicate: TemplatePredicate, fields: readonly TemplateConditionVariable[]): TemplatePredicateIssue[] {
   const metadata = new Map(fields.map(field => [field.token, field]));
   let count = 0;
-  const visit = (node: TemplatePredicate, depth: number): string[] => {
-    if (depth > TEMPLATE_EXPRESSION_MAX_DEPTH || ++count > TEMPLATE_EXPRESSION_MAX_RULES) return ['Condition is too complex.'];
-    if (node.kind === 'all' || node.kind === 'any') return node.rules.length ? node.rules.flatMap(rule => visit(rule, depth + 1)) : ['A condition group needs at least one rule.'];
+  const visit = (node: TemplatePredicate, depth: number): TemplatePredicateIssue[] => {
+    if (depth > TEMPLATE_EXPRESSION_MAX_DEPTH || ++count > TEMPLATE_EXPRESSION_MAX_RULES) return [{ code: 'too-complex', message: 'Condition is too complex.' }];
+    if (node.kind === 'all' || node.kind === 'any') return node.rules.length ? node.rules.flatMap(rule => visit(rule, depth + 1))
+      : [{ code: 'empty-group', message: 'A condition group needs at least one rule.' }];
     const field = metadata.get(node.token);
-    if (!field) return [`Unknown condition field {${node.token}}.`];
+    if (!field) return [{ code: 'unknown-field', token: node.token, message: `Unknown condition field {${node.token}}.` }];
     if (node.kind !== 'compare') return [];
-    if (!templateComparisonOperators(field).includes(node.operator)) return [`${node.operator} is not supported for ${field.label}.`];
+    if (!templateComparisonOperators(field).includes(node.operator)) {
+      return [{ code: 'unsupported-operator', token: node.token, message: `${node.operator} is not supported for ${field.label}.` }];
+    }
     const membership = node.operator === 'in' || node.operator === 'not-in';
-    if (membership !== Array.isArray(node.value)) return [`Invalid comparison value for ${field.label}.`];
+    if (membership !== Array.isArray(node.value)) return [{ code: 'invalid-comparison', token: node.token, message: `Invalid comparison value for ${field.label}.` }];
     const values = Array.isArray(node.value) ? node.value : [node.value];
-    if (!values.length || values.length > 128) return ['Choose between one and 128 comparison values.'];
-    return values.flatMap(value => {
+    if (!values.length || values.length > 128) return [{ code: 'value-count', token: node.token, message: 'Choose between one and 128 comparison values.' }];
+    return values.flatMap((value): TemplatePredicateIssue[] => {
+      if (field.valueType === 'enum') {
+        if (typeof value === 'string' && field.options?.some(option => option.value === value)) return [];
+        const choices = (field.options ?? []).map(option => option.label).join(', ');
+        return [{ code: 'unknown-choice', token: node.token, value,
+          message: `${quoted(value)} is not a choice of ${quoted(field.label)} any more${choices ? ` (choices: ${choices})` : ''}.` }];
+      }
       const valid = field.valueType === 'number' ? typeof value === 'number' && Number.isFinite(value)
         : field.valueType === 'boolean' ? typeof value === 'boolean'
-        : field.valueType === 'enum' ? typeof value === 'string' && field.options?.some(option => option.value === value)
         : typeof value === 'string';
-      return valid ? [] : [`Invalid ${field.valueType ?? 'text'} value for ${field.label}.`];
+      return valid ? [] : [{ code: 'invalid-value', token: node.token, value, message: `Invalid ${field.valueType ?? 'text'} value for ${field.label}.` }];
     });
   };
   return visit(predicate, 0);
+}
+
+export function validateTemplatePredicate(predicate: TemplatePredicate, fields: readonly TemplateConditionVariable[]): string[] {
+  return validateTemplatePredicateIssues(predicate, fields).map(issue => issue.message);
+}
+
+/** A predicate after a rewrite: still a predicate, or a constant once every rule that decided it is gone. */
+export type TemplatePredicateFold = TemplatePredicate | boolean;
+
+function foldGroup(kind: 'all' | 'any', rules: TemplatePredicateFold[]): TemplatePredicateFold {
+  const decisive = kind === 'all' ? false : true;
+  if (rules.some(rule => rule === decisive)) return decisive;
+  const kept = rules.filter((rule): rule is TemplatePredicate => typeof rule !== 'boolean');
+  if (!kept.length) return !decisive;
+  return kept.length === 1 ? kept[0]! : { kind, rules: kept };
+}
+
+/**
+ * The predicate once `value` can no longer be an answer of `token` (a removed choice). Comparisons stay exactly as true
+ * as before for every answer still possible: `== v` is false, `!= v` holds whenever the field has a value, `in`/`notIn`
+ * lists drop v. Groups fold to a constant when their deciding rules are gone.
+ */
+export function simplifyTemplatePredicateForRemovedValue(predicate: TemplatePredicate, token: string, value: TemplateScalar): TemplatePredicateFold {
+  if (predicate.kind === 'all' || predicate.kind === 'any') {
+    return foldGroup(predicate.kind, predicate.rules.map(rule => simplifyTemplatePredicateForRemovedValue(rule, token, value)));
+  }
+  if (predicate.kind !== 'compare' || predicate.token !== token) return predicate;
+  if (predicate.operator === 'eq') return predicate.value === value ? false : predicate;
+  if (predicate.operator === 'ne') return predicate.value === value ? { kind: 'available', token } : predicate;
+  if ((predicate.operator === 'in' || predicate.operator === 'not-in') && Array.isArray(predicate.value) && predicate.value.includes(value)) {
+    const rest = predicate.value.filter(candidate => candidate !== value);
+    if (rest.length) return { ...predicate, value: rest };
+    return predicate.operator === 'in' ? false : { kind: 'available', token };
+  }
+  return predicate;
+}
+
+/** The predicate once `token` never has a value (a removed question): every rule reads it as unavailable. */
+export function simplifyTemplatePredicateForMissingToken(predicate: TemplatePredicate, token: string): TemplatePredicateFold {
+  if (predicate.kind === 'all' || predicate.kind === 'any') {
+    return foldGroup(predicate.kind, predicate.rules.map(rule => simplifyTemplatePredicateForMissingToken(rule, token)));
+  }
+  if (predicate.token !== token) return predicate;
+  return predicate.kind === 'unavailable';
+}
+
+/** Whether the predicate compares `token` with `value` anywhere. */
+export function templatePredicateUsesValue(predicate: TemplatePredicate, token: string, value: TemplateScalar): boolean {
+  if (predicate.kind === 'all' || predicate.kind === 'any') return predicate.rules.some(rule => templatePredicateUsesValue(rule, token, value));
+  return predicate.kind === 'compare' && predicate.token === token
+    && (Array.isArray(predicate.value) ? predicate.value.includes(value) : predicate.value === value);
+}
+
+/**
+ * A stand-alone condition source ('' = always), e.g. a question's "Ask only when", after removing a choice or a field.
+ * `constant` tells when the condition no longer depends on anything: true becomes '' (always); false is kept as it was,
+ * so the editor can ask what the operator wants instead of silently dropping the question.
+ */
+export function simplifyTemplatePredicateSource(source: string, change: { token: string; value?: TemplateScalar | undefined }):
+  { source: string; changed: boolean; constant?: boolean | undefined } {
+  if (!source.trim()) return { source, changed: false };
+  let predicate: TemplatePredicate;
+  try { predicate = parseTemplatePredicate(source); } catch { return { source, changed: false }; }
+  const folded = change.value === undefined
+    ? simplifyTemplatePredicateForMissingToken(predicate, change.token)
+    : simplifyTemplatePredicateForRemovedValue(predicate, change.token, change.value);
+  if (folded === true) return { source: '', changed: true, constant: true };
+  if (folded === false) return { source, changed: false, constant: false };
+  const next = serializeTemplatePredicate(folded);
+  return next === serializeTemplatePredicate(predicate) ? { source, changed: false } : { source: unwrapGroup(next), changed: true };
+}
+
+const unwrapGroup = (source: string) => source.startsWith('(') && source.endsWith(')') && balanced(source.slice(1, -1)) ? source.slice(1, -1) : source;
+function balanced(source: string): boolean {
+  let depth = 0; let quotedText = false; let escaped = false;
+  for (const char of source) {
+    if (quotedText) { if (escaped) escaped = false; else if (char === '\\') escaped = true; else if (char === '"') quotedText = false; continue; }
+    if (char === '"') quotedText = true;
+    else if (char === '(') depth++;
+    else if (char === ')' && --depth < 0) return false;
+  }
+  return depth === 0;
 }
 
 export function evaluateTemplatePredicate(
