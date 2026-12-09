@@ -3051,7 +3051,8 @@ async function main(): Promise<void> {
   };
   // Core API 0.3.74: how each scope is set up, for plugins writing member news (Bot News' AI drafts).
   const communitySetup: CommunitySetupSources = {
-    archiveSite: chatArchiveWebConfig?.mode,
+    // WABP's own archive site, or one a separate service runs (the deployment's integration).
+    archiveSite: !chatArchiveWebConfig ? undefined : chatArchiveWebConfig.mode === 'native' ? 'wabp' : 'separate',
     archiveWebsiteServes: async (scopeId) => (await archiveAccess(scopeId, 'browserLinks')).allowed,
     assistantAudience: async (scopeId) => {
       if (!await pluginManager.isEnabled(assistantManifest.pluginId, scopeId)) return 'off';

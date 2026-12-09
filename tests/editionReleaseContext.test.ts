@@ -77,27 +77,27 @@ describe('edition release evidence', () => {
   });
 
   it('says how the scope is set up: which archive website serves it and who the AI assistant answers (Core API 0.3.74)', async () => {
-    const sources = (archiveSite: 'native' | 'topomare' | undefined, serves: boolean, audience: 'off' | 'staff' | 'members') =>
+    const sources = (archiveSite: 'wabp' | 'separate' | undefined, serves: boolean, audience: 'off' | 'staff' | 'members') =>
       ({ archiveSite, archiveWebsiteServes: vi.fn(async () => serves), assistantAudience: async () => audience });
-    // Topo & Maré on 12-09: a separate archive site, so WABP's own site's sign-in links are not news there.
-    const separate = await communitySetupFacts('room', sources('topomare', true, 'staff'));
+    // A separate archive site (12-09): WABP's own site's sign-in links are not news there.
+    const separate = await communitySetupFacts('room', sources('separate', true, 'staff'));
     expect(separate[0]).toMatch(/separate archive site.*not WABP's own.*one-time \/chatarchive sign-in links.*do not reach/);
     expect(separate[1]).toMatch(/only people given access.*do not reach the members/);
-    expect((await communitySetupFacts('room', sources('native', true, 'members')))).toEqual([
+    expect((await communitySetupFacts('room', sources('wabp', true, 'members')))).toEqual([
       expect.stringMatching(/WABP's own archive site serves this community/), expect.stringMatching(/every member/)]);
     // The installation's site does not serve this scope, or there is no site: none.
-    for (const site of ['native', 'topomare', undefined] as const) {
+    for (const site of ['wabp', 'separate', undefined] as const) {
       expect((await communitySetupFacts('room', sources(site, false, 'off')))[0]).toMatch(/^Archive website: none/);
     }
     // A fact that can't be read is left out.
-    const broken = { archiveSite: 'native' as const, archiveWebsiteServes: async () => { throw new Error('down'); }, assistantAudience: async () => { throw new Error('down'); } };
+    const broken = { archiveSite: 'wabp' as const, archiveWebsiteServes: async () => { throw new Error('down'); }, assistantAudience: async () => { throw new Error('down'); } };
     expect(await communitySetupFacts('room', broken)).toEqual([]);
     // Through the release context: only in a scope, and without sources no facts.
     const manager = { listManifests: () => [], isEnabled: async () => true };
     const db = { pluginInstallation: { findMany: async () => [] } };
     await expect(scopedReleaseContext(manager as never, db as never, undefined).setup!()).rejects.toThrow('scope');
     expect(await withScopeClockContext({ scopeId: 'room' }, () => scopedReleaseContext(manager as never, db as never, undefined).setup!())).toEqual({ facts: [] });
-    const withSetup = scopedReleaseContext(manager as never, db as never, undefined, sources('topomare', true, 'members'));
+    const withSetup = scopedReleaseContext(manager as never, db as never, undefined, sources('separate', true, 'members'));
     expect((await withScopeClockContext({ scopeId: 'room' }, () => withSetup.setup!())).facts).toHaveLength(2);
   });
 
