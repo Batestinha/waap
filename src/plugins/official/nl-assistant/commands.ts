@@ -35,9 +35,8 @@ import { renderAssistantReplyChart } from '../../../platform/nlAssistant/replyCh
 import { assistantClarifyReplyText } from '../../../platform/nlAssistant/clarifyOptions';
 import {
   AssistantReplyDeliveryError, assistantReplyDeliveryActions, sendAssistantReplyDelivery,
-  type AssistantReplyDeliveryInput, type AssistantReplyDeliveryTransport
+  type AssistantReplyDeliveryInput, type AssistantReplySender
 } from '../../../platform/nlAssistant/replyMedia';
-import type { TransportAdapter } from '../../../platform/transport/transportTypes';
 import type { TranslateFn } from '../../../platform/i18n';
 import { assistantReplyAudience, personalizeReply } from './personality';
 import { assistantPrivateChatContext, renderAssistantAcknowledgement } from './service';
@@ -938,7 +937,7 @@ function quotaConfigAudit(operation: 'set' | 'clear', targetWid: string, quota?:
 
 /** A queued pass sends its reply's native message after the text; if it cannot, it says so instead of leaving the text wrong. */
 async function deliverAssistantReplyNatively(
-  sender: AssistantReplyDeliveryTransport & Pick<TransportAdapter, 'sendText'>, input: AssistantReplyDeliveryInput,
+  sender: AssistantReplySender, input: AssistantReplyDeliveryInput,
   translate: TranslateFn | undefined): Promise<void> {
   try {
     await sendAssistantReplyDelivery(sender, await assistantReplyDeliveryActions(input));

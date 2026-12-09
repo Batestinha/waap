@@ -267,6 +267,9 @@ function defaultFileName(media: AssistantReplyMediaFile): string {
 export type AssistantReplyDeliveryTransport = Pick<import('../transport/transportTypes').TransportAdapter,
   'sendPoll' | 'sendMedia' | 'sendDocument' | 'sendStickerPack' | 'sendContacts'>;
 
+/** A transport that can send the reply's text and its native message (what a queued assistant pass is given). */
+export type AssistantReplySender = AssistantReplyDeliveryTransport & Pick<import('../transport/transportTypes').TransportAdapter, 'sendText'>;
+
 /**
  * Sends a native reply's actions straight through the transport, as a queued task pass sends its text and chart.
  * Only the action kinds assistantReplyDeliveryActions builds are accepted.
