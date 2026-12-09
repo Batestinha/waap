@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from '../crews/crewRegistry';
+import { IdentityAddressService } from '../../identity/identityAddressService';
 import { PrivateContextResolver, type PrivateContext } from './privateContextResolver';
 import { UnitResolver, readProfilesMode } from './unitResolver';
 
@@ -25,12 +26,9 @@ export interface CrewPersonOverview {
   bots: CrewPersonBot[];
 }
 
-/** The person behind a private chat id (their phone number or @lid, or an alias of either). */
-async function identityForChat(db: Pick<Db, 'waIdentity' | 'waIdentityAlias'>, chatId: string): Promise<string | null> {
-  const direct = await db.waIdentity.findUnique({ where: { wid: chatId }, select: { id: true } });
-  if (direct) return direct.id;
-  const alias = await db.waIdentityAlias.findUnique({ where: { wid: chatId }, select: { identityId: true } });
-  return alias?.identityId ?? null;
+/** The person behind a private chat id (their phone number or @lid, or an alias of either), from stored identities only. */
+async function identityForChat(db: Db, chatId: string): Promise<string | null> {
+  return (await new IdentityAddressService(db).findByWid(chatId))?.id ?? null;
 }
 
 async function membersOf(db: Pick<Db, 'botSetting'>, bindingId: string) {

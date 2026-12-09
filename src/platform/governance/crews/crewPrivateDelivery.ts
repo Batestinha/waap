@@ -205,11 +205,15 @@ export const CREW_HANDOFF_CONTEXT_MS = 14 * 24 * 60 * 60_000;
  * CREW_HANDOFF_CONTEXT_MS; null when there is none. The person's chats are their identity's wid and aliases (phone
  * number and @lid).
  */
-export function crewHandOffEmployer(db: Pick<PrismaClient, 'waIdentity' | 'outboxMessage'>, workerBindingId: string, now: () => number = Date.now) {
+export function crewHandOffEmployer(
+  db: Pick<PrismaClient, 'outboxMessage'>,
+  identities: Pick<import('../../identity/identityAddressService').IdentityAddressService, 'privateArchiveChatIds'>,
+  workerBindingId: string,
+  now: () => number = Date.now
+) {
   return async (identityId: string): Promise<string | null> => {
-    const identity = await db.waIdentity.findUnique({ where: { id: identityId }, select: { wid: true, aliases: { select: { wid: true } } } });
-    if (!identity) return null;
-    const chats = [...new Set([identity.wid, ...identity.aliases.map((alias) => alias.wid)])];
+    const chats = await identities.privateArchiveChatIds(identityId);
+    if (!chats.length) return null;
     const row = await db.outboxMessage.findFirst({
       where: { runtimeBindingId: workerBindingId, chatId: { in: chats }, dedupeKey: { endsWith: CREW_HANDOFF_SUFFIX },
         status: OutboxStatus.SENT, createdAt: { gte: new Date(now() - CREW_HANDOFF_CONTEXT_MS) } },

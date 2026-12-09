@@ -574,7 +574,7 @@ async function main(): Promise<void> {
   const scopeSettings = new PluginScopeSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
   // Bot Profiles v2: a person's private contexts with this bot (none until v2 is on).
   const privateContexts = new PrivateContextResolver(prisma, config.RUNTIME_BINDING_ID, new UnitResolver(prisma, config.RUNTIME_BINDING_ID),
-    Date.now, crewHandOffEmployer(prisma, config.RUNTIME_BINDING_ID));
+    Date.now, crewHandOffEmployer(prisma, identityAddresses, config.RUNTIME_BINDING_ID));
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
