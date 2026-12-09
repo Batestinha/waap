@@ -5,8 +5,8 @@ import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY } from '../../platform/transport/
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
 import type { TransportAdapter, TransportProviderRuntimeId, TransportQrCode, TransportReadyInfo } from '../../platform/transport/transportTypes';
 import {
-  linkerTargetIsReady,
-  startSessionLinkerTransport,
+  SESSION_LINKER_PROVIDER_ID,
+  sessionLinkerProviderId,
   waitForSessionLinkerProviderCommand
 } from './targetProvider';
 import { stopSessionLinkerTransport } from './transportShutdown';
@@ -76,11 +76,12 @@ let lastPairingCodeErrorEmission: string | undefined;
 let activePairingCodeRequestId: string | undefined;
 let pairingCodeIntervalMs = 180000;
 const mode = process.env.SESSION_LINKER_MODE === 'unlink' ? 'unlink' : 'link';
-const targetProviderId = normalizeProviderId(process.env.SESSION_LINKER_PROVIDER_ID);
 const targetAccountId = process.env.SESSION_LINKER_WHATSAPP_ACCOUNT_ID?.trim() || undefined;
 const TRANSPORT_STOP_TIMEOUT_MS = 5000;
 
 async function main(): Promise<void> {
+  // The linker links the one WhatsApp connection; the console names it (SESSION_LINKER_PROVIDER_ID=whatsmeow).
+  sessionLinkerProviderId(process.env.SESSION_LINKER_PROVIDER_ID);
   const loaded = loadRuntimeEnv(process.env);
   const config = parseAppConfigInput({
     ...loaded.env,
@@ -91,72 +92,50 @@ async function main(): Promise<void> {
     WA_PAIRING_CODE_INTERVAL_MS: process.env.WA_PAIRING_CODE_INTERVAL_MS || '180000'
   });
   pairingCodeIntervalMs = config.WA_PAIRING_CODE_INTERVAL_MS;
-  const identityAddresses = new IdentityAddressService(undefined, config.WA_PRIMARY_TRANSPORT_PROVIDER);
+  const identityAddresses = new IdentityAddressService(undefined, SESSION_LINKER_PROVIDER_ID);
   transport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: config.WA_PAIRING_PHONE_NUMBER || undefined,
     createNewWhatsmeowDevice: mode === 'link' && !targetAccountId,
     identityAddresses,
-    groupControlPolicy: () => DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY,
-    providerEventModes: {
-      ...(mode === 'link' && targetProviderId === 'web' ? { web: 'full' as const } : {})
-    }
+    groupControlPolicy: () => DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY
   });
   identityAddresses.bindSource(transport);
-  transportStart = startSessionLinkerTransport({
-    transport,
-    mode,
-    targetProviderId,
-    primaryProviderId: config.WA_PRIMARY_TRANSPORT_PROVIDER,
-    handlers: {
-      onQrCode: (qr) => {
-        if (mode === 'unlink') {
-          if (targetProviderId) {
-            return;
-          }
-          send({ type: 'error', message: 'No linked WhatsApp session was available to unlink.' });
-          void shutdown(1);
-          return;
+  transportStart = transport.start({
+    onQrCode: (qr) => {
+      if (mode === 'unlink') {
+        send({ type: 'error', message: 'No linked WhatsApp session was available to unlink.' });
+        void shutdown(1);
+        return;
+      }
+      send({ type: 'qr', qr });
+    },
+    onPairingCode: (code, providerId) => sendPairingCode(code, providerId, activePairingCodeRequestId),
+    onPairingCodeError: (message) => sendPairingCodeError(message, activePairingCodeRequestId),
+    onReady: async (botWid, info) => {
+      if (mode === 'unlink') {
+        if (!transport?.unpair) {
+          throw new Error('Current transport does not support WhatsApp unpair.');
         }
-        send({ type: 'qr', qr });
-      },
-      onPairingCode: (code, providerId) => sendPairingCode(code, providerId, activePairingCodeRequestId),
-      onPairingCodeError: (message) => sendPairingCodeError(message, activePairingCodeRequestId),
-      onReady: async (botWid, info) => {
-        if (mode === 'unlink') {
-          if (targetProviderId) {
-            return;
-          }
-          if (!transport?.unpair) {
-            throw new Error('Current transport does not support WhatsApp unpair.');
-          }
-          await transport.unpair();
-          send({ type: 'unpaired', previousWid: botWid });
-          process.exit(0);
-          return;
-        }
-        const providerId = info?.providerId ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
-        const identity = await resolveSessionLinkerReadyIdentity({
-          db: prisma,
-          identityAddresses,
-          ...(targetAccountId ? { accountId: targetAccountId } : {}),
-          observedWid: botWid,
-          providerId
-        });
-        send({ type: 'ready', botWid, identity, ...readyInfoPayload(info) });
-        if (!linkerTargetIsReady(targetProviderId, info?.providerId)) {
-          return;
-        }
-        await stopTransport();
+        await transport.unpair();
+        send({ type: 'unpaired', providerId: SESSION_LINKER_PROVIDER_ID, previousWid: botWid });
         process.exit(0);
-      },
-      onDisconnected: (reason) => send({ type: 'disconnected', reason })
-    }
+        return;
+      }
+      const identity = await resolveSessionLinkerReadyIdentity({
+        db: prisma,
+        identityAddresses,
+        ...(targetAccountId ? { accountId: targetAccountId } : {}),
+        observedWid: botWid,
+        providerId: info?.providerId ?? SESSION_LINKER_PROVIDER_ID
+      });
+      send({ type: 'ready', botWid, identity, ...readyInfoPayload(info) });
+      await stopTransport();
+      process.exit(0);
+    },
+    onDisconnected: (reason) => send({ type: 'disconnected', reason })
   });
   send({ type: 'started' });
   await transportStart;
-  if (mode === 'unlink' && targetProviderId) {
-    await unlinkProvider(targetProviderId);
-  }
 }
 
 process.on('message', (message: ParentMessage) => {
@@ -186,51 +165,33 @@ async function handleParentMessage(message: ParentMessage): Promise<void> {
     return;
   }
   if (message.type === 'clearAuth') {
+    const providerId = sessionLinkerProviderId(message.providerId, 'providerId');
     const currentTransport = await requireStartedTransport();
-    if (message.providerId && currentTransport.requestProviderUnpair) {
-      const previousWid = await providerWid(message.providerId);
-      await currentTransport.requestProviderUnpair(message.providerId);
-      send({ type: 'unpaired', providerId: message.providerId, previousWid: previousWid ?? message.providerId });
-      await shutdown(0);
-      return;
-    }
     if (!currentTransport.unpair) {
       throw new Error('Current transport does not support clearing WhatsApp auth.');
     }
     const previousWid = await currentTransport.getCurrentBotWid?.().catch(() => '') ?? '';
     await currentTransport.unpair();
-    send({ type: 'unpaired', previousWid });
+    send({ type: 'unpaired', providerId, previousWid });
     await shutdown(0);
     return;
   }
   if (message.type === 'requestPairingCode') {
     activePairingCodeRequestId = message.requestId;
     try {
-      const currentTransport = await requirePairingCodeTransport(message.providerId);
-      if (message.providerId && currentTransport.requestProviderPairingCode) {
-        const code = await currentTransport.requestProviderPairingCode(
-          message.providerId,
-          message.phoneNumber,
-          message.showNotification,
-          message.intervalMs
-        );
-        if (!code) {
-          throw new Error(`${message.providerId} did not return an acknowledged WhatsApp pairing code.`);
-        }
-        sendPairingCode(code, message.providerId, message.requestId);
-        return;
-      }
+      const providerId = sessionLinkerProviderId(message.providerId, 'providerId');
+      const currentTransport = await requirePairingCodeTransport(providerId);
       if (!currentTransport.requestPairingCode) {
         throw new Error('Current transport does not support pairing-code requests.');
       }
       const code = acknowledgedPairingCodeValue(
-        message.providerId ?? 'default',
+        providerId,
         await currentTransport.requestPairingCode(message.phoneNumber, message.showNotification, message.intervalMs)
       );
       if (!code) {
-        throw new Error('WhatsApp transport did not return an acknowledged pairing code.');
+        throw new Error(`${providerId} did not return an acknowledged WhatsApp pairing code.`);
       }
-      sendPairingCode(code, message.providerId, message.requestId);
+      sendPairingCode(code, providerId, message.requestId);
     } catch (error) {
       sendPairingCodeError(errorMessage(error), message.requestId);
     } finally {
@@ -251,12 +212,8 @@ async function requireStartedTransport(): Promise<TransportAdapter> {
   return transport;
 }
 
-async function requirePairingCodeTransport(
-  providerId?: TransportProviderRuntimeId | undefined
-): Promise<TransportAdapter> {
-  if (!providerId) {
-    return requireStartedTransport();
-  }
+/** The transport once its connection is starting: a pairing code is requested while its start waits for authentication. */
+async function requirePairingCodeTransport(providerId: TransportProviderRuntimeId): Promise<TransportAdapter> {
   if (!transport || !transportStart) {
     throw new Error('Current transport does not support pairing-code requests.');
   }
@@ -335,22 +292,6 @@ async function stopTransport(): Promise<void> {
   }
 }
 
-async function unlinkProvider(providerId: TransportProviderRuntimeId): Promise<void> {
-  if (!transport?.requestProviderUnpair) {
-    throw new Error('Current transport does not support provider-specific WhatsApp unpair.');
-  }
-  const previousWid = await providerWid(providerId);
-  await transport.requestProviderUnpair(providerId);
-  send({ type: 'unpaired', providerId, previousWid: previousWid ?? providerId });
-  await stopTransport();
-  process.exit(0);
-}
-
-async function providerWid(providerId: TransportProviderRuntimeId): Promise<string | undefined> {
-  const status = await transport?.getTransportStatus?.().catch(() => undefined);
-  return status?.components.find((component) => component.providerId === providerId)?.userWid;
-}
-
 function send(message: ChildMessage): void {
   if (process.send) {
     process.send(message);
@@ -369,9 +310,4 @@ function readyInfoPayload(info: TransportReadyInfo | undefined): Pick<Extract<Ch
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function normalizeProviderId(raw: unknown): TransportProviderRuntimeId | undefined {
-  const providerId = String(raw ?? '').trim();
-  return providerId || undefined;
 }

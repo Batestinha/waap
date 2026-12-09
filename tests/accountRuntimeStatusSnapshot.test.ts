@@ -11,7 +11,7 @@ import type { PluginRuntimeActivationSnapshot } from '../src/platform/pluginRunt
 import type { TransportStatusSnapshot } from '../src/platform/transport/transportTypes';
 
 describe('account runtime status snapshot', () => {
-  it('does not wait for provider refresh or readiness reconciliation', async () => {
+  it('does not wait for readiness reconciliation', async () => {
     const never = new Promise<never>(() => undefined);
     const transportStatus: TransportStatusSnapshot = {
       mode: 'hybrid',
@@ -25,11 +25,9 @@ describe('account runtime status snapshot', () => {
         state: 'ready'
       }]
     };
-    const refreshPrimaryProvider = vi.fn(async () => never);
     const reconcileReadiness = vi.fn(async () => never);
     const onBackgroundError = vi.fn();
     const current = defaultRuntimeStatus({
-      WA_PRIMARY_TRANSPORT_PROVIDER: 'whatsmeow',
       WHATSAPP_SESSION_ID: 'session-a',
       RUNTIME_BINDING_ID: 'runtime-a',
       WHATSAPP_ACCOUNT_ID: 'account-a'
@@ -53,7 +51,6 @@ describe('account runtime status snapshot', () => {
         skippedPlugins: [],
         lastError: null
       },
-      refreshPrimaryProvider,
       getTransportStatus: async () => transportStatus,
       reconcileReadiness,
       onBackgroundError
@@ -61,17 +58,15 @@ describe('account runtime status snapshot', () => {
 
     expect(result.transport).toBe(transportStatus);
     expect(result.pluginRuntime?.state).toBe('ACTIVE');
-    expect(refreshPrimaryProvider).toHaveBeenCalledOnce();
     expect(reconcileReadiness).toHaveBeenCalledWith(transportStatus);
     expect(onBackgroundError).not.toHaveBeenCalled();
   });
 
   it('reports app state repairs waiting on the phone and hides the field when the lookup fails', async () => {
     const base = {
-      current: defaultRuntimeStatus({ WA_PRIMARY_TRANSPORT_PROVIDER: 'whatsmeow', WHATSAPP_SESSION_ID: 's', RUNTIME_BINDING_ID: 'r', WHATSAPP_ACCOUNT_ID: 'a' } as AppConfig),
+      current: defaultRuntimeStatus({ WHATSAPP_SESSION_ID: 's', RUNTIME_BINDING_ID: 'r', WHATSAPP_ACCOUNT_ID: 'a' } as AppConfig),
       pluginRuntime: { consumerKey: 'k', processInstanceId: 'p', state: 'ACTIVE', targetRevision: 1, loadedRevision: 1, desiredRevision: 1, activationPending: false,
         requestedAt: '2026-09-02T00:00:00.000Z', activateAfter: '2026-09-02T00:00:00.000Z', reason: 'test', effectiveFingerprint: null, loadedPlugins: [], skippedPlugins: [], lastError: null } as PluginRuntimeActivationSnapshot,
-      refreshPrimaryProvider: async () => undefined,
       getTransportStatus: async () => ({ mode: 'hybrid', activeProviderId: 'whatsmeow', fallbackActive: false, components: [] } as TransportStatusSnapshot),
       reconcileReadiness: async () => undefined,
       onBackgroundError: vi.fn()

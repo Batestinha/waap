@@ -2,7 +2,7 @@ import type { PluginRuntimeActivationSnapshot } from '../../platform/pluginRunti
 import type { TransportAppStateStatus, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
 import type { RuntimeAppStateRecovery, RuntimeStatus } from './httpServer';
 
-export type RuntimeStatusBackgroundPhase = 'primary-provider-refresh' | 'readiness-reconciliation';
+export type RuntimeStatusBackgroundPhase = 'readiness-reconciliation';
 
 export function createSingleFlightRuntimeReadinessReconciler(
   reconcile: (status: TransportStatusSnapshot | undefined, source: string) => Promise<void>
@@ -38,18 +38,12 @@ export function runtimeReadinessIdentityIsCurrent(input: {
 export async function runtimeStatusSnapshot(input: {
   current: RuntimeStatus;
   pluginRuntime: PluginRuntimeActivationSnapshot;
-  refreshPrimaryProvider(): Promise<unknown>;
   getTransportStatus(): Promise<TransportStatusSnapshot | undefined>;
   /** App state repairs waiting on the phone; failures hide the field instead of failing the status. */
   getAppStateRecovery?: (() => Promise<RuntimeAppStateRecovery[]>) | undefined;
   reconcileReadiness(status: TransportStatusSnapshot): Promise<void>;
   onBackgroundError(phase: RuntimeStatusBackgroundPhase, error: unknown): void;
 }): Promise<RuntimeStatus> {
-  settleInBackground(
-    input.refreshPrimaryProvider(),
-    'primary-provider-refresh',
-    input.onBackgroundError
-  );
   const transportStatus = await input.getTransportStatus();
   if (transportStatus) {
     settleInBackground(

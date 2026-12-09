@@ -93,6 +93,7 @@ import { reconcileTransferredArchivePolicies } from '../../platform/chatArchive/
 import { historyCourierId } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
+import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
 import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester, persistedPrivateChatAliases } from '../../platform/transport/privateMessageSafety';
 import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import {
@@ -317,7 +318,8 @@ import { cleanWhatsAppAccountDisplayName, formattedPhoneNumber } from '../../pla
 import { createDeploymentIntegrations, prepareDeploymentIntegrations } from '../../platform/integrations/deploymentIntegrations';
 import { resolveArchiveAccess } from '../../platform/chatArchive/archiveAccessResolution';
 
-const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
+/** The account's one WhatsApp connection: WABP runs on whatsmeow only (12-09). */
+const WHATSAPP_CONNECTION_PROVIDER_ID = 'whatsmeow';
 // Participant changes (join, leave, add, remove, promote, demote) refresh the affected group at once;
 // this sweep only catches settings changes the transports do not report (for example announce mode).
 const GROUP_STATE_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
@@ -351,7 +353,7 @@ async function main(): Promise<void> {
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   await recordBindingConfigDrift(prisma, config.RUNTIME_BINDING_ID, loadedEnv);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
+  const identityAddresses = new IdentityAddressService(prisma, WHATSAPP_CONNECTION_PROVIDER_ID, logger);
   const accessRestrictions = new AccessRestrictionService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const chatReadConfinements = hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const privateCommandReach = hostPrivateCommandReach(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
@@ -367,7 +369,6 @@ async function main(): Promise<void> {
   const runtimeTransport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
-    methodPolicy: await runtimeConfig.providerMethodPolicy(),
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),
     privateMessagePolicy: () => runtimeConfig.cachedPrivateMessageSafetyPolicy(),
     isKnownPrivateContact: archivedPrivateContactLookup(prisma, config.RUNTIME_BINDING_ID, privateChatAliases),
@@ -1602,8 +1603,6 @@ async function main(): Promise<void> {
   let pluginRuntimeMarkedActive = false;
   let readyHandledForIdentityId: string | undefined;
   let readyHooksInFlight: Promise<void> | undefined;
-  let primaryProviderRefreshTimer: ReturnType<typeof setInterval> | undefined;
-  let primaryProviderRefreshInFlight: Promise<Partial<RuntimeStatus>> | undefined;
   let groupStateRefreshTimer: ReturnType<typeof setInterval> | undefined;
   let groupStateRefreshController: AbortController | undefined;
   let groupStateRefreshInFlight: Promise<void> | undefined;
@@ -1625,7 +1624,6 @@ async function main(): Promise<void> {
     runtimeStatus: () => runtimeStatusSnapshot({
       current: runtimeStatus,
       pluginRuntime: activePluginRuntime.snapshot(),
-      refreshPrimaryProvider: () => refreshPrimaryTransportProviderFromDb('status'),
       getTransportStatus: async () => transport.getTransportStatus?.(),
       getAppStateRecovery: async () => {
         if (!transport.getAppStateStatus) return [];
@@ -1856,7 +1854,7 @@ async function main(): Promise<void> {
       );
     }
     const match = await identityAddresses.matchConfiguredAccount(account, observedBotWid);
-    const providerId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
+    const providerId = WHATSAPP_CONNECTION_PROVIDER_ID;
     if (!match.ok) {
       const message = `Runtime linked as ${match.actual}, but account ${account.displayName ?? formattedPhoneNumber(account.phoneNumber) ?? account.id} expects ${match.expected}. Clearing local auth and refusing to start.`;
       runtimeStatus.whatsappReady = false;
@@ -1986,79 +1984,11 @@ async function main(): Promise<void> {
     return match.accountWid;
   };
 
-  const refreshPrimaryTransportProviderFromDb = async (reason: string): Promise<Partial<RuntimeStatus>> => {
-    const setPrimaryProviderId = transport.setPrimaryProviderId;
-    if (runtimeDraining || !setPrimaryProviderId) {
-      return {};
-    }
-    if (primaryProviderRefreshInFlight) {
-      logger.debug({ reason }, 'Skipping primary transport provider refresh already in flight');
-      return primaryProviderRefreshInFlight;
-    }
-    const refresh = (async (): Promise<Partial<RuntimeStatus>> => {
-      try {
-        const currentProviderId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
-        const nextProviderId = await runtimeConfig.primaryTransportProvider(config.WA_PRIMARY_TRANSPORT_PROVIDER);
-        if (runtimeDraining || (nextProviderId === currentProviderId && nextProviderId === config.WA_PRIMARY_TRANSPORT_PROVIDER)) {
-          return {};
-        }
-        const previousProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
-        config.WA_PRIMARY_TRANSPORT_PROVIDER = nextProviderId;
-        try {
-          await setPrimaryProviderId.call(transport, nextProviderId);
-        } catch (error) {
-          config.WA_PRIMARY_TRANSPORT_PROVIDER = previousProviderId;
-          throw error;
-        }
-        if (runtimeDraining) {
-          return {};
-        }
-        const status = await transport.getTransportStatus?.();
-        const primary = status?.components.find((component) => component.providerId === nextProviderId);
-        if (primary?.ready && primary.userWid) {
-          await handleTransportReady(primary.userWid, `primary-provider-${reason}`);
-        } else if (primary?.ready) {
-          runtimeStatus.whatsappReady = true;
-          runtimeStatus.state = 'ready';
-          runtimeStatus.lastReadyAt = new Date().toISOString();
-          delete runtimeStatus.pairingCode;
-          delete runtimeStatus.qrCode;
-          delete runtimeStatus.lastError;
-        } else {
-          currentBotWid = undefined;
-          currentBotIdentityId = undefined;
-          runtimeStatus.whatsappReady = false;
-          runtimeStatus.state = 'starting';
-          delete runtimeStatus.botWid;
-          delete runtimeStatus.pairingCode;
-          delete runtimeStatus.qrCode;
-          if (primary?.message) {
-            runtimeStatus.lastError = primary.message;
-          }
-          stopGroupStateRefreshTimer();
-        }
-        logger.info(
-          { previousProviderId, providerId: nextProviderId, reason, ready: primary?.ready ?? false },
-          'Applied primary WhatsApp transport provider from DB'
-        );
-        return status ? { transport: status } : {};
-      } catch (error) {
-        logger.warn({ reason, error: describeRuntimeError(error) }, 'Unable to apply primary WhatsApp transport provider from DB');
-        return {};
-      } finally {
-        primaryProviderRefreshInFlight = undefined;
-      }
-    })();
-    primaryProviderRefreshInFlight = refresh;
-    return refresh;
-  };
-
   const reconcileRuntimeReadinessFromTransportStatus = createSingleFlightRuntimeReadinessReconciler(async (
     status: TransportStatusSnapshot | undefined,
     source: string
   ): Promise<void> => {
-    const primaryProviderId = transport.getPrimaryProviderId?.() ?? config.WA_PRIMARY_TRANSPORT_PROVIDER;
-    const primary = status?.components.find((component) => component.providerId === primaryProviderId);
+    const primary = status?.components.find((component) => component.providerId === WHATSAPP_CONNECTION_PROVIDER_ID);
     if (!primary?.ready) {
       return;
     }
@@ -2090,26 +2020,6 @@ async function main(): Promise<void> {
       delete runtimeStatus.lastError;
     }
   });
-
-  const startPrimaryProviderRefreshTimer = (): void => {
-    if (runtimeDraining || !transport.setPrimaryProviderId || primaryProviderRefreshTimer) {
-      return;
-    }
-    primaryProviderRefreshTimer = setInterval(() => {
-      void refreshPrimaryTransportProviderFromDb('interval');
-    }, PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS);
-    if (typeof primaryProviderRefreshTimer === 'object' && typeof primaryProviderRefreshTimer.unref === 'function') {
-      primaryProviderRefreshTimer.unref();
-    }
-  };
-
-  const stopPrimaryProviderRefreshTimer = (): void => {
-    if (!primaryProviderRefreshTimer) {
-      return;
-    }
-    clearInterval(primaryProviderRefreshTimer);
-    primaryProviderRefreshTimer = undefined;
-  };
 
   const refreshGroupState = (reason: string, signal: AbortSignal): void => {
     if (groupStateRefreshInFlight || signal.aborted) {
@@ -3478,24 +3388,17 @@ async function main(): Promise<void> {
     logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');
     await transport.start(inboundIngress.wrap({
       onQrCode: async (qr) => {
-        const providerId = qr.providerId;
-        const primaryProviderQr = !providerId || providerId === config.WA_PRIMARY_TRANSPORT_PROVIDER;
-        if (primaryProviderQr) {
-          runtimeStatus.whatsappReady = false;
-          runtimeStatus.state = 'starting';
-        }
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'starting';
         runtimeStatus.qrCode = qr;
         delete runtimeStatus.lastError;
-        await updateRuntimeWhatsAppSession(qrSessionUpdate(qr, primaryProviderQr));
+        await updateRuntimeWhatsAppSession(qrSessionUpdate(qr));
       },
       onPairingCode: async (code, providerId) => {
         const receivedAt = new Date();
         const expiresAt = new Date(receivedAt.getTime() + config.WA_PAIRING_CODE_INTERVAL_MS);
-        const primaryProviderPairing = !providerId || providerId === config.WA_PRIMARY_TRANSPORT_PROVIDER;
-        if (primaryProviderPairing) {
-          runtimeStatus.whatsappReady = false;
-          runtimeStatus.state = 'starting';
-        }
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'starting';
         runtimeStatus.pairingCode = {
           code,
           ...(providerId ? { providerId } : {}),
@@ -3510,7 +3413,7 @@ async function main(): Promise<void> {
           expiresAt: expiresAt.toISOString()
         };
         await updateRuntimeWhatsAppSession({
-          ...(primaryProviderPairing ? { state: WhatsAppSessionState.PAIRING_CODE_WAITING } : {}),
+          state: WhatsAppSessionState.PAIRING_CODE_WAITING,
           pairingCodeJson,
           lastError: null
         });
@@ -3541,7 +3444,7 @@ async function main(): Promise<void> {
             targetJson: {
               whatsAppSessionId: config.WHATSAPP_SESSION_ID,
               runtimeBindingId: config.RUNTIME_BINDING_ID,
-              providerId: config.WA_PRIMARY_TRANSPORT_PROVIDER
+              providerId: WHATSAPP_CONNECTION_PROVIDER_ID
             },
             metadataJson: { reason: String(reason).slice(0, 1024) }
           }
@@ -3879,8 +3782,6 @@ async function main(): Promise<void> {
         await handleTransportReady(botWid, "post-start-health");
       }
     }
-    startPrimaryProviderRefreshTimer();
-    void refreshPrimaryTransportProviderFromDb('post-start');
   } catch (error) {
     runtimeStatus.whatsappReady = false;
     runtimeStatus.state = 'failed';
@@ -3914,14 +3815,13 @@ async function main(): Promise<void> {
         logger.warn({ error: describeRuntimeError(error) }, 'Failed to mark plugin runtime draining');
       }
       try {
-        stopPrimaryProviderRefreshTimer();
         stopGroupStateRefreshTimer();
         stopObjectStateArchiveRecoveryTimer();
         stopArchiveRetentionTimer();
         await assistantArchiveLearner.stop();
         const inboundDrained = inboundIngress.beginDrain();
         await Promise.all([server.close(), inboundDrained]);
-        await Promise.all([primaryProviderRefreshInFlight, groupStateRefreshInFlight]);
+        await groupStateRefreshInFlight;
         // Readiness and refresh ingress are now fenced and drained, so the
         // embedded worker reference is stable and cannot be recreated after
         // this close.
@@ -4676,46 +4576,40 @@ function createRuntimeAdminActions(input: {
           return { requested: true };
         case 'whatsapp.transport.pairing.request': {
           const parsed = runtimeActionSchemas.transportPairingCode.parse(body);
-          if (!input.transport.requestProviderPairingCode) {
-            throw httpError(501, 'Current transport does not support provider-specific pairing-code requests.');
+          const providerId = whatsAppConnectionProviderId(parsed.providerId);
+          if (!input.transport.requestPairingCode) {
+            throw httpError(501, 'Current transport does not support pairing-code requests.');
           }
-          const code = await input.transport.requestProviderPairingCode(
-            parsed.providerId,
+          const code = acknowledgedPairingCodeValue(providerId, await input.transport.requestPairingCode(
             parsed.phoneNumber,
             parsed.showNotification,
             parsed.intervalMs
-          );
+          ));
           return {
             requested: true,
-            providerId: parsed.providerId,
-            ...(typeof code === 'string' && code ? { code } : {})
+            providerId,
+            ...(code ? { code } : {})
           };
         }
         case 'whatsapp.transport.qr.start': {
           const parsed = runtimeActionSchemas.transportProvider.parse(body);
-          if (!input.transport.requestProviderQrCode) {
-            throw httpError(501, 'Current transport does not support provider-specific QR setup.');
-          }
-          await input.transport.requestProviderQrCode(parsed.providerId);
-          return {
-            started: true,
-            providerId: parsed.providerId
-          };
+          whatsAppConnectionProviderId(parsed.providerId);
+          // The live bot never set up a QR code for its own connection (the router refused it for the primary): the
+          // account linker does, and restarting the connection here would close this process's pace gate.
+          throw httpError(409, 'QR setup for the WhatsApp connection runs in the account linker: use Connect account in the operator console.');
         }
         case 'whatsapp.transport.unpair': {
           const parsed = runtimeActionSchemas.transportProvider.parse(body);
-          if (!input.transport.requestProviderUnpair) {
-            throw httpError(501, 'Current transport does not support provider-specific WhatsApp unpair.');
+          const providerId = whatsAppConnectionProviderId(parsed.providerId);
+          if (!input.transport.unpair) {
+            throw httpError(501, 'Current transport does not support WhatsApp unpair.');
           }
-          await input.transport.requestProviderUnpair(parsed.providerId);
-          let previousWid: string | null = null;
-          if (parsed.providerId === input.config.WA_PRIMARY_TRANSPORT_PROVIDER) {
-            previousWid = await input.owners.clearWhatsAppSessionBinding(OPERATOR_CONSOLE_ACTOR_WID);
-            input.markWhatsappUnpaired();
-          }
+          await input.transport.unpair();
+          const previousWid = await input.owners.clearWhatsAppSessionBinding(OPERATOR_CONSOLE_ACTOR_WID);
+          input.markWhatsappUnpaired();
           return {
             unpaired: true,
-            providerId: parsed.providerId,
+            providerId,
             previousWid
           };
         }
@@ -5220,6 +5114,14 @@ function summarizeChatArchiveReplay(results: ChatArchiveReplayResult[]) {
 
 function uniqueNonEmptyStrings(values: Array<string | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
+/** The runtime's transport actions name the bot's one WhatsApp connection; another provider is the caller's error. */
+function whatsAppConnectionProviderId(providerId: string): typeof WHATSAPP_CONNECTION_PROVIDER_ID {
+  if (providerId !== WHATSAPP_CONNECTION_PROVIDER_ID) {
+    throw httpError(400, `This bot has one WhatsApp connection (${WHATSAPP_CONNECTION_PROVIDER_ID}); ${providerId} is not one of its providers.`);
+  }
+  return WHATSAPP_CONNECTION_PROVIDER_ID;
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {

@@ -7,7 +7,6 @@ import {
   WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES,
   WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET,
   WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES,
-  transportMethodOwnerProviderId,
   type TransportMethodName
 } from '../../src/platform/transport/capabilities';
 import { transportProviderMetadata } from '../../src/platform/transport/providerRegistry';
@@ -41,15 +40,15 @@ describe('whatsmeow covers every operation Baileys served', () => {
     expect(missing).toEqual([]);
   });
 
-  it('is the only transport: one list, every routed method but the unserved ones, all owned by whatsmeow', () => {
+  it('is the only transport: one list, every routed method but the unserved ones', () => {
     expect(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES).toBe(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES);
     expect(UNSERVED_TRANSPORT_METHOD_NAMES).toEqual(['getPrivateProbeStatuses']);
     const unserved = new Set<TransportMethodName>(UNSERVED_TRANSPORT_METHOD_NAMES);
     expect([...WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES]).toEqual(TRANSPORT_METHOD_NAMES.filter((name) => !unserved.has(name)));
     for (const name of WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES) {
-      expect(transportMethodOwnerProviderId(name), name).toBe('whatsmeow');
+      expect(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET.has(name), name).toBe(true);
     }
-    expect(transportMethodOwnerProviderId('getPrivateProbeStatuses')).toBeUndefined();
+    expect(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET.has('getPrivateProbeStatuses')).toBe(false);
     expect(transportProviderMetadata('whatsmeow')?.capabilities).toBe(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES);
     expect(transportProviderMetadata('baileys')).toBeUndefined();
   });

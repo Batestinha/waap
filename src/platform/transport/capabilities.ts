@@ -114,19 +114,13 @@ export const TRANSPORT_METHOD_NAMES = [
 export type RoutedTransportMethodName = (typeof TRANSPORT_METHOD_NAMES)[number];
 
 /**
- * TransportAdapter utilities implemented directly by the router rather than
- * dispatched through its provider-selection proxy. Keeping this list explicit
- * makes additions to TransportAdapter fail type-checking until their routing
- * and group-control ownership are deliberately classified.
+ * TransportAdapter utilities the router does not route: its own status, and adapter-only methods. Keeping this list
+ * explicit makes additions to TransportAdapter fail type-checking until their routing and group-control ownership
+ * are deliberately classified.
  */
 export const NON_ROUTED_TRANSPORT_METHOD_NAMES = [
   'getTransportStatus',
-  'getPrimaryProviderId',
-  'setPrimaryProviderId',
   'prepareLink',
-  'requestProviderPairingCode',
-  'requestProviderQrCode',
-  'requestProviderUnpair',
   'downloadMediaToFile'
 ] as const satisfies readonly TransportMethodName[];
 
@@ -214,31 +208,6 @@ export const TRANSPORT_LIFECYCLE_METHOD_NAME_SET = new Set<TransportMethodName>(
 export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET: ReadonlySet<TransportMethodName> =
   new Set<TransportMethodName>(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET;
-
-/**
- * @deprecated Shim: only providerMethodCatalog.ts still reads it, and it goes with the console's provider-method
- * page. Baileys serves nothing.
- */
-export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET: ReadonlySet<TransportMethodName> = new Set<TransportMethodName>();
-
-/** whatsmeow is the only transport: it owns every method it serves, and no provider policy moves one elsewhere. */
-export function transportMethodOwnerProviderId(methodName: TransportMethodName): TransportProviderId | undefined {
-  return WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET.has(methodName) ? 'whatsmeow' : undefined;
-}
-
-export function transportMethodPolicyConfigurable(methodName: TransportMethodName): boolean {
-  return transportMethodOwnerProviderId(methodName) === undefined;
-}
-
-export function fixedTransportMethodOwnership(): Array<{
-  methodName: TransportMethodName;
-  ownerProviderId: TransportProviderId;
-}> {
-  return TRANSPORT_METHOD_NAMES.flatMap((methodName) => {
-    const ownerProviderId = transportMethodOwnerProviderId(methodName);
-    return ownerProviderId ? [{ methodName, ownerProviderId }] : [];
-  });
-}
 
 export function transportCapabilitySet(methods: readonly TransportMethodName[]): ReadonlySet<TransportMethodName> {
   return new Set(methods);

@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET,
-  transportMethodOwnerProviderId,
-  transportMethodPolicyConfigurable,
   transportCapabilitySet
 } from '../../src/platform/transport/capabilities';
 import { transportProviderMetadata } from '../../src/platform/transport/providerRegistry';
@@ -21,8 +19,6 @@ describe('Transport capabilities with whatsmeow as the only transport', () => {
       'sendGroupHistoryBundle', 'setGroupPicture', 'deactivateCommunity'
     ] as const) {
       expect(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET.has(methodName), methodName).toBe(true);
-      expect(transportMethodOwnerProviderId(methodName), methodName).toBe('whatsmeow');
-      expect(transportMethodPolicyConfigurable(methodName), methodName).toBe(false);
     }
   });
 
@@ -36,39 +32,25 @@ describe('Transport capabilities with whatsmeow as the only transport', () => {
 
   it('sends owner-only deactivation once through whatsmeow', async () => {
     const whatsmeow = new MockTransportAdapter('whatsmeow@mock');
-    const other = new MockTransportAdapter('other@mock');
     const advertised = transportCapabilitySet(['start', 'stop', 'deactivateCommunity']);
-    const transport = createTransportRouter([
-      { id: 'whatsmeow', adapter: whatsmeow, capabilities: advertised, eventMode: 'full' },
-      { id: 'other', adapter: other, capabilities: advertised, eventMode: 'silent' }
-    ], {
-      mode: 'hybrid',
-      primaryProviderId: 'whatsmeow',
-      groupControlGovernor: createTestGroupControlGovernorRuntime()
-    });
+    const transport = createTransportRouter({ id: 'whatsmeow', adapter: whatsmeow, capabilities: advertised }, { groupControlGovernor: createTestGroupControlGovernorRuntime() });
 
     await transport.start({});
     await expect(transport.deactivateCommunity('community@g.us')).resolves.toBeUndefined();
     await transport.stop();
 
-    expect(whatsmeow.sentMessages).toContainEqual({
+    expect(whatsmeow.sentMessages.filter((message) => message.kind === 'deactivateCommunity')).toEqual([{
       chatId: 'community@g.us',
       kind: 'deactivateCommunity',
       payload: {}
-    });
-    expect(other.sentMessages).toEqual([]);
+    }]);
   });
 
-  it('never hands an operation whatsmeow does not advertise to another provider', async () => {
+  it('fails an operation whatsmeow does not advertise: there is no other provider', async () => {
     const whatsmeow = new MockTransportAdapter('whatsmeow@mock');
-    const other = new MockTransportAdapter('other@mock');
-    const transport = createTransportRouter([
-      { id: 'whatsmeow', adapter: whatsmeow, capabilities: transportCapabilitySet(['start', 'stop', 'sendText']), eventMode: 'full' },
-      { id: 'other', adapter: other, capabilities: transportCapabilitySet(['start', 'stop', 'setGroupPicture']), eventMode: 'silent' }
-    ], {
-      mode: 'hybrid',
-      groupControlGovernor: createTestGroupControlGovernorRuntime()
-    });
+    const transport = createTransportRouter({
+      id: 'whatsmeow', adapter: whatsmeow, capabilities: transportCapabilitySet(['start', 'stop', 'sendText'])
+    }, { groupControlGovernor: createTestGroupControlGovernorRuntime() });
 
     await expect(transport.setGroupPicture('group@g.us', {
       filename: 'icon.png',
@@ -77,14 +59,10 @@ describe('Transport capabilities with whatsmeow as the only transport', () => {
     })).rejects.toBeInstanceOf(TransportCapabilityError);
 
     expect(whatsmeow.sentMessages).toEqual([]);
-    expect(other.sentMessages).toEqual([]);
   });
 
-  it('routes community suggestion reads and rejections only to whatsmeow with no provider fallback', async () => {
+  it('surfaces whatsmeow being unavailable for community suggestion reads and rejections', async () => {
     const whatsmeow = new MockTransportAdapter('whatsmeow@mock');
-    const other = new MockTransportAdapter('other@mock');
-    const otherList = vi.spyOn(other, 'listCommunityGroupSuggestions');
-    const otherReject = vi.spyOn(other, 'rejectCommunityGroupSuggestion');
     const whatsmeowList = vi.spyOn(whatsmeow, 'listCommunityGroupSuggestions')
       .mockRejectedValue(new TransportProviderUnavailableError('whatsmeow', 'whatsmeow list unavailable'));
     const whatsmeowReject = vi.spyOn(whatsmeow, 'rejectCommunityGroupSuggestion')
@@ -95,14 +73,7 @@ describe('Transport capabilities with whatsmeow as the only transport', () => {
       'listCommunityGroupSuggestions',
       'rejectCommunityGroupSuggestion'
     ]);
-    const transport = createTransportRouter([
-      { id: 'whatsmeow', adapter: whatsmeow, capabilities: advertised, eventMode: 'full' },
-      { id: 'other', adapter: other, capabilities: advertised, eventMode: 'silent' }
-    ], {
-      mode: 'hybrid',
-      primaryProviderId: 'whatsmeow',
-      groupControlGovernor: createTestGroupControlGovernorRuntime()
-    });
+    const transport = createTransportRouter({ id: 'whatsmeow', adapter: whatsmeow, capabilities: advertised }, { groupControlGovernor: createTestGroupControlGovernorRuntime() });
     const suggestion = {
       communityJid: '120363000000000005@g.us',
       childGroupJid: '120363000000000009@g.us',
@@ -116,7 +87,5 @@ describe('Transport capabilities with whatsmeow as the only transport', () => {
 
     expect(whatsmeowList).toHaveBeenCalledOnce();
     expect(whatsmeowReject).toHaveBeenCalledOnce();
-    expect(otherList).not.toHaveBeenCalled();
-    expect(otherReject).not.toHaveBeenCalled();
   });
 });

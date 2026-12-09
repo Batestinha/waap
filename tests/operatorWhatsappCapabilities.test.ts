@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { operateOperatorChat, operatorChatControlsForStatus, operatorGroupCapabilities } from '../src/platform/operatorConsole/whatsappOperations';
-import { transportMethodOwnerProviderId, WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET } from '../src/platform/transport/capabilities';
+import { WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET } from '../src/platform/transport/capabilities';
 import { TransportGroupNotFoundError, TransportGroupNotMemberError } from '../src/platform/transport/transportErrors';
 import type { TransportStatusSnapshot } from '../src/platform/transport/transportTypes';
 
@@ -16,7 +16,7 @@ describe('account-specific WhatsApp controls', () => {
     await expect(operateOperatorChat(transport, '12@lid', { ...vote, options: ['First','Second'] }, payload)).rejects.toThrow('Too many');
     await expect(operateOperatorChat(transport, '12@lid', { ...vote, options: ['Other'] }, payload)).rejects.toThrow('offered');
     expect(transport.voteInPoll).toHaveBeenCalledTimes(1);
-    expect(transportMethodOwnerProviderId('voteInPoll')).toBe('whatsmeow');
+    expect(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET.has('voteInPoll')).toBe(true);
     expect(operatorChatControlsForStatus(undefined, method => method === 'voteInPoll').map(c => c.id)).toContain('message:vote');
   });
 
@@ -35,7 +35,6 @@ describe('account-specific WhatsApp controls', () => {
     const transport = { deleteChat: vi.fn().mockResolvedValue(true) };
     await expect(operateOperatorChat(transport, 'fixture@g.us', { kind: 'delete' })).resolves.toEqual({ completed: true });
     expect(transport.deleteChat).toHaveBeenCalledWith('fixture@g.us');
-    expect(transportMethodOwnerProviderId('deleteChat')).toBe('whatsmeow');
     expect(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET.has('deleteChat')).toBe(true);
     expect(operatorChatControlsForStatus(undefined, method => method === 'deleteChat').some(control => control.id === 'delete')).toBe(true);
   });

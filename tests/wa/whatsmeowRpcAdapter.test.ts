@@ -3407,7 +3407,7 @@ describe('WhatsmeowRpcAdapter', () => {
   });
 
   it('advertises contextual sends for hybrid routing', () => {
-    const provider = createWhatsmeowTransportProvider(new MockTransportAdapter(), 'full');
+    const provider = createWhatsmeowTransportProvider(new MockTransportAdapter());
 
     expect(provider.capabilities.has('getGroupParticipants')).toBe(true);
     expect(provider.capabilities.has('getChatMessages')).toBe(true);
@@ -3789,7 +3789,6 @@ function config(): AppConfig {
     WA_PAIRING_PHONE_NUMBER: '',
     WA_PAIRING_CODE_SHOW_NOTIFICATION: true,
     WA_PAIRING_CODE_INTERVAL_MS: 180000,
-    WA_PRIMARY_TRANSPORT_PROVIDER: 'whatsmeow',
     WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145',
     WA_WHATSMEOW_DAEMON_COMMAND: '/usr/local/bin/wabp-whatsmeow-daemon',
     WA_WHATSMEOW_STORE_DSN: '',

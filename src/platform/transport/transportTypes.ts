@@ -39,7 +39,18 @@ export type CommunitySuggestionOperation =
   | { kind: 'approve'; childGroupJid: string; creatorJid: string }
   | { kind: 'submit-new'; title: string; hidden?: boolean | undefined };
 
-export interface TransportAdapter extends PluginTransportAdapter {
+/**
+ * The SDK's provider-switching controls, which the host no longer has: WABP runs on one WhatsApp transport
+ * (whatsmeow), so there is no primary to choose and no other provider to pair, link or unpair.
+ */
+type RetiredProviderControl =
+  | 'getPrimaryProviderId'
+  | 'setPrimaryProviderId'
+  | 'requestProviderPairingCode'
+  | 'requestProviderQrCode'
+  | 'requestProviderUnpair';
+
+export interface TransportAdapter extends Omit<PluginTransportAdapter, RetiredProviderControl> {
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions & { requiredProviderId?: TransportProviderRuntimeId }): Promise<NormalizedMessage[]>;
   /** Returns false only if this device lacks the original poll, before sending a vote. */
   voteInPoll?(chatId: string, messageId: string, options: string[], maximumSelections: number): Promise<boolean>;

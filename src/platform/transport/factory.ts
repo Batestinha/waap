@@ -6,8 +6,6 @@ import {
 import { createTransportRouter, type TransportProviderBinding } from './router';
 import type { TransportAdapter } from './transportTypes';
 import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
-import { transportProviderDefaultOrder, transportProviderKind, transportProviderLabel } from './providerRegistry';
-import type { TransportProviderMethodPolicy } from './methodPolicy';
 import type { IdentityAddressService } from '../identity/identityAddressService';
 import {
   createGroupControlGovernorRuntime,
@@ -39,8 +37,6 @@ export interface CreateRuntimeTransportOptions {
   privateChatAliases?: ((chatId: string) => Promise<readonly string[]>) | undefined;
   /** The chat archive, for native history shares after a restart emptied the live sessions' caches. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
-  providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
-  methodPolicy?: TransportProviderMethodPolicy | undefined;
   identityAddresses: Pick<
     IdentityAddressService,
     | 'resolveDeliveryAddress'
@@ -53,7 +49,6 @@ export interface CreateRuntimeTransportOptions {
 }
 
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions): TransportAdapter {
-  const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
   const nativeGroupMutationPolicy = async () => {
     const policy = await options.groupControlPolicy();
     return {
@@ -99,13 +94,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     nativeGroupMutationPacer: featureNativeGroupMutations,
     readArchivedGroupHistory: options.readArchivedGroupHistory
   });
-  // whatsmeow is the only transport (Baileys was removed on 12-09). The router keeps its provider API for now.
-  const transport: TransportAdapter = createTransportRouter([
-    createWhatsmeowTransportProvider(whatsmeow, options.providerEventModes?.whatsmeow)
-  ], {
-    mode: 'hybrid',
-    primaryProviderId,
-    methodPolicy: options.methodPolicy,
+  // whatsmeow is the only transport (Baileys was removed on 12-09): nothing to choose, prefer or fall back to.
+  const transport: TransportAdapter = createTransportRouter(createWhatsmeowTransportProvider(whatsmeow), {
     identityAddresses: options.identityAddresses,
     groupControlGovernor,
     privateMessageSafety,
@@ -114,19 +104,10 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   return transport;
 }
 
-export function createWhatsmeowTransportProvider(
-  adapter: TransportAdapter,
-  eventMode?: TransportProviderBinding['eventMode'] | undefined
-): TransportProviderBinding {
+export function createWhatsmeowTransportProvider(adapter: TransportAdapter): TransportProviderBinding {
   return {
     id: 'whatsmeow',
     adapter,
-    capabilities: transportCapabilitySet(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES),
-    label: transportProviderLabel('whatsmeow'),
-    kind: transportProviderKind('whatsmeow'),
-    primaryEligible: true,
-    linkable: true,
-    defaultOrder: transportProviderDefaultOrder('whatsmeow'),
-    eventMode
+    capabilities: transportCapabilitySet(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES)
   };
 }

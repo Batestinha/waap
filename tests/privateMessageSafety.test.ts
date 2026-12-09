@@ -201,7 +201,7 @@ describe('PrivateMessageSafety', () => {
       accountId: 'account-1', store: new MemoryPrivateMessageSafetyStore(), policy: () => policy,
       isKnownContact: async () => true, now: () => now, sleep: async (ms) => { sleeps.push(ms); now += ms; }, random: () => 0
     });
-    const transport = createTransportRouter([{ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }], {
+    const transport = createTransportRouter({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
       identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
       groupControlGovernor: createTestGroupControlGovernorRuntime(),
       privateMessageSafety: guard
@@ -223,7 +223,7 @@ describe('PrivateMessageSafety', () => {
     const admit = vi.fn(async () => 'contact' as const);
     const adapter = new MockTransportAdapter();
     vi.spyOn(adapter, 'sendText').mockResolvedValue({ messageId: 'm1' } as never);
-    const transport = createTransportRouter([{ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }], {
+    const transport = createTransportRouter({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
       identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
       groupControlGovernor: createTestGroupControlGovernorRuntime(),
       privateMessageSafety: { admit, noteSendFailure: vi.fn(), markRequester: vi.fn(), close: vi.fn() } as never
@@ -237,7 +237,7 @@ describe('PrivateMessageSafety', () => {
     const admit = vi.fn(async () => 'first-contact' as const);
     const adapter = new MockTransportAdapter();
     vi.spyOn(adapter, 'sendText').mockResolvedValue({ messageId: 'm1' } as never);
-    const transport = createTransportRouter([{ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }], {
+    const transport = createTransportRouter({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
       identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
       groupControlGovernor: createTestGroupControlGovernorRuntime(),
       privateMessageSafety: { admit, noteSendFailure: vi.fn(), markRequester: vi.fn(), close: vi.fn() } as never
@@ -341,7 +341,7 @@ describe('transport router private message safety', () => {
       accountId: 'account-1', store, policy: () => policy, isKnownContact: async () => false,
       now: () => now, sleep: async (ms) => { now += ms; }, random: () => 0
     });
-    const transport = createTransportRouter([{ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }], {
+    const transport = createTransportRouter({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
       identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
       groupControlGovernor: createTestGroupControlGovernorRuntime(),
       privateMessageSafety: guard

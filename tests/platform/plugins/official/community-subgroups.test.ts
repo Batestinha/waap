@@ -278,23 +278,11 @@ describe('official.community-subgroups', () => {
     });
     const handler = registeredPromptHandler(harness.flowEngine);
     const primary = new MockTransportAdapter();
-    const featureProvider = new MockTransportAdapter();
-    const transport = createTransportRouter([
-      {
-        id: 'whatsmeow',
-        adapter: primary,
-        capabilities: transportCapabilitySet(['start', 'stop', 'sendText', 'pinMessage']),
-        eventMode: 'full'
-      },
-      {
-        id: 'baileys',
-        adapter: featureProvider,
-        capabilities: transportCapabilitySet(['start', 'stop', 'pinMessage']),
-        kind: 'socket',
-        eventMode: 'silent'
-      }
-    ], {
-      mode: 'hybrid',
+    const transport = createTransportRouter({
+      id: 'whatsmeow',
+      adapter: primary,
+      capabilities: transportCapabilitySet(['start', 'stop', 'sendText', 'pinMessage'])
+    }, {
       groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
@@ -318,7 +306,6 @@ describe('official.community-subgroups', () => {
       { kind: 'pinMessage', payload: { messageId: quotedMessageId, durationSeconds: 604800 } },
       { kind: 'text', chatId: 'group@g.us', payload: { options: { quotedMessageId } } }
     ]);
-    expect(featureProvider.sentMessages).toEqual([]);
   });
 
   it('uses localized pin failure reasons instead of raw transport errors', async () => {
