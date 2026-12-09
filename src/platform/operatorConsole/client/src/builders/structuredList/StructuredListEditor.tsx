@@ -1,0 +1,336 @@
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { Alert, App, Button, Collapse, Empty, List, Popconfirm, Select, Space, Tag, Typography } from 'antd';
+import { Copy, Plus, Trash2 } from 'lucide-react';
+import {
+  parseStructuredListLayout, structuredGet, structuredLayoutFields, structuredPrune, structuredSet, structuredSlug, structuredTemplate,
+  type StructuredListLayout, type StructuredSection, type StructuredStage
+} from '../../../../../../../packages/plugin-sdk/src/structured-list';
+import { preserveLocalizedTextTree } from '../../../../../../../packages/plugin-sdk/src/configured-text';
+import { describeTemplatePredicate, parseTemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/templates';
+import { api, ApiError, errorMessage } from '../../api/client';
+import { useOptionalPageData } from '../../app/hooks';
+import { useOperatorDraftActivity } from '../../app/editActivity';
+import { AsyncBoundary } from '../../components/AsyncState';
+import { resolveSourceTextTree } from '../../components/ConfiguredTextContext';
+import { asArray, asRecord, stringValue } from '../../components/value';
+import { GenericConsoleView } from '../GenericConsoleView';
+import { parseTextCapabilities } from '../GenericConfiguredMessagesBuilder';
+import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegistry';
+import { controlConfigPath, endpointUrl } from './endpoints';
+import { FieldGroup, StructuredEditorContext, type RemoveRowRequest, type StructuredEditorContextValue } from './fields';
+import {
+  capabilityKey, draftIssues, fieldSites, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, rebaseItems, siteLabel,
+  storedSourceLocale, structureSignature, unsavedEntries,
+  type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
+} from './model';
+import { applyPlan, planRemoval, SafeDeleteDialog, type RemovalPlan } from './safeDelete';
+import { TimelineView, type TimelineSelection } from './timeline';
+
+/**
+ * generic.structured-list.v1 (Core API 0.3.52): edits a plugin configuration value that is a list of objects with a
+ * layout the plugin serves from its `layout` endpoint. Token pickers of template fields come from the optional
+ * `capabilities` endpoint (as generic.configured-messages.v1); `permission` fields use the host's permission editor for
+ * the plugin's own action; a `panel` embeds the plugin's console view for a saved item. The whole list saves through the
+ * ordinary configuration save, which validates it against the plugin's schema.
+ * 12-09: edits save on their own, as every console setting does. Only new entries wait for Save, because their IDs are
+ * fixed once saved. A draft that could not save yet survives leaving the page.
+ * 12-09 (Core API 0.3.75): structured-list.v2 layouts draw an item as a timeline of stages with WhatsApp previews and a
+ * sample event; `draftCapabilities` keeps the pickers current with the draft. The editor checks every text and condition
+ * before it saves, a refused save lists its issues on their fields with Go to, and removing a row that texts use offers
+ * to rewrite them (safe delete).
+ */
+
+const AUTOSAVE_DELAY_MS = 800;
+const DRAFT_CAPABILITIES_DELAY_MS = 400;
+
+export function useStructuredListLayout(props: OperatorControlBuilderProps): StructuredListLayout | undefined {
+  const state = useOptionalPageData<unknown>(endpointUrl(props.control.descriptor.ui.builderEndpoints?.layout, props.context), props.refreshKey, props.onAuthLost);
+  const parsed = state.data ? parseStructuredListLayout(state.data, Object.keys(props.control.descriptor.ui.builderEndpoints ?? {})) : undefined;
+  return parsed?.ok ? parsed.layout : undefined;
+}
+
+const capabilityMap = (raw: unknown): Capabilities =>
+  new Map(parseTextCapabilities(raw).texts.map((text) => [capabilityKey(text.path), text]));
+
+export function StructuredListEditor(props: OperatorControlBuilderProps): ReactElement {
+  const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
+  const layoutState = useOptionalPageData<unknown>(endpointUrl(endpoints.layout, props.context), props.refreshKey, props.onAuthLost);
+  const capabilitiesState = useOptionalPageData<unknown>(endpointUrl(endpoints.capabilities, props.context), props.refreshKey, props.onAuthLost);
+  const saved = useMemo(() => capabilitiesState.data ? capabilityMap(capabilitiesState.data) : new Map() as Capabilities, [capabilitiesState.data]);
+  return <AsyncBoundary state={layoutState}>{(raw) => {
+    const parsed = parseStructuredListLayout(raw, Object.keys(endpoints));
+    if (!parsed.ok) return <Alert type="error" showIcon message="This editor sent a layout the console cannot show" description={parsed.reason} />;
+    return <StructuredListBody {...props} layout={parsed.layout} endpoints={endpoints} savedCapabilities={saved} />;
+  }}</AsyncBoundary>;
+}
+
+/** The issues of a refused save: the server's `issues`, or (from an older server) a message that is itself a JSON issue list. */
+export function refusedIssues(reason: unknown): ServerIssue[] {
+  const payload = reason instanceof ApiError ? asRecord(reason.payload) : {};
+  const fromList = (list: unknown[]): ServerIssue[] => list.map(asRecord).filter((issue) => typeof issue.message === 'string')
+    .map((issue) => ({ path: asArray(issue.path).filter((part): part is string | number => typeof part === 'string' || typeof part === 'number'), message: String(issue.message) }));
+  if (Array.isArray(payload.issues)) return fromList(payload.issues);
+  const message = errorMessage(reason).trim();
+  if (message.startsWith('[') && message.endsWith(']')) {
+    try {
+      const parsed: unknown = JSON.parse(message);
+      if (Array.isArray(parsed)) {
+        // A plugin that re-wrapped its own issues as one message: unwrap one level, keeping the outer path.
+        return fromList(parsed).flatMap((issue) => {
+          const inner = issue.message.trim();
+          if (!inner.startsWith('[')) return [issue];
+          try { return fromList(JSON.parse(inner) as unknown[]).map((nested) => ({ path: [...issue.path, ...nested.path], message: nested.message })); }
+          catch { return [issue]; }
+        });
+      }
+    } catch { /* not JSON */ }
+  }
+  return [];
+}
+
+function StructuredListBody(props: OperatorControlBuilderProps & { layout: StructuredListLayout; endpoints: Record<string, string>; savedCapabilities: Capabilities }): ReactElement {
+  const { message } = App.useApp();
+  const { layout } = props;
+  const configPath = controlConfigPath(props);
+  const idPath = layout.item.idPath;
+  const noun = layout.item.noun.toLowerCase();
+  const draftKey = `${stringValue(props.context.runtimeBindingId)}:${stringValue(props.context.scopeId)}:${props.control.descriptor.id}`;
+  const source = useMemo(() => asArray(asRecord(resolveSourceTextTree(props.config))[configPath]).map(asRecord) as Item[], [props.config, configPath]);
+  const stored = useMemo(() => asArray(props.config[configPath]).map(asRecord) as Item[], [props.config, configPath]);
+  const [draft, setDraft] = useState<Item[]>(() => keptListDraft(draftKey, source, idPath));
+  const [selected, setSelected] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [serverIssues, setServerIssues] = useState<ServerIssue[]>([]);
+  const [selection, setSelection] = useState<TimelineSelection>(() => ({ stage: layout.view.kind === 'timeline' ? layout.view.stages[0]?.id ?? '' : '' }));
+  const [openSections, setOpenSections] = useState<string[]>(() => layout.sections.flatMap((section, index) => section.collapsed ? [] : [`section-${index}`]));
+  const [focus, setFocus] = useState<{ key: string; nonce: number }>();
+  const [sample, setSample] = useState<SampleEvent>({});
+  const [plan, setPlan] = useState<RemovalPlan>();
+  const [draftCaps, setDraftCaps] = useState<{ signature: string; index: number; map: Capabilities }>();
+  const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, idPath) ?? ''))), [source, idPath]);
+  const allFields = useMemo(() => structuredLayoutFields(layout), [layout]);
+  const baseline = useRef(source);
+  // The draft this editor last sent: after its own save, edits made while saving stay and the rest takes the saved value.
+  const sent = useRef<Item[] | undefined>(undefined);
+  useEffect(() => {
+    const before = sent.current ?? baseline.current;
+    baseline.current = source;
+    sent.current = undefined;
+    const next = rebaseItems(draft, before, source, idPath);
+    setDraft(next); setSelected((current) => Math.min(current, Math.max(0, next.length - 1)));
+  }, [source]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(source);
+  const newEntries = unsavedEntries(draft, source, { idPath, fields: allFields });
+  const item = draft[selected];
+  const itemId = item ? String(structuredGet(item, idPath) ?? '') : '';
+  const savedIndex = source.findIndex((row) => String(structuredGet(row, idPath) ?? '') === itemId);
+  const savedItem = savedIndex >= 0 ? source[savedIndex] : undefined;
+  const storedItem = savedIndex >= 0 ? stored[savedIndex] : undefined;
+  const sourceLocale = storedSourceLocale(stored) ?? stringValue(props.context.communityLocale, 'en');
+
+  // Which texts may use what: the plugin's answer for the draft (draftCapabilities), else for the saved settings.
+  const sites = useMemo(() => item ? fieldSites(layout, item, selected, configPath) : [], [layout, item, selected, configPath]);
+  const signature = useMemo(() => item ? structureSignature(item, sites) : '', [item, sites]);
+  const draftEndpoint = endpointUrl(props.endpoints.draftCapabilities, props.context);
+  useEffect(() => {
+    if (!draftEndpoint || !item || (draftCaps?.signature === signature && draftCaps.index === selected)) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      api<unknown>(draftEndpoint, { method: 'POST', bodyJson: { item: structuredPrune(item, allFields), index: selected } })
+        .then((raw) => { if (current) setDraftCaps({ signature, index: selected, map: capabilityMap(raw) }); })
+        .catch(() => { /* The saved settings' capabilities stay in use. */ });
+    }, DRAFT_CAPABILITIES_DELAY_MS);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [draftEndpoint, signature, selected]);
+  const ownDraftCaps = draftCaps?.index === selected ? draftCaps : undefined;
+  const capabilities = ownDraftCaps?.map ?? props.savedCapabilities;
+  // The check holds a save only when it knows the draft's structure: draft capabilities for it, or a structure as saved.
+  const savedSignature = useMemo(() => savedItem && savedIndex === selected ? structureSignature(savedItem, fieldSites(layout, savedItem, savedIndex, configPath)) : undefined,
+    [savedItem, savedIndex, selected, layout, configPath]);
+  const trusted = ownDraftCaps?.signature === signature || (!ownDraftCaps && savedSignature === signature);
+  const editorIssues = useMemo(() => item ? draftIssues(sites, capabilities, selected) : [], [item, sites, capabilities, selected]);
+  const blocking = trusted ? editorIssues : [];
+  const located = useMemo(() => locateIssues(serverIssues, layout, draft, configPath), [serverIssues, layout, draft, configPath]);
+  const issueMap = useMemo(() => {
+    const map = new Map<string, DraftIssue[]>();
+    for (const issue of [...located, ...editorIssues]) {
+      if (!issue.site || issue.itemIndex !== selected) continue;
+      const key = capabilityKey(issue.site.dataPath);
+      map.set(key, [...(map.get(key) ?? []), issue]);
+    }
+    return map;
+  }, [located, editorIssues, selected]);
+  const variables = useMemo(() => itemVariables(sites, capabilities), [sites, capabilities]);
+
+  const save = async (edited = draft, explicit = false): Promise<boolean> => {
+    const next = edited.map((row) => structuredPrune(row, allFields));
+    setSaving(true); sent.current = edited;
+    try {
+      await props.onConfigSaved(asRecord(preserveLocalizedTextTree({ ...props.config, [configPath]: next }, props.config)),
+        explicit ? `${layout.item.noun} saved.` : '', { reloadControls: false, changedConfigPaths: [configPath] });
+      setError(''); setServerIssues([]); return true;
+    } catch (reason) {
+      sent.current = undefined;
+      const issues = refusedIssues(reason);
+      setServerIssues(issues);
+      setError(issues.length ? issues[0]!.message : errorMessage(reason));
+      return false;
+    } finally { setSaving(false); }
+  };
+  // Field edits save on their own once typing pauses; new entries, refused drafts and drafts the check holds wait.
+  const ready = dirty && !saving && !error && !newEntries && !blocking.length;
+  useEffect(() => {
+    if (!ready) return;
+    const timer = window.setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [draft, ready]);
+  useEffect(() => keepListDraft(draftKey, draft, source), [draftKey, draft, source]);
+  useOperatorDraftActivity({ dirty, saving });
+  // Leaving the page while an edit waits for its save still saves it.
+  const pending = useRef({ ready: false, save });
+  pending.current = { ready, save };
+  useEffect(() => () => { if (pending.current.ready) void pending.current.save(); }, []);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  const edit = (change: (current: Item[]) => Item[]) => { setError(''); setServerIssues([]); setDraft(change); };
+  const update = (next: Item) => edit((current) => current.map((row, index) => index === selected ? next : row));
+  const add = () => {
+    const row = newRow(layout.item, draft, layout.item.noun.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+    edit((current) => [...current, row]); setSelected(draft.length);
+  };
+  const duplicate = () => {
+    if (!item) return;
+    const label = String(structuredGet(item, layout.item.labelPath) ?? '');
+    const taken = draft.map((row) => String(structuredGet(row, idPath) ?? ''));
+    let copy = structuredSet(structuredClone(item), layout.item.labelPath, label ? `${label} (copy)` : label);
+    copy = structuredSet(copy, idPath, structuredSlug(`${label || itemId} copy`, taken, structuredSlug(layout.item.noun, [])));
+    edit((current) => [...current, copy]); setSelected(draft.length);
+  };
+  const remove = () => {
+    if (draft.length <= (layout.item.minItems ?? 0)) { message.error(`Keep at least ${layout.item.minItems} ${noun}.`); return; }
+    const next = draft.filter((_row, index) => index !== selected);
+    edit(() => next); setSelected(Math.max(0, selected - 1));
+  };
+  const goTo = (site: FieldSite | undefined, itemIndex: number | undefined) => {
+    if (itemIndex !== undefined) setSelected(itemIndex);
+    if (!site) return;
+    if (layout.view.kind === 'timeline') setSelection({ stage: site.group, step: site.step });
+    else setOpenSections((open) => open.includes(site.group) ? open : [...open, site.group]);
+    setFocus((current) => ({ key: capabilityKey(site.dataPath), nonce: (current?.nonce ?? 0) + 1 }));
+  };
+  const describeCondition = (conditionSource: string, own?: readonly CapabilityVariable[]) => {
+    try { return describeTemplatePredicate(parseTemplatePredicate(conditionSource), own ?? variables).replace(/^\((.*)\)$/su, '$1'); }
+    catch { return undefined; }
+  };
+  const removeRow = (request: RemoveRowRequest) => {
+    if (item) setPlan(planRemoval(request, layout, item, selected, configPath, sourceLocale, storedItem));
+  };
+  const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities, issues: issueMap, focus,
+    removeRow: (request) => removeRow(request), describeCondition };
+  const issueCount = (index: number) => located.filter((issue) => issue.itemIndex === index).length + (index === selected ? blocking.length : 0);
+  const panel = (definition: StructuredSection['panel'] | StructuredStage['panel']): ReactNode => !definition || !item ? null : savedIds.has(itemId)
+    ? <SectionPanel {...props} panel={definition} item={item} />
+    : <Typography.Text type="secondary">Save this {noun} first.</Typography.Text>;
+  const fieldProps = item ? { value: item, root: item, saved: savedIds.has(itemId), onChange: update, textPath: [configPath, selected],
+    parentIds: [itemId], savedItem, onBeforeApply: () => dirty ? save() : Promise.resolve(true) } : undefined;
+
+  let body: ReactNode;
+  if (!item || !fieldProps) body = <Empty description={`No ${noun} yet.`} />;
+  else if (layout.view.kind === 'timeline') {
+    body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
+      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sample={sample} onSample={setSample}
+      issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection} onSelect={setSelection}
+      onChange={update} onBeforeApply={fieldProps.onBeforeApply} removeRow={removeRow} describeCondition={describeCondition} panel={(stage) => panel(stage.panel)} />;
+  } else {
+    body = <Collapse className="structured-list-sections" activeKey={openSections} onChange={(keys) => setOpenSections(keys as string[])}
+      items={layout.view.sections.map((section, sectionIndex) => ({ key: `section-${sectionIndex}`, label: section.title, children:
+        <Space direction="vertical" size="middle" className="full-width">
+          {section.help ? <Typography.Text type="secondary">{section.help}</Typography.Text> : null}
+          <FieldGroup {...fieldProps} fields={section.fields} />
+          {panel(section.panel)}
+        </Space> }))} />;
+  }
+  const statusIssues: DraftIssue[] = error ? located : blocking;
+  // The bar sits beside the list, not inside it, so it can stay at the bottom of the screen while the list scrolls.
+  return <StructuredEditorContext.Provider value={context}><div className="structured-list-frame">
+    <Space direction="vertical" size="middle" className="full-width structured-list-editor">
+      <Space wrap className="structured-list-items">
+        <Select aria-label={layout.item.noun} style={{ minWidth: 280 }} showSearch optionFilterProp="label" {...(draft.length ? { value: selected } : {})}
+          placeholder={`No ${noun}`} onChange={(value: number) => setSelected(value)}
+          options={draft.map((row, index) => {
+            const id = String(structuredGet(row, idPath) ?? '');
+            const count = issueCount(index);
+            return { value: index, label: `${String(structuredGet(row, layout.item.labelPath) || id || `${layout.item.noun} ${index + 1}`)}${savedIds.has(id) ? '' : ' (new)'}${count ? ` · ${count} to fix` : ''} ${id}` };
+          })}
+          labelRender={({ value }) => {
+            const row = draft[Number(value)];
+            if (!row) return null;
+            const id = String(structuredGet(row, idPath) ?? '');
+            return <span>{String(structuredGet(row, layout.item.labelPath) || id)}{savedIds.has(id) ? '' : ' (new)'}</span>;
+          }} />
+        <Button icon={<Plus size={15} />} onClick={add}>Add {noun}</Button>
+        {item ? <Button icon={<Copy size={15} />} onClick={duplicate}>Duplicate</Button> : null}
+        {item ? <Popconfirm title={`Remove this ${noun}?`} description="Its settings are removed with it." onConfirm={remove}>
+          <Button danger icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
+      </Space>
+      {body}
+    </Space>
+    {dirty || saving || error || blocking.length ? <div className="structured-list-savebar">
+      {error ? <Alert type="error" showIcon message="Not saved. Your changes are kept."
+        description={statusIssues.length ? <IssueList issues={statusIssues} layout={layout} draft={draft} onGoTo={goTo} /> : error} /> : null}
+      {!error && blocking.length ? <Alert type="warning" showIcon
+        message={blocking.length === 1 ? 'One field needs attention before this saves.' : `${blocking.length} fields need attention before this saves.`}
+        description={<IssueList issues={blocking} layout={layout} draft={draft} onGoTo={goTo} />} /> : null}
+      <Space wrap>
+        {saving || newEntries || (!error && !blocking.length) ? <Typography.Text role="status">{saving ? 'Saving…' : newEntries === 1
+          ? 'A new entry is not saved yet. Check its ID first: it cannot change once saved.'
+          : newEntries ? `${newEntries} new entries are not saved yet. Check their IDs first: they cannot change once saved.`
+          : 'Unsaved changes, saving…'}</Typography.Text> : null}
+        {newEntries || error ? <Button type="primary" loading={saving} disabled={blocking.length > 0} onClick={() => void save(draft, true)}>{error ? 'Try again' : 'Save'}</Button> : null}
+        {dirty ? <Button disabled={saving} onClick={() => edit(() => source)}>Discard changes</Button> : null}
+      </Space>
+    </div> : null}
+    <SafeDeleteDialog plan={plan} layout={layout} sourceLocale={sourceLocale} onCancel={() => setPlan(undefined)}
+      onGoTo={(site) => { setPlan(undefined); goTo(site, selected); }}
+      onConfirm={(decisions) => {
+        if (!plan || !item) return;
+        update(applyPlan(item, plan, decisions, layout, selected, configPath));
+        if (selection.step !== undefined && plan.request.listPath.length === 1 && plan.request.index <= selection.step) {
+          setSelection({ ...selection, step: selection.step > 0 ? selection.step - 1 : undefined });
+        }
+        setPlan(undefined);
+      }} />
+  </div></StructuredEditorContext.Provider>;
+}
+
+/** Issues as readable lines, each with where it is and Go to; never raw JSON. */
+function IssueList(props: { issues: readonly DraftIssue[]; layout: StructuredListLayout; draft: Item[]; onGoTo(site: FieldSite | undefined, itemIndex: number | undefined): void }): ReactElement {
+  const language = (locale: string) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(locale) ?? locale; } catch { return locale; } };
+  const where = (issue: DraftIssue) => {
+    const itemLabel = issue.itemIndex !== undefined && props.draft[issue.itemIndex]
+      ? String(structuredGet(props.draft[issue.itemIndex]!, props.layout.item.labelPath) || structuredGet(props.draft[issue.itemIndex]!, props.layout.item.idPath) || '') : '';
+    return [props.draft.length > 1 ? itemLabel : '', issue.site ? siteLabel(issue.site, props.layout) : ''].filter(Boolean).join(' · ');
+  };
+  return <List size="small" className="structured-issue-list" dataSource={props.issues.slice(0, 20) as DraftIssue[]} renderItem={(issue) => <List.Item
+    actions={issue.site || issue.itemIndex !== undefined ? [<Button key="go" size="small" type="link" onClick={() => props.onGoTo(issue.site, issue.itemIndex)}>Go to</Button>] : []}>
+    <Space direction="vertical" size={0}>
+      {where(issue) ? <Typography.Text strong>{where(issue)}</Typography.Text> : null}
+      <Typography.Text>{issue.locale ? <Tag color="orange">{language(issue.locale)}</Tag> : null}{issue.message}</Typography.Text>
+    </Space>
+  </List.Item>} />;
+}
+
+function SectionPanel(props: OperatorControlBuilderProps & { panel: NonNullable<StructuredSection['panel']>; endpoints: Record<string, string>; item: Item }): ReactElement {
+  const params = Object.fromEntries(Object.entries(props.panel.params ?? {}).map(([key, template]) => [key, structuredTemplate(template, props.item) ?? '']));
+  const template = props.endpoints[props.panel.endpoint] ?? '';
+  const state = template.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, (match, name: string) => Object.hasOwn(params, name) ? encodeURIComponent(params[name]!) : match);
+  // The embedded view acts only through the control's own endpoints, as any console view.
+  const control = { ...props.control, descriptor: { ...props.control.descriptor, ui: { ...props.control.descriptor.ui, builderEndpoints: { ...props.endpoints, state } } } };
+  return <GenericConsoleView {...props} control={control} />;
+}

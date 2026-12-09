@@ -1,4 +1,4 @@
-import { useContext, useMemo, useRef, useState, type ReactElement } from 'react';
+import { createContext, useContext, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Alert, Button, Checkbox, Space, Typography } from 'antd';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useOperatorDraftActivity } from '../app/editActivity';
@@ -28,6 +28,8 @@ export interface ValueTemplateBuilderProps {
   /** Core API 0.3.73: other plugins' text variable sets offered here (their variables come from the page's controls response). */
   integrationSets?: string[] | undefined;
 }
+/** 12-09: the sample event an editor shares with its text fields (structured-list timelines); a field's own choice wins. */
+export const TemplateSampleContext = createContext<Readonly<Record<string, { value: TemplateScalar; available: boolean }>> | undefined>(undefined);
 interface Draft { predicate: TemplatePredicate; truthySource: string; falsySource: string; hasElse: boolean; path?: ValueTemplateConditionPath }
 export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactElement {
   const editor = useRef<TemplateEditorHandle | null>(null);
@@ -38,6 +40,8 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const [missing, setMissing] = useState<Record<string, boolean>>({});
   useOperatorDraftActivity({ focused, dirty: Boolean(draft) });
   const textContext = useContext(ConfiguredTextContext);
+  const shared = useContext(TemplateSampleContext);
+  const isMissing = (token: string) => Object.hasOwn(missing, token) ? Boolean(missing[token]) : shared?.[token] ? !shared[token]!.available : false;
   const own = new Set([...props.variables, ...(props.conditionVariables ?? [])].map(variable => variable.token));
   const offered = (props.integrationSets ?? []).flatMap(id => (textContext?.textVariableSets ?? []).filter(set => set.id === id))
     .map(set => ({ set, variables: set.variables.filter(variable => !own.has(variable.token)) as unknown as TemplateConditionVariable[] }));
@@ -54,16 +58,16 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const displayValues: Record<string, string | undefined> = {};
   const conditionValues: Record<string, TemplateScalar | undefined> = {};
   for (const field of [...variables, ...fields]) {
-    const raw = samples[field.token] ?? field.conditionSampleValue ?? (field.valueType === 'boolean' ? true : field.valueType === 'number' ? 1 : field.options?.[0]?.value ?? field.sampleValue ?? field.label);
-    conditionValues[field.token] = missing[field.token] ? undefined : raw;
-    displayValues[field.token] = missing[field.token] ? undefined : typeof raw === 'boolean' ? raw ? 'true' : undefined
-      : field.options?.find(option => option.value === raw)?.label ?? (Object.hasOwn(samples, field.token) ? String(raw) : field.sampleValue ?? String(raw));
+    const raw = samples[field.token] ?? shared?.[field.token]?.value ?? field.conditionSampleValue ?? (field.valueType === 'boolean' ? true : field.valueType === 'number' ? 1 : field.options?.[0]?.value ?? field.sampleValue ?? field.label);
+    conditionValues[field.token] = isMissing(field.token) ? undefined : raw;
+    displayValues[field.token] = isMissing(field.token) ? undefined : typeof raw === 'boolean' ? raw ? 'true' : undefined
+      : field.options?.find(option => option.value === raw)?.label ?? (Object.hasOwn(samples, field.token) || shared?.[field.token] ? String(raw) : field.sampleValue ?? String(raw));
   }
   const scenario = props.previewForConditions?.(Object.fromEntries([...used].map(token =>
     [token, conditionValues[token] !== undefined && conditionValues[token] !== false])), conditionValues);
   if (scenario) {
     for (const [token, value] of Object.entries(scenario.values)) {
-      if (!Object.hasOwn(samples, token) && !missing[token]) {
+      if (!Object.hasOwn(samples, token) && !shared?.[token] && !isMissing(token)) {
         displayValues[token] = value;
         const field = fields.find(candidate => candidate.token === token);
         if (field?.valueType === 'boolean') conditionValues[token] = value === 'true';
@@ -151,7 +155,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
         <Typography.Text>{field.label}</Typography.Text>
         <TemplateComparisonValue field={field} value={conditionValues[field.token] ?? field.conditionSampleValue ?? field.sampleValue ?? (field.valueType === 'boolean' ? true : field.valueType === 'number' ? 0 : '')}
           onChange={value => { if (!Array.isArray(value)) setSamples({ ...samples, [field.token]: value }); }} />
-        <Checkbox checked={!missing[field.token]} onChange={event => setMissing({ ...missing, [field.token]: !event.target.checked })}>Available</Checkbox>
+        <Checkbox checked={!isMissing(field.token)} onChange={event => setMissing({ ...missing, [field.token]: !event.target.checked })}>Available</Checkbox>
       </div>)}
       <div className="template-preview-output" aria-live="polite">{preview || (props.emptyResult === 'reject' ? 'No output — this message cannot be sent' : 'No output — message is suppressed')}</div>
       {surface ? <Typography.Text type={previewLength > surface.maxCodepoints ? 'danger' : 'secondary'} className="template-length" data-text-surface={props.surface}>

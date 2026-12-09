@@ -207,10 +207,12 @@ export function simplifyTemplatePredicateForMissingToken(predicate: TemplatePred
 }
 
 /** Whether the predicate compares `token` with `value` anywhere. */
-export function templatePredicateUsesValue(predicate: TemplatePredicate, token: string, value: TemplateScalar): boolean {
+/** Whether the condition compares `token` with `value`; without a value, whether any rule reads `token` at all. */
+export function templatePredicateUsesValue(predicate: TemplatePredicate, token: string, value?: TemplateScalar): boolean {
   if (predicate.kind === 'all' || predicate.kind === 'any') return predicate.rules.some(rule => templatePredicateUsesValue(rule, token, value));
-  return predicate.kind === 'compare' && predicate.token === token
-    && (Array.isArray(predicate.value) ? predicate.value.includes(value) : predicate.value === value);
+  if (predicate.token !== token) return false;
+  if (value === undefined) return true;
+  return predicate.kind === 'compare' && (Array.isArray(predicate.value) ? predicate.value.includes(value) : predicate.value === value);
 }
 
 /**

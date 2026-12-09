@@ -362,7 +362,9 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
 
 /** Every field the layout places directly in an item (sections or stages), in order. */
 export function structuredLayoutFields(layout: StructuredListLayout): StructuredField[] {
-  return layout.view.kind === 'timeline' ? layout.view.stages.flatMap((entry) => entry.fields) : layout.view.sections.flatMap((entry) => entry.fields);
+  // A layout built by hand (not parsed) may have only v1 `sections`.
+  const view = layout.view as StructuredView | undefined;
+  return view?.kind === 'timeline' ? view.stages.flatMap((stage) => stage.fields) : (view?.sections ?? layout.sections).flatMap((section) => section.fields);
 }
 
 /**

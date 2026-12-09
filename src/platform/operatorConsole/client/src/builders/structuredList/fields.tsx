@@ -1,0 +1,327 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { App, Button, Card, Collapse, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import {
+  structuredGet, structuredSet, structuredTemplate, type StructuredField, type StructuredItem
+} from '../../../../../../../packages/plugin-sdk/src/structured-list';
+import { parseTemplatePredicate, serializeTemplatePredicate, type TemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/templates';
+import { api, errorMessage } from '../../api/client';
+import { BuilderTokenTemplateInput } from '../../components/GuidedBuilder';
+import { StringListInput } from '../../components/SchemaForm';
+import { TemplatePredicateInput, defaultTemplatePredicate } from '../../components/TemplatePredicateInput';
+import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
+import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegistry';
+import {
+  capabilityKey, fieldVisible, followIdFrom, newRow, optionsFor, rowRoleEligible, setRowRole, splitAdvanced, summaryBadges,
+  type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path
+} from './model';
+import { endpointUrl } from './endpoints';
+
+export type PermissionRenderer = (props: { pluginId: string; action: string; savedAction: string; label: string; itemKey: string;
+  context: JsonRecord; refreshKey: number; onAuthLost: () => void; onBeforeApply: () => Promise<boolean>;
+  memberAccess?: boolean | undefined; onMemberAccessChange?: ((enabled: boolean) => Promise<void>) | undefined }) => ReactElement;
+
+let permissionRenderer: PermissionRenderer | undefined;
+/** The builder host registers its permission editor here (it owns the permission inventory components). */
+export function registerStructuredPermissionRenderer(renderer: PermissionRenderer): void { permissionRenderer = renderer; }
+
+export function controlPluginId(props: OperatorControlBuilderProps): string {
+  return stringValue(asRecord((props.control.descriptor as unknown as JsonRecord).storage).pluginId);
+}
+
+/** Where the plugin has a Permissions page, a list item's permission is managed there and only linked from the item. */
+export const hasPermissionsPage = (props: OperatorControlBuilderProps): boolean =>
+  props.controls.some((control) => control.descriptor.ui.builderId === 'generic.operation-permissions.v1');
+
+/** A request to remove a row that may be used elsewhere: the editor looks for its uses first (safe delete). */
+export interface RemoveRowRequest {
+  /** The row's list path from the item ([...dot parts, ...]); `index` is the row. */
+  listPath: Path; index: number; row: Item; item: StructuredItem;
+  parentRow?: Item | undefined; parentItem?: StructuredItem | undefined;
+  /** The value selects of that list hold for this row (optionsFrom.value), when the list is the item's own. */
+  listName?: string | undefined;
+}
+
+export interface StructuredEditorContextValue {
+  builder: OperatorControlBuilderProps;
+  endpoints: Record<string, string>;
+  capabilities: Capabilities;
+  /** Issues by capabilityKey(dataPath). */
+  issues: Map<string, DraftIssue[]>;
+  /** The field to reveal (Go to): its capabilityKey, and a counter so the same field can be revealed again. */
+  focus?: { key: string; nonce: number } | undefined;
+  removeRow(request: RemoveRowRequest, remove: () => void): void;
+  describeCondition(source: string, variables?: readonly CapabilityVariable[]): string | undefined;
+}
+
+export const StructuredEditorContext = createContext<StructuredEditorContextValue | undefined>(undefined);
+const useEditor = () => useContext(StructuredEditorContext)!;
+
+export interface FieldProps {
+  field: StructuredField; value: Item; root: Item; saved: boolean; onChange: (next: Item) => void;
+  /** The owner's data path from the configuration root: [configPath, itemIndex, ...]. */
+  textPath: Path; parentIds: string[];
+  savedItem?: Item | undefined; onBeforeApply: () => Promise<boolean>;
+  /** The list item describing `value` when it is a row, and that row's parent (for a choice: its question). */
+  ownerItem?: StructuredItem | undefined; parentRow?: Item | undefined; parentItem?: StructuredItem | undefined;
+}
+
+/** Everyday fields first; the ones marked `advanced` (and visible now) wait in one closed group, opened for an issue. */
+export function FieldGroup({ fields, ...props }: Omit<FieldProps, 'field'> & { fields: readonly StructuredField[] }): ReactElement {
+  const editor = useEditor();
+  const { everyday, advanced } = splitAdvanced(fields, props.value);
+  const [open, setOpen] = useState<string[]>([]);
+  const keys = advanced.map((field) => capabilityKey([...props.textPath, ...field.path.split('.')]));
+  const wanted = keys.some((key) => editor.issues.has(key) || editor.focus?.key === key);
+  useEffect(() => { if (wanted) setOpen(['advanced']); }, [wanted, editor.focus?.nonce]);
+  const render = (field: StructuredField) => <FieldEditor key={field.path} {...props} field={field} />;
+  return <>
+    {everyday.map(render)}
+    {advanced.length ? <Collapse size="small" ghost activeKey={open} onChange={(next) => setOpen(next as string[])} items={[{ key: 'advanced', label: 'Advanced',
+      children: <Space direction="vertical" size="middle" className="full-width">{advanced.map(render)}</Space> }]} /> : null}
+  </>;
+}
+
+/** A field's own issues, under it; a translation's issue names its language. */
+function FieldIssues({ issues }: { issues: DraftIssue[] | undefined }): ReactElement | null {
+  if (!issues?.length) return null;
+  const language = (locale: string) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(locale) ?? locale; } catch { return locale; } };
+  return <Space direction="vertical" size={2} className="structured-field-issues" role="alert">
+    {issues.map((issue, index) => <Typography.Text key={index} type="danger">
+      {issue.locale ? <Tag color="orange">{language(issue.locale)}</Tag> : null}{issue.message}</Typography.Text>)}
+  </Space>;
+}
+
+/** Reveals the field when Go to names it: scroll it into view and focus its first input. */
+function useReveal(key: string) {
+  const editor = useEditor();
+  const element = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (editor.focus?.key !== key) return;
+    const frame = window.requestAnimationFrame(() => {
+      element.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element.current?.querySelector<HTMLElement>('[contenteditable="true"], textarea, input, .ant-select-selection-search-input, button')?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editor.focus?.nonce, key]);
+  return element;
+}
+
+export function FieldEditor(props: FieldProps): ReactElement | null {
+  const editor = useEditor();
+  const { field, value } = props;
+  const dataPath: Path = [...props.textPath, ...field.path.split('.')];
+  const key = capabilityKey(dataPath);
+  const element = useReveal(key);
+  if (!fieldVisible(field, value)) return null;
+  const issues = editor.issues.get(key);
+  const current = structuredGet(value, field.path);
+  const set = (next: unknown) => props.onChange(structuredSet(value, field.path, next));
+  const label = <Typography.Text strong>{field.label}</Typography.Text>;
+  const help = field.help ? <Typography.Text type="secondary">{field.help}</Typography.Text> : null;
+  const fixed = Boolean(field.fixedOnceSaved && props.saved);
+  const wrap = (children: ReactElement) => <div ref={element} className={`structured-field${issues?.length ? ' has-issue' : ''}`} data-field-path={key}>
+    {children}<FieldIssues issues={issues} /></div>;
+  if (field.kind === 'list' && field.item) return wrap(<ListEditor {...props} item={field.item} />);
+  if (field.kind === 'template') {
+    const caps = editor.capabilities.get(capabilityKey([...dataPath, '$text']));
+    return wrap(<Space direction="vertical" size={4} className="full-width">
+      <BuilderTokenTemplateInput label={field.label} value={stringValue(current)} variables={caps?.variables ?? []} multiline
+        templateDialect={caps?.dialect ?? 'conditional-values-v2'} {...(caps?.mentions ? { mentions: caps.mentions } : {})}
+        {...(caps?.activation ? { templateActivation: caps.activation } : {})} {...(caps?.maxLength ? { maxLength: caps.maxLength } : {})}
+        {...(caps?.surface ? { surface: caps.surface } : {})} {...(caps?.integrationSets ? { integrationSets: caps.integrationSets } : {})}
+        onChange={(text: string) => set(text)} onCommit={(text: string) => set(text)} />
+      {help}
+    </Space>);
+  }
+  if (field.kind === 'condition') {
+    const variables = editor.capabilities.get(key)?.variables;
+    return wrap(<ConditionField label={field.label} help={field.help} value={stringValue(current)} variables={variables} onChange={set} />);
+  }
+  if (field.kind === 'permission' && field.action) {
+    const action = structuredTemplate(field.action, value);
+    const savedAction = props.savedItem ? structuredTemplate(field.action, props.savedItem) : undefined;
+    if (!permissionRenderer) return null;
+    // Only while its action is being changed does the grant editor stay here: it moves the grants along.
+    if (props.value === props.root && hasPermissionsPage(editor.builder) && action === savedAction && action) return wrap(<PermissionsLink label={field.label} />);
+    return wrap(<Space direction="vertical" className="full-width">{label}{help}
+      {action && props.saved && savedAction ? permissionRenderer({ pluginId: controlPluginId(editor.builder), action, savedAction, label: field.label,
+        itemKey: props.parentIds.join('/'), context: editor.builder.context, refreshKey: editor.builder.refreshKey, onAuthLost: editor.builder.onAuthLost,
+        onBeforeApply: props.onBeforeApply,
+        ...(field.memberAccessPath ? { memberAccess: structuredGet(value, field.memberAccessPath) === true,
+          onMemberAccessChange: async (enabled: boolean) => { props.onChange(structuredSet(value, field.memberAccessPath!, enabled)); } } : {}) })
+        : <Typography.Text type="secondary">Save first to manage who has {action ?? 'this permission'}.</Typography.Text>}
+    </Space>);
+  }
+  let input: ReactElement;
+  switch (field.kind) {
+    case 'textarea': input = <Input.TextArea aria-label={field.label} autoSize={{ minRows: 2, maxRows: 10 }} value={stringValue(current)} disabled={fixed}
+      {...(field.placeholder ? { placeholder: field.placeholder } : {})} onChange={(event) => set(event.target.value)} />; break;
+    case 'number': input = <InputNumber aria-label={field.label} value={typeof current === 'number' ? current : null} disabled={fixed}
+      {...(field.min !== undefined ? { min: field.min } : {})} {...(field.max !== undefined ? { max: field.max } : {})} {...(field.unit ? { addonAfter: field.unit } : {})}
+      onChange={(next) => set(next ?? null)} />; break;
+    case 'switch': input = <Switch aria-label={field.label} checked={current === true} disabled={fixed} onChange={(next) => set(next)} />; break;
+    case 'select': input = <Select aria-label={field.label} style={{ minWidth: 240 }} {...(current === undefined || current === null || current === '' ? {} : { value: String(current) })}
+      allowClear showSearch optionFilterProp="label" placeholder={field.placeholder ?? 'Select'} disabled={fixed} options={optionsFor(field, props.root)} onChange={(next?: string) => set(next ?? '')} />; break;
+    case 'multiselect': input = <StringListInput mode="multiple" value={asArray(current).map(String)} disabled={fixed} options={optionsFor(field, props.root)}
+      onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
+    case 'string-list': input = <StringListInput value={asArray(current).map(String)} disabled={fixed} placeholder={field.placeholder}
+      onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
+    case 'time': input = <Input aria-label={field.label} inputMode="numeric" placeholder="HH:MM" maxLength={5} style={{ maxWidth: 140 }} value={stringValue(current)}
+      disabled={fixed} onChange={(event) => set(event.target.value)} />; break;
+    default: input = <Input aria-label={field.label} value={current === undefined || current === null ? '' : String(current)} disabled={fixed}
+      {...(field.placeholder ? { placeholder: field.placeholder } : {})} onChange={(event) => set(event.target.value)} />;
+  }
+  return wrap(<Space direction="vertical" size={4} className="full-width">
+    {label}{input}{help}
+    {fixed && field.rename ? <RenameValue {...props} from={String(current ?? '')} /> : null}
+  </Space>);
+}
+
+/** A predicate source without the parentheses serializing adds around a group. */
+export function conditionSource(predicate: TemplatePredicate): string {
+  const source = serializeTemplatePredicate(predicate);
+  if (!source.startsWith('(') || !source.endsWith(')')) return source;
+  const inner = source.slice(1, -1);
+  try { return serializeTemplatePredicate(parseTemplatePredicate(inner)) === source ? inner : source; } catch { return source; }
+}
+
+/** v2 `condition`: "Always", or a condition over earlier answers built with the console's rule editor; raw text on demand. */
+export function ConditionField(props: { label: string; help?: string | undefined; value: string; variables?: readonly CapabilityVariable[] | undefined;
+  onChange(value: string): void; alwaysLabel?: string | undefined }): ReactElement {
+  const [raw, setRaw] = useState(false);
+  const variables = [...(props.variables ?? [])];
+  const parsed = useMemo(() => {
+    if (!props.value.trim()) return undefined;
+    try { return parseTemplatePredicate(props.value); } catch { return null; }
+  }, [props.value]);
+  const textMode = raw || parsed === null || !variables.length;
+  return <Space direction="vertical" size={4} className="full-width structured-condition">
+    <Typography.Text strong>{props.label}</Typography.Text>
+    {!props.value.trim() && !raw ? <Space wrap>
+      <Typography.Text>{props.alwaysLabel ?? 'Always'}</Typography.Text>
+      <Button size="small" icon={<Plus size={14} />} disabled={!variables.length} onClick={() => props.onChange(conditionSource(defaultTemplatePredicate(variables[0]!)))}>Add a condition</Button>
+      {!variables.length ? <Typography.Text type="secondary">Nothing earlier to depend on.</Typography.Text> : null}
+    </Space> : textMode
+      ? <Input.TextArea aria-label={props.label} autoSize={{ minRows: 1, maxRows: 4 }} value={props.value} placeholder='style == "Hike"'
+        onChange={(event) => props.onChange(event.target.value)} />
+      : <TemplatePredicateInput fields={variables} value={parsed!} onChange={(next) => props.onChange(conditionSource(next))} />}
+    {props.value.trim() || raw ? <Space wrap>
+      <Button size="small" onClick={() => { props.onChange(''); setRaw(false); }}>{props.alwaysLabel ?? 'Always'}</Button>
+      {variables.length && parsed !== null ? <Button size="small" type="link" onClick={() => setRaw(!raw)}>{raw ? 'Edit with rules' : 'Edit as text'}</Button> : null}
+    </Space> : null}
+    {props.help ? <Typography.Text type="secondary">{props.help}</Typography.Text> : null}
+  </Space>;
+}
+
+function PermissionsLink({ label }: { label: string }): ReactElement {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params); next.set('section', 'Permissions'); next.delete('text');
+  return <Typography.Text><Typography.Text strong>{label}: </Typography.Text><Link to={`?${next}`}>set in Permissions</Link></Typography.Text>;
+}
+
+function RenameValue(props: FieldProps & { from: string }): ReactElement {
+  const editor = useEditor();
+  const { message } = App.useApp();
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const url = endpointUrl(editor.endpoints[props.field.rename!], editor.builder.context);
+  const run = async () => {
+    if (!url || !to.trim() || to.trim() === props.from) return;
+    setBusy(true);
+    try {
+      // ids: the saved item ids from the outer list inwards (e.g. [profileId] for a question key); from/to: the value.
+      await api(url, { method: 'POST', bodyJson: { ids: props.parentIds.slice(0, -1).length ? props.parentIds.slice(0, -1) : props.parentIds,
+        from: props.from, to: to.trim(), runtimeBindingId: stringValue(editor.builder.context.runtimeBindingId) } });
+      message.success(`${props.field.label} renamed.`); setTo(''); editor.builder.onChanged();
+    } catch (reason) { message.error(errorMessage(reason)); }
+    finally { setBusy(false); }
+  };
+  return <Space wrap><Input aria-label={`New ${props.field.label}`} placeholder={`Rename ${props.from} to…`} value={to} onChange={(event) => setTo(event.target.value)} style={{ maxWidth: 240 }} />
+    <Popconfirm title={`Rename ${props.from} to ${to.trim()}?`} description="Saved events and templates that use it are updated." onConfirm={() => void run()} disabled={!to.trim()}>
+      <Button loading={busy} disabled={!to.trim() || to.trim() === props.from}>Rename</Button></Popconfirm></Space>;
+}
+
+/** The rows of a list field, as cards or (v2 `display: 'inline'`) one compact line each. */
+export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactElement {
+  const editor = useEditor();
+  const rows = asArray(structuredGet(props.value, props.field.path)).map(asRecord) as Item[];
+  const savedRows = asArray(props.savedItem ? structuredGet(props.savedItem, props.field.path) : []).map(asRecord) as Item[];
+  const savedIds = new Set(savedRows.map((row) => String(structuredGet(row, props.item.idPath) ?? '')));
+  const set = (next: Item[]) => props.onChange(structuredSet(props.value, props.field.path, next));
+  const move = (index: number, delta: number) => {
+    const next = [...rows]; const [row] = next.splice(index, 1); next.splice(index + delta, 0, row!); set(next);
+  };
+  const listPath: Path = [...props.textPath.slice(2), ...props.field.path.split('.')];
+  const remove = (index: number) => {
+    const run = () => set(rows.filter((_row, candidate) => candidate !== index));
+    if (!props.item.provides) { run(); return; }
+    editor.removeRow({ listPath, index, row: rows[index]!, item: props.item, parentRow: props.value, parentItem: props.ownerItem,
+      ...(props.textPath.length === 2 ? { listName: props.field.path } : {}) }, run);
+  };
+  const minimum = rows.length <= (props.item.minItems ?? 0);
+  const removeButton = (index: number) => props.item.provides
+    ? <Button size="small" danger aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={minimum} onClick={() => remove(index)} />
+    : <Popconfirm title={`Remove this ${props.item.noun.toLowerCase()}?`} disabled={minimum} onConfirm={() => remove(index)}>
+      <Button size="small" danger aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={minimum} /></Popconfirm>;
+  const rowChange = (index: number) => (next: Item) => {
+    const before = rows[index]!;
+    const followed = followIdFrom(before, next, props.item, rows.filter((_row, candidate) => candidate !== index),
+      savedIds.has(String(structuredGet(before, props.item.idPath) ?? '')));
+    set(rows.map((candidate, candidateIndex) => candidateIndex === index ? followed : candidate));
+  };
+  const rowProps = (row: Item, index: number) => {
+    const rowId = String(structuredGet(row, props.item.idPath) ?? '');
+    return { ...props, value: row, saved: savedIds.has(rowId), ownerItem: props.item, parentRow: props.value, parentItem: props.ownerItem,
+      savedItem: savedRows.find((saved) => String(structuredGet(saved, props.item.idPath) ?? '') === rowId),
+      textPath: [...props.textPath, ...props.field.path.split('.'), index], parentIds: [...props.parentIds, rowId], onChange: rowChange(index) };
+  };
+  const moveButtons = (index: number) => props.item.orderable ? <>
+    <Button size="small" aria-label="Move up" icon={<ArrowUp size={14} />} disabled={index === 0} onClick={() => move(index, -1)} />
+    <Button size="small" aria-label="Move down" icon={<ArrowDown size={14} />} disabled={index === rows.length - 1} onClick={() => move(index, 1)} /></> : null;
+  const add = <Button icon={<Plus size={15} />} size={props.item.display === 'inline' ? 'small' : 'middle'}
+    onClick={() => set([...rows, newRow(props.item, rows, props.item.noun.toLowerCase().replace(/[^a-z0-9]+/g, ''))])}>Add {props.item.noun.toLowerCase()}</Button>;
+  if (props.item.display === 'inline') {
+    return <Space direction="vertical" size="small" className="full-width structured-inline-list">
+      <Typography.Text strong>{props.field.label}</Typography.Text>
+      {props.field.help ? <Typography.Text type="secondary">{props.field.help}</Typography.Text> : null}
+      {rows.map((row, index) => <div key={`${index}:${String(structuredGet(row, props.item.idPath) ?? '')}`} className="structured-inline-row">
+        <div className="structured-inline-fields"><FieldGroup {...rowProps(row, index)} fields={props.item.fields} /></div>
+        <Space size={4}>{moveButtons(index)}{removeButton(index)}</Space>
+      </div>)}
+      {add}
+    </Space>;
+  }
+  return <Space direction="vertical" size="small" className="full-width">
+    <Typography.Text strong>{props.field.label}</Typography.Text>
+    {props.field.help ? <Typography.Text type="secondary">{props.field.help}</Typography.Text> : null}
+    {rows.map((row, index) => {
+      const rowId = String(structuredGet(row, props.item.idPath) ?? '');
+      const badges = summaryBadges(props.item, row, (source) => editor.describeCondition(source, editor.capabilities.get(capabilityKey([...props.textPath, ...props.field.path.split('.'), index, ...(props.item.fields.find((f) => f.kind === 'condition')?.path.split('.') ?? [])]))?.variables));
+      return <Card key={`${index}:${rowId}`} size="small" title={<Space wrap size={4}>
+        <span>{String(structuredGet(row, props.item.labelPath) || rowId || `${props.item.noun} ${index + 1}`)}</span>
+        {badges.map((badge) => <Tag key={badge}>{badge}</Tag>)}</Space>}
+        extra={<Space>{moveButtons(index)}{removeButton(index)}</Space>}>
+        <Space direction="vertical" size="middle" className="full-width">
+          <FieldGroup {...rowProps(row, index)} fields={props.item.fields} />
+        </Space>
+      </Card>;
+    })}
+    {add}
+  </Space>;
+}
+
+/** v2 rowRole: "This answer gives the event's date" on a row; one row holds the role, the stage's select says which. */
+export function RowRoleSwitches(props: { fields: readonly StructuredField[]; item: Item; row: Item; onChange(next: Item): void }): ReactElement | null {
+  const eligible = props.fields.filter((field) => rowRoleEligible(field, props.row));
+  if (!eligible.length) return null;
+  return <Space direction="vertical" size={4} className="full-width structured-row-roles">
+    {eligible.map((field) => {
+      const value = String(structuredGet(props.row, field.optionsFrom!.value) ?? '');
+      const on = String(structuredGet(props.item, field.path) ?? '') === value;
+      return <Space key={field.path}><Switch size="small" aria-label={field.rowRole!.label} checked={on}
+        onChange={(next) => props.onChange(setRowRole(props.item, field, props.row, next))} /><Typography.Text>{field.rowRole!.label}</Typography.Text></Space>;
+    })}
+  </Space>;
+}

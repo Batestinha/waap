@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   parseTemplatePredicate, serializeTemplatePredicate, simplifyTemplatePredicateForMissingToken, simplifyTemplatePredicateForRemovedValue,
-  simplifyTemplatePredicateSource, simplifyValueTemplateForRemoval, validateTemplatePredicateIssues, validateValueTemplate,
+  simplifyTemplatePredicateSource, simplifyValueTemplateForRemoval, templatePredicateUsesValue, validateTemplatePredicateIssues, validateValueTemplate,
   valueTemplateUsesRemoval, type TemplateConditionVariable
 } from '../packages/plugin-sdk/src/templates';
 import { localizedTextIssuePath, localizedTextIssueTarget } from '../packages/plugin-sdk/src/configured-text';
@@ -45,6 +45,15 @@ describe('removing a choice or a field from conditions', () => {
     expect(fold('style == "Travel" || isMultiDay == true', 'Travel')).toBe('isMultiDay == true');
     expect(fold('style == "Travel" && isMultiDay == true', 'Travel')).toBe(false);
     expect(fold('(style != "Travel" || place == "x") && isMultiDay == true', 'Travel')).toBe('((available(style) || place == "x") && isMultiDay == true)');
+  });
+
+  it('tells whether a condition reads a value, or a field at all', () => {
+    const predicate = parseTemplatePredicate('style in ["Hike", "Travel"] || available(place)');
+    expect(templatePredicateUsesValue(predicate, 'style', 'Travel')).toBe(true);
+    expect(templatePredicateUsesValue(predicate, 'style', 'Boulder')).toBe(false);
+    expect(templatePredicateUsesValue(predicate, 'place')).toBe(true);
+    expect(templatePredicateUsesValue(predicate, 'place', 'x')).toBe(false);
+    expect(templatePredicateUsesValue(predicate, 'date')).toBe(false);
   });
 
   it('reads a removed field as never available', () => {

@@ -213,7 +213,7 @@ registered with `registerConsoleOperations`.
 | --- | --- |
 | `generic.console-view.v1` | Panels and controls whose `state` endpoint returns a `console-view.v1` document (Core API 0.3.41). It can hold headings, text, alerts, stats, tables with row actions, forms (including workflow and date fields, and `visibleWhen`) and actions. A button may carry `fields` (Core API 0.3.55): it then opens a dialog with them. Limits: 50 blocks, 500 rows, 12 columns, 40 fields, 12 actions, 4,000 characters of text. Actions name endpoint keys, so they can only reach the plugin's own operations. |
 | `generic.configured-messages.v1` | A plugin's authored message texts (Core API 0.3.51). Its `capabilities` endpoint gives the community language and, for each text path, the variables, mentions, template dialect, activation and length the editor offers, and (Core API 0.3.73) the text's WhatsApp `surface` and the other plugins' `integrationSets` it offers. |
-| `generic.structured-list.v1` | A configuration value that is a list of objects (Core API 0.3.52), laid out by the plugin's `layout` endpoint (`structured-list.v1`: sections, fields, nested lists, `optionsFrom`, `visibleWhen`, permission fields; `collapsed` sections and `advanced` fields since Core API 0.3.55). The whole value is saved through the ordinary configuration save, which validates it against the plugin's schema. Edits save on their own once typing pauses; only new entries wait for Save, because their IDs are fixed once saved. What still waits stays in view at the bottom of the screen, and a draft that has not saved survives leaving the page. |
+| `generic.structured-list.v1` | A configuration value that is a list of objects (Core API 0.3.52), laid out by the plugin's `layout` endpoint (`structured-list.v1`: sections, fields, nested lists, `optionsFrom`, `visibleWhen`, permission fields; `collapsed` sections and `advanced` fields since Core API 0.3.55; `structured-list.v2` timelines, previews and conditions since Core API 0.3.75, [below](#structured-lists-the-v2-vocabulary-core-api-0375)). The whole value is saved through the ordinary configuration save, which validates it against the plugin's schema. Edits save on their own once typing pauses; only new entries wait for Save, because their IDs are fixed once saved. What still waits stays in view at the bottom of the screen, and a draft that has not saved survives leaving the page. |
 | `generic.picture.v1` | The picture of a group the plugin makes (12-08). The value is `''` (the plugin's default), a filled Material UI icon name, or `photo:<16 hex>`. Its `icons` endpoint (GET, `path`) answers `{ icons: { name: svg-for-24x24 }, suggested, defaultValue, defaultLabel? }`: the whole catalog, searched in a picker with the suggestions first and previewed as images (black on #E4E4E4, as the plugin draws them). `upload` (POST `{ path, image }`, a base64 JPEG/PNG under 60,000 characters: the console crops the photo to its centred square and shrinks it to fit the 64 KiB body limit) keeps the photo in the plugin and answers `{ value }`; the console then saves the setting. `photo` (GET, `value`) answers `{ dataUrl }` for the preview. Picking, uploading or going back to the default saves at once. |
 | `generic.message-catalog.v1` | The source and translation editor for a plugin's message catalog. |
 | `generic.operation-permissions.v1` | Who may run each of the plugin's operations, and who holds the permissions its list items carry. It is the only place they are edited: `allowScopeMembersConfigPath` switches and `permission` fields of structured lists appear here, not on other pages. Bundled plugins get it too. |
@@ -224,6 +224,50 @@ registered with `registerConsoleOperations`.
 
 The SDK modules `console-view`, `structured-list`, `configured-text` and
 `console-operations` define these contracts and their limits.
+
+### Structured lists: the v2 vocabulary (Core API 0.3.75)
+
+`generic.structured-list.v1` also draws `structured-list.v2` layouts. A plugin
+returns v2 only when its `coreApiRange` requires Core API 0.3.75; a v1 layout
+draws exactly as before, and v2 words in a v1 layout are refused.
+
+- **`view`**: `{ kind: 'form', sections }` (v1's stacked sections) or
+  `{ kind: 'timeline', stages }`, the item as an ordered story. Each stage has
+  `id`, `title`, `help`, an `icon` from the console's set (`people`, `question`,
+  `place`, `time`, `poll`, `group`, `invite`, `card`, `edit`, `calendar`,
+  `weather`, `settings`), the `fields` it edits, `preview` blocks and an
+  optional `panel`. `enabledPath` is the stage's on/off switch: an off stage is
+  drawn dimmed and keeps its values. `steps: { list, preview, insertable }` draws
+  one of the stage's list fields as one step per row, edited beside the timeline,
+  with "Add here" between steps when `insertable`.
+- **Previews** are WhatsApp surfaces rendered from the item's texts with the
+  editor's sample event, counted against each surface's limit: `message`,
+  `reply` (the member's sample answer), `poll`, `group`, `card`,
+  `calendar-entry` and `note` (a line with `{path}` values). In `steps`, paths
+  are relative to the row.
+- **Fields**: kind `condition` (a condition in the `{{#if …}}` language; `''`
+  means always), `keepWhenHidden` (kept while `visibleWhen` hides it),
+  `optionsFrom.where` (only rows whose `path` holds one of `values`), and
+  `rowRole: { label }` on a select of a list's rows, also drawn as a
+  one-of-a-kind switch on each eligible row.
+- **Items**: `provides: { variable }` (the row defines a template variable, as a
+  question's key) or `{ option }` (the row is a value of its parent row's
+  variable, as a choice's id), which drive branch markers and safe delete;
+  `idFrom` (a new row's id is made from that path and follows it until saved);
+  `summary` badges; and `display: 'inline'` for small rows.
+- **Endpoints**: `draftCapabilities` answers POST `{ item, index }` in the
+  `capabilities` shape for the unsaved item, so pickers, previews and the
+  editor's own check follow the draft. Capability variables may carry `group`.
+
+The editor checks every visible text and condition before it saves and holds
+the save while one needs attention, saying where with Go to. A refused save
+answers `issues: [{ path, message }]` (paths from the configuration root); an
+issue about one language of a saved text ends with `'$text', locale`
+(`localizedTextIssuePath`), and the save then stores the source wording in that
+language until it is translated again. Removing a row that `provides` something
+lists its uses in every text, language, condition and select, and offers to
+rewrite the source wording so it reads the same for every answer still
+possible.
 
 When a plugin moves an editor from a host builder to a generic one:
 

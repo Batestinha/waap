@@ -1,0 +1,209 @@
+import { describe, expect, it } from 'vitest';
+import { parseStructuredListLayout, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
+import {
+  applyRemoval, capabilityKey, draftIssues, fieldSites, findUses, followIdFrom, listPermissions, locateIssues, newRow, removalFor,
+  rowRoleEligible, rowRoleFields, sampleContext, setRowRole, siteLabel, stepStates, structureSignature, summaryBadges,
+  type Capabilities, type Item
+} from './model';
+
+const choice = { idPath: 'id', labelPath: 'label', noun: 'Choice', newItem: { id: '', label: '' }, provides: { option: 'id' }, idFrom: 'label', display: 'inline',
+  fields: [{ path: 'label', label: 'Label', kind: 'text' }, { path: 'id', label: 'ID', kind: 'text', advanced: true, fixedOnceSaved: true }] };
+const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', orderable: true, newItem: { key: '', prompt: 'New question', type: 'text', required: true, askWhen: '' },
+  provides: { variable: 'key' }, idFrom: 'prompt',
+  summary: [{ path: 'type', labels: { choice: 'Choice', date: 'Date', text: 'Text', time: 'Time' } }, { path: 'required', label: 'Optional', when: [false] }, { path: 'askWhen' }],
+  fields: [
+    { path: 'prompt', label: 'Prompt', kind: 'template' },
+    { path: 'type', label: 'Answer type', kind: 'select', options: [{ value: 'text', label: 'Text' }, { value: 'choice', label: 'Choice' }, { value: 'date', label: 'Date' }, { value: 'time', label: 'Time' }] },
+    { path: 'required', label: 'Required', kind: 'switch' },
+    { path: 'askWhen', label: 'Ask only when', kind: 'condition' },
+    { path: 'choices', label: 'Choices', kind: 'list', visibleWhen: { path: 'type', values: ['choice'] }, item: choice },
+    { path: 'key', label: 'Key', kind: 'text', advanced: true, fixedOnceSaved: true }
+  ] };
+const parsed = parseStructuredListLayout({
+  kind: 'structured-list.v2',
+  item: { idPath: 'id', labelPath: 'label', noun: 'Event profile', newItem: { id: '', label: 'Events', questions: [] }, idFrom: 'label' },
+  view: { kind: 'timeline', stages: [
+    { id: 'who', title: 'Who can create', icon: 'people', fields: [{ path: 'label', label: 'Name', kind: 'text' },
+      { path: 'permissionSuffix', label: 'Who may create', kind: 'permission', action: 'events.create.{permissionSuffix|id}' }] },
+    { id: 'asks', title: 'The bot asks', icon: 'question', fields: [
+      { path: 'questions', label: 'Questions', kind: 'list', item: question },
+      { path: 'startsAtDateQuestionKey', label: 'Date question', kind: 'select', optionsFrom: { list: 'questions', value: 'key', label: 'prompt', where: { path: 'type', values: ['date'] } }, rowRole: { label: "Gives the event's date" } }],
+    steps: { list: 'questions', insertable: true, preview: [{ kind: 'message', text: 'prompt' }, { kind: 'reply' }] } },
+    { id: 'poll', title: 'Attendance poll', icon: 'poll', fields: [{ path: 'poll.titleTemplate', label: 'Poll title', kind: 'template' }] },
+    { id: 'group', title: 'Event group', icon: 'group', fields: [{ path: 'group.titleTemplate', label: 'Group name', kind: 'template' }] }
+  ] }
+}, ['layout', 'capabilities', 'draftCapabilities']);
+if (!parsed.ok) throw new Error(parsed.reason);
+const layout: StructuredListLayout = parsed.layout;
+
+const titleWithTravel = '{style} {{#if style == "Travel"}}a{{else}}em{{/if}} \'{place}\'';
+const profile = (): Item => ({
+  id: 'topomareevents', label: 'T&M', permissionSuffix: 'tm',
+  questions: [
+    { key: 'style', prompt: 'Que tipo de evento?', type: 'choice', required: true, askWhen: '',
+      choices: [{ id: 'Boulder', label: 'Boulder' }, { id: 'Hike', label: 'Caminhada' }, { id: 'Travel', label: 'Viagem' }] },
+    { key: 'date', prompt: 'Quando?', type: 'date', required: true, askWhen: '' },
+    { key: 'place', prompt: 'Onde?', type: 'text', required: false, askWhen: 'style == "Hike" || style == "Travel"' },
+    { key: 'meet', prompt: 'Ponto de encontro em {place}?', type: 'text', required: false, askWhen: 'available(place)' }
+  ],
+  startsAtDateQuestionKey: 'date',
+  poll: { titleTemplate: titleWithTravel },
+  group: { titleTemplate: `{{#if style != "Travel"}}{style}{{/if}} {date}` }
+});
+const style = (options = ['Boulder', 'Hike', 'Travel']) => ({ token: 'style', label: 'Que tipo de evento?', valueType: 'enum' as const,
+  options: options.map((value) => ({ value, label: value === 'Hike' ? 'Caminhada' : value === 'Travel' ? 'Viagem' : value })) });
+const variables = (options?: string[]) => [style(options), { token: 'date', label: 'Quando?' }, { token: 'place', label: 'Onde?', optional: true }, { token: 'meet', label: 'Ponto', optional: true }];
+function capabilities(options?: string[]): Capabilities {
+  const map: Capabilities = new Map();
+  const text = (path: Array<string | number>) => map.set(capabilityKey(path), { path, variables: variables(options), dialect: 'conditional-values-v2' });
+  text(['eventProfiles', 0, 'poll', 'titleTemplate', '$text']);
+  text(['eventProfiles', 0, 'group', 'titleTemplate', '$text']);
+  for (const index of [0, 1, 2, 3]) {
+    const earlier = variables(options).slice(0, index);
+    map.set(capabilityKey(['eventProfiles', 0, 'questions', index, 'askWhen']), { path: ['eventProfiles', 0, 'questions', index, 'askWhen'], variables: earlier });
+    map.set(capabilityKey(['eventProfiles', 0, 'questions', index, 'prompt', '$text']), { path: [], variables: earlier, dialect: 'conditional-values-v2' });
+  }
+  return map;
+}
+
+describe('where each field of a draft sits', () => {
+  it('gives every field its configuration path, stage and step', () => {
+    const sites = fieldSites(layout, profile(), 0, 'eventProfiles');
+    const site = (path: string) => sites.find((candidate) => candidate.dataPath.join('.') === path)!;
+    expect(site('eventProfiles.0.poll.titleTemplate')).toMatchObject({ group: 'poll', step: undefined, visible: true });
+    expect(site('eventProfiles.0.questions.2.askWhen')).toMatchObject({ group: 'asks', step: 2 });
+    expect(site('eventProfiles.0.questions.0.choices.2.label')).toMatchObject({ step: 0, visible: true });
+    expect(site('eventProfiles.0.questions.1.choices')).toMatchObject({ visible: false });
+    expect(siteLabel(site('eventProfiles.0.questions.0.choices.2.label'), layout)).toBe('The bot asks · Que tipo de evento? · Viagem · Label');
+  });
+
+  it('lists permissions from a timeline as from a form', () => {
+    expect(listPermissions(layout, [profile()]).map((row) => row.action)).toEqual(['events.create.tm']);
+  });
+});
+
+describe('issues land on their field (12-09)', () => {
+  it('places server issues, with the language they are about', () => {
+    const items = [profile()];
+    const [title, askWhen, whole, other] = locateIssues([
+      { path: ['eventProfiles', 0, 'poll', 'titleTemplate', '$text', 'en'], message: 'English' },
+      { path: ['eventProfiles', 0, 'questions', 2, 'askWhen'], message: 'Condition' },
+      { path: ['eventProfiles', 0], message: 'Profile' },
+      { path: ['calendars'], message: 'Elsewhere' }
+    ], layout, items, 'eventProfiles');
+    expect(title).toMatchObject({ itemIndex: 0, locale: 'en', site: { group: 'poll' } });
+    expect(askWhen?.site?.dataPath).toEqual(['eventProfiles', 0, 'questions', 2, 'askWhen']);
+    expect(askWhen?.site?.step).toBe(2);
+    expect(whole).toEqual({ message: 'Profile', itemIndex: 0, origin: 'server' });
+    expect(other).toEqual({ message: 'Elsewhere', origin: 'server' });
+  });
+
+  it('finds a removed choice in texts and conditions before saving', () => {
+    const issues = draftIssues(fieldSites(layout, profile(), 0, 'eventProfiles'), capabilities(['Boulder', 'Hike']), 0);
+    expect(issues.map((issue) => [issue.site!.dataPath.slice(2).join('.'), issue.message])).toEqual([
+      ['questions.2.askWhen', '"Travel" is not a choice of "Que tipo de evento?" any more (choices: Boulder, Caminhada).'],
+      ['poll.titleTemplate', expect.stringContaining('"Travel" is not a choice')],
+      ['group.titleTemplate', expect.stringContaining('"Travel" is not a choice')]
+    ]);
+    expect(draftIssues(fieldSites(layout, profile(), 0, 'eventProfiles'), capabilities(), 0)).toEqual([]);
+  });
+});
+
+describe('the sample event and branches', () => {
+  it('skips the steps whose condition does not hold, and what depends on their answers', () => {
+    const steps = (value: string) => stepStates(profile().questions as Item[], layout.view.kind === 'timeline' ? layout.view.stages[1]!.fields[0]!.item : undefined,
+      variables(), { style: { value, available: true } });
+    expect(steps('Boulder').map((step) => step.skipped)).toEqual([false, false, true, true]);
+    expect(steps('Hike').map((step) => step.skipped)).toEqual([false, false, false, false]);
+    expect(steps('Boulder')[2]!.description).toBe('Que tipo de evento? is Caminhada OR Que tipo de evento? is Viagem');
+  });
+
+  it('shows choices by label and leaves unavailable answers empty', () => {
+    expect(sampleContext(variables(), { style: { value: 'Hike', available: true }, place: { value: 'x', available: false } })).toMatchObject({
+      displayValues: { style: 'Caminhada', place: undefined }, conditionValues: { style: 'Hike', place: undefined }
+    });
+  });
+
+  it('draws badges for type, optional and conditions', () => {
+    const item = layout.view.kind === 'timeline' ? layout.view.stages[1]!.fields[0]!.item! : undefined!;
+    expect(summaryBadges(item, (profile().questions as Item[])[2]!, () => 'Tipo is Caminhada')).toEqual(['Text', 'Optional', 'Only when Tipo is Caminhada']);
+  });
+});
+
+describe('ids and roles', () => {
+  const item = layout.view.kind === 'timeline' ? layout.view.stages[1]!.fields[0]!.item! : undefined!;
+  it('makes a new row id from its label and keeps following it until changed by hand or saved', () => {
+    const rows = profile().questions as Item[];
+    const row = newRow(item, rows);
+    expect(row).toMatchObject({ key: 'new-question', prompt: 'New question' });
+    const typed = followIdFrom(row, { ...row, prompt: 'Quem conduz?' }, item, rows, false);
+    expect(typed.key).toBe('quem-conduz');
+    expect(followIdFrom(typed, { ...typed, key: 'driver', prompt: 'Quem conduz?' }, item, rows, false).key).toBe('driver');
+    expect(followIdFrom({ ...typed, key: 'driver' }, { ...typed, key: 'driver', prompt: 'Quem guia?' }, item, rows, false).key).toBe('driver');
+    expect(followIdFrom(typed, { ...typed, prompt: 'Outra' }, item, rows, true).key).toBe('quem-conduz');
+    expect(newRow(item, [...rows, row]).key).toBe('new-question-2');
+  });
+
+  it('moves a row role between eligible rows, one holder at a time', () => {
+    const stageFields = layout.view.kind === 'timeline' ? layout.view.stages[1]!.fields : [];
+    const [date] = rowRoleFields(stageFields, 'questions');
+    const rows = profile().questions as Item[];
+    expect(rows.map((row) => rowRoleEligible(date!, row))).toEqual([false, true, false, false]);
+    expect(setRowRole(profile(), date!, rows[1]!, false).startsAtDateQuestionKey).toBe('');
+    expect(setRowRole(profile(), date!, rows[0]!, false).startsAtDateQuestionKey).toBe('date');
+  });
+});
+
+describe('safe delete', () => {
+  const asks = layout.view.kind === 'timeline' ? layout.view.stages[1]!.fields[0]! : undefined!;
+  const stored = (): Item => {
+    const item = profile();
+    const localized = (pt: string, en: string) => ({ $text: { 'pt-PT': pt, en }, defaultLocale: 'pt-PT' });
+    return { ...item, poll: { titleTemplate: localized(titleWithTravel, '{style} {{#if style == "Travel"}}to{{else}}in{{/if}} \'{place}\'') },
+      group: { titleTemplate: localized(String((item.group as Item).titleTemplate), '{style} {date}') } };
+  };
+
+  it('lists every use of a choice: source wording, other languages and conditions', () => {
+    const item = profile();
+    const style0 = (item.questions as Item[])[0]!;
+    const target = removalFor(asks.item!.fields[4]!.item!, (style0.choices as Item[])[2]!, style0, asks.item)!;
+    expect(target).toEqual({ kind: 'option', token: 'style', value: 'Travel', label: 'Viagem' });
+    const uses = findUses(fieldSites(layout, item, 0, 'eventProfiles'), target, { sourceLocale: 'pt-PT', storedItem: stored() });
+    expect(uses.map((use) => [use.site.dataPath.slice(2).join('.'), use.kind, use.locales, use.alwaysFalse ?? false])).toEqual([
+      ['questions.2.askWhen', 'condition', [], false],
+      ['poll.titleTemplate', 'text', ['pt-PT', 'en'], false],
+      ['group.titleTemplate', 'text', ['pt-PT'], false]
+    ]);
+  });
+
+  it('rewrites the source wording so it reads the same for every answer still possible', () => {
+    const item = profile();
+    const sites = fieldSites(layout, item, 0, 'eventProfiles');
+    const fixed = applyRemoval(item, sites, { kind: 'option', token: 'style', value: 'Travel', label: 'Viagem' });
+    expect((fixed.poll as Item).titleTemplate).toBe('{style} em \'{place}\'');
+    expect((fixed.group as Item).titleTemplate).toBe('{{#if available(style)}}{style}{{/if}} {date}');
+    expect((fixed.questions as Item[])[2]!.askWhen).toBe('style == "Hike"');
+    expect(item.poll).toEqual({ titleTemplate: titleWithTravel });
+  });
+
+  it('flags a condition that could never hold, and a select pointing at a removed question', () => {
+    const item = profile();
+    (item.questions as Item[])[2]!.askWhen = 'style == "Travel"';
+    const target = { kind: 'option' as const, token: 'style', value: 'Travel', label: 'Viagem' };
+    const sites = fieldSites(layout, item, 0, 'eventProfiles');
+    expect(findUses(sites, target, { sourceLocale: 'pt-PT' }).find((use) => use.kind === 'condition')?.alwaysFalse).toBe(true);
+    expect((applyRemoval(item, sites, target).questions as Item[])[2]!.askWhen).toBe('style == "Travel"');
+    const date = removalFor(asks.item!, (item.questions as Item[])[1]!, undefined, undefined)!;
+    expect(findUses(sites, date, { sourceLocale: 'pt-PT', rowList: 'questions', rowValue: 'date' }).map((use) => [use.kind, use.site.field.path]))
+      .toEqual([['select', 'startsAtDateQuestionKey'], ['text', 'group.titleTemplate']]);
+  });
+
+  it('asks the plugin again only when the structure changes, not the wording', () => {
+    const item = profile();
+    const sites = fieldSites(layout, item, 0, 'eventProfiles');
+    const signature = structureSignature(item, sites);
+    expect(structureSignature({ ...item, poll: { titleTemplate: 'x' } }, sites)).toBe(signature);
+    const more = profile(); ((more.questions as Item[])[0]!.choices as Item[]).push({ id: 'Run', label: 'Corrida' });
+    expect(structureSignature(more, fieldSites(layout, more, 0, 'eventProfiles'))).not.toBe(signature);
+  });
+});

@@ -1,0 +1,256 @@
+import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { Badge, Button, Checkbox, Input, Space, Switch, Tag, Typography } from 'antd';
+import { ArrowDown, ArrowUp, GitBranch, Plus, SkipForward, Trash2 } from 'lucide-react';
+import {
+  structuredGet, structuredSet, type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredStage
+} from '../../../../../../../packages/plugin-sdk/src/structured-list';
+import { TemplateComparisonValue } from '../../components/TemplatePredicateInput';
+import { TemplateSampleContext } from '../../components/ValueTemplateBuilder';
+import {
+  capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, rowRoleFields, sampleContext, stepStates, summaryBadges, textDefinition,
+  type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent
+} from './model';
+import { FieldGroup, RowRoleSwitches, type FieldProps, type RemoveRowRequest } from './fields';
+import { PreviewBlocks, StageIcon, type PreviewSource } from './previews';
+
+export interface TimelineSelection { stage: string; step?: number | undefined }
+
+const asRows = (value: unknown): Item[] => Array.isArray(value) ? value.map((row) => row && typeof row === 'object' ? row as Item : {}) : [];
+
+function useNarrow(): boolean {
+  const query = '(max-width: 991px)';
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia?.(query).matches === true);
+  useEffect(() => {
+    const list = window.matchMedia?.(query);
+    if (!list) return;
+    const update = () => setNarrow(list.matches);
+    list.addEventListener('change', update);
+    return () => list.removeEventListener('change', update);
+  }, []);
+  return narrow;
+}
+
+/** Previews read the item (or a step's row) through this, with the sample event. */
+export function previewSource(owner: Item, base: Path, capabilities: Capabilities, variables: readonly CapabilityVariable[], sample: SampleEvent,
+  ownVariable?: string): PreviewSource {
+  const context = sampleContext(variables, sample);
+  return {
+    text(path) {
+      const value = structuredGet(owner, path);
+      if (typeof value !== 'string') return undefined;
+      const definition = textDefinition(capabilities, { dataPath: [...base, ...path.split('.')] });
+      const shown = renderSample(value, variables, context, definition ? { variables: [...definition.variables, ...variables.filter((variable) =>
+        !definition.variables.some((own) => own.token === variable.token))], mentions: definition.mentions, activation: definition.activation } : undefined);
+      return shown === undefined ? { text: value, invalid: true } : { text: shown };
+    },
+    rows(path) {
+      return asRows(structuredGet(owner, path)).map((row, index) => previewSource(row, [...base, ...path.split('.'), index], capabilities, variables, sample));
+    },
+    flag(path) { return structuredGet(owner, path) === true; },
+    answer(token) {
+      const name = token ?? ownVariable;
+      if (!name) return undefined;
+      const variable = variables.find((candidate) => candidate.token === name);
+      if (context.conditionValues[name] === undefined && sample[name] && !sample[name]!.available) return { label: '', unavailable: true };
+      const label = context.displayValues[name] ?? variable?.sampleValue ?? `[${variable?.label ?? name}]`;
+      return { label, ...(variable?.options?.length ? { choices: variable.options.map((option) => ({ label: option.label, chosen: option.value === context.conditionValues[name] })) } : {}) };
+    },
+    note(text) {
+      return text.replace(/\{([A-Za-z][A-Za-z0-9_.]*)\}/gu, (_match, path: string) => {
+        const value = structuredGet(owner, path);
+        return typeof value === 'string' || typeof value === 'number' ? String(value) : '…';
+      });
+    }
+  };
+}
+
+/** The values previews and branches use: choices and switches first, the rest on demand. */
+export function SampleEventBar(props: { variables: readonly CapabilityVariable[]; sample: SampleEvent; onChange(next: SampleEvent): void;
+  conditionTokens: ReadonlySet<string> }): ReactElement | null {
+  const [more, setMore] = useState(false);
+  const [query, setQuery] = useState('');
+  if (!props.variables.length) return null;
+  const main = props.variables.filter((variable) => variable.valueType === 'enum' || variable.valueType === 'boolean' || props.conditionTokens.has(variable.token));
+  const rest = props.variables.filter((variable) => !main.includes(variable));
+  const shown = more ? [...main, ...rest.filter((variable) => `${variable.label} ${variable.token}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))] : main;
+  const value = (variable: CapabilityVariable) => props.sample[variable.token]?.value ?? defaultSampleValue(variable);
+  const available = (variable: CapabilityVariable) => props.sample[variable.token]?.available ?? true;
+  const set = (variable: CapabilityVariable, next: Partial<{ value: string | number | boolean; available: boolean }>) =>
+    props.onChange({ ...props.sample, [variable.token]: { value: value(variable), available: available(variable), ...next } });
+  return <section className="structured-sample-bar" aria-label="Sample event">
+    <Typography.Text strong>Sample event</Typography.Text>
+    <Typography.Text type="secondary">Previews and skipped steps follow these answers.</Typography.Text>
+    <div className="structured-sample-values">
+      {shown.map((variable) => <div key={variable.token} className="structured-sample-value">
+        <Typography.Text>{variable.label}</Typography.Text>
+        {variable.valueType === 'enum' || variable.valueType === 'boolean' || variable.valueType === 'number'
+          ? <TemplateComparisonValue field={variable} value={value(variable)} onChange={(next) => { if (!Array.isArray(next)) set(variable, { value: next }); }} />
+          : <Input size="small" aria-label={`${variable.label} sample`} value={String(value(variable))} onChange={(event) => set(variable, { value: event.target.value })} />}
+        {variable.optional || variable.valueType !== 'boolean'
+          ? <Checkbox checked={available(variable)} onChange={(event) => set(variable, { available: event.target.checked })}>Given</Checkbox> : null}
+      </div>)}
+    </div>
+    {rest.length ? <Space wrap>
+      <Button size="small" type="link" onClick={() => setMore(!more)}>{more ? 'Fewer values' : `More values (${rest.length})`}</Button>
+      {more ? <Input.Search size="small" allowClear placeholder="Find a value" value={query} onChange={(event) => setQuery(event.target.value)} style={{ maxWidth: 220 }} /> : null}
+    </Space> : null}
+  </section>;
+}
+
+interface TimelineProps {
+  layout: StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } };
+  item: Item; itemIndex: number; configPath: string; saved: boolean; savedItem?: Item | undefined;
+  capabilities: Capabilities; variables: CapabilityVariable[]; sample: SampleEvent; onSample(next: SampleEvent): void;
+  issues: readonly DraftIssue[]; selection: TimelineSelection; onSelect(next: TimelineSelection): void;
+  onChange(next: Item): void; onBeforeApply(): Promise<boolean>; removeRow(request: RemoveRowRequest): void;
+  describeCondition(source: string, variables?: readonly CapabilityVariable[]): string | undefined;
+  panel(stage: StructuredStage): ReactNode;
+}
+
+/** v2 `timeline`: the item as members live it, stage by stage, with the selected stage or step edited beside it. */
+export function TimelineView(props: TimelineProps): ReactElement {
+  const narrow = useNarrow();
+  const stages = props.layout.view.stages;
+  const base: Path = [props.configPath, props.itemIndex];
+  const conditionTokens = useMemo(() => new Set(stages.flatMap((stage) => {
+    const list = stage.steps ? stage.fields.find((field) => field.path === stage.steps!.list)?.item : undefined;
+    const condition = list?.fields.find((field) => field.kind === 'condition');
+    return condition ? asRows(structuredGet(props.item, stage.steps!.list)).flatMap((row) => predicateTokens(String(structuredGet(row, condition.path) ?? ''))) : [];
+  })), [stages, props.item]);
+  const source = previewSource(props.item, base, props.capabilities, props.variables, props.sample);
+  const selected = stages.find((stage) => stage.id === props.selection.stage) ?? stages[0]!;
+  const editor = <TimelineEditor {...props} stage={selected} />;
+  return <TemplateSampleContext.Provider value={props.sample}>
+    <div className="structured-timeline">
+      <SampleEventBar variables={props.variables} sample={props.sample} onChange={props.onSample} conditionTokens={conditionTokens} />
+      <div className={`structured-timeline-split${narrow ? ' is-narrow' : ''}`}>
+        <ol className="structured-timeline-column">
+          {stages.map((stage) => <li key={stage.id} className="structured-timeline-entry">
+            <StageCard {...props} stage={stage} source={source} active={stage.id === selected.id} />
+            {narrow && stage.id === selected.id ? <div className="structured-timeline-inline-editor">{editor}</div> : null}
+          </li>)}
+        </ol>
+        {narrow ? null : <section className="structured-timeline-editor" aria-label="Edit">{editor}</section>}
+      </div>
+    </div>
+  </TemplateSampleContext.Provider>;
+}
+
+function stepItem(stage: StructuredStage): StructuredItem | undefined {
+  return stage.steps ? stage.fields.find((field) => field.path === stage.steps!.list && field.kind === 'list')?.item : undefined;
+}
+
+function StageCard(props: TimelineProps & { stage: StructuredStage; source: PreviewSource; active: boolean }): ReactElement {
+  const { stage } = props;
+  const off = stage.enabledPath ? structuredGet(props.item, stage.enabledPath) !== true : false;
+  const stageIssues = props.issues.filter((issue) => issue.site?.group === stage.id && issue.site.step === undefined).length;
+  const list = stepItem(stage);
+  const rows = stage.steps ? asRows(structuredGet(props.item, stage.steps.list)) : [];
+  const states = list ? stepStates(rows, list, props.variables, props.sample) : [];
+  const conditionPath = list?.fields.find((field) => field.kind === 'condition')?.path;
+  const ownVariable = list?.provides && 'variable' in list.provides ? list.provides.variable : undefined;
+  const insert = (index: number) => {
+    const row = newRow(list!, rows);
+    props.onChange(structuredSet(props.item, stage.steps!.list, [...rows.slice(0, index), row, ...rows.slice(index)]));
+    props.onSelect({ stage: stage.id, step: index });
+  };
+  const select = () => props.onSelect({ stage: stage.id });
+  return <article className={`structured-stage${props.active && props.selection.step === undefined ? ' is-selected' : ''}${off ? ' is-off' : ''}`}>
+    <button type="button" className="structured-stage-header" onClick={select} aria-pressed={props.active && props.selection.step === undefined}>
+      <span className="structured-stage-icon">{stage.icon ? <StageIcon icon={stage.icon} /> : null}</span>
+      <span className="structured-stage-title">{stage.title}</span>
+      {off ? <Tag>Off</Tag> : null}
+      {stageIssues ? <Badge count={stageIssues} title={`${stageIssues} need attention`} /> : null}
+    </button>
+    {stage.help && props.active ? <Typography.Text type="secondary" className="structured-stage-help">{stage.help}</Typography.Text> : null}
+    <div className="structured-stage-body" onClick={select}><PreviewBlocks blocks={stage.preview} source={props.source} /></div>
+    {stage.steps && list ? <ol className="structured-steps">
+      {states.map((state) => {
+        const row = state.row;
+        const token = ownVariable ? String(structuredGet(row, ownVariable) ?? '') : undefined;
+        const rowBase: Path = [props.configPath, props.itemIndex, ...stage.steps!.list.split('.'), state.index];
+        const stepIssues = props.issues.filter((issue) => issue.site?.group === stage.id && issue.site.step === state.index).length;
+        const conditionVariables = conditionPath ? props.capabilities.get(capabilityKey([...rowBase, ...conditionPath.split('.')]))?.variables : undefined;
+        const badges = summaryBadges(list, row, (source) => props.describeCondition(source, conditionVariables)).filter((badge) => !badge.startsWith('Only when'));
+        const selected = props.active && props.selection.step === state.index;
+        return <li key={`${state.index}:${token ?? ''}`} className="structured-step-entry">
+          {stage.steps!.insertable ? <InsertHere onClick={() => insert(state.index)} noun={list.noun} /> : null}
+          <div role="button" tabIndex={0} className={`structured-step${selected ? ' is-selected' : ''}${state.skipped ? ' is-skipped' : ''}`}
+            onClick={() => props.onSelect({ stage: stage.id, step: state.index })}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); props.onSelect({ stage: stage.id, step: state.index }); } }}>
+            <div className="structured-step-head">
+              <span className="structured-step-number">{state.index + 1}</span>
+              {badges.map((badge) => <Tag key={badge}>{badge}</Tag>)}
+              {stepIssues ? <Badge count={stepIssues} /> : null}
+            </div>
+            {state.condition ? <div className="structured-branch"><GitBranch size={14} />
+              <span>{state.invalid ? 'Only when … (the condition needs attention)' : `Only when ${props.describeCondition(state.condition, conditionVariables) ?? state.description ?? state.condition}`}</span></div> : null}
+            {state.skipped ? <div className="structured-branch is-skipped"><SkipForward size={14} /><span>Skipped for this sample event</span></div> : null}
+            <PreviewBlocks blocks={stage.steps!.preview} source={previewSource(row, rowBase, props.capabilities, props.variables, props.sample, token)} />
+          </div>
+        </li>;
+      })}
+      {list ? <li className="structured-step-entry"><InsertHere onClick={() => insert(rows.length)} noun={list.noun} last /></li> : null}
+    </ol> : null}
+  </article>;
+}
+
+function InsertHere(props: { onClick(): void; noun: string; last?: boolean }): ReactElement {
+  return <Button className={`structured-insert${props.last ? ' is-last' : ''}`} size="small" type={props.last ? 'dashed' : 'text'} icon={<Plus size={14} />}
+    onClick={(event) => { event.stopPropagation(); props.onClick(); }}>{props.last ? `Add ${props.noun.toLowerCase()}` : `Add ${props.noun.toLowerCase()} here`}</Button>;
+}
+
+function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): ReactElement {
+  const { stage } = props;
+  const list = stepItem(stage);
+  const rows = stage.steps ? asRows(structuredGet(props.item, stage.steps.list)) : [];
+  const step = props.selection.stage === stage.id ? props.selection.step : undefined;
+  const fieldProps: Omit<FieldProps, 'field'> = { value: props.item, root: props.item, saved: props.saved, onChange: props.onChange,
+    textPath: [props.configPath, props.itemIndex], parentIds: [String(structuredGet(props.item, props.layout.item.idPath) ?? '')],
+    savedItem: props.savedItem, onBeforeApply: props.onBeforeApply };
+  if (list && step !== undefined && rows[step]) {
+    const row = rows[step]!;
+    const listPath = stage.steps!.list;
+    const savedRows = asRows(props.savedItem ? structuredGet(props.savedItem, listPath) : []);
+    const rowId = String(structuredGet(row, list.idPath) ?? '');
+    const savedRow = savedRows.find((saved) => String(structuredGet(saved, list.idPath) ?? '') === rowId);
+    const setRows = (next: Item[]) => props.onChange(structuredSet(props.item, listPath, next));
+    const move = (delta: number) => {
+      const next = [...rows]; const [moved] = next.splice(step, 1); next.splice(step + delta, 0, moved!); setRows(next);
+      props.onSelect({ stage: stage.id, step: step + delta });
+    };
+    const label = String(structuredGet(row, list.labelPath) || rowId || `${list.noun} ${step + 1}`);
+    return <Space direction="vertical" size="middle" className="full-width">
+      <div className="structured-editor-head">
+        <Typography.Title level={5}>{list.noun} {step + 1}: {label}</Typography.Title>
+        <Space>
+          {list.orderable ? <><Button size="small" aria-label="Move up" icon={<ArrowUp size={14} />} disabled={step === 0} onClick={() => move(-1)} />
+            <Button size="small" aria-label="Move down" icon={<ArrowDown size={14} />} disabled={step === rows.length - 1} onClick={() => move(1)} /></> : null}
+          <Button size="small" danger icon={<Trash2 size={14} />} disabled={rows.length <= (list.minItems ?? 0)}
+            onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>
+        </Space>
+      </div>
+      <RowRoleSwitches fields={rowRoleFields(stage.fields, listPath)} item={props.item} row={row} onChange={props.onChange} />
+      <FieldGroup {...fieldProps} value={row} saved={Boolean(savedRow)} savedItem={savedRow} ownerItem={list} parentRow={props.item}
+        textPath={[props.configPath, props.itemIndex, ...listPath.split('.'), step]} parentIds={[...fieldProps.parentIds, rowId]}
+        fields={list.fields} onChange={(next) => {
+          const followed = followIdFrom(row, next, list, rows.filter((_row, index) => index !== step), Boolean(savedRow));
+          setRows(rows.map((candidate, index) => index === step ? followed : candidate));
+        }} />
+    </Space>;
+  }
+  const enabledField = stage.enabledPath ? stage.fields.find((field) => field.path === stage.enabledPath) : undefined;
+  const fields: StructuredField[] = stage.fields.filter((field) => field !== enabledField && !(stage.steps && field.path === stage.steps.list));
+  return <Space direction="vertical" size="middle" className="full-width">
+    <div className="structured-editor-head">
+      <Typography.Title level={5}>{stage.title}</Typography.Title>
+      {stage.enabledPath ? <Space><Switch aria-label={enabledField?.label ?? `${stage.title} on`} checked={structuredGet(props.item, stage.enabledPath) === true}
+        onChange={(next) => props.onChange(structuredSet(props.item, stage.enabledPath!, next))} />
+        <Typography.Text>{enabledField?.label ?? 'On'}</Typography.Text></Space> : null}
+    </div>
+    {stage.help ? <Typography.Text type="secondary">{stage.help}</Typography.Text> : null}
+    {list ? <Typography.Text type="secondary">Select a step in the timeline to edit it, or add one where it belongs.</Typography.Text> : null}
+    <FieldGroup {...fieldProps} fields={fields} />
+    {props.panel(stage)}
+  </Space>;
+}
