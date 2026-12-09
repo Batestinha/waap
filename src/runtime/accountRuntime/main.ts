@@ -180,6 +180,7 @@ import { createPluginCommunityOperations } from '../../platform/pluginRuntime/ru
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
 import { scopedReleaseContext } from '../../platform/pluginRuntime/runtime/releaseContext';
+import type { CommunitySetupSources } from '../../platform/pluginRuntime/runtime/communitySetup';
 import { PluginExternalActionRegistry } from '../../platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
 import { workflowAuthorizer } from '../../platform/workflows/authorization';
@@ -3048,13 +3049,23 @@ async function main(): Promise<void> {
     };
     return { ...context, ...hostPollsFor(plugin) };
   };
+  // Core API 0.3.74: how each scope is set up, for plugins writing member news (Bot News' AI drafts).
+  const communitySetup: CommunitySetupSources = {
+    archiveSite: chatArchiveWebConfig?.mode,
+    archiveWebsiteServes: async (scopeId) => (await archiveAccess(scopeId, 'browserLinks')).allowed,
+    assistantAudience: async (scopeId) => {
+      if (!await pluginManager.isEnabled(assistantManifest.pluginId, scopeId)) return 'off';
+      const assistant = parseAssistantConfig((await pluginManager.resolveConfig(assistantManifest.pluginId, scopeId)).config);
+      return !assistant.enabled ? 'off' : assistant.access.allowScopeMemberMentions ? 'members' : 'staff';
+    }
+  };
   const pluginExternalActionRegistrationContextFor = (
     plugin: (typeof loadedPlugins)[number]
   ): PluginExternalActionRegistrationContext => {
     const shared = pluginServiceRegistrationContextFor(plugin);
     return {
       ...shared,
-      releaseContext: scopedReleaseContext(pluginManager, prisma, process.env.WABP_RELEASE_SOURCE_COMMIT),
+      releaseContext: scopedReleaseContext(pluginManager, prisma, process.env.WABP_RELEASE_SOURCE_COMMIT, communitySetup),
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       flowEngine: scopedFlowEngine(flowEngine, plugin.manifest.pluginId),

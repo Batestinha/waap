@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { journalEvidence, releaseJournal } from './releaseJournal';
 import type { PrismaClient } from '@prisma/client';
 import type { PluginReleaseCheckpoint, PluginReleaseContext, PluginReleaseEvidence } from '../../../../packages/plugin-sdk/src/ai';
+import { communitySetupFacts, type CommunitySetupSources } from './communitySetup';
 import { currentInvocationScopeId } from '../../governance/scopes/scopeClockContext';
 import type { PluginManager } from '../manager/pluginManager';
 
@@ -13,7 +14,8 @@ const release = z.object({ body: z.string().nullable(), published_at: z.string()
 const checkpoint = z.object({ since: z.string().datetime(), revision: sha.optional() });
 const inputSchema = z.object({ since: z.string().datetime(), checkpoints: z.record(checkpoint) });
 const cache = new Map<string, { until: number; value: unknown }>();
-type Component = { installedPath?: string | null; name: string; version: string; repo?: string; ref?: string; tag?: string };
+/** `title` (Core API 0.3.74): the display name the evidence carries as `name`. */
+type Component = { installedPath?: string | null; name: string; title?: string; version: string; repo?: string; ref?: string; tag?: string };
 type Get = (url: string, signal?: AbortSignal) => Promise<unknown>;
 
 async function github(url: string, signal?: AbortSignal): Promise<unknown> {
@@ -100,23 +102,32 @@ export async function componentEvidence(component: Component, before: PluginRele
   }
 }
 
+/** `setup` (Core API 0.3.74): where the scope's setup facts come from; without it the setup has no facts. */
 export function scopedReleaseContext(manager: Pick<PluginManager, 'listManifests' | 'isEnabled'>,
-  db: Pick<PrismaClient, 'pluginInstallation'>, coreRevision: string | undefined): PluginReleaseContext {
-  return { async read(input) {
+  db: Pick<PrismaClient, 'pluginInstallation'>, coreRevision: string | undefined, setup?: CommunitySetupSources): PluginReleaseContext {
+  const scope = () => {
     const scopeId = currentInvocationScopeId();
     if (!scopeId) throw new Error('Release evidence requires a scope.');
+    return scopeId;
+  };
+  return { async setup(input) {
+    const scopeId = scope();
+    input?.signal?.throwIfAborted();
+    return { facts: setup ? await communitySetupFacts(scopeId, setup) : [] };
+  }, async read(input) {
+    const scopeId = scope();
     const { since, checkpoints } = inputSchema.parse(input);
     const manifests = manager.listManifests();
     const installed = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED', pluginId: { in: manifests.map(m => m.pluginId) } },
       select: { pluginId: true, version: true, sourceUri: true, installedPath: true, sourceKind: true } });
-    const components: Component[] = [{ name: 'WABP', version: coreRevision?.slice(0, 12) ?? 'unknown',
+    const components: Component[] = [{ name: 'WABP', title: 'WABP', version: coreRevision?.slice(0, 12) ?? 'unknown',
       repo: 'Batestinha/wabp', ...(coreRevision && sha.safeParse(coreRevision).success && { ref: coreRevision }) }];
     for (const m of manifests) {
       if (!await manager.isEnabled(m.pluginId, scopeId)) continue;
       const row = installed.find(r => r.pluginId === m.pluginId && r.version === m.version);
       if (row?.sourceKind === 'BUNDLED') continue;
       const source = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/releases\/download\/([\w.-]+)\//i.exec(row?.sourceUri ?? '');
-      components.push({ name: m.pluginId, version: m.version, ...(row && { installedPath: row.installedPath }), ...(source && { repo: source[1]!, ref: source[2]!, tag: source[2]! }) });
+      components.push({ name: m.pluginId, ...(m.name && { title: m.name }), version: m.version, ...(row && { installedPath: row.installedPath }), ...(source && { repo: source[1]!, ref: source[2]!, tag: source[2]! }) });
     }
     const evidence: PluginReleaseEvidence[] = [];
     for (let i = 0; i < components.length; i += 3) {
@@ -125,7 +136,8 @@ export function scopedReleaseContext(manager: Pick<PluginManager, 'listManifests
         const old = checkpoints[c.name];
         const before = { since: old?.since ?? since, ...(old?.revision && { revision: old.revision }) };
         const journal = await releaseJournal(c.name, c.name === 'WABP' ? c.ref ?? '' : c.version, c.installedPath);
-        return journal ? journalEvidence(journal, before) : componentEvidence(c, before, github, input.signal);
+        const evidence = journal ? journalEvidence(journal, before) : await componentEvidence(c, before, github, input.signal);
+        return c.title ? { ...evidence, name: c.title } : evidence;
       })));
     }
     return evidence;
