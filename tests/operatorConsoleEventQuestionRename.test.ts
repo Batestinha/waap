@@ -59,8 +59,8 @@ describe('operator-console event question key rename', () => {
     });
 
     expect(placeRename.migratedEvents).toBe(1);
-    expect(placeRename.profile.questions.map((question) => question.key)).toContain('location');
-    expect(placeRename.profile.questions.map((question) => question.key)).not.toContain('place');
+    expect(placeRename.profile.questions.map((question: { key: string }) => question.key)).toContain('location');
+    expect(placeRename.profile.questions.map((question: { key: string }) => question.key)).not.toContain('place');
     expect(placeRename.profile.location).toEqual({ source: 'question', questionKey: 'location' });
     expect(JSON.stringify(placeRename.profile)).not.toContain('{place}');
     for (const template of profileTemplates(placeRename.profile)) {
@@ -602,7 +602,7 @@ async function renameFixture() {
     registry,
     db,
     config,
-    operations: operations as Omit<OperatorConsoleOperationsService, 'renameOfficialEventProfileQuestion'> &
+    operations: operations as unknown as Omit<OperatorConsoleOperationsService, 'renameOfficialEventProfileQuestion'> &
       Pick<EventsConsoleOperations, 'renameOfficialEventProfileQuestion'>,
     updateMany,
     auditCreate,
