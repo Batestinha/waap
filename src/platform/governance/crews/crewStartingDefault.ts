@@ -44,7 +44,7 @@ export async function captureStartingDefault(db: Db, bindingId: string, actor: s
     select: { chatId: true, standsAside: true, chatProfiles: { where: { directlyAttached: true }, select: { botProfileId: true }, orderBy: { id: 'asc' } } },
     orderBy: { chatId: 'asc' }
   });
-  const chats = groups.flatMap((group) => group.standsAside
+  const chats = groups.flatMap((group): CrewStartingDefault['chats'] => group.standsAside
     ? [{ chatId: group.chatId, botProfileId: null }]
     : group.chatProfiles[0] ? [{ chatId: group.chatId, botProfileId: group.chatProfiles[0].botProfileId }] : []);
   const rows = await db.privateChatProfile.findMany({ where: { runtimeBindingId: bindingId }, select: { identityId: true, botProfileId: true }, orderBy: { createdAt: 'asc' } });

@@ -55,7 +55,7 @@ export function CrewPersonProfiles(props: {
         <Space wrap align="center" className="full-width" style={{ justifyContent: 'space-between' }}>
           <Space wrap><Typography.Text strong>{bot.name}</Typography.Text><Tag {...(bot.standing === 'employer' ? { color: 'blue' } : {})}>{STANDING[bot.standing]}</Tag></Space>
           <Space>
-            <Switch size="small" checked={!bot.standsAside} loading={busy?.startsWith(`${bot.bindingId}:`) && (busy.endsWith(':stand-aside') || busy.endsWith(':resume'))}
+            <Switch size="small" checked={!bot.standsAside} loading={busy === `${bot.bindingId}:stand-aside` || busy === `${bot.bindingId}:resume`}
               aria-label={`${bot.name} acts in this private chat`}
               onChange={on => void change(bot, { kind: on ? 'resume' : 'stand-aside' }, on ? `${bot.name} acts here again.` : `${bot.name} no longer acts here.`)} />
             <Typography.Text>Acts here</Typography.Text>
@@ -76,7 +76,7 @@ export function CrewPersonProfiles(props: {
         </div> : null}
         {!bot.standsAside ? <Space wrap>
           <Select size="small" className="crew-select" showSearch optionFilterProp="label" placeholder="Add a private-only profile" options={options}
-            {...(adding[bot.bindingId] ? { value: adding[bot.bindingId] } : {})} onChange={(value: string) => setAdding(current => ({ ...current, [bot.bindingId]: value }))} />
+            {...(adding[bot.bindingId] ? { value: adding[bot.bindingId]! } : {})} onChange={(value: string) => setAdding(current => ({ ...current, [bot.bindingId]: value }))} />
           <Button size="small" disabled={!adding[bot.bindingId]} loading={busy === `${bot.bindingId}:add`}
             onClick={() => void change(bot, { kind: 'add', botProfileId: adding[bot.bindingId] }, 'Private-only profile added.')
               .then(() => setAdding(current => ({ ...current, [bot.bindingId]: undefined })))}>Add</Button>
