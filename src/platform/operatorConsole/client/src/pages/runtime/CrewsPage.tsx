@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { CrewUnits } from './CrewUnits';
 import { Alert, App, Button, Card, Collapse, Empty, Input, List, Select, Space, Statistic, Steps, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { ArrowRightLeft, ExternalLink, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
@@ -380,12 +381,20 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
             ? 'Every bot goes back to one community per settings entry within a minute. Communities, profiles and choices made meanwhile are kept for when it is switched on again.'
             : 'Communities and groups are first brought up to date with today\'s links; every bot follows within a minute.')}>
         {overview.profilesV2 ? 'Switch off' : 'Switch on'}</Button>} /> : null}
-    <Tabs activeKey={['takeover', 'move', 'activity'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'crew'}
+    <Tabs activeKey={['communities', 'takeover', 'move', 'activity'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'crew'}
       onChange={key => { const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true }); }} items={[
       { key: 'crew', label: 'Crew', children: <Space direction="vertical" size="large" className="full-width">
         {overview && !crews.length ? <Empty description="No crews yet." /> : null}
         {crews.map(crewCard)}
         {setup}
+      </Space> },
+      { key: 'communities', label: 'Communities', children: <Space direction="vertical" size="large" className="full-width">
+        {crews.length ? crews.map(crew => <div key={crew.id}>
+          {crews.length > 1 ? <Typography.Title level={5}>{label(crew.employer, crew.employerBindingId)}</Typography.Title> : null}
+          <CrewUnits crewId={crew.id} profilesV2={Boolean(overview?.profilesV2)} botNames={Object.fromEntries([
+            [crew.employerBindingId, nameOf(crew.employer, crew.employerBindingId)],
+            ...crew.workers.map(worker => [worker.bindingId, nameOf(worker.binding, worker.bindingId)] as const)])} />
+        </div>) : <Empty description="No crews yet." />}
       </Space> },
       { key: 'takeover', label: 'Take over', children: <Space direction="vertical" size="large" className="full-width">
         {crews.length ? crews.map(takeoverCard) : <Empty description="Create a crew first." />}
