@@ -173,20 +173,22 @@ describe('operator-console event question key rename', () => {
   );
 
   it('surfaces backend schema rejection in the profile builder without duplicating token rules', async () => {
+    // Since 12-01 the host has no Community Events profile builder: the plugin edits its profiles in the
+    // generic structured-list editor, whose rename field posts to the plugin's own rename operation.
     const source = await readFile(
-      path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'),
+      path.resolve('src/platform/operatorConsole/client/src/builders/StructuredListEditor.tsx'),
       'utf8'
     );
-    const start = source.indexOf('const renameEventQuestion = useCallback');
-    const end = source.indexOf('\n  useEffect(() => {', start);
+    const start = source.indexOf('function RenameValue(');
+    const end = source.indexOf('\n}\n', start);
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);
     const renameFlow = source.slice(start, end);
 
-    expect(renameFlow).toContain('catch (error)');
-    expect(renameFlow).toContain('setProfileSaveError(text)');
-    expect(renameFlow).toContain('message.error(text)');
+    expect(renameFlow).toContain("await api(url, { method: 'POST'");
+    expect(renameFlow).toContain('catch (reason) { message.error(errorMessage(reason)); }');
     expect(renameFlow).not.toContain('EVENT_SYSTEM_TEMPLATE_TOKENS');
+    expect(source).not.toContain('EVENT_SYSTEM_TEMPLATE_TOKENS');
   });
 
   it('rejects stored-answer collisions without changing config or any event', async () => {

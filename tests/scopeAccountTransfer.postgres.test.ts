@@ -125,7 +125,7 @@ database('scope account transfer with PostgreSQL', () => {
     await db.groupRegistry.create({ data: { runtimeBindingId: source.bindingId, chatId: `${randomUUID()}@g.us`, displayName: 'Late',
       enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scope.id } } } });
     await expect(applyScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint,
-      actor: 'agent:test', reason: 'test' })).rejects.toThrow('changed since the plan');
+      actor: 'agent:test', reason: 'test' })).rejects.toThrow('The Bot Profile changed after this transfer was planned.');
   });
 
   it('refuses links the host derived without a plugin', async () => {

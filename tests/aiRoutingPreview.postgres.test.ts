@@ -40,7 +40,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
       configJson: { enabled: true, model: { provider: 'openai' } } } });
     const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, scopeId: scope, ...direction }, now);
     await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', scopeId: scope })).rejects.toMatchObject({ statusCode: 404 });
-    await expect(aiRoutingPreview(db, { scopeId: scope })).rejects.toThrow('Select a bot');
+    await expect(aiRoutingPreview(db, { scopeId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');
     const usage = await db.assistantModelUsage.count(), quota = await db.pluginQuotaUsage.count();
     const cloudRow = await db.assistantModelAccount.create({ data: { id: cloud, label: 'Cloud account', provider: 'openai', accessType: 'api',
       model: cloud, position: 0, health: 'ready', encryptedCredential: 'test-secret-marker' } });

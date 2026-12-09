@@ -10,6 +10,27 @@ import { describe, expect, it } from 'vitest';
 // The compatibility monitor's journeys and issues are shown on a console page too, and so are private-probe results.
 const ROOTS = ['src/platform/operatorConsole', 'src/platform/webCompatibility', 'src/platform/transport/privateProbes'];
 const PHONE = /\b(phones?|smartphones?|telem[oó]ve(l|is)|telefones?)\b/i;
+// Dovecote, the phone-number platform (12-07, named 12-09), is telephony: a bot's number sits on its eSIM card or
+// moves into a physical phone that keeps a prepaid number alive. That phone is not an account's primary device, so
+// Dovecote's own page and module, and its notification titles, rightly say phone.
+const TELEPHONY_SOURCES = [
+  'src/platform/operatorConsole/client/src/pages/dovecote/',
+  'src/platform/operatorConsole/dovecoteModule.ts'
+];
+const TELEPHONY_TEXTS = [
+  { file: 'src/platform/operatorConsole/notificationPolicy.ts', text: 'A number in a phone needs activity' }
+];
+
+function telephonyWording(found: string): boolean {
+  const normalized = found.split(path.sep).join('/');
+  return TELEPHONY_SOURCES.some((source) => normalized.startsWith(source))
+    || TELEPHONY_TEXTS.some(({ file, text }) => normalized.startsWith(`${file}:`) && normalized.endsWith(`: ${text}`));
+}
+
+// CSS and script the console injects into WhatsApp Web are strings, but their comments are never shown.
+function withoutCodeComments(value: string): string {
+  return value.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+}
 
 function consoleSourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -31,7 +52,7 @@ function phoneWording(file: string, text = readFileSync(file, 'utf8')): string[]
       || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
       value = /\s/.test(node.text.trim()) || /^[A-Z]/.test(node.text) ? node.text : undefined;
     }
-    if (value && PHONE.test(value)) {
+    if (value && PHONE.test(withoutCodeComments(value))) {
       found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${value.trim()}`);
     }
     ts.forEachChild(node, visit);
@@ -44,7 +65,7 @@ describe('console wording', () => {
   it('says primary device, never phone', () => {
     const files = ROOTS.flatMap((root) => consoleSourceFiles(root));
     expect(files.length).toBeGreaterThan(100);
-    expect(files.flatMap((file) => phoneWording(file))).toEqual([]);
+    expect(files.flatMap((file) => phoneWording(file)).filter((found) => !telephonyWording(found))).toEqual([]);
   });
 
   it('finds phone wording in prose and JSX but not in identifiers', () => {
@@ -55,7 +76,9 @@ describe('console wording', () => {
       'const help = <span>Unlink phone</span>;',
       "const field = { phoneNumber: '', label: 'Phone' };",
       "const pt = 'O número de telefone';",
-      "const ok = 'Open WhatsApp on the iPhone menu';"
+      "const ok = 'Open WhatsApp on the iPhone menu';",
+      'const css = `/* a phone-width pane */ a { color: red }`;',
+      'const script = `run();\n    // outside a phone-width pane\n    done();`;'
     ].join('\n');
     expect(phoneWording('sample.tsx', sample).map((line) => line.replace(/^sample\.tsx:\d+: /, ''))).toEqual([
       'Link the phone again',

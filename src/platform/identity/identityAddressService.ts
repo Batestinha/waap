@@ -335,6 +335,24 @@ export class IdentityAddressService {
   }
 
   /**
+   * Whether every joined address is in a group roster, directly or through an
+   * already-persisted alias of the same person (a roster may list a newcomer by
+   * LID or by phone address). Reads stored identities only: no WhatsApp lookup,
+   * no identity writes. An address with conflicting identities counts as absent.
+   */
+  async rosterContainsPersistedIdentities(
+    joinedWids: readonly string[],
+    rosterWids: readonly string[],
+    providerId: TransportProviderRuntimeId = this.defaultProviderId
+  ): Promise<boolean> {
+    const listed = new Set(rosterWids);
+    const missing = [...new Set(joinedWids)].filter((wid) => !listed.has(wid));
+    if (!missing.length) return true;
+    const matches = await this.resolvePersistedStableIdentities(missing, providerId, { skipConflicts: true });
+    return matches.length === missing.length && matches.every(({ resolution }) => resolution.aliases.some((wid) => listed.has(wid)));
+  }
+
+  /**
    * Resolve many already-persisted addresses without probing WhatsApp or
    * mutating identity state. This is the bounded read path for optional UI
    * enrichment such as known-contact selectors.

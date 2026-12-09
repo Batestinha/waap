@@ -10,6 +10,10 @@ import {
 } from '../src/platform/integrations/topomareMfaWhatsapp/config';
 
 const directories: string[] = [];
+// The receiver group may never be root's group 0 (TOPOMARE_MFA_WHATSAPP_CONFIG_GID is at least 1). When the suite runs
+// as root, as in the test container, the receiver files get group 1 instead of the process's own group 0.
+const RUNNING_AS_ROOT = (process.getuid?.() ?? 1_000) === 0;
+const CONFIG_GID = RUNNING_AS_ROOT ? 1 : (process.getgid?.() ?? 1_000);
 
 afterEach(() => {
   for (const directory of directories.splice(0)) {
@@ -46,7 +50,7 @@ describe('Topomare MFA WhatsApp configuration', () => {
       accountLimit: 60,
       rateWindowMs: 600_000,
       sendTimeoutMs: 2_500,
-      configGroupId: process.getgid?.() ?? 1_000,
+      configGroupId: CONFIG_GID,
       secretOwnerUid: process.getuid?.() ?? 1_000,
       bearerTokenFile: file,
       fingerprintKeyFile: fingerprintFile,
@@ -190,6 +194,7 @@ function secretFile(value: string, mode: number): string {
   const file = join(directory, 'bearer-token');
   writeFileSync(file, value, { mode });
   chmodSync(file, mode);
+  if (RUNNING_AS_ROOT) chownSync(file, 0, CONFIG_GID);
   return file;
 }
 
@@ -202,7 +207,7 @@ function baseConfig() {
     RUNTIME_BINDING_ID: 'test-runtime',
     WHATSAPP_ACCOUNT_ID: 'test-account',
     SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
-    TOPOMARE_MFA_WHATSAPP_CONFIG_GID: process.getgid?.() ?? 1_000,
+    TOPOMARE_MFA_WHATSAPP_CONFIG_GID: CONFIG_GID,
     LOG_LEVEL: 'silent'
   };
 }

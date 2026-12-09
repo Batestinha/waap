@@ -71,12 +71,13 @@ describe('plugin contact capability', () => {
     expect(await f.contacts.save(f.request)).toMatchObject({ status: 'saved' });
   });
 
-  it('enforces account, plugin declaration, enabled scope, MANAGE coverage, membership and self exclusions', async () => {
+  // Since 12-04 group coverage alone gates plugin writes (the scope resolver only returns enrolled groups); the old
+  // MANAGE/OBSERVE management mode is no longer checked here.
+  it('enforces account, plugin declaration, enabled scope, group coverage, membership and self exclusions', async () => {
     const f = fixture();
     await expect(f.contacts.save({ ...f.request, scopeId: 'foreign' })).rejects.toThrow('unavailable');
     f.state.enabled = false; await expect(f.contacts.save(f.request)).rejects.toThrow('disabled'); f.state.enabled = true;
-    f.state.covered = false; await expect(f.contacts.save(f.request)).rejects.toThrow('covered'); f.state.covered = true;
-    f.state.managementMode = 'OBSERVE'; await expect(f.contacts.save(f.request)).rejects.toThrow('MANAGE'); f.state.managementMode = 'MANAGE';
+    f.state.covered = false; await expect(f.contacts.save(f.request)).rejects.toThrow('Contact writes require a covered group.'); f.state.covered = true;
     f.state.member = false; await expect(f.contacts.save(f.request)).rejects.toThrow('no longer a member'); f.state.member = true;
     f.state.botWid = f.lid; await expect(f.contacts.save(f.request)).rejects.toThrow('itself');
     f.input.manifest.dangerousActions = []; await expect(f.contacts.inspect('scope', [f.request.wid])).rejects.toThrow('not declared');

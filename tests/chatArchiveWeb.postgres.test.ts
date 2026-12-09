@@ -36,7 +36,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
     const actor = { issuer, subject: id, topomareUserId: randomUUID() };
     await db.federatedSubjectLink.create({ data: { ...actor, identityId: identity.id, verifiedAt: past } });
-    const scope = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'My community', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
+    const scope = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'My community', pluginInstances: { create: { pluginId: 'official.chat-archive', enabled: true } } } });
     const memberGroup = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-member@g.us`, displayName: 'Current membership', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scope.id } } } });
     const membership = await db.identityAccessRecord.create({ data: { runtimeBindingId: id, identityId: identity.id, plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: memberGroup.id, active: true } });
     const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-archive@g.us`, displayName: 'History', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scope.id } } } });
@@ -278,7 +278,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await f.message({ text: 'permitted history' });
     const otherMessage = await other.message({ text: 'FOREIGN RUNTIME SECRET' });
     const otherMedia = await db.waMessageMedia.create({ data: { runtimeBindingId: other.id, waMessageId: otherMessage.waMessageId, storageKey: 'foreign', sizeBytes: 7 } });
-    const otherScope = await db.botProfile.create({ data: { whatsAppAccountId: f.id, kind: 'GROUP_BUNDLE', name: 'Other scope', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
+    const otherScope = await db.botProfile.create({ data: { whatsAppAccountId: f.id, kind: 'GROUP_BUNDLE', name: 'Other scope', pluginInstances: { create: { pluginId: 'official.chat-archive', enabled: true } } } });
     for (const extra of [
       { op: 'chats', selection: { scopeId: otherScope.id } },
       { op: 'messages', chatId: other.chat.id },

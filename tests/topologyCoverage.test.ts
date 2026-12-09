@@ -69,7 +69,7 @@ function childDb(input: {
             enrollmentStatus: EnrollmentStatus.ENROLLED,
             managementMode: ManagementMode.MANAGE,
             topologyCoverageGrants: input.rootGranted === false ? [] : [{ id: 'grant-1' }],
-            scopes: root.attachedScopes.map((scope) => ({ scope }))
+            chatProfiles: root.attachedScopes.map((scope) => ({ botProfile: scope }))
           };
         }
         return null;
@@ -157,15 +157,18 @@ describe('GroupManager coverage writer', () => {
     await registerChild(manager);
 
     expect(provider.decide).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'child-registered', dryRun: false }));
+    // Coverage authorizes dispatch; the stored management mode is no longer written (only reported on the event).
     expect(writes).toContainEqual({
       op: 'groupRegistry.update',
-      args: { where: { id: 'child-group' }, data: { enrollmentStatus: EnrollmentStatus.ENROLLED, managementMode: ManagementMode.MANAGE } }
+      args: { where: { id: 'child-group' }, data: { enrollmentStatus: EnrollmentStatus.ENROLLED } }
     });
     expect(db.chatProfile.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ scopeId: 'scope-community', derivedByPluginId: PLUGIN, inheritedFromCommunityGroupId: 'root-group' }),
+      create: expect.objectContaining({ botProfileId: 'scope-community', derivedByPluginId: PLUGIN, inheritedFromCommunityGroupId: 'root-group' }),
       update: { inheritedFromCommunityGroupId: 'root-group', derivedByPluginId: PLUGIN }
     }));
-    expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 'scope-community', derivedByPluginId: PLUGIN }));
+    expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
+      scopeId: 'scope-community', derivedByPluginId: PLUGIN, managementMode: ManagementMode.MANAGE
+    }));
   });
 
   it('denies coverage when the provider fails and keeps existing links', async () => {
