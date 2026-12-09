@@ -206,6 +206,41 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'person.crew.overview',
+    title: 'Crew bots with a person',
+    description: "Bot Profiles: for every bot of the bot's crew, the profiles it uses in a person's private chat (from their groups and communities, and private-only ones).",
+    domain: 'groups',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bindingId: { type: 'string', min: 1, required: true },
+        chatId: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
+    id: 'person.crew.profiles',
+    title: 'Change a person\'s private-only profiles',
+    description: "Bot Profiles: give a person a private-only profile with one bot, take it away, or make the bot stay out of (or come back to) their private chat.",
+    domain: 'groups',
+    commands: [],
+    mutation: 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bindingId: { type: 'string', min: 1, required: true },
+        chatId: { type: 'string', min: 1, required: true },
+        change: { type: 'object', required: true }
+      }
+    }
+  }),
+  action({
     id: 'profiles.v2.set',
     title: 'Switch Bot Profiles on or off',
     description: "Bot Profiles v2 for every bot: communities and groups own their data, members and roles; each bot picks a profile per chat; private chats get the person's profiles. Switching on first brings communities and groups up to date with today's links.",

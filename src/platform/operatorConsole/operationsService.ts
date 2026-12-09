@@ -158,6 +158,7 @@ import { ScopeTransferConsole } from './scopeTransferConsole';
 import { CrewRegistry, CREW_DUTIES, type CrewDuty } from '../governance/crews/crewRegistry';
 import { setProfilesV2 } from '../governance/units/unitSync';
 import { crewChatOverview, setChatStandsAside } from '../governance/units/crewChatProfiles';
+import { changePersonProfiles, crewPersonOverview } from '../governance/units/crewPersonProfiles';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { topomareOperatorConsoleOwner } from './auth';
 import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
@@ -406,6 +407,14 @@ const actionSchemas = {
   profilesV2: z.object({ enabled: z.boolean(), reason: z.string().trim().min(1) }),
   crewChat: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema }),
   crewChatStandAside: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema, standsAside: z.boolean() }),
+  crewPerson: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200) }),
+  crewPersonChange: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200),
+    change: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('add'), botProfileId: z.string().trim().min(1) }),
+      z.object({ kind: z.literal('remove'), botProfileId: z.string().trim().min(1) }),
+      z.object({ kind: z.literal('stand-aside') }),
+      z.object({ kind: z.literal('resume') })
+    ]) }),
   scopeTransferOverview: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1).optional() }),
   scopeTransferApply: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   scopeTransferJobs: z.object({ transferId: z.string().trim().min(1), drop: z.array(z.string().trim().min(1)).max(50).default([]) }),
@@ -2130,6 +2139,10 @@ export class OperatorConsoleOperationsService {
         return crewChatOverview(this.db, actionSchemas.crewChat.parse(body));
       case 'chat.crew.stand-aside':
         return setChatStandsAside(this.db, { ...actionSchemas.crewChatStandAside.parse(body), actor: this.crewActor });
+      case 'person.crew.overview':
+        return crewPersonOverview(this.db, actionSchemas.crewPerson.parse(body));
+      case 'person.crew.profiles':
+        return changePersonProfiles(this.db, { ...actionSchemas.crewPersonChange.parse(body), actor: this.crewActor });
       case 'profiles.v2.set': {
         const input = actionSchemas.profilesV2.parse(body);
         const synced = await setProfilesV2(this.db, { enabled: input.enabled, actor: this.crewActor });
