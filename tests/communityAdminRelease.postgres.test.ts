@@ -10,6 +10,8 @@ import { reviewCommunityAdmin, activateCommunityAdmin, rollbackCommunityAdmin } 
 import { PluginPackageSourceService } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 
+const RETIRED_CHECK = '"PluginInstallation_retired_predecessor_not_installed"';
+const RETIRED_CHECK_SQL = `CHECK (status::text <> 'INSTALLED' OR "pluginId" NOT IN ('official.moderation', 'official.doas', 'official.community-subgroups'))`;
 const database = process.env.COMMUNITY_ADMIN_TEST_DATABASE_URL;
 const archives = process.env.COMMUNITY_ADMIN_TEST_ARCHIVES;
 describe.skipIf(!database || !archives)('Community administration release against disposable PostgreSQL and SQLite', () => {
@@ -20,6 +22,10 @@ describe.skipIf(!database || !archives)('Community administration release agains
     const accounts = [{ accountId, databaseRoot: path.join(dir,'databases') }];
     try {
       if (await db.whatsAppAccount.count() || await db.pluginInstallation.count()) throw new Error('Use an empty disposable database.');
+      // The release ran on 11-25 against databases from before migration 20261125143000, which then forbade installed
+      // predecessors (its rollback reinstalls them). Recreate that schema; the check comes back below to show that the
+      // activated state is one the migration accepts, and again, unchecked, when the test ends.
+      await db.$executeRawUnsafe(`ALTER TABLE "PluginInstallation" DROP CONSTRAINT IF EXISTS ${RETIRED_CHECK}`);
       await db.whatsAppAccount.create({ data: { id: accountId } });
       await db.botProfile.create({ data: { id: scopeId, name: 'test', kind: 'SINGLE_GROUP', whatsAppAccountId: accountId } });
       await db.whatsAppSession.create({ data: { id: binding, localAuthPath: dir, whatsAppAccountId: accountId } });
@@ -88,6 +94,8 @@ describe.skipIf(!database || !archives)('Community administration release agains
       expect((await db.roleAssignment.findUniqueOrThrow({where:{id:assigned.id}})).roleId).toBe(role.id);
       expect((await db.pluginDataRecord.findUniqueOrThrow({where:{id:draft.id}})).pluginId).toBe(adminId);
       expect(await db.pluginInstallation.count({where:{pluginId:{in:predecessors},status:'INSTALLED'}})).toBe(0);
+      await db.$executeRawUnsafe(`ALTER TABLE "PluginInstallation" ADD CONSTRAINT ${RETIRED_CHECK} ${RETIRED_CHECK_SQL}`);
+      await db.$executeRawUnsafe(`ALTER TABLE "PluginInstallation" DROP CONSTRAINT ${RETIRED_CHECK}`);
       expect((await stat(path.join(currentDir,'moderation.sqlite'))).ino).toBe(inode);
       const switched = new DatabaseSync(path.join(currentDir,'moderation.sqlite'));
       switched.exec("INSERT INTO cases VALUES ('case-2')"); switched.close();
@@ -102,6 +110,9 @@ describe.skipIf(!database || !archives)('Community administration release agains
       expect((await db.permissionOverride.findUniqueOrThrow({where:{id:denied.id}})).permissionId).toBe(oldPerm.id);
       expect(await db.flowPrompt.findUniqueOrThrow({ where: { id: lockedPrompt.id } })).toEqual(lockedPrompt);
       expect((await db.flowSession.findUniqueOrThrow({where:{id:flow.id}})).flowType).toBe(flow.flowType);
-    } finally { await db.$disconnect(); await rm(dir,{ recursive:true,force:true }); }
+    } finally {
+      await db.$executeRawUnsafe(`ALTER TABLE "PluginInstallation" ADD CONSTRAINT ${RETIRED_CHECK} ${RETIRED_CHECK_SQL} NOT VALID`).catch(() => undefined);
+      await db.$disconnect(); await rm(dir,{ recursive:true,force:true });
+    }
   },60_000);
 });
