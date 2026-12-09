@@ -154,13 +154,24 @@ describe('runtime env loading', () => {
     })).toThrow('forbids the legacy Piwigo publication secret');
   });
 
-  it('accepts a custom primary WhatsApp socket provider id', () => {
-    const config = loadConfig({
+  it('runs on whatsmeow only: rejects any other primary WhatsApp provider id', () => {
+    expect(() => loadConfig({
       ...baseEnv(),
       WA_PRIMARY_TRANSPORT_PROVIDER: 'wppconnect'
-    });
+    })).toThrow('WABP runs on whatsmeow only');
+  });
 
-    expect(config.WA_PRIMARY_TRANSPORT_PROVIDER).toBe('wppconnect');
+  it('reads the removed Baileys provider in env files as whatsmeow, and says so once', () => {
+    const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    try {
+      expect(parseAppConfigInput({ ...baseEnv(), WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys' }).WA_PRIMARY_TRANSPORT_PROVIDER)
+        .toBe('whatsmeow');
+      expect(parseAppConfigInput({ ...baseEnv(), WA_PRIMARY_TRANSPORT_PROVIDER: ' baileys ' }).WA_PRIMARY_TRANSPORT_PROVIDER)
+        .toBe('whatsmeow');
+      expect(warn.mock.calls.length).toBeLessThanOrEqual(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('rejects WhatsApp Web as the primary socket provider', () => {
@@ -743,7 +754,7 @@ describe('runtime env loading', () => {
     }));
   });
 
-  it('reads the live primary transport provider from runtime binding config', async () => {
+  it('reads a stored primary transport provider naming the removed Baileys as whatsmeow', async () => {
     const service = new RuntimeConfigService({
       runtimeBindingConfig: {
         findUnique: vi.fn(async () => ({
@@ -754,7 +765,7 @@ describe('runtime env loading', () => {
       }
     } as never, 'bot-a', 'binding-a');
 
-    await expect(service.primaryTransportProvider('whatsmeow')).resolves.toBe('baileys');
+    await expect(service.primaryTransportProvider('whatsmeow')).resolves.toBe('whatsmeow');
   });
 
   it('filters stale provider policy for fixed-owner transport methods', async () => {

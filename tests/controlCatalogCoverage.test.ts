@@ -108,10 +108,7 @@ describe('operator console control catalog coverage', () => {
       defaultValue: 'whatsmeow',
       schema: {
         type: 'enum',
-        enum: expect.arrayContaining([
-          expect.objectContaining({ value: 'whatsmeow' }),
-          expect.objectContaining({ value: 'baileys' })
-        ])
+        enum: [expect.objectContaining({ value: 'whatsmeow' })]
       }
     });
     expect(control?.schema.type === 'enum' ? (control.schema.enum ?? []).map((entry) => entry.value) : []).not.toContain('web');

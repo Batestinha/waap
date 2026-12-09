@@ -212,7 +212,7 @@ describe('app server runtime admin actions', () => {
     expect(retiredAlias.statusCode).toBe(404);
   });
 
-  it('describes the hybrid default status as whatsmeow primary plus Baileys and Web feature coverage', () => {
+  it('describes the default status as whatsmeow alone: no Baileys, and the Web viewer is no bot transport', () => {
     const status = defaultRuntimeStatus(config());
 
     expect(status.transport.activeProviderId).toBeUndefined();
@@ -229,86 +229,15 @@ describe('app server runtime admin actions', () => {
             ready: false,
             connected: false,
             state: 'starting'
-          },
-          {
-            providerId: 'baileys',
-            role: 'feature',
-            ready: false,
-            connected: false,
-            state: 'idle',
-            message: 'Baileys secondary provider is idle and starts on demand.'
           }
         ]
       }
     });
-    const baileys = status.transport.components.find((component) => component.providerId === 'baileys');
-    expect(baileys?.features).toContain('sendText');
-    // Group member tags moved to whatsmeow on 12-04, and everything else Baileys served on 12-09: whatsmeow covers
-    // every Baileys feature, so Baileys stays idle.
-    expect(baileys?.coveredByHigherPriorityFeatures).toContain('setGroupMemberTag');
-    expect(baileys?.features).not.toContain('canSendGroupHistoryBundle');
-    expect(baileys?.effectiveFeatures).toEqual([]);
-    // The console viewer's Web link is not a bot transport component.
-    expect(status.transport.components.map((component) => component.providerId)).toEqual(['whatsmeow', 'baileys']);
-  });
-
-  it('describes Baileys as primary when configured as the socket owner', () => {
-    const status = defaultRuntimeStatus(config({
-      WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys'
-    }));
-
-    expect(status).toMatchObject({
-      runtime: 'hybrid',
-      transport: {
-        mode: 'hybrid',
-        components: [
-          {
-            providerId: 'baileys',
-            role: 'primary',
-            state: 'starting'
-          },
-          {
-            providerId: 'whatsmeow',
-            role: 'feature',
-            state: 'idle'
-          }
-        ]
-      }
-    });
-    const whatsmeow = status.transport.components.find((component) => component.providerId === 'whatsmeow');
-    expect(whatsmeow?.effectiveFeatures).toContain('syncChatHistory');
-    expect(whatsmeow?.effectiveFeatures).not.toContain('sendText');
-    expect(status.transport.components).toHaveLength(2);
-  });
-
-  it('describes a custom provider id as primary when configured as the socket owner', () => {
-    const status = defaultRuntimeStatus(config({
-      WA_PRIMARY_TRANSPORT_PROVIDER: 'wppconnect'
-    }));
-
-    expect(status).toMatchObject({
-      runtime: 'hybrid',
-      transport: {
-        mode: 'hybrid',
-        components: [
-          {
-            providerId: 'wppconnect',
-            role: 'primary',
-            state: 'starting'
-          },
-          {
-            providerId: 'whatsmeow',
-            role: 'feature',
-            state: 'idle'
-          },
-          {
-            providerId: 'baileys',
-            role: 'feature',
-            state: 'idle'
-          }
-        ]
-      }
-    });
+    const whatsmeow = status.transport.components[0];
+    expect(whatsmeow?.effectiveFeatures).toContain('sendText');
+    expect(whatsmeow?.effectiveFeatures).toContain('canSendGroupHistoryBundle');
+    expect(whatsmeow?.effectiveFeatures).toContain('linkCommunityGroup');
+    expect(status.transport.components.map((component) => component.providerId)).toEqual(['whatsmeow']);
   });
 });
 

@@ -18,8 +18,8 @@ export interface TransportProviderMetadata {
 export const DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID = 'whatsmeow';
 const TEST_ONLY_TRANSPORT_PROVIDER_IDS = new Set(['mock']);
 /**
- * Providers WABP no longer has. Stored settings and session rows may still name them; they are never primary,
- * never linked. Baileys was removed on 12-09 after R1 moved its operations to whatsmeow.
+ * Providers WABP no longer has, which stored settings and env files may still name: the bot reads them as the
+ * default provider (runtimeConfig.ts). Baileys was removed on 12-09 after R1 moved its operations to whatsmeow.
  */
 const RETIRED_TRANSPORT_PROVIDER_IDS: ReadonlySet<string> = new Set(['baileys']);
 
@@ -81,13 +81,11 @@ export function transportProviderDefaultOrder(providerId: string): number {
 }
 
 export function isPrimaryEligibleTransportProviderId(providerId: string): boolean {
-  return transportProviderMetadata(providerId)?.primaryEligible
-    ?? (!isTestOnlyTransportProviderId(providerId) && !isRetiredTransportProviderId(providerId));
+  return transportProviderMetadata(providerId)?.primaryEligible ?? !isTestOnlyTransportProviderId(providerId);
 }
 
 export function isLinkableTransportProviderId(providerId: string): boolean {
-  return transportProviderMetadata(providerId)?.linkable
-    ?? (!isTestOnlyTransportProviderId(providerId) && !isRetiredTransportProviderId(providerId));
+  return transportProviderMetadata(providerId)?.linkable ?? !isTestOnlyTransportProviderId(providerId);
 }
 
 function isTestOnlyTransportProviderId(providerId: string): boolean {
