@@ -1,3 +1,5 @@
+import { resolveRuntimeBindingId } from '../../tenancy/accountTenant';
+import { currentScopeClockContext } from '../scopes/scopeClockContext';
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 
 /** BotSetting that switches Bot Profiles v2 on for the whole platform (every bot of every crew at once). */
@@ -140,4 +142,13 @@ export class UnitResolver {
     for (const { chatId } of chats) if (await this.profileForChat(chatId)) acting.push(chatId);
     return acting;
   }
+}
+
+/**
+ * For a bot runtime's language lookups: the profile this bot uses for a unit, in the given chat or the chat of the
+ * operation in progress.
+ */
+export function runtimeProfileForScope(db: ResolverDb, runtimeBindingId: string = resolveRuntimeBindingId()) {
+  const units = new UnitResolver(db, runtimeBindingId);
+  return (scopeId: string, chatId?: string | undefined) => units.profileForUnit(scopeId, chatId ?? currentScopeClockContext(scopeId).groupWid);
 }

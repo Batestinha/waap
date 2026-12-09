@@ -1,6 +1,6 @@
 import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
 import { PluginScopeSettings } from '../../platform/governance/units/pluginScopeSettings';
-import { UnitResolver } from '../../platform/governance/units/unitResolver';
+import { UnitResolver, runtimeProfileForScope } from '../../platform/governance/units/unitResolver';
 import { createRedisActionIntents } from '../../platform/pluginRuntime/runtime/actionIntents';
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
@@ -515,6 +515,7 @@ async function main(): Promise<void> {
   }, 2 * 60_000);
   crewReclaimTimer.unref?.();
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    profileForScope: runtimeProfileForScope(prisma, config.RUNTIME_BINDING_ID),
     onPackEnabled: () => scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue) });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, undefined, chatReadConfinements);
   const archiveGroupUrl = chatArchiveWebConfig ? createChatArchiveGroupUrlResolver({ db: prisma,

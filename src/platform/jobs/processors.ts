@@ -1,6 +1,6 @@
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { PluginScopeSettings } from '../governance/units/pluginScopeSettings';
-import { UnitResolver } from '../governance/units/unitResolver';
+import { UnitResolver, runtimeProfileForScope } from '../governance/units/unitResolver';
 import { createRedisActionIntents } from '../pluginRuntime/runtime/actionIntents';
 import { createFreshScopeMembershipReader } from '../governance/authz/freshScopeMembership';
 import { historyCourierId } from '../pluginRuntime/hostContracts';
@@ -127,6 +127,7 @@ async function main(): Promise<void> {
   })));
 
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    profileForScope: runtimeProfileForScope(prisma, config.RUNTIME_BINDING_ID),
     onPackEnabled: () => scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue) });
   const ownerManager = new OwnerManager(
     config,

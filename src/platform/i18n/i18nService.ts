@@ -1,4 +1,5 @@
 import type { PluginScopedI18n } from '../../../packages/plugin-sdk/src/durable-plugin';
+import { cachedProfilesMode, type ProfilesMode } from '../governance/units/unitResolver';
 import { currentInvocationScopeId } from '../governance/scopes/scopeClockContext';
 import type { PluginTextTranslationInput, PluginTextTranslationResult } from '../../../packages/plugin-sdk/src/i18n';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -83,6 +84,12 @@ interface I18nServiceOptions {
   defaultLocale?: string | undefined;
   audit?: AuditLogger | undefined;
   whatsAppAccountId?: string | undefined;
+  /**
+   * Bot Profiles v2: the profile this bot uses for a unit a caller names (in the given chat). Language preferences,
+   * packs and saved texts belong to profiles, so a unit is resolved to its profile before any lookup.
+   */
+  profileForScope?: ((scopeId: string, chatId?: string | undefined) => Promise<string | null>) | undefined;
+  profilesMode?: (() => Promise<ProfilesMode>) | undefined;
 }
 
 interface LocalePreferenceRecord {
@@ -153,7 +160,44 @@ export class I18nService {
   private readonly whatsAppAccountId: string;
   private readonly catalogSources: LanguageCatalogSourceProvider | undefined;
 
+  private readonly profilesMode: () => Promise<ProfilesMode>;
+  private readonly profileOwners = new Map<string, { account: string; at: number }>();
+
+  /** Bot Profiles v2: the profile behind a unit a caller named; until then a scope is its own profile. */
+  private async profileScope(scopeId: string | undefined, chatId?: string | undefined): Promise<string | undefined> {
+    if (!scopeId || !this.options.profileForScope || !(await this.profilesMode()).v2) return scopeId;
+    return (await this.options.profileForScope(scopeId, chatId)) ?? scopeId;
+  }
+
+  private async withProfileScope(input: LocaleResolutionContext): Promise<LocaleResolutionContext> {
+    if (!input.scopeId) return input;
+    const scopeId = await this.profileScope(input.scopeId, input.message.context === 'group' ? input.message.chatId : undefined);
+    return scopeId === input.scopeId ? input : { ...input, scopeId };
+  }
+
+  /**
+   * The account whose rows hold a profile's language settings. Until v2 every bot reads its own; with v2 profiles are
+   * shared, and their settings stay with the account that owns the profile.
+   */
+  private async profileSettingsAccount(profileId: string): Promise<string> {
+    if (!this.options.db?.botProfile?.findUnique || !(await this.profilesMode()).v2) return this.whatsAppAccountId;
+    const cached = this.profileOwners.get(profileId);
+    if (cached && Date.now() - cached.at < 60_000) return cached.account;
+    const row = await this.options.db.botProfile.findUnique({ where: { id: profileId }, select: { whatsAppAccountId: true } });
+    const account = row?.whatsAppAccountId ?? this.whatsAppAccountId;
+    this.profileOwners.set(profileId, { account, at: Date.now() });
+    return account;
+  }
+
+  /** Packs this bot loads: its own, and with v2 every profile's packs (profile ids are unique across accounts). */
+  private async packOwnersWhere(): Promise<Prisma.LanguagePackInstallationWhereInput> {
+    return (await this.profilesMode()).v2
+      ? { OR: [{ whatsAppAccountId: this.whatsAppAccountId }, { scopeKind: 'SCOPE' }] }
+      : { whatsAppAccountId: this.whatsAppAccountId };
+  }
+
   constructor(private readonly options: I18nServiceOptions = {}) {
+    this.profilesMode = options.profilesMode ?? (options.db ? cachedProfilesMode(options.db) : async () => ({ v2: false }));
     this.defaultLocale = normalizeLocale(options.defaultLocale ?? 'en');
     this.catalogSources = options.catalogSources ?? (options.db ? installedPluginLanguageCatalogs(options.db) : undefined);
     this.whatsAppAccountId = resolveWhatsAppAccountId(options.whatsAppAccountId);
@@ -252,7 +296,7 @@ export class I18nService {
     }
 
     const packs = await this.options.db.languagePackInstallation.findMany({
-      where: { whatsAppAccountId: this.whatsAppAccountId, enabled: true }
+      where: { ...await this.packOwnersWhere(), enabled: true }
     });
     this.packRevisionSignature = this.revisionSignature(packs);
     for (const pack of packs) {
@@ -582,26 +626,29 @@ export class I18nService {
 
   async setLocalePreference(
     subjectKind: LocalePreferenceSubjectKind,
-    subjectId: string,
+    subjectOrUnitId: string,
     locale: string
   ): Promise<void> {
+    // A profile's language is stored with the account that owns the profile; a unit names the profile this bot uses.
+    const subjectId = subjectKind === 'SCOPE' ? (await this.profileScope(subjectOrUnitId)) ?? subjectOrUnitId : subjectOrUnitId;
+    const ownerAccount = subjectKind === 'SCOPE' ? await this.profileSettingsAccount(subjectId) : this.whatsAppAccountId;
     await this.assertIdentitySubject(subjectKind, subjectId);
     const normalizedLocale = normalizeLocale(locale);
     if (!this.hasLocaleForSubject(subjectKind, subjectId, normalizedLocale)) {
       throw new Error(`Locale ${normalizedLocale} is not available for ${subjectKind}:${subjectId}.`);
     }
     const db = this.requireDb();
-    await ensureWhatsAppAccount(db, this.whatsAppAccountId);
+    await ensureWhatsAppAccount(db, ownerAccount);
     const preference = {
       where: {
         whatsAppAccountId_subjectKind_subjectId: {
-          whatsAppAccountId: this.whatsAppAccountId,
+          whatsAppAccountId: ownerAccount,
           subjectKind,
           subjectId
         }
       },
       create: {
-        whatsAppAccountId: this.whatsAppAccountId,
+        whatsAppAccountId: ownerAccount,
         subjectKind,
         subjectId,
         locale: normalizedLocale
@@ -613,7 +660,7 @@ export class I18nService {
     const translated: Array<{ id: string; updatedAt: Date; configJson: Prisma.InputJsonObject }> = [];
     if ((subjectKind === 'SCOPE' || subjectKind === 'GLOBAL') && db.pluginInstance?.findMany) {
       const rows = await db.pluginInstance.findMany({
-        where: { botProfile: { whatsAppAccountId: this.whatsAppAccountId }, ...(subjectKind === 'SCOPE' ? { botProfileId: subjectId } : {}) }
+        where: { botProfile: { whatsAppAccountId: ownerAccount }, ...(subjectKind === 'SCOPE' ? { botProfileId: subjectId } : {}) }
       });
       for (const row of rows) {
         const candidate = row.configJson as Record<string, unknown>;
@@ -633,7 +680,7 @@ export class I18nService {
     const translatedCatalogs: Array<{ id: string; updatedAt: Date; valueJson: Prisma.InputJsonObject }> = [];
     if ((subjectKind === 'SCOPE' || subjectKind === 'GLOBAL') && db.runtimeSetting?.findMany) {
       const rows = await db.runtimeSetting.findMany({ where: {
-        whatsAppAccountId: this.whatsAppAccountId,
+        whatsAppAccountId: ownerAccount,
         ...(subjectKind === 'GLOBAL' ? { key: { startsWith: SAVED_MESSAGE_CATALOG_PREFIX } } : {
           OR: [undefined, subjectId].map(scopeId => ({ key: { startsWith: messageCatalogSettingPrefix(scopeId) } }))
         })
@@ -653,7 +700,7 @@ export class I18nService {
           if (result.count !== 1) throw new Error('Messages changed while translating. Retry the language change.');
         }
         for (const row of translatedCatalogs) {
-          const result = await tx.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: row.updatedAt }, data: { valueJson: row.valueJson } });
+          const result = await tx.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: ownerAccount, updatedAt: row.updatedAt }, data: { valueJson: row.valueJson } });
           if (result.count !== 1) throw new Error('Messages changed while translating. Retry the language change.');
         }
         await tx.localePreference.upsert(preference);
@@ -662,7 +709,8 @@ export class I18nService {
     readyNaturalDateParserForLocale(normalizedLocale);
   }
 
-  async resolveLocale(input: LocaleResolutionContext): Promise<ResolvedLocale> {
+  async resolveLocale(context: LocaleResolutionContext): Promise<ResolvedLocale> {
+    const input = await this.withProfileScope(context);
     const languagePackScopes = this.languagePackScopesForContext(input);
     if (!this.options.db) {
       return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
@@ -683,7 +731,8 @@ export class I18nService {
     return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
   }
 
-  async resolveIdentityLocale(identityId: string, scopeId?: string | undefined): Promise<ResolvedLocale> {
+  async resolveIdentityLocale(identityId: string, unitOrProfileId?: string | undefined): Promise<ResolvedLocale> {
+    const scopeId = await this.profileScope(unitOrProfileId);
     const stableIdentityId = identityId.trim();
     if (!stableIdentityId) {
       throw new Error('Identity locale resolution requires an authoritative identity id.');
@@ -718,7 +767,7 @@ export class I18nService {
       const scopePreference = await this.options.db.localePreference.findUnique({
         where: {
           whatsAppAccountId_subjectKind_subjectId: {
-            whatsAppAccountId: this.whatsAppAccountId,
+            whatsAppAccountId: await this.profileSettingsAccount(scopeId),
             subjectKind: 'SCOPE',
             subjectId: scopeId
           }
@@ -760,7 +809,9 @@ export class I18nService {
     return this.translator(locale.locale, locale.languagePackScopes);
   }
 
-  async resolveScopeLocale(scopeId: string): Promise<ResolvedLocale> {
+  async resolveScopeLocale(unitOrProfileId: string): Promise<ResolvedLocale> {
+    const scopeId = (await this.profileScope(unitOrProfileId)) ?? unitOrProfileId;
+    const scopeAccount = await this.profileSettingsAccount(scopeId);
     const languagePackScopes = this.scopeCandidatesForSubject('SCOPE', scopeId);
     if (!this.options.db) {
       return this.readyResolvedLocale({ locale: this.defaultLocale, source: 'DEFAULT', languagePackScopes });
@@ -770,7 +821,7 @@ export class I18nService {
       this.options.db!.localePreference.findUnique({
         where: {
           whatsAppAccountId_subjectKind_subjectId: {
-            whatsAppAccountId: this.whatsAppAccountId,
+            whatsAppAccountId: subjectKind === 'SCOPE' ? scopeAccount : this.whatsAppAccountId,
             subjectKind,
             subjectId: subjectKind === 'SCOPE' ? scopeId : 'global'
           }
@@ -919,7 +970,7 @@ export class I18nService {
       const scopePreference = await db.localePreference.findUnique({
         where: {
           whatsAppAccountId_subjectKind_subjectId: {
-            whatsAppAccountId: this.whatsAppAccountId,
+            whatsAppAccountId: await this.profileSettingsAccount(input.scopeId),
             subjectKind: 'SCOPE',
             subjectId: input.scopeId
           }
@@ -1069,7 +1120,7 @@ export class I18nService {
     const db = this.options.db;
     this.refreshPromise = (async () => {
       const pointers = await db.languagePackInstallation.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, enabled: true }, select: { id: true, activeRevisionId: true }
+        where: { ...await this.packOwnersWhere(), enabled: true }, select: { id: true, activeRevisionId: true }
       });
       if (this.revisionSignature(pointers) === this.packRevisionSignature) return;
       await this.reloadInstalledLanguagePacks();
@@ -1086,7 +1137,7 @@ export class I18nService {
     await this.loadSavedCatalogs(scopeIds);
     if (scopeIds.length && this.options.db?.pluginInstance?.findMany) {
       const rows = await this.options.db.pluginInstance.findMany({
-        where: { botProfileId: { in: scopeIds }, botProfile: { whatsAppAccountId: this.whatsAppAccountId } },
+        where: { botProfileId: { in: scopeIds }, ...(await this.profilesMode()).v2 ? {} : { botProfile: { whatsAppAccountId: this.whatsAppAccountId } } },
         select: { botProfileId: true, pluginId: true, configJson: true }
       });
       for (const scopeId of scopeIds) this.configuredCatalogs.set(scopeId, new Map());
@@ -1107,9 +1158,10 @@ export class I18nService {
   private async loadSavedCatalogs(scopeIds: string[]): Promise<void> {
     if (!this.options.db?.runtimeSetting?.findMany) return;
     const scopes = [...new Set(['', ...scopeIds])];
+    // A profile's saved texts live with the account that owns the profile (the bot-wide ones with this bot's).
+    const owners = await Promise.all(scopes.map(async scopeId => scopeId ? this.profileSettingsAccount(scopeId) : this.whatsAppAccountId));
     const rows = await this.options.db.runtimeSetting.findMany({ where: {
-      whatsAppAccountId: this.whatsAppAccountId,
-      OR: scopes.map(scopeId => ({ key: { startsWith: messageCatalogSettingPrefix(scopeId) } }))
+      OR: scopes.map((scopeId, index) => ({ whatsAppAccountId: owners[index]!, key: { startsWith: messageCatalogSettingPrefix(scopeId) } }))
     } });
     for (const scopeId of scopes) this.savedCatalogs.set(scopeId, new Map());
     for (const row of rows) {
