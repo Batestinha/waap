@@ -237,3 +237,66 @@ describe('safe delete', () => {
     expect(structureSignature(more, fieldSites(layout, more, 0, 'eventProfiles'))).not.toBe(signature);
   });
 });
+
+describe('shared fields, a text for each answer and operators\' variables (Core API 0.3.79)', async () => {
+  const { newVariableIssue, rebaseShared, sharedValues, variableAnswers, variableChoices } = await import('./model');
+  const variable = { idPath: 'name', labelPath: 'name', noun: 'Variable', newItem: { name: '', template: '' }, provides: { variable: 'name' },
+    fields: [{ path: 'name', label: 'Name', kind: 'text' }, { path: 'template', label: 'Value', kind: 'template' },
+      { path: 'source', label: 'From the answer to', kind: 'variable', variableTypes: ['enum'] },
+      { path: 'values', label: 'Value for each answer', kind: 'option-values', variablePath: 'source' }] };
+  const parsed = parseStructuredListLayout({ kind: 'structured-list.v2',
+    item: { idPath: 'id', labelPath: 'label', noun: 'Profile', newItem: {}, variables: { list: 'variables', name: 'name', template: 'template' } },
+    view: { kind: 'timeline', settings: [{ title: 'Variables', fields: [{ path: 'variables', label: 'Variables', kind: 'list', item: variable }] }],
+      timelines: [{ id: 'conversation', title: 'Creating', stages: [
+        { id: 'type', title: 'Type', fields: [{ path: 'eventTypeQuestion.prompt', label: 'Question', kind: 'template', shared: true }] },
+        { id: 'summary', title: 'Summary', fields: [{ path: 'confirm.template', label: 'Summary', kind: 'template' }] }] }] } }, ['layout']);
+  if (!parsed.ok) throw new Error(parsed.reason);
+  const layout = parsed.layout;
+  const item: Item = { id: 'p', label: 'P', confirm: { template: 'Criar {emoji}?' }, variables: [
+    { name: 'emoji', template: '', source: 'style', values: [{ option: 'Hike', template: '🥾' }, { option: 'Gone', template: '?' }] }] };
+  const shared: Item = { eventTypeQuestion: { prompt: 'Que tipo de evento?' } };
+
+  it('places shared fields at the configuration root and each answer\'s text as its own template', () => {
+    const sites = fieldSites(layout, item, 0, 'eventProfiles', shared);
+    const type = sites.find((site) => site.field.path === 'eventTypeQuestion.prompt')!;
+    expect(type).toMatchObject({ shared: true, dataPath: ['eventTypeQuestion', 'prompt'], owner: shared, group: 'type' });
+    expect(sites.filter((site) => site.rows.at(-1)?.list === 'values').map((site) => [site.dataPath.join('.'), site.field.kind]))
+      .toEqual([['eventProfiles.0.variables.0.values.0.template', 'template'], ['eventProfiles.0.variables.0.values.1.template', 'template']]);
+    // The structure leaves wording out, the answers' texts and the shared ones too; the variable's source is structure.
+    const bare = JSON.parse(structureSignature(item, sites)) as Item;
+    expect(bare.variables).toEqual([{ name: 'emoji', template: null, source: 'style', values: [{ option: 'Hike', template: null }, { option: 'Gone', template: null }] }]);
+  });
+
+  it('puts a refused shared text on its field, for whichever item is open', () => {
+    const [issue] = locateIssues([{ path: ['eventTypeQuestion', 'prompt', '$text', 'en'], message: 'Too long' }], layout, [item], 'eventProfiles', shared);
+    expect(issue).toMatchObject({ message: 'Too long', locale: 'en', site: { shared: true, dataPath: ['eventTypeQuestion', 'prompt'] } });
+    expect(issue!.itemIndex).toBeUndefined();
+    const [own] = locateIssues([{ path: ['eventProfiles', 0, 'variables', 0, 'values', 1, 'template'], message: 'Unknown {x}' }], layout, [item], 'eventProfiles', shared);
+    expect(own).toMatchObject({ itemIndex: 0, site: { dataPath: ['eventProfiles', 0, 'variables', 0, 'values', 1, 'template'] } });
+  });
+
+  it('checks a picked variable against the ones offered, by type', () => {
+    const offered = [{ token: 'style', label: 'Activity', valueType: 'enum' as const, options: [{ value: 'Hike', label: 'Caminhada' }] },
+      { token: 'isMultiDay', label: 'Several days', valueType: 'boolean' as const }, { token: 'place', label: 'Place' }];
+    expect(variableChoices({ variableTypes: ['enum', 'boolean'] }, offered).map((entry) => entry.token)).toEqual(['style', 'isMultiDay']);
+    expect(variableAnswers(offered[0])).toEqual([{ value: 'Hike', label: 'Caminhada' }]);
+    expect(variableAnswers(offered[1])).toEqual([{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }]);
+    const sites = fieldSites(layout, { ...item, variables: [{ name: 'emoji', source: 'place', values: [] }] }, 0, 'eventProfiles', shared);
+    const source = sites.find((site) => site.field.kind === 'variable')!;
+    const capabilities: Capabilities = new Map([[capabilityKey(source.dataPath), { path: source.dataPath, variables: offered }]]);
+    expect(draftIssues(sites, capabilities, 0).map((issue) => issue.message)).toEqual(['{place} is not a variable this can use.']);
+  });
+
+  it('keeps a shared value edited here when the settings change elsewhere, and names new variables carefully', () => {
+    const fields = [{ path: 'eventTypeQuestion.prompt', label: 'Q', kind: 'template' as const, shared: true }, { path: 'other.flag', label: 'F', kind: 'switch' as const, shared: true }];
+    const before = sharedValues({ eventTypeQuestion: { prompt: 'A' }, other: { flag: false }, unrelated: 1 }, fields);
+    expect(before).toEqual({ eventTypeQuestion: { prompt: 'A' }, other: { flag: false } });
+    const after = { eventTypeQuestion: { prompt: 'B' }, other: { flag: true } };
+    expect(rebaseShared({ eventTypeQuestion: { prompt: 'Mine' }, other: { flag: false } }, before, after, fields))
+      .toEqual({ eventTypeQuestion: { prompt: 'Mine' }, other: { flag: true } });
+    expect(newVariableIssue('', [])).toBe('Give the variable a name.');
+    expect(newVariableIssue('ponto de encontro', [])).toMatch(/starts with a letter/u);
+    expect(newVariableIssue('style', ['style'])).toBe('{style} is already a variable.');
+    expect(newVariableIssue('pontoDeEncontro', ['style'])).toBeUndefined();
+  });
+});

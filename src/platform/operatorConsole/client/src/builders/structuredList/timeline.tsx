@@ -13,7 +13,7 @@ import {
   textDefinition, withVariableSets, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent, type VariableSetOffer
 } from './model';
 import { useRowKeys } from '../../components/rowKeys';
-import { FieldGroup, RowRoleSwitches, type FieldProps, type RemoveRowRequest } from './fields';
+import { FieldGroup, RowRoleSwitches, StructuredEditorContext, type FieldProps, type RemoveRowRequest } from './fields';
 import { PreviewBlocks, StageIcon, type PreviewSource } from './previews';
 
 export interface TimelineSelection { stage: string; step?: number | undefined }
@@ -183,9 +183,19 @@ function stepItem(stage: StructuredStage): StructuredItem | undefined {
   return stage.steps ? stage.fields.find((field) => field.path === stage.steps!.list && field.kind === 'list')?.item : undefined;
 }
 
+/** A stage's previews: its shared fields (Core API 0.3.79) read the configuration root, the rest the item. */
+export function withSharedTexts(source: PreviewSource, shared: PreviewSource | undefined, stage: Pick<StructuredStage, 'fields'>): PreviewSource {
+  const paths = new Set(stage.fields.filter((field) => field.shared).map((field) => field.path));
+  if (!shared || !paths.size) return source;
+  return { ...source, text: (path) => paths.has(path) ? shared.text(path) : source.text(path), flag: (path) => paths.has(path) ? shared.flag(path) : source.flag(path) };
+}
+
 function StageCard(props: TimelineProps & { stage: StructuredStage; source: PreviewSource; active: boolean }): ReactElement {
   const { stage } = props;
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets ?? [];
+  const sharedValues = useContext(StructuredEditorContext)?.shared?.values;
+  const stageSource = withSharedTexts(props.source, sharedValues
+    ? previewSource(sharedValues, [], props.capabilities, props.variables, props.sample, undefined, variableSets) : undefined, stage);
   const off = stage.enabledPath ? structuredGet(props.item, stage.enabledPath) !== true : false;
   const stageIssues = props.issues.filter((issue) => issue.site?.group === stage.id && issue.site.step === undefined).length;
   const list = stepItem(stage);
@@ -214,7 +224,14 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
       : <button type="button" className="structured-stage-header" onClick={select} aria-pressed={props.active && props.selection.step === undefined}>{head}</button>}
     {/* A built-in step cannot be selected: its help is all it says, so it always shows. */}
     {stage.help && (props.active || fixed) ? <Typography.Text type="secondary" className="structured-stage-help">{stage.help}</Typography.Text> : null}
-    <div className="structured-stage-body" onClick={select}><PreviewBlocks blocks={stage.preview} source={props.source} /></div>
+    <div className="structured-stage-body" onClick={select}><PreviewBlocks blocks={stage.preview} source={stageSource} /></div>
+    {/* Core API 0.3.79: what this step gives later texts (a built-in step's answer), by label with its {name}. */}
+    {stage.provides?.length ? <div className="structured-provides"><Typography.Text type="secondary">Gives</Typography.Text>
+      {stage.provides.map((name) => {
+        const variable = props.variables.find((candidate) => candidate.token === name);
+        return <Tag key={name} className="structured-variable-chip" title={variable ? `${variable.label}: {${name}}` : `{${name}}`}>
+          {variable?.label ?? name} <small>{`{${name}}`}</small></Tag>;
+      })}</div> : null}
     {stage.steps && list ? <ol className="structured-steps">
       {states.map((state) => {
         const row = state.row;

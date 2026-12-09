@@ -31,6 +31,12 @@ export interface ValueTemplateBuilderProps {
   /** Core API 0.3.73: other plugins' text variable sets offered here (their variables come from the page's controls response). */
   integrationSets?: string[] | undefined;
 }
+/**
+ * Core API 0.3.79: an editor that lets operators make variables (a structured-list item with `variables`) offers "New
+ * variable" in every text's palette: it asks for the variable and resolves with its name (undefined when cancelled), which
+ * is then inserted where the cursor was.
+ */
+export const TemplateVariableCreatorContext = createContext<(() => Promise<string | undefined>) | undefined>(undefined);
 /** 12-09: the sample event an editor shares with its text fields (structured-list timelines); a field's own choice wins. */
 export const TemplateSampleContext = createContext<Readonly<Record<string, { value: TemplateScalar; available: boolean }>> | undefined>(undefined);
 const RAW_TEXT_KEY = 'wabp.templateRawText';
@@ -38,6 +44,7 @@ const storedRawText = () => { try { return typeof window !== 'undefined' && wind
 interface Draft { predicate: TemplatePredicate; truthySource: string; falsySource: string; hasElse: boolean; path?: ValueTemplateConditionPath }
 export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactElement {
   const editor = useRef<TemplateEditorHandle | null>(null);
+  const createVariable = useContext(TemplateVariableCreatorContext);
   const [draft, setDraft] = useState<Draft>();
   const [removing, setRemoving] = useState<string>();
   const [focused, setFocused] = useState(false);
@@ -160,6 +167,8 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       {props.allowDefault ? <Button size="small" disabled={Boolean(props.disabled)} onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert('{{default}}')}>Default message</Button> : null}
       {fields[0] ? <Button size="small" icon={<Plus size={14} />} disabled={props.disabled || Boolean(draft)} onMouseDown={event => event.preventDefault()}
         onClick={() => setDraft({ predicate: defaultTemplatePredicate(fields[0]!), truthySource: editor.current?.selectedText() ?? '', falsySource: '', hasElse: false })}>Add condition</Button> : null}
+      {createVariable ? <Button size="small" icon={<Plus size={14} />} disabled={Boolean(props.disabled)} onMouseDown={event => event.preventDefault()}
+        onClick={() => void createVariable().then(token => { if (token) editor.current?.insert(`{${token}}`); })}>New variable</Button> : null}
       <Button size="small" type="link" onMouseDown={event => event.preventDefault()} onClick={toggleRaw}>{rawText ? 'Show as chips' : 'Edit as text'}</Button>
     </div>
     {foldPalette && paletteOpen ? <div className="guided-token-drawer">

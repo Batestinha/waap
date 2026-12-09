@@ -190,7 +190,16 @@ export interface FieldSite {
   /** The timeline step (row index of the stage's steps list) drawing it, if any. */
   step?: number | undefined;
   visible: boolean;
+  /** Core API 0.3.79: a `shared` field (the same for every item): `dataPath` is from the configuration root, `owner` the root. */
+  shared?: boolean | undefined;
 }
+
+/**
+ * Core API 0.3.79 `option-values`: each answer's text is a row { option, template }; its text is checked, located and
+ * offered variables like any template, as this item's one field.
+ */
+export const OPTION_VALUE_TEMPLATE: StructuredField = { path: 'template', label: 'Text', kind: 'template' };
+export const OPTION_VALUE_ITEM: StructuredItem = { idPath: 'option', labelPath: 'option', noun: 'Answer', newItem: { option: '', template: '' }, fields: [OPTION_VALUE_TEMPLATE] };
 
 /** A timeline's settings section, as a site group: `settings-<n>` (drawn above the timelines, always open). */
 export const settingsGroupId = (index: number): string => `settings-${index}`;
@@ -209,12 +218,18 @@ export function viewGroups(layout: StructuredListLayout): Array<{ id: string; ti
     : (view?.sections ?? layout.sections).map((section, index) => ({ id: `section-${index}`, title: section.title, fields: section.fields }));
 }
 
-export function fieldSites(layout: StructuredListLayout, item: Item, itemIndex: number, configPath: string): FieldSite[] {
+/** `shared`: the configuration root as edited (source wording), where `shared` fields are read. */
+export function fieldSites(layout: StructuredListLayout, item: Item, itemIndex: number, configPath: string, shared: Item = {}): FieldSite[] {
   const sites: FieldSite[] = [];
   const visit = (field: StructuredField, owner: Item, base: Path, rows: RowRef[], group: string, step: number | undefined, visible: boolean, stepsList?: string) => {
     const shown = visible && fieldVisible(field, owner);
     const dataPath = [...base, ...field.path.split('.')];
-    sites.push({ field, dataPath, owner, rows, group, step, visible: shown });
+    sites.push({ field, dataPath, owner, rows, group, step, visible: shown, ...(field.shared ? { shared: true } : {}) });
+    if (field.kind === 'option-values') {
+      asRows(structuredGet(owner, field.path)).forEach((row, index) => visit(OPTION_VALUE_TEMPLATE, row, [...dataPath, index],
+        [...rows, { list: field.path, index, item: OPTION_VALUE_ITEM, row }], group, step, shown));
+      return;
+    }
     if (field.kind !== 'list' || !field.item) return;
     asRows(structuredGet(owner, field.path)).forEach((row, index) => {
       const nextStep = step ?? (rows.length === 0 && stepsList === field.path ? index : undefined);
@@ -223,7 +238,10 @@ export function fieldSites(layout: StructuredListLayout, item: Item, itemIndex: 
   };
   for (const group of viewGroups(layout)) {
     const shown = !group.stage || stageVisible(group.stage, item);
-    for (const field of group.fields) visit(field, item, [configPath, itemIndex], [], group.id, undefined, shown, group.stage?.steps?.list);
+    for (const field of group.fields) {
+      if (field.shared) visit(field, shared, [], [], group.id, undefined, shown);
+      else visit(field, item, [configPath, itemIndex], [], group.id, undefined, shown, group.stage?.steps?.list);
+    }
   }
   return sites;
 }
@@ -242,25 +260,35 @@ export interface DraftIssue {
 }
 
 /** The server's issues (paths from the configuration root) on the draft's fields; '$text'/locale endings name a language. */
-export function locateIssues(issues: readonly ServerIssue[], layout: StructuredListLayout, items: Item[], configPath: string): DraftIssue[] {
+/** The longest site whose data path starts `path`. */
+function bestSite(sites: readonly FieldSite[], path: Path): FieldSite | undefined {
+  const key = path.map(String);
+  let best: FieldSite | undefined;
+  for (const site of sites) {
+    const candidate = site.dataPath.map(String);
+    if (candidate.length > key.length || candidate.some((part, index) => part !== key[index])) continue;
+    if (!best || candidate.length > best.dataPath.length) best = site;
+  }
+  return best;
+}
+
+export function locateIssues(issues: readonly ServerIssue[], layout: StructuredListLayout, items: Item[], configPath: string, shared: Item = {}): DraftIssue[] {
   const sitesByItem = new Map<number, FieldSite[]>();
   return issues.map((issue) => {
     let path = [...issue.path];
     let locale: string | undefined;
     const textAt = path.indexOf('$text');
     if (textAt >= 0) { locale = typeof path[textAt + 1] === 'string' ? String(path[textAt + 1]) : undefined; path = path.slice(0, textAt); }
-    if (String(path[0]) !== configPath) return { message: issue.message, origin: 'server' as const, ...(locale ? { locale } : {}) };
+    if (String(path[0]) !== configPath) {
+      // A shared field's issue (Core API 0.3.79) belongs to no one item: it is placed on that field, whichever item is open.
+      const site = items[0] ? bestSite(fieldSites(layout, items[0], 0, configPath, shared).filter((candidate) => candidate.shared), path) : undefined;
+      return { message: issue.message, origin: 'server' as const, ...(site ? { site } : {}), ...(locale ? { locale } : {}) };
+    }
     const itemIndex = typeof path[1] === 'number' ? path[1] : Number.parseInt(String(path[1] ?? ''), 10);
     if (!Number.isInteger(itemIndex) || !items[itemIndex]) return { message: issue.message, origin: 'server' as const };
-    const sites = sitesByItem.get(itemIndex) ?? fieldSites(layout, items[itemIndex]!, itemIndex, configPath);
+    const sites = sitesByItem.get(itemIndex) ?? fieldSites(layout, items[itemIndex]!, itemIndex, configPath, shared);
     sitesByItem.set(itemIndex, sites);
-    const key = path.map(String);
-    let best: FieldSite | undefined;
-    for (const site of sites) {
-      const candidate = site.dataPath.map(String);
-      if (candidate.length > key.length || candidate.some((part, index) => part !== key[index])) continue;
-      if (!best || candidate.length > best.dataPath.length) best = site;
-    }
+    const best = bestSite(sites.filter((site) => !site.shared), path);
     return { message: issue.message, itemIndex, origin: 'server' as const, ...(best ? { site: best } : {}), ...(locale ? { locale } : {}) };
   });
 }
@@ -322,9 +350,26 @@ export function draftIssues(sites: readonly FieldSite[], capabilities: Capabilit
       for (const message of conditionIssues(typeof value === 'string' ? value : '', conditionVariables(capabilities, site)).slice(0, 1)) {
         out.push({ message, itemIndex, site, origin: 'editor' });
       }
+    } else if (site.field.kind === 'variable' && typeof value === 'string' && value) {
+      const offered = conditionVariables(capabilities, site);
+      if (offered && !variableChoices(site.field, offered).some((variable) => variable.token === value)) {
+        out.push({ message: `{${value}} is not a variable this can use.`, itemIndex, site, origin: 'editor' });
+      }
     }
   }
   return out;
+}
+
+/** Core API 0.3.79 `variable`: the variables it may pick (its `variableTypes`; a variable without a type is text). */
+export function variableChoices(field: Pick<StructuredField, 'variableTypes'>, variables: readonly CapabilityVariable[]): CapabilityVariable[] {
+  return field.variableTypes ? variables.filter((variable) => field.variableTypes!.includes(variable.valueType ?? 'text')) : [...variables];
+}
+
+/** Core API 0.3.79 `option-values`: the answers of a variable, as option rows ({ value, label }); booleans are yes and no. */
+export function variableAnswers(variable: CapabilityVariable | undefined): Array<{ value: string; label: string }> {
+  if (!variable) return [];
+  if (variable.valueType === 'boolean') return [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }];
+  return (variable.options ?? []).map((option) => ({ value: String(option.value), label: option.label }));
 }
 
 /** "Question 2 · Prompt" style place names for an issue, from the item inwards. */
@@ -592,6 +637,37 @@ export function removeAtDataPath(target: Item, listPath: Path, index: number): I
 /** The structure of an item without its wording: draft capabilities are asked again only when this changes. */
 export function structureSignature(item: Item, sites: readonly FieldSite[]): string {
   let bare = item;
-  for (const site of sites) if (site.field.kind === 'template' || site.field.kind === 'condition') bare = setAtDataPath(bare, site.dataPath.slice(2), null);
+  for (const site of sites) {
+    if (!site.shared && (site.field.kind === 'template' || site.field.kind === 'condition')) bare = setAtDataPath(bare, site.dataPath.slice(2), null);
+  }
   return JSON.stringify(bare);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Core API 0.3.79: shared fields (the same for every item) are kept apart from the list, as a root-shaped object.
+
+/** The shared fields' values from the configuration root (source wording), and nothing else. */
+export function sharedValues(root: Item, fields: readonly StructuredField[]): Item {
+  let out: Item = {};
+  for (const field of fields) if (field.shared) out = structuredSet(out, field.path, structuredGet(root, field.path) ?? null);
+  return out;
+}
+
+/** After a save elsewhere: a shared value edited here and not yet saved stays, the others take the saved value. */
+export function rebaseShared(draft: Item, before: Item, after: Item, fields: readonly StructuredField[]): Item {
+  let out = after;
+  for (const field of fields) {
+    if (!field.shared) continue;
+    const mine = structuredGet(draft, field.path);
+    if (!same(mine, structuredGet(before, field.path))) out = structuredSet(out, field.path, mine);
+  }
+  return out;
+}
+
+/** A name operators may give a new variable: variable syntax, and not one the item's texts already use. */
+export function newVariableIssue(name: string, taken: Iterable<string>): string | undefined {
+  if (!name) return 'Give the variable a name.';
+  if (!/^[A-Za-z][A-Za-z0-9_-]*$/u.test(name)) return 'A name starts with a letter and has only letters, digits, - and _.';
+  if ([...taken].includes(name)) return `{${name}} is already a variable.`;
+  return undefined;
 }

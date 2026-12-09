@@ -171,3 +171,56 @@ describe('settings above, then the conversation and what follows (Core API 0.3.7
     expect(field).toMatch(/preview-stand-in[^>]*>Event creator</u);
   });
 });
+
+describe('configurable built-in steps and operators\' variables (Core API 0.3.79)', async () => {
+  const { TemplateVariableCreatorContext } = await import('../../components/ValueTemplateBuilder');
+  const variableItem = { idPath: 'name', labelPath: 'name', noun: 'Variable', newItem: { name: '', template: '' }, provides: { variable: 'name' },
+    fields: [{ path: 'name', label: 'Name', kind: 'text' }, { path: 'source', label: 'From the answer to', kind: 'variable', variableTypes: ['enum'] },
+      { path: 'values', label: 'Value for each answer', kind: 'option-values', variablePath: 'source' }] };
+  const built = parseStructuredListLayout({ kind: 'structured-list.v2',
+    item: { idPath: 'id', labelPath: 'label', noun: 'Profile', newItem: {}, variables: { list: 'variables', name: 'name' } },
+    view: { kind: 'timeline', settings: [{ title: 'Variables', fields: [{ path: 'variables', label: 'Variables', kind: 'list', item: variableItem }] }],
+      timelines: [{ id: 'conversation', title: 'Creating an event', stages: [
+        { id: 'type', title: 'What type of event?', provides: ['profileLabel'],
+          fields: [{ path: 'eventTypeQuestion.prompt', label: 'Question', kind: 'template', shared: true }], preview: [{ kind: 'message', text: 'eventTypeQuestion.prompt' }] },
+        { id: 'summary', title: 'Summary', provides: ['spanKind'] }] }] } }, ['layout']);
+  if (!built.ok) throw new Error(built.reason);
+  const builtLayout = built.layout as typeof built.layout & { view: { kind: 'timeline'; stages: never[] } };
+  const style = { token: 'style', label: 'Activity', valueType: 'enum' as const, options: [{ value: 'Hike', label: 'Caminhada' }, { value: 'Climb', label: 'Escalada' }] };
+  const offered = [style, { token: 'profileLabel', label: 'Event type' }, { token: 'spanKind', label: 'Duration type' }];
+  const item: Item = { id: 'p', label: 'P', variables: [{ name: 'emoji', source: 'style', values: [{ option: 'Hike', template: '🥾' }] }] };
+  const caps: Capabilities = new Map([
+    [capabilityKey(['eventTypeQuestion', 'prompt', '$text']), { path: [], variables: [], dialect: 'conditional-values-v2' }],
+    [capabilityKey(['list', 0, 'variables', 0, 'source']), { path: [], variables: offered }],
+    [capabilityKey(['list', 0, 'variables', 0, 'values']), { path: [], variables: offered }],
+    [capabilityKey(['list', 0, 'variables', 0, 'values', 0, 'template', '$text']), { path: [], variables: offered, dialect: 'conditional-values-v2' }]]);
+  const draw = (selection: { stage: string }, creator?: () => Promise<string | undefined>) => renderToStaticMarkup(
+    <StructuredEditorContext.Provider value={{ builder: {}, endpoints: {}, capabilities: caps, issues: new Map(), removeRow: () => undefined, describeCondition: () => undefined,
+      shared: { values: { eventTypeQuestion: { prompt: 'Que tipo de evento?' } }, noun: 'Profile', owner: () => 'eventTypeQuestion', set: () => undefined } } as unknown as StructuredEditorContextValue}>
+      <TemplateVariableCreatorContext.Provider value={creator}>
+        <TimelineView layout={builtLayout} item={item} itemIndex={0} configPath="list" saved savedItem={item} capabilities={caps} variables={offered} sample={{}}
+          onSample={() => undefined} issues={[]} selection={selection} onSelect={() => undefined} onChange={() => undefined} onBeforeApply={() => Promise.resolve(true)}
+          removeRow={() => undefined} describeCondition={() => undefined} panel={() => null} />
+      </TemplateVariableCreatorContext.Provider>
+    </StructuredEditorContext.Provider>);
+
+  it('draws a shared question from the settings root, marked shared, and what each built-in step gives', () => {
+    const html = draw({ stage: 'type' });
+    expect(html).toContain('Shared by all profiles');
+    expect(html).toMatch(/structured-stage-body[\s\S]*Que tipo de evento\?/u);
+    expect(html).toMatch(/structured-provides[\s\S]*Gives[\s\S]*Event type[\s\S]*\{profileLabel\}/u);
+    expect(html).toMatch(/Summary[\s\S]*Built in[\s\S]*Duration type[\s\S]*\{spanKind\}/u);
+  });
+
+  it('picks a variable by its label and writes a text for each of its answers', () => {
+    const html = draw({ stage: 'type' });
+    expect(html).toContain('Activity {style}');
+    expect(html).toContain('When Activity is Caminhada');
+    expect(html).toContain('When Activity is Escalada');
+  });
+
+  it('offers New variable in texts only where the editor can make one', () => {
+    expect(draw({ stage: 'type' })).not.toContain('New variable');
+    expect(draw({ stage: 'type' }, () => Promise.resolve('meetingPoint'))).toContain('New variable');
+  });
+});

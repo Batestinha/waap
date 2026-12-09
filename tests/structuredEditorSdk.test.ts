@@ -248,3 +248,53 @@ describe('structured-list.v2 layouts (Core API 0.3.75)', () => {
     expect(structuredSlug('???', [], 'choice')).toBe('choice');
   });
 });
+
+describe('built-in steps and operators\' variables (Core API 0.3.79)', () => {
+  const variable = { idPath: 'name', labelPath: 'name', noun: 'Variable', newItem: { name: '', kind: 'text', template: '' }, provides: { variable: 'name' },
+    fields: [{ path: 'name', label: 'Name', kind: 'text', fixedOnceSaved: true }, { path: 'template', label: 'Value', kind: 'template' },
+      { path: 'source', label: 'From the answer to', kind: 'variable', variableTypes: ['enum', 'boolean'] },
+      { path: 'values', label: 'Value for each answer', kind: 'option-values', variablePath: 'source' }] };
+  const layout = (patch: { item?: Record<string, unknown>; settings?: unknown[]; stages?: unknown[] } = {}) => ({ kind: 'structured-list.v2',
+    item: { idPath: 'id', labelPath: 'label', noun: 'Profile', newItem: {}, variables: { list: 'variables', name: 'name', template: 'template' }, ...patch.item },
+    view: { kind: 'timeline', settings: patch.settings ?? [{ title: 'Variables', fields: [{ path: 'variables', label: 'Variables', kind: 'list', item: variable }] }],
+      timelines: [{ id: 'conversation', title: 'Creating an event', stages: patch.stages ?? [
+        { id: 'type', title: 'What type of event?', provides: ['profileLabel', 'profileId'],
+          fields: [{ path: 'eventTypeQuestion.prompt', label: 'Question', kind: 'template', shared: true }], preview: [{ kind: 'message', text: 'eventTypeQuestion.prompt' }] },
+        { id: 'length', title: 'Day trip or several days', provides: ['spanKind', 'isMultiDay'],
+          fields: [{ path: 'span.mode', label: 'Ask', kind: 'select', options: [{ value: 'ask', label: 'Ask' }, { value: 'day_trip', label: 'Always a day trip' }] }] },
+        { id: 'summary', title: 'Summary', provides: ['spanKind'] }] }] } });
+
+  it('reads shared fields, variable pickers, a text for each answer, what a stage gives and the variables list', () => {
+    const parsed = parseStructuredListLayout(layout(), ['layout']);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const fields = structuredLayoutFields(parsed.layout);
+    expect(fields.find((field) => field.path === 'eventTypeQuestion.prompt')).toMatchObject({ shared: true, kind: 'template' });
+    const row = fields.find((field) => field.path === 'variables')!.item!.fields;
+    expect(row.find((field) => field.kind === 'variable')).toMatchObject({ variableTypes: ['enum', 'boolean'] });
+    expect(row.find((field) => field.kind === 'option-values')).toMatchObject({ variablePath: 'source' });
+    expect(parsed.layout.item.variables).toEqual({ list: 'variables', name: 'name', template: 'template' });
+    if (parsed.layout.view.kind !== 'timeline') throw new Error('a timeline view');
+    expect(parsed.layout.view.stages.map((stage) => stage.provides)).toEqual([['profileLabel', 'profileId'], ['spanKind', 'isMultiDay'], ['spanKind']]);
+  });
+
+  it('refuses what it cannot draw or save', () => {
+    const refused = (value: unknown, words: string) => expect(parseStructuredListLayout(value, ['layout'])).toEqual({ ok: false, reason: expect.stringContaining(words) });
+    // A shared value in a list's rows would be one value for every row.
+    refused(layout({ settings: [{ title: 'Variables', fields: [{ path: 'variables', label: 'Variables', kind: 'list',
+      item: { ...variable, fields: [...variable.fields, { path: 'x.y', label: 'X', kind: 'text', shared: true }] } }] }] }), 'only for a field of a section or stage');
+    refused(layout({ stages: [{ id: 's', title: 'S', fields: [{ path: 'a.b', label: 'A', kind: 'list', shared: true, item: variable }] }] }), 'shared is not for a list field');
+    refused(layout({ stages: [{ id: 's', title: 'S', fields: [{ path: 'a.b', label: 'A', kind: 'text', shared: true, visibleWhen: { path: 'x', values: [1] } }] }] }), 'cannot be combined');
+    refused(layout({ stages: [{ id: 's', title: 'S', fields: [{ path: 'a', label: 'A', kind: 'text', variableTypes: ['enum'] }] }] }), 'only for a variable field');
+    refused(layout({ stages: [{ id: 's', title: 'S', fields: [{ path: 'a', label: 'A', kind: 'variable', variableTypes: ['date'] }] }] }), 'is not a variable type');
+    refused(layout({ stages: [{ id: 's', title: 'S', fields: [{ path: 'a', label: 'A', kind: 'option-values' }] }] }), 'variablePath must be a dot path');
+    refused(layout({ stages: [{ id: 's', title: 'S', provides: ['two words'] }] }), 'must be a variable name');
+    // The variables list must be one of the item's lists, whose rows provide that variable.
+    refused(layout({ item: { variables: { list: 'nothing', name: 'name' } } }), 'must name a list field whose rows provide the variable');
+    refused(layout({ item: { variables: { list: 'variables', name: 'template' } } }), 'must name a list field whose rows provide the variable');
+    // v1 means what it did.
+    const v1 = { kind: 'structured-list.v1', item: { idPath: 'id', labelPath: 'label', noun: 'Calendar', newItem: {} },
+      sections: [{ title: 'Calendar', fields: [{ path: 'label', label: 'Name', kind: 'text', shared: true }] }] };
+    refused(v1, 'needs a structured-list.v2 layout');
+    refused({ ...v1, sections: [{ title: 'x', fields: [{ path: 'a', label: 'A', kind: 'variable' }] }] }, 'is not a known field');
+  });
+});

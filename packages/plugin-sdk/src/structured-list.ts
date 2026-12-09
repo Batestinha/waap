@@ -18,6 +18,12 @@
  * path holds one of the values). A stage without fields is the plugin's own fixed step: shown for orientation, not edited.
  * Up to 4 timelines and 40 stages in all (20 in one). A `rowRole` may carry a `condition`: the plugin's own rule for when the
  * row holding the role is used (a start time question only for a day trip), drawn on that row and read by the sample event.
+ *
+ * Core API 0.3.79 (12-10): a plugin's built-in steps can be configured and operators can make their own variables.
+ * A field may be `shared` (its path is from the configuration root, the same value for every item, saved with the control
+ * that owns it). Field kinds `variable` (one of the variables the field's texts may use) and `option-values` (a text for
+ * each answer of the variable another field names). A stage may say which variables it `provides`, and the item may name
+ * the list that defines its `variables`, so text fields offer "New variable".
  */
 import { parseTemplatePredicate } from './template-predicates';
 
@@ -29,7 +35,13 @@ export type StructuredValue = string | number | boolean;
 export interface StructuredOption { value: string; label: string }
 
 export type StructuredFieldKind = 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multiselect' | 'time' | 'string-list' | 'template' | 'list'
-  | 'permission' | 'condition';
+  | 'permission' | 'condition' | 'variable' | 'option-values';
+
+/** Core API 0.3.79: the kinds of variable a `variable` field may pick. */
+export type StructuredVariableType = 'enum' | 'boolean' | 'text' | 'number';
+export const STRUCTURED_VARIABLE_TYPES: readonly StructuredVariableType[] = ['enum', 'boolean', 'text', 'number'];
+/** Core API 0.3.79: field kinds a `shared` field may have. */
+export const STRUCTURED_SHARED_KINDS: readonly StructuredFieldKind[] = ['text', 'textarea', 'template', 'switch', 'select', 'number'];
 
 export interface StructuredField {
   path: string;
@@ -70,6 +82,20 @@ export interface StructuredField {
    * condition in the `{{#if …}}` language, as the steps' sample event reads it). Drawn on that row as "only when …".
    */
   rowRole?: { label: string; condition?: string | undefined } | undefined;
+  /**
+   * Core API 0.3.79: the same value for every item. The path is a dot path from the plugin's configuration root (not the
+   * item); its first part is the configuration path of another configurable control of the plugin, which saves it.
+   * Drawn with "Shared by all <noun>s". Only in a section or stage (not in a list's rows); kinds STRUCTURED_SHARED_KINDS.
+   */
+  shared?: boolean | undefined;
+  /** Core API 0.3.79, `variable`: only variables of these types are offered (all when absent). */
+  variableTypes?: StructuredVariableType[] | undefined;
+  /**
+   * Core API 0.3.79, `option-values`: the sibling path holding a variable's name. The value is a list of
+   * `{ option, template }`: one text for each answer of that variable (enum options, or true and false), each edited as a
+   * template with the capabilities of its own path ([...field, index, 'template']).
+   */
+  variablePath?: string | undefined;
 }
 
 /** v2: a badge on a row or step. `labels` maps the value; `label` is shown when the value is in `when` (or truthy). */
@@ -99,6 +125,12 @@ export interface StructuredItem {
   summary?: StructuredSummary[] | undefined;
   /** v2: `inline` draws one compact row per item (for small items such as answer choices). */
   display?: 'cards' | 'inline' | undefined;
+  /**
+   * Core API 0.3.79, the top-level item only: the item's list field (`list`) whose rows define template variables (its item
+   * `provides: { variable: name }`). Text fields then offer "New variable": a row with `name` and, when given, `template`
+   * (the value's text) and `description` set.
+   */
+  variables?: { list: string; name: string; template?: string | undefined; description?: string | undefined } | undefined;
 }
 
 export interface StructuredSection {
@@ -143,6 +175,8 @@ export interface StructuredStage {
   when?: string | undefined;
   /** Core API 0.3.76: drawn only while another path of the item holds one of these values. */
   visibleWhen?: { path: string; values: StructuredValue[] } | undefined;
+  /** Core API 0.3.79: the variables this stage gives later texts (a built-in step's answer), drawn as chips. */
+  provides?: string[] | undefined;
 }
 
 /** Core API 0.3.76: one titled timeline of a timeline view. */
@@ -173,7 +207,7 @@ export type StructuredListParseResult = { ok: true; layout: StructuredListLayout
 
 class LayoutError extends Error {}
 const KINDS = new Set(['text', 'textarea', 'number', 'switch', 'select', 'multiselect', 'time', 'string-list', 'template', 'list', 'permission']);
-const V2_KINDS = new Set([...KINDS, 'condition']);
+const V2_KINDS = new Set([...KINDS, 'condition', 'variable', 'option-values']);
 const PATH = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*){0,5}$/;
 const KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 const TOKEN = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -227,7 +261,7 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
   const f = record(raw, where);
   const kind = f.kind;
   if (typeof kind !== 'string' || !(v2 ? V2_KINDS : KINDS).has(kind)) throw new LayoutError(`${where}.kind is not a known field`);
-  v2Only(v2, f, ['keepWhenHidden', 'rowRole'], where);
+  v2Only(v2, f, ['keepWhenHidden', 'rowRole', 'shared', 'variableTypes', 'variablePath'], where);
   const out: StructuredField = { path: path(f.path, `${where}.path`), label: text(f.label, `${where}.label`), kind: kind as StructuredFieldKind };
   const help = optText(f.help, `${where}.help`); if (help) out.help = help;
   const placeholder = optText(f.placeholder, `${where}.placeholder`); if (placeholder) out.placeholder = placeholder;
@@ -272,6 +306,22 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
     out.action = text(f.action, `${where}.action`);
     if (f.memberAccessPath !== undefined) out.memberAccessPath = path(f.memberAccessPath, `${where}.memberAccessPath`);
   }
+  if (f.shared === true) {
+    // Shared values sit outside the item: never in a list's rows, where each row is its own value.
+    if (depth > 1) throw new LayoutError(`${where}.shared is only for a field of a section or stage`);
+    if (!STRUCTURED_SHARED_KINDS.includes(kind as StructuredFieldKind)) throw new LayoutError(`${where}.shared is not for a ${kind} field`);
+    if (f.visibleWhen !== undefined || f.fixedOnceSaved === true || f.rename !== undefined) throw new LayoutError(`${where}.shared cannot be combined with visibleWhen, fixedOnceSaved or rename`);
+    out.shared = true;
+  } else if (f.shared !== undefined && f.shared !== false) throw new LayoutError(`${where}.shared must be true or false`);
+  if (f.variableTypes !== undefined) {
+    if (kind !== 'variable') throw new LayoutError(`${where}.variableTypes is only for a variable field`);
+    out.variableTypes = list(f.variableTypes, `${where}.variableTypes`, STRUCTURED_VARIABLE_TYPES.length).map((type, index) => {
+      if (!STRUCTURED_VARIABLE_TYPES.includes(type as StructuredVariableType)) throw new LayoutError(`${where}.variableTypes[${index}] is not a variable type`);
+      return type as StructuredVariableType;
+    });
+  }
+  if (kind === 'option-values') out.variablePath = path(f.variablePath, `${where}.variablePath`);
+  else if (f.variablePath !== undefined) throw new LayoutError(`${where}.variablePath is only for an option-values field`);
   return out;
 }
 
@@ -287,7 +337,8 @@ function summaries(value: unknown, where: string): StructuredSummary[] {
 
 function item(raw: unknown, where: string, endpoints: ReadonlySet<string>, depth: number, withFields: boolean, v2 = false): StructuredItem | Omit<StructuredItem, 'fields'> {
   const i = record(raw, where);
-  v2Only(v2, i, ['provides', 'idFrom', 'summary', 'display'], where);
+  v2Only(v2, i, ['provides', 'idFrom', 'summary', 'display', 'variables'], where);
+  if (i.variables !== undefined && depth > 0) throw new LayoutError(`${where}.variables is only for the layout's item`);
   const provides = i.provides === undefined ? undefined : (() => {
     const p = record(i.provides, `${where}.provides`);
     if ((p.variable === undefined) === (p.option === undefined)) throw new LayoutError(`${where}.provides needs exactly one of variable or option`);
@@ -299,7 +350,13 @@ function item(raw: unknown, where: string, endpoints: ReadonlySet<string>, depth
     ...(i.minItems !== undefined ? { minItems: num(i.minItems, `${where}.minItems`)! } : {}),
     ...(provides ? { provides } : {}), ...(i.idFrom !== undefined ? { idFrom: path(i.idFrom, `${where}.idFrom`) } : {}),
     ...(i.summary !== undefined ? { summary: summaries(i.summary, `${where}.summary`) } : {}),
-    ...(i.display !== undefined ? { display: i.display as 'cards' | 'inline' } : {}) };
+    ...(i.display !== undefined ? { display: i.display as 'cards' | 'inline' } : {}),
+    ...(i.variables !== undefined ? { variables: (() => {
+      const v = record(i.variables, `${where}.variables`);
+      return { list: path(v.list, `${where}.variables.list`), name: path(v.name, `${where}.variables.name`),
+        ...(v.template !== undefined ? { template: path(v.template, `${where}.variables.template`) } : {}),
+        ...(v.description !== undefined ? { description: path(v.description, `${where}.variables.description`) } : {}) };
+    })() } : {}) };
   if (!withFields) return base;
   return { ...base, fields: list(i.fields, `${where}.fields`, STRUCTURED_LIST_LIMITS.fields).map((f, index) => field(f, `${where}.fields[${index}]`, endpoints, depth, v2)) };
 }
@@ -368,8 +425,13 @@ function stage(raw: unknown, where: string, endpoints: ReadonlySet<string>): Str
     const w = record(s.visibleWhen, `${where}.visibleWhen`);
     return { path: path(w.path, `${where}.visibleWhen.path`), values: scalars(w.values, `${where}.visibleWhen.values`) };
   })();
+  const provides = s.provides === undefined ? undefined : list(s.provides, `${where}.provides`, 10).map((token, index) => {
+    if (typeof token !== 'string' || !TOKEN.test(token)) throw new LayoutError(`${where}.provides[${index}] must be a variable name`);
+    return token;
+  });
   return { id: s.id, title: text(s.title, `${where}.title`), ...(s.help !== undefined ? { help: text(s.help, `${where}.help`) } : {}),
     ...(s.icon !== undefined ? { icon: s.icon as StructuredIcon } : {}), ...(enabledPath ? { enabledPath } : {}), fields,
+    ...(provides?.length ? { provides } : {}),
     ...(stagePreview ? { preview: stagePreview } : {}), ...(steps ? { steps } : {}), ...(stagePanel ? { panel: stagePanel } : {}),
     ...(s.when !== undefined ? { when: text(s.when, `${where}.when`) } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
 }
@@ -379,6 +441,17 @@ function timeline(raw: unknown, where: string, endpoints: ReadonlySet<string>): 
   if (typeof t.id !== 'string' || !KEY.test(t.id)) throw new LayoutError(`${where}.id must be a key`);
   return { id: t.id, title: text(t.title, `${where}.title`), ...(t.help !== undefined ? { help: text(t.help, `${where}.help`) } : {}),
     stages: list(t.stages, `${where}.stages`, STRUCTURED_LIST_LIMITS.stages).map((s, index) => stage(s, `${where}.stages[${index}]`, endpoints)) };
+}
+
+/** `item.variables` names one of the item's list fields whose rows provide that variable. */
+function checkVariablesList(layout: StructuredListLayout): void {
+  const variables = layout.item.variables;
+  if (!variables) return;
+  const owner = structuredLayoutFields(layout).find((candidate) => candidate.kind === 'list' && candidate.path === variables.list && !candidate.shared);
+  const provides = owner?.item?.provides;
+  if (!owner || !provides || !('variable' in provides) || provides.variable !== variables.name) {
+    throw new LayoutError(`layout.item.variables.list must name a list field whose rows provide the variable at ${variables.name}`);
+  }
 }
 
 /** Checks a layout against the control's endpoint keys; anything unknown or oversized is refused whole. */
@@ -396,7 +469,9 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
     const layoutItem = item(value.item, 'layout.item', endpoints, 0, false, true);
     if (view.kind === 'form') {
       const sections = list(view.sections, 'layout.view.sections', STRUCTURED_LIST_LIMITS.sections).map((s, index) => section(s, `layout.view.sections[${index}]`, endpoints, true));
-      return { ok: true, layout: { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections, view: { kind: 'form', sections } } };
+      const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections, view: { kind: 'form', sections } };
+      checkVariablesList(layout);
+      return { ok: true, layout };
     }
     if (view.kind !== 'timeline') throw new LayoutError('layout.view.kind must be form or timeline');
     if ((view.stages === undefined) === (view.timelines === undefined)) throw new LayoutError('layout.view needs stages or timelines, not both');
@@ -412,7 +487,9 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
       if (ids.has(entry.id)) throw new LayoutError(`layout.view: the id ${entry.id} is used twice`);
       ids.add(entry.id);
     }
-    return { ok: true, layout: { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections: [], view: { kind: 'timeline', stages, settings, timelines } } };
+    const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections: [], view: { kind: 'timeline', stages, settings, timelines } };
+    checkVariablesList(layout);
+    return { ok: true, layout };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Alert, App, Button, Collapse, Empty, List, Popconfirm, Select, Space, Tag, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Empty, Input, List, Modal, Popconfirm, Select, Space, Tag, Typography } from 'antd';
 import { Copy, Plus, Trash2 } from 'lucide-react';
 import {
   parseStructuredListLayout, structuredGet, structuredLayoutFields, structuredPrune, structuredSet, structuredSlug, structuredTemplate,
@@ -11,16 +11,18 @@ import { api, ApiError, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorDraftActivity } from '../../app/editActivity';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { BuilderTokenTemplateInput } from '../../components/GuidedBuilder';
+import { TemplateVariableCreatorContext } from '../../components/ValueTemplateBuilder';
 import { ConfiguredTextContext, resolveSourceTextTree } from '../../components/ConfiguredTextContext';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { GenericConsoleView } from '../GenericConsoleView';
 import { parseTextCapabilities } from '../GenericConfiguredMessagesBuilder';
 import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegistry';
-import { controlConfigPath, endpointUrl } from './endpoints';
+import { controlConfigPath, endpointUrl, sharedFieldControlPath } from './endpoints';
 import { FieldGroup, StructuredEditorContext, type RemoveRowRequest, type StructuredEditorContextValue } from './fields';
 import {
-  capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, rebaseItems, siteLabel,
-  storedSourceLocale, structureSignature, unsavedEntries,
+  capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, newVariableIssue, rebaseItems,
+  rebaseShared, sharedValues, siteLabel, storedSourceLocale, structureSignature, unsavedEntries,
   type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
 } from './model';
 import { applyPlan, planRemoval, SafeDeleteDialog, type RemovalPlan } from './safeDelete';
@@ -110,6 +112,19 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const [draftCaps, setDraftCaps] = useState<{ signature: string; index: number; map: Capabilities }>();
   const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, idPath) ?? ''))), [source, idPath]);
   const allFields = useMemo(() => structuredLayoutFields(layout), [layout]);
+  // Core API 0.3.79: shared fields are the same for every item; they live in another control's part of the settings.
+  const sharedFields = useMemo(() => allFields.filter((field) => field.shared), [allFields]);
+  const sharedSource = useMemo(() => sharedValues(asRecord(resolveSourceTextTree(props.config)), sharedFields), [props.config, sharedFields]);
+  const [sharedDraft, setSharedDraft] = useState<Item>(sharedSource);
+  const sharedBaseline = useRef(sharedSource);
+  const sharedSent = useRef<Item | undefined>(undefined);
+  useEffect(() => {
+    const before = sharedSent.current ?? sharedBaseline.current;
+    sharedBaseline.current = sharedSource;
+    sharedSent.current = undefined;
+    setSharedDraft((current) => rebaseShared(current, before, sharedSource, sharedFields));
+  }, [sharedSource]);
+  const [newVariable, setNewVariable] = useState<{ name: string; template: string; resolve(token: string | undefined): void }>();
   const baseline = useRef(source);
   // The draft this editor last sent: after its own save, edits made while saving stay and the rest takes the saved value.
   const sent = useRef<Item[] | undefined>(undefined);
@@ -120,7 +135,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     const next = rebaseItems(draft, before, source, idPath);
     setDraft(next); setSelected((current) => Math.min(current, Math.max(0, next.length - 1)));
   }, [source]);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(source);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(source) || JSON.stringify(sharedDraft) !== JSON.stringify(sharedSource);
   const newEntries = unsavedEntries(draft, source, { idPath, fields: allFields });
   const item = draft[selected];
   const itemId = item ? String(structuredGet(item, idPath) ?? '') : '';
@@ -130,7 +145,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const sourceLocale = storedSourceLocale(stored) ?? stringValue(props.context.communityLocale, 'en');
 
   // Which texts may use what: the plugin's answer for the draft (draftCapabilities), else for the saved settings.
-  const sites = useMemo(() => item ? fieldSites(layout, item, selected, configPath) : [], [layout, item, selected, configPath]);
+  const sites = useMemo(() => item ? fieldSites(layout, item, selected, configPath, sharedDraft) : [], [layout, item, selected, configPath, sharedDraft]);
   const signature = useMemo(() => item ? structureSignature(item, sites) : '', [item, sites]);
   const draftEndpoint = endpointUrl(props.endpoints.draftCapabilities, props.context);
   useEffect(() => {
@@ -153,11 +168,12 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets;
   const editorIssues = useMemo(() => item ? draftIssues(sites, capabilities, selected, variableSets ?? []) : [], [item, sites, capabilities, selected, variableSets]);
   const blocking = trusted ? editorIssues : [];
-  const located = useMemo(() => locateIssues(serverIssues, layout, draft, configPath), [serverIssues, layout, draft, configPath]);
+  const located = useMemo(() => locateIssues(serverIssues, layout, draft, configPath, sharedDraft), [serverIssues, layout, draft, configPath, sharedDraft]);
   const issueMap = useMemo(() => {
     const map = new Map<string, DraftIssue[]>();
     for (const issue of [...located, ...editorIssues]) {
-      if (!issue.site || issue.itemIndex !== selected) continue;
+      // A shared field's issue belongs to no one item (itemIndex undefined): it shows whichever item is open.
+      if (!issue.site || (issue.itemIndex !== undefined && issue.itemIndex !== selected)) continue;
       const key = capabilityKey(issue.site.dataPath);
       map.set(key, [...(map.get(key) ?? []), issue]);
     }
@@ -165,15 +181,24 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   }, [located, editorIssues, selected]);
   const variables = useMemo(() => itemVariables(sites, capabilities), [sites, capabilities]);
 
-  const save = async (edited = draft, explicit = false): Promise<boolean> => {
+  const save = async (edited = draft, explicit = false, sharedEdited = sharedDraft): Promise<boolean> => {
     const next = edited.map((row) => structuredPrune(row, allFields));
-    setSaving(true); sent.current = edited;
+    let nextConfig: Item = { ...props.config, [configPath]: next };
+    const paths = new Set([configPath]);
+    // Shared values go to the control that owns them, in the same save.
+    for (const field of sharedFields) {
+      const owner = sharedFieldControlPath(props, field.path);
+      if (!owner) continue;
+      nextConfig = structuredSet(nextConfig, field.path, structuredGet(sharedEdited, field.path));
+      paths.add(owner);
+    }
+    setSaving(true); sent.current = edited; sharedSent.current = sharedEdited;
     try {
-      await props.onConfigSaved(asRecord(preserveLocalizedTextTree({ ...props.config, [configPath]: next }, props.config)),
-        explicit ? `${layout.item.noun} saved.` : '', { reloadControls: false, changedConfigPaths: [configPath] });
+      await props.onConfigSaved(asRecord(preserveLocalizedTextTree(nextConfig, props.config)),
+        explicit ? `${layout.item.noun} saved.` : '', { reloadControls: false, changedConfigPaths: [...paths] });
       setError(''); setServerIssues([]); return true;
     } catch (reason) {
-      sent.current = undefined;
+      sent.current = undefined; sharedSent.current = undefined;
       const issues = refusedIssues(reason);
       setServerIssues(issues);
       setError(issues.length ? issues[0]!.message : errorMessage(reason));
@@ -186,7 +211,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     if (!ready) return;
     const timer = window.setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [draft, ready]);
+  }, [draft, sharedDraft, ready]);
   useEffect(() => keepListDraft(draftKey, draft, source), [draftKey, draft, source]);
   useOperatorDraftActivity({ dirty, saving });
   // Leaving the page while an edit waits for its save still saves it.
@@ -234,8 +259,24 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const removeRow = (request: RemoveRowRequest) => {
     if (item) setPlan(planRemoval(request, layout, item, selected, configPath, sourceLocale, storedItem));
   };
+  const variablesList = layout.item.variables;
+  const createVariable = variablesList && item ? () => new Promise<string | undefined>((resolve) => setNewVariable({ name: '', template: '', resolve })) : undefined;
+  const addVariable = () => {
+    if (!newVariable || !item || !variablesList) return;
+    const listField = allFields.find((field) => field.kind === 'list' && field.path === variablesList.list);
+    let row = structuredClone(listField?.item?.newItem ?? {}) as Item;
+    row = structuredSet(row, variablesList.name, newVariable.name);
+    if (variablesList.template) row = structuredSet(row, variablesList.template, newVariable.template);
+    update(structuredSet(item, variablesList.list, [...asArray(structuredGet(item, variablesList.list)).map(asRecord), row]));
+    newVariable.resolve(newVariable.name); setNewVariable(undefined);
+  };
+  const takenNames = [...variables.map((variable) => variable.token),
+    ...(variablesList && item ? asArray(structuredGet(item, variablesList.list)).map((row) => String(structuredGet(asRecord(row), variablesList.name) ?? '')) : [])];
+  const newVariableProblem = newVariable ? newVariableIssue(newVariable.name.trim(), takenNames) : undefined;
   const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities, issues: issueMap, focus,
-    removeRow: (request) => removeRow(request), describeCondition };
+    removeRow: (request) => removeRow(request), describeCondition,
+    shared: { values: sharedDraft, noun: layout.item.noun, owner: (path) => sharedFieldControlPath(props, path),
+      set: (path, value) => { setError(''); setServerIssues([]); setSharedDraft((current) => structuredSet(current, path, value)); } } };
   const issueCount = (index: number) => located.filter((issue) => issue.itemIndex === index).length + (index === selected ? blocking.length : 0);
   const panel = (definition: StructuredSection['panel'] | StructuredStage['panel']): ReactNode => !definition || !item ? null : savedIds.has(itemId)
     ? <SectionPanel {...props} panel={definition} item={item} />
@@ -261,7 +302,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   }
   const statusIssues: DraftIssue[] = error ? located : blocking;
   // The bar sits beside the list, not inside it, so it can stay at the bottom of the screen while the list scrolls.
-  return <StructuredEditorContext.Provider value={context}><div className="structured-list-frame">
+  return <StructuredEditorContext.Provider value={context}><TemplateVariableCreatorContext.Provider value={createVariable}><div className="structured-list-frame">
     <Space direction="vertical" size="middle" className="full-width structured-list-editor">
       <Space wrap className="structured-list-items">
         <Select aria-label={layout.item.noun} style={{ minWidth: 280 }} showSearch optionFilterProp="label" {...(draft.length ? { value: selected } : {})}
@@ -296,7 +337,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
           : newEntries ? `${newEntries} new entries are not saved yet. Check their IDs first: they cannot change once saved.`
           : 'Unsaved changes, saving…'}</Typography.Text> : null}
         {newEntries || error ? <Button type="primary" loading={saving} disabled={blocking.length > 0} onClick={() => void save(draft, true)}>{error ? 'Try again' : 'Save'}</Button> : null}
-        {dirty ? <Button disabled={saving} onClick={() => edit(() => source)}>Discard changes</Button> : null}
+        {dirty ? <Button disabled={saving} onClick={() => { edit(() => source); setSharedDraft(sharedSource); }}>Discard changes</Button> : null}
       </Space>
     </div> : null}
     <SafeDeleteDialog plan={plan} layout={layout} sourceLocale={sourceLocale} onCancel={() => setPlan(undefined)}
@@ -309,7 +350,23 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         }
         setPlan(undefined);
       }} />
-  </div></StructuredEditorContext.Provider>;
+    {/* Core API 0.3.79: "New variable" from a text's palette adds a row to the item's variables list and inserts it there. */}
+    <Modal open={Boolean(newVariable)} title="New variable" okText="Add variable" okButtonProps={{ disabled: Boolean(newVariableProblem) }}
+      onOk={addVariable} onCancel={() => { newVariable?.resolve(undefined); setNewVariable(undefined); }} destroyOnClose>
+      {newVariable ? <TemplateVariableCreatorContext.Provider value={undefined}><Space direction="vertical" size="middle" className="full-width">
+        <Space direction="vertical" size={4} className="full-width">
+          <Typography.Text strong>Name</Typography.Text>
+          <Input aria-label="Variable name" autoFocus value={newVariable.name} placeholder="meetingPoint"
+            onChange={(event) => setNewVariable({ ...newVariable, name: event.target.value.replace(/\s+/gu, '') })} />
+          <Typography.Text type={newVariable.name && newVariableProblem ? 'danger' : 'secondary'}>
+            {newVariable.name && newVariableProblem ? newVariableProblem : `Texts use it as {${newVariable.name.trim() || 'name'}}.`}</Typography.Text>
+        </Space>
+        {variablesList?.template ? <BuilderTokenTemplateInput label="Value" value={newVariable.template} variables={variables} multiline
+          templateDialect="conditional-values-v2" onChange={(template: string) => setNewVariable({ ...newVariable, template })} /> : null}
+        <Typography.Text type="secondary">A fixed text, or one built from other variables and conditions. {variablesList ? 'More kinds (a value for each answer) are in the variables list.' : ''}</Typography.Text>
+      </Space></TemplateVariableCreatorContext.Provider> : null}
+    </Modal>
+  </div></TemplateVariableCreatorContext.Provider></StructuredEditorContext.Provider>;
 }
 
 /** Issues as readable lines, each with where it is and Go to; never raw JSON. */

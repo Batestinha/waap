@@ -13,7 +13,7 @@ import { TemplatePredicateInput, defaultTemplatePredicate } from '../../componen
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegistry';
 import {
-  capabilityKey, fieldVisible, followIdFrom, newRow, optionsFor, rowRoleEligible, setRowRole, splitAdvanced, summaryBadges,
+  capabilityKey, fieldVisible, followIdFrom, newRow, optionsFor, rowRoleEligible, setRowRole, splitAdvanced, summaryBadges, variableAnswers, variableChoices,
   type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path
 } from './model';
 import { useRowKeys } from '../../components/rowKeys';
@@ -54,6 +54,11 @@ export interface StructuredEditorContextValue {
   focus?: { key: string; nonce: number } | undefined;
   removeRow(request: RemoveRowRequest, remove: () => void): void;
   describeCondition(source: string, variables?: readonly CapabilityVariable[]): string | undefined;
+  /**
+   * Core API 0.3.79 `shared` fields: their values (a root-shaped object), the item noun, which control saves a path (none:
+   * shown, not editable) and a setter.
+   */
+  shared?: { values: Item; noun: string; owner(path: string): string | undefined; set(path: string, value: unknown): void } | undefined;
 }
 
 export const StructuredEditorContext = createContext<StructuredEditorContextValue | undefined>(undefined);
@@ -111,24 +116,29 @@ function useReveal(key: string) {
 
 export function FieldEditor(props: FieldProps): ReactElement | null {
   const editor = useEditor();
-  const { field, value } = props;
-  const dataPath: Path = [...props.textPath, ...field.path.split('.')];
+  const { field } = props;
+  // Core API 0.3.79: a shared field is read from and written to the configuration root, the same for every item.
+  const shared = field.shared ? editor.shared : undefined;
+  const value = shared ? shared.values : props.value;
+  const dataPath: Path = field.shared ? field.path.split('.') : [...props.textPath, ...field.path.split('.')];
   const key = capabilityKey(dataPath);
   const element = useReveal(key);
   if (!fieldVisible(field, value)) return null;
   const issues = editor.issues.get(key);
   const current = structuredGet(value, field.path);
-  const set = (next: unknown) => props.onChange(structuredSet(value, field.path, next));
-  const label = <Typography.Text strong>{field.label}</Typography.Text>;
+  const set = (next: unknown) => shared ? shared.set(field.path, next) : props.onChange(structuredSet(value, field.path, next));
+  const sharedTag = field.shared ? <Tag className="structured-shared-tag">Shared by all {(editor.shared?.noun ?? 'item').toLowerCase()}s</Tag> : null;
+  const label = <Typography.Text strong>{field.label}{sharedTag ? <> {sharedTag}</> : null}</Typography.Text>;
   const help = field.help ? <Typography.Text type="secondary">{field.help}</Typography.Text> : null;
-  const fixed = Boolean(field.fixedOnceSaved && props.saved);
+  const fixed = Boolean(field.fixedOnceSaved && props.saved) || Boolean(field.shared && !editor.shared?.owner(field.path));
   const wrap = (children: ReactElement) => <div ref={element} className={`structured-field${issues?.length ? ' has-issue' : ''}`} data-field-path={key}>
     {children}<FieldIssues issues={issues} /></div>;
   if (field.kind === 'list' && field.item) return wrap(<ListEditor {...props} item={field.item} />);
   if (field.kind === 'template') {
     const caps = editor.capabilities.get(capabilityKey([...dataPath, '$text']));
     return wrap(<Space direction="vertical" size={4} className="full-width">
-      <BuilderTokenTemplateInput label={field.label} value={stringValue(current)} variables={caps?.variables ?? []} multiline
+      {sharedTag}
+      <BuilderTokenTemplateInput label={field.label} value={stringValue(current)} variables={caps?.variables ?? []} multiline disabled={fixed}
         templateDialect={caps?.dialect ?? 'conditional-values-v2'} {...(caps?.mentions ? { mentions: caps.mentions } : {})}
         {...(caps?.activation ? { templateActivation: caps.activation } : {})} {...(caps?.maxLength ? { maxLength: caps.maxLength } : {})}
         {...(caps?.surface ? { surface: caps.surface } : {})} {...(caps?.integrationSets ? { integrationSets: caps.integrationSets } : {})}
@@ -139,6 +149,20 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
   if (field.kind === 'condition') {
     const variables = editor.capabilities.get(key)?.variables;
     return wrap(<ConditionField label={field.label} help={field.help} value={stringValue(current)} variables={variables} onChange={set} />);
+  }
+  if (field.kind === 'variable') {
+    // Core API 0.3.79: one of the variables this field's texts may use, by its label, the name as secondary text.
+    const offered = variableChoices(field, editor.capabilities.get(key)?.variables ?? []);
+    const chosen = stringValue(current);
+    const options = [...offered.map((variable) => ({ value: variable.token, label: `${variable.label} {${variable.token}}` })),
+      ...(chosen && !offered.some((variable) => variable.token === chosen) ? [{ value: chosen, label: `{${chosen}}` }] : [])];
+    return wrap(<Space direction="vertical" size={4} className="full-width">{label}
+      <Select aria-label={field.label} style={{ minWidth: 280 }} {...(chosen ? { value: chosen } : {})} allowClear showSearch optionFilterProp="label"
+        placeholder={field.placeholder ?? 'Choose a variable'} disabled={fixed} options={options} onChange={(next?: string) => set(next ?? '')} />
+      {help}</Space>);
+  }
+  if (field.kind === 'option-values' && field.variablePath) {
+    return wrap(<OptionValuesEditor {...props} dataPath={dataPath} label={label} help={help} />);
   }
   if (field.kind === 'permission' && field.action) {
     const action = structuredTemplate(field.action, value);
@@ -242,6 +266,47 @@ function RenameValue(props: FieldProps & { from: string }): ReactElement {
   return <Space wrap><Input aria-label={`New ${props.field.label}`} placeholder={`Rename ${props.from} to…`} value={to} onChange={(event) => setTo(event.target.value)} style={{ maxWidth: 240 }} />
     <Popconfirm title={`Rename ${props.from} to ${to.trim()}?`} description="Saved events and templates that use it are updated." onConfirm={() => void run()} disabled={!to.trim()}>
       <Button loading={busy} disabled={!to.trim() || to.trim() === props.from}>Rename</Button></Popconfirm></Space>;
+}
+
+/**
+ * Core API 0.3.79 `option-values`: a text for each answer of the variable the sibling `variablePath` names (its options
+ * from this field's capabilities). Stored as [{ option, template }]; a row whose answer is gone is shown so it can go.
+ */
+function OptionValuesEditor(props: FieldProps & { dataPath: Path; label: ReactElement; help: ReactElement | null }): ReactElement {
+  const editor = useEditor();
+  const token = stringValue(structuredGet(props.value, props.field.variablePath!));
+  const variable = (editor.capabilities.get(capabilityKey(props.dataPath))?.variables ?? []).find((candidate) => candidate.token === token);
+  const answers = variableAnswers(variable);
+  const rows = asArray(structuredGet(props.value, props.field.path)).map(asRecord);
+  const set = (next: JsonRecord[]) => props.onChange(structuredSet(props.value, props.field.path, next));
+  const textOf = (option: string) => rows.findIndex((row) => stringValue(row.option) === option);
+  const write = (option: string, template: string) => {
+    const at = textOf(option);
+    set(at >= 0 ? rows.map((row, index) => index === at ? { ...row, template } : row) : [...rows, { option, template }]);
+  };
+  const stale = rows.map((row, index) => ({ row, index })).filter(({ row }) => !answers.some((answer) => answer.value === stringValue(row.option)));
+  // Rows are keyed by the console (useRowKeys), never by the answer an operator may still be typing.
+  const keys = useRowKeys(answers.map((answer) => answer.value));
+  return <Space direction="vertical" size="small" className="full-width structured-option-values">
+    {props.label}{props.help}
+    {!token ? <Typography.Text type="secondary">Choose the variable first.</Typography.Text>
+      : !answers.length ? <Typography.Text type="secondary">{variable ? `{${token}} has no fixed answers.` : `{${token}} is not a variable here.`}</Typography.Text>
+      : answers.map((answer, index) => {
+        const at = textOf(answer.value);
+        const caps = editor.capabilities.get(capabilityKey([...props.dataPath, at >= 0 ? at : rows.length, 'template', '$text']))
+          ?? editor.capabilities.get(capabilityKey([...props.dataPath, '$text']));
+        return <div key={keys[index]} className="structured-option-value">
+          <BuilderTokenTemplateInput label={`When ${variable?.label ?? token} is ${answer.label}`} value={at >= 0 ? stringValue(rows[at]!.template) : ''}
+            variables={caps?.variables ?? []} templateDialect={caps?.dialect ?? 'conditional-values-v2'}
+            {...(caps?.activation ? { templateActivation: caps.activation } : {})} {...(caps?.maxLength ? { maxLength: caps.maxLength } : {})}
+            onChange={(text: string) => write(answer.value, text)} onCommit={(text: string) => write(answer.value, text)} />
+        </div>;
+      })}
+    {stale.map(({ row, index }) => <Space key={`stale-${index}`} wrap className="structured-option-value is-stale">
+      <Typography.Text type="warning">"{stringValue(row.template)}" was for {stringValue(row.option)}, no longer an answer.</Typography.Text>
+      <Button size="small" danger icon={<Trash2 size={14} />} onClick={() => set(rows.filter((_row, candidate) => candidate !== index))}>Remove</Button>
+    </Space>)}
+  </Space>;
 }
 
 /** The rows of a list field, as cards or (v2 `display: 'inline'`) one compact line each. */

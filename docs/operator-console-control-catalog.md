@@ -262,6 +262,21 @@ draws exactly as before, and v2 words in a v1 layout are refused.
   for when the row holding the role is used (a start time question only for a
   day trip): drawn on that row as a built-in "Only when …" and read by the
   sample event like the row's own condition.
+- Built-in steps and operators' variables (Core API 0.3.79). A field with
+  `shared: true` is the same for every item: its path is from the plugin's
+  configuration root, under the path of another configurable control of the
+  plugin, which saves it with the list (a question asked before an item is
+  chosen, such as "What type of event?"). It is drawn with "Shared by all
+  <noun>s", only in a section or stage, as text, textarea, template, switch,
+  select or number. Kind `variable` picks one of the variables its texts may use
+  at its path (`variableTypes` narrows them); kind `option-values` holds one text
+  for each answer of the variable a sibling `variablePath` names, stored as
+  `[{ option, template }]`, each text with the capabilities of its own path. A
+  stage's `provides` names the variables it gives later texts (a built-in step's
+  answer), drawn as chips by label, fixed stages too. The top-level item's
+  `variables: { list, name, template?, description? }` names the list whose rows
+  define variables (its item `provides: { variable: name }`): every text field
+  then offers "New variable", which adds a row and inserts `{name}` there.
 - Row identity is the console's (12-09). A row's ID (`idPath`) is the plugin's
   data and may change while someone types (a new row's ID follows its label,
   `idFrom`), so the console never builds a React key from it: rows, cards and
