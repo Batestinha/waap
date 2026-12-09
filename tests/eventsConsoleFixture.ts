@@ -15,6 +15,7 @@ export function installEventsConsoleFixture(manager: unknown = {
     return {
       source: { plugin: eventsPlugin, packageDir: path.resolve('.cache/official-plugin-tests/community-events/src') },
       manager: manager as PluginManager
-    };
+      // A loaded plugin record carries more than this fixture needs.
+    } as never;
   });
 }

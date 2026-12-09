@@ -33,7 +33,8 @@ it('retains event recovery action URLs and scope fences through the generic host
   let loaded = true;
   const registry = new PluginExternalActionRegistry({ logger, audit: { record: vi.fn() } as never,
     isPluginLoaded: () => loaded, pluginManager: { isEnabled: async () => false } });
-  const actions = registerEventsExternalActions(registration);
+  // The pinned plugin declares its own context type.
+  const actions = registerEventsExternalActions(registration as never);
   registry.register({ manifest: eventsManifest }, actions);
   // The host registers whatever the plugin declares; the count follows the pinned plugin version.
   expect(actions.map((action) => action.actionId)).toEqual(expect.arrayContaining(['official.community-events.terminate',

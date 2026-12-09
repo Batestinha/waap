@@ -22,7 +22,6 @@ import {
 } from '../src/platform/operatorConsole/operationsService';
 import { runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/runtimeBridgeClient';
 import { publishEventCalendarFromOperator } from '../.cache/official-plugin-tests/community-events/src/eventCalendarPublication';
-import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
@@ -6647,7 +6646,8 @@ function simulateCalendarRuntime(
           databases: registry,
           enabledFor: async () => true,
           configFor: async () => config
-        } as unknown as PluginRuntimeContext,
+          // The pinned plugin declares its own runtime context type.
+        } as never,
         request
       });
     } finally {

@@ -28,7 +28,8 @@ import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 /** The shared plugin operation route's service call, as the removed per-plugin service methods made it. */
 function pluginCall(service: { pluginOperation(input: { pluginId: string; operation: string; payload: unknown }, runtime: { runtimeBindingId: string }): Promise<unknown> },
-  pluginId: string, operation: string, payload: Record<string, unknown>) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the answer's shape is the pinned plugin's.
+  pluginId: string, operation: string, payload: Record<string, unknown>): Promise<any> {
   return service.pluginOperation({ pluginId, operation, payload }, { runtimeBindingId: payload.runtimeBindingId as string });
 }
 
