@@ -1,4 +1,5 @@
 import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
+import { readProfilesMode } from '../../governance/units/unitResolver';
 import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from '../../../../packages/plugin-sdk/src/controls';
 import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
@@ -587,7 +588,8 @@ export class ControlCatalogService {
   private async messageCatalogInput(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession) {
     if (descriptor.storage.kind !== 'message-catalog') throw httpError(400, 'Not a message catalog.');
     const runtime = await this.runtimeControlContext(context);
-    if (context.scopeId) await this.assertScopeBelongsToInstance(context.scopeId, runtime.whatsAppAccountId);
+    const accountId = await this.catalogAccount(runtime.whatsAppAccountId, context.scopeId);
+    if (context.scopeId) await this.assertScopeBelongsToInstance(context.scopeId, accountId);
     const { namespace, pluginId } = descriptor.storage;
     const manifest = pluginId ? await this.pluginManifest(pluginId, session) : undefined;
     if (pluginId && (!manifest || manifest.messageNamespace !== namespace)) throw httpError(503, 'The installed plugin message catalog is unavailable.');
@@ -596,7 +598,7 @@ export class ControlCatalogService {
     const scopeSeeds: Record<string, MessageCatalog> = {};
     if (!pluginId) seeds['pt-PT'] = namespacedCatalog(namespace, CORE_PT_PT_SECURITY_MESSAGES);
     const packs = await this.db.languagePackInstallation.findMany({ where: {
-      whatsAppAccountId: runtime.whatsAppAccountId, enabled: true,
+      whatsAppAccountId: accountId, enabled: true,
       OR: [{ scopeKind: 'GLOBAL', scopeId: 'global' }, ...(context.scopeId ? [{ scopeKind: 'SCOPE' as const, scopeId: context.scopeId }] : [])]
     }, orderBy: [{ scopeKind: 'asc' }, { installedAt: 'asc' }] });
     for (const pack of packs) {
@@ -606,12 +608,22 @@ export class ControlCatalogService {
       const target = pack.scopeKind === 'SCOPE' ? scopeSeeds : seeds;
       target[pack.locale] = { ...target[pack.locale], ...namespacedCatalog(namespace, strings) };
     }
-    return { runtime, namespace, seeds, scopeSeeds, defaults };
+    return { runtime, accountId, namespace, seeds, scopeSeeds, defaults };
+  }
+
+  /**
+   * Whose stored texts and packs a Bot Profile's messages are (Bot Profiles v2: any bot may edit a profile of the
+   * shared library, and every bot reads its texts under the account that owns the profile). Until then, the bot's own.
+   */
+  private async catalogAccount(runtimeAccountId: string, scopeId: string | undefined): Promise<string> {
+    if (!scopeId || !(await readProfilesMode(this.db)).v2) return runtimeAccountId;
+    const profile = await this.db.botProfile.findUnique({ where: { id: scopeId }, select: { whatsAppAccountId: true } });
+    return profile?.whatsAppAccountId ?? runtimeAccountId;
   }
 
   private async readMessageCatalog(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
-    const { runtime, namespace, seeds, scopeSeeds, defaults } = await this.messageCatalogInput(descriptor, context, session);
-    const { row, messages } = await new MessageCatalogService(this.db, runtime.whatsAppAccountId).read(namespace, seeds, context.scopeId, scopeSeeds);
+    const { accountId, namespace, seeds, scopeSeeds, defaults } = await this.messageCatalogInput(descriptor, context, session);
+    const { row, messages } = await new MessageCatalogService(this.db, accountId).read(namespace, seeds, context.scopeId, scopeSeeds);
     return this.valueResponse({ ...descriptor, ui: { ...descriptor.ui, textDefinitions: messageTextDefinitions(namespace, defaults) } },
       messages, row ? 'db' : 'default', { defaultValue: messages, dbOverride: row?.valueJson,
         lastChanged: row ? { updatedAt: row.updatedAt.toISOString() } : undefined });
@@ -619,12 +631,12 @@ export class ControlCatalogService {
 
   private async patchMessageCatalog(descriptor: ControlDescriptor, patch: PatchControlInput): Promise<void> {
     if (!patch.fieldPath || !Object.hasOwn(patch, 'expectedValue') || patch.clear) throw httpError(400, 'Save one source message with its previous value.');
-    const { runtime, namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, patch);
+    const { runtime, accountId, namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, patch);
     const scopeLocale = await this.scopeLocale(patch);
     const target: TextTranslationTarget = { kind: 'message-catalog', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
       namespace, ...(patch.scopeId ? { scopeId: patch.scopeId } : {}) };
     await this.textTranslations.withLock(target, async () => {
-      const { pending } = await new MessageCatalogService(this.db, runtime.whatsAppAccountId).save({ namespace, seeds, scopeSeeds, scopeId: patch.scopeId,
+      const { pending } = await new MessageCatalogService(this.db, accountId).save({ namespace, seeds, scopeSeeds, scopeId: patch.scopeId,
         fieldPath: patch.fieldPath!, expectedValue: patch.expectedValue, value: patch.value, scopeLocale });
       await this.textTranslations.schedule(target, pending);
     });
@@ -639,8 +651,8 @@ export class ControlCatalogService {
     const scopeLocale = await this.scopeLocale({ runtimeBindingId: target.runtimeBindingId, ...(target.scopeId ? { scopeId: target.scopeId } : {}) });
     if (target.kind === 'message-catalog') {
       const descriptor = await this.getControlDescriptor(target.controlId);
-      const { namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, { runtimeBindingId: target.runtimeBindingId, scopeId: target.scopeId });
-      const catalogs = new MessageCatalogService(this.db, runtime.whatsAppAccountId);
+      const { accountId, namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, { runtimeBindingId: target.runtimeBindingId, scopeId: target.scopeId });
+      const catalogs = new MessageCatalogService(this.db, accountId);
       const copy = { messages: (await catalogs.read(namespace, seeds, target.scopeId, scopeSeeds)).messages } as Record<string, unknown>;
       await translatePendingConfiguredText({ config: copy, namespace, scopeLocale, fieldIds,
         provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: namespace, scopeId: target.scopeId, accountId: runtime.whatsAppAccountId }) });
