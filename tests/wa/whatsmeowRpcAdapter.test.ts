@@ -30,6 +30,15 @@ import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../../src/platform/transpo
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../src/platform/transport/transportFileLoader';
 import { clearStickerConformanceCache } from '../../src/platform/transport/stickerPackConformance';
 import { consumeTransportRateLimitObservation } from '../../src/platform/transport/transportRateLimitObservation';
+import type { ProtocolNode } from '../../src/platform/transport/protocol/protocolNode';
+import { ProtocolIqError } from '../../src/platform/transport/protocol/protocolSocket';
+import {
+  COMMUNITY_MUTATION_LEDGER_FILENAME,
+  daemonCommunityMutationLedgerStore,
+  fileCommunityMutationLedgerStore
+} from '../../src/platform/transport/protocol/communityLedgerStores';
+import { fakeProtocolDaemon, groupMetadataResultNode, type FakeProtocolDaemon } from '../support/fakeProtocolDaemon';
+import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
 
 const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   identityId: 'identity-123',
@@ -1837,36 +1846,201 @@ describe('WhatsmeowRpcAdapter', () => {
     )).toThrow('exceeds the supported bound');
   });
 
-  it.each(['linkCommunityGroup', 'unlinkCommunityGroup'] as const)(
-    'refuses Baileys-owned %s mutations',
-    async (methodName) => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
-    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+  describe('community and catalog operations through the protocol bridge', () => {
+    const community = '120363000000000005@g.us';
+    const child = '120363000000000009@g.us';
+    const joinedHint = '120363411345804281@g.us';
+    const botPn = '351900000009@s.whatsapp.net';
+    const botLid = '100000000000009@lid';
 
-    await expect(adapter[methodName]('child@g.us', 'community@g.us')).rejects.toThrow(
-      `${methodName} (owned by baileys)`
-    );
-
-    expect(fetchImpl).not.toHaveBeenCalled();
+    function communityWhatsApp() {
+      const linkedParents = new Map<string, string>();
+      const metadata = (jid: string) => ({
+        id: jid,
+        subject: jid === community ? 'Community' : 'Group',
+        owner: botPn,
+        ...(jid === community ? { isCommunity: true } : {}),
+        ...(linkedParents.has(jid) ? { linkedParent: linkedParents.get(jid) } : {}),
+        participants: [{ id: botPn, admin: 'superadmin' as const }]
+      });
+      const answer = async (node: ProtocolNode): Promise<ProtocolNode> => {
+        const id = node.attrs.id ?? '';
+        const operation = Array.isArray(node.content) ? node.content[0] : undefined;
+        if (operation?.tag === 'query') return groupMetadataResultNode(id, metadata(node.attrs.to ?? ''));
+        if (operation?.tag === 'sub_groups') {
+          return {
+            tag: 'iq', attrs: { id, type: 'result', from: node.attrs.to ?? '' },
+            content: [{ tag: 'sub_groups', attrs: {}, content: [...linkedParents.entries()]
+              .filter(([, parent]) => parent === node.attrs.to)
+              .map(([jid]) => ({ tag: 'group', attrs: { id: jid.replace(/@g\.us$/, ''), subject: 'Group' } })) }]
+          };
+        }
+        if (operation?.tag === 'links') {
+          const linked = (operation.content as ProtocolNode[])[0]!;
+          const group = (linked.content as ProtocolNode[])[0]!;
+          linkedParents.set(group.attrs.jid!, node.attrs.to!);
+          return { tag: 'iq', attrs: { id, type: 'result', from: node.attrs.to ?? '' }, content: [operation] };
+        }
+        if (operation?.tag === 'unlink') {
+          const group = (operation.content as ProtocolNode[])[0]!;
+          linkedParents.delete(group.attrs.jid!);
+          return { tag: 'iq', attrs: { id, type: 'result', from: node.attrs.to ?? '' }, content: [operation] };
+        }
+        throw new Error(`unexpected stanza ${JSON.stringify(node)}`);
+      };
+      return { answer, linkedParents };
     }
-  );
 
-  it('refuses Baileys-owned community suggestion reads and mutations without daemon fallback', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
-    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
-    const suggestion = {
-      communityJid: 'community@g.us',
-      childGroupJid: 'child@g.us',
-      creatorJid: 'creator@lid'
-    };
+    function adapterWith(daemon: FakeProtocolDaemon, options: { legacyCommunityLedgerDirectory?: string } = {}) {
+      return new WhatsmeowRpcAdapter(config(), {
+        spawnDaemon: false,
+        fetchImpl: daemon.fetchImpl,
+        identityAddresses: new IdentityAddressTestDouble([{
+          wid: '351900000009@c.us',
+          aliases: ['351900000009@c.us', botPn, botLid],
+          deliveryChatId: botLid,
+          identityId: 'identity:connected-bot'
+        }]),
+        legacyCommunityLedgerDirectory: options.legacyCommunityLedgerDirectory ?? ''
+      });
+    }
 
-    await expect(adapter.listCommunityGroupSuggestions(suggestion.communityJid, 'joined@g.us')).rejects.toThrow(
-      'listCommunityGroupSuggestions (owned by baileys)'
-    );
-    await expect(adapter.rejectCommunityGroupSuggestion(suggestion, 'joined@g.us')).rejects.toThrow(
-      'rejectCommunityGroupSuggestion (owned by baileys)'
-    );
-    expect(fetchImpl).not.toHaveBeenCalled();
+    it('links and unlinks a community subgroup, keeping the mutation ledger in the daemon', async () => {
+      const whatsapp = communityWhatsApp();
+      const daemon = fakeProtocolDaemon({ answer: whatsapp.answer, lid: botLid });
+      const adapter = adapterWith(daemon);
+
+      await adapter.linkCommunityGroup(child, community);
+      expect(whatsapp.linkedParents.get(child)).toBe(community);
+      expect(daemon.sent.filter((node) => (node.content as ProtocolNode[] | undefined)?.[0]?.tag === 'links')).toHaveLength(1);
+      // Every stanza went out as an iq the bridge accepts, with a request id the runtime chose.
+      for (const wire of daemon.wire) {
+        expect(Object.keys(wire.node.attrs).sort()).toEqual(expect.arrayContaining(['id', 'type', 'xmlns', 'to']));
+        expect(wire.timeoutMs).toBeGreaterThan(0);
+      }
+      expect(daemon.ledgerWrites.length).toBeGreaterThan(0);
+      expect(JSON.parse(daemon.state.ledgerPayload!)).toMatchObject({ version: expect.any(Number) });
+
+      await adapter.unlinkCommunityGroup(child, community);
+      expect(whatsapp.linkedParents.has(child)).toBe(false);
+    });
+
+    it('refuses community operations until the daemon is paired, without sending a stanza', async () => {
+      const daemon = fakeProtocolDaemon({ answer: communityWhatsApp().answer, ready: false });
+      const adapter = adapterWith(daemon);
+
+      await expect(adapter.linkCommunityGroup(child, community)).rejects.toBeInstanceOf(TransportProviderUnavailableError);
+      await expect(adapter.listCommunityGroupSuggestions(community, joinedHint))
+        .rejects.toBeInstanceOf(TransportProviderUnavailableError);
+      expect(daemon.sent).toEqual([]);
+    });
+
+    it('lists and rejects community group suggestions through the bridge', async () => {
+      const creator = '120363952630421@lid';
+      let pending = true;
+      const daemon = fakeProtocolDaemon({
+        lid: botLid,
+        answer: (node) => {
+          const id = node.attrs.id ?? '';
+          if (node.attrs.xmlns === 'w:mex') {
+            return {
+              tag: 'iq', attrs: { id, type: 'result' },
+              content: [{ tag: 'result', attrs: {}, content: Buffer.from(JSON.stringify({ data: { xwa2_group_query_by_id: {
+                __typename: 'XWA2CommunityGroup', id: community,
+                sub_group_suggestions: { edges: pending
+                  ? [{ node: { id: child, creator: { id: creator }, subject: { value: 'Ignored' }, is_existing_group: true } }]
+                  : [] }
+              } } })) }]
+            };
+          }
+          const action = (node.content as ProtocolNode[])[0]!;
+          expect(action.tag).toBe('sub_group_suggestions_action');
+          pending = false;
+          return {
+            tag: 'iq', attrs: { id, type: 'result', from: community },
+            content: [{ tag: 'sub_group_suggestions_action', attrs: {}, content: [{ tag: 'reject', attrs: {}, content: [
+              { tag: 'sub_group_suggestion', attrs: { jid: child, creator } }
+            ] }] }]
+          };
+        }
+      });
+      const adapter = adapterWith(daemon);
+
+      const suggestions = await adapter.listCommunityGroupSuggestions(community, joinedHint);
+      expect(suggestions).toEqual([{ communityJid: community, childGroupJid: child, creatorJid: creator }]);
+      await expect(adapter.rejectCommunityGroupSuggestion(suggestions[0]!, joinedHint)).resolves.toMatchObject({ status: expect.any(String) });
+      expect(daemon.sent.map((node) => node.attrs.xmlns)).toContain('w:g2');
+    });
+
+    it('reads a business catalog page and the profile websites through the bridge', async () => {
+      const shop = '351911111111@s.whatsapp.net';
+      const daemon = fakeProtocolDaemon({
+        answer: (node) => {
+          const id = node.attrs.id ?? '';
+          if (node.attrs.xmlns === 'w:biz:catalog') {
+            return { tag: 'iq', attrs: { id, type: 'result' }, content: [{ tag: 'product_catalog', attrs: {}, content: [
+              { tag: 'product', attrs: { is_hidden: 'false' }, content: [
+                { tag: 'id', attrs: {}, content: Buffer.from('p1') },
+                { tag: 'name', attrs: {}, content: Buffer.from('Cake') },
+                { tag: 'url', attrs: {}, content: Buffer.from('https://example.invalid/cake') }
+              ] },
+              { tag: 'product', attrs: { is_hidden: 'true' }, content: [{ tag: 'id', attrs: {}, content: Buffer.from('p2') }] },
+              { tag: 'paging', attrs: {}, content: [{ tag: 'after', attrs: {}, content: 'cursor-2' }] }
+            ] }] };
+          }
+          expect(node.attrs.xmlns).toBe('w:biz');
+          return { tag: 'iq', attrs: { id, type: 'result' }, content: [{ tag: 'business_profile', attrs: {}, content: [
+            { tag: 'profile', attrs: { jid: shop }, content: [{ tag: 'website', attrs: {}, content: Buffer.from('https://example.invalid') }] }
+          ] }] };
+        }
+      });
+      const adapter = adapterWith(daemon);
+
+      await expect(adapter.getBusinessCatalog(shop)).resolves.toEqual({
+        products: [{ id: 'p1', name: 'Cake', description: undefined, url: 'https://example.invalid/cake' }],
+        cursor: 'cursor-2',
+        websites: ['https://example.invalid']
+      });
+      await expect(adapter.getBusinessCatalog(shop, 'cursor-2')).resolves.not.toHaveProperty('websites');
+      expect(daemon.sent.filter((node) => node.attrs.xmlns === 'w:biz')).toHaveLength(1);
+      await expect(adapter.getBusinessCatalog('351911111111@c.us')).rejects.toThrow('authoritative JIDs');
+    });
+
+    it('passes WhatsApp rate limits through as provider rate limits', async () => {
+      const daemon = fakeProtocolDaemon({
+        answer: () => { throw new ProtocolIqError(429, 'rate-overlimit'); }
+      });
+      const adapter = adapterWith(daemon);
+
+      const failure = await adapter.linkCommunityGroup(child, community).catch((error: unknown) => error);
+      expect(findTransportRateLimitError(failure)).toMatchObject({ providerId: 'whatsmeow' });
+    });
+
+    it('reads the former provider ledger until the daemon holds one, then keeps it in the daemon', async () => {
+      const legacyDirectory = await mkdtemp(path.join(os.tmpdir(), 'wabp-legacy-ledger-'));
+      try {
+        const legacy = fileCommunityMutationLedgerStore(() => path.join(legacyDirectory, COMMUNITY_MUTATION_LEDGER_FILENAME));
+        const reads: string[] = [];
+        let daemonPayload: string | undefined;
+        const store = daemonCommunityMutationLedgerStore({
+          read: async () => { reads.push('daemon'); return daemonPayload; },
+          write: async (payload) => { daemonPayload = payload; },
+          legacy
+        });
+        await expect(store.load()).resolves.toBeUndefined();
+        await legacy.save({ version: 3, mutations: [] } as never, () => undefined);
+        await expect(store.load()).resolves.toEqual({ version: 3, mutations: [] });
+        const order: string[] = [];
+        await store.save({ version: 3, mutations: [{ marker: true }] } as never, () => order.push('fence'));
+        expect(order).toEqual(['fence']);
+        await expect(store.load()).resolves.toEqual({ version: 3, mutations: [{ marker: true }] });
+        // The legacy file is never written again.
+        await expect(legacy.load()).resolves.toEqual({ version: 3, mutations: [] });
+        expect(reads.length).toBe(3);
+      } finally {
+        await rm(legacyDirectory, { recursive: true, force: true });
+      }
+    });
   });
 
   it('sends contact cards as host-written vCards through the daemon RPC API', async () => {

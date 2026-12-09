@@ -47,6 +47,7 @@ type protocolIQResponse struct {
 var protocolIQNamespaces = map[string]bool{
 	"w:g2":          true,
 	"abt":           true,
+	"w:biz":         true,
 	"w:biz:catalog": true,
 	"w:mex":         true,
 }
@@ -73,8 +74,10 @@ func (s *Server) handleProtocolIQ(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response, err := client.DangerousInternals().SendIQ(r.Context(), query)
+	// Every IQ error, 429 included, goes back as WhatsApp's own code: the runtime's stanza code
+	// classifies it (a refused create is certainly not created, a throttle is observed) itself.
 	var iqErr *whatsmeow.IQError
-	if errors.As(err, &iqErr) && !isRateOverLimitError(err) {
+	if errors.As(err, &iqErr) {
 		var node *ProtocolNode
 		if iqErr.RawNode != nil {
 			converted := protocolNodeFromBinary(*iqErr.RawNode)

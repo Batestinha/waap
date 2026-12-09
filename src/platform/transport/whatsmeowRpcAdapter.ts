@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createWriteStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,7 +12,18 @@ import {
   groupParticipantIdentityEvidenceSchema,
   type GroupParticipantIdentityEvidence
 } from '../identity/groupParticipantIdentityEvidence';
+import type { IdentityAddressService } from '../identity/identityAddressService';
 import { logger } from '../logging/logger';
+import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
+import { CommunityOperations } from './protocol/communityOperations';
+import {
+  COMMUNITY_MUTATION_LEDGER_FILENAME,
+  daemonCommunityMutationLedgerStore,
+  fileCommunityMutationLedgerStore
+} from './protocol/communityLedgerStores';
+import { createBridgeProtocolSocket, type BridgeIqResponse } from './protocol/bridgeProtocolSocket';
+import type { ProtocolSocket } from './protocol/protocolSocket';
+import { readBusinessCatalog } from './protocol/businessCatalog';
 import { normalizePairingPhoneNumber } from './clientFactory';
 import { acceptedPairingCode } from './pairingCode';
 import { assertStickerSendable, whatsappOutboundMimeType } from './mediaMimeType';
@@ -41,8 +53,10 @@ import type {
   CommunityPendingInviteV4ClearResult,
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
+  CommunitySubgroupLinkOptions,
   CommunitySubgroupLinkProbe,
   CommunitySubgroupLinkRearmResult,
+  CommunitySuggestionOperation,
   CreateCommunityOptions,
   CreatedCommunity,
   CreatedCommunitySubgroupCandidate,
@@ -151,6 +165,15 @@ interface WhatsmeowRpcAdapterOptions {
   nativeGroupMutationPolicy?: NativeGroupMutationPacingPolicyProvider | undefined;
   isIngressOpen?: (() => boolean) | undefined;
   restartRuntime?: (() => void) | undefined;
+  /** Resolves participant identities for community operations. */
+  identityAddresses?: Pick<
+    IdentityAddressService,
+    'resolveStableIdentity' | 'resolveGroupParticipantEvidenceByIdentityId' | 'correlateGroupParticipantEvidence'
+  > | undefined;
+  /** Paces community mutations sent through the protocol bridge. */
+  nativeGroupMutationPacer?: NativeGroupMutationPacer | undefined;
+  /** Where the former provider kept the community mutation ledger, read until the daemon holds one. */
+  legacyCommunityLedgerDirectory?: string | undefined;
 }
 
 const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
@@ -160,6 +183,8 @@ const MESSAGE_HANDLER_DEADLINE_MS = 180_000;
 const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
+/** HTTP allowance on top of a bridged request's own WhatsApp timeout. */
+const WHATSMEOW_PROTOCOL_IQ_HTTP_MARGIN_MS = 5_000;
 const WHATSMEOW_APP_STATE_STATUS_TIMEOUT_MS = 5_000;
 export const WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS = 5_000;
 
@@ -369,6 +394,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private emittedPairingCode: string | undefined;
   private ready = false;
   private readinessKnown = false;
+  /** False from stop() until the next start(): community mutations do not begin or continue then. */
+  private running = true;
+  /** Increases whenever the session starts, stops, disconnects or unpairs; fences community mutations. */
+  private sessionGeneration = 0;
+  private protocolSocketState: { generation: number; socket: ProtocolSocket } | undefined;
+  private readonly identityAddresses: WhatsmeowRpcAdapterOptions['identityAddresses'];
+  private readonly community: CommunityOperations;
   private readonly expectedAccountPhoneNumber: string | undefined;
   private readonly createNewDevice: boolean;
 
@@ -386,10 +418,43 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       ?? defaultNativeGroupMutationPacingPolicy;
     this.isIngressOpen = options.isIngressOpen ?? (() => true);
     this.restartRuntime = options.restartRuntime ?? (() => process.exit(75));
+    this.identityAddresses = options.identityAddresses;
+    const nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
+    const legacyLedgerDirectory = options.legacyCommunityLedgerDirectory ?? config.WA_BAILEYS_AUTH_PATH ?? '';
+    this.community = new CommunityOperations({
+      providerId: 'whatsmeow',
+      lifecycleGeneration: () => this.sessionGeneration,
+      isRunning: () => this.running,
+      requireReadySocket: () => this.requireProtocolSocket(),
+      isCurrentSocket: (socket) => this.ready && this.protocolSocketState?.socket === socket,
+      identityAuthority: () => {
+        if (!this.identityAddresses) {
+          throw new Error('Community participant operations require the runtime IdentityAddressService instance.');
+        }
+        return this.identityAddresses;
+      },
+      rememberGroups: () => undefined,
+      runNativeGroupMutation: (operation) => nativeGroupMutations.run(operation),
+      readTrustedContactPrivacyToken: (_socket, evidence) => this.readTrustedContactPrivacyToken(evidence),
+      ledgerStore: daemonCommunityMutationLedgerStore({
+        read: async () => {
+          const response = await this.request<{ payload?: string | null }>('GET', '/v1/community-mutation-ledger');
+          return typeof response.payload === 'string' ? response.payload : undefined;
+        },
+        write: async (payload) => {
+          await this.request<Record<string, unknown>>('PUT', '/v1/community-mutation-ledger', { payload });
+        },
+        legacy: legacyLedgerDirectory
+          ? fileCommunityMutationLedgerStore(() => join(legacyLedgerDirectory, COMMUNITY_MUTATION_LEDGER_FILENAME))
+          : undefined
+      })
+    });
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
     this.handlers = handlers;
+    this.running = true;
+    this.advanceSessionGeneration();
     await this.ensureDaemon();
     await this.startEventStream();
     const health = await this.request<HealthResponse>('POST', '/v1/start', {
@@ -420,6 +485,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.streamHealthy = false;
     this.ready = false;
     this.readinessKnown = false;
+    this.running = false;
+    this.advanceSessionGeneration();
+    const communityMutations = this.community.pendingMutations();
     if (eventStreamTask && this.eventHandlerContext.getStore() !== true) {
       await eventStreamTask;
       if (this.eventStreamTask === eventStreamTask) {
@@ -430,6 +498,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       await Promise.allSettled([...this.activeHandlers]);
       if (this.pendingDrainTask) await Promise.allSettled([this.pendingDrainTask]);
       await this.messageSequence;
+      // Queued community mutations fail their generation check; let them settle before the daemon stops.
+      await Promise.allSettled([communityMutations]);
     }
     try {
       await this.request<HealthResponse>('POST', '/v1/stop');
@@ -467,9 +537,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       this.readinessKnown = true;
       return;
     }
+    this.advanceSessionGeneration();
     await this.request<HealthResponse>('POST', '/v1/unpair');
     this.ready = false;
     this.readinessKnown = true;
+    this.community.forgetLedgerCache();
   }
 
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
@@ -1219,18 +1291,30 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.request<CommunityLinkedGroup[]>('GET', `/v1/communities/${encodeURIComponent(parentCommunityJid)}/linked-groups`);
   }
 
+  async getBusinessCatalog(wid: string, cursor?: string): Promise<unknown> {
+    const jid = String(wid).trim();
+    if (jid.endsWith('@c.us')) {
+      throw new Error('Business catalogs are read for authoritative JIDs. Route identity addresses through IdentityAddressService.');
+    }
+    return readBusinessCatalog(await this.requireProtocolSocket(), jid, cursor);
+  }
+
+  operateCommunitySuggestions(communityJid: string, hintGroupJid: string, operation: CommunitySuggestionOperation): Promise<unknown> {
+    return this.community.operateCommunitySuggestions(communityJid, hintGroupJid, operation);
+  }
+
   listCommunityGroupSuggestions(
-    _communityJid: string,
-    _joinedSubgroupHintJid: string
+    communityJid: string,
+    joinedSubgroupHintJid: string
   ): Promise<CommunityGroupSuggestion[]> {
-    return this.unsupported('listCommunityGroupSuggestions (owned by baileys)');
+    return this.community.listCommunityGroupSuggestions(communityJid, joinedSubgroupHintJid);
   }
 
   rejectCommunityGroupSuggestion(
-    _suggestion: CommunityGroupSuggestion,
-    _joinedSubgroupHintJid: string
+    suggestion: CommunityGroupSuggestion,
+    joinedSubgroupHintJid: string
   ): Promise<CommunityGroupSuggestionRejectionResult> {
-    return this.unsupported('rejectCommunityGroupSuggestion (owned by baileys)');
+    return this.community.rejectCommunityGroupSuggestion(suggestion, joinedSubgroupHintJid);
   }
 
   async getKnownContacts(): Promise<KnownContact[]> {
@@ -1422,11 +1506,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   createCommunitySubgroupCandidate(
-    _title: string,
-    _parentCommunityJid: string,
-    _creatorEvidence: GroupParticipantIdentityEvidence
+    title: string,
+    parentCommunityJid: string,
+    creatorEvidence: GroupParticipantIdentityEvidence,
+    membershipApprovalMode = false,
+    options: { hidden?: boolean | undefined } = {}
   ): Promise<CreatedCommunitySubgroupCandidate> {
-    return this.unsupported('createCommunitySubgroupCandidate (owned by baileys)');
+    return this.community.createCommunitySubgroupCandidate(
+      title, parentCommunityJid, creatorEvidence, membershipApprovalMode, options
+    );
   }
 
   async createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
@@ -1851,38 +1939,41 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   linkCommunityGroup(
-    _childGroupJid: string,
-    _parentCommunityJid: string,
-    _expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[],
-    _pendingInviteV4ProviderEvidence?: readonly PendingInviteV4ProviderEvidence[]
+    childGroupJid: string,
+    parentCommunityJid: string,
+    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
+    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = [],
+    options: CommunitySubgroupLinkOptions = {}
   ): Promise<void> {
-    return this.unsupported('linkCommunityGroup (owned by baileys)');
+    return this.community.linkCommunityGroup(
+      childGroupJid, parentCommunityJid, expectedParticipantEvidence, pendingInviteV4ProviderEvidence, options
+    );
   }
 
   probeCommunitySubgroupLink(
-    _childGroupJid: string,
-    _parentCommunityJid: string,
-    _expectedParticipantEvidence?: readonly GroupParticipantIdentityEvidence[]
+    childGroupJid: string,
+    parentCommunityJid: string,
+    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = []
   ): Promise<CommunitySubgroupLinkProbe> {
-    return this.unsupported('probeCommunitySubgroupLink (owned by baileys)');
+    return this.community.probeCommunitySubgroupLink(childGroupJid, parentCommunityJid, expectedParticipantEvidence);
   }
 
   rearmNeverAttemptedCommunitySubgroupLink(
-    _childGroupJid: string,
-    _parentCommunityJid: string
+    childGroupJid: string,
+    parentCommunityJid: string
   ): Promise<CommunitySubgroupLinkRearmResult> {
-    return this.unsupported('rearmNeverAttemptedCommunitySubgroupLink (owned by baileys)');
+    return this.community.rearmNeverAttemptedCommunitySubgroupLink(childGroupJid, parentCommunityJid);
   }
 
   clearCommunityPendingInviteV4Participants(
-    _childGroupJid: string,
-    _participantEvidence: readonly GroupParticipantIdentityEvidence[]
+    childGroupJid: string,
+    participantEvidence: readonly GroupParticipantIdentityEvidence[]
   ): Promise<CommunityPendingInviteV4ClearResult> {
-    return this.unsupported('clearCommunityPendingInviteV4Participants (owned by baileys)');
+    return this.community.clearCommunityPendingInviteV4Participants(childGroupJid, participantEvidence);
   }
 
-  unlinkCommunityGroup(_childGroupJid: string, _parentCommunityJid: string): Promise<void> {
-    return this.unsupported('unlinkCommunityGroup (owned by baileys)');
+  unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    return this.community.unlinkCommunityGroup(childGroupJid, parentCommunityJid);
   }
 
   async leaveGroup(chatId: string): Promise<void> {
@@ -2433,6 +2524,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (event.type === 'disconnected') {
       this.readinessKnown = true;
       this.ready = false;
+      this.advanceSessionGeneration();
       await this.handlers.onDisconnected?.(event.reason || event.message || 'disconnected');
     }
   }
@@ -2570,6 +2662,60 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       clearTimeout(timeout);
       callerSignal?.removeEventListener('abort', abortFromCaller);
     }
+  }
+
+  private advanceSessionGeneration(): void {
+    this.sessionGeneration += 1;
+    this.protocolSocketState = undefined;
+  }
+
+  /** The protocol session for the current generation: the daemon's bridge, as the logged-in account. */
+  private async requireProtocolSocket(): Promise<ProtocolSocket> {
+    const generation = this.sessionGeneration;
+    if (this.protocolSocketState?.generation === generation && this.ready) {
+      return this.protocolSocketState.socket;
+    }
+    const health = await this.request<HealthResponse>('GET', '/v1/health', undefined, WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS);
+    if (!health.ready || !health.userJid) {
+      throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
+    }
+    if (generation !== this.sessionGeneration) {
+      throw new TransportProviderUnavailableError('whatsmeow', 'The whatsmeow session changed while it was being opened.');
+    }
+    this.readinessKnown = true;
+    this.ready = true;
+    const socket = createBridgeProtocolSocket({
+      user: { id: health.userJid, ...(health.lid ? { lid: health.lid } : {}) },
+      sendIq: (node, timeoutMs) => this.request<BridgeIqResponse>(
+        'POST',
+        '/v1/protocol/iq',
+        { node, timeoutMs },
+        timeoutMs + WHATSMEOW_PROTOCOL_IQ_HTTP_MARGIN_MS,
+        false,
+        'protocolIq'
+      )
+    });
+    this.protocolSocketState = { generation, socket };
+    return socket;
+  }
+
+  private async readTrustedContactPrivacyToken(
+    evidenceInput: GroupParticipantIdentityEvidence
+  ): Promise<Uint8Array | undefined> {
+    const evidence = groupParticipantIdentityEvidenceSchema.parse(evidenceInput);
+    // IAS selects the storage address WhatsApp itself uses: the current LID when known, else the PN.
+    const storageJid = evidence.providerTargets.whatsmeow;
+    if (!evidence.correlationWids.includes(storageJid)) {
+      throw new Error(
+        `IAS trusted-contact storage JID ${storageJid} is outside identity evidence ${evidence.identityId}.`
+      );
+    }
+    const response = await this.request<{ token?: string | undefined }>(
+      'POST',
+      '/v1/protocol/privacy-token',
+      { jid: storageJid }
+    );
+    return response.token ? new Uint8Array(Buffer.from(response.token, 'base64')) : undefined;
   }
 
   private unsupported(method: string): Promise<never> {

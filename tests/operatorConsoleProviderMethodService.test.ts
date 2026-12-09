@@ -9,15 +9,19 @@ describe('OperatorConsoleProviderMethodService', () => {
     ['pinMessage', 'whatsmeow'],
     ['unpinMessage', 'whatsmeow'],
     ['getCommunityLinkedGroups', 'whatsmeow'],
-    ['listCommunityGroupSuggestions', 'baileys'],
-    ['rejectCommunityGroupSuggestion', 'baileys'],
-    ['createCommunitySubgroupCandidate', 'baileys'],
+    ['listCommunityGroupSuggestions', 'whatsmeow'],
+    ['rejectCommunityGroupSuggestion', 'whatsmeow'],
+    ['createCommunitySubgroupCandidate', 'whatsmeow'],
     ['getGroupMetadataSnapshot', 'whatsmeow'],
     ['claimRequiredGroupCreatorAdd', 'whatsmeow'],
     ['addRequiredGroupCreatorOnce', 'whatsmeow'],
-    ['clearCommunityPendingInviteV4Participants', 'baileys'],
-    ['linkCommunityGroup', 'baileys'],
-    ['unlinkCommunityGroup', 'baileys']
+    ['clearCommunityPendingInviteV4Participants', 'whatsmeow'],
+    ['linkCommunityGroup', 'whatsmeow'],
+    ['unlinkCommunityGroup', 'whatsmeow'],
+    ['probeCommunitySubgroupLink', 'whatsmeow'],
+    ['rearmNeverAttemptedCommunitySubgroupLink', 'whatsmeow'],
+    ['operateCommunitySuggestions', 'whatsmeow'],
+    ['getBusinessCatalog', 'whatsmeow']
   ] as const)(
     'rejects provider policy overrides for fixed-owner %s',
     async (methodName, ownerProviderId) => {
@@ -86,8 +90,10 @@ describe('OperatorConsoleProviderMethodService', () => {
       { methodName: 'operateChat', ownerProviderId: 'whatsmeow' },
       { methodName: 'operateContact', ownerProviderId: 'whatsmeow' },
       { methodName: 'sendNativeWebMessage', ownerProviderId: 'whatsmeow' },
-      { methodName: 'listCommunityGroupSuggestions', ownerProviderId: 'baileys' },
-      { methodName: 'getBusinessCatalog', ownerProviderId: 'baileys' }
+      { methodName: 'listCommunityGroupSuggestions', ownerProviderId: 'whatsmeow' },
+      { methodName: 'getBusinessCatalog', ownerProviderId: 'whatsmeow' }
     ]));
+    // Nothing is fixed to Baileys any more.
+    expect(result.ownership).not.toEqual(expect.arrayContaining([expect.objectContaining({ ownerProviderId: 'baileys' })]));
   });
 });

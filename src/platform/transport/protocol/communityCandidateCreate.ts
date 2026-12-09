@@ -340,13 +340,15 @@ function exactlyOneChild(
   tag: string,
   label: string
 ): { child: BinaryNode; deferredSiblingError?: Error | undefined } {
-  if (!Array.isArray(node.content)) {
+  // No content and an empty child list read the same: decoders differ on which one they return.
+  const content = node.content === undefined ? [] : node.content;
+  if (!Array.isArray(content)) {
     throw new Error(`${label} returned non-node content.`);
   }
   const parsed: BinaryNode[] = [];
   const rawMatches: BinaryNode[] = [];
   let deferredSiblingError: Error | undefined;
-  for (const [index, rawChild] of node.content.entries()) {
+  for (const [index, rawChild] of content.entries()) {
     if (
       rawChild
       && typeof rawChild === 'object'

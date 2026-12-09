@@ -107,7 +107,9 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     expectedAccountPhoneNumber: options.expectedAccountPhoneNumber,
     createNewDevice: options.createNewWhatsmeowDevice,
     nativeGroupMutationPolicy,
-    isIngressOpen: options.isIngressOpen
+    isIngressOpen: options.isIngressOpen,
+    identityAddresses: options.identityAddresses,
+    nativeGroupMutationPacer: featureNativeGroupMutations
   });
   const transport: TransportAdapter = createTransportRouter([
     createWhatsmeowTransportProvider(whatsmeow, options.providerEventModes?.whatsmeow, 'hybrid'),

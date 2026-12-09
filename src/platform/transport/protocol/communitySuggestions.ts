@@ -159,7 +159,7 @@ export async function mutateCommunitySuggestion(
   return { status: 'submitted', childGroupJid };
 }
 
-function buildCommunitySuggestionDecisionIq(requestId: string, suggestion: CommunityGroupSuggestion): BinaryNode {
+export function buildCommunitySuggestionDecisionIq(requestId: string, suggestion: CommunityGroupSuggestion): BinaryNode {
   return buildCommunitySuggestionActionIq({ requestId, suggestion, action: 'approve' });
 }
 

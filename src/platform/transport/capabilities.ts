@@ -186,9 +186,8 @@ export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
   'stop'
 ] as const satisfies readonly TransportMethodName[];
 
+// The community and catalog operations moved to whatsmeow on 12-09; Baileys no longer serves them.
 export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
-  'getBusinessCatalog',
-  'operateCommunitySuggestions',
   'start',
   'stop',
   'requestPairingCode',
@@ -207,12 +206,9 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'getCurrentBotWid',
   'setAccountDisplayName',
   'getKnownGroups',
-  'listCommunityGroupSuggestions',
-  'rejectCommunityGroupSuggestion',
   'getKnownContacts',
   'isKnownContact',
   'createGroup',
-  'createCommunitySubgroupCandidate',
   'createCommunity',
   'getGroupParticipants',
   'getGroupCapabilities',
@@ -230,11 +226,6 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
-  'probeCommunitySubgroupLink',
-  'rearmNeverAttemptedCommunitySubgroupLink',
-  'clearCommunityPendingInviteV4Participants',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup',
   'leaveGroup',
   'sendScheduledEvent'
 ] as const satisfies readonly TransportMethodName[];
@@ -334,6 +325,16 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
 
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   ...WHATSMEOW_NATIVE_METHODS,
+  'getBusinessCatalog',
+  'operateCommunitySuggestions',
+  'listCommunityGroupSuggestions',
+  'rejectCommunityGroupSuggestion',
+  'createCommunitySubgroupCandidate',
+  'probeCommunitySubgroupLink',
+  'rearmNeverAttemptedCommunitySubgroupLink',
+  'clearCommunityPendingInviteV4Participants',
+  'linkCommunityGroup',
+  'unlinkCommunityGroup',
   'voteInPoll',
   'deleteChat',
   'sendScheduledEvent',
@@ -419,6 +420,16 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
 
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   ...WHATSMEOW_NATIVE_METHODS,
+  'getBusinessCatalog',
+  'operateCommunitySuggestions',
+  'listCommunityGroupSuggestions',
+  'rejectCommunityGroupSuggestion',
+  'createCommunitySubgroupCandidate',
+  'probeCommunitySubgroupLink',
+  'rearmNeverAttemptedCommunitySubgroupLink',
+  'clearCommunityPendingInviteV4Participants',
+  'linkCommunityGroup',
+  'unlinkCommunityGroup',
   'voteInPoll',
   'deleteChat',
   'sendScheduledEvent',
@@ -511,18 +522,8 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET = new Set<TransportMetho
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES);
 
-export const BAILEYS_OWNED_TRANSPORT_METHOD_NAMES = [
-  'getBusinessCatalog',
-  'operateCommunitySuggestions',
-  'listCommunityGroupSuggestions',
-  'rejectCommunityGroupSuggestion',
-  'createCommunitySubgroupCandidate',
-  'probeCommunitySubgroupLink',
-  'rearmNeverAttemptedCommunitySubgroupLink',
-  'clearCommunityPendingInviteV4Participants',
-  'linkCommunityGroup',
-  'unlinkCommunityGroup'
-] as const satisfies readonly TransportMethodName[];
+// Every operation Baileys once owned runs on whatsmeow (12-09). Nothing is fixed to Baileys any more.
+export const BAILEYS_OWNED_TRANSPORT_METHOD_NAMES = [] as const satisfies readonly TransportMethodName[];
 
 export const BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(
   BAILEYS_OWNED_TRANSPORT_METHOD_NAMES
@@ -549,7 +550,17 @@ export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
   'reconcileGroupSettings',
   'setGroupDescription',
   'claimRequiredGroupCreatorAdd',
-  'addRequiredGroupCreatorOnce'
+  'addRequiredGroupCreatorOnce',
+  'getBusinessCatalog',
+  'operateCommunitySuggestions',
+  'listCommunityGroupSuggestions',
+  'rejectCommunityGroupSuggestion',
+  'createCommunitySubgroupCandidate',
+  'probeCommunitySubgroupLink',
+  'rearmNeverAttemptedCommunitySubgroupLink',
+  'clearCommunityPendingInviteV4Participants',
+  'linkCommunityGroup',
+  'unlinkCommunityGroup'
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(

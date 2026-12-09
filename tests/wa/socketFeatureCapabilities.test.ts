@@ -15,9 +15,16 @@ import { MockTransportAdapter } from '../support/transportTypes';
 import { createTestGroupControlGovernorRuntime } from '../support/groupControlGovernor';
 
 describe('Feature transport capabilities', () => {
-  it('exposes Baileys-owned community mutations only through Baileys', () => {
-    for (const methodName of BAILEYS_OWNED_TRANSPORT_METHOD_NAMES) {
-      expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName)).toBe(true);
+  it('fixes no operation to Baileys: every former Baileys-only operation is owned by whatsmeow', () => {
+    expect(BAILEYS_OWNED_TRANSPORT_METHOD_NAMES).toEqual([]);
+    for (const methodName of [
+      'getBusinessCatalog', 'operateCommunitySuggestions', 'listCommunityGroupSuggestions',
+      'rejectCommunityGroupSuggestion', 'createCommunitySubgroupCandidate', 'probeCommunitySubgroupLink',
+      'rearmNeverAttemptedCommunitySubgroupLink', 'clearCommunityPendingInviteV4Participants',
+      'linkCommunityGroup', 'unlinkCommunityGroup'
+    ] as const) {
+      expect(transportMethodOwnerProviderId(methodName), methodName).toBe('whatsmeow');
+      expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has(methodName), methodName).toBe(false);
     }
   });
 
@@ -115,15 +122,15 @@ describe('Feature transport capabilities', () => {
     });
   });
 
-  it('routes community suggestion reads and rejections only to Baileys with no provider fallback', async () => {
+  it('routes community suggestion reads and rejections only to whatsmeow with no provider fallback', async () => {
     const whatsmeow = new MockTransportAdapter('whatsmeow@mock');
     const baileys = new MockTransportAdapter('baileys@mock');
-    const whatsmeowList = vi.spyOn(whatsmeow, 'listCommunityGroupSuggestions');
-    const whatsmeowReject = vi.spyOn(whatsmeow, 'rejectCommunityGroupSuggestion');
-    const baileysList = vi.spyOn(baileys, 'listCommunityGroupSuggestions')
-      .mockRejectedValue(new TransportProviderUnavailableError('baileys', 'baileys list unavailable'));
-    const baileysReject = vi.spyOn(baileys, 'rejectCommunityGroupSuggestion')
-      .mockRejectedValue(new TransportProviderUnavailableError('baileys', 'baileys reject unavailable'));
+    const baileysList = vi.spyOn(baileys, 'listCommunityGroupSuggestions');
+    const baileysReject = vi.spyOn(baileys, 'rejectCommunityGroupSuggestion');
+    const whatsmeowList = vi.spyOn(whatsmeow, 'listCommunityGroupSuggestions')
+      .mockRejectedValue(new TransportProviderUnavailableError('whatsmeow', 'whatsmeow list unavailable'));
+    const whatsmeowReject = vi.spyOn(whatsmeow, 'rejectCommunityGroupSuggestion')
+      .mockRejectedValue(new TransportProviderUnavailableError('whatsmeow', 'whatsmeow reject unavailable'));
     const advertised = transportCapabilitySet([
       'start',
       'stop',
@@ -145,13 +152,13 @@ describe('Feature transport capabilities', () => {
     };
 
     await expect(transport.listCommunityGroupSuggestions(suggestion.communityJid, 'joined@g.us'))
-      .rejects.toThrow('baileys list unavailable');
+      .rejects.toThrow('whatsmeow list unavailable');
     await expect(transport.rejectCommunityGroupSuggestion(suggestion, 'joined@g.us'))
-      .rejects.toThrow('baileys reject unavailable');
+      .rejects.toThrow('whatsmeow reject unavailable');
 
-    expect(baileysList).toHaveBeenCalledOnce();
-    expect(baileysReject).toHaveBeenCalledOnce();
-    expect(whatsmeowList).not.toHaveBeenCalled();
-    expect(whatsmeowReject).not.toHaveBeenCalled();
+    expect(whatsmeowList).toHaveBeenCalledOnce();
+    expect(whatsmeowReject).toHaveBeenCalledOnce();
+    expect(baileysList).not.toHaveBeenCalled();
+    expect(baileysReject).not.toHaveBeenCalled();
   });
 });

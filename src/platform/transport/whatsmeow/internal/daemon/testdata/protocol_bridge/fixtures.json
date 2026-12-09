@@ -1,0 +1,1670 @@
+{
+  "generatedBy": "ops/parity/protocol-bridge-fixtures.ts with @whiskeysockets/baileys 7.0.0-rc14 (patched)",
+  "requests": {
+    "linkedGroupsRead": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "get",
+          "xmlns": "w:g2",
+          "to": "120363000000000001@g.us"
+        },
+        "children": [
+          {
+            "tag": "sub_groups",
+            "attrs": {}
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EKRbtMxH6/wkSA2MAAAAAAAEc+AH4AfwKc3ViX2dyb3Vwcw==",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "get",
+          "text": false,
+          "bytes": "APgD/AF4BCk="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAARw="
+        }
+      ]
+    },
+    "link": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "120363000000000001@g.us"
+        },
+        "children": [
+          {
+            "tag": "links",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "link",
+                "attrs": {
+                  "link_type": "sub_group"
+                },
+                "children": [
+                  {
+                    "tag": "group",
+                    "attrs": {
+                      "jid": "120363000000000002@g.us"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6/wkSA2MAAAAAAAEc+AH4AvwFbGlua3P4AfgE/ARsaW5r/AlsaW5rX3R5cGX8CXN1Yl9ncm91cPgB+APsqgz6/wkSA2MAAAAAAAIc",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAARw="
+        },
+        {
+          "key": "link_type",
+          "value": "sub_group",
+          "text": false,
+          "bytes": "APgD/AF4/AlsaW5rX3R5cGX8CXN1Yl9ncm91cA=="
+        },
+        {
+          "key": "jid",
+          "value": "120363000000000002@g.us",
+          "text": false,
+          "bytes": "APgD/AF4DPr/CRIDYwAAAAAAAhw="
+        }
+      ]
+    },
+    "linkHidden": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "120363000000000001@g.us"
+        },
+        "children": [
+          {
+            "tag": "links",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "link",
+                "attrs": {
+                  "link_type": "sub_group"
+                },
+                "children": [
+                  {
+                    "tag": "group",
+                    "attrs": {
+                      "jid": "120363000000000002@g.us"
+                    },
+                    "children": [
+                      {
+                        "tag": "hidden_group",
+                        "attrs": {}
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6/wkSA2MAAAAAAAEc+AH4AvwFbGlua3P4AfgE/ARsaW5r/AlsaW5rX3R5cGX8CXN1Yl9ncm91cPgB+ATsqgz6/wkSA2MAAAAAAAIc+AH4AfwMaGlkZGVuX2dyb3Vw",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAARw="
+        },
+        {
+          "key": "link_type",
+          "value": "sub_group",
+          "text": false,
+          "bytes": "APgD/AF4/AlsaW5rX3R5cGX8CXN1Yl9ncm91cA=="
+        },
+        {
+          "key": "jid",
+          "value": "120363000000000002@g.us",
+          "text": false,
+          "bytes": "APgD/AF4DPr/CRIDYwAAAAAAAhw="
+        }
+      ]
+    },
+    "unlink": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "120363000000000001@g.us"
+        },
+        "children": [
+          {
+            "tag": "unlink",
+            "attrs": {
+              "unlink_type": "sub_group"
+            },
+            "children": [
+              {
+                "tag": "group",
+                "attrs": {
+                  "jid": "120363000000000002@g.us"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6/wkSA2MAAAAAAAEc+AH4BPwGdW5saW5r/At1bmxpbmtfdHlwZfwJc3ViX2dyb3Vw+AH4A+yqDPr/CRIDYwAAAAAAAhw=",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAARw="
+        },
+        {
+          "key": "unlink_type",
+          "value": "sub_group",
+          "text": false,
+          "bytes": "APgD/AF4/At1bmxpbmtfdHlwZfwJc3ViX2dyb3Vw"
+        },
+        {
+          "key": "jid",
+          "value": "120363000000000002@g.us",
+          "text": false,
+          "bytes": "APgD/AF4DPr/CRIDYwAAAAAAAhw="
+        }
+      ]
+    },
+    "pendingInviteClear": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "120363000000000002@g.us"
+        },
+        "children": [
+          {
+            "tag": "revoke",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "participant",
+                "attrs": {
+                  "jid": "100000000000021@lid"
+                }
+              },
+              {
+                "tag": "participant",
+                "attrs": {
+                  "jid": "351900000001@s.whatsapp.net"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6/wkSA2MAAAAAAAIc+AH4AvwGcmV2b2tl+AL4AwUM+v+IEAAAAAAAAh92+AMFDPr/BjUZAAAAAQM=",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000002@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAAhw="
+        },
+        {
+          "key": "jid",
+          "value": "100000000000021@lid",
+          "text": false,
+          "bytes": "APgD/AF4DPr/iBAAAAAAAAIfdg=="
+        },
+        {
+          "key": "jid",
+          "value": "351900000001@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4DPr/BjUZAAAAAQM="
+        }
+      ]
+    },
+    "suggestionsList": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "get",
+          "to": "@s.whatsapp.net",
+          "xmlns": "w:mex"
+        },
+        "children": [
+          {
+            "tag": "query",
+            "attrs": {
+              "query_id": "23972005349071865"
+            },
+            "bytes": "eyJ2YXJpYWJsZXMiOnsiZ3JvdXBfaWQiOiIxMjAzNjMwMDAwMDAwMDAwMDFAZy51cyIsInF1ZXJ5X2NvbnRleHQiOiJJTlRFUkFDVElWRSIsInN1Yl9ncm91cF9oaW50X2lkIjoiMTIwMzYzMDAwMDAwMDAwMDAyQGcudXMifX0="
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EKRH6AAMW/AV3Om1lePgB+ARt/AhxdWVyeV9pZP+JI5cgBTSQcYZf/IB7InZhcmlhYmxlcyI6eyJncm91cF9pZCI6IjEyMDM2MzAwMDAwMDAwMDAwMUBnLnVzIiwicXVlcnlfY29udGV4dCI6IklOVEVSQUNUSVZFIiwic3ViX2dyb3VwX2hpbnRfaWQiOiIxMjAzNjMwMDAwMDAwMDAwMDJAZy51cyJ9fQ==",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "get",
+          "text": false,
+          "bytes": "APgD/AF4BCk="
+        },
+        {
+          "key": "to",
+          "value": "@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4EfoAAw=="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:mex",
+          "text": false,
+          "bytes": "APgD/AF4FvwFdzptZXg="
+        },
+        {
+          "key": "query_id",
+          "value": "23972005349071865",
+          "text": false,
+          "bytes": "APgD/AF4/AhxdWVyeV9pZP+JI5cgBTSQcYZf"
+        }
+      ]
+    },
+    "suggestionReject": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "120363000000000001@g.us"
+        },
+        "children": [
+          {
+            "tag": "sub_group_suggestions_action",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "reject",
+                "attrs": {},
+                "children": [
+                  {
+                    "tag": "sub_group_suggestion",
+                    "attrs": {
+                      "creator": "100000000000031@lid",
+                      "jid": "120363000000000002@g.us"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6/wkSA2MAAAAAAAEc+AH4Avwcc3ViX2dyb3VwX3N1Z2dlc3Rpb25zX2FjdGlvbvgB+ALtAPgB+AX8FHN1Yl9ncm91cF9zdWdnZXN0aW9u7Kb6/4gQAAAAAAADH3YM+v8JEgNjAAAAAAACHA==",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAARw="
+        },
+        {
+          "key": "creator",
+          "value": "100000000000031@lid",
+          "text": false,
+          "bytes": "APgD/AF47Kb6/4gQAAAAAAADH3Y="
+        },
+        {
+          "key": "jid",
+          "value": "120363000000000002@g.us",
+          "text": false,
+          "bytes": "APgD/AF4DPr/CRIDYwAAAAAAAhw="
+        }
+      ]
+    },
+    "suggestionApprove": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "120363000000000001@g.us"
+        },
+        "children": [
+          {
+            "tag": "sub_group_suggestions_action",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "approve",
+                "attrs": {},
+                "children": [
+                  {
+                    "tag": "sub_group_suggestion",
+                    "attrs": {
+                      "creator": "100000000000031@lid",
+                      "jid": "120363000000000002@g.us"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6/wkSA2MAAAAAAAEc+AH4Avwcc3ViX2dyb3VwX3N1Z2dlc3Rpb25zX2FjdGlvbvgB+AL8B2FwcHJvdmX4AfgF/BRzdWJfZ3JvdXBfc3VnZ2VzdGlvbuym+v+IEAAAAAAAAx92DPr/CRIDYwAAAAAAAhw=",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAARw="
+        },
+        {
+          "key": "creator",
+          "value": "100000000000031@lid",
+          "text": false,
+          "bytes": "APgD/AF47Kb6/4gQAAAAAAADH3Y="
+        },
+        {
+          "key": "jid",
+          "value": "120363000000000002@g.us",
+          "text": false,
+          "bytes": "APgD/AF4DPr/CRIDYwAAAAAAAhw="
+        }
+      ]
+    },
+    "suggestionSubmit": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "120363000000000001@g.us"
+        },
+        "children": [
+          {
+            "tag": "sub_group_suggestion",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "group",
+                "attrs": {
+                  "jid": "120363000000000003@g.us"
+                },
+                "children": [
+                  {
+                    "tag": "hidden_group",
+                    "attrs": {}
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6/wkSA2MAAAAAAAEc+AH4AvwUc3ViX2dyb3VwX3N1Z2dlc3Rpb274AfgE7KoM+v8JEgNjAAAAAAADHPgB+AH8DGhpZGRlbl9ncm91cA==",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAARw="
+        },
+        {
+          "key": "jid",
+          "value": "120363000000000003@g.us",
+          "text": false,
+          "bytes": "APgD/AF4DPr/CRIDYwAAAAAAAxw="
+        }
+      ]
+    },
+    "suggestionCreate": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "120363000000000001@g.us"
+        },
+        "children": [
+          {
+            "tag": "sub_group_suggestion",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "subject",
+                "attrs": {},
+                "bytes": "Rml4dHVyZSBzdWJncm91cCDinJM="
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6/wkSA2MAAAAAAAEc+AH4AvwUc3ViX2dyb3VwX3N1Z2dlc3Rpb274AfgC7H/8FEZpeHR1cmUgc3ViZ3JvdXAg4pyT",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAARw="
+        }
+      ]
+    },
+    "candidateCreate": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "@g.us"
+        },
+        "children": [
+          {
+            "tag": "create",
+            "attrs": {
+              "subject": "Fixture event 12/12",
+              "key": "3EB0A1B2C3D4E5F60718"
+            },
+            "children": [
+              {
+                "tag": "participant",
+                "attrs": {
+                  "jid": "351900000001@s.whatsapp.net"
+                },
+                "children": [
+                  {
+                    "tag": "privacy",
+                    "attrs": {},
+                    "bytes": "AQID+vv8"
+                  }
+                ]
+              },
+              {
+                "tag": "linked_parent",
+                "attrs": {
+                  "jid": "120363000000000001@g.us"
+                }
+              },
+              {
+                "tag": "hidden_group",
+                "attrs": {}
+              },
+              {
+                "tag": "membership_approval_mode",
+                "attrs": {},
+                "children": [
+                  {
+                    "tag": "group_join",
+                    "attrs": {
+                      "state": "on"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6ABz4AfgG70zsf/wTRml4dHVyZSBldmVudCAxMi8xMp77Cj6wobLD1OX2Bxj4BPgEBQz6/wY1GQAAAAED+AH4AuL8BgECA/r7/PgD/A1saW5rZWRfcGFyZW50DPr/CRIDYwAAAAAAARz4AfwMaGlkZGVuX2dyb3Vw+AL8GG1lbWJlcnNoaXBfYXBwcm92YWxfbW9kZfgB+AP8Cmdyb3VwX2pvaW7Q/AJvbg==",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "@g.us",
+          "text": false,
+          "bytes": "APgD/AF4EfoAHA=="
+        },
+        {
+          "key": "subject",
+          "value": "Fixture event 12/12",
+          "text": false,
+          "bytes": "APgD/AF47H/8E0ZpeHR1cmUgZXZlbnQgMTIvMTI="
+        },
+        {
+          "key": "key",
+          "value": "3EB0A1B2C3D4E5F60718",
+          "text": false,
+          "bytes": "APgD/AF4nvsKPrChssPU5fYHGA=="
+        },
+        {
+          "key": "jid",
+          "value": "351900000001@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4DPr/BjUZAAAAAQM="
+        },
+        {
+          "key": "jid",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4DPr/CRIDYwAAAAAAARw="
+        },
+        {
+          "key": "state",
+          "value": "on",
+          "text": false,
+          "bytes": "APgD/AF40PwCb24="
+        }
+      ]
+    },
+    "candidateCreatePlain": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "id": "41234.5678-12",
+          "type": "set",
+          "xmlns": "w:g2",
+          "to": "@g.us"
+        },
+        "children": [
+          {
+            "tag": "create",
+            "attrs": {
+              "subject": "Plain",
+              "key": "3EB0FFFFFFFFFFFFFFFF"
+            },
+            "children": [
+              {
+                "tag": "participant",
+                "attrs": {
+                  "jid": "351900000001@s.whatsapp.net"
+                }
+              },
+              {
+                "tag": "linked_parent",
+                "attrs": {
+                  "jid": "120363000000000001@g.us"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGQj/h0EjS1Z4oS8EWhbtMxH6ABz4AfgG70zsf/wFUGxhaW6e+wo+sP//////////+AL4AwUM+v8GNRkAAAABA/gD/A1saW5rZWRfcGFyZW50DPr/CRIDYwAAAAAAARw=",
+      "pieces": [
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "type",
+          "value": "set",
+          "text": false,
+          "bytes": "APgD/AF4BFo="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "@g.us",
+          "text": false,
+          "bytes": "APgD/AF4EfoAHA=="
+        },
+        {
+          "key": "subject",
+          "value": "Plain",
+          "text": false,
+          "bytes": "APgD/AF47H/8BVBsYWlu"
+        },
+        {
+          "key": "key",
+          "value": "3EB0FFFFFFFFFFFFFFFF",
+          "text": false,
+          "bytes": "APgD/AF4nvsKPrD//////////w=="
+        },
+        {
+          "key": "jid",
+          "value": "351900000001@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4DPr/BjUZAAAAAQM="
+        },
+        {
+          "key": "jid",
+          "value": "120363000000000001@g.us",
+          "text": false,
+          "bytes": "APgD/AF4DPr/CRIDYwAAAAAAARw="
+        }
+      ]
+    },
+    "groupMetadata": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "type": "get",
+          "xmlns": "w:g2",
+          "to": "120363000000000002@g.us",
+          "id": "41234.5678-12"
+        },
+        "children": [
+          {
+            "tag": "query",
+            "attrs": {
+              "request": "interactive"
+            }
+          }
+        ]
+      },
+      "baileys": "APgKGQQpFu0zEfr/CRIDYwAAAAAAAhwI/4dBI0tWeKEv+AH4A23tx+U=",
+      "pieces": [
+        {
+          "key": "type",
+          "value": "get",
+          "text": false,
+          "bytes": "APgD/AF4BCk="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:g2",
+          "text": false,
+          "bytes": "APgD/AF4Fu0z"
+        },
+        {
+          "key": "to",
+          "value": "120363000000000002@g.us",
+          "text": false,
+          "bytes": "APgD/AF4Efr/CRIDYwAAAAAAAhw="
+        },
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "request",
+          "value": "interactive",
+          "text": false,
+          "bytes": "APgD/AF47cfl"
+        }
+      ]
+    },
+    "catalog": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "to": "@s.whatsapp.net",
+          "type": "get",
+          "xmlns": "w:biz:catalog",
+          "id": "41234.5678-12"
+        },
+        "children": [
+          {
+            "tag": "product_catalog",
+            "attrs": {
+              "jid": "351911111111@s.whatsapp.net",
+              "allow_shop_source": "true"
+            },
+            "children": [
+              {
+                "tag": "limit",
+                "attrs": {},
+                "bytes": "MjA="
+              },
+              {
+                "tag": "width",
+                "attrs": {},
+                "bytes": "MTAw"
+              },
+              {
+                "tag": "height",
+                "attrs": {},
+                "bytes": "MTAw"
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGRH6AAMEKRb8DXc6Yml6OmNhdGFsb2cI/4dBI0tWeKEv+AH4BvwPcHJvZHVjdF9jYXRhbG9nDPr/BjUZEREREQP8EWFsbG93X3Nob3Bfc291cmNlm/gD+AL8BWxpbWl0/AIyMPgC7dX8AzEwMPgC7bD8AzEwMA==",
+      "pieces": [
+        {
+          "key": "to",
+          "value": "@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4EfoAAw=="
+        },
+        {
+          "key": "type",
+          "value": "get",
+          "text": false,
+          "bytes": "APgD/AF4BCk="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:biz:catalog",
+          "text": false,
+          "bytes": "APgD/AF4FvwNdzpiaXo6Y2F0YWxvZw=="
+        },
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "jid",
+          "value": "351911111111@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4DPr/BjUZEREREQM="
+        },
+        {
+          "key": "allow_shop_source",
+          "value": "true",
+          "text": false,
+          "bytes": "APgD/AF4/BFhbGxvd19zaG9wX3NvdXJjZZs="
+        }
+      ]
+    },
+    "catalogCursorText": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "to": "@s.whatsapp.net",
+          "type": "get",
+          "xmlns": "w:biz:catalog",
+          "id": "41234.5678-12"
+        },
+        "children": [
+          {
+            "tag": "product_catalog",
+            "attrs": {
+              "jid": "351911111111@s.whatsapp.net",
+              "allow_shop_source": "true"
+            },
+            "children": [
+              {
+                "tag": "limit",
+                "attrs": {},
+                "bytes": "MjA="
+              },
+              {
+                "tag": "width",
+                "attrs": {},
+                "bytes": "MTAw"
+              },
+              {
+                "tag": "height",
+                "attrs": {},
+                "bytes": "MTAw"
+              },
+              {
+                "tag": "after",
+                "attrs": {},
+                "text": "AQHRmixedCursor_1"
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGRH6AAMEKRb8DXc6Yml6OmNhdGFsb2cI/4dBI0tWeKEv+AH4BvwPcHJvZHVjdF9jYXRhbG9nDPr/BjUZEREREQP8EWFsbG93X3Nob3Bfc291cmNlm/gE+AL8BWxpbWl0/AIyMPgC7dX8AzEwMPgC7bD8AzEwMPgC/AVhZnRlcvwRQVFIUm1peGVkQ3Vyc29yXzE=",
+      "pieces": [
+        {
+          "key": "to",
+          "value": "@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4EfoAAw=="
+        },
+        {
+          "key": "type",
+          "value": "get",
+          "text": false,
+          "bytes": "APgD/AF4BCk="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:biz:catalog",
+          "text": false,
+          "bytes": "APgD/AF4FvwNdzpiaXo6Y2F0YWxvZw=="
+        },
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "jid",
+          "value": "351911111111@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4DPr/BjUZEREREQM="
+        },
+        {
+          "key": "allow_shop_source",
+          "value": "true",
+          "text": false,
+          "bytes": "APgD/AF4/BFhbGxvd19zaG9wX3NvdXJjZZs="
+        },
+        {
+          "key": "",
+          "value": "AQHRmixedCursor_1",
+          "text": true,
+          "bytes": "APgC/AF4/BFBUUhSbWl4ZWRDdXJzb3JfMQ=="
+        }
+      ]
+    },
+    "catalogCursorHex": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "to": "@s.whatsapp.net",
+          "type": "get",
+          "xmlns": "w:biz:catalog",
+          "id": "41234.5678-12"
+        },
+        "children": [
+          {
+            "tag": "product_catalog",
+            "attrs": {
+              "jid": "351911111111@s.whatsapp.net",
+              "allow_shop_source": "true"
+            },
+            "children": [
+              {
+                "tag": "limit",
+                "attrs": {},
+                "bytes": "MjA="
+              },
+              {
+                "tag": "width",
+                "attrs": {},
+                "bytes": "MTAw"
+              },
+              {
+                "tag": "height",
+                "attrs": {},
+                "bytes": "MTAw"
+              },
+              {
+                "tag": "after",
+                "attrs": {},
+                "text": "ABCDEF0123"
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGRH6AAMEKRb8DXc6Yml6OmNhdGFsb2cI/4dBI0tWeKEv+AH4BvwPcHJvZHVjdF9jYXRhbG9nDPr/BjUZEREREQP8EWFsbG93X3Nob3Bfc291cmNlm/gE+AL8BWxpbWl0/AIyMPgC7dX8AzEwMPgC7bD8AzEwMPgC/AVhZnRlcvsFq83vASM=",
+      "pieces": [
+        {
+          "key": "to",
+          "value": "@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4EfoAAw=="
+        },
+        {
+          "key": "type",
+          "value": "get",
+          "text": false,
+          "bytes": "APgD/AF4BCk="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:biz:catalog",
+          "text": false,
+          "bytes": "APgD/AF4FvwNdzpiaXo6Y2F0YWxvZw=="
+        },
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "jid",
+          "value": "351911111111@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4DPr/BjUZEREREQM="
+        },
+        {
+          "key": "allow_shop_source",
+          "value": "true",
+          "text": false,
+          "bytes": "APgD/AF4/BFhbGxvd19zaG9wX3NvdXJjZZs="
+        },
+        {
+          "key": "",
+          "value": "ABCDEF0123",
+          "text": true,
+          "bytes": "APgC/AF4+wWrze8BIw=="
+        }
+      ]
+    },
+    "businessProfile": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "to": "@s.whatsapp.net",
+          "xmlns": "w:biz",
+          "type": "get",
+          "id": "41234.5678-12"
+        },
+        "children": [
+          {
+            "tag": "business_profile",
+            "attrs": {
+              "v": "244"
+            },
+            "children": [
+              {
+                "tag": "profile",
+                "attrs": {
+                  "jid": "351911111111@s.whatsapp.net"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "baileys": "APgKGRH6AAMW7HgEKQj/h0EjS1Z4oS/4AfgE7CNR/4IkT/gB+ANlDPr/BjUZEREREQM=",
+      "pieces": [
+        {
+          "key": "to",
+          "value": "@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4EfoAAw=="
+        },
+        {
+          "key": "xmlns",
+          "value": "w:biz",
+          "text": false,
+          "bytes": "APgD/AF4Fux4"
+        },
+        {
+          "key": "type",
+          "value": "get",
+          "text": false,
+          "bytes": "APgD/AF4BCk="
+        },
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "v",
+          "value": "244",
+          "text": false,
+          "bytes": "APgD/AF4Uf+CJE8="
+        },
+        {
+          "key": "jid",
+          "value": "351911111111@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4DPr/BjUZEREREQM="
+        }
+      ]
+    },
+    "historyPropsAccount": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "to": "@s.whatsapp.net",
+          "xmlns": "abt",
+          "type": "get",
+          "id": "41234.5678-12"
+        },
+        "children": [
+          {
+            "tag": "props",
+            "attrs": {
+              "protocol": "1"
+            }
+          }
+        ]
+      },
+      "baileys": "APgKGRH6AAMW7O8EKQj/h0EjS1Z4oS/4AfgDXOwDVQ==",
+      "pieces": [
+        {
+          "key": "to",
+          "value": "@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4EfoAAw=="
+        },
+        {
+          "key": "xmlns",
+          "value": "abt",
+          "text": false,
+          "bytes": "APgD/AF4Fuzv"
+        },
+        {
+          "key": "type",
+          "value": "get",
+          "text": false,
+          "bytes": "APgD/AF4BCk="
+        },
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "protocol",
+          "value": "1",
+          "text": false,
+          "bytes": "APgD/AF47ANV"
+        }
+      ]
+    },
+    "historyPropsGroup": {
+      "wire": {
+        "tag": "iq",
+        "attrs": {
+          "to": "@s.whatsapp.net",
+          "xmlns": "abt",
+          "type": "get",
+          "id": "41234.5678-12"
+        },
+        "children": [
+          {
+            "tag": "props",
+            "attrs": {
+              "group": "120363000000000002@g.us"
+            }
+          }
+        ]
+      },
+      "baileys": "APgKGRH6AAMW7O8EKQj/h0EjS1Z4oS/4AfgDXOyq+v8JEgNjAAAAAAACHA==",
+      "pieces": [
+        {
+          "key": "to",
+          "value": "@s.whatsapp.net",
+          "text": false,
+          "bytes": "APgD/AF4EfoAAw=="
+        },
+        {
+          "key": "xmlns",
+          "value": "abt",
+          "text": false,
+          "bytes": "APgD/AF4Fuzv"
+        },
+        {
+          "key": "type",
+          "value": "get",
+          "text": false,
+          "bytes": "APgD/AF4BCk="
+        },
+        {
+          "key": "id",
+          "value": "41234.5678-12",
+          "text": false,
+          "bytes": "APgD/AF4CP+HQSNLVnihLw=="
+        },
+        {
+          "key": "group",
+          "value": "120363000000000002@g.us",
+          "text": false,
+          "bytes": "APgD/AF47Kr6/wkSA2MAAAAAAAIc"
+        }
+      ]
+    }
+  },
+  "responses": {
+    "groupMetadata": {
+      "bytes": "APgIGQb6/wkSA2MAAAAAAAIcCP+HQSNLVnihLwQU+AH4EuyqCP8JEgNjAAAAAAAC7Kb6/wY1GQAAAAEDPP8FFwAAAADsf/wLRml4dHVyZSDinJPs7v8FFwAAAAHtFvr/iBAAAAAAAAIfdu3GovwPYWRkcmVzc2luZ19tb2RldvgK+AcFDPr/iBAAAAAAAAIfdvwMcGhvbmVfbnVtYmVy+v8GNRkAAAABAwTslPgHBQz6/4gQAAAAAAACL3YE7Fb8CWpvaW5fdGltZf8FFwAAAQD4AwUM9wAM/wY1GQAAAAP4CLcI+wirze8BI0VniRr/BRcAAAACBfr/iBAAAAAAAAIfdvgB+ALtdfweQSBkZXNjcmlwdGlvbiB3aXRoIMOpbW9qaSDwn46J+AP8DWxpbmtlZF9wYXJlbnQM+v8JEgNjAAAAAAABHPgC/BhtZW1iZXJzaGlwX2FwcHJvdmFsX21vZGX4AfgD/Apncm91cF9qb2lu0PwCb274A+3Iu/+DhkAP+ALsPPwOYWxsX21lbWJlcl9hZGT4AvwfbWVtYmVyX3NoYXJlX2dyb3VwX2hpc3RvcnlfbW9kZfwQYWxsX21lbWJlcl9zaGFyZfgB7QI=",
+      "decoded": {
+        "tag": "iq",
+        "attrs": {
+          "from": "120363000000000002@g.us",
+          "id": "41234.5678-12",
+          "type": "result"
+        },
+        "children": [
+          {
+            "tag": "group",
+            "attrs": {
+              "id": "120363000000000002",
+              "creator": "351900000001@s.whatsapp.net",
+              "creation": "1700000000",
+              "subject": "Fixture ✓",
+              "s_t": "1700000001",
+              "s_o": "100000000000021@lid",
+              "size": "3",
+              "addressing_mode": "lid"
+            },
+            "children": [
+              {
+                "tag": "participant",
+                "attrs": {
+                  "jid": "100000000000021@lid",
+                  "phone_number": "351900000001@s.whatsapp.net",
+                  "type": "superadmin"
+                }
+              },
+              {
+                "tag": "participant",
+                "attrs": {
+                  "jid": "100000000000022@lid",
+                  "type": "admin",
+                  "join_time": "1700000100"
+                }
+              },
+              {
+                "tag": "participant",
+                "attrs": {
+                  "jid": "351900000003:12@s.whatsapp.net"
+                }
+              },
+              {
+                "tag": "description",
+                "attrs": {
+                  "id": "ABCDEF0123456789",
+                  "t": "1700000002",
+                  "participant": "100000000000021@lid"
+                },
+                "children": [
+                  {
+                    "tag": "body",
+                    "attrs": {},
+                    "bytes": "QSBkZXNjcmlwdGlvbiB3aXRoIMOpbW9qaSDwn46J"
+                  }
+                ]
+              },
+              {
+                "tag": "linked_parent",
+                "attrs": {
+                  "jid": "120363000000000001@g.us"
+                }
+              },
+              {
+                "tag": "membership_approval_mode",
+                "attrs": {},
+                "children": [
+                  {
+                    "tag": "group_join",
+                    "attrs": {
+                      "state": "on"
+                    }
+                  }
+                ]
+              },
+              {
+                "tag": "ephemeral",
+                "attrs": {
+                  "expiration": "86400"
+                }
+              },
+              {
+                "tag": "member_add_mode",
+                "attrs": {},
+                "bytes": "YWxsX21lbWJlcl9hZGQ="
+              },
+              {
+                "tag": "member_share_group_history_mode",
+                "attrs": {},
+                "bytes": "YWxsX21lbWJlcl9zaGFyZQ=="
+              },
+              {
+                "tag": "announcement",
+                "attrs": {}
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "linkResult": {
+      "bytes": "APgIGQb6/wkSA2MAAAAAAAEcCP+HQSNLVnihLwQU+AH4AvwFbGlua3P4AfgE/ARsaW5r/AlsaW5rX3R5cGX8CXN1Yl9ncm91cPgB+ATsqgz6/wkSA2MAAAAAAAIc+AL4BQUM+v+IEAAAAAAAAj92qP+CQD/4AfwMaGlkZGVuX2dyb3Vw",
+      "decoded": {
+        "tag": "iq",
+        "attrs": {
+          "from": "120363000000000001@g.us",
+          "id": "41234.5678-12",
+          "type": "result"
+        },
+        "children": [
+          {
+            "tag": "links",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "link",
+                "attrs": {
+                  "link_type": "sub_group"
+                },
+                "children": [
+                  {
+                    "tag": "group",
+                    "attrs": {
+                      "jid": "120363000000000002@g.us"
+                    },
+                    "children": [
+                      {
+                        "tag": "participant",
+                        "attrs": {
+                          "jid": "100000000000023@lid",
+                          "error": "403"
+                        }
+                      },
+                      {
+                        "tag": "hidden_group",
+                        "attrs": {}
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "linkedGroups": {
+      "bytes": "APgIGQb6/wkSA2MAAAAAAAEcCP+HQSNLVnihLwQU+AH4AvwKc3ViX2dyb3Vwc/gC+Afsqgj/CRIDYwAAAAAAAux//AVDaGlsZOzu/wUXAAAAA/gG7KoI/wkSA2MAAAAAAATsf/wFT3RoZXL4AfgB/AxoaWRkZW5fZ3JvdXA=",
+      "decoded": {
+        "tag": "iq",
+        "attrs": {
+          "from": "120363000000000001@g.us",
+          "id": "41234.5678-12",
+          "type": "result"
+        },
+        "children": [
+          {
+            "tag": "sub_groups",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "group",
+                "attrs": {
+                  "id": "120363000000000002",
+                  "subject": "Child",
+                  "s_t": "1700000003"
+                }
+              },
+              {
+                "tag": "group",
+                "attrs": {
+                  "id": "120363000000000004",
+                  "subject": "Other"
+                },
+                "children": [
+                  {
+                    "tag": "hidden_group",
+                    "attrs": {}
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "mexResult": {
+      "bytes": "APgIGQb6AAMI/4dBI0tWeKEvBBT4AfgCFPxEeyJkYXRhIjp7Inh3YTJfZ3JvdXBfcXVlcnlfYnlfaWQiOnsiaWQiOiIxMjAzNjMwMDAwMDAwMDAwMDFAZy51cyJ9fX0=",
+      "decoded": {
+        "tag": "iq",
+        "attrs": {
+          "from": "@s.whatsapp.net",
+          "id": "41234.5678-12",
+          "type": "result"
+        },
+        "children": [
+          {
+            "tag": "result",
+            "attrs": {},
+            "bytes": "eyJkYXRhIjp7Inh3YTJfZ3JvdXBfcXVlcnlfYnlfaWQiOnsiaWQiOiIxMjAzNjMwMDAwMDAwMDAwMDFAZy51cyJ9fX0="
+          }
+        ]
+      }
+    },
+    "rateLimited": {
+      "bytes": "APgIGQb6/wkSA2MAAAAAAAEcCP+HQSNLVnihLwSo+AH4Bahw/4JCnzju7w==",
+      "decoded": {
+        "tag": "iq",
+        "attrs": {
+          "from": "120363000000000001@g.us",
+          "id": "41234.5678-12",
+          "type": "error"
+        },
+        "children": [
+          {
+            "tag": "error",
+            "attrs": {
+              "code": "429",
+              "text": "rate-overlimit"
+            }
+          }
+        ]
+      }
+    },
+    "catalog": {
+      "bytes": "APgIGQb6AAMI/4dBI0tWeKEvBBT4AfgC/A9wcm9kdWN0X2NhdGFsb2f4AvgE7qXvhOwP+AP4Agj8EDcwMDAwMDAwMDAwMDAwMDH4Aon8BENha2X4AtL8HGh0dHBzOi8vZXhhbXBsZS5pbnZhbGlkL2Nha2X4AvwGcGFnaW5n+AH4AvwFYWZ0ZXL8EUFRSFJtaXhlZEN1cnNvcl8y",
+      "decoded": {
+        "tag": "iq",
+        "attrs": {
+          "from": "@s.whatsapp.net",
+          "id": "41234.5678-12",
+          "type": "result"
+        },
+        "children": [
+          {
+            "tag": "product_catalog",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "product",
+                "attrs": {
+                  "is_hidden": "false"
+                },
+                "children": [
+                  {
+                    "tag": "id",
+                    "attrs": {},
+                    "bytes": "NzAwMDAwMDAwMDAwMDAwMQ=="
+                  },
+                  {
+                    "tag": "name",
+                    "attrs": {},
+                    "bytes": "Q2FrZQ=="
+                  },
+                  {
+                    "tag": "url",
+                    "attrs": {},
+                    "bytes": "aHR0cHM6Ly9leGFtcGxlLmludmFsaWQvY2FrZQ=="
+                  }
+                ]
+              },
+              {
+                "tag": "paging",
+                "attrs": {},
+                "children": [
+                  {
+                    "tag": "after",
+                    "attrs": {},
+                    "bytes": "QVFIUm1peGVkQ3Vyc29yXzI="
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "abtProps": {
+      "bytes": "APgIGQb6AAMI/4dBI0tWeKEvBBT4AfgGXOwDVV/8A2FiY/gC+AVPI/+DFTE/IJv4BU8j/4MYQF8g7DM=",
+      "decoded": {
+        "tag": "iq",
+        "attrs": {
+          "from": "@s.whatsapp.net",
+          "id": "41234.5678-12",
+          "type": "result"
+        },
+        "children": [
+          {
+            "tag": "props",
+            "attrs": {
+              "protocol": "1",
+              "hash": "abc"
+            },
+            "children": [
+              {
+                "tag": "prop",
+                "attrs": {
+                  "config_code": "15313",
+                  "config_value": "true"
+                }
+              },
+              {
+                "tag": "prop",
+                "attrs": {
+                  "config_code": "18405",
+                  "config_value": "100"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "deviceJids": {
+      "bytes": "APgIGQb6AAMI/4dBI0tWeKEvBBT4AfgCcfgD+AM7DPcABf8GNRkAAAAB+AM7DPcBB/+IEAAAAAAAAh/4AvwFZW1wdHkA",
+      "decoded": {
+        "tag": "iq",
+        "attrs": {
+          "from": "@s.whatsapp.net",
+          "id": "41234.5678-12",
+          "type": "result"
+        },
+        "children": [
+          {
+            "tag": "list",
+            "attrs": {},
+            "children": [
+              {
+                "tag": "device",
+                "attrs": {
+                  "jid": "351900000001:5@s.whatsapp.net"
+                }
+              },
+              {
+                "tag": "device",
+                "attrs": {
+                  "jid": "100000000000021:7@lid"
+                }
+              },
+              {
+                "tag": "empty",
+                "attrs": {},
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
