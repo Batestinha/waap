@@ -35,13 +35,16 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
     const found = new Map<string, PluginIdentityScopeMembership>();
     for (const group of groups.values()) {
       for (const resolved of await this.scopes.resolveGroupScopes(group.chatId)) {
-        const scope = await this.db.botProfile.findFirst({
-          where: { id: resolved.scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { name: true }
-        });
+        // Bot Profiles v2: the scope is the chat's unit and its settings are the profile this bot uses there.
+        const profileId = resolved.botProfileId;
+        const scope = profileId
+          ? await this.db.unit.findUnique({ where: { id: resolved.scopeId }, select: { name: true } })
+          : await this.db.botProfile.findFirst({ where: { id: resolved.scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { name: true } });
         if (!scope) continue;
-        const lineage = await this.scopes.resolveEffectiveScopeIds(resolved.scopeId);
+        const lineage = profileId ? [profileId] : await this.scopes.resolveEffectiveScopeIds(resolved.scopeId);
         const instances = await this.db.pluginInstance.findMany({
-          where: { pluginId: this.pluginId, enabled: true, botProfileId: { in: lineage }, botProfile: { whatsAppAccountId: this.whatsAppAccountId } },
+          where: { pluginId: this.pluginId, enabled: true, botProfileId: { in: lineage },
+            ...(profileId ? {} : { botProfile: { whatsAppAccountId: this.whatsAppAccountId } }) },
           select: { botProfileId: true, configJson: true }
         });
         if (!instances.length) continue;

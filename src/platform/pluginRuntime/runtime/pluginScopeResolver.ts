@@ -31,6 +31,11 @@ export class PluginScopeResolver {
     return (await this.units.profilesMode()).v2;
   }
 
+  /** Whether scopes are units (Bot Profiles v2) rather than this bot's profiles. */
+  async scopesAreUnits(): Promise<boolean> {
+    return this.v2();
+  }
+
   /**
    * Bot Profiles v2: a group resolves to its unit and the one profile this bot uses there, or to nothing when this bot
    * stands aside, uses no profile, or the chat belongs to no unit. Lifecycle events also reach groups not enrolled.
