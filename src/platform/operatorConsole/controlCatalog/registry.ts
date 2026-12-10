@@ -1508,10 +1508,15 @@ function runtimeSettingDescription(key: string): string {
   return `Live ${label || 'runtime setting'} for this account.`;
 }
 
-function validateValue(descriptor: ControlDescriptor, value: unknown): unknown {
+export function validateValue(descriptor: ControlDescriptor, value: unknown): unknown {
   if (value === undefined) return undefined;
   const schema = descriptor.schema;
   if (schema.type === 'boolean') return z.boolean().parse(value);
+  // 12-10: an object control (a localized text, saved whole by a structured list's shared field) is checked by its owner's schema.
+  if (schema.type === 'object') {
+    if (!isRecord(value)) throw httpError(400, `${descriptor.label} must be an object.`);
+    return value;
+  }
   if (schema.type === 'number') {
     const parsed = z.coerce.number().int().parse(value);
     if (schema.min !== undefined && parsed < schema.min) {
