@@ -142,9 +142,12 @@ var supportedMethods = []string{
 }
 
 type Config struct {
-	Addr         string
-	StoreDialect string
-	StoreDSN     string
+	Companion      *CompanionConfig
+	OutboundHTTP   *http.Client
+	RefreshVersion func(context.Context, *http.Client) error
+	Addr           string
+	StoreDialect   string
+	StoreDSN       string
 }
 
 type StartOptions struct {
@@ -157,6 +160,11 @@ type StartOptions struct {
 const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
 
 type Server struct {
+	startMu                sync.Mutex
+	companionStore         *sql.DB
+	companion              *companionDevice
+	companionLease         *sql.Conn
+	versionOnce            sync.Once
 	inboundPrunedAt        atomic.Int64 // when settled inbound rows were last pruned (unix nanoseconds)
 	favoriteStickerMu      sync.Mutex
 	favoriteStickerLoadMu  sync.Mutex
@@ -373,6 +381,8 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) Close() {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
 	if s.cancelConnections != nil {
 		s.cancelConnections()
 	}
@@ -388,6 +398,12 @@ func (s *Server) Close() {
 	}
 	if container != nil {
 		_ = container.Close()
+	}
+	if s.companionLease != nil {
+		_ = s.companionLease.Close()
+	}
+	if s.companionStore != nil {
+		_ = s.companionStore.Close()
 	}
 }
 
@@ -2718,9 +2734,15 @@ func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
 	startOptions := StartOptions{}
 	if len(options) > 0 {
 		startOptions = options[0]
+	}
+	reservation, err := s.reservation(ctx, &startOptions)
+	if err != nil {
+		return err
 	}
 	s.mu.Lock()
 	if s.started && s.client != nil && s.client.Store.ID != nil {
@@ -2787,7 +2809,17 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	if err != nil {
 		return fmt.Errorf("open whatsmeow store: %w", err)
 	}
-	if startOptions.ResetAuth {
+	if startOptions.ResetAuth && (s.config.Companion == nil || s.config.Companion.AccountID != "") {
+		if reservation != nil {
+			if reservation.phone == "" || digitsOnly(startOptions.ResetPhoneNumber) != reservation.phone {
+				_ = container.Close()
+				return errors.New("fresh auth requires the reserved account number")
+			}
+			if err := s.holdCompanionPairing(ctx, s.config.Companion.Slot); err != nil {
+				_ = container.Close()
+				return err
+			}
+		}
 		deleted, err := resetMatchingWhatsmeowDevices(ctx, container, startOptions.ResetPhoneNumber)
 		if err != nil {
 			_ = container.Close()
@@ -2807,7 +2839,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		devices, loadErr := container.GetAllDevices(ctx)
 		if loadErr == nil {
 			var selected *store.Device
-			selected, loadErr = selectWhatsmeowDevice(devices, startOptions.AccountPhoneNumber, startOptions.CreateNewDevice)
+			selected, loadErr = reservation.selectDevice(devices, startOptions)
 			if selected != nil {
 				device = selected
 			}
@@ -2819,7 +2851,35 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 			return fmt.Errorf("load whatsmeow device: %w", err)
 		}
 	}
+	binding, err := s.prepareCompanion(ctx, reservation, device)
+	if err != nil {
+		_ = polls.db.Close()
+		_ = container.Close()
+		return err
+	}
+	s.versionOnce.Do(func() {
+		if s.config.RefreshVersion == nil {
+			return
+		}
+		lookup, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		if err := s.config.RefreshVersion(lookup, s.config.OutboundHTTP); err != nil {
+			fmt.Fprintln(os.Stderr, "WhatsApp version lookup unavailable; using bundled handshake version")
+		}
+	})
 	client := whatsmeow.NewClient(device, waLog.Stdout("Whatsmeow", "WARN", false))
+	if binding != nil {
+		if err := configureDesktop(client, binding.slot); err != nil {
+			_ = polls.db.Close()
+			_ = container.Close()
+			return err
+		}
+	}
+	if h := s.config.OutboundHTTP; h != nil {
+		client.SetPreLoginHTTPClient(h)
+		client.SetWebsocketHTTPClient(h)
+		client.SetMediaHTTPClient(h)
+	}
 	// The socket read loop must outlive the HTTP request that links or reconnects the companion.
 	client.BackgroundEventCtx = s.connectionContext
 	client.EmitAppStateEventsOnFullSync = true
@@ -2844,6 +2904,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		s.pollAccountID = platformUserWid(*device.ID)
 	}
 	s.client = client
+	s.companion = binding
 	s.contactSyncFlags = make(map[types.JID]observedContactSyncFlag)
 	s.knownChats = catalog
 	s.started = true
@@ -3034,7 +3095,8 @@ func (s *Server) RequestPairingCode(ctx context.Context, phoneNumber string, sho
 	if err := waitForPairingCodeConnectSettle(ctx); err != nil {
 		return "", err
 	}
-	code, err := client.PairPhone(ctx, phoneNumber, showNotification, whatsmeow.PairClientChrome, "Chrome (Linux)")
+	kind, label := pairingDesktop()
+	code, err := client.PairPhone(ctx, phoneNumber, showNotification, kind, label)
 	if !errors.Is(err, whatsmeow.ErrNotConnected) {
 		return code, err
 	}
@@ -3047,7 +3109,7 @@ func (s *Server) RequestPairingCode(ctx context.Context, phoneNumber string, sho
 	if err := waitForPairingCodeConnectSettle(ctx); err != nil {
 		return "", err
 	}
-	return client.PairPhone(ctx, phoneNumber, showNotification, whatsmeow.PairClientChrome, "Chrome (Linux)")
+	return client.PairPhone(ctx, phoneNumber, showNotification, kind, label)
 }
 
 func waitForWhatsmeowClientConnected(ctx context.Context, client *whatsmeow.Client, timeout time.Duration) error {
@@ -3110,6 +3172,9 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 		LastIngestionFailureAt: s.lastIngestionFailureAt,
 		LastConnectedAt:        s.lastConnectedAt,
 		LastCallbackAt:         s.lastCallbackAt,
+	}
+	if s.config.Companion != nil {
+		response.CompanionSlot = s.config.Companion.Slot
 	}
 	if client != nil && client.Store != nil {
 		if client.Store.ID != nil {
@@ -3236,6 +3301,12 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		// The timed QR channel owns this batch. Never publish future codes.
 		return
 	case *events.PairSuccess:
+		s.mu.Lock()
+		binding := s.companion
+		s.mu.Unlock()
+		if err := s.confirmCompanion(s.connectionContext, binding, event.ID.String()); err != nil {
+			fmt.Fprintln(os.Stderr, "Companion confirmation pending; the saved device will reconcile it on reconnect")
+		}
 		s.mu.Lock()
 		s.pollAccountID = platformUserWid(event.ID)
 		s.mu.Unlock()

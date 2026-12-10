@@ -14,6 +14,7 @@ type CapabilityResponse struct {
 }
 
 type HealthResponse struct {
+	CompanionSlot          int    `json:"companionSlot,omitempty"`
 	ProviderID             string `json:"providerId"`
 	Ready                  bool   `json:"ready"`
 	Connected              bool   `json:"connected"`

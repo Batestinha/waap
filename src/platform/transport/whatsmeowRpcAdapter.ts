@@ -1,3 +1,5 @@
+import { createInterface } from 'node:readline';
+import { companionRoutingRequired, type CompanionBinding } from '../whatsapp/companion';
 import { splitTemplateTransportText } from '../templates/resolvedMessage';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -166,6 +168,7 @@ import {
 const MAX_FAVORITE_STICKERS_PER_REQUEST = 30;
 
 interface WhatsmeowRpcAdapterOptions {
+  companion?: CompanionBinding | undefined;
   expectedAccountPhoneNumber?: string | undefined;
   createNewDevice?: boolean | undefined;
   baseUrl?: string | undefined;
@@ -272,6 +275,7 @@ const WHATSMEOW_APP_STATE_STATUS_TIMEOUT_MS = 5_000;
 export const WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS = 5_000;
 
 interface HealthResponse {
+  companionSlot?: number;
   providerId: string;
   ready: boolean;
   connected: boolean;
@@ -450,7 +454,9 @@ interface SendWithPrivateDeliveryFallbackInput {
 }
 
 export class WhatsmeowRpcAdapter implements TransportAdapter {
-  private readonly baseUrl: string;
+  private daemonStart: Promise<void> | undefined;
+  private baseUrl: string;
+  private readonly companion: CompanionBinding | undefined;
   private readonly command: string;
   private readonly spawnDaemon: boolean;
   private readonly fetchImpl: typeof fetch;
@@ -496,6 +502,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     private readonly config: AppConfig,
     options: WhatsmeowRpcAdapterOptions = {}
   ) {
+    this.companion = options.companion;
     this.baseUrl = trimTrailingSlash(options.baseUrl ?? config.WA_WHATSMEOW_DAEMON_URL);
     this.command = options.command ?? config.WA_WHATSMEOW_DAEMON_COMMAND;
     this.spawnDaemon = options.spawnDaemon ?? true;
@@ -2419,39 +2426,68 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     throw new TransportDeliveryError(message, 'not_sent', 'http_client_rejected', { cause: lastError });
   }
 
-  private async ensureDaemon(): Promise<void> {
-    if (await this.isDaemonHealthy()) {
-      return;
-    }
-    if (!this.spawnDaemon) {
-      throw new Error(`Whatsmeow daemon is not reachable at ${this.baseUrl}.`);
-    }
-    this.daemonProcess = spawn(this.command, [], {
+  private ensureDaemon(): Promise<void> {
+    this.daemonStart ??= this.startAccountDaemon().finally(() => { this.daemonStart = undefined; });
+    return this.daemonStart;
+  }
+
+  private async startAccountDaemon(): Promise<void> {
+    const binding = this.companion;
+    if ((!binding || !this.spawnDaemon || this.daemonProcess) && await this.isDaemonHealthy()) return;
+    if (!this.spawnDaemon) throw new Error('The configured Whatsmeow daemon is unavailable for this account.');
+    const child = spawn(this.command, [], {
       env: {
         ...process.env,
         DATABASE_URL: this.config.DATABASE_URL,
-        WABP_WHATSMEOW_ADDR: listenAddressFromBaseUrl(this.baseUrl),
-        WABP_WHATSMEOW_STORE_DSN: whatsmeowStoreDsn(this.config)
+        WABP_WHATSMEOW_ADDR: binding ? '127.0.0.1:0' : listenAddressFromBaseUrl(this.baseUrl),
+        WABP_WHATSMEOW_STORE_DSN: whatsmeowStoreDsn(this.config),
+        ...(binding ? {
+          WABP_COMPANION_SLOT: String(binding.slot),
+          WABP_COMPANION_ACCOUNT: binding.accountId ?? '',
+          WABP_COMPANION_SESSION: binding.sessionId ?? '',
+          ...(companionRoutingRequired(binding.slot)
+            ? { WABP_COMPANION_EGRESS_SOCKET: `/run/wabp-companions/${binding.routeKey}/egress.sock` } : {})
+        } : {})
       },
       stdio: 'pipe'
     });
-    this.daemonProcess.stdout.on('data', (chunk) => {
-      logger.info({ message: chunk.toString('utf8').trim() }, 'Whatsmeow daemon stdout');
-    });
-    this.daemonProcess.stderr.on('data', (chunk) => {
-      logger.warn({ message: chunk.toString('utf8').trim() }, 'Whatsmeow daemon stderr');
-    });
-    this.daemonProcess.once('exit', (code, signal) => {
-      logger.warn({ code, signal }, 'Whatsmeow daemon exited');
-      this.daemonProcess = undefined;
-    });
-    await this.waitForDaemon();
+    this.daemonProcess = child;
+    child.on('error', () => { if (this.daemonProcess === child) this.daemonProcess = undefined; });
+    child.stderr.on('data', chunk => logger.warn({ message: chunk.toString('utf8').trim() }, 'Whatsmeow daemon stderr'));
+    child.once('exit', () => { if (this.daemonProcess === child) this.daemonProcess = undefined; });
+    const output = createInterface({ input: child.stdout });
+    try {
+      if (binding) {
+        this.baseUrl = await new Promise<string>((resolve, reject) => {
+          const timer = setTimeout(() => finish(new Error('Timed out waiting for the account daemon')), 15000);
+          const finish = (error?: Error, address?: string) => {
+            clearTimeout(timer);
+            child.off('error', finish);
+            output.off('close', closed);
+            output.off('line', line);
+            if (address) resolve(address); else reject(error);
+          };
+          const closed = () => finish(new Error('Account daemon stopped before binding its RPC socket'));
+          const line = (value: string) => {
+            const match = /^WABP_LISTEN (127\.0\.0\.1:\d+)$/.exec(value);
+            if (match) finish(undefined, 'http://' + match[1]);
+          };
+          child.once('error', finish);
+          output.once('close', closed);
+          output.on('line', line);
+        });
+      }
+      await this.waitForDaemon();
+    } catch (error) {
+      child.kill('SIGTERM');
+      throw error;
+    } finally { output.close(); }
   }
 
   private async isDaemonHealthy(): Promise<boolean> {
     try {
       const health = await this.request<HealthResponse>('GET', '/v1/health', undefined, 500);
-      return health.providerId === 'whatsmeow';
+      return health.providerId === 'whatsmeow' && (!this.companion || health.companionSlot === this.companion.slot);
     } catch {
       return false;
     }

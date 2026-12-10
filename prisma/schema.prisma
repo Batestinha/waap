@@ -270,7 +270,28 @@ enum WhatsAppProviderLinkStatus {
   ERROR
 }
 
+model WhatsmeowRouteRevision {
+  id Int @id
+  revision BigInt
+}
+
+model WhatsmeowCompanion {
+  slot          Int              @id
+  accountId     String?          @unique
+  sessionId     String?          @unique
+  catalogue     Int              @default(1)
+  pendingKey    String?          @unique
+  appliedKey    String?          @unique
+  appliedDevice String?
+  manualExit    String?
+  targetNumber  String?
+  routeKey      String           @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account       WhatsAppAccount? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  session       WhatsAppSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
 model WhatsAppAccount {
+  companion                 WhatsmeowCompanion?
   id                        String                             @id @default(cuid())
   identityId                String?                            @unique
   displayName               String?
@@ -309,6 +330,7 @@ model WhatsAppAccount {
 }
 
 model WhatsAppSession {
+  pendingCompanion  WhatsmeowCompanion?
   id                String                 @id
   whatsAppAccountId String?
   displayName       String?

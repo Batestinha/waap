@@ -1,3 +1,4 @@
+import type { CompanionBinding } from '../whatsapp/companion';
 import type { AppConfig } from '../config/runtimeConfig';
 import {
   WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES,
@@ -27,6 +28,7 @@ import { createRedisGroupSnapshotCache } from './groupSnapshotCache';
 import type { ReadArchivedGroupHistory } from './groupHistoryBundle';
 
 export interface CreateRuntimeTransportOptions {
+  companion?: CompanionBinding | undefined;
   expectedAccountPhoneNumber?: string | undefined;
   createNewWhatsmeowDevice?: boolean | undefined;
   isIngressOpen?: (() => boolean) | undefined;
@@ -94,6 +96,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     : undefined;
   setActivePrivateMessageSafety(privateMessageSafety);
   const whatsmeow = new WhatsmeowRpcAdapter(config, {
+    companion: options.companion,
     expectedAccountPhoneNumber: options.expectedAccountPhoneNumber,
     createNewDevice: options.createNewWhatsmeowDevice,
     nativeGroupMutationPolicy,

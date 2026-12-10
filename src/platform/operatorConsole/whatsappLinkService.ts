@@ -1,3 +1,4 @@
+import { adoptCompanion } from '../whatsapp/companion';
 import { randomBytes } from 'node:crypto';
 import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
 import { type ChildProcess, fork } from 'node:child_process';
@@ -48,6 +49,7 @@ type LinkerChildMessage = {
   message: string;
 } | {
   type: 'ready';
+  companionReserved?: boolean;
   botWid: string;
   identity: SessionLinkerReadyIdentity;
   providerId?: TransportProviderRuntimeId | undefined;
@@ -912,6 +914,7 @@ export class OperatorConsoleWhatsAppLinkService {
               );
               return;
             }
+            if (message.companionReserved) await adoptCompanion(this.db, managed.sessionId, account.id, readyIdentity.match.phoneNumber ?? null);
             await this.db.whatsAppAccount.update({
               where: { id: account.id },
               data: {
@@ -964,6 +967,7 @@ export class OperatorConsoleWhatsAppLinkService {
               message.displayName ?? session?.displayName
             );
             if (account?.id) {
+              if (message.companionReserved) await adoptCompanion(this.db, managed.sessionId, account.id, readyIdentity.match.phoneNumber ?? null);
               managed.whatsAppAccountId = account.id;
               await this.endOtherProviderLinks(account.id);
               await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.LINKED, {

@@ -1,3 +1,4 @@
+import { reserveCompanion } from '../../platform/whatsapp/companion';
 import { loadRuntimeEnv } from '../../platform/config/env';
 import { parseAppConfigInput } from '../../platform/config/runtimeConfig';
 import { createRuntimeTransport } from '../../platform/transport/factory';
@@ -94,6 +95,7 @@ async function main(): Promise<void> {
   pairingCodeIntervalMs = config.WA_PAIRING_CODE_INTERVAL_MS;
   const identityAddresses = new IdentityAddressService(undefined, SESSION_LINKER_PROVIDER_ID);
   transport = createRuntimeTransport(config, {
+    companion: await reserveCompanion(prisma, targetAccountId ?? null, config.WHATSAPP_SESSION_ID, config.WA_PAIRING_PHONE_NUMBER || undefined),
     expectedAccountPhoneNumber: config.WA_PAIRING_PHONE_NUMBER || undefined,
     createNewWhatsmeowDevice: mode === 'link' && !targetAccountId,
     identityAddresses,
@@ -128,7 +130,7 @@ async function main(): Promise<void> {
         observedWid: botWid,
         providerId: info?.providerId ?? SESSION_LINKER_PROVIDER_ID
       });
-      send({ type: 'ready', botWid, identity, ...readyInfoPayload(info) });
+      send({ type: 'ready', botWid, identity, companionReserved: true, ...readyInfoPayload(info) });
       await stopTransport();
       process.exit(0);
     },

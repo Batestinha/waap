@@ -1,3 +1,4 @@
+import { reserveCompanion } from '../../platform/whatsapp/companion';
 import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
 import { crewPluginDataHome } from '../../platform/governance/crews/crewPluginData';
 import { PluginScopeSettings } from '../../platform/governance/units/pluginScopeSettings';
@@ -378,6 +379,7 @@ async function main(): Promise<void> {
   // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
   const runtimeTransport = createRuntimeTransport(config, {
+    companion: await reserveCompanion(prisma, config.WHATSAPP_ACCOUNT_ID, config.WHATSAPP_SESSION_ID),
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),

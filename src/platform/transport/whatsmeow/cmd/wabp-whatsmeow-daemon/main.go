@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -18,21 +21,23 @@ import (
 )
 
 func main() {
-	// Set the process-wide payload before constructing any clients. The bundled
-	// protocol revision can expire independently of a WABP release.
-	versionCtx, cancelVersion := context.WithTimeout(context.Background(), 8*time.Second)
-	if err := refreshWAVersion(versionCtx, nil); err != nil {
-		// Upstream errors can contain an entire HTTP response; do not log it.
-		log.Printf("WhatsApp version lookup unavailable; using bundled version %s", store.GetWAVersion())
-	} else {
-		log.Printf("WhatsApp handshake version %s", store.GetWAVersion())
-	}
-	cancelVersion()
-
 	config := daemon.Config{
-		Addr:         envDefault("WABP_WHATSMEOW_ADDR", "127.0.0.1:32145"),
-		StoreDialect: envDefault("WABP_WHATSMEOW_STORE_DIALECT", "postgres"),
-		StoreDSN:     storeDSNFromEnv(),
+		RefreshVersion: refreshWAVersion,
+		Addr:           envDefault("WABP_WHATSMEOW_ADDR", "127.0.0.1:32145"),
+		StoreDialect:   envDefault("WABP_WHATSMEOW_STORE_DIALECT", "postgres"),
+		StoreDSN:       storeDSNFromEnv(),
+	}
+	if raw := os.Getenv("WABP_COMPANION_SLOT"); raw != "" {
+		slot, err := strconv.Atoi(raw)
+		if err != nil || slot < 1 || slot > 65535 {
+			log.Fatal("invalid companion slot")
+		}
+		config.Companion = &daemon.CompanionConfig{Slot: slot, AccountID: os.Getenv("WABP_COMPANION_ACCOUNT"), SessionID: os.Getenv("WABP_COMPANION_SESSION"), ApplicationDSN: os.Getenv("DATABASE_URL")}
+	}
+	if socket := os.Getenv("WABP_COMPANION_EGRESS_SOCKET"); socket != "" {
+		config.OutboundHTTP = daemon.CompanionHTTPClient(socket)
+		// This dedicated process also fetches unencrypted profile previews with net/http.
+		http.DefaultClient = config.OutboundHTTP
 	}
 	app := daemon.NewServer(config)
 	defer app.Close()
@@ -43,9 +48,13 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	listener, err := net.Listen("tcp", config.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("WABP_LISTEN %s\n", listener.Addr())
 	go func() {
-		log.Printf("whatsmeow daemon listening on %s", config.Addr)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("whatsmeow daemon failed: %v", err)
 		}
 	}()
