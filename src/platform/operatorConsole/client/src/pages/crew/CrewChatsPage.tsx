@@ -170,7 +170,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     ]} locale={{ emptyText: peopleOnly ? 'No people match these filters.' : 'No private conversations with a profile yet.' }} />;
 
   const forAccount = data.bots.find(bot => bot.bindingId === (params.get('forAccount') ?? crew.bindingId));
-  const accountChoice = <Select aria-label="Account for this conversation" value={forAccount?.bindingId}
+  const accountChoice = <Select<string> aria-label="Account for this conversation" value={forAccount?.bindingId}
     placeholder="Choose an account" options={data.bots.map(bot => ({ value: bot.bindingId, label: bot.name }))}
     onChange={id => updateQuery('forAccount', id)} />;
   const panel = selectedChat || selectedPerson ? <aside className="crew-chat-panel" aria-label="Selected chat">
