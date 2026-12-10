@@ -20,3 +20,21 @@ export interface PluginDataStore {
   delete(key: string, scopeId?: string | undefined): Promise<number>;
 }
 
+
+export interface CrewCollectionItem {
+  id: string;
+  key: string;
+  value: unknown;
+  revision: number;
+  sourceBindingId: string;
+  own: boolean;
+  deleted: boolean;
+  receipt: { revision: number; status: string } | null;
+}
+
+/** Reads and writes use the invoking plugin, current crew and locally enabled scope. Each bot acknowledges its own native result. */
+export interface PluginCrewCollection {
+  page(scopeId: string, after?: string): Promise<CrewCollectionItem[]>;
+  put(scopeId: string, key: string, value: unknown, expectedRevision: number, deleted?: boolean): Promise<boolean>;
+  acknowledge(scopeId: string, id: string, revision: number, status: 'confirmed' | 'preserved' | 'retry'): Promise<void>;
+}

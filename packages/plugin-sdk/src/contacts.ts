@@ -26,6 +26,10 @@ export interface PluginContactSaveInput {
 }
 
 export interface PluginContactCapabilities {
+  /** Confirmed WhatsApp saves on this account, ordered by id. */
+  savedPage?(scopeId: string, after?: string): Promise<Array<{ id: string; wid: string; name: string }>>;
+  /** Import a current crew member's verified saved contact from this plugin's collection. Never overwrite an existing local name. */
+  receiveShared?(scopeId: string, itemId: string, revision: number): Promise<'confirmed' | 'preserved' | 'retry'>;
   inspect(scopeId: string, wids: string[]): Promise<PluginContactSnapshot[]>;
   readSaveReceipts(scopeId: string): Promise<PluginContactSaveReceipt[]>;
   save(input: PluginContactSaveInput): Promise<{

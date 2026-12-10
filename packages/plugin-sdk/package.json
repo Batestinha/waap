@@ -666,6 +666,9 @@
       ],
       "structured-list": [
         "dist/structured-list.d.ts"
+      ],
+      "operator-console-tools": [
+        "dist/operator-console-tools.d.ts"
       ]
     }
   },

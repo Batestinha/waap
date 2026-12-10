@@ -389,6 +389,7 @@ export interface PluginManifest {
   dependencies?: PluginDependency[] | undefined;
   integrations?: PluginIntegration[] | undefined;
   databases?: PluginDatabaseManifest[] | undefined;
+  crewCollection?: boolean | undefined;
   ownedData?: PluginOwnedDataDeclaration[] | undefined;
   package?: PluginPackageMetadata | undefined;
   dataVersion?: string | undefined;

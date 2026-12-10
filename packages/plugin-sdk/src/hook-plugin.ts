@@ -19,6 +19,7 @@ export interface PluginCoveredGroup {
 
 /** Capabilities supplied by the host; no host configuration or account database is imported. */
 export interface PluginHookContext extends ServicePluginContext {
+  crewCollection?: import('./data-store').PluginCrewCollection | undefined;
   contacts?: import('./contacts').PluginContactCapabilities | undefined;
   dataStore?: import('./data-store').PluginDataStore | undefined;
   getGroupParticipants?: ((wid: string) => Promise<import('./transport').GroupParticipant[]>) | undefined;
