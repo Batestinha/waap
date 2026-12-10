@@ -275,6 +275,16 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
     expect(registry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ chatId: 'root@g.us' }) }));
     await expect(operations.resolveCommunitySuggestionTarget({ scopeId: 'global-a' })).rejects.toThrow('does not belong to this WhatsApp account');
   });
+
+  it('runs a unit\'s plugin jobs only where this bot acts in one of its chats', async () => {
+    const { scopes } = botB(fakeDb({ v2: true }));
+    expect(await scopes.resolveScope('walking')).toMatchObject({ scopeId: 'walking', botProfileId: 'walking', groupWid: 'root@g.us' });
+    expect(await scopes.resolveScope('unit-elsewhere')).toBeUndefined();
+    expect(await new UnitResolver(fakeDb({ v2: true }) as never, 'bind-b').profileForUnit('unit-elsewhere')).toBeNull();
+    expect(await scopes.isUnit('unit-elsewhere')).toBe(true);
+    // A private context's data unit is no Unit row: its jobs run as before.
+    expect(await scopes.isUnit('direct:person:member')).toBe(false);
+  });
 });
 
 describe('Bot Profiles v1: lookups stay with this bot\'s own profiles', () => {
@@ -304,8 +314,9 @@ describe('Bot Profiles v1: lookups stay with this bot\'s own profiles', () => {
 
   it('keeps the unit resolver identity, so the clock and jobs are unchanged', async () => {
     const db = fakeDb({ v2: false });
-    const { units, plugins } = botB(db);
+    const { units, plugins, scopes } = botB(db);
     // v1: a unit is this bot's own profile; another bot's profile is unknown as before.
     await expect(new PluginScopeSettings(units, plugins).clockFor('walking')).rejects.toThrow('Unknown scope: walking');
+    expect(await scopes.scopesAreUnits()).toBe(false);
   });
 });

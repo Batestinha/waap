@@ -650,6 +650,46 @@ describe('PluginEventDispatcher', () => {
     expect(onPluginJob).toHaveBeenCalledTimes(1);
   });
 
+  it("Bot Profiles v2: skips a unit's job on a bot that acts in no chat of the unit and runs every other job", async () => {
+    const onPluginJob = vi.fn();
+    const info = vi.spyOn(logger, 'info');
+    const run = async (input: { v2: boolean; acting: boolean; isUnit?: boolean; withScope?: boolean }) => {
+      const scopeResolver = {
+        ...scopeResolverMock(),
+        resolveScope: vi.fn(async () => input.acting
+          ? { scopeId: 'unit-1', botProfileId: 'profile-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' }
+          : undefined),
+        scopesAreUnits: vi.fn(async () => input.v2),
+        isUnit: vi.fn(async () => input.isUnit ?? true)
+      };
+      const dispatcher = dispatcherFor({
+        plugins: [plugin('target.plugin', ['plugin.job'], { onPluginJob })],
+        manager: managerMock({ enabled: { 'target.plugin': true } }),
+        actionExecutor: actionExecutorMock(),
+        scopeResolver: scopeResolver as unknown as ReturnType<typeof scopeResolverMock>
+      });
+      onPluginJob.mockClear();
+      await expect(dispatcher.dispatchPluginJob({ pluginId: 'target.plugin', jobName: 'digest', payload: {},
+        ...(input.withScope === false ? { groupWid: 'group@g.us' } : { scopeId: 'unit-1' }) })).resolves.toBeUndefined();
+      return onPluginJob.mock.calls.map(([event]) => event.scopeId);
+    };
+    try {
+      // v2, a unit where this bot acts in no chat: the hook is not called and the job completes.
+      expect(await run({ v2: true, acting: false })).toEqual([]);
+      expect(info).toHaveBeenCalledWith({ pluginId: 'target.plugin', jobName: 'digest', scopeId: 'unit-1' },
+        'Plugin job skipped: this bot acts in no chat of the unit');
+      // v2, acting: the hook runs, with the profile this bot uses there.
+      expect(await run({ v2: true, acting: true })).toEqual(['unit-1']);
+      // v2, an id that names no unit (a private context's direct: id), a job without a scope, and v1: unchanged.
+      expect(await run({ v2: true, acting: false, isUnit: false })).toEqual(['unit-1']);
+      expect(await run({ v2: true, acting: false, withScope: false })).toEqual(['scope-1']);
+      expect(await run({ v2: false, acting: false })).toEqual(['unit-1']);
+      expect(info.mock.calls.filter(([, message]) => message === 'Plugin job skipped: this bot acts in no chat of the unit')).toHaveLength(1);
+    } finally {
+      info.mockRestore();
+    }
+  });
+
   it('continues installed-available lifecycle jobs while their scope is disabled', async () => {
     const onPluginJob = vi.fn();
     const lifecyclePlugin = plugin('lifecycle.plugin', ['plugin.job'], { onPluginJob });

@@ -36,6 +36,11 @@ export class PluginScopeResolver {
     return this.v2();
   }
 
+  /** Bot Profiles v2: whether an id names a unit (a private context's `direct:` id names none). */
+  async isUnit(scopeId: string): Promise<boolean> {
+    return Boolean(await this.db.unit.findUnique({ where: { id: scopeId }, select: { id: true } }));
+  }
+
   /**
    * Bot Profiles v2: a group resolves to its unit and the one profile this bot uses there, or to nothing when this bot
    * stands aside, uses no profile, or the chat belongs to no unit. Lifecycle events also reach groups not enrolled.

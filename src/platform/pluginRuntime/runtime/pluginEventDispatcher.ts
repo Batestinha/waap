@@ -1047,6 +1047,13 @@ export class PluginEventDispatcher {
       (candidate) => this.deps.plugins.some(plugin => plugin.manifest.pluginId === candidate));
     if (pluginId !== input.pluginId) input = { ...input, pluginId };
     const scopes = await this.resolveJobScopes(input);
+    if (input.scopeId && !scopes.length) {
+      // Bot Profiles v2: this bot acts in no chat of the unit. Its plugin databases may hold a stale copy of another
+      // bot's unit data; running the job would show the plugin a disabled or unknown unit and let it clean up real data.
+      this.deps.logger.info({ pluginId: input.pluginId, jobName: input.jobName, scopeId: input.scopeId },
+        'Plugin job skipped: this bot acts in no chat of the unit');
+      return;
+    }
     await this.dispatchToPlugins({
       subscription: 'plugin.job',
       hookName: 'onPluginJob',
@@ -1376,8 +1383,13 @@ export class PluginEventDispatcher {
   private async resolveJobScopes(input: DispatchPluginJobInput): Promise<DispatchScope[]> {
     if (input.scopeId) {
       const resolved = await this.deps.scopeResolver.resolveScope(input.scopeId);
+      // Bot Profiles v2: a job of a unit runs only on a bot that acts in one of its chats (where it uses a profile, the
+      // same answer as UnitResolver.profileForUnit); resolveScope finds that chat. Ids that name no unit (a private
+      // context's `direct:` ids) and every job until v2 run as before.
+      if (!resolved && await this.deps.scopeResolver.scopesAreUnits?.() && await this.deps.scopeResolver.isUnit?.(input.scopeId)) return [];
       return [{
         scopeId: input.scopeId,
+        ...(resolved?.botProfileId ? { botProfileId: resolved.botProfileId } : {}),
         groupId: input.groupId ?? resolved?.groupId,
         groupWid: input.groupWid ?? resolved?.groupWid,
         managementMode: resolved?.managementMode
