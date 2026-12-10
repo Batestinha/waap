@@ -864,7 +864,13 @@ def apply_pass(memo):
     memo['up'] = sorted(up)
     available = {name: TABLE_BASE + slot for name, slot in up.items()}
     snapshot = None
+    when_full = config['when_full']
     if config['console'] and SILVER_RABBIT.is_dir():
+        identity_policy, _ = read_policy(config['console'])
+        if identity_policy and identity_policy['mode'] in ('until-full', 'always') and use_apps() == 'console':
+            # Placement already chooses whether to proceed without a dedicated identity.
+            # A stale free-exit count must never turn that choice into an overlapping assignment.
+            when_full = 'refuse'
         # Serialize external reservations with Android's own allocation. Shared primary routes
         # are references to its existing claim and never take an additional exit.
         with open(IDENTITIES_LOCK, 'a') as lock:
@@ -877,11 +883,12 @@ def apply_pass(memo):
                 worker_exits = {name: (TABLE_BASE + slot, f'{LINK}{slot}', [ready[name]['dns']]) for name, slot in up.items()}
                 if system:
                     worker_exits[system_name] = (TABLE_BASE + system, f'{LINK}{system}', [ready[system_name]['dns']])
+                identity_mode = policy.get('identityMode')
                 routes, next_claims = companions.resolve(policy['accounts'], inventory, current, config,
-                                                        worker_exits, scope, claims)
+                                                        worker_exits, scope, claims, identity_mode)
                 # Older modules may load exits.json before taking random.lock. Reserve first,
                 # but keep new external tunnels closed until allocation observes that lock.
-                if next_claims and config['when_full'] == 'refuse' and not companions.locked_allocator(DATA):
+                if next_claims and (identity_mode is not None or when_full == 'refuse') and not companions.locked_allocator(DATA):
                     for slot in next_claims:
                         routes[slot].update(route=None, state='blocked', detail='External exit reserved; waiting for the Android reservation-lock update.')
                 if not ready_android:
@@ -899,16 +906,16 @@ def apply_pass(memo):
             # The Android v2 allocator excludes every exit assigned to a different key.
             # These reserved names can never equal an Android package@user.
             reserved = {f'wabp-companion:{slot}': name for slot, name in claims.items()}
-            changed = publish(True, config['when_full'], available, ready_android, config['direct'], {**config['assign'], **reserved})
+            changed = publish(True, when_full, available, ready_android, config['direct'], {**config['assign'], **reserved})
     else:
         reserved = {f'wabp-companion:{slot}': name for slot, name in claims.items()}
-        changed = publish(True, config['when_full'], available, ready_android, config['direct'], {**config['assign'], **reserved})
+        changed = publish(True, when_full, available, ready_android, config['direct'], {**config['assign'], **reserved})
     if snapshot:
         companions.publish_snapshot(config['console'], *snapshot)
     else:
         companions.withdraw()
     if changed:
-        log(f'exits.json: {len(up)} exits for identities' + (f', when every exit is taken: {config["when_full"]}')
+        log(f'exits.json: {len(up)} exits for identities' + (f', when every exit is taken: {when_full}')
             + (f'; direct (the host\'s address): {", ".join(config["direct"])}' if config['direct'] else '')
             + (f'; assigned: {", ".join(f"{key} {name}" for key, name in config["assign"].items())}' if config['assign'] else ''))
     if netns:

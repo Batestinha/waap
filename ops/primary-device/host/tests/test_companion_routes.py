@@ -21,9 +21,9 @@ class Routes(unittest.TestCase):
         self.account = {'slot':1,'number':'19990000001','manual':None}
         self.records = {'com.whatsapp@10':{'exit':'west'}}
 
-    def resolve(self, accounts=None, inventory=None, scope=None, reserved=None):
+    def resolve(self, accounts=None, inventory=None, scope=None, reserved=None, identity_mode=None):
         return c.resolve(accounts or [self.account], [self.old,self.active] if inventory is None else inventory,
-                         self.records,self.config,self.up,scope or set(), reserved)
+                         self.records,self.config,self.up,scope or set(), reserved, identity_mode)
 
     def test_registered_app_wins_over_historical_slot(self):
         routes, claims = self.resolve()
@@ -63,6 +63,50 @@ class Routes(unittest.TestCase):
         self.assertIsNone(routes['2']['route'])
         self.assertEqual(claims,{'2':'east'})
 
+    def test_managed_primary_and_companions_keep_one_exit_in_every_mode(self):
+        self.config['direct'] = []
+        self.records['com.whatsapp.w4b@10'] = {'exit': 'east'}
+        managed = {**self.account, 'manual': 'host'}
+        external = {'slot': 2, 'number': '19990000002', 'manual': 'east'}
+        for mode in ('never', 'until-full', 'always'):
+            with self.subTest(mode=mode):
+                routes, claims = self.resolve([managed, external], identity_mode=mode)
+                self.assertEqual(routes['1']['route'], 'east')
+                self.assertIsNone(routes['2']['route'])
+                self.assertEqual(claims, {})
+
+    def test_until_full_uses_only_free_exits_or_the_declared_host_address(self):
+        self.config['when_full'] = 'share'
+        tunnel = {**self.account, 'manual': 'east'}
+        competing = {**tunnel, 'slot': 2}
+        direct = {**self.account, 'slot': 3, 'manual': 'host'}
+        routes, claims = self.resolve([tunnel, competing, direct], [], reserved={'2': 'east'},
+                                     identity_mode='until-full')
+        self.assertIsNone(routes['1']['route'])
+        self.assertEqual(routes['2']['route'], 'east')
+        self.assertEqual(routes['3']['route'], 'host')
+        self.assertEqual(claims, {'2': 'east'})
+
+    def test_never_and_always_check_external_primary_declarations(self):
+        tunnel = {**self.account, 'manual': 'east'}
+        direct = {**self.account, 'slot': 2, 'manual': 'host'}
+        routes, claims = self.resolve([tunnel, direct], [], identity_mode='never')
+        self.assertIsNone(routes['1']['route'])
+        self.assertEqual(routes['2']['route'], 'host')
+        self.assertFalse(claims)
+        routes, claims = self.resolve([tunnel, direct], [], identity_mode='always')
+        self.assertEqual(routes['1']['route'], 'east')
+        self.assertIsNone(routes['2']['route'])
+        self.assertEqual(claims, {'1': 'east'})
+
+    def test_full_managed_primary_uses_its_default_route_without_a_claim(self):
+        self.config['direct'] = []
+        fallback, claims = self.resolve(identity_mode='until-full')
+        self.assertEqual(fallback['1']['route'], 'host')
+        self.assertEqual(claims, {})
+        self.config['system'] = 'block'
+        self.assertIsNone(self.resolve(identity_mode='until-full')[0]['1']['route'])
+
     def test_policy_file_leases_and_scope_paths(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
@@ -80,9 +124,10 @@ class Routes(unittest.TestCase):
                 with self.assertRaises(ValueError): c.profile_location(path)
 
     def test_no_worker_started_in_report_mode(self):
-        snapshot={'console':'/unused','policy':{'revision':'1','accounts':[{'slot':1}]},
+        snapshot={'console':'/unused','policy':{'revision':'1','identityMode':'until-full','accounts':[{'slot':1}]},
                   'routes':{'1':{'route':'host','state':'reported'}},'exits':{}}
         with tempfile.TemporaryDirectory() as directory, patch.object(c,'STATE',Path(directory)), patch.object(c,'settings',return_value={}), patch.object(c,'describe') as docker, patch.object(c,'atomic') as write:
             c.reconcile(snapshot,{})
             docker.assert_not_called()
             self.assertEqual(write.call_args.args[1]['accounts']['1']['state'],'reported')
+            self.assertEqual(write.call_args.args[1]['identityMode'], 'until-full')
