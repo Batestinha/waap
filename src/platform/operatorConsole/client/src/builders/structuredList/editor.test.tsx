@@ -9,12 +9,13 @@ import { capabilityKey, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
 import { StructuredEditorContext, type StructuredEditorContextValue } from './fields';
-import { TimelineView, previewSource, selectedStage } from './timeline';
+import { TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
 
 const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: { key: '', prompt: '' }, provides: { variable: 'key' },
   fields: [{ path: 'prompt', label: 'Prompt', kind: 'template' }, { path: 'askWhen', label: 'Ask only when', kind: 'condition' },
     { path: 'choices', label: 'Choices', kind: 'list', item: { idPath: 'id', labelPath: 'label', noun: 'Choice', newItem: { id: '', label: '' }, provides: { option: 'id' },
-      fields: [{ path: 'label', label: 'Label', kind: 'text' }] } }] };
+      fields: [{ path: 'label', label: 'Label', kind: 'text' }] } },
+    { path: 'key', label: 'Key', kind: 'text', advanced: true, fixedOnceSaved: true, help: 'Texts use it as {key}.' }] };
 const parsed = parseStructuredListLayout({ kind: 'structured-list.v2', item: { idPath: 'id', labelPath: 'label', noun: 'Profile', newItem: {} },
   view: { kind: 'timeline', stages: [
     { id: 'asks', title: 'The bot asks', fields: [{ path: 'questions', label: 'Questions', kind: 'list', item: question },
@@ -194,7 +195,7 @@ describe('configurable built-in steps and operators\' variables (Core API 0.3.80
     [capabilityKey(['list', 0, 'variables', 0, 'source']), { path: [], variables: offered }],
     [capabilityKey(['list', 0, 'variables', 0, 'values']), { path: [], variables: offered }],
     [capabilityKey(['list', 0, 'variables', 0, 'values', 0, 'template', '$text']), { path: [], variables: offered, dialect: 'conditional-values-v2' }]]);
-  const draw = (selection: { stage: string }, creator?: () => Promise<string | undefined>) => renderToStaticMarkup(
+  const draw = (selection: { stage: string }, creator?: { create(): Promise<string | undefined>; label: string }) => renderToStaticMarkup(
     <StructuredEditorContext.Provider value={{ builder: {}, endpoints: {}, capabilities: caps, issues: new Map(), removeRow: () => undefined, describeCondition: () => undefined,
       shared: { values: { eventTypeQuestion: { prompt: 'Que tipo de evento?' } }, noun: 'Profile', owner: () => 'eventTypeQuestion', set: () => undefined } } as unknown as StructuredEditorContextValue}>
       <TemplateVariableCreatorContext.Provider value={creator}>
@@ -219,9 +220,9 @@ describe('configurable built-in steps and operators\' variables (Core API 0.3.80
     expect(html).toContain('When Activity is Escalada');
   });
 
-  it('offers New variable in texts only where the editor can make one', () => {
-    expect(draw({ stage: 'type' })).not.toContain('New variable');
-    expect(draw({ stage: 'type' }, () => Promise.resolve('meetingPoint'))).toContain('New variable');
+  it('offers New profile variable in texts only where the editor can make one', () => {
+    expect(draw({ stage: 'type' })).not.toContain('New profile variable');
+    expect(draw({ stage: 'type' }, { label: 'New profile variable', create: () => Promise.resolve('meetingPoint') })).toContain('New profile variable');
   });
 });
 
@@ -263,13 +264,68 @@ describe('built-in steps among the questions (Core API 0.3.82)', async () => {
     expect(html).toMatch(/Add question<\/span><\/button>[\s\S]*Summary to confirm/u);
   });
 
-  it('moves a built-in step from its own editor, except the fixed one', () => {
-    const lengthEditor = draw(item(), { stage: 'length' });
-    expect(lengthEditor).toMatch(/structured-timeline-editor[\s\S]*aria-label="Move up"[\s\S]*aria-label="Move down"/u);
-    expect(draw(item(), { stage: 'summary' })).not.toMatch(/structured-timeline-editor[\s\S]*aria-label="Move up"/u);
-    // A question just above the summary cannot move below it.
-    const last = draw(item(), { stage: 'asks', step: 3 });
-    expect(last).toMatch(/aria-label="Move down"[^>]*disabled/u);
+  it('moves steps with arrows on their cards in the list (USER 12-10), not in the editing panel', () => {
+    const html = draw(item(), { stage: 'asks', step: 1 });
+    // Every question and every movable built-in step has its arrows; the fixed summary has none.
+    for (const label of ['question 1', 'question 2', 'question 3', 'question 4', 'Day trip or several days', 'Last day and end time', 'Poll or group now']) {
+      expect(html).toContain(`aria-label="Move ${label} up"`);
+      expect(html).toContain(`aria-label="Move ${label} down"`);
+    }
+    expect(html).not.toContain('aria-label="Move Summary to confirm');
+    // The arrows sit in the list; the editing panel has none.
+    const panel = html.slice(html.indexOf('structured-timeline-editor'));
+    expect(panel).not.toContain('aria-label="Move');
+    const lengthSelected = draw(item(), { stage: 'length' });
+    expect(lengthSelected.slice(lengthSelected.indexOf('structured-timeline-editor'))).not.toContain('aria-label="Move');
+    // The first entry can't go up; a question just above the summary can't go below it.
+    expect(html).toMatch(/aria-label="Move question 1 up"[^>]*disabled/u);
+    expect(html).toMatch(/aria-label="Move question 4 down"[^>]*disabled/u);
+    expect(html).not.toMatch(/aria-label="Move question 4 up"[^>]*disabled/u);
+  });
+
+  it("shows a question's answer variable at the top of its editor and on its card (USER 12-10)", () => {
+    const html = draw(item(), { stage: 'asks', step: 1 });
+    const panel = html.slice(html.indexOf('class="structured-timeline-editor"'));
+    const key = String(((item().questions as Item[])[1]!).key);
+    // At the top of the editor, before the prompt, out of Advanced, once.
+    expect(panel).toMatch(new RegExp(`structured-row-variable[\\s\\S]*Answer variable[\\s\\S]*value="${key}"[\\s\\S]*Prompt`, 'u'));
+    expect(panel.match(/>Key</gu)).toBeNull();
+    expect(panel.match(/>Answer variable</gu)).toHaveLength(1);
+    // Every question card says what it gives.
+    const list = html.slice(0, html.indexOf('class="structured-timeline-editor"'));
+    for (const row of item().questions as Item[]) expect(list).toContain(`{${String(row.key)}}</small>`);
+    expect(list).toMatch(/structured-step[\s\S]*?Gives/u);
+  });
+
+  it('moves an entry one place: rows swap, a built-in step changes the order, the summary is passed only where allowed', () => {
+    const stage = (placedLayout.view.stages as never[])[0]!;
+    // Question 1 down crosses the length step: only the order changes; the question stays first in its list.
+    const crossed = moveSequenceEntry(stage, item(), 0, 1)!;
+    expect(crossed.item.order).toEqual(['length', '*', '*', '*', 'end', '*', 'summary', 'publication']);
+    expect(crossed.rowIndex).toBeUndefined();
+    expect((crossed.item.questions as Item[]).map((row) => row.key)).toEqual((item().questions as Item[]).map((row) => row.key));
+    // Question 2 down swaps with question 3, the order list unchanged.
+    const swapped = moveSequenceEntry(stage, item(), 2, 1)!;
+    expect(swapped.rowIndex).toBe(2);
+    const keys = (item().questions as Item[]).map((row) => row.key);
+    expect((swapped.item.questions as Item[]).map((row) => row.key)).toEqual([keys[0], keys[2], keys[1], keys[3]]);
+    expect(swapped.item.order).toEqual(item().order);
+    // "Poll or group now" may pass the summary; a question may not; the first entry can't go up.
+    expect(moveSequenceEntry(stage, item(), 7, -1)!.item.order).toEqual(['*', 'length', '*', '*', 'end', '*', 'publication', 'summary']);
+    expect(moveSequenceEntry(stage, item(), 5, 1)).toBeUndefined();
+    expect(moveSequenceEntry(stage, item(), 0, -1)).toBeUndefined();
+  });
+
+  it('on a phone, opens the editor right under the selected question, with the arrows always on the cards', () => {
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) });
+    try {
+      const html = draw(item(), { stage: 'asks', step: 0 });
+      expect(html).not.toContain('class="structured-timeline-editor"');
+      // The inline editor follows question 1's card, before the next entry (the length step).
+      expect(html).toMatch(/structured-step is-selected[\s\S]*?structured-timeline-inline-editor[\s\S]*Day trip or several days/u);
+      expect(html.match(/structured-timeline-inline-editor/gu)).toHaveLength(1);
+      expect(html).toContain('aria-label="Move question 1 down"');
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('keeps the order whole when a question is removed, and places an order issue on the steps stage', () => {

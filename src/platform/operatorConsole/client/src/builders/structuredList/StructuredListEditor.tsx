@@ -260,7 +260,15 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     if (item) setPlan(planRemoval(request, layout, item, selected, configPath, sourceLocale, storedItem));
   };
   const variablesList = layout.item.variables;
-  const createVariable = variablesList && item ? () => new Promise<string | undefined>((resolve) => setNewVariable({ name: '', template: '', resolve })) : undefined;
+  // 12-10 (USER): named for what it makes, an item's own variable (e.g. "New profile variable"), not a step's answer.
+  const variableNoun = `${layout.item.noun.toLowerCase()} variable`;
+  const askNoun = (() => {
+    if (layout.view.kind !== 'timeline') return undefined;
+    const steps = layout.view.stages.find((stage) => stage.steps);
+    return steps?.fields.find((field) => field.path === steps.steps!.list && field.kind === 'list')?.item?.noun.toLowerCase();
+  })();
+  const createVariable = variablesList && item ? { label: `New ${variableNoun}`,
+    create: () => new Promise<string | undefined>((resolve) => setNewVariable({ name: '', template: '', resolve })) } : undefined;
   const addVariable = () => {
     if (!newVariable || !item || !variablesList) return;
     const listField = allFields.find((field) => field.kind === 'list' && field.path === variablesList.list);
@@ -351,7 +359,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         setPlan(undefined);
       }} />
     {/* Core API 0.3.80: "New variable" from a text's palette adds a row to the item's variables list and inserts it there. */}
-    <Modal open={Boolean(newVariable)} title="New variable" okText="Add variable" okButtonProps={{ disabled: Boolean(newVariableProblem) }}
+    <Modal open={Boolean(newVariable)} title={`New ${variableNoun}`} okText="Add variable" okButtonProps={{ disabled: Boolean(newVariableProblem) }}
       onOk={addVariable} onCancel={() => { newVariable?.resolve(undefined); setNewVariable(undefined); }} destroyOnClose>
       {newVariable ? <TemplateVariableCreatorContext.Provider value={undefined}><Space direction="vertical" size="middle" className="full-width">
         <Space direction="vertical" size={4} className="full-width">
@@ -363,7 +371,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         </Space>
         {variablesList?.template ? <BuilderTokenTemplateInput label="Value" value={newVariable.template} variables={variables} multiline
           templateDialect="conditional-values-v2" onChange={(template: string) => setNewVariable({ ...newVariable, template })} /> : null}
-        <Typography.Text type="secondary">A fixed text, or one built from other variables and conditions. {variablesList ? 'More kinds (a value for each answer) are in the variables list.' : ''}</Typography.Text>
+        <Typography.Text type="secondary">A named text the {layout.item.noun.toLowerCase()}'s texts can reuse: fixed, or built from other variables and conditions. Nobody is asked for it.
+          {askNoun ? ` To ask something, add a ${askNoun}: its answer is a variable already.` : ''} More kinds (a value for each answer) are in the variables list.</Typography.Text>
       </Space></TemplateVariableCreatorContext.Provider> : null}
     </Modal>
   </div></TemplateVariableCreatorContext.Provider></StructuredEditorContext.Provider>;

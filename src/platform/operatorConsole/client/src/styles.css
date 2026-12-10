@@ -1009,7 +1009,7 @@ select {
 
 .configured-messages-workbench > .operator-workbench-rail {
   position: sticky;
-  top: 84px;
+  top: calc(var(--operator-header-height, 64px) + 20px);
   max-height: none;
   overflow: visible;
 }
@@ -1229,6 +1229,18 @@ select {
   gap: 4px;
 }
 
+/* 12-10 (USER): a step's arrows sit on its card in the list, always shown (phones have no hover). */
+.structured-move { display: inline-flex; flex: 0 0 auto; gap: 2px; margin-left: auto; }
+.structured-move .ant-btn { color: var(--m-text-soft); }
+.structured-move .ant-btn:not(:disabled):hover { color: var(--m-accent); }
+.structured-stage-top { display: flex; align-items: center; gap: 8px; }
+.structured-stage-top > .structured-stage-header { flex: 1 1 auto; min-width: 0; }
+/* Touch screens: a finger-sized target for each arrow. */
+@media (pointer: coarse) {
+  .structured-move { gap: 6px; }
+  .structured-move .ant-btn { min-width: 40px; height: 40px; }
+}
+
 .structured-step-number {
   display: inline-flex;
   align-items: center;
@@ -1258,8 +1270,9 @@ select {
 
 .structured-timeline-editor {
   position: sticky;
-  top: 84px;
-  max-height: calc(100dvh - 110px);
+  /* 12-10: below the page header as tall as it is (a description line made it taller than 84 px allowed for). */
+  top: calc(var(--operator-header-height, 64px) + 20px);
+  max-height: calc(100dvh - var(--operator-header-height, 64px) - 46px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px 16px;
@@ -1410,7 +1423,7 @@ select {
 
 .configured-messages-editor,
 .configured-messages-picker {
-  scroll-margin-top: 84px;
+  scroll-margin-top: calc(var(--operator-header-height, 64px) + 20px);
   outline: none;
 }
 
@@ -2725,8 +2738,8 @@ dt {
 
   .operator-workbench-rail {
     position: sticky;
-    top: 84px;
-    max-height: calc(100vh - 104px);
+    top: calc(var(--operator-header-height, 64px) + 20px);
+    max-height: calc(100vh - var(--operator-header-height, 64px) - 40px);
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;

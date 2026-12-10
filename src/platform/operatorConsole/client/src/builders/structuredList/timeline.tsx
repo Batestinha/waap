@@ -115,15 +115,6 @@ export function placedStageIds(stages: readonly StructuredStage[]): Set<string> 
   return new Set(stages.flatMap((stage) => stage.steps?.builtIns?.entries.map((entry) => entry.stage) ?? []));
 }
 
-/** Core API 0.3.82: the steps stage that places `stageId` among its rows, and that built-in. */
-export function builtInPlacement(stages: readonly StructuredStage[], stageId: string): { owner: StructuredStage; entry: StructuredStepBuiltIn } | undefined {
-  for (const owner of stages) {
-    const entry = owner.steps?.builtIns?.entries.find((candidate) => candidate.stage === stageId);
-    if (entry) return { owner, entry };
-  }
-  return undefined;
-}
-
 /**
  * A steps stage's sequence, made whole: its rows, and (Core API 0.3.82) the built-in steps among them. Without built-ins
  * the sequence is the rows in order.
@@ -133,6 +124,33 @@ export function stepsSequence(stage: StructuredStage, item: Item): { builtIns: S
   const builtIns = stage.steps?.builtIns ?? { orderPath: '', entries: [] };
   const order = stage.steps?.builtIns ? structuredSequence(structuredGet(item, builtIns.orderPath), rows.length, builtIns) : rows.map(() => '*');
   return { builtIns, order, entries: structuredSequenceEntries(order, builtIns), placed: Boolean(stage.steps?.builtIns) };
+}
+
+/**
+ * One entry of a steps stage moved one place (12-10, USER: "make these arrows exist on the left hand side list itself"):
+ * a row crosses the next row (they swap) or a built-in step (Core API 0.3.82: the order list changes). Undefined where it
+ * can't move: the ends, a fixed built-in step in the way.
+ */
+export function moveSequenceEntry(stage: StructuredStage, item: Item, position: number, delta: -1 | 1): { item: Item; rowIndex?: number } | undefined {
+  if (!stage.steps) return undefined;
+  const sequence = stepsSequence(stage, item);
+  const planned = structuredSequenceMove(sequence.order, position, delta, sequence.builtIns);
+  if (!planned) return undefined;
+  if (!planned.swapRows) return { item: structuredSet(item, sequence.builtIns.orderPath, planned.order) };
+  const rows = asRows(structuredGet(item, stage.steps.list));
+  const [from, to] = planned.swapRows;
+  const next = [...rows]; const [moved] = next.splice(from, 1); next.splice(to, 0, moved!);
+  const withRows = structuredSet(item, stage.steps.list, next);
+  return { item: sequence.placed ? structuredSet(withRows, sequence.builtIns.orderPath, planned.order) : withRows, rowIndex: to };
+}
+
+/** The arrows on a card of the steps list. Their own clicks and keys never select the card under them. */
+function MoveArrows(props: { label: string; up: (() => void) | undefined; down: (() => void) | undefined }): ReactElement {
+  const stop = (event: { stopPropagation(): void }) => event.stopPropagation();
+  return <span className="structured-move" onClick={stop} onKeyDown={stop}>
+    <Button size="small" type="text" aria-label={`Move ${props.label} up`} title="Move up" icon={<ArrowUp size={16} />} disabled={!props.up} onClick={props.up} />
+    <Button size="small" type="text" aria-label={`Move ${props.label} down`} title="Move down" icon={<ArrowDown size={16} />} disabled={!props.down} onClick={props.down} />
+  </span>;
 }
 
 /** The stage selected for editing: the chosen one when it is drawn and editable, else the first that is. */
@@ -196,7 +214,9 @@ export function TimelineView(props: TimelineProps): ReactElement {
               {timeline.stages.filter((stage) => stageVisible(stage, props.item) && !placed.has(stage.id)).map((stage) => <li key={stage.id} className="structured-timeline-entry">
                 {stage.when ? <div className="structured-stage-when"><Clock size={13} aria-hidden /><span>{source.note(stage.when)}</span></div> : null}
                 <StageCard {...props} stage={stage} source={source} active={stage.id === selected?.id} selectedId={selected?.id} narrowEditor={narrow ? editor : null} />
-                {narrow && editor && stage.id === selected?.id ? <div className="structured-timeline-inline-editor">{editor}</div> : null}
+                {/* Phones: a selected step's editor opens under that step (StageCard), the stage's own under the stage. */}
+                {narrow && editor && stage.id === selected?.id && !(stage.steps && props.selection.stage === stage.id && props.selection.step !== undefined)
+                  ? <div className="structured-timeline-inline-editor">{editor}</div> : null}
               </li>)}
             </ol>
           </section>)}
@@ -219,7 +239,8 @@ export function withSharedTexts(source: PreviewSource, shared: PreviewSource | u
 }
 
 function StageCard(props: TimelineProps & { stage: StructuredStage; source: PreviewSource; active: boolean; selectedId?: string | undefined;
-  narrowEditor?: ReactNode; placed?: { entry: StructuredStepBuiltIn; state?: BuiltInStepState | undefined } | undefined }): ReactElement {
+  narrowEditor?: ReactNode; placed?: { entry: StructuredStepBuiltIn; state?: BuiltInStepState | undefined;
+    up?: (() => void) | undefined; down?: (() => void) | undefined } | undefined }): ReactElement {
   const { stage } = props;
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets ?? [];
   const sharedValues = useContext(StructuredEditorContext)?.shared?.values;
@@ -253,6 +274,16 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
   const lastSlot = lastRow >= 0 ? lastRow + 1 : slots.last;
   const fixed = fixedStage(stage);
   const select = () => { if (!fixed) props.onSelect({ stage: stage.id }); };
+  // The arrows of an entry at `position`: undefined where it can't move that way. The moved entry is selected.
+  const arrow = (position: number, delta: -1 | 1, selectMoved: (rowIndex: number | undefined) => void) => {
+    if (!moveSequenceEntry(stage, props.item, position, delta)) return undefined;
+    return () => {
+      const moved = moveSequenceEntry(stage, props.item, position, delta);
+      if (!moved) return;
+      props.onChange(moved.item);
+      selectMoved(moved.rowIndex);
+    };
+  };
   const head = <>
     <span className="structured-stage-icon">{stage.icon ? <StageIcon icon={stage.icon} /> : fixed ? <Lock size={14} aria-hidden /> : null}</span>
     <span className="structured-stage-title">{stage.title}</span>
@@ -263,8 +294,14 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     {stageIssues ? <Badge count={stageIssues} title={`${stageIssues} need attention`} /> : null}
   </>;
   const placedState = props.placed?.state;
+  const placedArrows = props.placed && !props.placed.entry.fixed
+    ? <MoveArrows label={stage.title} up={props.placed.up} down={props.placed.down} /> : null;
   return <article className={`structured-stage${props.active && props.selection.step === undefined ? ' is-selected' : ''}${off ? ' is-off' : ''}${fixed ? ' is-fixed' : ''}${props.placed ? ' is-placed' : ''}${placedState?.skipped ? ' is-skipped' : ''}`}>
-    {fixed ? <div className="structured-stage-header">{head}</div>
+    {fixed ? <div className="structured-stage-header">{head}</div> : placedArrows
+      ? <div className="structured-stage-top">
+        <button type="button" className="structured-stage-header" onClick={select} aria-pressed={props.active && props.selection.step === undefined}>{head}</button>
+        {placedArrows}
+      </div>
       : <button type="button" className="structured-stage-header" onClick={select} aria-pressed={props.active && props.selection.step === undefined}>{head}</button>}
     {/* A built-in step cannot be selected: its help is all it says, so it always shows. */}
     {stage.help && (props.active || fixed) ? <Typography.Text type="secondary" className="structured-stage-help">{stage.help}</Typography.Text> : null}
@@ -288,7 +325,8 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
           if (!target || !stageVisible(target, props.item)) return insertHere ? <li key={entry.builtIn.stage} className="structured-step-entry">{insertHere}</li> : null;
           return <li key={entry.builtIn.stage} className="structured-step-entry is-built-in">
             {insertHere}
-            <StageCard {...props} stage={target} active={target.id === props.selectedId} placed={{ entry: entry.builtIn, state: sequenced?.builtIns.get(entry.id) }} />
+            <StageCard {...props} stage={target} active={target.id === props.selectedId} placed={{ entry: entry.builtIn, state: sequenced?.builtIns.get(entry.id),
+              up: arrow(position, -1, () => props.onSelect({ stage: target.id })), down: arrow(position, 1, () => props.onSelect({ stage: target.id })) }} />
             {props.narrowEditor && target.id === props.selectedId ? <div className="structured-timeline-inline-editor">{props.narrowEditor}</div> : null}
           </li>;
         }
@@ -310,6 +348,9 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
               <span className="structured-step-number">{state.index + 1}</span>
               {badges.map((badge) => <Tag key={badge}>{badge}</Tag>)}
               {stepIssues ? <Badge count={stepIssues} /> : null}
+              {list.orderable ? <MoveArrows label={`${list.noun.toLowerCase()} ${state.index + 1}`}
+                up={arrow(position, -1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))}
+                down={arrow(position, 1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))} /> : null}
             </div>
             {state.condition ? <div className="structured-branch"><GitBranch size={14} />
               <span>{state.invalid ? 'Only when … (the condition needs attention)' : `Only when ${props.describeCondition(state.condition, conditionVariables) ?? state.description ?? state.condition}`}</span></div> : null}
@@ -317,7 +358,11 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
               <span>{`Only when ${props.describeCondition(rule.condition, conditionVariables) ?? rule.condition}`}</span></div>)}
             {state.skipped ? <div className="structured-branch is-skipped"><SkipForward size={14} /><span>Skipped for this sample event</span></div> : null}
             <PreviewBlocks blocks={stage.steps!.preview} source={previewSource(row, rowBase, props.capabilities, props.variables, props.sample, token, variableSets)} />
+            {/* 12-10 (USER): the answer's variable, as a built-in step shows what it gives. */}
+            {token ? <div className="structured-provides"><Typography.Text type="secondary">Gives</Typography.Text>
+              <Tag className="structured-variable-chip" title={`Later conditions and texts use the answer as {${token}}`}><small>{`{${token}}`}</small></Tag></div> : null}
           </div>
+          {props.narrowEditor && selected ? <div className="structured-timeline-inline-editor">{props.narrowEditor}</div> : null}
         </li>;
       })}
       {lastSlot === sequence.entries.length ? <li className="structured-step-entry"><InsertHere onClick={() => insert(lastSlot)} noun={list.noun} last /></li>
@@ -347,63 +392,37 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
     const rowId = String(structuredGet(row, list.idPath) ?? '');
     const savedRow = savedRows.find((saved) => String(structuredGet(saved, list.idPath) ?? '') === rowId);
     const setRows = (next: Item[]) => props.onChange(structuredSet(props.item, listPath, next));
-    // Core API 0.3.82: moving crosses the next row (the rows swap) or a built-in step (the order list changes).
-    const sequence = stepsSequence(stage, props.item);
-    const position = sequence.entries.findIndex((entry) => entry.kind === 'row' && entry.index === step);
-    const planMove = (delta: -1 | 1) => structuredSequenceMove(sequence.order, position, delta, sequence.builtIns);
-    const move = (delta: -1 | 1) => {
-      const planned = planMove(delta);
-      if (!planned) return;
-      if (planned.swapRows) {
-        const [from, to] = planned.swapRows;
-        const next = [...rows]; const [moved] = next.splice(from, 1); next.splice(to, 0, moved!);
-        props.onChange(sequence.placed ? structuredSet(structuredSet(props.item, listPath, next), sequence.builtIns.orderPath, planned.order)
-          : structuredSet(props.item, listPath, next));
-        props.onSelect({ stage: stage.id, step: to });
-        return;
-      }
-      props.onChange(structuredSet(props.item, sequence.builtIns.orderPath, planned.order));
-    };
+    // 12-10 (USER): the arrows that move a step are on its card in the list, not here.
     const label = String(structuredGet(row, list.labelPath) || rowId || `${list.noun} ${step + 1}`);
+    // 12-10 (USER): a step's answer is a variable; its name sits at the top of the step's editor, not under Advanced.
+    const variablePath = list.provides && 'variable' in list.provides ? list.provides.variable : undefined;
+    const variableField = variablePath ? list.fields.find((field) => field.path === variablePath && field.kind === 'text') : undefined;
+    const rowFields = (fields: StructuredField[]) => <FieldGroup {...fieldProps} value={row} saved={Boolean(savedRow)} savedItem={savedRow} ownerItem={list} parentRow={props.item}
+      textPath={[props.configPath, props.itemIndex, ...listPath.split('.'), step]} parentIds={[...fieldProps.parentIds, rowId]}
+      fields={fields} onChange={(next) => {
+        const followed = followIdFrom(row, next, list, rows.filter((_row, index) => index !== step), Boolean(savedRow));
+        setRows(rows.map((candidate, index) => index === step ? followed : candidate));
+      }} />;
     return <Space direction="vertical" size="middle" className="full-width">
       <div className="structured-editor-head">
         <Typography.Title level={5}>{list.noun} {step + 1}: {label}</Typography.Title>
         <Space>
-          {list.orderable ? <><Button size="small" aria-label="Move up" icon={<ArrowUp size={14} />} disabled={!planMove(-1)} onClick={() => move(-1)} />
-            <Button size="small" aria-label="Move down" icon={<ArrowDown size={14} />} disabled={!planMove(1)} onClick={() => move(1)} /></> : null}
           <Button size="small" danger icon={<Trash2 size={14} />} disabled={rows.length <= (list.minItems ?? 0)}
             onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>
         </Space>
       </div>
+      {variableField ? <div className="structured-row-variable">{rowFields([{ ...variableField, advanced: false, label: 'Answer variable' }])}</div> : null}
       <RowRoleSwitches fields={rowRoleFields(stage.fields, listPath, props.item)} item={props.item} row={row} onChange={props.onChange}
         variables={(() => { const conditionPath = list.fields.find((field) => field.kind === 'condition')?.path;
           return conditionPath ? props.capabilities.get(capabilityKey([props.configPath, props.itemIndex, ...listPath.split('.'), step, ...conditionPath.split('.')]))?.variables : undefined; })()} />
-      <FieldGroup {...fieldProps} value={row} saved={Boolean(savedRow)} savedItem={savedRow} ownerItem={list} parentRow={props.item}
-        textPath={[props.configPath, props.itemIndex, ...listPath.split('.'), step]} parentIds={[...fieldProps.parentIds, rowId]}
-        fields={list.fields} onChange={(next) => {
-          const followed = followIdFrom(row, next, list, rows.filter((_row, index) => index !== step), Boolean(savedRow));
-          setRows(rows.map((candidate, index) => index === step ? followed : candidate));
-        }} />
+      {rowFields(variableField ? list.fields.filter((field) => field !== variableField) : list.fields)}
     </Space>;
   }
   const enabledField = stage.enabledPath ? stage.fields.find((field) => field.path === stage.enabledPath) : undefined;
   const fields: StructuredField[] = stage.fields.filter((field) => field !== enabledField && !(stage.steps && field.path === stage.steps.list));
-  // Core API 0.3.82: a built-in step placed among a steps stage's rows moves there like one of them.
-  const placement = builtInPlacement(props.layout.view.stages, stage.id);
-  const ownerSequence = placement ? stepsSequence(placement.owner, props.item) : undefined;
-  const placedAt = placement && ownerSequence ? ownerSequence.order.indexOf(placement.entry.id) : -1;
-  const planPlacedMove = (delta: -1 | 1) => ownerSequence && placedAt >= 0 ? structuredSequenceMove(ownerSequence.order, placedAt, delta, ownerSequence.builtIns) : undefined;
-  const movePlaced = (delta: -1 | 1) => {
-    const planned = planPlacedMove(delta);
-    if (planned && ownerSequence) props.onChange(structuredSet(props.item, ownerSequence.builtIns.orderPath, planned.order));
-  };
   return <Space direction="vertical" size="middle" className="full-width">
     <div className="structured-editor-head">
       <Typography.Title level={5}>{stage.title}</Typography.Title>
-      {placement && !placement.entry.fixed ? <Space>
-        <Button size="small" aria-label="Move up" icon={<ArrowUp size={14} />} disabled={!planPlacedMove(-1)} onClick={() => movePlaced(-1)} />
-        <Button size="small" aria-label="Move down" icon={<ArrowDown size={14} />} disabled={!planPlacedMove(1)} onClick={() => movePlaced(1)} />
-      </Space> : null}
       {stage.enabledPath ? <Space><Switch aria-label={enabledField?.label ?? `${stage.title} on`} checked={structuredGet(props.item, stage.enabledPath) === true}
         onChange={(next) => props.onChange(structuredSet(props.item, stage.enabledPath!, next))} />
         <Typography.Text>{enabledField?.label ?? 'On'}</Typography.Text></Space> : null}

@@ -1,7 +1,7 @@
 import { authCopy } from '../api/browser-auth';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import { ArrowLeft, Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -32,6 +32,18 @@ export function OperatorLayout(props: {
   const localSignIn = props.session?.provider === 'local';
   const [sectionsCollapsed, setSectionsCollapsed] = useState(false);
   const [mobileNav, setMobileNav] = useState<'accounts' | 'sections' | null>(null);
+  // 12-10: the header's height for what sticks below it (the structured editor's panel, the messages rail): a page
+  // description makes the header taller, and a fixed offset let it cover the panel's top (move and remove buttons).
+  const headerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header || typeof ResizeObserver === 'undefined') return undefined;
+    const publish = () => document.documentElement.style.setProperty('--operator-header-height', `${Math.ceil(header.getBoundingClientRect().height)}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
   const [connectOpen, setConnectOpen] = useState(false);
   const screens = Grid.useBreakpoint();
   const isMobile = screens.lg === false || (screens.lg === undefined && window.innerWidth < 992);
@@ -94,7 +106,7 @@ export function OperatorLayout(props: {
       <LinkWhatsAppAccountForm onStarted={sessionId => { setConnectOpen(false); accounts.selectLinkSession(sessionId); }} />
     </Drawer>
     <Layout>
-      <Header className="operator-header">
+      <Header ref={headerRef} className="operator-header">
         <Space className="operator-header-main">
           <Button type="text" icon={<MenuIcon size={18} />} onClick={() => isMobile ? setMobileNav(machineRead || selected ? 'sections' : 'accounts') : setSectionsCollapsed(value => !value)} aria-label="Toggle navigation" />
           <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
