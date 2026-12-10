@@ -577,3 +577,32 @@ three patches.
 
 The template library is under the MIT License, Copyright (c) 2025-2026 Seyud. The sync keeps its
 `LICENSE-MIT` next to the templates, and the section it writes into `config.toml` points to it.
+
+## WABP account companions
+
+The companion controller reads the console's short-lived account policy and the primary device's saved slot inventory. A registered slot determines the Android package and user. A linked device borrows that package's effective exit. Both account slots in one app share the app's exit. A logged-out slot supplies no routing evidence. A manual mapping is available for an external phone, whose route the host cannot verify.
+
+Install the matching WABP console, runtime and viewer in report mode first. They supply the named tmpfs volumes `wabp-companion-egress-v1` and `wabp-companion-viewers-v1`. Each volume root is owned by root with mode 0711. Only the console sees the primary-device control volume. The host controller expects the standalone viewer `wabp-web-viewer-web-viewer-1` and borrows its immutable image ID. It mounts each account's browser profile by Docker volume subpath.
+
+Install these files from `ops/primary-device/host` in the same maintenance window as the matched host reconciler.
+
+    install -m 644 silver-rabbit-companions.py /usr/local/libexec/silver-rabbit-companions.py
+    install -m 755 silver-rabbit-net /usr/local/libexec/silver-rabbit-net
+    install -m 644 silver-rabbit-companions.service /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl restart silver-rabbit-net.service
+    systemctl enable --now silver-rabbit-companions.service
+
+With no companion TOML the controller publishes route reports and starts zero workers. For a canary, choose a registered noncritical account whose primary actually uses the desired exit. Inspect the interface routes before dedicating a private IPv4 prefix. Supply one /30 per numeric profile slot, counting from slot 1. For example, an unused /24 has room for slots 1 through 64. In `/etc/topomare/wabp/silver-rabbit-companions.toml`, use the installation's chosen prefix and slot.
+
+    network = "10.254.242.0/24"
+    enabled_slots = [3]
+    max_workers = 1
+
+Worker creation observes host pressure and the interactive starvation guard. The worker starts with Docker networking disabled. The controller attaches one private veth, installs an interface-scoped IPv4 rule and unreachable fallback, restricts forwarding to the selected uplink and configures that exit's DNS. Kernel leases cover established flows and expire when route evidence ages out. A primary outage fences the worker. A route change fences the old namespace before replacement. The root-owned recovery ledger and resolver files live under `/var/lib/silver-rabbit-net/companions`.
+
+In WABP, enable the same slot using `WABP_COMPANION_ROUTING=slots:3` after the panel reports the worker ready. Use the normal maintenance window and account pacing. To expand, add confirmed slots up to the configured capacity, or set `all_slots = true` with an explicit worker budget. To pause a protected account, keep WABP enforcing and remove its slot from the host configuration. Retiring a worker preserves its browser profiles and Whatsmeow credentials.
+
+Exclusive external tunnel reservations require the Android allocator with the reservation-lock change (v1.7.0-wabp.8). Existing managed primary routes work with the earlier v2 exit format. With an older allocator, an exclusive external exit stays reserved and blocked. Logical exit claims survive a stale console policy.
+
+Run the policy unit tests with `python3 -B -m unittest discover -s ops/primary-device/host/tests`. The unprivileged kernel fixture uses disconnected namespaces and two local TCP/UDP responders. Run `unshare -Urnm python3 -B ops/primary-device/host/tests/companion-kernel.py` from the checkout.

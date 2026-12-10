@@ -21,6 +21,7 @@ import argparse
 import base64
 import fcntl
 import hashlib
+import importlib.util
 import ipaddress
 import json
 import os
@@ -38,6 +39,12 @@ try:
 except ImportError:
     raise SystemExit('this needs Python 3.11 or later (tomllib)')
 
+
+# Shared only with the separately supervised WABP companion controller.
+_companion_spec = importlib.util.spec_from_file_location('silver_rabbit_companions',
+    pathlib.Path(__file__).resolve().with_name('silver-rabbit-companions.py'))
+companions = importlib.util.module_from_spec(_companion_spec)
+_companion_spec.loader.exec_module(companions)
 
 DATA = pathlib.Path(os.environ.get('WABP_PRIMARY_DATA_PARENT', '/var/lib/wabp-primary/.local/share/waydroid')) / 'data'
 SILVER_RABBIT = DATA / 'adb/silver_rabbit/config'
@@ -750,6 +757,7 @@ def apply_pass(memo):
     if not on:
         if memo.get('on', published_enabled() or nft_table('inet')):
             teardown(stop=True, reason='switched off' if config else f'there is no {CONFIG}')
+        companions.withdraw()
         memo['on'] = False
         memo['up'] = []
         return {}
@@ -761,7 +769,9 @@ def apply_pass(memo):
     named = {entry.get('exit') for entry in (records or {}).values() if entry.get('exit')}
     host_mode = config['system'] == 'host'
     system_name = None if config['system'] in ('block', 'host') else config['system']
-    problems.update(allot(set(exits), state, named | {system_name} if records is not None else set(state['slots'])))
+    claims = state.get('companionClaims', {})
+    keep = named | set(claims.values()) | {system_name} if records is not None else set(state['slots'])
+    problems.update(allot(set(exits), state, keep))
     ready = {}
     for name, exit in sorted(exits.items()):
         if name in problems or name not in state['slots']:
@@ -852,8 +862,52 @@ def apply_pass(memo):
         if name not in up:
             problems[f'({key})'] = f'its assigned exit {name} is not up, so it does not start'
     memo['up'] = sorted(up)
-    if publish(True, config['when_full'], {name: TABLE_BASE + slot for name, slot in up.items()}, ready_android,
-               config['direct'], config['assign']):
+    available = {name: TABLE_BASE + slot for name, slot in up.items()}
+    snapshot = None
+    if config['console'] and SILVER_RABBIT.is_dir():
+        # Serialize external reservations with Android's own allocation. Shared primary routes
+        # are references to its existing claim and never take an additional exit.
+        with open(IDENTITIES_LOCK, 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                policy, inventory = companions.inputs(config['console'])
+                current = identities()
+                if current is None: raise ValueError('primary assignments unavailable')
+                scope = console_scope(current) if use_apps() == 'console' else None
+                worker_exits = {name: (TABLE_BASE + slot, f'{LINK}{slot}', [ready[name]['dns']]) for name, slot in up.items()}
+                if system:
+                    worker_exits[system_name] = (TABLE_BASE + system, f'{LINK}{system}', [ready[system_name]['dns']])
+                routes, next_claims = companions.resolve(policy['accounts'], inventory, current, config,
+                                                        worker_exits, scope, claims)
+                # Older modules may load exits.json before taking random.lock. Reserve first,
+                # but keep new external tunnels closed until allocation observes that lock.
+                if next_claims and config['when_full'] == 'refuse' and not companions.locked_allocator(DATA):
+                    for slot in next_claims:
+                        routes[slot].update(route=None, state='blocked', detail='External exit reserved; waiting for the Android reservation-lock update.')
+                if not ready_android:
+                    for route in routes.values():
+                        if route['source'] == 'primary':
+                            route.update(route=None, state='blocked', detail='Primary device network unavailable.')
+                if claims != next_claims:
+                    state['companionClaims'] = claims = next_claims
+                    save_state(state)
+                snapshot = policy, routes, worker_exits
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                problems['(companions)'] = 'route inputs unavailable: ' + type(error).__name__
+            # The Android v2 allocator excludes every exit assigned to a different key.
+            # These reserved names can never equal an Android package@user.
+            reserved = {f'wabp-companion:{slot}': name for slot, name in claims.items()}
+            changed = publish(True, config['when_full'], available, ready_android, config['direct'], {**config['assign'], **reserved})
+    else:
+        reserved = {f'wabp-companion:{slot}': name for slot, name in claims.items()}
+        changed = publish(True, config['when_full'], available, ready_android, config['direct'], {**config['assign'], **reserved})
+    if snapshot:
+        companions.publish_snapshot(config['console'], *snapshot)
+    else:
+        companions.withdraw()
+    if changed:
         log(f'exits.json: {len(up)} exits for identities' + (f', when every exit is taken: {config["when_full"]}')
             + (f'; direct (the host\'s address): {", ".join(config["direct"])}' if config['direct'] else '')
             + (f'; assigned: {", ".join(f"{key} {name}" for key, name in config["assign"].items())}' if config['assign'] else ''))
@@ -920,6 +974,7 @@ def teardown(stop, reason):
     """Exits off: exits.json says so first, then the apps with an exit stop, then everything this
     tool put in Android and on the host goes."""
     log(f'exits off ({reason}): taking everything down')
+    companions.withdraw()
     publish(False, 'refuse', {})
     if stop:
         force_stop_identities()
@@ -1259,6 +1314,8 @@ def exit_request(data, request_id, config, records):
         assigned = sorted(key for key, exit in config['assign'].items() if exit == name)
         if assigned:
             raise ValueError(f'{name} is assigned to {", ".join(assigned)}: take the assignment away first')
+        if name in load_state().get('companionClaims', {}).values():
+            raise ValueError(f'{name} is reserved for an external account companion')
         if config['system'] == name:
             raise ValueError(f'{name} is the system exit (set on the host)')
         REMOVED.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1337,7 +1394,8 @@ def exit_list(config, records, memo):
     """Every exit as the console shows it: up, last handshake, the identities on it, assigned to."""
     exits, problems = read_exits()
     problems.update({name: problem for name, problem in (memo.get('problems') or {}).items() if not name.startswith('(')})
-    slots = load_state()['slots']
+    state = load_state()
+    slots = state['slots']
     seen = handshakes() if not missing_tools() else {}
     up = set(memo.get('up', [])) if memo.get('on') else set()
     listed = []
@@ -1349,7 +1407,8 @@ def exit_list(config, records, memo):
             'up': name in up,
             'handshakeAt': seen.get(slots.get(name)) if name in up else None,
             'identities': sorted(key for key, entry in records.items() if entry.get('exit') == name),
-            'assigned': sorted(key for key, exit in config['assign'].items() if exit == name),
+            'assigned': sorted(key for key, exit in config['assign'].items() if exit == name) +
+                        [f'WABP companion {slot}' for slot, exit in state.get('companionClaims', {}).items() if exit == name],
             'system': config['system'] == name,
             'problem': problems.get(name)
         })
@@ -1403,6 +1462,7 @@ def console_pass(memo):
     on = bool(config['enabled']) and bool(memo.get('on'))
     up = memo.get('up', []) if on else []
     taken = {entry.get('exit') for entry in records.values() if entry.get('exit')} | set(config['assign'].values())
+    taken.update(state.get('companionClaims', {}).values())
     keys = (set(records) | scope | set((policy or {}).get('apps', {}))) - {''}
     status = {
         'format': 1,

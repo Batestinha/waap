@@ -1,0 +1,15 @@
+[Unit]
+Description=WABP account companion routes and workspace workers
+After=silver-rabbit-net.service docker.service
+Requires=silver-rabbit-net.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/silver-rabbit-companions.py
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,34 @@
+Read the published exit reservations under the same lock as allocation.
+
+diff --git a/src/random.rs b/src/random.rs
+--- a/src/random.rs
++++ b/src/random.rs
+@@ -189,6 +189,8 @@
+         });
+     }
+     let uid = exits::app_uid(uid);
++    // The host updates account reservations under random.lock. Read the exit list inside it.
++    let _lock = lock()?;
+     let published = exits::published()?;
+     // A direct identity (silver-rabbit-net.toml) keeps Android's own network, as before exits:
+     // no exit, and no rules for its uid (any from before it was direct go).
+@@ -203,7 +205,6 @@
+     let isolating = settings.enabled;
+     let holding = pool()?.map(|pool| pool.hold.clone()).unwrap_or_default();
+ 
+-    let _lock = lock()?;
+     let mut state = read_state()?;
+     // Each identity starts at its own time after Android's start (src/hold.rs): before it, no
+     // process of the app starts, and nothing about its identity changes.
+diff --git a/module/module.prop b/module/module.prop
+--- a/module/module.prop
++++ b/module/module.prop
+@@ -1,6 +1,6 @@
+ id=silver_rabbit
+ name=Silver Rabbit
+-version=v1.7.0-wabp.7-x86_64
+-versionCode=20261208
++version=v1.7.0-wabp.8-x86_64
++versionCode=20261210
+ author=酷安@瓦力喀/GitHub@Seyud
+ description=Per-app device model spoofing with Zygisk, built for Waydroid on x86_64
