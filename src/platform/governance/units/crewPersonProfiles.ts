@@ -16,6 +16,11 @@ export interface CrewPersonBot {
   privateProfiles: Array<{ id: string; name: string; origin: string }>;
   /** Every profile the bot uses with the person: from their groups and communities, and the private-only ones. */
   contexts: PrivateContext[];
+  /**
+   * Plugins two or more of those profiles turn on: the plugin's own claim decides first, then the person's remembered
+   * answer (`choice`, while it lasts), else the bot asks them once.
+   */
+  overlaps: Array<{ pluginId: string; contexts: string[]; choice: { label: string; expiresAt: string } | null }>;
 }
 
 export interface CrewPersonOverview {
@@ -58,17 +63,36 @@ export async function crewPersonOverview(db: Db, input: { bindingId: string; cha
     select: { runtimeBindingId: true, botProfileId: true, origin: true, botProfile: { select: { name: true } } },
     orderBy: { createdAt: 'asc' }
   }) : [];
+  const choices = identityId ? await db.privateContextChoice.findMany({
+    where: { identityId, runtimeBindingId: { in: members.map((member) => member.bindingId) }, expiresAt: { gt: new Date() } },
+    select: { runtimeBindingId: true, pluginId: true, unitId: true, botProfileId: true, expiresAt: true }
+  }) : [];
   const bots: CrewPersonBot[] = [];
   for (const member of members) {
     const own = rows.filter((row) => row.runtimeBindingId === member.bindingId);
     const contexts = identityId && profilesV2
       ? await new PrivateContextResolver(db, member.bindingId, new UnitResolver(db, member.bindingId)).contextsFor(identityId)
       : [];
+    const instances = contexts.length ? await db.pluginInstance.findMany({
+      where: { botProfileId: { in: [...new Set(contexts.map((context) => context.botProfileId))] }, enabled: true },
+      select: { pluginId: true, botProfileId: true }
+    }) : [];
+    const overlaps: CrewPersonBot['overlaps'] = [];
+    for (const pluginId of [...new Set(instances.map((row) => row.pluginId))].sort()) {
+      const enabling = contexts.filter((context) => instances.some((row) => row.pluginId === pluginId && row.botProfileId === context.botProfileId));
+      if (enabling.length < 2) continue;
+      const remembered = choices.find((choice) => choice.runtimeBindingId === member.bindingId && choice.pluginId === pluginId);
+      const chosen = remembered ? enabling.find((context) => context.botProfileId === remembered.botProfileId
+        && (remembered.unitId ? context.unitId === remembered.unitId : context.source === 'PRIVATE')) : undefined;
+      overlaps.push({ pluginId, contexts: enabling.map((context) => context.label),
+        choice: chosen && remembered ? { label: chosen.label, expiresAt: remembered.expiresAt.toISOString() } : null });
+    }
     bots.push({
       bindingId: member.bindingId, name: nameOf.get(member.bindingId) ?? member.bindingId, standing: member.standing,
       standsAside: own.some((row) => row.botProfileId === null),
       privateProfiles: own.flatMap((row) => row.botProfileId ? [{ id: row.botProfileId, name: row.botProfile?.name ?? row.botProfileId, origin: row.origin }] : []),
-      contexts
+      contexts,
+      overlaps
     });
   }
   return { chatId: input.chatId, identityId, profilesV2, crewId, bots };
@@ -77,6 +101,7 @@ export async function crewPersonOverview(db: Db, input: { bindingId: string; cha
 export type PersonProfileChange =
   | { kind: 'add'; botProfileId: string }
   | { kind: 'remove'; botProfileId: string }
+  | { kind: 'forget-choices' }
   | { kind: 'stand-aside' }
   | { kind: 'resume' };
 
@@ -92,6 +117,9 @@ export async function changePersonProfiles(db: Db, input: { bindingId: string; c
     await db.privateChatProfile.createMany({ data: [{ ...where, botProfileId: change.botProfileId, origin: 'DIRECT' }], skipDuplicates: true });
   } else if (change.kind === 'remove') {
     await db.privateChatProfile.deleteMany({ where: { ...where, botProfileId: change.botProfileId } });
+  } else if (change.kind === 'forget-choices') {
+    // The bot asks the person again next time two of their profiles could answer.
+    await db.privateContextChoice.deleteMany({ where });
   } else if (change.kind === 'stand-aside') {
     await db.privateChatProfile.createMany({ data: [{ ...where, botProfileId: null, origin: 'DIRECT' }], skipDuplicates: true });
   } else {

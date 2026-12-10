@@ -820,6 +820,8 @@ export type OperatorConsolePageRenderer =
   | 'groups'
   | 'scopes'
   | 'crews'
+  | 'crewChats'
+  | 'units'
   | 'pluginCatalog'
   | 'contacts'
   | 'conversations'

@@ -8,6 +8,22 @@ import { navIcon } from '../components/NavigationIcon';
 import { AsyncBoundary } from '../components/AsyncState';
 import { accountConnectionLabel, accountSearchText, selectAccountRuntime, sessionIsActiveLinkState, type WhatsAppAccountGroup } from '../pages/sessions/accountModel';
 
+/**
+ * Bot Profiles console (user 12-10): the rail lists crews. An employer and its workers form one card; a bot outside
+ * every crew is a crew of one. A search shows a flat list.
+ */
+function crewGroups<T extends { account: WhatsAppAccountGroup; worker: boolean }>(ordered: T[], flat: boolean): Array<{ key: string; title: string | null; rows: T[] }> {
+  if (flat) return [{ key: 'search', title: null, rows: ordered }];
+  const groups: Array<{ key: string; title: string | null; rows: T[] }> = [];
+  for (const row of ordered) {
+    const current = groups[groups.length - 1];
+    if (row.worker && current) { current.rows.push(row); continue; }
+    groups.push({ key: row.account.id, title: row.account.displayLabel, rows: [row] });
+  }
+  for (const group of groups) if (group.rows.length > 1) group.title = `${group.title}'s crew`;
+  return groups;
+}
+
 export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean; onCollapse?: (() => void) | undefined; onConnect: () => void; onSelected: (settings: boolean) => void }) {
   const context = useAccountContext();
   const [query, setQuery] = useState('');
@@ -51,7 +67,14 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
     {!props.collapsed && context.accounts.length >= 6 ? <Input aria-label="Find an account" placeholder="Find an account" prefix={<Search size={14} />} value={query} allowClear onChange={event => setQuery(event.target.value)} /> : null}
     <AsyncBoundary state={context.state}>
       {() => <div className="operator-account-list">
-        {ordered.map(({ account, worker }) => {
+        {crewGroups(ordered, normalized.length > 0).map(group => <div key={group.key} className={`operator-crew-group${group.rows.some(row => row.account.id === context.selectedAccount?.id) ? ' is-selected' : ''}`}
+          role="group" aria-label={group.title ?? "Bots"}>
+          {!props.collapsed && group.title ? <button type="button" className="operator-crew-heading" onClick={() => select(group.rows[0]!.account)}
+            aria-label={`Open ${group.title}`}>
+            <span className="operator-crew-title">{group.title}</span>
+            <span className="operator-crew-size">{group.rows.length === 1 ? '1 bot' : `${group.rows.length} bots`}</span>
+          </button> : null}
+          {group.rows.map(({ account, worker }) => {
           const selected = account.id === context.selectedAccount?.id;
           const crew = crewOf(account);
           const runtime = selectAccountRuntime(account.runtimes);
@@ -86,6 +109,7 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
             {!props.collapsed && needsLink ? <Button className="operator-account-resume" type="link" size="small" onClick={() => select(account, true)}>Finish linking</Button> : null}
           </div>;
         })}
+        </div>)}
         {!accounts.length && !props.collapsed ? <Space direction="vertical"><Typography.Text type="secondary">{query ? 'No account matches.' : 'Connect a WhatsApp account to get started.'}</Typography.Text></Space> : null}
       </div>}
     </AsyncBoundary>

@@ -895,6 +895,28 @@ function scopesModule(): OperatorConsoleModule {
         runtimeContext: 'single-required',
         mutation: 'none'
       }, {
+        id: 'crew-chats',
+        title: 'Chats',
+        navLabel: 'Overview',
+        description: "Every chat a bot of this crew is in, grouped by community, with the Bot Profile each crew bot uses there.",
+        path: '/crew/chats',
+        apiPath: '/api/v1/scopes/list',
+        renderer: 'crewChats',
+        order: 9,
+        runtimeContext: 'single-required',
+        mutation: 'durable'
+      }, {
+        id: 'units',
+        title: 'Communities & groups',
+        navLabel: 'Communities & groups',
+        description: "The crew's communities and groups: the chats each owns, the profiles every crew bot uses there, members and roles.",
+        path: '/crew/communities',
+        apiPath: '/api/v1/scopes/list',
+        renderer: 'units',
+        order: 12,
+        runtimeContext: 'single-required',
+        mutation: 'none'
+      }, {
         id: 'crews',
         title: 'Bot crews',
         navLabel: 'Bot crews',

@@ -90,12 +90,13 @@ describe('operator WhatsApp boundaries',() => {
     await expect(service.enqueue({dedupeKey:'key',chatId:'contact@s.whatsapp.net',payload})).rejects.toThrow('different content');
     expect(wake).not.toHaveBeenCalled();
   });
-  it('keeps the five workspaces and one conversation landing page while retaining all original routes',() => {
+  it('keeps the crew workspaces and one landing page (the crew Chats overview) while retaining all original routes',() => {
     const modules=createDefaultOperatorConsoleModules();
     const original=modules.flatMap(module => module.manifest.pages);
     const pages=modules.map(module => workspacePresentation(module.manifest)).flatMap(module => module.pages);
-    expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','plugins','settings','operations']));
-    expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['chat-archive']);
+    // Bot Profiles console (user 12-10): Chats, Communities & groups, Bot Profiles, Plugins, Crew, Settings, Operations.
+    expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','communities','profiles','plugins','crew','settings','operations']));
+    expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['crew-chats']);
     // A page may move (scopes: /bot/scopes -> /settings/bot-profiles), but its original path stays a plain route alias.
     for(const page of original){
       const presented=pages.find(candidate=>candidate.id === page.id);

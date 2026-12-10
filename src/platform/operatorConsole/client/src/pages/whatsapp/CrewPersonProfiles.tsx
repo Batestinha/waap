@@ -10,7 +10,8 @@ import { api, errorMessage } from '../../api/client';
  */
 type Context = { key: string; source: 'GROUP' | 'COMMUNITY' | 'PRIVATE'; unitId: string; botProfileId: string; label: string };
 type Bot = { bindingId: string; name: string; standing: 'employer' | 'worker' | 'solo'; standsAside: boolean;
-  privateProfiles: Array<{ id: string; name: string; origin: string }>; contexts: Context[] };
+  privateProfiles: Array<{ id: string; name: string; origin: string }>; contexts: Context[];
+  overlaps?: Array<{ pluginId: string; contexts: string[]; choice: { label: string; expiresAt: string } | null }> };
 type Overview = { chatId: string; identityId: string | null; profilesV2: boolean; crewId: string | null; bots: Bot[] };
 
 const ACTION = (id: string) => `/api/v1/operator-console/actions/${id}`;
@@ -74,6 +75,21 @@ export function CrewPersonProfiles(props: {
           {bot.privateProfiles.map(profile => <Tag key={profile.id} closable onClose={event => { event.preventDefault();
             void change(bot, { kind: 'remove', botProfileId: profile.id }, 'Private-only profile removed.'); }}>{profile.name}</Tag>)}
         </div> : null}
+        {!bot.standsAside && bot.overlaps?.length ? <div className="crew-overlaps">
+          <Space wrap className="full-width" style={{ justifyContent: 'space-between' }}>
+            <Typography.Text strong>When profiles overlap</Typography.Text>
+            {bot.overlaps.some(overlap => overlap.choice) ? <Button size="small" loading={busy === `${bot.bindingId}:forget-choices`}
+              onClick={() => void change(bot, { kind: 'forget-choices' }, `${bot.name} will ask again.`)}>Forget the answers</Button> : null}
+          </Space>
+          <List size="small" dataSource={bot.overlaps} renderItem={overlap => <List.Item>
+            <Space direction="vertical" size={0}>
+              <Typography.Text>{pluginName(overlap.pluginId)}: {overlap.contexts.join(' · ')}</Typography.Text>
+              <Typography.Text type="secondary">{overlap.choice
+                ? `Uses ${overlap.choice.label}: the person picked it, kept until ${new Date(overlap.choice.expiresAt).toLocaleTimeString(undefined, { timeStyle: 'short' })} unless used again`
+                : 'The plugin decides when it already knows (a reply to its message, a conversation in progress); otherwise the bot asks once.'}</Typography.Text>
+            </Space>
+          </List.Item>} />
+        </div> : null}
         {!bot.standsAside ? <Space wrap>
           <Select size="small" className="crew-select" showSearch optionFilterProp="label" placeholder="Add a private-only profile" options={options}
             {...(adding[bot.bindingId] ? { value: adding[bot.bindingId]! } : {})} onChange={(value: string) => setAdding(current => ({ ...current, [bot.bindingId]: value }))} />
@@ -85,4 +101,9 @@ export function CrewPersonProfiles(props: {
     })}
     <Typography.Text type="secondary">When more than one of these could answer the same thing, the bot asks the person once which one they mean and remembers it for 30 minutes.</Typography.Text>
   </Space>;
+}
+
+function pluginName(pluginId: string): string {
+  const last = pluginId.split('.').pop() ?? pluginId;
+  return last.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }

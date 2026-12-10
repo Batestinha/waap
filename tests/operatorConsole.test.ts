@@ -275,6 +275,8 @@ describe('operator console', () => {
       'dovecote',
       'whatsapp-web',
       'scopes',
+      'crew-chats',
+      'units',
       'crews',
       'groups',
       'access-permissions',
@@ -346,7 +348,7 @@ describe('operator console', () => {
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([]);
     const workspaces = [...new Set(manifest.modules.flatMap(module => module.pages).map(page => page.workspace?.label))];
-    expect(workspaces.sort()).toEqual(['Accounts','Operations','Plugins','Settings','WhatsApp']);
+    expect(workspaces.sort()).toEqual(['Accounts','Bot Profiles','Chats','Communities & groups','Crew','Operations','Plugins','Settings']);
     expect(manifest.modules.flatMap(module => module.pages).filter(page => page.navParentId)).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
@@ -376,7 +378,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-accounts-providers')).toMatchObject({
       title: 'Account connections',
       navHidden: true,
-      accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' },
+      accountNavigation: { label: 'Crews', connectLabel: 'Connect account' },
       apiPath: '/api/v1/accounts',
       renderer: 'whatsAppAccountsProviders',
       rendererOptions: { mode: 'sessions' },
@@ -386,8 +388,15 @@ describe('operator console', () => {
       refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crews')).toMatchObject({
-      title: 'Bot crews', navLabel: 'Bot crews', workspace: { id: 'settings' }, path: '/bot/crews',
+      title: 'Bot crews', navLabel: 'Crew', workspace: { id: 'crew' }, path: '/bot/crews',
       routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }]
+    });
+    // Bot Profiles console (user 12-10): the crew's Chats overview is the landing page; communities have their own.
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crew-chats')).toMatchObject({
+      renderer: 'crewChats', navLabel: 'Overview', workspace: { id: 'whatsapp', label: 'Chats' }, path: '/crew/chats', defaultPage: true
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'units')).toMatchObject({
+      renderer: 'units', workspace: { id: 'communities' }, path: '/crew/communities'
     });
     // Accounts live in the rail, so the section menu has no Accounts entry.
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.workspace?.id === 'accounts' && !page.navHidden)).toEqual([]);

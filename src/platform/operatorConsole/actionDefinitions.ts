@@ -222,6 +222,41 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'crew.chats',
+    title: "A crew's chats",
+    description: "Bot Profiles: a crew's communities with their chats, its standalone groups and its people, with the profile every crew bot uses in each.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        query: { type: 'string', max: 120 },
+        peopleLimit: { type: 'number', min: 1, max: 1000 }
+      }
+    }
+  }),
+  action({
+    id: 'unit.detail',
+    title: 'A community or group',
+    description: "Bot Profiles: one community or group of a crew: its chats and why each belongs, the profiles each crew bot uses there, the plugins they turn on, members and roles.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        unitId: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
     id: 'profile.usage',
     title: 'Where a Bot Profile is used',
     description: "Bot Profiles: every bot that uses a profile, the groups it uses it in, and how many people have it in private chats.",

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { CrewUnits } from './CrewUnits';
-import { Alert, App, Button, Card, Collapse, Empty, Input, List, Select, Space, Statistic, Steps, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { CrewCoverage } from '../crew/CrewCoverage';
+import { pagePath, useCrew } from '../crew/crewModel';
+import { Alert, App, Button, Card, Collapse, Empty, Input, List, Radio, Select, Space, Statistic, Steps, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { ArrowRightLeft, ExternalLink, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage } from '../../api/client';
 import { ScopeTransferPage } from '../groups/ScopeTransferPage';
@@ -102,6 +103,8 @@ function BotTags(props: { binding: Binding | null | undefined; running?: boolean
 
 export function CrewsPage(props: RoutedPageProps): ReactElement {
   const { modal, message } = App.useApp();
+  const selected = useCrew(props);
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -220,13 +223,14 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
       <Typography.Text strong>Bot Profiles</Typography.Text>
       {!overview?.profilesV2 ? <><br /><Typography.Text type="secondary">Takes effect once Bot Profiles is switched on.</Typography.Text></> : null}
       <Space direction="vertical" className="full-width" size={6}>
-        <Space wrap align="start">
-          <Typography.Text>When two crew bots act in one chat</Typography.Text>
-          <Select size="small" className="crew-select" value={mode} loading={busy === 'crew.distribution.set'} aria-label="How crew bots share a chat"
-            options={DISTRIBUTIONS.map(option => ({ value: option.value, label: option.label }))}
-            onChange={value => void act('crew.distribution.set', { crewId: crew.id, mode: value })} />
-        </Space>
-        <Typography.Text type="secondary">{DISTRIBUTIONS.find(option => option.value === mode)?.help}{overrides ? ` ${overrides} ${overrides === 1 ? 'chat has' : 'chats have'} its own setting.` : ''}</Typography.Text>
+        <Typography.Text>When two bots could answer</Typography.Text>
+        <Radio.Group value={mode} disabled={busy === 'crew.distribution.set'} onChange={event => void act('crew.distribution.set', { crewId: crew.id, mode: event.target.value })}
+          className="crew-distribution" aria-label="How crew bots share a chat">
+          {DISTRIBUTIONS.map(option => <Radio key={option.value} value={option.value} className="crew-distribution-option">
+            <Typography.Text strong>{option.label}</Typography.Text><br /><Typography.Text type="secondary">{option.help}</Typography.Text>
+          </Radio>)}
+        </Radio.Group>
+        {overrides ? <Typography.Text type="secondary">{overrides} {overrides === 1 ? 'chat has' : 'chats have'} its own choice (set on the chat in Chats).</Typography.Text> : null}
         <Typography.Text>Starting default: {crew.startingDefault
           ? `from ${members.find(member => member.id === crew.startingDefault!.capturedFrom)?.name ?? crew.startingDefault.capturedFrom}, ${when(crew.startingDefault.capturedAt)} (${crew.startingDefault.chats.length} chats, ${crew.startingDefault.people.length} people)`
           : 'none yet'}</Typography.Text>
@@ -243,7 +247,10 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
     </div>;
   };
 
-  const crews = overview?.crews ?? [];
+  // Bot Profiles console (user 12-10): the page shows the crew chosen in the rail; a bot outside every crew gets the
+  // ways to start one or join one.
+  const allCrews = overview?.crews ?? [];
+  const crews = selected ? allCrews.filter(crew => crew.id === selected.crewId) : allCrews;
   const available = (overview?.available ?? []).map(binding => ({ value: binding.id, label: label(binding) }));
 
   const crewCard = (crew: Crew) => <Card key={crew.id} className="crew-card" title={<Space wrap>{label(crew.employer, crew.employerBindingId)}<Tag color="blue">Employer</Tag></Space>}
@@ -367,7 +374,7 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
 
   return <Space direction="vertical" size="large" className="full-width crews-page">
     <Space className="full-width" style={{ justifyContent: 'space-between' }} wrap>
-      <Typography.Title level={4} style={{ margin: 0 }}>Bot crews</Typography.Title>
+      <Typography.Title level={4} style={{ margin: 0 }}>{crews[0] ? `${nameOf(crews[0].employer, crews[0].employerBindingId)}'s crew` : 'Crew'}</Typography.Title>
       <Button icon={<RefreshCw size={16} />} onClick={() => void load()}>Refresh</Button>
     </Space>
     {error ? <Alert type="error" showIcon message={error} /> : null}
@@ -381,20 +388,19 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
             ? 'Every bot goes back to one community per settings entry within a minute. Communities, profiles and choices made meanwhile are kept for when it is switched on again.'
             : 'Communities and groups are first brought up to date with today\'s links; every bot follows within a minute.')}>
         {overview.profilesV2 ? 'Switch off' : 'Switch on'}</Button>} /> : null}
-    <Tabs activeKey={['communities', 'takeover', 'move', 'activity'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'crew'}
+    <Tabs activeKey={['coverage', 'takeover', 'move', 'activity'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'crew'}
       onChange={key => { const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true }); }} items={[
       { key: 'crew', label: 'Crew', children: <Space direction="vertical" size="large" className="full-width">
-        {overview && !crews.length ? <Empty description="No crews yet." /> : null}
+        {overview && !crews.length ? <Alert type="info" showIcon message={`${selected?.name ?? 'This bot'} works alone: a crew of one.`}
+          description={allCrews.length ? 'Make it the employer of a new crew below, or add it as a worker from its employer\'s crew (choose that crew in the rail).' : 'Make it the employer of a new crew below.'} /> : null}
         {crews.map(crewCard)}
         {setup}
       </Space> },
-      { key: 'communities', label: 'Communities', children: <Space direction="vertical" size="large" className="full-width">
-        {crews.length ? crews.map(crew => <div key={crew.id}>
-          {crews.length > 1 ? <Typography.Title level={5}>{label(crew.employer, crew.employerBindingId)}</Typography.Title> : null}
-          <CrewUnits crewId={crew.id} profilesV2={Boolean(overview?.profilesV2)} botNames={Object.fromEntries([
-            [crew.employerBindingId, nameOf(crew.employer, crew.employerBindingId)],
-            ...crew.workers.map(worker => [worker.bindingId, nameOf(worker.binding, worker.bindingId)] as const)])} />
-        </div>) : <Empty description="No crews yet." />}
+      { key: 'coverage', label: 'Coverage', children: <Space direction="vertical" size="large" className="full-width">
+        {crews.length ? crews.map(crew => <CrewCoverage key={crew.id} crewId={crew.id} refreshKey={props.refreshKey}
+          gaps={Object.fromEntries(crew.workers.map(worker => [worker.bindingId, worker.readiness.groups.gaps]))} />)
+          : selected ? <CrewCoverage crewId={selected.crewId} gaps={{}} refreshKey={props.refreshKey} /> : null}
+        <Button type="link" onClick={() => navigate(pagePath(props, 'units', '/crew/communities'))}>Communities &amp; groups of this crew</Button>
       </Space> },
       { key: 'takeover', label: 'Take over', children: <Space direction="vertical" size="large" className="full-width">
         {crews.length ? crews.map(takeoverCard) : <Empty description="Create a crew first." />}

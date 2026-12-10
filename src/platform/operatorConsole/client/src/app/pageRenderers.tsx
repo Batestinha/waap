@@ -10,6 +10,8 @@ import { NotificationCenterPage } from '../pages/notifications/NotificationCente
 import { OverviewPage } from '../pages/overview/OverviewPage';
 import { ScopesPage } from '../pages/groups/ScopesPage';
 import { CrewsPage } from '../pages/runtime/CrewsPage';
+import { CrewChatsPage } from '../pages/crew/CrewChatsPage';
+import { UnitsPage } from '../pages/crew/UnitsPage';
 import { PluginsPage } from '../pages/plugins/PluginsPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
@@ -41,6 +43,8 @@ const PAGE_RENDERERS = {
   groups: (props) => <GroupsMovedToChats {...props} />,
   scopes: (props) => <ScopesPage {...props} />,
   crews: (props) => <CrewsPage {...props} />,
+  crewChats: (props) => <CrewChatsPage {...props} />,
+  units: (props) => <UnitsPage {...props} />,
   pluginCatalog: (props) => <PluginsPage {...props} mode="catalog" />,
   permissions: (props) => <AccessPage {...props} />,
   language: (props) => <LanguagePage {...props} />,

@@ -2,8 +2,13 @@ import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorCo
 
 const workspaces = {
   accounts: { id: 'accounts', label: 'Accounts', icon: 'people', order: 10 },
-  whatsapp: { id: 'whatsapp', label: 'WhatsApp', icon: 'whatsapp', order: 20 },
+  // Bot Profiles console (user 12-10): the crew's chats first, then its communities, the profile library, plugins
+  // and the crew itself; settings and operations after.
+  whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'messages', order: 20 },
+  communities: { id: 'communities', label: 'Communities & groups', icon: 'people', order: 22 },
+  profiles: { id: 'profiles', label: 'Bot Profiles', icon: 'bot', order: 24 },
   plugins: { id: 'plugins', label: 'Plugins', icon: 'extension', order: 30 },
+  crew: { id: 'crew', label: 'Crew', icon: 'runtime', order: 35 },
   settings: { id: 'settings', label: 'Settings', icon: 'settings', order: 40 },
   operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 50 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
@@ -12,7 +17,9 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Accounts', order: 1 },
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
   'whatsapp-web': { workspace: 'accounts', label: 'Native UI', order: 3 },
-  'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
+  'crew-chats': { workspace: 'whatsapp', label: 'Overview', order: 9, home: true },
+  'chat-archive': { workspace: 'whatsapp', label: 'Conversations', order: 10 },
+  units: { workspace: 'communities', label: 'Communities & groups', order: 12 },
   'access-permissions': { workspace: 'whatsapp', label: 'Contacts & bot access', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
   'plugin-catalog': { workspace: 'plugins', label: 'Library & WABS', order: 20 },
@@ -20,8 +27,8 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'ai-routing': { workspace: 'settings', label: 'AI Routing', order: 31.5 },
   'platform-language': { workspace: 'settings', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'settings', label: 'Bot replies', order: 32 },
-  scopes: { workspace: 'settings', label: 'Bot Profiles', order: 35 },
-  crews: { workspace: 'settings', label: 'Bot crews', order: 36 },
+  scopes: { workspace: 'profiles', label: 'Bot Profiles', order: 24 },
+  crews: { workspace: 'crew', label: 'Crew', order: 36 },
   'operator-statistics': { workspace: 'operations', label: 'Statistics', order: 43 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
   'operator-overview': { workspace: 'operations', label: 'Diagnostics', order: 41 },
@@ -51,13 +58,13 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(['access-permissions','groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
       ...(page.id === 'scopes' ? { title: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'The settings a bot uses in its chats: plugins, language, timezone, archive policy and AI.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Account connections', navLabel: 'Account connections', description: 'WhatsApp connection, bot controls and WhatsApp Web for this account.',
-        navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account connections', icon: 'qr-code', tabs: [
+        navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Crews', connectLabel: 'Connect account', settingsLabel: 'Account connections', icon: 'qr-code', tabs: [
           { id: 'connection', label: 'Connection', icon: 'sync-alt' },
           { id: 'web', label: 'Native UI', icon: 'whatsapp-qr' }
         ] },
         routeAliases: [...(page.routeAliases ?? []), ...ACCOUNT_TAB_ALIASES] } : {}),
       ...(page.id === 'platform-language' ? { title: 'Language', description: 'The language the bot speaks by default and in each conversation.', rendererOptions: { ...page.rendererOptions, mode: 'settings' } } : {}),
-      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'WhatsApp',description:'Conversations, WhatsApp settings and Bot Profiles.',rendererOptions:{...page.rendererOptions,sharedSettingsPath:'/settings/bot-profiles',conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'ignored',label:'Ignored'},{id:'left',label:'Left'},{id:'removed',label:'Kicked out'},{id:'unknown',label:'Unknown'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Bot Profile',targets:['group','community']}]}} : {}),
+      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'Conversations',description:'Read and reply as one bot, and its WhatsApp settings for each chat.',rendererOptions:{...page.rendererOptions,sharedSettingsPath:'/settings/bot-profiles',conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'ignored',label:'Ignored'},{id:'left',label:'Left'},{id:'removed',label:'Kicked out'},{id:'unknown',label:'Unknown'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Bot Profile',targets:['group','community']}]}} : {}),
       ...(page.id === 'plugin-catalog' ? { title: 'Plugins' } : {})
     } satisfies OperatorConsolePageDescriptor;
   });

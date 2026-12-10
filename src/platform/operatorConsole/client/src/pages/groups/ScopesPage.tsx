@@ -1,5 +1,5 @@
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
-import { ProfileUsagePanel } from './ProfileUsagePanel';
+import { ProfileUsagePanel, useProfileUsage } from './ProfileUsagePanel';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
@@ -81,7 +81,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           hasDetail={Boolean(phone && selectedScopeId)}
           rail={<>
             <RailHeader title="Bot Profiles" actions={<Button type="primary" size="small" icon={<Plus size={15} />} onClick={() => setScopeActionDrawer('create')}>New</Button>}>
-              <span className="m-section-description">Plugins, access, language and archive rules shared by a group of chats.</span>
+              <span className="m-section-description">The settings library: plugins, language, time zone and AI. Any bot of any crew can use a profile in any chat.</span>
             </RailHeader>
             <RailList label="Bot Profiles">
               <AsyncBoundary state={tree}>
@@ -634,9 +634,15 @@ export function ScopeDetail(props: {
 
   const memberCollection = props.scope.memberCollection === true;
   const isGlobal = stringValue(props.scope.kind) === 'GLOBAL';
+  // Bot Profiles on: a profile is settings only; members, archive and roles belong to communities and groups.
+  const { usage } = useProfileUsage(scopeId);
+  const library = usage?.profilesV2 === true;
   return <Space direction="vertical" size="large" className="full-width">
     <ScopeSummaryPanel scope={props.scope} />
-    {isGlobal ? null : <Space align="start">
+    {library && !isGlobal ? <Typography.Text type="secondary">Settings only: any bot of any crew can use it in any chat. Members, archive access and roles
+      belong to communities and groups (Communities &amp; groups).</Typography.Text> : null}
+    {isGlobal ? <Typography.Text type="secondary">Bot defaults: this bot's own replies and settings wherever no profile applies.</Typography.Text>
+      : library ? null : <Space align="start">
       <Switch size="small" checked={memberCollection} aria-label="Member collection"
         onChange={next => void props.runAction({ actionId: 'scope.member-collection', body: { scopeId, memberCollection: next }, confirm: true,
           confirmTitle: next ? 'Make this a member collection?' : 'Stop treating this as a member collection?',

@@ -1,0 +1,152 @@
+import { describe, expect, it, vi } from 'vitest';
+import { contextsFromRows, crewChats, maskedWid, unitDetail } from '../src/platform/governance/units/crewConsole';
+import { PrivateContextResolver } from '../src/platform/governance/units/privateContextResolver';
+
+const crews = { version: 1, crews: [{ id: 'crew-1', employerBindingId: 'mag', createdAt: '', createdBy: 'op', distribution: 'crewOrder',
+  chatDistribution: { 'g5@g.us': 'synergetic' },
+  workers: [{ bindingId: 'giz', duties: ['standby'], addedAt: '', addedBy: 'op' }] }] };
+const link = (botProfileId: string, name: string, directlyAttached: boolean) => ({ botProfileId, directlyAttached, botProfile: { name } });
+const group = (runtimeBindingId: string, chatId: string, displayName: string, links: ReturnType<typeof link>[], standsAside = false) =>
+  ({ runtimeBindingId, chatId, displayName, enrollmentStatus: 'ENROLLED', standsAside, chatProfiles: links });
+const groups = [
+  group('mag', 'root@g.us', 'Walking club', [link('walk', 'Walking club', true)]),
+  group('mag', 'g2@g.us', 'Group 2', [link('walk', 'Walking club', false)]),
+  group('mag', 'g5@g.us', 'Group 5', [link('g5', 'Group 5', true)]),
+  group('giz', 'root@g.us', 'Walking club', [link('walk', 'Walking club', true)]),
+  group('giz', 'g2@g.us', 'Group 2', [link('walk', 'Walking club', false)], true),
+  group('giz', 'g5@g.us', 'Group 5', [link('quiet', 'Group 5 · quiet', true)]),
+  group('mag', 'book@g.us', 'Book club', [link('book', 'Book club', true)])
+];
+const walking = { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', rootChatId: 'root@g.us' };
+const unitChats = [
+  { chatId: 'root@g.us', origin: 'ROOT', unit: walking },
+  { chatId: 'g2@g.us', origin: 'GOVERNOR_DERIVED', unit: walking },
+  { chatId: 'g5@g.us', origin: 'GOVERNOR_DERIVED', unit: walking },
+  { chatId: 'book@g.us', origin: 'DIRECT', unit: { id: 'u-book', kind: 'GROUP', name: 'Book club', rootChatId: 'book@g.us' } }
+];
+const member = (identityId: string, runtimeBindingId: string, chatId: string, displayName: string) =>
+  ({ identityId, runtimeBindingId, sourceKind: 'MANAGED_GROUP_MEMBER', group: { chatId, displayName, runtimeBindingId } });
+const members = [
+  member('ana', 'mag', 'g2@g.us', 'Group 2'), member('ana', 'mag', 'book@g.us', 'Book club'), member('ana', 'giz', 'g5@g.us', 'Group 5'),
+  member('rui', 'mag', 'book@g.us', 'Book club')
+];
+
+function fakeDb() {
+  return {
+    botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === 'runtime.crews.v1'
+      ? { valueJson: crews } : { valueJson: { enabled: true } }) },
+    runtimeBinding: { findMany: vi.fn(async () => [{ id: 'mag', displayName: null, account: { displayName: 'MAG' } }, { id: 'giz', displayName: 'GIZ', account: null }]) },
+    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { chatId?: { in: string[] } } }) =>
+      where.chatId ? groups.filter((row) => where.chatId!.in.includes(row.chatId)) : groups) },
+    unitChat: { findMany: vi.fn(async () => unitChats) },
+    unit: { findUnique: vi.fn(async () => ({ ...walking, chats: unitChats.filter((row) => row.unit.id === 'u-walk').map(({ chatId, origin }) => ({ chatId, origin })) })) },
+    identityAccessRecord: { findMany: vi.fn(async () => members) },
+    privateChatProfile: { findMany: vi.fn(async () => [
+      { runtimeBindingId: 'mag', identityId: 'ana', botProfileId: 'help' },
+      { runtimeBindingId: 'giz', identityId: 'rui', botProfileId: null }
+    ]) },
+    privateContextChoice: { findMany: vi.fn(async () => [{ identityId: 'ana' }]) },
+    botProfile: { findMany: vi.fn(async () => [
+      { id: 'walk', name: 'Walking club' }, { id: 'g5', name: 'Group 5' }, { id: 'quiet', name: 'Group 5 · quiet' },
+      { id: 'book', name: 'Book club' }, { id: 'help', name: 'Helpdesk' }]) },
+    waIdentity: { findMany: vi.fn(async () => [
+      { id: 'ana', wid: '351900000873@s.whatsapp.net', displayName: 'Ana Ribeiro' },
+      { id: 'rui', wid: '351900000412@s.whatsapp.net', displayName: null }]) },
+    pluginInstance: { findMany: vi.fn(async () => [
+      { pluginId: 'official.event-manager', botProfile: { name: 'Walking club' } },
+      { pluginId: 'official.event-manager', botProfile: { name: 'Group 5' } },
+      { pluginId: 'official.onboarding', botProfile: { name: 'Walking club' } }]) },
+    roleAssignment: { findMany: vi.fn(async () => [{ identityId: 'ana', role: { name: 'Coordinator' } }, { identityId: 'rui', role: { name: 'Coordinator' } }]) }
+  };
+}
+
+describe('crew chats', () => {
+  it('groups chats by community, then standalone groups, with every crew bot\'s profile per chat', async () => {
+    const result = await crewChats(fakeDb() as never, { crewId: 'crew-1' });
+    expect(result.bots.map((bot) => [bot.name, bot.standing])).toEqual([['MAG', 'employer'], ['GIZ', 'worker']]);
+    expect(result.communities.map((unit) => [unit.name, unit.members, unit.chats.map((chat) => chat.displayName), unit.profilesPerBot]))
+      .toEqual([['Walking club', 1, ['Walking club', 'Group 2', 'Group 5'], { mag: 2, giz: 2 }]]);
+    const g5 = result.communities[0]!.chats[2]!;
+    expect(g5.distribution).toBe('synergetic');
+    expect(g5.cells.giz).toEqual({ present: true, standsAside: false, profile: { id: 'quiet', name: 'Group 5 · quiet', follows: false }, acts: true });
+    expect(result.communities[0]!.chats[1]!.cells.giz).toMatchObject({ standsAside: true, acts: false, profile: { follows: true } });
+    expect(result.groups.map((chat) => [chat.displayName, chat.cells.mag?.profile?.name, chat.cells.giz?.present])).toEqual([['Book club', 'Book club', false]]);
+  });
+
+  it('lists people with each bot\'s profiles, as the bots count them', async () => {
+    const result = await crewChats(fakeDb() as never, { crewId: 'crew-1' });
+    expect(result.people.total).toBe(2);
+    // By name: a person without one sorts by their masked number.
+    expect(result.people.rows.map((person) => person.identityId)).toEqual(['rui', 'ana']);
+    const [rui, ana] = result.people.rows;
+    expect(ana!.name).toBe('Ana Ribeiro');
+    expect(ana!.asked).toBe(true);
+    expect(ana!.units).toEqual(['Book club', 'Walking club']);
+    expect(ana!.cells.mag!.contexts.map((context) => [context.source, context.label])).toEqual([
+      ['COMMUNITY', 'Walking club · Group 5'], ['COMMUNITY', 'Walking club · Walking club'], ['GROUP', 'Book club'], ['PRIVATE', 'Helpdesk']
+    ]);
+    expect(ana!.cells.giz!.contexts.map((context) => context.label)).toEqual(['Walking club · Group 5 · quiet', 'Walking club · Walking club']);
+    expect(rui!.name).toBe('+351 ••••••' + ' 412');
+    expect(rui!.cells.giz).toEqual({ standsAside: true, contexts: [] });
+    const filtered = await crewChats(fakeDb() as never, { crewId: 'crew-1', query: 'ana' });
+    expect(filtered.people.rows.map((person) => person.identityId)).toEqual(['ana']);
+  });
+
+  it('treats a bot outside every crew as a crew of one', async () => {
+    const db = fakeDb();
+    db.runtimeBinding.findMany = vi.fn(async () => [{ id: 'solo', displayName: 'TEST BOT 1', account: null }]);
+    db.groupRegistry.findMany = vi.fn(async () => []);
+    const result = await crewChats(db as never, { crewId: 'solo' });
+    expect(result.bots).toEqual([{ bindingId: 'solo', standing: 'solo', name: 'TEST BOT 1' }]);
+    db.runtimeBinding.findMany = vi.fn(async () => []);
+    await expect(crewChats(db as never, { crewId: 'nope' })).rejects.toThrow('Unknown crew.');
+  });
+});
+
+describe('community page', () => {
+  it('shows why each chat belongs, the layout per bot, plugins, members and roles', async () => {
+    const result = await unitDetail(fakeDb() as never, { crewId: 'crew-1', unitId: 'u-walk' });
+    expect(result.chats.map((chat) => [chat.displayName, chat.origin])).toEqual([
+      ['Walking club', 'ROOT'], ['Group 2', 'GOVERNOR_DERIVED'], ['Group 5', 'GOVERNOR_DERIVED']]);
+    expect(result.layout.mag).toEqual([
+      { botProfileId: 'walk', name: 'Walking club', chats: ['Walking club', 'Group 2'] }, { botProfileId: 'g5', name: 'Group 5', chats: ['Group 5'] }]);
+    expect(result.layout.giz!.map((entry) => [entry.name, entry.chats])).toEqual([['Group 5 · quiet', ['Group 5']], ['Walking club', ['Walking club']]]);
+    expect(result.plugins).toEqual([
+      { pluginId: 'official.event-manager', profiles: ['Group 5', 'Walking club'] }, { pluginId: 'official.onboarding', profiles: ['Walking club'] }]);
+    expect(result.roles).toEqual([{ role: 'Coordinator', people: 2 }]);
+  });
+});
+
+describe('private contexts for the console', () => {
+  it('match the bots\' own resolver', async () => {
+    const acting = [
+      { chatId: 'root@g.us', botProfileId: 'walk', unitId: 'u-walk', unitName: 'Walking club', isUnitRoot: true },
+      { chatId: 'g5@g.us', botProfileId: 'g5', unitId: 'u-walk', unitName: 'Walking club', isUnitRoot: false },
+      { chatId: 'book@g.us', botProfileId: 'book', unitId: 'u-book', unitName: 'Book club', isUnitRoot: true }
+    ];
+    const units = [{ id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club' }, { id: 'u-book', kind: 'GROUP', name: 'Book club' }];
+    const profiles = [{ id: 'walk', name: 'Walking club' }, { id: 'g5', name: 'Group 5' }, { id: 'book', name: 'Book club' }, { id: 'help', name: 'Helpdesk' }];
+    const privateRows = [{ botProfileId: 'help' }];
+    const memberships = [{ group: { chatId: 'g5@g.us', displayName: 'Group 5' } }, { group: { chatId: 'book@g.us', displayName: 'Book club' } }];
+    const db = {
+      privateChatProfile: { findMany: vi.fn(async () => privateRows) },
+      identityAccessRecord: { findMany: vi.fn(async () => memberships) },
+      unit: { findMany: vi.fn(async () => units) },
+      botProfile: { findMany: vi.fn(async () => profiles) }
+    };
+    const resolver = new PrivateContextResolver(db as never, 'mag', { profilesMode: async () => ({ v2: true }), actingChats: async () => acting } as never);
+    const fromBots = await resolver.contextsFor('ana');
+    const fromConsole = contextsFromRows({
+      identityId: 'ana', privateRows, acting,
+      memberChats: new Map(memberships.map((row) => [row.group.chatId, row.group.displayName])),
+      units: new Map(units.map((unit) => [unit.id, unit])), profileNames: new Map(profiles.map((profile) => [profile.id, profile.name]))
+    });
+    expect(fromConsole).toEqual(fromBots.map(({ key: _key, ...context }) => context));
+    expect(contextsFromRows({ identityId: 'ana', privateRows: [{ botProfileId: null }], acting, memberChats: new Map(), units: new Map(), profileNames: new Map() })).toBeNull();
+  });
+
+  it('hides the middle of a phone number and names other ids plainly', () => {
+    expect(maskedWid('351912345412@s.whatsapp.net')).toBe('+351 •••••• 412');
+    expect(maskedWid('123456789@lid')).toBe('WhatsApp contact');
+  });
+});

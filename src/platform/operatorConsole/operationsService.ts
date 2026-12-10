@@ -161,6 +161,7 @@ import { crewChatOverview, setChatStandsAside } from '../governance/units/crewCh
 import { changePersonProfiles, crewPersonOverview } from '../governance/units/crewPersonProfiles';
 import { profileUsage } from '../governance/units/profileUsage';
 import { crewUnits } from '../governance/units/crewUnits';
+import { crewChats, unitDetail } from '../governance/units/crewConsole';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { topomareOperatorConsoleOwner } from './auth';
 import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
@@ -411,11 +412,14 @@ const actionSchemas = {
   crewChatStandAside: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema, standsAside: z.boolean() }),
   profileUsage: z.object({ botProfileId: z.string().trim().min(1) }),
   crewUnits: z.object({ crewId: z.string().trim().min(1) }),
+  crewChats: z.object({ crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(), peopleLimit: z.coerce.number().int().min(1).max(1000).optional() }),
+  unitDetail: z.object({ crewId: z.string().trim().min(1), unitId: z.string().trim().min(1) }),
   crewPerson: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200) }),
   crewPersonChange: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200),
     change: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('add'), botProfileId: z.string().trim().min(1) }),
       z.object({ kind: z.literal('remove'), botProfileId: z.string().trim().min(1) }),
+      z.object({ kind: z.literal('forget-choices') }),
       z.object({ kind: z.literal('stand-aside') }),
       z.object({ kind: z.literal('resume') })
     ]) }),
@@ -2145,6 +2149,10 @@ export class OperatorConsoleOperationsService {
         return setChatStandsAside(this.db, { ...actionSchemas.crewChatStandAside.parse(body), actor: this.crewActor });
       case 'crew.units':
         return crewUnits(this.db, actionSchemas.crewUnits.parse(body));
+      case 'crew.chats':
+        return crewChats(this.db, actionSchemas.crewChats.parse(body));
+      case 'unit.detail':
+        return unitDetail(this.db, actionSchemas.unitDetail.parse(body));
       case 'profile.usage':
         return profileUsage(this.db, actionSchemas.profileUsage.parse(body).botProfileId);
       case 'person.crew.overview':

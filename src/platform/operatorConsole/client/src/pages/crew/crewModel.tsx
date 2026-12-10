@@ -1,0 +1,78 @@
+import type { ReactElement } from 'react';
+import { Tag, Tooltip, Typography } from 'antd';
+import { api } from '../../api/client';
+import type { RoutedPageProps } from '../../app/routes';
+
+/**
+ * Bot Profiles console (user 12-10): pages work on the crew of the bot selected in the rail. A bot outside every crew
+ * is a crew of one, addressed by its own binding id.
+ */
+export type Standing = 'employer' | 'worker' | 'solo';
+export interface CrewBot { bindingId: string; name: string; standing: Standing }
+export interface ChatCell { present: boolean; standsAside: boolean; profile: { id: string; name: string; follows: boolean } | null; acts: boolean }
+export interface CrewChat { chatId: string; displayName: string; origin: string | null; members: number; cells: Record<string, ChatCell>; distribution: Distribution | null }
+export interface CrewUnit { id: string | null; kind: 'COMMUNITY' | 'GROUP' | null; name: string; rootChatId: string | null; members: number; chats: CrewChat[]; profilesPerBot: Record<string, number> }
+export interface PersonContext { source: 'GROUP' | 'COMMUNITY' | 'PRIVATE'; label: string; botProfileId: string; unitId: string }
+export interface CrewPerson { identityId: string; chatId: string; name: string; units: string[]; asked: boolean;
+  cells: Record<string, { standsAside: boolean; contexts: PersonContext[] }> }
+export type Distribution = 'crewOrder' | 'synergetic';
+export interface CrewChats { crewId: string; profilesV2: boolean; distribution: Distribution; bots: CrewBot[]; communities: CrewUnit[]; groups: CrewChat[];
+  people: { total: number; rows: CrewPerson[] } }
+export interface UnitDetail {
+  unit: { id: string; kind: 'COMMUNITY' | 'GROUP'; name: string; rootChatId: string | null };
+  profilesV2: boolean;
+  bots: CrewBot[];
+  chats: CrewChat[];
+  layout: Record<string, Array<{ botProfileId: string; name: string; chats: string[] }>>;
+  plugins: Array<{ pluginId: string; profiles: string[] }>;
+  members: { total: number; admins: number; inSeveralChats: number };
+  roles: Array<{ role: string; people: number }>;
+}
+
+export async function runAction<T>(id: string, body: Record<string, unknown>): Promise<T> {
+  return (await api<{ result: T }>(`/api/v1/operator-console/actions/${id}`, { method: 'POST', bodyJson: body })).result;
+}
+
+/** The crew of the selected bot: its id for the crew actions, and the bot to act through when one is needed. */
+export function useCrew(props: Pick<RoutedPageProps, 'runtimeContext'>): { crewId: string; bindingId: string; name: string } | null {
+  const bindingId = props.runtimeContext.selectedRuntimeBindingId;
+  if (!bindingId) return null;
+  const bots = props.runtimeContext.state?.bots ?? [];
+  const bot = bots.find(candidate => candidate.runtimeBindingId === bindingId);
+  const crew = bot?.crew;
+  const employer = crew ? bots.find(candidate => candidate.runtimeBindingId === crew.employerBindingId) : bot;
+  const employerName = employer ? employer.whatsAppAccountDisplayName ?? employer.label : undefined;
+  return { crewId: crew?.crewId ?? bindingId, bindingId: crew?.employerBindingId ?? bindingId,
+    name: crew ? `${employerName ?? 'Employer'}'s crew` : employerName ?? 'This bot' };
+}
+
+export const ORIGIN_LABEL: Record<string, string> = {
+  ROOT: 'Main group', GOVERNOR_DERIVED: 'Linked group', GOVERNOR_ADOPTED: 'Adopted group', DIRECT: 'Group'
+};
+export const ORIGIN_REASON: Record<string, string> = {
+  ROOT: 'Main group of the community', GOVERNOR_DERIVED: 'Linked in WhatsApp', GOVERNOR_ADOPTED: 'Adopted by Community Governor; not linked in WhatsApp',
+  DIRECT: 'A group of its own'
+};
+
+/** What one crew bot does in one chat, as a pill: its profile, "Follows" the community, "Doesn't act" or absent. */
+export function ProfileCell(props: { cell: ChatCell | undefined; unitName?: string | undefined }): ReactElement {
+  const cell = props.cell;
+  if (!cell?.present) return <Typography.Text type="secondary">Not in this group</Typography.Text>;
+  if (cell.standsAside) return <Tag className="crew-pill is-none">Doesn't act</Tag>;
+  if (!cell.profile) return <Tooltip title="No profile here yet: plugins don't run."><Tag className="crew-pill is-none">No profile</Tag></Tooltip>;
+  if (cell.profile.follows) return <Tooltip title={`Follows the community${props.unitName ? ` (${props.unitName})` : ''}: ${cell.profile.name}`}>
+    <Tag className="crew-pill is-follow">Follows · {cell.profile.name}</Tag></Tooltip>;
+  return <Tag className="crew-pill">{cell.profile.name}</Tag>;
+}
+
+/** The chats where the crew's bots don't all use the same profile (or don't all act). */
+export function profilesDiffer(chat: CrewChat): boolean {
+  const present = Object.values(chat.cells).filter(cell => cell.present);
+  return present.length > 1 && new Set(present.map(cell => cell.acts ? cell.profile?.id ?? '-' : 'none')).size > 1;
+}
+
+export const DISTRIBUTION_LABEL: Record<Distribution, string> = { crewOrder: 'Crew order', synergetic: 'Synergetic' };
+
+export function pagePath(props: Pick<RoutedPageProps, 'manifest'>, pageId: string, fallback: string): string {
+  return props.manifest.modules.flatMap(module => module.pages).find(page => page.id === pageId)?.path ?? fallback;
+}

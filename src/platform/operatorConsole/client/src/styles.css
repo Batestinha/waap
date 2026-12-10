@@ -3937,3 +3937,48 @@ button.m-row-main { cursor:pointer; }
 .crew-chat-bots .crew-select { min-width:220px; }
 .crew-person-profiles .crew-person-bot { padding:8px 12px; border:1px solid var(--m-border); border-radius:8px; }
 .crew-person-profiles .crew-select { min-width:220px; }
+
+/* Bot Profiles console (user 12-10): crew Chats overview and Community pages. */
+.crew-page { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.crew-page h3.ant-typography { margin:0 0 4px; }
+.crew-page-head .ant-typography { margin-bottom:0; }
+.crew-filters { row-gap:8px; }
+.crew-section { border-color:var(--m-border); }
+.crew-section .ant-card-head { background:var(--m-raised); }
+.crew-chat-name { display:flex; flex-direction:column; line-height:1.35; }
+.crew-chat-name .ant-typography-secondary { font-size:12px; }
+.crew-pill.ant-tag { border-radius:999px; margin-inline-end:4px; background:var(--m-accent-soft); color:#a6ecce; border-color:#2f5a47; }
+.crew-pill.is-follow.ant-tag { background:transparent; color:var(--m-text-soft); border-style:dashed; border-color:#4a6b5c; }
+.crew-pill.is-none.ant-tag { background:#1b2521; color:#a3b2aa; border-color:#2c3833; }
+.crew-row-selected > td { background:var(--m-selected) !important; }
+.crew-chats-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start; }
+.crew-chats-layout.has-panel { grid-template-columns:minmax(0,1fr) minmax(320px,380px); }
+.crew-chats-list { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.crew-chat-panel { position:sticky; top:12px; display:flex; flex-direction:column; gap:8px; padding:16px; background:var(--m-surface); border:1px solid var(--m-border); border-radius:var(--m-radius); max-height:calc(100vh - 120px); overflow:auto; }
+.crew-chat-panel-head { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
+.crew-chat-panel-head h4.ant-typography { margin:2px 0 0; }
+.crew-unit-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:16px; }
+.crew-unit-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,340px); gap:16px; align-items:start; }
+.crew-unit-main, .crew-unit-side { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.crew-layout-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
+.crew-layout-bot { display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid var(--m-border); border-radius:10px; background:var(--m-raised); }
+.crew-layout-group { display:flex; flex-direction:column; gap:4px; padding:8px 10px; border:1px solid var(--m-border-strong); border-radius:8px; }
+.crew-note.ant-typography { margin:12px 0 0; font-size:12.5px; }
+@media (max-width: 1100px) {
+  .crew-chats-layout.has-panel, .crew-unit-layout { grid-template-columns:minmax(0,1fr); }
+  .crew-chat-panel { position:static; max-height:none; }
+}
+.operator-crew-group { display:flex; flex-direction:column; gap:2px; padding:6px; border:1px solid transparent; border-radius:12px; }
+.operator-crew-group + .operator-crew-group { margin-top:6px; }
+.operator-crew-group:has(.operator-crew-heading) { border-color:var(--m-divider); }
+.operator-crew-group.is-selected:has(.operator-crew-heading) { border-color:var(--m-border-strong); background:var(--m-raised); }
+.operator-crew-heading { display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; padding:4px 6px; background:transparent; border:0; border-radius:8px; color:var(--m-text); cursor:pointer; font:inherit; text-align:left; }
+.operator-crew-heading:hover { background:var(--m-hover); }
+.operator-crew-title { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.operator-crew-size { flex:none; font-size:12px; color:var(--m-text-soft); }
+.crew-overlaps { margin-top:8px; padding:8px 10px; border:1px solid var(--m-border); border-radius:8px; background:var(--m-raised); }
+.crew-distribution { display:flex; flex-direction:column; gap:8px; }
+.crew-distribution-option.ant-radio-wrapper { align-items:flex-start; padding:8px 10px; border:1px solid var(--m-border); border-radius:10px; margin:0; }
+.crew-distribution-option.ant-radio-wrapper-checked { border-color:var(--m-accent); background:var(--m-raised); }
+.profile-usage-crew { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid var(--m-border); border-radius:10px; }
+.profile-usage-bot { padding-left:8px; border-left:2px solid var(--m-border); }
