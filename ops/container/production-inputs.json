@@ -1,71 +1,71 @@
 {
   "baseImages": {
     "dockerCli": {
-      "reference": "docker.io/library/docker@sha256:000bb62ff495f986c9f5578eb67cc2cb98b91138eda81d7762d5371eb8a497fe",
-      "reviewedTag": "docker:29.7.2-cli"
+      "reference": "docker.io/library/docker@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25",
+      "reviewedTag": "docker:29.10.1-cli"
     },
     "node": {
-      "reference": "docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436",
-      "reviewedTag": "node:22-bookworm-slim"
+      "reference": "docker.io/library/node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
+      "reviewedTag": "node:22.23.5-bookworm-slim"
     },
     "whatsmeowBuilder": {
-      "reference": "docker.io/library/golang@sha256:6ef6e30f0ea5c384f6d111cf856e024e3086bbdcb1779da3f3b3fbba0aea53d2",
-      "reviewedTag": "golang:1.26.7-bookworm"
+      "reference": "docker.io/library/golang@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52",
+      "reviewedTag": "golang:1.26.11-bookworm"
     }
   },
   "debianPackages": {
-    "ca-certificates": "20250419~deb12u1",
-    "chromium": "151.0.7922.137-1~deb12u1",
+    "ca-certificates": "20250419~deb12u2",
+    "chromium": "156.0.8078.114-1~deb12u1",
     "dumb-init": "1.2.5-2",
     "fonts-liberation": "1:1.07.4-11",
     "fonts-noto-color-emoji": "2.042-0+deb12u1",
-    "redis-tools": "5:7.0.15-1~deb12u9"
+    "redis-tools": "5:7.0.15-1~deb12u10"
   },
   "debianSnapshot": {
     "archives": [
       "debian",
       "debian-security"
     ],
-    "timestamp": "20260820T000000Z"
+    "timestamp": "20261203T000000Z"
   },
   "postgresPackages": [
     {
       "architecture": "all",
       "name": "postgresql-client-common",
-      "sha256": "a4e2461975abffae23688fc95c4fdc97fea4c4c9cc096c2c4a7a4e334dfc3353",
-      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-common/postgresql-client-common_293.pgdg12+1_all.deb",
-      "version": "293.pgdg12+1"
+      "sha256": "607ffb8bf72ad7c762477de6c8f42d228dc9cac06da619e03f8596c4e5a695f5",
+      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-common/postgresql-client-common_297.pgdg12+1_all.deb",
+      "version": "297.pgdg12+1"
     },
     {
       "architecture": "amd64",
       "name": "libpq5",
-      "sha256": "7e944c84fc7b82a170e5192eea61b09effa9bfab5b4299c5ba6979dd8d7bfffe",
-      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.15-1.pgdg12+2_amd64.deb",
-      "version": "16.15-1.pgdg12+2"
+      "sha256": "a2262d5fc6c9e0db1c14a4c1c9df4fd6941fc42a3b82c27ac0125ea80f25d1d6",
+      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.16-1.pgdg12+1_amd64.deb",
+      "version": "16.16-1.pgdg12+1"
     },
     {
       "architecture": "amd64",
       "name": "postgresql-client-16",
-      "sha256": "e4c00577ff40b59ccdf115a585a9a4e766539669473d272885325b674731dc53",
-      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.15-1.pgdg12+2_amd64.deb",
-      "version": "16.15-1.pgdg12+2"
+      "sha256": "392dffceb180c034786f00426b1f71fdc810c85f4a0aba95f3260364bdf9e2b9",
+      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.16-1.pgdg12+1_amd64.deb",
+      "version": "16.16-1.pgdg12+1"
     },
     {
       "architecture": "arm64",
       "name": "libpq5",
-      "sha256": "528992096d4148ad6be3944877be7f3eea7fcad192d59ff892bd00f7620ac395",
-      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.15-1.pgdg12+2_arm64.deb",
-      "version": "16.15-1.pgdg12+2"
+      "sha256": "6e44ebfd6c3c7ab6b32833045afbb580f8f5d7e7798a92d02742237774f007a2",
+      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.16-1.pgdg12+1_arm64.deb",
+      "version": "16.16-1.pgdg12+1"
     },
     {
       "architecture": "arm64",
       "name": "postgresql-client-16",
-      "sha256": "42a82b0a547c94e8b172a482961efa1d64069a9d97efbc80a6dc0bd70337e656",
-      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.15-1.pgdg12+2_arm64.deb",
-      "version": "16.15-1.pgdg12+2"
+      "sha256": "1eddb833bea6dfc3b24de5ea3b6f777ae638691c06a44dfabe67ded638fff86b",
+      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.16-1.pgdg12+1_arm64.deb",
+      "version": "16.16-1.pgdg12+1"
     }
   ],
-  "reviewedAt": "2026-08-20",
+  "reviewedAt": "2026-12-10",
   "schemaVersion": 1,
   "supportedArchitectures": [
     "amd64",

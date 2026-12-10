@@ -1346,7 +1346,8 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
         if not camera and (mode == "production" or devices):
             fail("The WhatsApp Web runtime must own only the dedicated camera.")
         expected_mounts = {"whatsapp-web-ipc": "/run/wabp-web", "whatsapp-auth": "/app/data/wwebjs_auth",
-                           "operator-console-whatsapp-web": "/app/data/operator-console-whatsapp-web"}
+                           "operator-console-whatsapp-web": "/app/data/operator-console-whatsapp-web",
+                           "companion-viewers": "/run/wabp-web/companions"}
         mounts = runtime.get("volumes") or []
         if len(mounts) != len(expected_mounts) or any(m.get("type") != "volume" or expected_mounts.get(m.get("source")) != m.get("target") for m in mounts):
             fail("The WhatsApp Web runtime may mount only its private sockets and browser profile volumes.")
