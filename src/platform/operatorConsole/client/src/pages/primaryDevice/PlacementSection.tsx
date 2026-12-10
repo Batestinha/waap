@@ -15,9 +15,9 @@ const SHARING_STEPS: AppSharing[] = ['never', 'when-full', 'always'];
 const SHARING_HELP = 'Each WhatsApp app holds up to two accounts. Accounts in one app share its identity on the device (its device model and network) and its crashes, updates and logouts. Never share apps: each account has an app of its own, for about 0.14 GB more memory per account and half the accounts per Android user. Share when out of room: an app of its own while one is free, then shared. Share apps: two per app, on the fewest Android users. An account may set its own on its Primary device panel, and one that never shares keeps every other account out of its app. Accounts already on the device stay where they are.';
 const IDENTITY_STEPS: SeparateIdentities[] = ['never', 'until-full', 'always'];
 const IDENTITY_HELP: Record<SeparateIdentities, string> = {
-  never: 'New accounts show the device as it is, from the host\'s address. App sharing below decides how many share an app.',
-  'until-full': 'A new account gets an app of its own with an identity of its own (its own device model and exit) while an app without an account and a free exit are left; after that it goes in without one, and only then shares an app. An account that never shares still never does.',
-  always: 'A new account gets an app of its own with an identity of its own, or it is not connected: when no app or no exit is free, the connection waits. Apps are never shared.'
+  never: 'New managed primaries use the device’s default route. An external primary can declare the host address. App sharing follows the setting below.',
+  'until-full': 'Give a new managed primary its own app and identity while an empty app and a free exit are available. At capacity, use the device’s default route in a dedicated app, then share an app if allowed. An external primary can declare the host address or a free exit.',
+  always: 'Require a dedicated app and identity for a new managed primary. With VPN exits enabled, the connection waits for a free exit. An external primary must declare a dedicated exit.'
 };
 const SHARE_HELP = 'The share of the device\'s accounts in WhatsApp Business; the rest go to WhatsApp. At 0 % or 100 % new connections use that app only. In between, each goes to the app that keeps the device\'s mix closest to the share, or to the other app when that one is full. An account may name its own app on its Primary device panel. Accounts already on the device stay where they are; Move changes their app.';
 
@@ -137,7 +137,8 @@ function PolicyModal(props: { placement: PlacementView; onClose: (saved: boolean
     <Form<PolicyForm> form={form} layout="vertical" onFinish={(values) => void save(values)}
       initialValues={{ businessShare: props.placement.businessShare, sharingStep: Math.max(0, SHARING_STEPS.indexOf(props.placement.appSharing)),
         separateIdentities: props.placement.identities.separateIdentities }}>
-      <Form.Item name="separateIdentities" label="Separate identities" extra={IDENTITY_HELP[identities]}>
+      <Form.Item name="separateIdentities" label="Separate identities"
+        extra={`${IDENTITY_HELP[identities]} With linked-device routing enabled, Whatsmeow and the linked browser use the primary’s route. They use no additional exits.`}>
         <Radio.Group aria-label="Separate identities">
           <Space direction="vertical">
             {IDENTITY_STEPS.map((step) => <Radio key={step} value={step}>{SEPARATE_IDENTITIES_NAMES[step]}</Radio>)}

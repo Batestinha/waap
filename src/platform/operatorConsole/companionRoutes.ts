@@ -5,21 +5,24 @@ import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { whatsappSessionLocalAuthPath } from './envFile';
 import { companionRoutingRequired, desktopModel, reserveCompanion } from '../whatsapp/companion';
-import type { IdentityChannel, IdentityStatus } from './primaryDeviceIdentities';
+import { separateIdentitiesSchema, type IdentityChannel, type IdentityStatus, type SeparateIdentities } from './primaryDeviceIdentities';
+import { PlacementPolicyStore } from './primaryDevicePlacement';
 
 const exit = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
 const routes = z.object({
   format: z.literal(1), at: z.string().datetime(), revision: z.string(),
+  identityMode: separateIdentitiesSchema.optional(),
   accounts: z.record(z.string(), z.object({
     route: z.string().nullable(), state: z.enum(['reported', 'ready', 'blocked']),
     source: z.enum(['primary', 'manual', 'unknown']), detail: z.string().max(250)
   }))
 });
 
-function availableExits(status: IdentityStatus | null, current?: string | null): string[] {
-  return (status?.exitList ?? []).filter(e => e.up && !e.system && (e.name === current || (status?.exits.whenFull === 'share'
-    ? e.assigned.every(holder => /^WABP companion \d+$/.test(holder))
-    : e.assigned.length === 0 && e.identities.length === 0))).map(e => e.name);
+function externalExits(mode: SeparateIdentities, status: IdentityStatus | null, slot: number): string[] {
+  const exits = mode === 'never' ? [] : (status?.exitList ?? []).filter(exit =>
+    exit.up && !exit.system && exit.identities.length === 0
+    && exit.assigned.every(holder => holder === `WABP companion ${slot}`)).map(exit => exit.name);
+  return mode === 'always' ? exits : ['host', ...exits];
 }
 
 export interface CompanionView {
@@ -40,13 +43,18 @@ export interface CompanionView {
 // from the primary sidecar's saved inventory on each pass. Bot containers receive no control channel.
 export class CompanionRoutes {
   private lastRevision: bigint | null = null;
+  private lastIdentityMode: SeparateIdentities | null = null;
   private policyInode?: bigint;
-  private running: Promise<void> | null = null;
+  private publishing = Promise.resolve();
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private publishFailed = false;
 
-  constructor(private readonly db: PrismaClient, private readonly channel: IdentityChannel) {}
+  private readonly placement: PlacementPolicyStore;
+
+  constructor(private readonly db: PrismaClient, private readonly channel: IdentityChannel) {
+    this.placement = new PlacementPolicyStore(db);
+  }
 
   start(log: (line: string) => void): void {
     const tick = async () => {
@@ -65,14 +73,17 @@ export class CompanionRoutes {
   stop(): void { this.stopped = true; clearTimeout(this.timer); }
 
   sync(): Promise<void> {
-    this.running ??= this.publish().finally(() => { this.running = null; });
-    return this.running;
+    const run = this.publishing.then(() => this.publish());
+    this.publishing = run.catch(() => undefined);
+    return run;
   }
 
   private async publish(): Promise<void> {
-    const { revision } = await this.db.whatsmeowRouteRevision.findUniqueOrThrow({ where: { id: 1 } });
+    const [{ revision }, { separateIdentities: identityMode }] = await Promise.all([
+      this.db.whatsmeowRouteRevision.findUniqueOrThrow({ where: { id: 1 } }), this.placement.read()
+    ]);
     const file = path.join(this.channel.dir, 'companion-policy.json');
-    if (revision === this.lastRevision) {
+    if (revision === this.lastRevision && identityMode === this.lastIdentityMode) {
       // Renewal is a metadata update, with no rewrite of the mapping.
       try {
         const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -106,11 +117,12 @@ export class CompanionRoutes {
     });
     const temp = file + '.' + randomUUID();
     try {
-      await fs.writeFile(temp, JSON.stringify({ format: 1, revision: String(revision), accounts }), { flag: 'wx', mode: 0o600 });
+      await fs.writeFile(temp, JSON.stringify({ format: 1, revision: String(revision), identityMode, accounts }), { flag: 'wx', mode: 0o600 });
       this.policyInode = (await fs.lstat(temp, { bigint: true })).ino;
       await fs.rename(temp, file);
     } finally { await fs.rm(temp, { force: true }); }
     this.lastRevision = revision;
+    this.lastIdentityMode = identityMode;
   }
 
   private async report() {
@@ -134,13 +146,14 @@ export class CompanionRoutes {
       profile = await reserveCompanion(this.db, accountId, sessionId);
     }
     if (!profile) return null;
-    const [report, status, revision] = await Promise.all([this.report(), this.channel.status(),
-      this.db.whatsmeowRouteRevision.findUniqueOrThrow({ where: { id: 1 } })]);
-    const entry = report?.revision === String(revision.revision) ? report.accounts[String(profile.slot)] : undefined;
+    const [report, status, revision, { separateIdentities: identityMode }] = await Promise.all([this.report(), this.channel.status(),
+      this.db.whatsmeowRouteRevision.findUniqueOrThrow({ where: { id: 1 } }), this.placement.read()]);
+    const entry = report?.revision === String(revision.revision) && report.identityMode === identityMode
+      ? report.accounts[String(profile.slot)] : undefined;
     return { slot: profile.slot, enforced: companionRoutingRequired(profile.slot), model: desktopModel(profile.slot), os: 'Linux (Debian 12)', pairingLabel: 'Chrome (Linux)',
       applied: Boolean(profile.appliedDevice && !profile.pendingKey), manualExit: profile.manualExit, route: entry?.route ?? null,
       state: entry?.state ?? 'unknown', detail: entry?.detail ?? 'Waiting for the host to confirm the route.',
-      exits: availableExits(status, profile.manualExit) };
+      exits: externalExits(identityMode, status, profile.slot) };
   }
 
   async setManual(accountId: string | null, sessionId: string, raw: unknown): Promise<void> {
@@ -148,11 +161,13 @@ export class CompanionRoutes {
     const parsed = z.object({ exit: exit.nullable() }).strict().safeParse(raw);
     if (!parsed.success) throw Object.assign(new Error('Invalid external companion exit.'), { statusCode: 400 });
     const choice = parsed.data.exit;
-    if (profile.manualExit === choice) { await this.sync(); return; }
-    if (choice && choice !== 'host') {
-      const status = await this.channel.status();
-      if (!availableExits(status).includes(choice)) throw Object.assign(new Error('Select an available account exit.'), { statusCode: 409 });
+    if (choice) {
+      const [{ separateIdentities: identityMode }, status] = await Promise.all([this.placement.read(), this.channel.status()]);
+      if (!externalExits(identityMode, status, profile.slot).includes(choice)) {
+        throw Object.assign(new Error('Select the external primary’s exit from the routes allowed by the identity policy.'), { statusCode: 409 });
+      }
     }
+    if (profile.manualExit === choice) { await this.sync(); return; }
     await this.db.whatsmeowCompanion.update({ where: { slot: profile.slot }, data: { manualExit: choice } });
     await this.sync();
   }

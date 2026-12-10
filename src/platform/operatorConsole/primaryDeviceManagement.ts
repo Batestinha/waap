@@ -354,6 +354,7 @@ export class PrimaryDeviceManagementService {
       targetJson: { setting: 'primaryDevice.placement' },
       metadataJson: { businessShare: next.businessShare, appSharing: next.appSharing, separateIdentities: next.separateIdentities, revision: next.revision }
     }).catch(() => undefined);
+    await this.deps.companions?.sync().catch(() => this.deps.log('[primary-device] Companion policy publish deferred.'));
     return (await this.status()).placement;
   }
 
