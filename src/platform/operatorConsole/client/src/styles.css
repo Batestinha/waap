@@ -3966,6 +3966,13 @@ button.m-row-main { cursor:pointer; }
 .crew-pill.ant-tag { border-radius:999px; margin-inline-end:4px; background:var(--m-accent-soft); color:#a6ecce; border-color:#2f5a47; }
 .crew-pill.is-follow.ant-tag { background:transparent; color:var(--m-text-soft); border-style:dashed; border-color:#4a6b5c; }
 .crew-pill.is-none.ant-tag { background:#1b2521; color:#a3b2aa; border-color:#2c3833; }
+/* 12-10: a crew bot that left, was removed, or dismantled the group first. */
+.crew-pill.is-gone.ant-tag { background:transparent; color:#93a39b; border-color:#34423c; }
+.crew-pill.is-gone.is-removed.ant-tag { color:#d7b27a; border-color:#5a4a2f; }
+.crew-pill.is-gone.is-dismantled.ant-tag { color:#e59a8f; border-color:#5f3a35; }
+.crew-former.ant-collapse { margin-top:4px; }
+.crew-former .ant-collapse-header { padding-inline:4px !important; }
+.crew-former .ant-collapse-content-box { padding:0 !important; }
 .crew-row-selected > td { background:var(--m-selected) !important; }
 .crew-chats-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start; }
 .crew-chats-layout.has-panel { grid-template-columns:minmax(0,1fr) minmax(320px,380px); }

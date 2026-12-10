@@ -240,6 +240,24 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'chat.fixture.set',
+    title: 'Mark a chat as a test group or production',
+    description: "The WABP fixture flag, for every bot alike: a test group (fixture) or production. Inherit drops the chat's own mark: it follows its community's main group, else the WhatsApp Web canary's groups, else production.",
+    domain: 'groups',
+    commands: [],
+    mutation: 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        chatId: { type: 'string', min: 1, required: true },
+        mark: { type: 'string', required: true, enum: [{ value: 'fixture', label: 'Test group (fixture)' }, { value: 'production', label: 'Production' },
+          { value: 'inherit', label: 'Follow its community' }] }
+      }
+    }
+  }),
+  action({
     id: 'unit.detail',
     title: 'A community or group',
     description: "Bot Profiles: one community or group of a crew: its chats and why each belongs, the profiles each crew bot uses there, the plugins they turn on, members and roles.",

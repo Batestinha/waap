@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, withQueryParams } from '../../api/client';
-import { ORIGIN_REASON, ProfileCell, pagePath, runAction, useCrew, type CrewChat, type CrewChats, type CrewUnit, type UnitDetail } from './crewModel';
+import { FixtureTag, ORIGIN_REASON, ProfileCell, pagePath, runAction, useCrew, type CrewChat, type CrewChats, type CrewUnit, type UnitDetail } from './crewModel';
 
 /**
  * Bot Profiles console (user 12-10, mockup "Community"): the crew's communities and groups. A community owns its main
@@ -48,7 +48,7 @@ function UnitList(props: RoutedPageProps & { crewId: string; bindingId: string; 
 }
 
 function UnitCard(props: { unit: CrewUnit; onOpen?: (() => void) | undefined }): ReactElement {
-  return <Card size="small" className="crew-section" title={<Space wrap><Tag color="blue">Community</Tag>{props.unit.name}</Space>}
+  return <Card size="small" className="crew-section" title={<Space wrap><Tag color="blue">Community</Tag>{props.unit.name}<FixtureTag status={props.unit.fixture} /></Space>}
     extra={props.onOpen ? <Button type="link" onClick={props.onOpen}>Open</Button> : null}>
     <Typography.Text type="secondary">{props.unit.chats.length} chats · {props.unit.members} members</Typography.Text>
   </Card>;
@@ -74,7 +74,7 @@ function UnitView(props: RoutedPageProps & { crewId: string; bindingId: string; 
       <div>
         <Space><Tag color={community ? 'blue' : 'default'}>{community ? 'Community' : 'Group'}</Tag>
           {community ? <Typography.Text type="secondary">Its chats are decided by Community Governor</Typography.Text> : null}</Space>
-        <Typography.Title level={3}>{detail.unit.name}</Typography.Title>
+        <Space wrap><Typography.Title level={3}>{detail.unit.name}</Typography.Title><FixtureTag status={detail.unit.fixture} /></Space>
         <Typography.Text type="secondary">{detail.chats.length} {detail.chats.length === 1 ? 'chat' : 'chats'} · {detail.members.total} members</Typography.Text>
       </div>
     </div>

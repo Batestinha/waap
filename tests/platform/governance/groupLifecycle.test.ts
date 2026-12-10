@@ -53,6 +53,29 @@ function installSoleBotRoster(transport: MockTransportAdapter, botWid = 'bot@moc
   });
 }
 
+describe('dismantle records (12-10)', () => {
+  it('records a dismantle the bot verified, with its children, but not a group that was already gone', async () => {
+    const transport = new MockTransportAdapter('bot@mock');
+    vi.spyOn(transport, 'getKnownGroups').mockResolvedValue([]);
+    const recordDismantled = vi.fn(async () => undefined);
+    const child = { chatId: 'child@g.us', alreadyAbsent: false, left: true, chatDeleted: false, steps: [] };
+    const gone = { chatId: 'gone@g.us', alreadyAbsent: true, left: false, chatDeleted: false, steps: [] };
+    const result = { chatId: 'root@g.us', alreadyAbsent: false, left: true, chatDeleted: true, steps: [], childResults: [child, gone] };
+    await markDismantledGroupsLeftForArchiveLineage({ groups: { markLeft: vi.fn(async () => 1), recordDismantled }, transport, result: result as never });
+    expect(recordDismantled.mock.calls).toEqual([['child@g.us', { chatDeleted: false }], ['root@g.us', { chatDeleted: true }]]);
+  });
+
+  it('never fails the dismantle when the record cannot be written', async () => {
+    const transport = new MockTransportAdapter('bot@mock');
+    vi.spyOn(transport, 'getKnownGroups').mockResolvedValue([]);
+    const result = { chatId: 'root@g.us', alreadyAbsent: false, left: true, chatDeleted: true, steps: [] as Array<{ name: string; status: string }> };
+    await markDismantledGroupsLeftForArchiveLineage({ groups: { markLeft: vi.fn(async () => 1),
+      recordDismantled: vi.fn(async () => { throw new Error('database down'); }) }, transport, result: result as never });
+    expect(result).toMatchObject({ managementMarkedLeft: true });
+    expect(result.steps).toContainEqual(expect.objectContaining({ name: 'managementCleanup', status: 'succeeded' }));
+  });
+});
+
 describe('dismantleManagedGroup', () => {
   it('returns an explicit already-absent outcome without attempting mutations', async () => {
     const transport = new MockTransportAdapter('bot@mock');

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Empty, Grid, Input, Segmented, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Card, Collapse, Empty, Grid, Input, Segmented, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { X } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -8,10 +8,14 @@ import { errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { CrewChatBots } from '../groups/CrewChatBots';
 import { CrewPersonProfiles } from '../whatsapp/CrewPersonProfiles';
-import { DISTRIBUTION_LABEL, ORIGIN_LABEL, ProfileCell, pagePath, profilesDiffer, runAction, useCrew,
+import { DISTRIBUTION_LABEL, DepartureTag, FixtureTag, ORIGIN_LABEL, ProfileCell, pagePath, profilesDiffer, runAction, useCrew,
   type CrewBot, type CrewChat, type CrewChats, type CrewPerson, type CrewUnit } from './crewModel';
+import { ChatFixtureControl } from './ChatFixtureControl';
 
 type Filter = 'all' | 'communities' | 'groups' | 'people' | 'differ';
+/** 12-10 (user): production groups and test groups (the WABP fixture flag) apart; chats the crew left listed too. */
+type Kind = 'production' | 'fixture' | 'both';
+type When = 'current' | 'former' | 'both';
 
 /**
  * Bot Profiles console (user 12-10, mockup "Chats"): every chat a bot of the crew is in, grouped by community, then
@@ -28,6 +32,8 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [kind, setKind] = useState<Kind>('production');
+  const [when, setWhen] = useState<When>('both');
   const selectedId = params.get('chatId') ?? '';
   const crewId = crew?.crewId ?? '';
 
@@ -49,13 +55,19 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   if (!data) return <Spin />;
 
   const needle = search.toLocaleLowerCase();
-  const matches = (chat: CrewChat) => (!needle || chat.displayName.toLocaleLowerCase().includes(needle)) && (filter !== 'differ' || profilesDiffer(chat));
-  const communities = data.communities.map(unit => ({ ...unit, chats: unit.chats.filter(matches) }))
-    .filter(unit => unit.chats.length || (!needle && filter !== 'differ'));
+  const everyChat = [...data.communities.flatMap(unit => unit.chats), ...data.groups];
+  const ofKind = (chat: CrewChat) => kind === 'both' || (kind === 'fixture') === chat.fixture.fixture;
+  const ofWhen = (chat: CrewChat) => when === 'both' || (when === 'former') === chat.former;
+  const matches = (chat: CrewChat) => ofKind(chat) && ofWhen(chat) && (!needle || chat.displayName.toLocaleLowerCase().includes(needle))
+    && (filter !== 'differ' || profilesDiffer(chat));
+  const communities = data.communities.map(unit => ({ ...unit, chats: unit.chats.filter(matches) })).filter(unit => unit.chats.length);
   const groups = data.groups.filter(matches);
+  const inView = everyChat.filter(ofKind);
   const counts = {
-    communities: data.communities.length, groups: data.groups.length, people: data.people.total,
-    differ: [...data.communities.flatMap(unit => unit.chats), ...data.groups].filter(profilesDiffer).length
+    communities: communities.length, groups: groups.length, people: data.people.total,
+    differ: everyChat.filter(chat => ofKind(chat) && ofWhen(chat) && profilesDiffer(chat)).length,
+    production: everyChat.filter(chat => !chat.fixture.fixture).length, fixture: everyChat.filter(chat => chat.fixture.fixture).length,
+    current: inView.filter(chat => !chat.former).length, former: inView.filter(chat => chat.former).length
   };
   const show = (section: Filter) => filter === 'all' || filter === section || (filter === 'differ' && section !== 'people');
   const select = (chatId: string) => { const next = new URLSearchParams(params); next.set('chatId', chatId); setParams(next); };
@@ -84,13 +96,31 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     onRow={chat => ({ onClick: () => select(chat.chatId), style: { cursor: 'pointer' } })}
     columns={[
       { title: 'Chat', key: 'chat', render: (_, chat) => <div className="crew-chat-name">
-        <Typography.Text strong>{chat.displayName}</Typography.Text>
-        <Typography.Text type="secondary">{unit ? ORIGIN_LABEL[chat.origin ?? ''] ?? 'Group' : `${chat.members} ${chat.members === 1 ? 'member' : 'members'}`}</Typography.Text>
-        {compact && data.bots.length > 1 ? <span className="crew-chat-answers"><Typography.Text type="secondary">Answers: </Typography.Text>{answers(chat)}</span> : null}
+        <Space size={4} wrap><Typography.Text strong>{chat.displayName}</Typography.Text>
+          {kind === 'both' && (!unit || !unit.fixture || chat.fixture.reason === 'marked') ? <FixtureTag status={chat.fixture} /> : null}
+          {chat.former && chat.dismantled ? <DepartureTag departure="dismantled" /> : null}</Space>
+        <Typography.Text type="secondary">{chat.former ? formerLine(chat, data.bots)
+          : unit ? ORIGIN_LABEL[chat.origin ?? ''] ?? 'Group' : `${chat.members} ${chat.members === 1 ? 'member' : 'members'}`}</Typography.Text>
+        {compact && data.bots.length > 1 && !chat.former ? <span className="crew-chat-answers"><Typography.Text type="secondary">Answers: </Typography.Text>{answers(chat)}</span> : null}
       </div> },
       ...botColumns(unit?.name),
-      ...(data.bots.length > 1 && !compact ? [{ title: 'Who answers', key: 'answers', render: (_: unknown, chat: CrewChat) => answers(chat) }] : [])
+      ...(data.bots.length > 1 && !compact ? [{ title: 'Who answers', key: 'answers', render: (_: unknown, chat: CrewChat) =>
+        chat.former ? <Typography.Text type="secondary">—</Typography.Text> : answers(chat) }] : [])
     ]} />;
+  /** Current chats, then the crew's former ones (left, removed or dismantled) folded below, unless only those are shown. */
+  const chatList = (chats: CrewChat[], unit: CrewUnit | null) => {
+    const current = chats.filter(chat => !chat.former);
+    const former = chats.filter(chat => chat.former);
+    if (!former.length || !current.length) return chatTable(chats, unit);
+    const dismantled = former.filter(chat => chat.dismantled).length;
+    return <>
+      {chatTable(current, unit)}
+      <Collapse ghost size="small" className="crew-former" defaultActiveKey={former.some(chat => chat.chatId === selectedId) ? ['former'] : []} items={[{
+        key: 'former', label: <Typography.Text type="secondary">{`Former chats · ${former.length}${dismantled ? ` (${dismantled} dismantled)` : ''}`}</Typography.Text>,
+        children: chatTable(former, unit)
+      }]} />
+    </>;
+  };
 
   const peopleTable = <Table<CrewPerson> size="small" rowKey="identityId" dataSource={data.people.rows}
     pagination={data.people.rows.length > 20 ? { pageSize: 20, size: 'small' } : false} scroll={{ x: 'max-content' }}
@@ -124,7 +154,13 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     </div>
     <Tabs items={[
       { key: 'profiles', label: 'Bot profiles', children: selectedChat
-        ? <CrewChatBots key={selectedId} chatId={selectedId} displayName={selectedChat.chat.displayName} runtimeBindingId={crew.bindingId} profiles={profiles} onChanged={() => void load()} />
+        ? <Space direction="vertical" className="full-width">
+            {selectedChat.chat.former ? <Alert type="info" showIcon message={formerLine(selectedChat.chat, data.bots)} /> : null}
+            <ChatFixtureControl key={`fixture-${selectedId}`} chatId={selectedId} status={selectedChat.chat.fixture}
+              inCommunity={selectedChat.unit?.kind === 'COMMUNITY' && selectedChat.unit.rootChatId !== selectedId}
+              communityRoot={selectedChat.unit?.kind === 'COMMUNITY' && selectedChat.unit.rootChatId === selectedId} onChanged={() => void load()} />
+            <CrewChatBots key={selectedId} chatId={selectedId} displayName={selectedChat.chat.displayName} runtimeBindingId={crew.bindingId} profiles={profiles} onChanged={() => void load()} />
+          </Space>
         : <CrewPersonProfiles key={selectedId} chatId={selectedId} runtimeBindingId={crew.bindingId} profiles={profiles} /> },
       { key: 'conversation', label: 'Conversation', children: <OpenAs bots={data.bots} chat={selectedChat?.chat}
         onOpen={(bindingId, panelName) => navigate(withQueryParams(pagePath(props, 'chat-archive', '/whatsapp/archive'),
@@ -138,7 +174,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     <div className="crew-page-head">
       <div>
         <Typography.Title level={3}>Chats</Typography.Title>
-        <Typography.Paragraph type="secondary">Every chat a bot of {crew.name} is in, grouped by community. One column per crew bot: the Bot Profile it uses in that chat.</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">Every chat a bot of {crew.name} is in or was in, grouped by community. One column per crew bot: the Bot Profile it uses in that chat, or how it left.</Typography.Paragraph>
       </div>
     </div>
     {!data.profilesV2 ? <Alert type="info" showIcon message="Bot Profiles is off: each bot still uses its settings entries. Switch it on on the Crew page." /> : null}
@@ -147,28 +183,41 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
       <div className="crew-filter-scroll"><Segmented<Filter> value={filter} onChange={setFilter} options={[
         { value: 'all', label: 'All' }, { value: 'communities', label: `Communities ${counts.communities}` }, { value: 'groups', label: `Groups ${counts.groups}` },
         { value: 'people', label: `People ${counts.people}` }, ...(data.bots.length > 1 ? [{ value: 'differ' as Filter, label: `Profiles differ ${counts.differ}` }] : [])]} /></div>
+      <div className="crew-filter-scroll"><Segmented<Kind> aria-label="Production or test groups" value={kind} onChange={setKind} options={[
+        { value: 'production', label: `Production ${counts.production}` }, { value: 'fixture', label: `Fixtures ${counts.fixture}` }, { value: 'both', label: 'Both' }]} /></div>
+      <div className="crew-filter-scroll"><Segmented<When> aria-label="Current or former chats" value={when} onChange={setWhen} options={[
+        { value: 'current', label: `Current ${counts.current}` }, { value: 'former', label: `Former ${counts.former}` }, { value: 'both', label: 'Both' }]} /></div>
     </Space>
     <div className={`crew-chats-layout${panel ? ' has-panel' : ''}`}>
       <div className="crew-chats-list">
         {show('communities') ? communities.map(unit => <Card key={unit.id ?? unit.name} size="small" className="crew-section"
-          title={<Space wrap><Tag color="blue">Community</Tag><span>{unit.name}</span>
+          title={<Space wrap><Tag color="blue">Community</Tag><span>{unit.name}</span>{kind === 'both' ? <FixtureTag status={unit.fixture} /> : null}
             <Typography.Text type="secondary">{unit.chats.length} chats · {unit.members} members · {profilesSummary(unit, data.bots)}</Typography.Text></Space>}
           extra={unit.id ? <Button type="link" onClick={() => navigate(withQueryParams(unitsPath, { unitId: unit.id!, runtimeBindingId: crew.bindingId }))}>Open community</Button> : null}>
-          {chatTable(unit.chats, unit)}
+          {chatList(unit.chats, unit)}
         </Card>) : null}
         {show('groups') && groups.length ? <Card size="small" className="crew-section" title={<Space><span>Groups</span><Typography.Text type="secondary">not in a community</Typography.Text></Space>}>
-          {chatTable(groups, null)}
+          {chatList(groups, null)}
         </Card> : null}
         {show('people') && filter !== 'differ' ? <Card size="small" className="crew-section"
           title={<Space wrap><span>People</span><Typography.Text type="secondary">private chats: each person gets the profiles of their groups and communities, plus private-only ones</Typography.Text></Space>}
           extra={data.people.total > data.people.rows.length ? <Typography.Text type="secondary">{data.people.rows.length} of {data.people.total}: search to find others</Typography.Text> : null}>
           {peopleTable}
         </Card> : null}
-        {!communities.length && !groups.length && !data.people.rows.length ? <Empty description={search ? 'Nothing matches.' : 'This crew is in no chats yet.'} /> : null}
+        {!communities.length && !groups.length && !(show('people') && data.people.rows.length)
+          ? <Empty description={search || kind !== 'both' || when !== 'both' ? 'Nothing matches.' : 'This crew is in no chats yet.'} /> : null}
       </div>
       {panel}
     </div>
   </div>;
+}
+
+/** Why a former chat is listed: which crew bots left, were removed or dismantled it. */
+function formerLine(chat: CrewChat, bots: CrewBot[]): string {
+  const gone = bots.flatMap(bot => { const departure = chat.cells[bot.bindingId]?.departure; return departure ? [{ bot, departure }] : []; });
+  const parts = gone.map(({ bot, departure }) => `${bot.name} ${departure === 'dismantled' ? 'dismantled it' : departure === 'removed' ? 'was removed' : 'left'}`);
+  const via = chat.dismantled?.via === 'community' ? ' with its community' : '';
+  return `${parts.join(' · ')}${via}${chat.dismantled ? ` (${new Date(chat.dismantled.at).toLocaleDateString()})` : ''}`;
 }
 
 function profilesSummary(unit: CrewUnit, bots: CrewBot[]): string {
@@ -179,10 +228,11 @@ function profilesSummary(unit: CrewUnit, bots: CrewBot[]): string {
 
 /** Messages are read and sent as one bot: pick which. */
 function OpenAs(props: { bots: CrewBot[]; chat: CrewChat | undefined; onOpen: (bindingId: string, panel?: string) => void }): ReactElement {
-  const bots = props.chat ? props.bots.filter(bot => props.chat!.cells[bot.bindingId]?.present) : props.bots;
+  // A bot that left can still read what it archived there.
+  const bots = props.chat ? props.bots.filter(bot => props.chat!.cells[bot.bindingId]?.present || props.chat!.cells[bot.bindingId]?.departure) : props.bots;
   if (!bots.length) return <Empty description="No bot of this crew is in this chat." />;
   return <Space direction="vertical" className="full-width">
-    <Typography.Text type="secondary">Messages are read and sent as one bot.</Typography.Text>
+    <Typography.Text type="secondary">{props.chat?.former ? 'No crew bot is in this chat any more: its archive is read as one bot.' : 'Messages are read and sent as one bot.'}</Typography.Text>
     {bots.map(bot => <Space key={bot.bindingId} wrap>
       <Button type="primary" onClick={() => props.onOpen(bot.bindingId)}>Open as {bot.name}</Button>
       <Button onClick={() => props.onOpen(bot.bindingId, 'whatsapp')}>WhatsApp settings ({bot.name})</Button>

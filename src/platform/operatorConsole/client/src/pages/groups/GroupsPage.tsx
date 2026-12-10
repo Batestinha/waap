@@ -910,6 +910,8 @@ export function CreateGroupDrawer(props: {
         <Form.Item name="participantWids" label="Initial members"><StringListInput tokenSeparators={[',', ' ']} placeholder="Known contact, number, or WID" /></Form.Item>
         <Form.Item name="scopeId" label="Bot Profile (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
         <Form.Item name="autoSendInviteV4" label="Send private invite when direct add is blocked" valuePropName="checked" initialValue><Switch /></Form.Item>
+        <Form.Item name="fixture" label="Test group (fixture)" valuePropName="checked" initialValue={false}
+          extra="Marks it as a test group for every bot: the crew's Chats page lists it under Fixtures."><Switch /></Form.Item>
         <Button type="primary" htmlType="submit" loading={saving}>Create group</Button>
       </Form>
     </Drawer>
@@ -1095,6 +1097,8 @@ export function CreateCommunityDrawer(props: {
       >
         <Form.Item name="title" label="Community name" rules={[{ required: true, message: 'Community name is required.' }]}><Input /></Form.Item>
         <Form.Item name="description" label="Description"><Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} /></Form.Item>
+        <Form.Item name="fixture" label="Test community (fixture)" valuePropName="checked" initialValue={false}
+          extra="Marks it as a test community for every bot; its groups follow it."><Switch /></Form.Item>
         <Button type="primary" htmlType="submit" loading={saving}>Create community</Button>
       </Form>
     </Drawer>

@@ -6,8 +6,9 @@ const crews = { version: 1, crews: [{ id: 'crew-1', employerBindingId: 'mag', cr
   chatDistribution: { 'g5@g.us': 'synergetic' },
   workers: [{ bindingId: 'giz', duties: ['standby'], addedAt: '', addedBy: 'op' }] }] };
 const link = (botProfileId: string, name: string, directlyAttached: boolean) => ({ botProfileId, directlyAttached, botProfile: { name } });
-const group = (runtimeBindingId: string, chatId: string, displayName: string, links: ReturnType<typeof link>[], standsAside = false) =>
-  ({ runtimeBindingId, chatId, displayName, enrollmentStatus: 'ENROLLED', standsAside, chatProfiles: links });
+const group = (runtimeBindingId: string, chatId: string, displayName: string, links: ReturnType<typeof link>[], standsAside = false,
+  enrollmentStatus = 'ENROLLED', whatsAppDeparture: string | null = null) =>
+  ({ runtimeBindingId, chatId, displayName, enrollmentStatus, standsAside, whatsAppDeparture, chatProfiles: links });
 const groups = [
   group('mag', 'root@g.us', 'Walking club', [link('walk', 'Walking club', true)]),
   group('mag', 'g2@g.us', 'Group 2', [link('walk', 'Walking club', false)]),
@@ -15,15 +16,25 @@ const groups = [
   group('giz', 'root@g.us', 'Walking club', [link('walk', 'Walking club', true)]),
   group('giz', 'g2@g.us', 'Group 2', [link('walk', 'Walking club', false)], true),
   group('giz', 'g5@g.us', 'Group 5', [link('quiet', 'Group 5 · quiet', true)]),
-  group('mag', 'book@g.us', 'Book club', [link('book', 'Book club', true)])
+  group('mag', 'book@g.us', 'Book club', [link('book', 'Book club', true)]),
+  // 12-10: chats the crew was in: an event group MAG dismantled (GIZ left with it), a trip group MAG was removed from.
+  group('mag', 'ev@g.us', 'Event 1', [link('walk', 'Walking club', false)], false, 'LEFT', 'LEFT'),
+  group('giz', 'ev@g.us', 'Event 1', [], false, 'LEFT'),
+  group('mag', 'trip@g.us', 'Old trip', [link('walk', 'Walking club', false)], false, 'LEFT', 'REMOVED'),
+  // A test group marked on 12-10, and a WhatsApp Web canary group.
+  group('mag', 'test@g.us', 'Teste A', [link('book', 'Book club', true)]),
+  group('giz', 'canary@g.us', 'Canary', [])
 ];
 const walking = { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', rootChatId: 'root@g.us' };
 const unitChats = [
   { chatId: 'root@g.us', origin: 'ROOT', unit: walking },
   { chatId: 'g2@g.us', origin: 'GOVERNOR_DERIVED', unit: walking },
   { chatId: 'g5@g.us', origin: 'GOVERNOR_DERIVED', unit: walking },
-  { chatId: 'book@g.us', origin: 'DIRECT', unit: { id: 'u-book', kind: 'GROUP', name: 'Book club', rootChatId: 'book@g.us' } }
+  { chatId: 'book@g.us', origin: 'DIRECT', unit: { id: 'u-book', kind: 'GROUP', name: 'Book club', rootChatId: 'book@g.us' } },
+  { chatId: 'ev@g.us', origin: 'GOVERNOR_DERIVED', unit: walking },
+  { chatId: 'trip@g.us', origin: 'GOVERNOR_DERIVED', unit: walking }
 ];
+const fixtureMarks = [{ key: 'chat.fixture/test@g.us', valueJson: { fixture: true, source: 'grandfathered', markedAt: '2026-12-10T13:00:00.000Z' } }];
 const member = (identityId: string, runtimeBindingId: string, chatId: string, displayName: string) =>
   ({ identityId, runtimeBindingId, sourceKind: 'MANAGED_GROUP_MEMBER', group: { chatId, displayName, runtimeBindingId } });
 const members = [
@@ -33,8 +44,15 @@ const members = [
 
 function fakeDb() {
   return {
-    botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === 'runtime.crews.v1'
-      ? { valueJson: crews } : { valueJson: { enabled: true } }) },
+    botSetting: {
+      findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === 'runtime.crews.v1' ? { valueJson: crews }
+        : where.key === 'whatsappWeb.compatibility.targets.v1' ? { valueJson: [{ sessionId: 's', groupChatId: 'canary@g.us' }, { sessionId: 's', designated: true }] }
+          : { valueJson: { enabled: true } }),
+      findMany: vi.fn(async ({ where }: { where: { key: { in?: string[] } } }) => fixtureMarks.filter((row) => !where.key.in || where.key.in.includes(row.key)))
+    },
+    auditLog: { findMany: vi.fn(async () => [
+      { action: 'group.dismantled', createdAt: new Date('2026-12-01T10:00:00.000Z'), groupId: 'mag-ev', targetJson: { chatId: 'ev@g.us', runtimeBindingId: 'mag' } }]) },
+    groupCommunityMetadata: { findMany: vi.fn(async () => []) },
     runtimeBinding: { findMany: vi.fn(async () => [{ id: 'mag', displayName: null, account: { displayName: 'MAG' } }, { id: 'giz', displayName: 'GIZ', account: null }]) },
     groupRegistry: { findMany: vi.fn(async ({ where }: { where: { chatId?: { in: string[] } } }) =>
       where.chatId ? groups.filter((row) => where.chatId!.in.includes(row.chatId)) : groups) },
@@ -65,12 +83,44 @@ describe('crew chats', () => {
     const result = await crewChats(fakeDb() as never, { crewId: 'crew-1' });
     expect(result.bots.map((bot) => [bot.name, bot.standing])).toEqual([['MAG', 'employer'], ['GIZ', 'worker']]);
     expect(result.communities.map((unit) => [unit.name, unit.members, unit.chats.map((chat) => chat.displayName), unit.profilesPerBot]))
-      .toEqual([['Walking club', 1, ['Walking club', 'Group 2', 'Group 5'], { mag: 2, giz: 2 }]]);
-    const g5 = result.communities[0]!.chats[2]!;
+      .toEqual([['Walking club', 1, ['Walking club', 'Event 1', 'Group 2', 'Group 5', 'Old trip'], { mag: 2, giz: 2 }]]);
+    const g5 = result.communities[0]!.chats[3]!;
     expect(g5.distribution).toBe('synergetic');
-    expect(g5.cells.giz).toEqual({ present: true, standsAside: false, profile: { id: 'quiet', name: 'Group 5 · quiet', follows: false }, acts: true });
-    expect(result.communities[0]!.chats[1]!.cells.giz).toMatchObject({ standsAside: true, acts: false, profile: { follows: true } });
-    expect(result.groups.map((chat) => [chat.displayName, chat.cells.mag?.profile?.name, chat.cells.giz?.present])).toEqual([['Book club', 'Book club', false]]);
+    expect(g5.cells.giz).toEqual({ present: true, standsAside: false, profile: { id: 'quiet', name: 'Group 5 · quiet', follows: false }, acts: true, departure: null });
+    expect(g5.former).toBe(false);
+    expect(result.communities[0]!.chats[2]!.cells.giz).toMatchObject({ standsAside: true, acts: false, profile: { follows: true } });
+    expect(result.groups.map((chat) => [chat.displayName, chat.cells.mag?.profile?.name, chat.cells.giz?.present]))
+      .toEqual([['Book club', 'Book club', false], ['Canary', undefined, true], ['Teste A', 'Book club', false]]);
+  });
+
+  it('lists the chats the crew left, telling a dismantle and a removal apart from leaving (12-10)', async () => {
+    const result = await crewChats(fakeDb() as never, { crewId: 'crew-1' });
+    const chats = new Map(result.communities[0]!.chats.map((chat) => [chat.displayName, chat]));
+    const event = chats.get('Event 1')!;
+    expect(event.former).toBe(true);
+    expect(event.dismantled).toEqual({ at: '2026-12-01T10:00:00.000Z', bindingId: 'mag', via: 'group' });
+    expect([event.cells.mag!.departure, event.cells.giz!.departure]).toEqual(['dismantled', 'left']);
+    expect(event.cells.mag).toMatchObject({ present: false, acts: false });
+    const trip = chats.get('Old trip')!;
+    expect([trip.former, trip.dismantled, trip.cells.mag!.departure, trip.cells.giz!.departure]).toEqual([true, null, 'removed', null]);
+    // A former chat gives nobody a private context.
+    const ana = result.people.rows.find((person) => person.identityId === 'ana')!;
+    expect(ana.cells.mag!.contexts.some((context) => context.label.includes('Event'))).toBe(false);
+  });
+
+  it('tells test groups from production: own mark, its community, the canary (12-10)', async () => {
+    const result = await crewChats(fakeDb() as never, { crewId: 'crew-1' });
+    const groups = new Map(result.groups.map((chat) => [chat.displayName, chat.fixture]));
+    expect(groups.get('Teste A')).toEqual({ fixture: true, reason: 'marked', source: 'grandfathered' });
+    expect(groups.get('Canary')).toEqual({ fixture: true, reason: 'canary', source: null });
+    expect(groups.get('Book club')).toEqual({ fixture: false, reason: null, source: null });
+    expect(result.communities[0]!.fixture).toBe(false);
+    fixtureMarks.push({ key: 'chat.fixture/root@g.us', valueJson: { fixture: true, source: 'operator', markedAt: '2026-12-10T13:00:00.000Z' } });
+    try {
+      const marked = await crewChats(fakeDb() as never, { crewId: 'crew-1' });
+      expect(marked.communities[0]!.fixture).toBe(true);
+      expect(marked.communities[0]!.chats.map((chat) => chat.fixture.reason)).toEqual(['marked', 'community', 'community', 'community', 'community']);
+    } finally { fixtureMarks.pop(); }
   });
 
   it('lists people with each bot\'s profiles, as the bots count them', async () => {
@@ -106,8 +156,10 @@ describe('crew chats', () => {
 describe('community page', () => {
   it('shows why each chat belongs, the layout per bot, plugins, members and roles', async () => {
     const result = await unitDetail(fakeDb() as never, { crewId: 'crew-1', unitId: 'u-walk' });
-    expect(result.chats.map((chat) => [chat.displayName, chat.origin])).toEqual([
-      ['Walking club', 'ROOT'], ['Group 2', 'GOVERNOR_DERIVED'], ['Group 5', 'GOVERNOR_DERIVED']]);
+    expect(result.chats.map((chat) => [chat.displayName, chat.origin, chat.former])).toEqual([
+      ['Walking club', 'ROOT', false], ['Event 1', 'GOVERNOR_DERIVED', true], ['Group 2', 'GOVERNOR_DERIVED', false],
+      ['Group 5', 'GOVERNOR_DERIVED', false], ['Old trip', 'GOVERNOR_DERIVED', true]]);
+    expect(result.unit.fixture).toBe(false);
     expect(result.layout.mag).toEqual([
       { botProfileId: 'walk', name: 'Walking club', chats: ['Walking club', 'Group 2'] }, { botProfileId: 'g5', name: 'Group 5', chats: ['Group 5'] }]);
     expect(result.layout.giz!.map((entry) => [entry.name, entry.chats])).toEqual([['Group 5 · quiet', ['Group 5']], ['Walking club', ['Walking club']]]);

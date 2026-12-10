@@ -3,6 +3,7 @@ import { applyStartingDefaultToNewChats } from '../crews/crewRegistry';
 import { joinCommunityUnit, leaveCommunityUnit } from '../units/unitMembership';
 import { readProfilesMode } from '../units/unitResolver';
 import { usableProfileWhere } from '../units/sharedProfiles';
+import { GROUP_DISMANTLED_ACTION } from '../units/chatDepartures';
 import { EnrollmentStatus, ManagementMode, Prisma, BotProfileKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
@@ -1093,6 +1094,17 @@ export class GroupManager {
       data: { enrollmentStatus: EnrollmentStatus.LEFT }
     });
     return result.count;
+  }
+
+  /** 12-10: this bot dismantled the group (verified gone from WhatsApp): the crew's Chats page lists it as dismantled. */
+  async recordDismantled(chatId: string, detail: { chatDeleted: boolean }): Promise<void> {
+    const group = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId), select: { id: true } });
+    await this.audit.record({
+      ...(group ? { groupId: group.id } : {}),
+      action: GROUP_DISMANTLED_ACTION,
+      targetJson: { chatId, runtimeBindingId: this.runtimeBindingId },
+      metadataJson: { chatDeleted: detail.chatDeleted }
+    });
   }
 
   async markLeftFromAuthoritativeAbsence(chatId: string): Promise<number> {

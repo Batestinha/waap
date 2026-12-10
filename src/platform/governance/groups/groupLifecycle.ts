@@ -10,6 +10,8 @@ import type { DismantleManagedGroupStepName, DismantleManagedGroupStepStatus, Di
 
 export interface DismantleGroupManagementRegistry {
   markLeft(chatId: string): Promise<number | void>;
+  /** 12-10: records that this bot dismantled the group (the crew's Chats page tells it apart from a group it left). */
+  recordDismantled?(chatId: string, detail: { chatDeleted: boolean }): Promise<void>;
 }
 
 export async function dismantleManagedGroup(input: {
@@ -525,6 +527,9 @@ async function markDismantledGroupResultLeftForArchiveLineage(
       });
       if (!markedLeft) {
         result.managementMarkLeftFailed = 'Group was not marked left in management.';
+      } else {
+        // A missing record only hides the dismantle on the crew's Chats page: it must not fail the dismantle.
+        await groups.recordDismantled?.(result.chatId, { chatDeleted: result.chatDeleted === true }).catch(() => undefined);
       }
     } catch (error) {
       result.managementMarkedLeft = false;

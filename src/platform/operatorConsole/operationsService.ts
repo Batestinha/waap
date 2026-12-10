@@ -162,6 +162,7 @@ import { changePersonProfiles, crewPersonOverview } from '../governance/units/cr
 import { profileUsage } from '../governance/units/profileUsage';
 import { crewUnits } from '../governance/units/crewUnits';
 import { crewChats, unitDetail } from '../governance/units/crewConsole';
+import { createdChatId, setChatFixture } from '../governance/units/chatFixtures';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { topomareOperatorConsoleOwner } from './auth';
 import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
@@ -414,6 +415,7 @@ const actionSchemas = {
   crewUnits: z.object({ crewId: z.string().trim().min(1) }),
   crewChats: z.object({ crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(), peopleLimit: z.coerce.number().int().min(1).max(1000).optional() }),
   unitDetail: z.object({ crewId: z.string().trim().min(1), unitId: z.string().trim().min(1) }),
+  chatFixture: z.object({ chatId: groupChatIdSchema, mark: z.enum(['fixture', 'production', 'inherit']) }),
   crewPerson: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200) }),
   crewPersonChange: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200),
     change: z.discriminatedUnion('kind', [
@@ -643,12 +645,16 @@ const groupCreateInputSchema = groupRuntimeInputSchema.extend({
   title: z.string().trim().min(1),
   participantWids: z.array(z.string().trim().min(1)).default([]),
   scopeId: z.string().trim().min(1).optional(),
-  autoSendInviteV4: z.boolean().optional()
+  autoSendInviteV4: z.boolean().optional(),
+  /** 12-10, the WABP fixture flag: the new group is a test group. */
+  fixture: z.boolean().optional()
 }).strict();
 
 const communityCreateInputSchema = groupRuntimeInputSchema.extend({
   title: z.string().trim().min(1),
-  description: z.string().trim().optional()
+  description: z.string().trim().optional(),
+  /** 12-10: the new community is a test community; its groups follow it. */
+  fixture: z.boolean().optional()
 }).strict();
 
 const groupSettingsInputSchema = groupRuntimeInputSchema.extend({
@@ -1395,20 +1401,32 @@ export class OperatorConsoleOperationsService {
 
   async createWhatsappGroup(input: unknown = {}) {
     const parsed = groupCreateInputSchema.parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('group.create', {
+    const result = await this.executeRuntimeBridgeActionForBinding('group.create', {
       title: parsed.title,
       participantWids: uniqueStrings(parsed.participantWids),
       ...(parsed.scopeId ? { scopeId: parsed.scopeId } : {}),
       ...(parsed.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.autoSendInviteV4 } : {})
     }, parsed.runtimeBindingId);
+    return this.markCreatedFixture(result, parsed.fixture);
   }
 
   async createWhatsappCommunity(input: unknown = {}) {
     const parsed = communityCreateInputSchema.parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('community.create', {
+    const result = await this.executeRuntimeBridgeActionForBinding('community.create', {
       title: parsed.title,
       ...(parsed.description ? { description: parsed.description } : {})
     }, parsed.runtimeBindingId);
+    return this.markCreatedFixture(result, parsed.fixture);
+  }
+
+  /** 12-10: a group or community created as a test group gets the WABP fixture flag (its community's groups follow it). */
+  private async markCreatedFixture(result: unknown, fixture: boolean | undefined): Promise<unknown> {
+    const chatId = fixture ? createdChatId(result) : undefined;
+    if (!chatId) return result;
+    await setChatFixture(this.db, { chatId, fixture: true, source: 'creation' });
+    await new PrismaAuditLogger(this.db).record({ action: 'chat.fixture.set', targetJson: { chatId },
+      metadataJson: { mark: 'fixture', actor: this.crewActor, source: 'creation' } }).catch(() => undefined);
+    return result;
   }
 
   async updateWhatsappGroupSettings(input: unknown = {}) {
@@ -2153,6 +2171,14 @@ export class OperatorConsoleOperationsService {
         return crewChats(this.db, actionSchemas.crewChats.parse(body));
       case 'unit.detail':
         return unitDetail(this.db, actionSchemas.unitDetail.parse(body));
+      case 'chat.fixture.set': {
+        const input = actionSchemas.chatFixture.parse(body);
+        const fixture = input.mark === 'inherit' ? null : input.mark === 'fixture';
+        await setChatFixture(this.db, { chatId: input.chatId, fixture, source: 'operator' });
+        await new PrismaAuditLogger(this.db).record({ action: 'chat.fixture.set', targetJson: { chatId: input.chatId },
+          metadataJson: { mark: input.mark, actor: this.crewActor } }).catch(() => undefined);
+        return { chatId: input.chatId, mark: input.mark };
+      }
       case 'profile.usage':
         return profileUsage(this.db, actionSchemas.profileUsage.parse(body).botProfileId);
       case 'person.crew.overview':
