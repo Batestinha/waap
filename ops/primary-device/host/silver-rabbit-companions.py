@@ -305,7 +305,9 @@ def setup_network(slot, container, block, table, outdev):
     gateway, source = block.network_address + 1, block.network_address + 2
     # The route and firewall guard are in place before bringing either end up.
     firewall(slot, outdev, source)
-    command('ip', 'link', 'add', veth, 'alias', 'silver-rabbit-companion:' + str(slot), 'type', 'veth', 'peer', 'name', peer)
+    command('ip', 'link', 'add', veth, 'type', 'veth', 'peer', 'name', peer)
+    # iproute2 can accept an alias on link add without retaining it.
+    command('ip', 'link', 'set', 'dev', veth, 'alias', 'silver-rabbit-companion:' + str(slot))
     mtu = json.loads(command('ip', '-j', 'link', 'show', 'dev', outdev).stdout)[0]['mtu']
     command('ip', 'link', 'set', veth, 'mtu', mtu)
     command('ip', 'link', 'set', peer, 'mtu', mtu, 'netns', pid)

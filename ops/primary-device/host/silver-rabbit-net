@@ -84,7 +84,7 @@ IDENTITY_TABLE = 52999
 RETURN_PREF = 8999
 # Kernel modules for the nftables expressions and links used here. The kernel loads them on its own
 # only for the host's network namespace, not for Android's, so they are loaded up front.
-MODULES = ('wireguard', 'nft_chain_nat', 'nft_nat', 'nft_masq', 'nft_reject_inet', 'nft_ct')
+MODULES = ('wireguard', 'nft_chain_nat', 'nft_nat', 'nft_masq', 'nft_reject_inet', 'nft_ct', 'xt_comment', 'xt_conntrack')
 INTERVAL = 15
 SETTINGS = {'enabled': True, 'when_full': 'refuse', 'system': 'block', 'direct': [], 'identity_net': '10.254.241.0/24',
             'assign': {}, 'console': ''}
