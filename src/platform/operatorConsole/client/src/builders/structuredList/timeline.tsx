@@ -375,7 +375,7 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
             onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>
         </Space>
       </div>
-      <RowRoleSwitches fields={rowRoleFields(stage.fields, listPath)} item={props.item} row={row} onChange={props.onChange}
+      <RowRoleSwitches fields={rowRoleFields(stage.fields, listPath, props.item)} item={props.item} row={row} onChange={props.onChange}
         variables={(() => { const conditionPath = list.fields.find((field) => field.kind === 'condition')?.path;
           return conditionPath ? props.capabilities.get(capabilityKey([props.configPath, props.itemIndex, ...listPath.split('.'), step, ...conditionPath.split('.')]))?.variables : undefined; })()} />
       <FieldGroup {...fieldProps} value={row} saved={Boolean(savedRow)} savedItem={savedRow} ownerItem={list} parentRow={props.item}

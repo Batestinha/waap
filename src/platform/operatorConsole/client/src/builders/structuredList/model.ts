@@ -124,9 +124,12 @@ export function optionsFor(field: StructuredField, item: Item): StructuredOption
   }).filter((option) => option.value);
 }
 
-/** v2 rowRole: the selects drawn as a one-of-a-kind switch on the rows of `list`. */
-export function rowRoleFields(fields: readonly StructuredField[], list: string): StructuredField[] {
-  return fields.filter((field) => field.rowRole && field.kind === 'select' && field.optionsFrom?.list === list);
+/**
+ * v2 rowRole: the selects drawn as a one-of-a-kind switch on the rows of `list`. With `item`, only those its visibleWhen
+ * shows (Core API 0.3.82: "Gives the event's place" only while the place comes from an answer).
+ */
+export function rowRoleFields(fields: readonly StructuredField[], list: string, item?: Item): StructuredField[] {
+  return fields.filter((field) => field.rowRole && field.kind === 'select' && field.optionsFrom?.list === list && (!item || fieldVisible(field, item)));
 }
 
 export function rowRoleEligible(field: StructuredField, row: Item): boolean {
@@ -452,7 +455,7 @@ export interface StepState {
 
 /** The plugin's own conditions on a row, from the roles of the item the row holds (rowRole.condition). */
 export function roleConditions(fields: readonly StructuredField[], list: string, item: Item, row: Item): Array<{ label: string; condition: string }> {
-  return rowRoleFields(fields, list).filter((field) => field.rowRole!.condition
+  return rowRoleFields(fields, list, item).filter((field) => field.rowRole!.condition
     && String(structuredGet(item, field.path) ?? '') === String(structuredGet(row, field.optionsFrom!.value) ?? '') && rowRoleEligible(field, row))
     .map((field) => ({ label: field.rowRole!.label, condition: field.rowRole!.condition! }));
 }

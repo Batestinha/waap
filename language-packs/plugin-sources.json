@@ -581,6 +581,7 @@
       "official.event-manager.flow.endTime": "What time does the event end? (optional; default: 23:59; for example: 18:30)",
       "official.event-manager.flow.groupChoice": "Should this event get its own WhatsApp group?\n\n{title}\nFrom: {startsAt}\nTo: {endsAt}",
       "official.event-manager.flow.groupChoiceFollowUp": "Should this event get its own WhatsApp group?",
+      "official.event-manager.flow.profilesUnavailable": "Not available right now: {profiles}",
       "official.event-manager.flow.groupPhase.none": "No group",
       "official.event-manager.flow.groupPhase.subgroup": "Yes, create an event group",
       "official.event-manager.flow.no": "No",
