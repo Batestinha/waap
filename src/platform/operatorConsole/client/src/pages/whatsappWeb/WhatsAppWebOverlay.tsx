@@ -62,7 +62,9 @@ export function whatsAppWebLauncherPlacement(pathname: string): 'chats' | 'defau
 export function whatsAppWebLauncherVisible(input: { pathname: string; search: string; overlayEnabled: boolean; open: boolean }): boolean {
   if (input.open) return true;
   const path = input.pathname.replace(/\/+$/, '');
-  const onWhatsAppWebTab = path === WHATSAPP_WEB_PAGE_ALIAS || (path === ACCOUNTS_PAGE_PATH && new URLSearchParams(input.search).get('tab') === 'web');
+  const params = new URLSearchParams(input.search);
+  const linkedWeb = params.get('tab') === 'linked' && params.get('device') === 'web';
+  const onWhatsAppWebTab = path === WHATSAPP_WEB_PAGE_ALIAS || (path === ACCOUNTS_PAGE_PATH && (linkedWeb || params.get('tab') === 'web'));
   return input.overlayEnabled && !onWhatsAppWebTab;
 }
 

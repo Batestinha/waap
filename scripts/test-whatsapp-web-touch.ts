@@ -63,8 +63,8 @@ async function main() {
         '/client.css': { contentType: 'text/css', body: fs.readFileSync('src/platform/operatorConsole/client/src/styles.css') }
     };
     await client.setRequestInterception(true);
-    client.on('request', request => { void request.respond({ status: 200, ...(assets[new URL(request.url()).pathname] ?? { contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/fixture.js"></script><script src="/client.js"></script>' }) }); });
-    await client.goto('http://127.0.0.1:18765/platform/whatsapp-accounts-providers?account=fixture&tab=web', { waitUntil: 'networkidle0' });
+    client.on('request', request => { void request.respond({ status: 200, ...(assets[new URL(request.url()).pathname] ?? { contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/fixture.js"></script><script src="/client.js"></script>' }) }); });
+    await client.goto('http://127.0.0.1:18765/platform/whatsapp-accounts-providers?account=fixture&tab=linked&device=web', { waitUntil: 'networkidle0' });
     await client.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open native UI')!.click());
     await client.waitForSelector('.whatsapp-web-frame');
     await client.click('.whatsapp-web-mode-button');

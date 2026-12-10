@@ -43,6 +43,7 @@ window.fetch = async (url, opts) => {
         return Response.json({ account: { appType: 'personal' }, source: 'none', revision: 0, callbackPath: '/webhooks/whatsapp/flows/fixture' });
     if (path === '/api/v1/whatsapp/native-capabilities')
         return Response.json({ controls: [] });
+    if (path === '/api/v1/scopes/list') return Response.json([]);
     if (path === '/api/v1/accounts') {
         const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAD0lEQVR4nGNgyPREIGQOAEYiBZHhm6FNAAAAAElFTkSuQmCC';
         const accounts = [['fixture', 'Example account', 'personal'], ['fixture-worker', 'Example worker', 'unknown']].map(([id, name, appType]) => ({
