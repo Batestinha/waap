@@ -18,7 +18,7 @@ const envFileParamsSchema = z.object({
 });
 
 const transportProviderParamsSchema = envFileParamsSchema.extend({
-  // A bot's one WhatsApp connection (whatsmeow), or the runtime's own `web` provider; Baileys is gone.
+  // A bot's one WhatsApp connection (whatsmeow), or the runtime's own `web` provider.
   providerId: z.string().trim().min(1).refine((providerId) => isWhatsAppConnectionProvider(providerId) || providerId === 'web', {
     message: 'WABP links one WhatsApp connection per account, through whatsmeow.'
   })

@@ -2,7 +2,6 @@ import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync,
 import path from 'node:path';
 import dotenv from 'dotenv';
 import type { AccountRuntimeMetadata, AccountRuntimeSettings, ComposeInfraMode, CreateAccountRuntimeInput } from './types';
-import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
 
 export const DEFAULT_BOT_ENV_FILE = '.env';
 export const DEFAULT_WHATSAPP_ACCOUNT_ID = 'operator-console';
@@ -64,7 +63,6 @@ export const EDITABLE_ENV_KEYS = [
   'WA_PAIRING_PHONE_NUMBER',
   'WA_PAIRING_CODE_SHOW_NOTIFICATION',
   'WA_PAIRING_CODE_INTERVAL_MS',
-  'WA_PRIMARY_TRANSPORT_PROVIDER',
   'WA_WHATSMEOW_DAEMON_URL',
   'WA_WHATSMEOW_DAEMON_COMMAND',
   'WA_WHATSMEOW_STORE_DSN',
@@ -327,9 +325,6 @@ export function normalizeSettings(input: unknown): Omit<AccountRuntimeSettings, 
 
 export function settingsToEnvUpdates(settings: Omit<AccountRuntimeSettings, 'envExists'>): Record<string, string> {
   return {
-    // No choice: every bot runs on its one WhatsApp connection. Written while the runtime still reads the key, so a
-    // stored value from before (baileys) never survives a settings write.
-    WA_PRIMARY_TRANSPORT_PROVIDER: WHATSAPP_CONNECTION_PROVIDER_ID,
     WA_LINK_METHOD: settings.waLinkMethod,
     WA_PAIRING_PHONE_NUMBER: settings.waPairingPhoneNumber,
     WA_PAIRING_CODE_SHOW_NOTIFICATION: String(settings.waPairingCodeShowNotification),

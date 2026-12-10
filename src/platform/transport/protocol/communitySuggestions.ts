@@ -8,7 +8,7 @@ import type {
 import { TransportRateLimitError } from '../transportErrors';
 
 // Persisted operation exported by WA Web's QuerySuggestedGroups document.
-export const BAILEYS_QUERY_SUGGESTED_GROUPS_ID = '23972005349071865';
+export const QUERY_SUGGESTED_GROUPS_ID = '23972005349071865';
 
 type CommunitySuggestionSocket = Pick<ProtocolSocket, 'generateMessageTag' | 'query' | 'providerId'>;
 
@@ -98,7 +98,7 @@ export async function rejectCommunityGroupSuggestion(
   throw new Error('WhatsApp reported the community group suggestion as absent, but strict readback still returned it.');
 }
 
-/** The Baileys fork's suggestion mutations with candidate payloads from Cobalt's typed stanzas. */
+/** Community suggestion mutations, with candidate payloads from Cobalt's typed stanzas. */
 export async function mutateCommunitySuggestion(
   socket: CommunitySuggestionSocket,
   communityJid: string,
@@ -181,7 +181,7 @@ export function buildCommunityGroupSuggestionsMexIq(input: {
     },
     content: [{
       tag: 'query',
-      attrs: { query_id: BAILEYS_QUERY_SUGGESTED_GROUPS_ID },
+      attrs: { query_id: QUERY_SUGGESTED_GROUPS_ID },
       content: Buffer.from(JSON.stringify({
         variables: {
           group_id: input.communityJid,
@@ -202,7 +202,7 @@ export function parseCommunityGroupSuggestionsMexResponse(
   const response = assertIqResult(value, expected.requestId, 'QuerySuggestedGroups');
   const result = onlyChild(response, 'result', 'QuerySuggestedGroups response');
   if (result.attrs.format === 'argo') {
-    throw new Error('QuerySuggestedGroups returned unsupported Argo content to the Baileys JSON feature boundary.');
+    throw new Error('QuerySuggestedGroups returned unsupported Argo content; WABP reads its JSON result only.');
   }
   const envelope = jsonObject(result.content, 'QuerySuggestedGroups result');
   if ('errors' in envelope) {

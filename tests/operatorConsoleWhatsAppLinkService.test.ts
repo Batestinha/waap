@@ -237,7 +237,6 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
     expect(linkerEnv).toMatchObject({
       BOT_ENV_FILE: '/dev/null',
-      WA_PRIMARY_TRANSPORT_PROVIDER: 'whatsmeow',
       WA_WEB_FEATURE_START_TIMEOUT_MS: '600000',
       TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '',
       TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '',
@@ -1257,8 +1256,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const linkerEnv = vi.mocked(fork).mock.calls.at(-1)?.[2]?.env;
     expect(linkerEnv).toMatchObject({
       SESSION_LINKER_MODE: 'link',
-      SESSION_LINKER_PROVIDER_ID: 'whatsmeow',
-      WA_PRIMARY_TRANSPORT_PROVIDER: 'whatsmeow'
+      SESSION_LINKER_PROVIDER_ID: 'whatsmeow'
     });
     expect(child.send).toHaveBeenCalledWith({
       type: 'requestPairingCode',

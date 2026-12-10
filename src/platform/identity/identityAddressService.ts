@@ -541,8 +541,8 @@ export class IdentityAddressService {
   }
 
   /**
-   * Resolve the address carried by group participant IQs: the delivery address. (Baileys needed the PN JID
-   * here; it was removed on 12-09 and whatsmeow takes the preferred address.)
+   * Resolve the address carried by group participant IQs: the delivery address, which whatsmeow takes as the
+   * preferred address.
    */
   async resolveGroupParticipantAddress(
     wid: string,

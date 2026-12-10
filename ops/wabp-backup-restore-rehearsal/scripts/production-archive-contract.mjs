@@ -3,10 +3,15 @@ import path from 'node:path';
 
 export const PRODUCTION_ARCHIVE_SCHEMA = 'topomare.wabp.production-archive-rehearsal.v1';
 export const FILESYSTEM_AUTHORITIES = Object.freeze([
-  '/app/data/wwebjs_auth', '/app/data/baileys_auth',
+  '/app/data/wwebjs_auth',
   '/app/data/operator-console-whatsapp-web', '/app/data/media-storage',
   '/app/data/plugin-installations', '/runtime-bindings'
 ]);
+/**
+ * Trees that archives made before their removal still carry and that are never restored: the Baileys auth folder
+ * (WABP removed Baileys on 2026-12-09). Drop an entry once no retained archive has it.
+ */
+export const RETIRED_FILESYSTEM_AUTHORITIES = Object.freeze(['/app/data/baileys_auth']);
 export const MAX_EXPECTATIONS_BYTES = 16 * 1024 * 1024;
 export const MAX_ARCHIVE_BYTES = 64 * 1024 ** 3;
 export const MAX_EXTRACTED_BYTES = 128 * 1024 ** 3;
@@ -129,9 +134,12 @@ export function validateProductionManifest(manifest, expected, manifestBytes) {
     sqlite.add(entry.archivePath);
   }
   const copied = manifest.filesystemPaths?.copiedPaths;
-  invariant(manifest.filesystemPaths?.included === true && Array.isArray(copied) && copied.length === FILESYSTEM_AUTHORITIES.length &&
-    new Set(copied.map((entry) => entry.sourcePath)).size === FILESYSTEM_AUTHORITIES.length &&
-    copied.every((entry) => FILESYSTEM_AUTHORITIES.includes(entry.sourcePath) && entry.archivePath === `paths${entry.sourcePath}`),
+  const copiedSources = Array.isArray(copied) ? copied.map((entry) => entry?.sourcePath) : [];
+  invariant(manifest.filesystemPaths?.included === true && Array.isArray(copied) &&
+    new Set(copiedSources).size === copied.length &&
+    FILESYSTEM_AUTHORITIES.every((root) => copiedSources.includes(root)) &&
+    copied.every((entry) => (FILESYSTEM_AUTHORITIES.includes(entry.sourcePath) ||
+      RETIRED_FILESYSTEM_AUTHORITIES.includes(entry.sourcePath)) && entry.archivePath === `paths${entry.sourcePath}`),
   'Production filesystem authorities are incomplete or outside the reviewed set');
   invariant(Array.isArray(manifest.files) && manifest.files.length > 0 && manifest.files.length <= 250_000,
     'Production archive lacks a bounded complete file inventory');

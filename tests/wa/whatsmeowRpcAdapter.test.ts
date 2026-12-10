@@ -33,11 +33,7 @@ import { clearStickerConformanceCache } from '../../src/platform/transport/stick
 import { consumeTransportRateLimitObservation } from '../../src/platform/transport/transportRateLimitObservation';
 import type { ProtocolNode } from '../../src/platform/transport/protocol/protocolNode';
 import { ProtocolIqError } from '../../src/platform/transport/protocol/protocolSocket';
-import {
-  COMMUNITY_MUTATION_LEDGER_FILENAME,
-  daemonCommunityMutationLedgerStore,
-  fileCommunityMutationLedgerStore
-} from '../../src/platform/transport/protocol/communityLedgerStores';
+import { daemonCommunityMutationLedgerStore } from '../../src/platform/transport/protocol/communityLedgerStores';
 import { fakeProtocolDaemon, groupMetadataResultNode, type FakeProtocolDaemon } from '../support/fakeProtocolDaemon';
 import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
 
@@ -1913,7 +1909,7 @@ describe('WhatsmeowRpcAdapter', () => {
       return { answer, linkedParents };
     }
 
-    function adapterWith(daemon: FakeProtocolDaemon, options: { legacyCommunityLedgerDirectory?: string } = {}) {
+    function adapterWith(daemon: FakeProtocolDaemon) {
       return new WhatsmeowRpcAdapter(config(), {
         spawnDaemon: false,
         fetchImpl: daemon.fetchImpl,
@@ -1922,8 +1918,7 @@ describe('WhatsmeowRpcAdapter', () => {
           aliases: ['351900000009@c.us', botPn, botLid],
           deliveryChatId: botLid,
           identityId: 'identity:connected-bot'
-        }]),
-        legacyCommunityLedgerDirectory: options.legacyCommunityLedgerDirectory ?? ''
+        }])
       });
     }
 
@@ -2238,65 +2233,19 @@ describe('WhatsmeowRpcAdapter', () => {
       });
     });
 
-    it('moves the Baileys ledger into the daemon once the account is ready, unless the daemon holds one', async () => {
-      const legacyDirectory = await mkdtemp(path.join(os.tmpdir(), 'wabp-legacy-ledger-'));
-      try {
-        const legacy = fileCommunityMutationLedgerStore(() => path.join(legacyDirectory, COMMUNITY_MUTATION_LEDGER_FILENAME));
-        const document = { version: 1, entries: [] };
-        await legacy.save(document as never, () => undefined);
-        const ready = (adapter: WhatsmeowRpcAdapter) => (adapter as unknown as {
-          handleEvent(event: unknown): Promise<void>;
-        }).handleEvent({ type: 'ready', at: new Date().toISOString(), botWid: '351900000009:4@s.whatsapp.net' });
-
-        const daemon = fakeProtocolDaemon({ answer: () => { throw new Error('no IQ expected'); } });
-        const adapter = adapterWith(daemon, { legacyCommunityLedgerDirectory: legacyDirectory });
-        await ready(adapter);
-        await vi.waitFor(() => expect(daemon.ledgerWrites).toHaveLength(1));
-        expect(JSON.parse(daemon.ledgerWrites[0]!)).toEqual(document);
-        await ready(adapter);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(daemon.ledgerWrites).toHaveLength(1);
-        // The Baileys file stays as it was.
-        await expect(legacy.load()).resolves.toEqual(document);
-
-        const holding = fakeProtocolDaemon({
-          answer: () => { throw new Error('no IQ expected'); },
-          ledgerPayload: JSON.stringify({ version: 1, entries: [] })
-        });
-        const second = adapterWith(holding, { legacyCommunityLedgerDirectory: legacyDirectory });
-        await ready(second);
-        await vi.waitFor(() => expect(holding.calls).toContain('GET /v1/community-mutation-ledger'));
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(holding.ledgerWrites).toEqual([]);
-      } finally {
-        await rm(legacyDirectory, { recursive: true, force: true });
-      }
-    });
-
-    it('reads the former provider ledger until the daemon holds one, then keeps it in the daemon', async () => {
-      const legacyDirectory = await mkdtemp(path.join(os.tmpdir(), 'wabp-legacy-ledger-'));
-      try {
-        const legacy = fileCommunityMutationLedgerStore(() => path.join(legacyDirectory, COMMUNITY_MUTATION_LEDGER_FILENAME));
-        const reads: string[] = [];
-        let daemonPayload: string | undefined;
-        const store = daemonCommunityMutationLedgerStore({
-          read: async () => { reads.push('daemon'); return daemonPayload; },
-          write: async (payload) => { daemonPayload = payload; },
-          legacy
-        });
-        await expect(store.load()).resolves.toBeUndefined();
-        await legacy.save({ version: 3, mutations: [] } as never, () => undefined);
-        await expect(store.load()).resolves.toEqual({ version: 3, mutations: [] });
-        const order: string[] = [];
-        await store.save({ version: 3, mutations: [{ marker: true }] } as never, () => order.push('fence'));
-        expect(order).toEqual(['fence']);
-        await expect(store.load()).resolves.toEqual({ version: 3, mutations: [{ marker: true }] });
-        // The legacy file is never written again.
-        await expect(legacy.load()).resolves.toEqual({ version: 3, mutations: [] });
-        expect(reads.length).toBe(3);
-      } finally {
-        await rm(legacyDirectory, { recursive: true, force: true });
-      }
+    it('keeps the ledger in the daemon: a load reads it, a save fences before it writes', async () => {
+      const reads: string[] = [];
+      let daemonPayload: string | undefined;
+      const store = daemonCommunityMutationLedgerStore({
+        read: async () => { reads.push('daemon'); return daemonPayload; },
+        write: async (payload) => { daemonPayload = payload; }
+      });
+      await expect(store.load()).resolves.toBeUndefined();
+      const order: string[] = [];
+      await store.save({ version: 3, mutations: [{ marker: true }] } as never, () => order.push('fence'));
+      expect(order).toEqual(['fence']);
+      await expect(store.load()).resolves.toEqual({ version: 3, mutations: [{ marker: true }] });
+      expect(reads.length).toBe(2);
     });
   });
 

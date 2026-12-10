@@ -270,22 +270,6 @@ enum WhatsAppProviderLinkStatus {
   ERROR
 }
 
-enum ProviderMethodCoverageStatus {
-  WIRED
-  PARTIAL
-  MISSING
-  NOT_APPLICABLE
-  BLOCKED
-}
-
-enum ProviderMethodWorkItemStatus {
-  APPROVED
-  IN_PROGRESS
-  IMPLEMENTED
-  BLOCKED
-  DISMISSED
-}
-
 model WhatsAppAccount {
   id                        String                             @id @default(cuid())
   identityId                String?                            @unique
@@ -302,8 +286,6 @@ model WhatsAppAccount {
   lastReadyAt               DateTime?
   sessions                  WhatsAppSession[]
   providerLinks             WhatsAppProviderLink[]
-  providerMethodPolicies    WhatsAppProviderMethodPolicy[]
-  providerMethodWorkItems   ProviderMethodWorkItem[]
   runtimeBinding            RuntimeBinding?
   runtimeSettings           RuntimeSetting[]
   botProfiles               BotProfile[]
@@ -375,51 +357,6 @@ model WhatsAppProviderLink {
   @@index([providerId, status])
   @@index([whatsAppSessionId])
   @@index([updatedAt])
-}
-
-model WhatsAppProviderMethodPolicy {
-  id                String          @id @default(cuid())
-  whatsAppAccountId String
-  providerId        String
-  methodName        String
-  enabled           Boolean         @default(true)
-  preferenceOrder   Int?
-  fallbackOrder     Int?
-  configJson        Json            @default("{}")
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
-  account           WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-
-  @@unique([whatsAppAccountId, providerId, methodName], map: "WhatsAppProviderMethodPolicy_whatsAppAccountId_providerId_metho")
-  @@index([whatsAppAccountId, enabled])
-  @@index([providerId, methodName])
-}
-
-model ProviderMethodWorkItem {
-  id                 String                       @id @default(cuid())
-  whatsAppAccountId  String?
-  providerId         String
-  upstreamMethod     String
-  platformMethodName String?
-  coverageStatus     ProviderMethodCoverageStatus
-  status             ProviderMethodWorkItemStatus @default(APPROVED)
-  title              String
-  description        String?
-  sourceRef          String?
-  signature          String?
-  category           String?
-  risk               String?
-  implementationJson Json                         @default("{}")
-  selectedAt         DateTime                     @default(now())
-  completedAt        DateTime?
-  createdAt          DateTime                     @default(now())
-  updatedAt          DateTime                     @updatedAt
-  account            WhatsAppAccount?             @relation(fields: [whatsAppAccountId], references: [id], onDelete: SetNull)
-
-  @@unique([providerId, upstreamMethod])
-  @@index([whatsAppAccountId])
-  @@index([providerId, coverageStatus])
-  @@index([status, updatedAt])
 }
 
 model RuntimeBinding {

@@ -26,7 +26,6 @@ const DEFAULT_BACKUP_DIR = '/app/backups';
 const DEFAULT_RETENTION_COUNT = 14;
 const DEFAULT_INCLUDE_PATHS = [
   '/app/data/wwebjs_auth',
-  '/app/data/baileys_auth',
   '/app/data/operator-console-whatsapp-web',
   '/app/data/media-storage',
   '/app/data/plugin-installations',

@@ -148,7 +148,6 @@ WABP_VOLUME_NAMES = {
     "topomare-wabp-postgres-v1",
     "topomare-wabp-redis-v1",
     "topomare-wabp-whatsapp-auth-v1",
-    "topomare-wabp-baileys-auth-v1",
     "topomare-wabp-operator-console-whatsapp-web-v1",
     "topomare-wabp-media-v1",
     "topomare-wabp-plugin-installations-v1",

@@ -38,7 +38,6 @@ restore_tree() {
 }
 
 restore_tree "${backup_root}/paths/app/data/wwebjs_auth" /app/data/wwebjs_auth
-restore_tree "${backup_root}/paths/app/data/baileys_auth" /app/data/baileys_auth
 restore_tree "${backup_root}/paths/app/data/operator-console-whatsapp-web" /app/data/operator-console-whatsapp-web
 restore_tree "${backup_root}/paths/app/data/media-storage" /app/data/media-storage
 restore_tree "${backup_root}/paths/app/data/plugin-installations" /app/data/plugin-installations

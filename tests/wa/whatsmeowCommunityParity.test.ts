@@ -128,7 +128,6 @@ function whatsmeowOnSimulatedWhatsApp(options: ParityOptions = {}) {
     spawnDaemon: false,
     fetchImpl,
     identityAddresses,
-    legacyCommunityLedgerDirectory: '',
     ...(options.nativeGroupMutationPacer ? { nativeGroupMutationPacer: options.nativeGroupMutationPacer } : {})
   });
   const harness = {

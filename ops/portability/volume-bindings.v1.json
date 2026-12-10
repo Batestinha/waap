@@ -6,7 +6,6 @@
     { "volume": "topomare-wabp-postgres-v1", "path": "/var/lib/topomare/wabp/postgres", "class": "state", "uid": 70, "gid": 70, "mode": "0700" },
     { "volume": "topomare-wabp-redis-v1", "path": "/var/lib/topomare/wabp/redis", "class": "state", "uid": 62003, "gid": 62003, "mode": "0750" },
     { "volume": "topomare-wabp-whatsapp-auth-v1", "path": "/var/lib/topomare/wabp/whatsapp-auth", "class": "state", "uid": 62003, "gid": 62003, "mode": "0750" },
-    { "volume": "topomare-wabp-baileys-auth-v1", "path": "/var/lib/topomare/wabp/baileys-auth", "class": "state", "uid": 62003, "gid": 62003, "mode": "0750" },
     { "volume": "topomare-wabp-operator-console-whatsapp-web-v1", "path": "/var/lib/topomare/wabp/operator-console-whatsapp-web", "class": "state", "uid": 62003, "gid": 62003, "mode": "0750" },
     { "volume": "topomare-wabp-media-v1", "path": "/srv/topomare-data/apps/wabp/media", "class": "bulk", "uid": 62003, "gid": 62003, "mode": "0750" },
     { "volume": "topomare-wabp-plugin-installations-v1", "path": "/var/lib/topomare/wabp/plugin-installations", "class": "state", "uid": 62003, "gid": 62003, "mode": "0750" },

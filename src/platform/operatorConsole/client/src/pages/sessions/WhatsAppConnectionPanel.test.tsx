@@ -32,8 +32,8 @@ function connection(overrides: Partial<WhatsAppSessionProviderLinkState> = {}): 
   };
 }
 
-/** A provider entry an older server or an old Baileys link row could still put in a link state. */
-const oldBaileys = { ...connection({ providerId: 'baileys', status: 'linked', linked: true, canUnlink: true, userWid: '351999000101@c.us' }) };
+/** A provider entry an older server or another provider's link row could still put in a link state. */
+const otherProvider = { ...connection({ providerId: 'other-provider', status: 'linked', linked: true, canUnlink: true, userWid: '351999000101@c.us' }) };
 
 function render(input: { account?: WhatsAppAccountGroup; session?: WhatsAppSessionLinkState; provider?: WhatsAppSessionProviderLinkState }): string {
   const linkState = input.session ?? session();
@@ -56,7 +56,7 @@ function render(input: { account?: WhatsAppAccountGroup; session?: WhatsAppSessi
 
 function expectOneConnectionOnly(html: string): void {
   expect(html).toContain('WhatsApp connection');
-  expect(html).not.toMatch(/baileys/i);
+  expect(html).not.toMatch(/other-provider/i);
   expect(html).not.toMatch(/extra connection|secondary|feature provider|main connection|connection method/i);
 }
 
@@ -64,21 +64,21 @@ describe('the account WhatsApp connection', () => {
   beforeAll(() => vi.stubGlobal('React', React));
   afterAll(() => vi.unstubAllGlobals());
 
-  it('reads only the whatsmeow connection from a link state, never an old Baileys entry', () => {
+  it('reads only the whatsmeow connection from a link state, never an entry of another provider', () => {
     const listed = connection({ status: 'linked', linked: true, canUnlink: true, userWid: '351999000101@c.us' });
-    expect(connectionForSession(session({ providers: [oldBaileys, listed] }).session)).toBe(listed);
+    expect(connectionForSession(session({ providers: [otherProvider, listed] }).session)).toBe(listed);
 
-    const onlyBaileys = connectionForSession(session({ providers: [oldBaileys] }).session);
-    expect(onlyBaileys.providerId).toBe('whatsmeow');
-    expect(onlyBaileys.linked).toBe(false);
-    expect(onlyBaileys.status).toBe('unlinked');
+    const onlyOther = connectionForSession(session({ providers: [otherProvider] }).session);
+    expect(onlyOther.providerId).toBe('whatsmeow');
+    expect(onlyOther.linked).toBe(false);
+    expect(onlyOther.status).toBe('unlinked');
 
     const fromWid = connectionForSession(session({ wid: '351999000101@c.us' }).session);
     expect(fromWid).toMatchObject({ providerId: 'whatsmeow', status: 'linked', linked: true, canUnlink: true, userWid: '351999000101@c.us' });
   });
 
-  it('offers to link an unlinked account, even when an old Baileys link says it is linked', () => {
-    const html = render({ session: session({ providers: [oldBaileys] }) });
+  it('offers to link an unlinked account, even when a link of another provider says it is linked', () => {
+    const html = render({ session: session({ providers: [otherProvider] }) });
 
     expectOneConnectionOnly(html);
     expect(html).toContain('Start linking');
@@ -90,7 +90,7 @@ describe('the account WhatsApp connection', () => {
     const linked = connection({ status: 'linked', linked: true, canLink: false, canUnlink: true, userWid: '351999000101@c.us' });
     const html = render({
       account: account({ wid: '351999000101@c.us', whatsAppAccountWid: '351999000101@c.us', state: 'READY', runningRuntimes: 1 }),
-      session: session({ wid: '351999000101@c.us', state: 'READY', readyAt: '2026-12-09T10:05:00.000Z', providers: [oldBaileys, linked] })
+      session: session({ wid: '351999000101@c.us', state: 'READY', readyAt: '2026-12-09T10:05:00.000Z', providers: [otherProvider, linked] })
     });
 
     expectOneConnectionOnly(html);
@@ -104,7 +104,7 @@ describe('the account WhatsApp connection', () => {
     const html = render({
       session: session({
         active: true, state: 'LINKING', providers: [linking],
-        pairingCode: { code: 'BAIL-EYS1', providerId: 'baileys', receivedAt: '2026-12-09T10:01:00.000Z' }
+        pairingCode: { code: 'OTHR-PRV1', providerId: 'other-provider', receivedAt: '2026-12-09T10:01:00.000Z' }
       })
     });
 
@@ -112,7 +112,7 @@ describe('the account WhatsApp connection', () => {
     expect(html).toContain('Linking now');
     expect(html).toContain('Link the primary device');
     expect(html).toContain('Waiting for WhatsApp to send a QR code');
-    expect(html).not.toContain('BAIL-EYS1');
+    expect(html).not.toContain('OTHR-PRV1');
 
     const own = render({
       session: session({

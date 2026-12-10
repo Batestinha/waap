@@ -330,7 +330,6 @@ async function seedGalleryDatabase() {
 async function seedFilesystemAuthorities() {
   const fixtures = [
     ['/app/data/wwebjs_auth/session-rehearsal/Default/Local Storage/session.json', '{"owner":"wwebjs-rehearsal"}\n', 0o600],
-    ['/app/data/baileys_auth/session-rehearsal/creds.json', '{"owner":"baileys-rehearsal"}\n', 0o600],
     ['/app/data/operator-console-whatsapp-web/Default/Cookies', 'operator-browser-cookie-rehearsal\n', 0o600],
     ['/app/data/media-storage/gallery/account-rehearsal/coast-original.jpg', Buffer.from(Array.from({ length: 256 }, (_, index) => index)), 0o640],
     ['/app/data/plugin-installations/official.piwigo-gallery/package.json', '{"id":"official.piwigo-gallery","version":"0.17.0"}\n', 0o640],

@@ -994,7 +994,7 @@ export class OperatorConsoleOperationsService {
     const body = operatorTargetSchema.parse(input);
     const context = await this.runtimeContextFromBody(body);
     const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {nativeProviders?:Array<{providerId:string;ready:boolean;methods:string[]}>; canSend:boolean};
-    // The bot's one WhatsApp connection is whatsmeow: links stored for other providers (Baileys) are ignored.
+    // The bot's one WhatsApp connection is whatsmeow: links stored for any other provider are ignored.
     const idle=(snapshot.nativeProviders??[]).filter(p=>!p.ready && p.providerId===WHATSAPP_CONNECTION_PROVIDER_ID).map(p=>p.providerId);
     const linked=idle.length?await this.db.whatsAppProviderLink.findMany({where:{whatsAppAccountId:context.whatsAppAccountId,providerId:{in:idle},status:'LINKED'},select:{providerId:true}}):[];
     const nativeMethods = [...new Set((snapshot.nativeProviders ?? []).filter(p=>p.ready || linked.some(l=>l.providerId===p.providerId)).flatMap(p=>p.methods))];

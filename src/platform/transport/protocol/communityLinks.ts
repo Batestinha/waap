@@ -616,9 +616,9 @@ export function parseCommunityLinkedGroupsReadResponse(
       assertUserJid(row.attrs.creator, 'community linked-groups creator JID');
     }
     // A sub_groups result projects membership through the exact group row JID.
-    // WhatsApp may expand that row with ordinary group metadata; neither the
-    // pinned Baileys reader nor whatsmeow's GroupLinkTarget parser treats those
-    // children as part of the parent/child relation. Validate the node content
+    // WhatsApp may expand that row with ordinary group metadata; whatsmeow's
+    // GroupLinkTarget parser does not treat those children as part of the
+    // parent/child relation either. Validate the node content
     // shape, but deliberately do not reinterpret or reject expansion metadata.
     nodeChildren(row, 'community linked-groups row');
     groupJids.push(groupJid);
@@ -1022,7 +1022,7 @@ function parseDistinctParticipantEvidence(
 ): GroupParticipantIdentityEvidence[] {
   const evidence = values.map((value) => groupParticipantIdentityEvidenceSchema.parse(value));
   const identityIds = new Set<string>();
-  const baileysTargets = new Set<string>();
+  const phoneTargets = new Set<string>();
   for (const value of evidence) {
     if (identityIds.has(value.identityId)) {
       throw new GroupParticipantIdentityCorrelationError(
@@ -1030,14 +1030,14 @@ function parseDistinctParticipantEvidence(
         `Authoritative participant identity evidence duplicated identity ${value.identityId}.`
       );
     }
-    if (baileysTargets.has(value.providerTargets.baileys)) {
+    if (phoneTargets.has(value.providerTargets.baileys)) {
       throw new GroupParticipantIdentityCorrelationError(
         'ambiguous_alias',
         `Participant target ${value.providerTargets.baileys} belongs to multiple authoritative identities.`
       );
     }
     identityIds.add(value.identityId);
-    baileysTargets.add(value.providerTargets.baileys);
+    phoneTargets.add(value.providerTargets.baileys);
   }
   return evidence;
 }

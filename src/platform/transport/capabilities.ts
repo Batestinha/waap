@@ -192,8 +192,8 @@ type UnservedTransportMethodName = (typeof UNSERVED_TRANSPORT_METHOD_NAMES)[numb
 const UNSERVED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(UNSERVED_TRANSPORT_METHOD_NAMES);
 
 /**
- * Every routed method whatsmeow serves: all of them but the unserved ones. WABP runs on whatsmeow only; Baileys
- * was removed on 12-09 after R1 moved its operations (tests/wa/whatsmeowCoverage.test.ts keeps the proof).
+ * Every routed method whatsmeow serves: all of them but the unserved ones. WABP runs on whatsmeow only
+ * (tests/wa/whatsmeowCoverage.test.ts keeps the proof).
  */
 export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES: readonly Exclude<RoutedTransportMethodName, UnservedTransportMethodName>[] =
   TRANSPORT_METHOD_NAMES.filter((methodName): methodName is Exclude<RoutedTransportMethodName, UnservedTransportMethodName> =>

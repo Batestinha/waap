@@ -107,13 +107,9 @@ describe('operator console control catalog coverage', () => {
         expect(control.storage.key, control.id).not.toMatch(/^WA_(PRIMARY_TRANSPORT_PROVIDER|BAILEYS_)/);
       }
     }
-    // Old stored values stay classified, read-only: the console writes whatsmeow to the primary-provider key itself.
+    // The keys that chose or configured a second provider are gone, internal controls included (12-10).
     for (const key of ['WA_PRIMARY_TRANSPORT_PROVIDER', 'WA_BAILEYS_AUTH_PATH', 'WA_BAILEYS_PASSKEY_SIGNER_MODULE']) {
-      expect(builtinControls.find((control) => control.id === `internal.${key}`), key).toMatchObject({
-        visibility: 'internal',
-        configurable: false,
-        storage: { kind: 'runtime-binding-config', key }
-      });
+      expect(builtinControls.some((control) => control.storage.kind === 'runtime-binding-config' && control.storage.key === key), key).toBe(false);
       expect(RUNTIME_BINDING_CONFIG_CONTROL_KEYS as readonly string[], key).not.toContain(key);
     }
   });

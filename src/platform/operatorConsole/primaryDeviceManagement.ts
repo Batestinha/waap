@@ -24,8 +24,7 @@ import { parseRelinkState, relinkDecision, relinkRecordKey, RELINK_DAILY_LIMIT, 
 
 const DAY = 24 * 60 * 60_000;
 /**
- * What the relink supervisor keeps linked: the WhatsApp connection. Records of other providers (Baileys, from before)
- * are not shown.
+ * What the relink supervisor keeps linked: the WhatsApp connection. Records of any other provider are not shown.
  */
 const RELINK_PROVIDERS = [WHATSAPP_CONNECTION_PROVIDER_ID] as const;
 

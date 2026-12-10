@@ -173,7 +173,7 @@ export class OperatorConsoleWhatsAppLinkService {
 
   async linkNewSession(rawInput: unknown): Promise<unknown> {
     const input = normalizeLinkNewSessionInput(rawInput);
-    // Refuses anything but the WhatsApp connection (a Baileys or primary-provider choice from an old page) up front.
+    // Refuses anything but the WhatsApp connection (another provider or a primary-provider choice from an old page) up front.
     normalizeStartLinkSessionInput(rawInput);
     const account = input.phoneNumber
       ? await ensureWhatsAppAccountForPhone(
@@ -200,7 +200,7 @@ export class OperatorConsoleWhatsAppLinkService {
         where: { state: { in: activeStates() } },
         select: { id: true, wid: true }
       }),
-      // Only the WhatsApp connection's links: rows of other providers (Baileys, from before) are left alone.
+      // Only the WhatsApp connection's links: rows of any other provider are left alone.
       this.db.whatsAppProviderLink.findMany({
         where: { status: WhatsAppProviderLinkStatus.LINKING, providerId: CONNECTION_PROVIDER_ID },
         select: {
@@ -502,8 +502,7 @@ export class OperatorConsoleWhatsAppLinkService {
     result.sessionIds = account.sessions.map((session) => session.id);
     const input = isRecord(rawInput) ? rawInput : {};
     const stopRunningRuntime = input.stopRunningRuntime === true;
-    // Only the WhatsApp connection logs out. Links of other providers (Baileys, from before) are not bot devices
-    // the console runs any more; the WhatsApp Web viewer logs its own device out.
+    // Only the WhatsApp connection logs out; the WhatsApp Web viewer logs its own device out.
     for (const session of account.sessions) {
       if (session.wid) {
         await this.tryUnlinkAccountProviderBeforeDeletion(session.id, CONNECTION_PROVIDER_ID, stopRunningRuntime, result);
@@ -780,10 +779,7 @@ export class OperatorConsoleWhatsAppLinkService {
         WHATSAPP_ACCOUNT_ID: 'session-linker',
         WA_AUTH_STRATEGY: 'local',
         WA_LOCAL_AUTH_PATH: localAuthPath,
-        WA_BAILEYS_AUTH_PATH: '',
         WA_LINK_METHOD: 'qr',
-        // The linker's runtime config still reads this; the console links only the WhatsApp connection.
-        WA_PRIMARY_TRANSPORT_PROVIDER: CONNECTION_PROVIDER_ID,
         WA_WEB_FEATURE_START_TIMEOUT_MS: '600000',
         ...(options.pairingPhoneNumber ? { WA_PAIRING_PHONE_NUMBER: options.pairingPhoneNumber } : {}),
         ...(options.resetAuthOnStart ? { WA_WHATSMEOW_RESET_AUTH_ON_START: 'true' } : {}),
@@ -1722,7 +1718,7 @@ const WEB_VIEWER_LINK_MESSAGE = 'WhatsApp Web is linked from the console viewer,
 
 /**
  * The provider a link, pairing-code or unlink request names: only the WhatsApp connection. `primaryProviderId` is what
- * pages before the single connection sent; it may only name the connection too. Anything else (Baileys) is refused.
+ * pages before the single connection sent; it may only name the connection too. Anything else is refused.
  */
 function normalizeConnectionProviderInput(input: Record<string, unknown>): TransportProviderRuntimeId {
   for (const raw of [input.primaryProviderId, input.providerId]) {
@@ -1812,7 +1808,7 @@ function connectionView(
   };
 }
 
-/** A stored QR or pairing code, unless another provider (Baileys, from before) left it. */
+/** A stored QR or pairing code, unless another provider left it. */
 function forConnection(value: Prisma.JsonValue | null): Prisma.JsonValue | null {
   if (!isRecord(value) || value.providerId === undefined || value.providerId === null) {
     return value;

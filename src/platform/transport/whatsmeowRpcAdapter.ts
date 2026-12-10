@@ -3,7 +3,6 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createWriteStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,12 +15,7 @@ import type { IdentityAddressService } from '../identity/identityAddressService'
 import { logger } from '../logging/logger';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { CommunityOperations } from './protocol/communityOperations';
-import {
-  COMMUNITY_MUTATION_LEDGER_FILENAME,
-  daemonCommunityMutationLedgerStore,
-  type DaemonCommunityMutationLedgerStore,
-  fileCommunityMutationLedgerStore
-} from './protocol/communityLedgerStores';
+import { daemonCommunityMutationLedgerStore } from './protocol/communityLedgerStores';
 import { createBridgeProtocolSocket, type BridgeIqResponse } from './protocol/bridgeProtocolSocket';
 import { jidNormalizedUser } from './protocol/protocolNode';
 import type { ProtocolSocket } from './protocol/protocolSocket';
@@ -188,8 +182,6 @@ interface WhatsmeowRpcAdapterOptions {
   > | undefined;
   /** Paces community mutations sent through the protocol bridge. */
   nativeGroupMutationPacer?: NativeGroupMutationPacer | undefined;
-  /** Where the former provider kept the community mutation ledger, read until the daemon holds one. */
-  legacyCommunityLedgerDirectory?: string | undefined;
   /** The chat archive, which keeps group messages across restarts, for native history shares. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
   /** WhatsApp's notice that it time-locked (or released) messaging people who never wrote; the pace gate holds them. */
@@ -203,7 +195,7 @@ const MESSAGE_HANDLER_DEADLINE_MS = 180_000;
 const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
-/** As long as Baileys waited for its registered socket to open before a community operation. */
+/** How long a community operation waits for a paired session that is still connecting. */
 const WHATSMEOW_READY_WAIT_TIMEOUT_MS = 20_000;
 const WHATSMEOW_READY_POLL_INTERVAL_MS = 250;
 /** whatsmeow reconnects by itself after this drop: the session's lifecycle goes on. */
@@ -493,9 +485,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private sessionGeneration = 0;
   private protocolSocketState: { generation: number; socket: ProtocolSocket } | undefined;
   private readonly readyWaiters = new Set<() => void>();
-  private communityLedgerStore!: DaemonCommunityMutationLedgerStore;
-  private readonly adoptsLegacyCommunityLedger: boolean;
-  private legacyCommunityLedgerAdopted = false;
   private readonly identityAddresses: WhatsmeowRpcAdapterOptions['identityAddresses'];
   private readonly community: CommunityOperations;
   private readonly groupHistoryMutations: NativeGroupMutationPacer;
@@ -521,8 +510,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     const nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
     this.groupHistoryMutations = nativeGroupMutations;
     this.readArchivedGroupHistory = options.readArchivedGroupHistory;
-    const legacyLedgerDirectory = options.legacyCommunityLedgerDirectory ?? config.WA_BAILEYS_AUTH_PATH ?? '';
-    this.adoptsLegacyCommunityLedger = Boolean(legacyLedgerDirectory);
     this.community = new CommunityOperations({
       providerId: 'whatsmeow',
       lifecycleGeneration: () => this.sessionGeneration,
@@ -538,17 +525,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       rememberGroups: () => undefined,
       runNativeGroupMutation: (operation) => nativeGroupMutations.run(operation),
       readTrustedContactPrivacyToken: (_socket, evidence) => this.readTrustedContactPrivacyToken(evidence),
-      ledgerStore: this.communityLedgerStore = daemonCommunityMutationLedgerStore({
+      ledgerStore: daemonCommunityMutationLedgerStore({
         read: async () => {
           const response = await this.request<{ payload?: string | null }>('GET', '/v1/community-mutation-ledger');
           return typeof response.payload === 'string' ? response.payload : undefined;
         },
         write: async (payload) => {
           await this.request<Record<string, unknown>>('PUT', '/v1/community-mutation-ledger', { payload });
-        },
-        legacy: legacyLedgerDirectory
-          ? fileCommunityMutationLedgerStore(() => join(legacyLedgerDirectory, COMMUNITY_MUTATION_LEDGER_FILENAME))
-          : undefined
+        }
       })
     });
     this.onReachoutTimelock = options.onReachoutTimelock;
@@ -628,8 +612,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async unpair(): Promise<void> {
-    // As Baileys did, the generation is fenced first: queued community mutations fail their check and a
-    // running one stops before its next ledger or IQ step.
+    // The generation is fenced first: queued community mutations fail their check and a running one stops
+    // before its next ledger or IQ step.
     this.advanceSessionGeneration();
     const health = await this.request<HealthResponse>(
       'GET',
@@ -644,11 +628,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       return;
     }
     if (this.eventHandlerContext.getStore() !== true) {
-      // Baileys drained its community mutations before the logout.
+      // Community mutations drain before the logout.
       await Promise.allSettled([this.community.pendingMutations()]);
     }
-    // The ledger belongs to the pairing (Baileys removed it with its auth): empty it while the daemon
-    // still knows the account, then unlink.
+    // The ledger belongs to the pairing: empty it while the daemon still knows the account, then unlink.
     let ledgerResetError: unknown;
     try {
       await this.community.resetLedger();
@@ -1770,8 +1753,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   /**
    * The native history share: the daemon reads the audience and selects and sends the bundle; the
-   * runtime adds what only it holds, the chat archive and its retained files. The same steps, limits
-   * and results as the share the former Baileys provider sent.
+   * runtime adds what only it holds, the chat archive and its retained files.
    */
   private async shareGroupHistory(
     chatId: string,
@@ -2819,7 +2801,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       return;
     }
     if (event.type === 'pair_success') {
-      // A new pairing starts with an empty community mutation ledger, as a fresh Baileys auth folder did.
+      // A new pairing starts with an empty community mutation ledger.
       await this.community.resetLedger().catch((error: unknown) => {
         logger.warn({ error: errorMessage(error) }, 'Could not empty the community mutation ledger after a new pairing');
       });
@@ -2863,9 +2845,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       this.readinessKnown = true;
       this.ready = false;
       if (event.reason === WHATSMEOW_TRANSIENT_DISCONNECT_REASON) {
-        // whatsmeow reconnects by itself. Like a Baileys socket replaced after a transient close, the old
-        // protocol session is no longer current, but the lifecycle generation stays: queued community
-        // mutations wait for the reconnected session instead of failing.
+        // whatsmeow reconnects by itself. The old protocol session is no longer current, but the lifecycle
+        // generation stays: queued community mutations wait for the reconnected session instead of failing.
         this.protocolSocketState = undefined;
       } else {
         this.advanceSessionGeneration();
@@ -2878,7 +2859,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (!botWid || this.emittedReadyWid === botWid) {
       return;
     }
-    this.adoptLegacyCommunityLedger();
     this.emittedReadyWid = botWid;
     const cleanDisplayName = displayName?.trim();
     if (cleanDisplayName) {
@@ -2886,26 +2866,6 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     } else {
       await this.handlers.onReady?.(botWid);
     }
-  }
-
-  /**
-   * Once per adapter, with the account logged in: the daemon takes over the ledger Baileys kept in its auth
-   * folder (when it holds none), so the ledger outlives that folder. Best effort; a failure retries on the
-   * next ready session.
-   */
-  private adoptLegacyCommunityLedger(): void {
-    if (!this.adoptsLegacyCommunityLedger || this.legacyCommunityLedgerAdopted) {
-      return;
-    }
-    this.legacyCommunityLedgerAdopted = true;
-    void this.community.runLedgerStep(() => this.communityLedgerStore.adoptLegacy()).then((adopted) => {
-      if (adopted) {
-        logger.info('The whatsmeow daemon now keeps the community mutation ledger Baileys kept on disk');
-      }
-    }, (error: unknown) => {
-      this.legacyCommunityLedgerAdopted = false;
-      logger.warn({ error: errorMessage(error) }, 'Could not move the Baileys community mutation ledger into the whatsmeow daemon');
-    });
   }
 
   private async emitPairingCode(code: string): Promise<void> {
@@ -3070,7 +3030,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       return this.protocolSocketState.socket;
     }
     let health = await this.request<HealthResponse>('GET', '/v1/health', undefined, WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS);
-    // A paired session that is still connecting is awaited, as Baileys awaited its registered socket.
+    // A paired session that is still connecting is awaited.
     const deadline = Date.now() + WHATSMEOW_READY_WAIT_TIMEOUT_MS;
     while (
       !health.ready &&
@@ -3099,7 +3059,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.readinessKnown = true;
     this.ready = true;
     // The daemon reports its own account the platform's way (number@c.us); the protocol code reads the
-    // connected identity as WhatsApp writes it (number@s.whatsapp.net, number@lid), as Baileys gave it.
+    // connected identity as WhatsApp writes it (number@s.whatsapp.net, number@lid).
     const userLid = health.lid ? jidNormalizedUser(health.lid) : '';
     const socket = createBridgeProtocolSocket({
       user: { id: jidNormalizedUser(health.userJid), ...(userLid ? { lid: userLid } : {}) },

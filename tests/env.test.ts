@@ -154,9 +154,8 @@ describe('runtime env loading', () => {
     })).toThrow('forbids the legacy Piwigo publication secret');
   });
 
-  it('tolerates the legacy primary-provider key in env files and ignores it, whatever it names', () => {
-    // 12-09: nothing reads it; Compose, old env files and the console still set it.
-    for (const value of ['whatsmeow', 'baileys', ' baileys ', 'web', 'wppconnect', '']) {
+  it('ignores a primary-provider key that env files from before 12-10 still set, whatever it names', () => {
+    for (const value of ['whatsmeow', 'web', ' other ', '']) {
       resetConfigForTests();
       expect(loadConfig({ ...baseEnv(), WA_PRIMARY_TRANSPORT_PROVIDER: value }), value).not.toHaveProperty('WA_PRIMARY_TRANSPORT_PROVIDER');
       expect(parseAppConfigInput({ ...baseEnv(), WA_PRIMARY_TRANSPORT_PROVIDER: value }), value).not.toHaveProperty('WA_PRIMARY_TRANSPORT_PROVIDER');
@@ -739,7 +738,7 @@ describe('runtime env loading', () => {
   it('ignores a primary-provider key stored in runtime binding config', async () => {
     const db = {
       runtimeBindingConfig: {
-        findUnique: vi.fn(async () => ({ configJson: { WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys' } }))
+        findUnique: vi.fn(async () => ({ configJson: { WA_PRIMARY_TRANSPORT_PROVIDER: 'web' } }))
       },
       runtimeSetting: {
         findUnique: vi.fn(),

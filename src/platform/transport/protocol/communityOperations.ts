@@ -184,8 +184,7 @@ export class CommunityOperations {
 
   /**
    * The account's pairing ends or begins afresh: store an empty ledger and forget the cache. The
-   * ledger belongs to the pairing (Baileys kept it inside its auth folder, which an unpair or a new
-   * pairing removed). Call it only once queued and running mutations have settled.
+   * ledger belongs to the pairing. Call it only once queued and running mutations have settled.
    */
   async resetLedger(): Promise<void> {
     try {

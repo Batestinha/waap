@@ -1,7 +1,7 @@
 import type { ProtocolNode as BinaryNode } from '../../src/platform/transport/protocol/protocolNode';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  BAILEYS_QUERY_SUGGESTED_GROUPS_ID,
+  QUERY_SUGGESTED_GROUPS_ID,
   buildCommunityGroupSuggestionsMexIq,
   buildRejectCommunityGroupSuggestionIq,
   listCommunityGroupSuggestions,
@@ -372,7 +372,7 @@ describe('Community group suggestion feature gap', () => {
   });
 
   it('uses the pinned persisted operation ID', () => {
-    expect(BAILEYS_QUERY_SUGGESTED_GROUPS_ID).toBe('23972005349071865');
+    expect(QUERY_SUGGESTED_GROUPS_ID).toBe('23972005349071865');
   });
 });
 

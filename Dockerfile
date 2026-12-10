@@ -153,7 +153,7 @@ RUN NODE_OPTIONS=--max-old-space-size=3072 ./node_modules/.bin/tsc -p tsconfig.b
   && node scripts/check-plugin-bundle.mjs --image \
   && test "$(id -u topomare-wabp)" = 62003 \
   && test "$(id -g topomare-wabp)" = 62003 \
-  && mkdir -p /app/data/wwebjs_auth /app/data/baileys_auth /app/data/operator-console-whatsapp-web /app/data/media-storage /app/data/plugin-installations /app/data/plugin-databases /app/logs /app/tmp /app/backups \
+  && mkdir -p /app/data/wwebjs_auth /app/data/operator-console-whatsapp-web /app/data/media-storage /app/data/plugin-installations /app/data/plugin-databases /app/logs /app/tmp /app/backups \
   && chown -R topomare-wabp:topomare-wabp /app
 
 ENV NODE_ENV=production

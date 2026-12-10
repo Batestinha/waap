@@ -32,7 +32,7 @@ x-app-tool: &app-tool
     BACKUP_INCLUDE_REDIS: "true"
     BACKUP_INCLUDE_PLUGIN_SQLITE: "true"
     BACKUP_INCLUDE_FILESYSTEM_PATHS: "true"
-    BACKUP_INCLUDE_PATHS: /app/data/wwebjs_auth,/app/data/baileys_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations,/runtime-bindings
+    BACKUP_INCLUDE_PATHS: /app/data/wwebjs_auth,/app/data/operator-console-whatsapp-web,/app/data/media-storage,/app/data/plugin-installations,/runtime-bindings
     WABP_REHEARSAL_EXPECTATIONS_PATH: /rehearsal-output/source-expectations.json
     WABP_REHEARSAL_GIT_COMMIT: ${WABP_REHEARSAL_GIT_COMMIT:?WABP_REHEARSAL_GIT_COMMIT is required}
     WABP_REHEARSAL_HOST_UID: ${WABP_REHEARSAL_HOST_UID:?WABP_REHEARSAL_HOST_UID is required}
@@ -42,7 +42,6 @@ x-app-tool: &app-tool
     - ../../ops/wabp-backup-restore-rehearsal/scripts:/rehearsal:ro,Z
     - ${WABP_REHEARSAL_ARTIFACT_DIR:?WABP_REHEARSAL_ARTIFACT_DIR is required}:/rehearsal-output:Z
     - wwebjs-auth:/app/data/wwebjs_auth
-    - baileys-auth:/app/data/baileys_auth
     - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
     - media-storage:/app/data/media-storage
     - plugin-installations:/app/data/plugin-installations
@@ -175,8 +174,6 @@ volumes:
   redis-data:
     labels: *rehearsal-labels
   wwebjs-auth:
-    labels: *rehearsal-labels
-  baileys-auth:
     labels: *rehearsal-labels
   operator-console-whatsapp-web:
     labels: *rehearsal-labels

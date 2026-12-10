@@ -58,7 +58,7 @@ describe('whatsmeow covers every operation Baileys served', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => { throw daemonReached; });
     const adapter = new WhatsmeowRpcAdapter({
       WHATSAPP_ACCOUNT_ID: 'coverage', WA_PAIRING_PHONE_NUMBER: '', WA_WHATSMEOW_COMMAND: 'whatsmeow'
-    } as unknown as AppConfig, { spawnDaemon: false, fetchImpl, baseUrl: 'http://127.0.0.1:32145', legacyCommunityLedgerDirectory: '' });
+    } as unknown as AppConfig, { spawnDaemon: false, fetchImpl, baseUrl: 'http://127.0.0.1:32145' });
     const unsupported: string[] = [];
     for (const name of WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES) {
       if (TRANSPORT_LIFECYCLE_METHOD_NAME_SET.has(name)) continue;

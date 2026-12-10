@@ -100,7 +100,6 @@ describe('WABP backup/restore rehearsal policy', () => {
   it('archives and restores every WABP-owned auth/data authority', () => {
     for (const authority of [
       '/app/data/wwebjs_auth',
-      '/app/data/baileys_auth',
       '/app/data/operator-console-whatsapp-web',
       '/app/data/media-storage',
       '/app/data/plugin-installations',

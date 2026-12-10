@@ -49,7 +49,7 @@ or makes fixture material world-readable.
 | whatsmeow SQL | Separate `whatsmeow` schema in `whatsmeow.pgdump` | Device cryptographic bytes, schema version, session bytes, and WABP durable idempotency receipt |
 | Redis | RDB snapshot in `databases/redis/dump.rdb` | Exact string, hash, sorted-set, cooldown, and key count |
 | Gallery plugin state | Account-scoped `official.piwigo-gallery/gallery.sqlite` made with `VACUUM INTO` | SQLite integrity/foreign-key checks, exact migrations through operator schema 011, canonical subject binding, and immutable v4 upload key |
-| Runtime files | `wwebjs_auth`, `baileys_auth`, authoritative media, and plugin-installation trees under `paths/app/data` | Size, mode, and SHA-256 of representative auth, media, and plugin files |
+| Runtime files | `wwebjs_auth`, authoritative media, and plugin-installation trees under `paths/app/data` | Size, mode, and SHA-256 of representative auth, media, and plugin files |
 | Console auth state | Operator-console WhatsApp Web profile under `paths/app/data` | Restored profile-file mode and SHA-256 |
 | Runtime configuration | Broker-resolved account descriptors under `paths/runtime-bindings` | Restored descriptor mode and SHA-256 |
 

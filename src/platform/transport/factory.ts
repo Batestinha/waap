@@ -103,7 +103,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     readArchivedGroupHistory: options.readArchivedGroupHistory,
     onReachoutTimelock: (lock) => privateMessageSafety?.noteReachoutTimelock(lock)
   });
-  // whatsmeow is the only transport (Baileys was removed on 12-09): nothing to choose, prefer or fall back to.
+  // whatsmeow is the only transport: nothing to choose, prefer or fall back to.
   const router: TransportAdapter = createTransportRouter(createWhatsmeowTransportProvider(whatsmeow), {
     identityAddresses: options.identityAddresses,
     closeNativeGroupMutationPacer: () => featureNativeGroupMutations.close()

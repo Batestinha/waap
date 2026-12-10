@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { PRODUCTION_ARCHIVE_SCHEMA, FILESYSTEM_AUTHORITIES, canonicalJson, sha256, validateProductionExpectations,
+import { PRODUCTION_ARCHIVE_SCHEMA, FILESYSTEM_AUTHORITIES, RETIRED_FILESYSTEM_AUTHORITIES, canonicalJson, sha256, validateProductionExpectations,
   validateProductionManifest, postgresCopyQuery, validateRedisObservation, redisValueSha256, safeRelativePath } from './production-archive-contract.mjs';
 import { redisStreamValueSha256 } from './redis-stream-inventory.mjs';
 import { stageProductionArchive } from './stage-production-archive.mjs';
@@ -74,7 +74,7 @@ test('complete manifest binds exact source, separate SQL authorities, SQLite, al
   const value = manifest(expected);
   const bytes = pinManifest(expected, value);
   const verified = validateProductionManifest(value, expected, bytes);
-  assert.equal(verified.filesystemAuthorities.length, 6);
+  assert.equal(verified.filesystemAuthorities.length, 5);
   assert.deepEqual(verified.sqliteArchivePaths, ['databases/plugin-sqlite/account/gallery.sqlite']);
   assert.throws(() => validateProductionManifest(value, expected, Buffer.from('changed')));
   for (const mutate of [
@@ -84,13 +84,32 @@ test('complete manifest binds exact source, separate SQL authorities, SQLite, al
     (item) => { item.databases.pluginSqlite.databases = []; },
     (item) => { item.files[0].mode = 0o7777; },
     (item) => { item.files.push({ path: 'paths/app/data/media-storage/link', type: 'symlink', target: '../../../../etc/passwd' }); },
-    (item) => { item.files.push({ path: 'paths/app/data/media-storage/link', type: 'symlink', target: '../baileys_auth/fixture.bin' }); },
+    (item) => { item.files.push({ path: 'paths/app/data/media-storage/link', type: 'symlink', target: '../wwebjs_auth/fixture.bin' }); },
     (item) => { item.files.push({ path: 'paths/app/data/media-storage/alias', type: 'symlink', target: '.' },
       { path: 'paths/app/data/media-storage/link', type: 'symlink', target: 'alias/../outside' }); }
   ]) {
     const item = structuredClone(value); mutate(item);
     const changedBytes = pinManifest(expected, item);
     assert.throws(() => validateProductionManifest(item, expected, changedBytes));
+  }
+});
+
+test('archives from before a tree was retired still validate; the retired tree is not a restored authority', () => {
+  const expected = expectations();
+  const value = manifest(expected);
+  const [retired] = RETIRED_FILESYSTEM_AUTHORITIES;
+  value.filesystemPaths.copiedPaths.splice(1, 0, { sourcePath: retired, archivePath: `paths${retired}` });
+  value.files.push({ path: `paths${retired}`, type: 'directory', mode: 0o700 },
+    { path: `paths${retired}/creds.json`, type: 'file', mode: 0o600, sizeBytes: 7, sha256: sha256('fixture') });
+  const verified = validateProductionManifest(value, expected, pinManifest(expected, value));
+  assert.deepEqual(verified.filesystemAuthorities, [...FILESYSTEM_AUTHORITIES]);
+  for (const mutate of [
+    (item) => { item.filesystemPaths.copiedPaths.push({ sourcePath: retired, archivePath: `paths${retired}` }); },
+    (item) => { item.filesystemPaths.copiedPaths.push({ sourcePath: '/app/data/other', archivePath: 'paths/app/data/other' }); },
+    (item) => { item.filesystemPaths.copiedPaths = item.filesystemPaths.copiedPaths.filter(({ sourcePath }) => sourcePath !== '/runtime-bindings'); }
+  ]) {
+    const item = structuredClone(value); mutate(item);
+    assert.throws(() => validateProductionManifest(item, expected, pinManifest(expected, item)));
   }
 });
 

@@ -145,7 +145,6 @@ if (!production && !(manifest.databases?.pluginSqlite?.databases ?? []).some((en
 const copiedSourcePaths = new Set((manifest.filesystemPaths?.copiedPaths ?? []).map((entry) => entry.sourcePath));
 for (const requiredSource of [
   '/app/data/wwebjs_auth',
-  '/app/data/baileys_auth',
   '/app/data/operator-console-whatsapp-web',
   '/app/data/media-storage',
   '/app/data/plugin-installations',

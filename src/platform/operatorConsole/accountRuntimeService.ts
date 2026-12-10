@@ -2335,8 +2335,7 @@ export class OperatorConsoleAccountRuntimeService {
         appType: row.verifiedAppPhone && row.verifiedAppPhone === (row.phoneNumber || row.wid?.split('@')[0] || '').replace(/\D/g,'') ? row.verifiedAppType ?? 'unknown' : 'unknown',
         phoneNumberVerifiedAt: dateString(row.phoneNumberVerifiedAt),
         lastReadyAt: dateString(row.lastReadyAt),
-        // The account's WhatsApp connection only: stored links of other providers (Baileys, from before) and the
-        // WhatsApp Web viewer's own device are not shown, counted or offered.
+        // The account's WhatsApp connection only: the WhatsApp Web viewer's own device is not shown, counted or offered.
         providerLinks: row.providerLinks.filter((link) => isWhatsAppConnectionProvider(link.providerId)).map((link) => ({
           providerId: link.providerId,
           providerLabel: WHATSAPP_CONNECTION_LABEL,

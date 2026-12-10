@@ -16,8 +16,8 @@ export interface TransportProviderMetadata {
 }
 
 /**
- * The providers WABP knows. whatsmeow is the only WhatsApp transport (Baileys was removed on 12-09): there is no
- * primary to choose and no provider order.
+ * The providers WABP knows. whatsmeow is the only WhatsApp transport: there is no primary to choose and no
+ * provider order.
  */
 export const BUILTIN_TRANSPORT_PROVIDERS = [
   {
