@@ -28,7 +28,10 @@ async function fixture() {
 describe('installed package verification before runtime import', () => {
   it('loads an intact checksum-verified archive and rechecks it even after its module was cached', async () => {
     const { installation, loader } = await fixture();
-    expect((await loader.loadInstallation(installation))?.plugin.manifest.pluginId).toBe('vendor.integrity');
+    const record = await loader.loadInstallation(installation);
+    expect(record?.plugin.manifest.pluginId).toBe('vendor.integrity');
+    // The package's name rides along: a packaged plugin may declare it only in wa-plugin.json.
+    expect(record?.packageName).toBe(installation.packageManifestJson.name);
     writeFileSync(path.join(installation.installedPath, 'extra.txt'), 'changed bytes');
     await expect(loader.loadInstallation(installation)).rejects.toThrow('artifact content changed');
   });

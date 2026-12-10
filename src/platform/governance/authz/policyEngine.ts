@@ -6,7 +6,7 @@ import { IdentityAddressService } from '../../identity/identityAddressService';
 import { IdentityAccessService, type CurrentManagedGroupMembershipMode } from './accessPlanes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
-import { activePermissionSuspensions, type ActivePermissionSuspension } from '../permissions/permissionSuspensionService';
+import { activePermissionSuspensions, installedPermissionTitle, type ActivePermissionSuspension } from '../permissions/permissionSuspensionService';
 
 
 export { evaluatePolicySnapshot, type PolicySnapshot, type PolicyDecision, type PolicyReasonMessage } from './policySnapshot';
@@ -203,6 +203,10 @@ export class PolicyEngine {
       this.permissionSuspensionsFor(actorIdentityId, input.scopeId, permission.action)
     ]);
 
+    // Only a refusal needs the permission's readable name; owners and subowners are never refused for a suspension.
+    const actionTitle = suspensions.length > 0 && !ownerBinding && activeSubownerStatus(actor) !== 'ACTIVE'
+      ? await installedPermissionTitle(this.db, permission.action).catch(() => undefined)
+      : undefined;
     return evaluatePolicySnapshot({
       actorWid,
       action: input.action,
@@ -217,6 +221,7 @@ export class PolicyEngine {
       actorIsSubowner: activeSubownerStatus(actor) === 'ACTIVE',
       actorPermissionEffects: overrides.map((override) => override.effect),
       actorPermissionSuspensions: suspensions.map((suspension) => ({ pluginId: suspension.pluginId, endsAt: suspension.endsAt })),
+      ...(actionTitle ? { actionTitle } : {}),
       rolePermissionEffects: assignments.flatMap((assignment) =>
         assignment.role.permissions.map((permissionRow) => permissionRow.effect)
       ),

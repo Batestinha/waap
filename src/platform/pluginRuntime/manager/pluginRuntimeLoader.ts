@@ -45,7 +45,10 @@ export interface PluginRuntimeSource {
   lifecycleAuthority?: 'platform' | undefined;
 }
 
-export interface LoadedPluginRecord extends PluginRuntimeSource {}
+export interface LoadedPluginRecord extends PluginRuntimeSource {
+  /** The package's name (wa-plugin.json): packaged plugins may leave it out of their code manifest. */
+  packageName?: string | undefined;
+}
 
 export interface LoadedPluginRuntime {
   plugins: BotPlugin[];
@@ -170,7 +173,8 @@ export class PluginRuntimeLoader {
     }));
     return {
       plugin,
-      packageDir: installation.installedPath
+      packageDir: installation.installedPath,
+      packageName: packageManifest.name
     };
   }
 }

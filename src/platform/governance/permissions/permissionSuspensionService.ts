@@ -154,7 +154,7 @@ export class PermissionSuspensionService {
     if (endsAt && Number.isNaN(endsAt.getTime())) throw new Error('Permission suspension endsAt is not a date.');
     if (endsAt && endsAt.getTime() <= now.getTime()) throw new Error('Permission suspension endsAt is in the past.');
     if (!await this.allowed()) {
-      throw new Error('Plugins may not suspend permissions on this bot. An operator can allow it in the console, under Access & Permissions.');
+      throw new Error('Plugins may not suspend permissions on this bot. An operator can allow it in the console, under Settings → Bot access.');
     }
     await this.assertScopeAndIdentity(scopeId, identityId);
     if (await this.isOwnerOrSubowner(identityId)) {
@@ -403,6 +403,29 @@ export function pluginSuspendablePermissionsReader(input: {
   };
 }
 
+/**
+ * The loaded plugins' manifests, named as their packages are. A packaged plugin may declare its name only in
+ * wa-plugin.json, and its people should read "Weather", not "official.weather".
+ */
+export function loadedPermissionOwnerManifests(
+  records: ReadonlyArray<{ plugin: { manifest: PermissionOwnerManifest }; packageName?: string | undefined }>
+): PermissionOwnerManifest[] {
+  return records.map(({ plugin: { manifest }, packageName }) =>
+    manifest.name?.trim() || !packageName?.trim() ? manifest : { ...manifest, name: packageName.trim() });
+}
+
+/** The installed packages' declared permissions, with names, for processes that load no plugins. */
+export async function installedPermissionOwnerManifests(db: Pick<PrismaClient, 'pluginInstallation'>): Promise<PermissionOwnerManifest[]> {
+  const installations = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, select: { pluginId: true, packageManifestJson: true } });
+  return installations.flatMap((row) => permissionOwnerManifestFromJson(row.pluginId, row.packageManifestJson) ?? []);
+}
+
+/** A permission as people read it: its title, else its plugin's name; undefined when no installed plugin declares it. */
+export async function installedPermissionTitle(db: Pick<PrismaClient, 'pluginInstallation'>, permission: string): Promise<string | undefined> {
+  const owner = permissionOwners(await installedPermissionOwnerManifests(db)).get(permission);
+  return owner?.title ?? owner?.pluginName;
+}
+
 /** Installed packages' declared permissions, for processes that load no plugins (the console). */
 export function permissionOwnerManifestFromJson(pluginId: string, value: unknown): PermissionOwnerManifest | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -473,16 +496,15 @@ export async function listPermissionSuspensionsForConsole(
   db: Pick<PrismaClient, 'permissionSuspension' | 'pluginInstallation'>,
   input: { runtimeBindingId: string; now?: Date | undefined }
 ): Promise<ConsolePermissionSuspension[]> {
-  const [rows, installations] = await Promise.all([
+  const [rows, manifests] = await Promise.all([
     db.permissionSuspension.findMany({
       where: { runtimeBindingId: input.runtimeBindingId, active: true, OR: [{ endsAt: null }, { endsAt: { gt: input.now ?? new Date() } }] },
       include: { unit: { select: { name: true } }, identity: { select: { wid: true, displayName: true } } },
       orderBy: [{ startedAt: 'desc' }, { id: 'asc' }],
       take: 500
     }),
-    db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, select: { pluginId: true, packageManifestJson: true } })
+    installedPermissionOwnerManifests(db)
   ]);
-  const manifests = installations.flatMap((row) => permissionOwnerManifestFromJson(row.pluginId, row.packageManifestJson) ?? []);
   const pluginNames = new Map(manifests.map((manifest) => [manifest.pluginId, manifest.name?.trim() || manifest.pluginId]));
   const owners = permissionOwners(manifests);
   return rows.map((row) => ({

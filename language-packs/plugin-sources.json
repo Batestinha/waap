@@ -380,7 +380,7 @@
       "official.admin-assistant.revocation.usage": "Use /admin revoke @member plugin [days, e.g. 7d] reason, for example /admin revoke @Ana weather 7d flooding the group. Without days it lasts until /admin restore.",
       "official.admin-assistant.revocation.usageRestore": "Use /admin restore @member [plugin]. Without a plugin, everything revoked from them here comes back.",
       "official.admin-assistant.revocation.unavailable": "This bot cannot revoke permissions yet: it needs a newer WABP.",
-      "official.admin-assistant.revocation.notAllowed": "Revoking permissions is off on this bot. Its operator can turn it on in the console, under Access & Permissions.",
+      "official.admin-assistant.revocation.notAllowed": "Revoking permissions is off on this bot. Its operator can turn it on in the console, under Settings → Bot access.",
       "official.admin-assistant.revocation.unknown": "I do not know “{what}” here. Name a plugin, such as {plugins}, or a permission.",
       "official.admin-assistant.revocation.revoked": "{member} can no longer use {what} here until {until}.{dry}",
       "official.admin-assistant.revocation.revokedUntilRestored": "{member} can no longer use {what} here, until a moderator restores it.{dry}",

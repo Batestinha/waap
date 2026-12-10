@@ -145,6 +145,7 @@ import { buildHelpCatalog } from '../../adminBot/router/helpCatalog';
 import { createNewcomerGuideFor } from '../../platform/pluginRuntime/runtime/pluginNewcomerGuide';
 import { createPluginPermissionHolders } from '../../platform/governance/authz/pluginPermissionHolders';
 import {
+  loadedPermissionOwnerManifests,
   PermissionSuspensionService,
   pluginPermissionSuspensionsReader,
   pluginSuspendablePermissionsReader
@@ -598,9 +599,11 @@ async function main(): Promise<void> {
   );
   const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n, identityAddresses);
   const subownerManager = new SubownerManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  // Core API 0.3.77: plugins pause people's permissions; the loaded manifests say who owns each permission.
+  // Core API 0.3.77: plugins pause people's permissions; the loaded manifests say who owns each permission,
+  // named as their packages are.
+  const permissionOwnerManifests = loadedPermissionOwnerManifests(pluginRuntime.pluginRecords);
   const permissionSuspensions = new PermissionSuspensionService({
-    manifests: () => loadedPluginManifests,
+    manifests: () => permissionOwnerManifests,
     ownerIdentityId: () => ownerManager.getOwnerIdentityId()
   }, prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
