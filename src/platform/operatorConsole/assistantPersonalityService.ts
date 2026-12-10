@@ -14,6 +14,8 @@ import { humourAccountOptions } from '../nlAssistant/palhacoteCoreSemanticProvid
 import { purgeSemanticHumour } from '../nlAssistant/palhacoteCoreSemanticStore';
 import { semanticHumourState } from './assistantSemanticHumourState';
 import { evidenceQuery, humourLabels, personalityEvidencePage } from './assistantPersonalityEvidence';
+import { readProfilesMode } from '../governance/units/unitResolver';
+import { usableProfileWhere } from '../governance/units/sharedProfiles';
 import type { ConsolePersonalityPractice, ConsolePersonalityState } from './types';
 
 interface ConsoleScope { runtimeBindingId: string; scopeId: string }
@@ -41,12 +43,28 @@ function checkTarget(state: ConsolePersonalityState, change: z.infer<typeof targ
     state.expected?.id !== change.expected?.id || state.expected?.generation !== change.expected?.generation) throw conflict();
 }
 
+/**
+ * The Bot Profile and the selected bot. Until Bot Profiles v2 the profile is the bot's own, so its account is the bot;
+ * with v2 any bot may use a profile of the shared library, and the bot is the selected one.
+ */
+async function consoleProfile(db: Prisma.TransactionClient, runtimeBindingId: string, scopeId: string) {
+  if (!(await readProfilesMode(db)).v2) {
+    return db.botProfile.findFirst({
+      where: { id: scopeId, account: { runtimeBinding: { id: runtimeBindingId } } },
+      select: { id: true, name: true, whatsAppAccountId: true, account: { select: { identityId: true, displayName: true,
+        runtimeBinding: { select: { displayName: true } } } } }
+    });
+  }
+  const bot = await db.runtimeBinding.findUnique({ where: { id: runtimeBindingId },
+    select: { whatsAppAccountId: true, displayName: true, account: { select: { identityId: true, displayName: true } } } });
+  const profile = bot && await db.botProfile.findFirst({
+    where: { id: scopeId, ...usableProfileWhere(bot.whatsAppAccountId, true) }, select: { id: true, name: true } });
+  return bot && profile ? { ...profile, whatsAppAccountId: bot.whatsAppAccountId,
+    account: { ...bot.account, runtimeBinding: { displayName: bot.displayName } } } : null;
+}
+
 async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scopeId }: ConsoleScope, includeLabels = true): Promise<ConsolePersonalityState> {
-  const scope = await db.botProfile.findFirst({
-    where: { id: scopeId, account: { runtimeBinding: { id: runtimeBindingId } } },
-    select: { id: true, name: true, whatsAppAccountId: true, account: { select: { identityId: true, displayName: true,
-      runtimeBinding: { select: { displayName: true } } } } }
-  });
+  const scope = await consoleProfile(db, runtimeBindingId, scopeId);
   if (!scope) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
   const { identityId, displayName, runtimeBinding } = scope.account;
   const profile = identityId && await db.assistantScopePersonality.findUnique({
@@ -160,7 +178,10 @@ export class AssistantPersonalityService {
         const state = await readState(tx, context);
         checkTarget(state, change);
         const key = { botIdentityId: change.botIdentityId, scopeId: context.scopeId };
-        const scope = await tx.botProfile.findUniqueOrThrow({ where: { id: context.scopeId }, select: { whatsAppAccountId: true } });
+        // Bot Profiles v2: the bot's settings belong to the selected bot, whoever owns the shared profile.
+        const scope = (await readProfilesMode(tx)).v2
+          ? { whatsAppAccountId: (await consoleProfile(tx, context.runtimeBindingId, context.scopeId))!.whatsAppAccountId }
+          : await tx.botProfile.findUniqueOrThrow({ where: { id: context.scopeId }, select: { whatsAppAccountId: true } });
         const conversation = conversationSetting(scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
         const conversationWhere = { whatsAppAccountId_key: conversation };
         const setConversation = async (profileId: string, fromHistory: boolean) => {

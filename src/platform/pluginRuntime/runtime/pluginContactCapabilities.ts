@@ -5,6 +5,7 @@ import type { PluginScopeResolver } from './pluginScopeResolver';
 import type { PluginActionExecutor } from './pluginActionExecutor';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
 import type { TransportAdapter } from '../../transport/transportTypes';
+import { usableUnitWhere } from '../../governance/units/sharedProfiles';
 
 // Hook jobs and operator calls use the same account transport and mutation queue.
 const writes = new WeakMap<object, Promise<unknown>>();
@@ -17,10 +18,10 @@ async function serialized<T>(account: object, run: () => Promise<T>): Promise<T>
 }
 
 export function createPluginContactCapabilities(input: {
-  db: Pick<PrismaClient, 'botProfile' | 'auditLog'>;
+  db: Pick<PrismaClient, 'botProfile' | 'auditLog'> & Partial<Pick<PrismaClient, 'unit'>>;
   accountId: string;
   manifest: PluginManifest;
-  scopes: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'>;
+  scopes: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'> & Partial<Pick<PluginScopeResolver, 'scopesAreUnits'>>;
   enabledFor(scopeId: string): Promise<boolean>;
   resolve(wid: string): Promise<StableIdentityAddressResolution>;
   /** The identity service's ranked addresses for passive contact metadata (IdentityAddressService.contactLookupAddresses). */
@@ -32,7 +33,10 @@ export function createPluginContactCapabilities(input: {
     if (!input.manifest.dangerousActions.includes('contact.saveToAddressBook')) {
       throw new Error('Plugin has not declared contact.saveToAddressBook.');
     }
-    const scope = await input.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
+    // Bot Profiles v2: the scope is a unit, whichever bot set it up (as operator capabilities read it).
+    const scope = input.db.unit && await input.scopes.scopesAreUnits?.()
+      ? await input.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(input.accountId) }, select: { id: true } })
+      : await input.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
     if (!scope || !await input.enabledFor(scopeId)) throw new Error('Contact scope is unavailable or disabled.');
   };
   const inspect = async (scopeId: string, wids: string[]): Promise<PluginContactSnapshot[]> => {

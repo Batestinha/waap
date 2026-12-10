@@ -25,7 +25,7 @@ import { archiveCourier, authorizeArrivalArchive, deliveryPlanner } from '../../
 import { archivedGroupHistoryReader, countArchivedGroupHistory } from '../../platform/chatArchive/archivedGroupHistory';
 import type { ReadArchivedGroupHistory } from '../../platform/transport/groupHistoryBundle';
 import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
-import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
+import { ChatArchiveNoticeService, chatArchiveScopeName } from '../../platform/chatArchive/chatArchiveNotice';
 import { SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
 import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/chatArchiveWebConfig';
 import { ChatArchiveWebService } from '../../platform/chatArchive/chatArchiveWebService';
@@ -1166,7 +1166,7 @@ async function main(): Promise<void> {
       }
       return { allowed: false };
     },
-    resolveScopeName: async scopeId => (await prisma.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID }, select: { name: true } }))?.name
+    resolveScopeName: scopeId => chatArchiveScopeName(prisma, config.WHATSAPP_ACCOUNT_ID, scopeId)
   }) : undefined;
   const assistantPlatformContext = async () => {
     const [

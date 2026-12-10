@@ -1,7 +1,9 @@
 import type { ResourceTimezone, ScopeClockContext, GroupTimezoneResolver, ScopeTimezoneResolution, ScopeClock } from '../../../../packages/plugin-sdk/src/clock';
 export type { ResourceTimezone, ScopeClockContext, GroupTimezoneResolver, ScopeTimezoneResolution, ScopeClock } from '../../../../packages/plugin-sdk/src/clock';
-import type { PrismaClient, BotProfile } from '@prisma/client';
+import { BotProfileKind, type PrismaClient, type BotProfile } from '@prisma/client';
 import { parseLocalizedDateTimeInput } from '../../naturalDate/localizedDateTime';
+import { readProfilesMode, type ProfilesMode } from '../units/unitResolver';
+import { usableProfileWhere } from '../units/sharedProfiles';
 
 import { canonicalTimezone, scopeClockMetadataSchema, type ScopeClockMetadata } from '../../../../packages/plugin-sdk/src/clock';
 export { canonicalTimezone, scopeTimezoneSchema, scopeClockMetadataSchema, type ScopeClockMetadata } from '../../../../packages/plugin-sdk/src/clock';
@@ -9,7 +11,13 @@ export { canonicalTimezone, scopeTimezoneSchema, scopeClockMetadataSchema, type 
 export class ScopeClockResolutionError extends Error {}
 
 export class ScopeClockService {
-  constructor(private readonly db: Pick<PrismaClient, 'botProfile'>, private readonly whatsAppAccountId: string, private readonly groupTimezone?: GroupTimezoneResolver) {}
+  private readonly profilesMode: () => Promise<ProfilesMode>;
+
+  constructor(private readonly db: Pick<PrismaClient, 'botProfile'>, private readonly whatsAppAccountId: string, private readonly groupTimezone?: GroupTimezoneResolver,
+    profilesMode?: () => Promise<ProfilesMode>) {
+    // A database without the switch (a test double) reads as v1.
+    this.profilesMode = profilesMode ?? (() => readProfilesMode(db as unknown as Pick<PrismaClient, 'botSetting'>));
+  }
 
   async clockFor(scopeId: string, context: ScopeClockContext = {}): Promise<ScopeClock> {
     if (context.scopeId && context.scopeId !== scopeId) throw new ScopeClockResolutionError('Clock context belongs to a different scope');
@@ -27,6 +35,8 @@ export class ScopeClockService {
   }
 
   async resolve(scopeId: string): Promise<ScopeTimezoneResolution> {
+    // Bot Profiles v2: any profile of the shared library, and this bot's own defaults (never another bot's).
+    const shared = (await this.profilesMode()).v2;
     let currentScopeId: string | null = scopeId;
     let configuredTimezone: string | null = null;
     const visited = new Set<string>();
@@ -34,10 +44,12 @@ export class ScopeClockService {
       if (visited.has(currentScopeId)) throw new ScopeClockResolutionError(`Scope tree cycle detected at ${currentScopeId}`);
       visited.add(currentScopeId);
       const scope: Pick<BotProfile, 'id' | 'whatsAppAccountId' | 'parentScopeId' | 'timezone'> | null = await this.db.botProfile.findFirst({
-        where: { id: currentScopeId, whatsAppAccountId: this.whatsAppAccountId },
+        where: { id: currentScopeId, ...usableProfileWhere(this.whatsAppAccountId, shared) },
         select: { id: true, whatsAppAccountId: true, parentScopeId: true, timezone: true }
       });
-      if (!scope || scope.whatsAppAccountId !== this.whatsAppAccountId) throw new ScopeClockResolutionError(`Unknown scope: ${currentScopeId}`);
+      // v2: a shared profile's chain ends where it reaches another bot's own defaults.
+      if (!scope && shared && currentScopeId !== scopeId) break;
+      if (!scope || (!shared && scope.whatsAppAccountId !== this.whatsAppAccountId)) throw new ScopeClockResolutionError(`Unknown scope: ${currentScopeId}`);
       const timezone = scope.timezone == null ? null : canonicalTimezone(scope.timezone);
       if (scope.id === scopeId) configuredTimezone = timezone;
       if (timezone) {
@@ -50,6 +62,23 @@ export class ScopeClockService {
       currentScopeId = scope.parentScopeId;
     }
     return { configuredTimezone, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', scopeId: null } };
+  }
+
+  /**
+   * Bot Profiles v2: the clock of a unit where this bot uses no Bot Profile. A unit id is no profile id, so the time
+   * is this bot's own defaults' (its Global profile), else UTC; the clock still names the unit that was asked for.
+   */
+  async defaultsClockFor(scopeId: string): Promise<ScopeClock> {
+    const defaults = await this.db.botProfile.findFirst({
+      where: { whatsAppAccountId: this.whatsAppAccountId, kind: BotProfileKind.GLOBAL, name: 'Global' },
+      select: { id: true }
+    });
+    const resolution = defaults ? await this.resolve(defaults.id) : undefined;
+    if (!resolution || resolution.timezoneSource.kind === 'default') {
+      return createScopeClock(scopeId, { configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', scopeId: null } });
+    }
+    return createScopeClock(scopeId, { configuredTimezone: null, effectiveTimezone: resolution.effectiveTimezone,
+      timezoneSource: { kind: 'ancestor', scopeId: resolution.timezoneSource.scopeId } });
   }
 }
 

@@ -10,6 +10,8 @@ export interface ProfileKeyedPluginSettings {
   resolveConfig(pluginId: string, botProfileId: string, actorIdentityId?: string | undefined): Promise<{ config: Record<string, unknown> }>;
   configure(pluginId: string, botProfileId: string, config: unknown): Promise<void>;
   clockFor(botProfileId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  /** Bot Profiles v2: the clock of a unit where this bot uses no profile (keyed by the unit, timed by its defaults). */
+  defaultsClockFor?(scopeId: string): Promise<ScopeClock>;
   /** The profiles this bot uses that enable the plugin. */
   listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]>;
 }
@@ -111,6 +113,8 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
   /** The event context is looked up by the unit the plugin named, before the profile replaces it. */
   async clockFor(scopeId: string, context: ScopeClockContext = currentScopeClockContext(scopeId)): Promise<ScopeClock> {
     const profile = context.botProfileId && (await this.units.profilesMode()).v2 ? context.botProfileId : await this.profileFor(scopeId, context.groupWid);
+    // v2: where this bot uses no profile in the unit, the unit id is no profile id; this bot's own defaults keep time.
+    if (!profile && this.settings.defaultsClockFor && (await this.units.profilesMode()).v2) return this.settings.defaultsClockFor(scopeId);
     return this.settings.clockFor(profile ?? scopeId, profile && profile !== scopeId && context.scopeId ? { ...context, scopeId: profile } : context);
   }
 }

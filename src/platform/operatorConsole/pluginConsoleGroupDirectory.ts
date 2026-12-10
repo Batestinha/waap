@@ -1,9 +1,13 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import type { PluginConsoleChoice } from '../../../packages/plugin-sdk/src/console-operations';
+import { readProfilesMode, type ProfilesMode } from '../governance/units/unitResolver';
+import { consoleScopeExists } from './pluginConsoleScopeDirectory';
 
 export class PluginConsoleGroupDirectory {
- constructor(private readonly db: Pick<PrismaClient, 'botProfile' | 'groupRegistry' | 'chatProfile' | 'waMessageSearchDocument'>, private readonly context: { runtimeBindingId: string; whatsAppAccountId: string }) {}
- private async assertScope(scopeId: string): Promise<void> { const scope = await this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.context.whatsAppAccountId }, select: { id: true } }); if (!scope) throw Object.assign(new Error('Bot Profile not found.'), { statusCode: 404 }); }
+ constructor(private readonly db: Pick<PrismaClient, 'botProfile' | 'groupRegistry' | 'chatProfile' | 'waMessageSearchDocument'> & Partial<Pick<PrismaClient, 'unit'>>, private readonly context: { runtimeBindingId: string; whatsAppAccountId: string },
+   // A database without the switch (a test double) reads as v1.
+   private readonly profilesMode: () => Promise<ProfilesMode> = () => readProfilesMode(db as unknown as Pick<PrismaClient, 'botSetting'>)) {}
+ private async assertScope(scopeId: string): Promise<void> { if (!await consoleScopeExists(this.db, this.context.whatsAppAccountId, scopeId, (await this.profilesMode()).v2)) throw Object.assign(new Error('Bot Profile not found.'), { statusCode: 404 }); }
 async communityForScope(scopeId: string): Promise<PluginConsoleChoice | null> {
     const context = this.context;
     await this.assertScope(scopeId);

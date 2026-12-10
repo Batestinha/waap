@@ -1,9 +1,22 @@
 import { createHash } from 'node:crypto';
-import { OutboxDeliveryClass } from '@prisma/client';
+import { OutboxDeliveryClass, type PrismaClient } from '@prisma/client';
+import { readProfilesMode } from '../governance/units/unitResolver';
+import { usableProfileWhere, usableUnitWhere } from '../governance/units/sharedProfiles';
 import type { CommandContext } from '../../adminBot/router/commandRouter';
 import type { RuntimeConfigService } from '../config/configModel';
 import type { OutboxService } from '../outbox/outboxService';
 import { renderChatArchiveNotice } from './chatArchiveNoticeTemplate';
+
+/**
+ * The workspace name an archive notice shows. Until Bot Profiles v2, this bot's own profile; with v2 the unit's name,
+ * whichever bot set it up (else a profile of the shared library, for a workspace that is a profile made after the switch).
+ */
+export async function chatArchiveScopeName(db: Pick<PrismaClient, 'botProfile' | 'unit' | 'botSetting'>, whatsAppAccountId: string,
+  scopeId: string): Promise<string | undefined> {
+  const v2 = (await readProfilesMode(db)).v2;
+  const unit = v2 ? await db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(whatsAppAccountId) }, select: { name: true } }) : null;
+  return unit?.name ?? (await db.botProfile.findFirst({ where: { id: scopeId, ...usableProfileWhere(whatsAppAccountId, v2) }, select: { name: true } }))?.name;
+}
 
 export class ChatArchiveNoticeService {
   constructor(private readonly options: {

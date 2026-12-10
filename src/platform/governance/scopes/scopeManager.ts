@@ -558,7 +558,9 @@ export class ScopeManager {
       where: { id: scopeId },
       include: scopeInclude
     });
-    if (!scope || scope.whatsAppAccountId !== this.whatsAppAccountId) {
+    // Bot Profiles v2: any profile the list shows (the shared library); never another bot's own defaults.
+    if (!scope || (scope.whatsAppAccountId !== this.whatsAppAccountId
+      && (scope.kind === BotProfileKind.GLOBAL || !(await readProfilesMode(this.db)).v2))) {
       return null;
     }
     return {

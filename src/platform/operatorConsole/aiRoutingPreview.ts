@@ -18,6 +18,8 @@ import { conversationSetting, readConversationSetting } from '../nlAssistant/per
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import type { AiRoutingPreview, PreviewAccount, TaskRoutePreview } from './aiRoutingContract';
 import { pluginSettingsPath } from './pluginSettingsLayout';
+import { readProfilesMode } from '../governance/units/unitResolver';
+import { usableProfileWhere } from '../governance/units/sharedProfiles';
 
 const id = z.string().trim().min(1).max(240);
 const locale = z.string().trim().max(63).refine(isValidLocale, 'Enter a language tag such as en or pt-PT.').transform(normalizeLocale);
@@ -30,8 +32,13 @@ const replyConfig = assistantConfigSchema.pick({ enabled: true, model: true });
 const assistantId = ASSISTANT_CONVERSATION_TASK.pluginId;
 
 async function readScope(db: PrismaClient, runtimeBindingId: string, scopeId: string) {
-  const scope = await db.botProfile.findFirst({ where: { id: scopeId, account: { runtimeBinding: { id: runtimeBindingId } } },
+  // Bot Profiles v2: the selected bot may use any profile of the shared library; the bot is still the selected one.
+  const bot = (await readProfilesMode(db)).v2 ? await db.runtimeBinding.findUnique({ where: { id: runtimeBindingId },
+    select: { whatsAppAccountId: true, account: { select: { identityId: true } } } }) : null;
+  const profile = await db.botProfile.findFirst({
+    where: { id: scopeId, ...(bot ? usableProfileWhere(bot.whatsAppAccountId, true) : { account: { runtimeBinding: { id: runtimeBindingId } } }) },
     select: { name: true, whatsAppAccountId: true, account: { select: { identityId: true } } } });
+  const scope = profile && bot ? { ...profile, whatsAppAccountId: bot.whatsAppAccountId, account: bot.account } : profile;
   if (!scope) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
   const accountId = scope.whatsAppAccountId;
   const manager = new PluginManager(db, [], undefined, { whatsAppAccountId: accountId, runtimeBindingId });

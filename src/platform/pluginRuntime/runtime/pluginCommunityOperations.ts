@@ -6,7 +6,9 @@ import type { ManagedCommunitySubgroupProvisioningResult, ManagedCommunitySubgro
 export type { ManagedCommunitySubgroupProvisioningResult, ManagedCommunitySubgroupCandidateResult, ManagedCommunitySubgroupConfigurationResult, CompleteManagedCommunitySubgroupInput, ConfigureManagedCommunitySubgroupInput, ReconcileManagedCommunitySubgroupCreatorInput, ManagedCommunitySubgroupCreationPolicy } from '../../../../packages/plugin-sdk/src/community-operations';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { PrismaClient } from '@prisma/client';
-import { EnrollmentStatus } from '@prisma/client';
+import { EnrollmentStatus, UnitKind } from '@prisma/client';
+import { readProfilesMode } from '../../governance/units/unitResolver';
+import { usableUnitWhere } from '../../governance/units/sharedProfiles';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
@@ -106,7 +108,11 @@ export function createPluginCommunityOperations(
     input: CommunitySuggestionTargetInput
   ): Promise<CommunitySuggestionTarget> => {
     const scopeId = requireExactValue(input.scopeId, 'scopeId');
-    const scope = await deps.db.botProfile.findFirst({
+    // Bot Profiles v2: the scope is a unit, whichever bot set it up; a community unit's community is its root chat.
+    const unit = (await readProfilesMode(deps.db)).v2
+      ? await deps.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(deps.whatsAppAccountId) }, select: { id: true, kind: true, rootChatId: true } })
+      : undefined;
+    const scope = unit !== undefined ? unit : await deps.db.botProfile.findFirst({
       where: {
         id: scopeId,
         whatsAppAccountId: deps.whatsAppAccountId
@@ -141,12 +147,14 @@ export function createPluginCommunityOperations(
           runtimeBindingId,
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           topologyCoverageGrants: { some: { enabled: true } },
-          chatProfiles: {
-            some: {
-              botProfileId: scopeId,
-              directlyAttached: true
+          ...(unit?.kind === UnitKind.COMMUNITY && unit.rootChatId ? { chatId: unit.rootChatId } : {
+            chatProfiles: {
+              some: {
+                botProfileId: scopeId,
+                directlyAttached: true
+              }
             }
-          }
+          })
         },
         orderBy: { chatId: 'asc' },
         select: { chatId: true }

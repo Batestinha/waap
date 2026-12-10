@@ -323,7 +323,12 @@ export class PluginManager {
   setGroupTimezoneResolver(resolver: GroupTimezoneResolver): void { this.groupTimezoneResolver = resolver; }
 
   clockFor(scopeId: string, context: ScopeClockContext = currentScopeClockContext(scopeId)) {
-    return new ScopeClockService(this.db, this.whatsAppAccountId, this.groupTimezoneResolver).clockFor(scopeId, context);
+    return new ScopeClockService(this.db, this.whatsAppAccountId, this.groupTimezoneResolver, this.profilesMode).clockFor(scopeId, context);
+  }
+
+  /** Bot Profiles v2: a unit's clock where this bot uses no profile there (its own defaults' time, else UTC). */
+  defaultsClockFor(scopeId: string) {
+    return new ScopeClockService(this.db, this.whatsAppAccountId, undefined, this.profilesMode).defaultsClockFor(scopeId);
   }
 
   private async resolvedConfig(manifest: PluginManifest, scopeId: string, merged: Record<string, unknown>, clockContext?: ScopeClockContext, forSave = false, actorIdentityId?: string): Promise<Record<string, unknown>> {

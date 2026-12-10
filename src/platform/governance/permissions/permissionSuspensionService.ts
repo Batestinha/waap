@@ -11,6 +11,8 @@ import {
 import { prisma } from '../../db/prisma';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
+import { UnitResolver } from '../units/unitResolver';
+import { usableUnitWhere } from '../units/sharedProfiles';
 
 /**
  * Per-account switch (RuntimeSetting `{ enabled }`) an operator turns on, on the console Access page,
@@ -100,12 +102,15 @@ export async function activePermissionSuspensions(db: unknown, input: {
  */
 export class PermissionSuspensionService {
   private readonly scopeResolver: Pick<PluginScopeResolver, 'resolveEffectiveScopeIds'>;
+  private readonly units: Pick<UnitResolver, 'profilesMode' | 'profileInContext'>;
 
   constructor(
     private readonly deps: {
       manifests: () => readonly PermissionOwnerManifest[];
       ownerIdentityId: () => Promise<string | null | undefined>;
       scopeResolver?: Pick<PluginScopeResolver, 'resolveEffectiveScopeIds'> | undefined;
+      /** Bot Profiles v2: scopes are units, and a unit's plugins are those of the profile this bot uses there. */
+      units?: Pick<UnitResolver, 'profilesMode' | 'profileInContext'> | undefined;
       now?: (() => Date) | undefined;
     },
     private readonly db: PrismaClient = prisma,
@@ -113,6 +118,7 @@ export class PermissionSuspensionService {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.scopeResolver = deps.scopeResolver ?? new PluginScopeResolver(db, whatsAppAccountId, runtimeBindingId);
+    this.units = deps.units ?? new UnitResolver(db, runtimeBindingId);
   }
 
   /** Whether an operator lets plugins suspend permissions on this bot. */
@@ -127,9 +133,12 @@ export class PermissionSuspensionService {
 
   /** The permissions of plugins enabled in the scope's tree, which a plugin could suspend there. */
   async suspendable(scopeId: string): Promise<PluginSuspendablePermission[]> {
-    const tree = await this.scopeTree(scopeId);
-    const enabled = new Set((await this.db.pluginInstance.findMany({
-      where: { enabled: true, botProfileId: { in: tree }, botProfile: { whatsAppAccountId: this.whatsAppAccountId } },
+    // Bot Profiles v2: the plugins of the profile this bot uses in the unit (as the policy engine reads them).
+    const profile = (await this.units.profilesMode()).v2 ? await this.units.profileInContext(scopeId) : undefined;
+    const enabled = new Set((profile === null ? [] : await this.db.pluginInstance.findMany({
+      where: profile
+        ? { enabled: true, botProfileId: profile }
+        : { enabled: true, botProfileId: { in: await this.scopeTree(scopeId) }, botProfile: { whatsAppAccountId: this.whatsAppAccountId } },
       select: { pluginId: true }
     })).map((row) => row.pluginId));
     return [...this.owners().entries()]
@@ -292,7 +301,10 @@ export class PermissionSuspensionService {
 
   private async assertScopeAndIdentity(scopeId: string, identityId: string): Promise<void> {
     const [scope, identity] = await Promise.all([
-      this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true } }),
+      // Bot Profiles v2: the scope is a unit, whichever bot set it up.
+      (await this.units.profilesMode()).v2
+        ? this.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true } })
+        : this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true } }),
       this.db.waIdentity.findUnique({ where: { id: identityId }, select: { id: true } })
     ]);
     if (!scope) throw new Error('Permission suspension scope is not part of this WhatsApp account.');

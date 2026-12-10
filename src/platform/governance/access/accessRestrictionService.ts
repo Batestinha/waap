@@ -8,6 +8,7 @@ import {
 import { prisma } from '../../db/prisma';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
+import { usableUnitWhere } from '../units/sharedProfiles';
 
 /**
  * One confinement as the host enforces it: inside the chats covered by `scopeIds`
@@ -161,8 +162,9 @@ export class AccessRestrictionService {
     return confinements;
   }
 
-  /** The scope and every descendant scope. */
+  /** The scope and every descendant scope. Bot Profiles v2: the unit alone (units have no parents). */
   async scopeTreeIds(scopeId: string): Promise<string[]> {
+    if (await this.unitsMode()) return [scopeId];
     const ids = new Set([scopeId]);
     let frontier = [scopeId];
     while (frontier.length > 0) {
@@ -187,7 +189,14 @@ export class AccessRestrictionService {
     }
     // Groups the bot has left stay addressable through their recorded scope links.
     const missing = wanted.filter((chatId) => !covered.has(chatId));
-    if (missing.length > 0) {
+    if (missing.length > 0 && await this.unitsMode()) {
+      // Bot Profiles v2: the unit's own chats, as this bot registered them.
+      const unitChats = await this.db.unitChat.findMany({ where: { unitId: scopeId, chatId: { in: missing } }, select: { chatId: true } });
+      const groups = unitChats.length ? await this.db.groupRegistry.findMany({
+        where: { runtimeBindingId: this.runtimeBindingId, chatId: { in: unitChats.map((row) => row.chatId) } }, select: { id: true, chatId: true }
+      }) : [];
+      groups.forEach((group) => covered.set(group.chatId, group.id));
+    } else if (missing.length > 0) {
       const links = await this.db.chatProfile.findMany({
         where: { botProfileId: { in: await this.scopeTreeIds(scopeId) }, group: { runtimeBindingId: this.runtimeBindingId, chatId: { in: missing } } },
         select: { groupId: true, group: { select: { chatId: true } } }
@@ -200,11 +209,19 @@ export class AccessRestrictionService {
 
   private async assertScopeAndIdentity(scopeId: string, identityId: string): Promise<void> {
     const [scope, identity] = await Promise.all([
-      this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true } }),
+      // Bot Profiles v2: the scope is a unit, whichever bot set it up.
+      await this.unitsMode()
+        ? this.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true } })
+        : this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true } }),
       this.db.waIdentity.findUnique({ where: { id: identityId }, select: { id: true } })
     ]);
     if (!scope) throw new Error('Access restriction scope is not part of this WhatsApp account.');
     if (!identity) throw new Error('Access restriction identity is unknown.');
+  }
+
+  /** Bot Profiles v2: scopes are units. Resolvers built without the mode (tests) are v1. */
+  private async unitsMode(): Promise<boolean> {
+    return (await this.scopeResolver.scopesAreUnits?.()) ?? false;
   }
 }
 

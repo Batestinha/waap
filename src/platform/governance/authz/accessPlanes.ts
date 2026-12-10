@@ -316,9 +316,10 @@ export class IdentityAccessService {
             runtimeBindingId: this.runtimeBindingId,
             enrollmentStatus: EnrollmentStatus.ENROLLED,
             chatProfiles: {
-              some: {
-                botProfile: { whatsAppAccountId: this.whatsAppAccountId }
-              }
+              // Bot Profiles v2: a group this bot acts in with any profile of the shared library.
+              some: (await this.scopeResolver.scopesAreUnits?.())
+                ? {}
+                : { botProfile: { whatsAppAccountId: this.whatsAppAccountId } }
             }
           }
         }

@@ -4,9 +4,11 @@ import type { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import type { PluginConsoleContext, PluginConsoleMediaStore, PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
 import type { PluginDatabaseRegistry } from '../../../packages/plugin-sdk/src/database';
 import { createPluginDatabaseRegistry, pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase';
-import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../governance/scopes/scopeClock';
+import { ScopeClockService, bindScopeClockDefaults, createScopeClock, preserveStoredScopeClockDefaults } from '../governance/scopes/scopeClock';
 import { PluginConsoleGroupDirectory } from './pluginConsoleGroupDirectory';
-import { PluginConsoleScopeDirectory } from './pluginConsoleScopeDirectory';
+import { PluginConsoleScopeDirectory, consoleScopeExists } from './pluginConsoleScopeDirectory';
+import { UnitResolver, cachedProfilesMode } from '../governance/units/unitResolver';
+import { usableProfileWhere } from '../governance/units/sharedProfiles';
 import { createPluginConsoleArchive, type PluginConsoleArchiveDependencies } from './pluginConsoleArchive';
 
 export function createPluginConsoleContext(input: {
@@ -26,12 +28,22 @@ export function createPluginConsoleContext(input: {
   audit: PluginConsoleContext['audit'];
 }): { context: PluginConsoleContext; close(): void } {
   const registries: PluginDatabaseRegistry[] = [];
-  const scopes = new PluginConsoleScopeDirectory(input.db, input.runtime.whatsAppAccountId);
-  const groups = new PluginConsoleGroupDirectory(input.db, input.runtime);
-  const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId);
+  // Bot Profiles v2: a console scope is a profile of the shared library (settings) or a unit (plugin data).
+  const profilesMode = cachedProfilesMode(input.db);
+  const scopes = new PluginConsoleScopeDirectory(input.db, input.runtime.whatsAppAccountId, profilesMode);
+  const groups = new PluginConsoleGroupDirectory(input.db, input.runtime, profilesMode);
+  const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId, undefined, profilesMode);
   const assertScope = async (scopeId: string) => {
-    const scope = await input.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: input.runtime.whatsAppAccountId }, select: { id: true } });
-    if (!scope) throw forbidden('Bot Profile not found.', 404);
+    if (!await consoleScopeExists(input.db, input.runtime.whatsAppAccountId, scopeId, (await profilesMode()).v2)) throw forbidden('Bot Profile not found.', 404);
+  };
+  /** v2: a unit that is no profile keeps the time of the profile this bot uses there, else of its own defaults. */
+  const clockFor = async (scopeId: string) => {
+    const v2 = (await profilesMode()).v2;
+    if (!v2 || await input.db.botProfile.findFirst({ where: { id: scopeId, ...usableProfileWhere(input.runtime.whatsAppAccountId, true) }, select: { id: true } })) {
+      return clock.clockFor(scopeId);
+    }
+    const profile = await new UnitResolver(input.db, input.runtime.runtimeBindingId, { mode: profilesMode }).profileForUnit(scopeId);
+    return profile ? createScopeClock(scopeId, await clock.resolve(profile)) : clock.defaultsClockFor(scopeId);
   };
   const assertOperator = () => {
     if (input.declaration.authorization !== 'operator') throw forbidden('This operation has no operator authority.');
@@ -57,7 +69,7 @@ export function createPluginConsoleContext(input: {
     ...(input.mediaStore ? { mediaStore: input.mediaStore } : {}),
     assertScope,
     localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(scopeId); },
-    clockFor: async scopeId => { await assertScope(scopeId); return clock.clockFor(scopeId); },
+    clockFor: async scopeId => { await assertScope(scopeId); return clockFor(scopeId); },
     openDatabases() {
       const registry = createPluginDatabaseRegistry({ rootDir: input.databaseRoot,
         whatsAppAccountId: input.runtime.whatsAppAccountId, pluginId: input.manifest.pluginId,
@@ -82,11 +94,11 @@ export function createPluginConsoleContext(input: {
         const current = await read(scopeId);
         if (!current || current.id !== expected.id || current.updatedAt.getTime() !== expected.updatedAt.getTime()) return { count: 0 };
         const bound = input.manifest.scopeClock?.timezoneConfigPaths.length
-          ? bindScopeClockDefaults(record(config), input.manifest.scopeClock, (await clock.clockFor(scopeId)).timezone) : config;
+          ? bindScopeClockDefaults(record(config), input.manifest.scopeClock, (await clockFor(scopeId)).timezone) : config;
         const parsed = input.manifest.configSchema.parse(bound);
         const preserved = preserveStoredScopeClockDefaults(parsed, input.manifest.scopeClock, record(current.configJson));
         return input.db.pluginInstance.updateMany({ where: { id: current.id, pluginId: input.manifest.pluginId, botProfileId: scopeId,
-          updatedAt: expected.updatedAt, botProfile: { whatsAppAccountId: input.runtime.whatsAppAccountId } },
+          updatedAt: expected.updatedAt, botProfile: usableProfileWhere(input.runtime.whatsAppAccountId, (await profilesMode()).v2) },
           data: { configJson: preserved as Prisma.InputJsonObject } });
       }
     },

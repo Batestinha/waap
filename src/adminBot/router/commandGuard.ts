@@ -2,6 +2,7 @@ import { SubownerStatus, type PrismaClient } from '@prisma/client';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../platform/governance/units/privateContextResolver';
 import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import { UnitResolver } from '../../platform/governance/units/unitResolver';
+import { usableUnitWhere } from '../../platform/governance/units/sharedProfiles';
 import { prisma } from '../../platform/db/prisma';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
@@ -587,8 +588,9 @@ export class CommandGuard {
   private async grantedReachTargets(identityId: string, pluginId: string): Promise<PrivateManagedTarget[]> {
     const reach = await this.reach.reachFor(identityId, pluginId);
     const targets: PrivateManagedTarget[] = [];
+    const v2 = (await this.units.profilesMode()).v2;
     for (const row of reach) {
-      const scope = await this.db.botProfile.findFirst({
+      const scope = v2 ? await this.reachUnit(row.scopeId) : await this.db.botProfile.findFirst({
         where: { id: row.scopeId, whatsAppAccountId: this.whatsAppAccountId },
         select: { id: true, name: true, chats: {
           where: { group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: 'ENROLLED' } },
@@ -605,6 +607,19 @@ export class CommandGuard {
         managementMode: 'MANAGE', grantedReach: true });
     }
     return targets;
+  }
+
+  /** Bot Profiles v2: a granted reach names a unit, whichever bot set it up; its groups are those this bot acts in. */
+  private async reachUnit(unitId: string): Promise<{ id: string; name: string; chats: Array<{ group: { id: string; chatId: string } }> } | null> {
+    const unit = await this.db.unit.findFirst({ where: { id: unitId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true, name: true } });
+    if (!unit) return null;
+    const chatIds = await this.units.chatsBotActsIn(unit.id);
+    const groups = chatIds.length ? await this.db.groupRegistry.findMany({
+      where: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: 'ENROLLED', chatId: { in: chatIds } },
+      orderBy: { id: 'asc' },
+      select: { id: true, chatId: true }
+    }) : [];
+    return { ...unit, chats: groups.map((group) => ({ group })) };
   }
 
   private async resolvePrivateManagedTarget(

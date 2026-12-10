@@ -9,6 +9,8 @@ import type { AssistantConversationContext } from './context';
 import { configuredReplyStyle, type AssistantReplyAudience } from './replyStyle';
 import { learnedConversationStyle, learnedScopeVoice } from './personalityConversation';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
+import { cachedProfilesMode, type ProfilesMode } from '../governance/units/unitResolver';
+import { usableProfileWhere } from '../governance/units/sharedProfiles';
 import { personalityReflectionJob,
   type LearningMode, type PersonalityAddress, type ScopePersonality, type PersonalityTicket,
   type PersonalityKey, type PracticeSummary, type ReflectionInput } from './personality';
@@ -70,8 +72,15 @@ export class AssistantPersonalityStore {
     }
     return undefined;
   }
-  private link(a: PersonalityAddress) {
-    return { botProfileId: a.scopeId, botProfile: { whatsAppAccountId: this.account, account: { identityId: a.botIdentityId } },
+  private profilesMode?: () => Promise<ProfilesMode>;
+  /** The profiles a personality is kept for: until Bot Profiles v2 this bot's own; with v2 any of the shared library. */
+  private async usableProfile(botIdentityId: string): Promise<Prisma.BotProfileWhereInput> {
+    this.profilesMode ??= cachedProfilesMode(this.db);
+    return (await this.profilesMode()).v2 ? usableProfileWhere(this.account, true)
+      : { whatsAppAccountId: this.account, account: { identityId: botIdentityId } };
+  }
+  private async link(a: PersonalityAddress) {
+    return { botProfileId: a.scopeId, botProfile: await this.usableProfile(a.botIdentityId),
       group: { chatId: a.groupWid, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' as const } };
   }
   async groupProfile(a: PersonalityAddress): Promise<ScopePersonality | undefined> {
@@ -95,7 +104,7 @@ export class AssistantPersonalityStore {
     // Read the same direct scope values shown by the console. Per-member overrides
     // and parent scopes cannot silently change this bot's presentation here.
     const scope = await this.db.botProfile.findFirst({
-      where: { id: scopeId, whatsAppAccountId: this.account, account: { identityId: botIdentityId },
+      where: { id: scopeId, ...await this.usableProfile(botIdentityId),
         chats: { some: { group: { ...this.audienceGroup(audience), runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } } },
       select: { name: true, assistantPersonalities: { where: { botIdentityId, mode: 'ACTIVE' }, select: { summary: true } },
         pluginInstances: { where: { pluginId: 'official.nl-assistant' }, select: { configJson: true } } }
@@ -113,7 +122,7 @@ export class AssistantPersonalityStore {
   private async readProfile(key: PersonalityKey, group: Prisma.GroupRegistryWhereInput): Promise<ScopePersonality | undefined> {
     if (key.botIdentityId !== this.ownIdentity()) return;
     const row = await this.db.assistantScopePersonality.findFirst({
-      where: { scopeId: key.scopeId, botIdentityId: key.botIdentityId, scope: { whatsAppAccountId: this.account, account: { identityId: key.botIdentityId },
+      where: { scopeId: key.scopeId, botIdentityId: key.botIdentityId, scope: { ...await this.usableProfile(key.botIdentityId),
         chats: { some: { group: { ...group, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } } } },
       select: { id: true, generation: true, mode: true, summary: true }
     });
@@ -123,7 +132,7 @@ export class AssistantPersonalityStore {
   async configure(a: PersonalityAddress, mode: LearningMode | 'FORGET'): Promise<boolean> {
     if (a.botIdentityId !== this.ownIdentity()) return false;
     return this.db.$transaction(async tx => {
-      if (!await tx.chatProfile.findFirst({ where: this.link(a), select: { id: true } })) return false;
+      if (!await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return false;
       await setPersonalityMode(tx, { botIdentityId: a.botIdentityId, scopeId: a.scopeId }, mode);
       return true;
     });
@@ -181,7 +190,7 @@ export class AssistantPersonalityStore {
     await this.db.$transaction(async tx => {
       const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality"
         WHERE id = ${room.id} AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
-      if (!locked || a.botIdentityId !== this.ownIdentity() || !await tx.chatProfile.findFirst({ where: this.link(a), select: { id: true } })) return;
+      if (!locked || a.botIdentityId !== this.ownIdentity() || !await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return;
       const vote = await tx.assistantScopeEvidence.findUnique({ where });
       if (!vote?.seededAt || !vote.practice || !newerFeedback(change, vote)) return;
       await tx.assistantScopeEvidence.update({ where, data: { weight: removed ? 0 : emoji === '👎' ? -1 : 1, seedBatchId: null, occurredAt: at,
@@ -207,7 +216,7 @@ export class AssistantPersonalityStore {
         const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality" WHERE id = ${room.id}
           AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || a.botIdentityId !== this.ownIdentity()) return;
-        if (!await tx.chatProfile.findFirst({ where: this.link(a), select: { id: true } })) return;
+        if (!await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return;
         const previous = await tx.assistantScopeEvidence.findUnique({ where });
         if (!newerFeedback(feedback, previous)) return;
         const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? (previous?.seededAt ? previous.practice : ''), weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt),

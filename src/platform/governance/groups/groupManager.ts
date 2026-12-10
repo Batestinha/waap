@@ -2,6 +2,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { applyStartingDefaultToNewChats } from '../crews/crewRegistry';
 import { joinCommunityUnit, leaveCommunityUnit } from '../units/unitMembership';
 import { readProfilesMode } from '../units/unitResolver';
+import { usableProfileWhere } from '../units/sharedProfiles';
 import { EnrollmentStatus, ManagementMode, Prisma, BotProfileKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
@@ -2066,8 +2067,9 @@ export class GroupManager {
       return { ok: true, filter: { kind: 'status', status } };
     }
 
+    // Bot Profiles v2: this bot's groups may use any profile of the shared library.
     const scope = await this.db.botProfile.findFirst({
-      where: { id: filter, whatsAppAccountId: this.whatsAppAccountId },
+      where: { id: filter, ...usableProfileWhere(this.whatsAppAccountId, (await readProfilesMode(this.db)).v2) },
       select: { id: true }
     });
     if (scope) {
