@@ -709,6 +709,10 @@ export const WorkspaceConnectorStartSessionActionV2Schema = z.object({
   choices: z.array(z.object({ id: opaqueId, label: z.string().min(1).max(160) }).strict()).min(1).max(20)
 }).strict();
 
+export const WorkspaceConnectorPluginNoticeSchema = z.object({
+  kind:z.literal('plugin_notice'), capabilityId:id, notificationId:z.string().uuid()
+}).strict();
+
 export const WorkspaceConnectorDeliveryV2Schema = z.object({
   origin: z.object({ capabilityId: id, scopeId: opaqueId }).strict().optional(),
   protocolVersion: z.literal(WORKSPACE_CONNECTOR_PROTOCOL_VERSION_V2),
@@ -718,7 +722,7 @@ export const WorkspaceConnectorDeliveryV2Schema = z.object({
     z.object({ kind: z.literal('scope'), scopeId: opaqueId }).strict(),
     z.object({ kind: z.literal('scope_chat'), scopeId: opaqueId, chatId: opaqueId }).strict()
   ]),
-  action: z.discriminatedUnion('kind', [replyActionV2.omit({ route: true }), openUrlActionV2.omit({ route: true }), deliveryMediaActionV2, WorkspaceConnectorStartSessionActionV2Schema]),
+  action: z.discriminatedUnion('kind', [replyActionV2.omit({ route: true }), openUrlActionV2.omit({ route: true }), deliveryMediaActionV2, WorkspaceConnectorStartSessionActionV2Schema, WorkspaceConnectorPluginNoticeSchema]),
   sequence: z.object({
     sequenceId: opaqueId,
     index: z.number().int().nonnegative(),
@@ -783,6 +787,10 @@ export const WorkspaceScopeMembershipReplaceV1Schema = z.object({
       .refine((values) => new Set(values).size === values.length, {
         message: 'member identity IDs must be unique'
       }),
+    /** Per-chat evidence is optional. Its observation time belongs to the roster, independently of the scope heartbeat. */
+    chats: z.array(z.object({chatId:opaqueId, observedAt:z.string().datetime(),
+      memberIdentityIds:z.array(opaqueId).max(50000), botIdentityId:opaqueId
+    }).strict()).max(2048).optional(),
     /** Suspended identities: not members, but the platform keeps their archive reads. */
     suspendedIdentityIds: z.array(opaqueId).max(50_000)
       .refine((values) => new Set(values).size === values.length, {

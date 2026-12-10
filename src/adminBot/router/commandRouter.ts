@@ -4,6 +4,7 @@ import { withConfiguredTextLocale } from '../../platform/i18n/configuredTextCont
 import type { CommandRouteInput, CommandContext, CommandResponse, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 export type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 import { scopeMessageSlot } from '../../platform/delivery/deliverMessageSlot';
+import { withInvocationAudience } from '../../platform/pluginRuntime/runtime/invocationAudience';
 import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
@@ -413,7 +414,13 @@ export class CommandRouter {
       }))));
       // Everything the handler sends, prompts or enqueues belongs to its classified conversation.
       const classified = () => commandConversation ? commandConversationExecution.run(commandConversation, run) : run();
-      result = await (delegated ? delegatedCommandExecution.run(true, classified) : classified());
+      const execute = () => delegated ? delegatedCommandExecution.run(true, classified) : classified();
+      // A delegated command inherits the original audience and cannot turn a group request into a personal read.
+      const privateResult = origin.context !== 'private' || (commandConversation &&
+        commandConversation.policy.resultAudience !== 'target_group' && commandConversation.policy.conversationAudience !== 'target_group');
+      result = effectiveScopeId && address && !delegated && privateResult
+        ? await withInvocationAudience({scopeId: effectiveScopeId, actorIdentityId: address.identityId,
+          surface: origin.context, chatId: origin.chatId}, execute) : await execute();
     } catch (error) {
       if (isAssistantCancellation(error)) {
         throw error;

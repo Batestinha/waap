@@ -1,3 +1,4 @@
+import { invocationAudience, withInvocationAudience } from './invocationAudience';
 import { currentScopeClockContext, withScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Logger } from 'pino';
@@ -196,12 +197,13 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
               }
             },
             run: async (context, input) => ({
-              content: await this.invoke('official.nl-assistant', {
+              content: await withInvocationAudience({scopeId: context.scopeId, actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
+                surface: context.message.context, chatId: context.message.chatId}, () => this.invoke('official.nl-assistant', {
                 serviceId: record.serviceId, method: record.method.name, scopeId: context.scopeId,
                 actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
                 groupId: context.groupId, groupWid: context.groupWid, managementMode: context.managementMode,
                 input, signal: context.signal
-              }, false)
+              }, false))
             })
           });
         }
@@ -369,6 +371,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       const actorId = input.actorIdentityId;
       if (member && (!actorId || !actorAddress)) throw new Error('A verified member is required.');
       const context: PluginServiceCallContext = {
+        invocationAudience: invocationAudience(input.scopeId, input.actorIdentityId),
         callerPluginId,
         ...(member && setting && actorId && this.deps.setMemberBoolean ? {
           setMemberBoolean: (value: boolean) => this.deps.setMemberBoolean!(record.providerPluginId, input.scopeId, actorId, setting, value)

@@ -39,7 +39,15 @@ export interface PluginServiceDeclaration {
   textVariableSets?: PluginTextVariableSet[] | undefined;
 }
 
+/** Delivery audience bound by the host at the original user invocation. */
+export interface PluginInvocationAudience {
+  scopeId: string;
+  actorIdentityId: string;
+  surface: 'group' | 'private';
+  chatId: string;
+}
 export interface PluginServiceCallContext {
+  readonly invocationAudience?: Readonly<PluginInvocationAudience> | undefined;
   callerPluginId: string;
   /** Available to a declared member setter, scoped to its verified invoker and preference. */
   setMemberBoolean?: ((value: boolean) => Promise<void>) | undefined;

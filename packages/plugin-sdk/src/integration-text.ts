@@ -17,7 +17,7 @@ import { PLUGIN_SERVICE_METHOD_PATTERN, type PluginServiceCaller } from './servi
  */
 
 /** What a consumer passes to a set's method. */
-export const INTEGRATION_TEXT_CONTEXT_KINDS = ['place-day'] as const;
+export const INTEGRATION_TEXT_CONTEXT_KINDS = ['place-day', 'record-ref'] as const;
 export type IntegrationTextContextKind = (typeof INTEGRATION_TEXT_CONTEXT_KINDS)[number];
 
 export const INTEGRATION_TEXT_SET_ID_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
@@ -49,7 +49,10 @@ export const integrationTextPlaceDayContextSchema = z.object({
   endDay: z.string().regex(dayPattern).optional()
 }).strict().refine((value) => !value.endDay || value.endDay >= value.day, { message: 'endDay must not be before day', path: ['endDay'] });
 
-export const integrationTextContextSchema = integrationTextPlaceDayContextSchema;
+export const integrationTextRecordContextSchema = z.object({
+  kind: z.literal('record-ref'), recordId: z.string().trim().min(1).max(1000)
+}).strict();
+export const integrationTextContextSchema = z.union([integrationTextPlaceDayContextSchema, integrationTextRecordContextSchema]);
 export type IntegrationTextContext = z.infer<typeof integrationTextContextSchema>;
 
 export const integrationTextValuesInputSchema = z.object({
