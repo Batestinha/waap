@@ -44,9 +44,9 @@ function participantEvidence(input: {
   return buildGroupParticipantIdentityEvidence({
     identityId: input.identityId,
     canonicalWid: input.phoneWid.replace('@s.whatsapp.net', '@c.us'),
-    providerTargets: {
-      baileys: input.phoneWid,
-      whatsmeow: input.lidWid ?? input.phoneWid
+    targets: {
+      phoneNumberJid: input.phoneWid,
+      storageJid: input.lidWid ?? input.phoneWid
     },
     correlationWids: [input.phoneWid, input.lidWid]
       .filter((wid): wid is string => wid !== undefined)
@@ -1368,7 +1368,7 @@ class RecordingTransport extends MockTransportAdapter {
   ): ReturnType<MockTransportAdapter['createCommunitySubgroupCandidate']> {
     const [title, parentCommunityJid, creatorEvidence] = args;
     this.lastCommunityCandidateCreatorEvidence = creatorEvidence;
-    const creatorWid = creatorEvidence.providerTargets.baileys;
+    const creatorWid = creatorEvidence.targets.phoneNumberJid;
     this.calls.push(`createCommunitySubgroupCandidate:${title}:${parentCommunityJid}:${creatorWid}`);
     return {
       chatId: 'mock-community-child@g.us',

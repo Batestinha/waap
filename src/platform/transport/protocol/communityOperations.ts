@@ -231,7 +231,7 @@ export class CommunityOperations {
       try {
         parentJid = requireGroupJid(parentCommunityJid);
         creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(creatorEvidenceInput);
-        requirePhoneNumberParticipantJid(creatorEvidence.providerTargets.baileys);
+        requirePhoneNumberParticipantJid(creatorEvidence.targets.phoneNumberJid);
       } catch (error) {
         throw communitySubgroupPreCreateError(this.host.providerId, {
           title,
@@ -1932,7 +1932,7 @@ function createdCommunityCandidateGroupResultFromEnvelope(
     chatId: platformWid(envelope.groupJid),
     title: envelope.subject || fallbackTitle,
     participants: {
-      [creatorEvidence.providerTargets.baileys]: {
+      [creatorEvidence.targets.phoneNumberJid]: {
         message:
           'WhatsApp returned an exact community subgroup, but its initiating-creator result could not be validated.',
         isGroupCreator: false,
@@ -1947,7 +1947,7 @@ function withMissingCommunitySubgroupCreator(
   created: CreatedGroup,
   creatorEvidence: GroupParticipantIdentityEvidence
 ): CreatedGroup {
-  const creatorJid = creatorEvidence.providerTargets.baileys;
+  const creatorJid = creatorEvidence.targets.phoneNumberJid;
   return {
     ...created,
     participants: {
@@ -1968,7 +1968,7 @@ function withConfirmedCommunitySubgroupCreator(
   created: CreatedGroup,
   creatorEvidence: GroupParticipantIdentityEvidence
 ): CreatedGroup {
-  const creatorJid = creatorEvidence.providerTargets.baileys;
+  const creatorJid = creatorEvidence.targets.phoneNumberJid;
   const rawOutcome = created.participants[creatorJid];
   return {
     ...created,
@@ -1991,7 +1991,7 @@ function withPendingCommunitySubgroupCreatorVerification(
   created: CreatedGroup,
   creatorEvidence: GroupParticipantIdentityEvidence
 ): CreatedGroup {
-  const creatorJid = creatorEvidence.providerTargets.baileys;
+  const creatorJid = creatorEvidence.targets.phoneNumberJid;
   const rawOutcome = created.participants[creatorJid];
   return {
     ...created,
@@ -2020,7 +2020,7 @@ function communitySubgroupCandidateResult(
     intendedParentCommunityJid: platformWid(parentCommunityJid),
     requiredCreator: {
       identityId: creatorEvidence.identityId,
-      participantWid: creatorEvidence.providerTargets.baileys,
+      participantWid: creatorEvidence.targets.phoneNumberJid,
       evidenceDigest: creatorEvidence.evidenceDigest
     }
   };

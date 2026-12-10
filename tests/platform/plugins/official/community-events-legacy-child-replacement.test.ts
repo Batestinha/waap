@@ -518,9 +518,9 @@ async function expectFreshChildUsesNewCreatorReceipt(
   const evidence = buildGroupParticipantIdentityEvidence({
     identityId: creatorIdentityId,
     canonicalWid: creatorWid,
-    providerTargets: {
-      baileys: creatorWid,
-      whatsmeow: '100000000000001@lid'
+    targets: {
+      phoneNumberJid: creatorWid,
+      storageJid: '100000000000001@lid'
     },
     correlationWids: [creatorWid, '100000000000001@lid']
   });

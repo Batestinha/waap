@@ -10,9 +10,9 @@ describe('community subgroup link probe runtime action', () => {
     const evidence = buildGroupParticipantIdentityEvidence({
       identityId: 'creator-id',
       canonicalWid: '351900000001@c.us',
-      providerTargets: {
-        baileys: '351900000001@s.whatsapp.net',
-        whatsmeow: '10000000000029@lid'
+      targets: {
+        phoneNumberJid: '351900000001@s.whatsapp.net',
+        storageJid: '10000000000029@lid'
       },
       correlationWids: ['351900000001@s.whatsapp.net', '10000000000029@lid']
     });

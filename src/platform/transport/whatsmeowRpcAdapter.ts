@@ -1902,7 +1902,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   ): Promise<RequiredGroupCreatorAddClaim> {
     const creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(creatorEvidenceInput);
     const creatorIdentityId = creatorEvidence.identityId;
-    const providerWid = creatorEvidence.providerTargets.whatsmeow;
+    const providerWid = creatorEvidence.targets.storageJid;
     const claim = await this.request<unknown>(
       'POST',
       '/v1/groups/required-creator/claim',
@@ -3081,7 +3081,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   ): Promise<Uint8Array | undefined> {
     const evidence = groupParticipantIdentityEvidenceSchema.parse(evidenceInput);
     // IAS selects the storage address WhatsApp itself uses: the current LID when known, else the PN.
-    const storageJid = evidence.providerTargets.whatsmeow;
+    const storageJid = evidence.targets.storageJid;
     if (!evidence.correlationWids.includes(storageJid)) {
       throw new Error(
         `IAS trusted-contact storage JID ${storageJid} is outside identity evidence ${evidence.identityId}.`

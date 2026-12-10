@@ -948,7 +948,7 @@ export interface GroupMetadataSnapshot {
   isHidden?: boolean | undefined;
   isGeneralSubgroup?: boolean | undefined;
   metadataKeys: string[];
-  source: 'chat.groupMetadata' | 'pupPage.WWebJS.getChatModel' | 'pupPage.groupMetadataCollection' | 'whatsmeow.GetGroupInfo' | 'baileys.groupMetadata' | 'not-found';
+  source: 'chat.groupMetadata' | 'pupPage.WWebJS.getChatModel' | 'pupPage.groupMetadataCollection' | 'whatsmeow.GetGroupInfo' | 'not-found';
   raw?: JsonValue | undefined;
 }
 

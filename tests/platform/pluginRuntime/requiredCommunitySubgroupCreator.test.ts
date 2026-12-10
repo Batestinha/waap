@@ -307,9 +307,9 @@ function creatorEvidence(): GroupParticipantIdentityEvidence {
   return buildGroupParticipantIdentityEvidence({
     identityId: IDENTITY_ID,
     canonicalWid: LEGACY_PHONE_WID,
-    providerTargets: {
-      baileys: PHONE_WID,
-      whatsmeow: LID_WID
+    targets: {
+      phoneNumberJid: PHONE_WID,
+      storageJid: LID_WID
     },
     correlationWids: [PHONE_WID, LID_WID]
   });

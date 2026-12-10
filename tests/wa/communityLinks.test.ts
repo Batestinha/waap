@@ -34,9 +34,9 @@ function participantEvidence(
   return buildGroupParticipantIdentityEvidence({
     identityId,
     canonicalWid: phoneWid.replace('@s.whatsapp.net', '@c.us'),
-    providerTargets: {
-      baileys: phoneWid,
-      whatsmeow: lidWid ?? phoneWid
+    targets: {
+      phoneNumberJid: phoneWid,
+      storageJid: lidWid ?? phoneWid
     },
     correlationWids: [phoneWid, lidWid].filter((wid): wid is string => wid !== undefined)
   });

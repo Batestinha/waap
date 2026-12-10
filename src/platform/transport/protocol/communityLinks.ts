@@ -343,7 +343,7 @@ export async function probeCommunityLinkReadiness(
   if (missingExpectedParticipantIdentityIds.length > 0) {
     const missingLabels = expectedEvidence
       .filter((evidence) => missingExpectedParticipantIdentityIds.includes(evidence.identityId))
-      .map((evidence) => `${evidence.identityId} (${evidence.providerTargets.baileys})`);
+      .map((evidence) => `${evidence.identityId} (${evidence.targets.phoneNumberJid})`);
     blockers.push({
       code: 'required_participant_missing',
       message:
@@ -362,7 +362,7 @@ export async function probeCommunityLinkReadiness(
     expectedParticipantIdentities: expectedEvidence.map((evidence) => ({
       identityId: evidence.identityId,
       evidenceDigest: evidence.evidenceDigest,
-      providerJid: evidence.providerTargets.baileys
+      providerJid: evidence.targets.phoneNumberJid
     })),
     missingExpectedParticipantIdentityIds,
     pendingInviteV4: {
@@ -478,7 +478,7 @@ export async function clearPendingInviteV4ForParticipants(
     childGroupJid,
     participantEvidence.map((evidence) => ({
       participantEvidence: evidence,
-      requestedJid: evidence.providerTargets.baileys
+      requestedJid: evidence.targets.phoneNumberJid
     }))
   );
 }
@@ -1030,14 +1030,14 @@ function parseDistinctParticipantEvidence(
         `Authoritative participant identity evidence duplicated identity ${value.identityId}.`
       );
     }
-    if (phoneTargets.has(value.providerTargets.baileys)) {
+    if (phoneTargets.has(value.targets.phoneNumberJid)) {
       throw new GroupParticipantIdentityCorrelationError(
         'ambiguous_alias',
-        `Participant target ${value.providerTargets.baileys} belongs to multiple authoritative identities.`
+        `Participant target ${value.targets.phoneNumberJid} belongs to multiple authoritative identities.`
       );
     }
     identityIds.add(value.identityId);
-    phoneTargets.add(value.providerTargets.baileys);
+    phoneTargets.add(value.targets.phoneNumberJid);
   }
   return evidence;
 }

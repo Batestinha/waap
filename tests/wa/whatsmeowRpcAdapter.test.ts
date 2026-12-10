@@ -40,9 +40,9 @@ import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
 const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   identityId: 'identity-123',
   canonicalWid: '351900000001@c.us',
-  providerTargets: {
-    baileys: '351900000001@s.whatsapp.net',
-    whatsmeow: '100000000000001@lid'
+  targets: {
+    phoneNumberJid: '351900000001@s.whatsapp.net',
+    storageJid: '100000000000001@lid'
   },
   correlationWids: [
     '351900000001@s.whatsapp.net',
@@ -1465,9 +1465,9 @@ describe('WhatsmeowRpcAdapter', () => {
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
     const mutatedEvidence = {
       ...REQUIRED_CREATOR_EVIDENCE,
-      providerTargets: {
-        ...REQUIRED_CREATOR_EVIDENCE.providerTargets,
-        whatsmeow: '118000720031769@lid'
+      targets: {
+        ...REQUIRED_CREATOR_EVIDENCE.targets,
+        storageJid: '118000720031769@lid'
       }
     };
 

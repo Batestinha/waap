@@ -12,9 +12,9 @@ const creatorLid = '10000000000029@lid';
 const creatorEvidence = buildGroupParticipantIdentityEvidence({
   identityId: 'identity:creator',
   canonicalWid: '351999000105@c.us',
-  providerTargets: {
-    baileys: creatorPn,
-    whatsmeow: creatorLid
+  targets: {
+    phoneNumberJid: creatorPn,
+    storageJid: creatorLid
   },
   correlationWids: [creatorPn, creatorLid]
 });

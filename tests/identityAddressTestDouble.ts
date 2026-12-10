@@ -112,9 +112,9 @@ export class IdentityAddressTestDouble implements Pick<IdentityAddressService,
     return buildGroupParticipantIdentityEvidence({
       identityId,
       canonicalWid: `${numericPhone}@c.us`,
-      providerTargets: {
-        baileys: phoneWid,
-        whatsmeow: numericLid ?? phoneWid
+      targets: {
+        phoneNumberJid: phoneWid,
+        storageJid: numericLid ?? phoneWid
       },
       correlationWids: numericLid ? [phoneWid, numericLid] : [phoneWid]
     });

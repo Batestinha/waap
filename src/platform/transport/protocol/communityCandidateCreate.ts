@@ -77,7 +77,7 @@ export function buildCommunityCandidateCreateIq(input: {
   assertNonEmpty(input.createKey, 'create key');
   assertGroupJid(input.parentCommunityJid, 'parent community JID');
   const creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(input.creatorEvidence);
-  const requestedJid = creatorEvidence.providerTargets.baileys;
+  const requestedJid = creatorEvidence.targets.phoneNumberJid;
   assertPhoneNumberJid(requestedJid, 'authoritative creator target');
   const privacyToken = input.privacyToken;
   if (privacyToken !== undefined && privacyToken.byteLength === 0) {
@@ -211,7 +211,7 @@ export function parseCommunityCandidateCreateResponse(
       creatorOutcome: {
         identityId: creatorEvidence.identityId,
         evidenceDigest: creatorEvidence.evidenceDigest,
-        requestedJid: creatorEvidence.providerTargets.baileys,
+        requestedJid: creatorEvidence.targets.phoneNumberJid,
         acceptedAtCreation: matchedCreator !== undefined && (
           matchedCreator.errorCode === null || matchedCreator.errorCode === 200
         ),

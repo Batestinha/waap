@@ -121,9 +121,9 @@ describe('operator event provisioning resume recovery', () => {
         const evidence = buildGroupParticipantIdentityEvidence({
           identityId: creatorIdentityId,
           canonicalWid: legacyCreatorWid,
-          providerTargets: {
-            baileys: protocolCreatorWid,
-            whatsmeow: creatorLid
+          targets: {
+            phoneNumberJid: protocolCreatorWid,
+            storageJid: creatorLid
           },
           correlationWids: [protocolCreatorWid, creatorLid]
         });

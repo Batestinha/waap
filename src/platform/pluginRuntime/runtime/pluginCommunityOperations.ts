@@ -868,7 +868,7 @@ function requiredCreatorBindingFromEvidence(
 ): RequiredCreatorBinding {
   return {
     identityId: evidence.identityId,
-    participantWid: evidence.providerTargets.baileys,
+    participantWid: evidence.targets.phoneNumberJid,
     evidenceDigest: evidence.evidenceDigest
   };
 }

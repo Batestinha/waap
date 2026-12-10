@@ -471,7 +471,7 @@ export class MockTransportAdapter implements TransportAdapter {
     parentCommunityJid: string,
     creatorEvidence: GroupParticipantIdentityEvidence
   ): Promise<CreatedCommunitySubgroupCandidate> {
-    const creatorWid = creatorEvidence.providerTargets.baileys;
+    const creatorWid = creatorEvidence.targets.phoneNumberJid;
     this.createdGroupCounter += 1;
     const chatId = `mock-created-community-subgroup-${this.createdGroupCounter}@g.us`;
     this.groups.push({ chatId, displayName: title });
@@ -579,7 +579,7 @@ export class MockTransportAdapter implements TransportAdapter {
     return {
       status: 'claimed_pre_execute',
       creatorIdentityId: creatorEvidence.identityId,
-      providerWid: creatorEvidence.providerTargets.whatsmeow,
+      providerWid: creatorEvidence.targets.storageJid,
       claimToken: 'mock-required-creator-claim'
     };
   }
@@ -781,7 +781,7 @@ export class MockTransportAdapter implements TransportAdapter {
       expectedParticipantIdentities: expectedParticipantEvidence.map((evidence) => ({
         identityId: evidence.identityId,
         evidenceDigest: evidence.evidenceDigest,
-        providerJid: evidence.providerTargets.baileys
+        providerJid: evidence.targets.phoneNumberJid
       })),
       missingExpectedParticipantIdentityIds: expectedParticipantEvidence
         .filter((evidence) => !evidence.correlationWids.some((wid) => childParticipantJids.includes(wid)))
@@ -825,8 +825,8 @@ export class MockTransportAdapter implements TransportAdapter {
       childGroupJid,
       participants: participantEvidence.map((evidence) => ({
         identityId: evidence.identityId,
-        requestedWid: evidence.providerTargets.baileys,
-        observed: { jid: evidence.providerTargets.baileys },
+        requestedWid: evidence.targets.phoneNumberJid,
+        observed: { jid: evidence.targets.phoneNumberJid },
         status: 'already_absent' as const
       }))
     };

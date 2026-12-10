@@ -21,15 +21,15 @@ import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
 const CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   identityId: 'identity:creator',
   canonicalWid: '351900000001@c.us',
-  providerTargets: {
-    baileys: '351900000001@s.whatsapp.net',
-    whatsmeow: '10000000000029@lid'
+  targets: {
+    phoneNumberJid: '351900000001@s.whatsapp.net',
+    storageJid: '10000000000029@lid'
   },
   correlationWids: ['351900000001@s.whatsapp.net', '10000000000029@lid']
 });
 const REQUIRED_CREATOR = {
   identityId: CREATOR_EVIDENCE.identityId,
-  participantWid: CREATOR_EVIDENCE.providerTargets.baileys,
+  participantWid: CREATOR_EVIDENCE.targets.phoneNumberJid,
   evidenceDigest: CREATOR_EVIDENCE.evidenceDigest
 } as const;
 
@@ -48,8 +48,8 @@ function createPluginCommunityOperations(
     childGroupJid,
     participants: participantEvidence.map((evidence) => ({
       identityId: evidence.identityId,
-      requestedWid: evidence.providerTargets.baileys,
-      observed: { jid: evidence.providerTargets.baileys },
+      requestedWid: evidence.targets.phoneNumberJid,
+      observed: { jid: evidence.targets.phoneNumberJid },
       status: 'already_absent' as const
     }))
   }));
@@ -1110,9 +1110,9 @@ describe('PluginCommunityOperations', () => {
     const customCreatorEvidence = buildGroupParticipantIdentityEvidence({
       identityId: 'identity:creator',
       canonicalWid: '351100000001@c.us',
-      providerTargets: {
-        baileys: '351100000001@s.whatsapp.net',
-        whatsmeow: '351100000001@s.whatsapp.net'
+      targets: {
+        phoneNumberJid: '351100000001@s.whatsapp.net',
+        storageJid: '351100000001@s.whatsapp.net'
       },
       correlationWids: ['351100000001@s.whatsapp.net']
     });
@@ -1127,7 +1127,7 @@ describe('PluginCommunityOperations', () => {
         'community@g.us',
         {
           identityId: customCreatorEvidence.identityId,
-          participantWid: customCreatorEvidence.providerTargets.baileys,
+          participantWid: customCreatorEvidence.targets.phoneNumberJid,
           evidenceDigest: customCreatorEvidence.evidenceDigest
         }
       )),
@@ -1287,8 +1287,8 @@ describe('PluginCommunityOperations', () => {
       childGroupJid,
       participants: participantEvidence.map((evidence) => ({
         identityId: evidence.identityId,
-        requestedWid: evidence.providerTargets.baileys,
-        observed: { jid: evidence.providerTargets.baileys },
+        requestedWid: evidence.targets.phoneNumberJid,
+        observed: { jid: evidence.targets.phoneNumberJid },
         status: 'already_absent' as const
       }))
     }));
@@ -1338,7 +1338,7 @@ describe('PluginCommunityOperations', () => {
     expect(addParticipant).toHaveBeenCalledOnce();
     expect(addParticipant).toHaveBeenCalledWith(
       'child@g.us',
-      CREATOR_EVIDENCE.providerTargets.whatsmeow
+      CREATOR_EVIDENCE.targets.storageJid
     );
     expect(linkCommunityGroup).not.toHaveBeenCalled();
 
@@ -1433,27 +1433,27 @@ describe('PluginCommunityOperations', () => {
     const claimRequiredGroupCreatorAdd = vi.fn(async () => ({
       status: 'claimed_pre_execute' as const,
       creatorIdentityId: REQUIRED_CREATOR.identityId,
-      providerWid: CREATOR_EVIDENCE.providerTargets.whatsmeow,
+      providerWid: CREATOR_EVIDENCE.targets.storageJid,
       claimToken: 'rearmed-creator-claim'
     }));
     const clearCommunityPendingInviteV4Participants = vi.fn(async () => ({
       childGroupJid: 'child@g.us',
       participants: [{
         identityId: REQUIRED_CREATOR.identityId,
-        requestedWid: CREATOR_EVIDENCE.providerTargets.baileys,
+        requestedWid: CREATOR_EVIDENCE.targets.phoneNumberJid,
         observed: {
-          jid: CREATOR_EVIDENCE.providerTargets.whatsmeow,
-          phoneNumber: CREATOR_EVIDENCE.providerTargets.baileys
+          jid: CREATOR_EVIDENCE.targets.storageJid,
+          phoneNumber: CREATOR_EVIDENCE.targets.phoneNumberJid
         },
         status: 'already_absent' as const
       }]
     }));
     const addRequiredGroupCreatorOnce = vi.fn(async () => ({
       creatorIdentityId: REQUIRED_CREATOR.identityId,
-      providerWid: CREATOR_EVIDENCE.providerTargets.whatsmeow,
+      providerWid: CREATOR_EVIDENCE.targets.storageJid,
       providerObservation: {
-        jid: CREATOR_EVIDENCE.providerTargets.whatsmeow,
-        phoneNumber: CREATOR_EVIDENCE.providerTargets.baileys
+        jid: CREATOR_EVIDENCE.targets.storageJid,
+        phoneNumber: CREATOR_EVIDENCE.targets.phoneNumberJid
       },
       status: 'added' as const,
       statusCode: 200,
@@ -1530,7 +1530,7 @@ describe('PluginCommunityOperations', () => {
     expect(addRequiredGroupCreatorOnce).toHaveBeenCalledWith(
       'child@g.us',
       REQUIRED_CREATOR.identityId,
-      CREATOR_EVIDENCE.providerTargets.whatsmeow,
+      CREATOR_EVIDENCE.targets.storageJid,
       idempotencyKey,
       'rearmed-creator-claim'
     );
@@ -1544,15 +1544,15 @@ describe('PluginCommunityOperations', () => {
       childGroupJid,
       participants: participantEvidence.map((evidence) => ({
         identityId: evidence.identityId,
-        requestedWid: evidence.providerTargets.baileys,
-        observed: { jid: evidence.providerTargets.baileys },
+        requestedWid: evidence.targets.phoneNumberJid,
+        observed: { jid: evidence.targets.phoneNumberJid },
         status: 'already_absent' as const
       }))
     }));
     const addResult = {
       creatorIdentityId: REQUIRED_CREATOR.identityId,
-      providerWid: CREATOR_EVIDENCE.providerTargets.whatsmeow,
-      providerObservation: { jid: CREATOR_EVIDENCE.providerTargets.whatsmeow },
+      providerWid: CREATOR_EVIDENCE.targets.storageJid,
+      providerObservation: { jid: CREATOR_EVIDENCE.targets.storageJid },
       status: 'invited' as const,
       statusCode: 403,
       message: 'private invitation sent',
@@ -1566,13 +1566,13 @@ describe('PluginCommunityOperations', () => {
       ? {
           status: 'completed' as const,
           creatorIdentityId: REQUIRED_CREATOR.identityId,
-          providerWid: CREATOR_EVIDENCE.providerTargets.whatsmeow,
+          providerWid: CREATOR_EVIDENCE.targets.storageJid,
           result: { ...addResult, replayed: true }
         }
       : {
           status: 'claimed_pre_execute' as const,
           creatorIdentityId: REQUIRED_CREATOR.identityId,
-          providerWid: CREATOR_EVIDENCE.providerTargets.whatsmeow,
+          providerWid: CREATOR_EVIDENCE.targets.storageJid,
           claimToken: 'one-use-token'
         });
     const addRequiredGroupCreatorOnce = vi.fn(async () => {
@@ -3442,9 +3442,9 @@ function capabilities() {
 function participants(...wids: string[]) {
   return wids.map((wid) => ({
     wid: wid === 'creator@c.us'
-      ? CREATOR_EVIDENCE.providerTargets.baileys
+      ? CREATOR_EVIDENCE.targets.phoneNumberJid
       : wid === 'creator@lid'
-        ? CREATOR_EVIDENCE.providerTargets.whatsmeow
+        ? CREATOR_EVIDENCE.targets.storageJid
         : wid,
     isAdmin: false,
     isSuperAdmin: false
@@ -3557,13 +3557,13 @@ function creatorReconciliationOperations(transport: Record<string, unknown>) {
         ? {
             status: 'completed' as const,
             creatorIdentityId: REQUIRED_CREATOR.identityId,
-            providerWid: CREATOR_EVIDENCE.providerTargets.whatsmeow,
+            providerWid: CREATOR_EVIDENCE.targets.storageJid,
             result: { ...completedResult, replayed: true }
           }
         : {
             status: 'claimed_pre_execute' as const,
             creatorIdentityId: REQUIRED_CREATOR.identityId,
-            providerWid: CREATOR_EVIDENCE.providerTargets.whatsmeow,
+            providerWid: CREATOR_EVIDENCE.targets.storageJid,
             claimToken: 'test-creator-claim'
           }),
       addRequiredGroupCreatorOnce: vi.fn(async (

@@ -137,19 +137,19 @@ describe('IdentityAddressService delivery authority', () => {
     const evidence = await resolver.resolveGroupParticipantEvidenceByIdentityId('ivo-id');
 
     expect(evidence).toMatchObject({
-      version: 1,
+      version: 2,
       identityId: 'ivo-id',
       canonicalWid: '351999000104@c.us',
-      providerTargets: {
-        baileys: '351999000104@s.whatsapp.net',
-        whatsmeow: '10000000000027@lid'
+      targets: {
+        phoneNumberJid: '351999000104@s.whatsapp.net',
+        storageJid: '10000000000027@lid'
       },
       // Sorted by the SDK evidence builder (stable digest): this LID sorts before the PN.
       correlationWids: ['10000000000027@lid', '351999000104@s.whatsapp.net']
     });
     expect(evidence.evidenceDigest).toMatch(/^[a-f0-9]{64}$/);
     expect(Object.isFrozen(evidence)).toBe(true);
-    expect(Object.isFrozen(evidence.providerTargets)).toBe(true);
+    expect(Object.isFrozen(evidence.targets)).toBe(true);
     expect(Object.isFrozen(evidence.correlationWids)).toBe(true);
     expect(resolver.correlateGroupParticipantEvidence([evidence], {
       jid: '10000000000027@lid',
@@ -161,6 +161,32 @@ describe('IdentityAddressService delivery authority', () => {
     expect(resolver.correlateGroupParticipantEvidence([evidence], {
       jid: '351999000104@c.us'
     })).toBe(evidence);
+  });
+
+  it('version 2 evidence names its targets by use, not by provider, and refuses the version 1 shape', async () => {
+    const resolver = new IdentityAddressService(recipientDb({
+      identities: [identity({ id: 'ivo-id', wid: '351999000104@c.us' })],
+      aliases: [{ identityId: 'ivo-id', wid: '351999000104@c.us' }]
+    }));
+    const evidence = await resolver.resolveGroupParticipantEvidenceByIdentityId('ivo-id');
+
+    expect(Object.keys(evidence.targets)).toEqual(['phoneNumberJid', 'storageJid']);
+    // No LID known yet: WhatsApp stores the participant under the phone number.
+    expect(evidence.targets).toEqual({
+      phoneNumberJid: '351999000104@s.whatsapp.net',
+      storageJid: '351999000104@s.whatsapp.net'
+    });
+    expect(JSON.stringify(evidence)).not.toMatch(/baileys|providerTargets/i);
+    const { targets: _targets, ...rest } = evidence;
+    const versionOne = {
+      ...rest,
+      version: 1,
+      providerTargets: { baileys: evidence.targets.phoneNumberJid, whatsmeow: evidence.targets.storageJid }
+    };
+    expect(() => resolver.correlateGroupParticipantEvidence(
+      [versionOne as unknown as typeof evidence],
+      { jid: '351999000104@s.whatsapp.net' }
+    )).toThrow();
   });
 
   it('rejects unknown, contradictory, ambiguous, and duplicate participant alias evidence', async () => {
@@ -189,7 +215,7 @@ describe('IdentityAddressService delivery authority', () => {
     const ambiguousOther = buildGroupParticipantIdentityEvidence({
       identityId: other.identityId,
       canonicalWid: other.canonicalWid,
-      providerTargets: other.providerTargets,
+      targets: other.targets,
       correlationWids: [...other.correlationWids, '10000000000027@lid']
     });
     expect(() => resolver.correlateGroupParticipantEvidence(

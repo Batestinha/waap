@@ -438,7 +438,7 @@ export class IdentityAddressService {
       );
     }
     const phoneWids = [...new Set(refreshed.phoneWids
-      .map((wid) => projectPhoneWid(wid, 'baileys')))]
+      .map((wid) => projectPhoneWid(wid, 'whatsmeow')))]
       .sort((left, right) => left.localeCompare(right));
     if (phoneWids.length !== 1) {
       throw new Error(
@@ -448,15 +448,16 @@ export class IdentityAddressService {
     const lidWids = [...new Set(refreshed.lidWids.map(normalizeDeviceWid))]
       .filter(isLidWid)
       .sort((left, right) => left.localeCompare(right));
-    const whatsmeowTarget = isLidWid(refreshed.deliveryChatId)
+    // WhatsApp stores a participant under their current LID when known, else under the phone number.
+    const storageJid = isLidWid(refreshed.deliveryChatId)
       ? normalizeDeviceWid(refreshed.deliveryChatId)
       : phoneWids[0]!;
     return buildGroupParticipantIdentityEvidence({
       identityId: refreshed.identityId,
       canonicalWid: refreshed.canonicalWid,
-      providerTargets: {
-        baileys: phoneWids[0]!,
-        whatsmeow: whatsmeowTarget
+      targets: {
+        phoneNumberJid: phoneWids[0]!,
+        storageJid
       },
       correlationWids: [...phoneWids, ...lidWids]
     });
@@ -725,7 +726,7 @@ function normalizedProtocolCorrelationWids(
 ): string[] {
   return [...new Set(values
     .map((value) => normalizeDeviceWid(value ?? ''))
-    .map((wid) => isPhoneWid(wid) ? projectPhoneWid(wid, 'baileys') : wid)
+    .map((wid) => isPhoneWid(wid) ? projectPhoneWid(wid, 'whatsmeow') : wid)
     .filter((wid) => /^\d{7,15}@s\.whatsapp\.net$/.test(wid) || /^\d{1,30}@lid$/.test(wid)))]
     .sort((left, right) => left.localeCompare(right));
 }

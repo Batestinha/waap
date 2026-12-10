@@ -359,7 +359,7 @@ export interface TransportCommunitySubgroupPreCreateDetails {
 }
 
 /**
- * A subgroup creation failure raised before Baileys returned an exact group.
+ * A subgroup creation failure raised before WhatsApp returned an exact group.
  * Only `not_created` is safe to retry without a child-group checkpoint;
  * `unknown` may represent a lost response after WhatsApp applied the create.
  */
