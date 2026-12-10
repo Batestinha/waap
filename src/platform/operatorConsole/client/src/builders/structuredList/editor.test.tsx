@@ -174,7 +174,6 @@ describe('settings above, then the conversation and what follows (Core API 0.3.7
 });
 
 describe('configurable built-in steps and operators\' variables (Core API 0.3.80)', async () => {
-  const { TemplateVariableCreatorContext } = await import('../../components/ValueTemplateBuilder');
   const variableItem = { idPath: 'name', labelPath: 'name', noun: 'Variable', newItem: { name: '', template: '' }, provides: { variable: 'name' },
     fields: [{ path: 'name', label: 'Name', kind: 'text' }, { path: 'source', label: 'From the answer to', kind: 'variable', variableTypes: ['enum'] },
       { path: 'values', label: 'Value for each answer', kind: 'option-values', variablePath: 'source' }] };
@@ -195,14 +194,12 @@ describe('configurable built-in steps and operators\' variables (Core API 0.3.80
     [capabilityKey(['list', 0, 'variables', 0, 'source']), { path: [], variables: offered }],
     [capabilityKey(['list', 0, 'variables', 0, 'values']), { path: [], variables: offered }],
     [capabilityKey(['list', 0, 'variables', 0, 'values', 0, 'template', '$text']), { path: [], variables: offered, dialect: 'conditional-values-v2' }]]);
-  const draw = (selection: { stage: string }, creator?: { create(): Promise<string | undefined>; label: string }) => renderToStaticMarkup(
+  const draw = (selection: { stage: string }) => renderToStaticMarkup(
     <StructuredEditorContext.Provider value={{ builder: {}, endpoints: {}, capabilities: caps, issues: new Map(), removeRow: () => undefined, describeCondition: () => undefined,
       shared: { values: { eventTypeQuestion: { prompt: 'Que tipo de evento?' } }, noun: 'Profile', owner: () => 'eventTypeQuestion', set: () => undefined } } as unknown as StructuredEditorContextValue}>
-      <TemplateVariableCreatorContext.Provider value={creator}>
         <TimelineView layout={builtLayout} item={item} itemIndex={0} configPath="list" saved savedItem={item} capabilities={caps} variables={offered} sample={{}}
           onSample={() => undefined} issues={[]} selection={selection} onSelect={() => undefined} onChange={() => undefined} onBeforeApply={() => Promise.resolve(true)}
           removeRow={() => undefined} describeCondition={() => undefined} panel={() => null} />
-      </TemplateVariableCreatorContext.Provider>
     </StructuredEditorContext.Provider>);
 
   it('draws a shared question from the settings root, marked shared, and what each built-in step gives', () => {
@@ -220,9 +217,8 @@ describe('configurable built-in steps and operators\' variables (Core API 0.3.80
     expect(html).toContain('When Activity is Escalada');
   });
 
-  it('offers New profile variable in texts only where the editor can make one', () => {
-    expect(draw({ stage: 'type' })).not.toContain('New profile variable');
-    expect(draw({ stage: 'type' }, { label: 'New profile variable', create: () => Promise.resolve('meetingPoint') })).toContain('New profile variable');
+  it('offers no way to make a variable in a text (USER 12-10: "remove variable creation and edition")', () => {
+    expect(draw({ stage: 'type' })).not.toMatch(/New (profile )?variable/u);
   });
 });
 
