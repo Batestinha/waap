@@ -582,6 +582,8 @@ The template library is under the MIT License, Copyright (c) 2025-2026 Seyud. Th
 
 The companion controller reads the console's short-lived account policy and the primary device's saved slot inventory. A registered slot determines the Android package and user. A linked device borrows that package's effective exit. Both account slots in one app share the app's exit. A logged-out slot supplies no routing evidence. A manual mapping is available for an external phone, whose route the host cannot verify.
 
+The console publishes its identity mode with the companion policy. A registered primary remains authoritative in all modes. An external declaration has to fit the same mode. `never` allows only the host address, `until-full` allows the host address or a free tunnel, and `always` requires a free tunnel. Declared tunnels reserve capacity in the same pool as Android. A linked device waits if the phone's declared exit cannot be used. The Android allocator refuses to share an occupied exit in the console's `until-full` and `always` modes. In `until-full`, placement can instead use Android's configured default route, which companion connections then inherit.
+
 Install the matching WABP console, runtime and viewer in report mode first. They supply the named tmpfs volumes `wabp-companion-egress-v1` and `wabp-companion-viewers-v1`. Each volume root is owned by root with mode 0711. Only the console sees the primary-device control volume. The host controller expects the standalone viewer `wabp-web-viewer-web-viewer-1` and borrows its immutable image ID. It mounts each account's browser profile by Docker volume subpath.
 
 Install these files from `ops/primary-device/host` in the same maintenance window as the matched host reconciler.

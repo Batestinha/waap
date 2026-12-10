@@ -96,6 +96,8 @@ def inputs(console):
         raise ValueError('invalid companion policy')
     if policy.get('format') != 1 or not re.fullmatch(r'[0-9]{1,20}', policy.get('revision', '')):
         raise ValueError('unsupported companion policy')
+    if 'identityMode' in policy and policy['identityMode'] not in ('never', 'until-full', 'always'):
+        raise ValueError('invalid companion identity mode')
     seen, keys, profiles = set(), set(), set()
     for entry in policy['accounts']:
         if not isinstance(entry, dict) or not isinstance(entry.get('key'), str):
@@ -127,9 +129,12 @@ def inputs(console):
     return policy, inventory
 
 
-def resolve(accounts, inventory, identities, config, up, scope, reserved=None):
+def resolve(accounts, inventory, identities, config, up, scope, reserved=None, identity_mode=None):
     routes, claims = {}, {}
     reserved = reserved or {}
+    exclusive = identity_mode is not None or config['when_full'] == 'refuse'
+    assigned = set(config['assign'].values())
+    occupied = {record.get('exit') for record in identities.values()}
     for entry in sorted(accounts, key=lambda a: (reserved.get(str(a['slot'])) != a['manual'], a['slot'])):
         slot = str(entry['slot'])
         matches = [s for s in inventory if s['state'] == 'registered' and entry['number']
@@ -161,14 +166,19 @@ def resolve(accounts, inventory, identities, config, up, scope, reserved=None):
         elif entry['manual']:
             source, route = 'manual', entry['manual']
             detail = 'External primary; phone route unverified.'
-            if route != 'host':
+            if identity_mode == 'never' and route != 'host':
+                route, detail = None, 'The identity policy requires the external primary to use the host address.'
+            elif identity_mode == 'always' and route == 'host':
+                route, detail = None, 'The identity policy requires a dedicated exit for the external primary.'
+            elif route != 'host':
                 if route in {'block', config['system']}:
                     route, detail = None, 'Reserved system route.'
-                elif route in config['assign'].values():
+                elif route in assigned:
                     route, detail = None, 'Exit assigned to another primary.'
-                elif config['when_full'] == 'refuse' and (route in claims.values()
-                        or any(record.get('exit') == route for record in identities.values())):
-                    route, detail = None, 'Exit already reserved.'
+                elif exclusive and (route in claims.values() or route in occupied):
+                    route, detail = None, 'The external primary’s exit is already reserved.'
+                elif route not in up and reserved.get(slot) != route:
+                    route, detail = None, 'The external primary’s exit is unavailable.'
                 else:
                     claims[slot] = route
         if route == 'block' or route and route != 'host' and route not in up:
@@ -458,7 +468,9 @@ def publish_snapshot(console, policy, routes, exits):
     # Only the successful net/Android reconciliation can renew this root-owned input.
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     atomic(STATE/'policy.json', {'console': str(console), 'policy': {
-        'revision': policy['revision'], 'accounts': [
+        'revision': policy['revision'],
+        **({'identityMode': policy['identityMode']} if 'identityMode' in policy else {}),
+        'accounts': [
             {k: a[k] for k in ('slot', 'key', 'profiles')} for a in policy['accounts']
         ]}, 'routes': routes, 'exits': exits})
     # Two independent renewals cannot extend an older upstream policy past its own expiry.
@@ -575,7 +587,10 @@ def reconcile(snapshot, memo):
             if slot in routes:
                 routes[slot]['state'], routes[slot]['detail'] = 'blocked', 'Account worker unavailable or waiting for admission.'
     if snapshot:
-        report = {'format':1, 'revision':snapshot['policy']['revision'], 'accounts':routes}
+        policy = snapshot['policy']
+        report = {'format':1, 'revision':policy['revision'], 'accounts':routes}
+        if 'identityMode' in policy:
+            report['identityMode'] = policy['identityMode']
         if report != memo.get('report') or time.monotonic() - memo.get('at', 0) >= 45:
             now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z')
             atomic(Path(snapshot['console'])/'companion-status.json', {**report, 'at':now}, 0o644)
