@@ -249,7 +249,7 @@ describe('structured-list.v2 layouts (Core API 0.3.75)', () => {
   });
 });
 
-describe('built-in steps and operators\' variables (Core API 0.3.79)', () => {
+describe('built-in steps and operators\' variables (Core API 0.3.80)', () => {
   const variable = { idPath: 'name', labelPath: 'name', noun: 'Variable', newItem: { name: '', kind: 'text', template: '' }, provides: { variable: 'name' },
     fields: [{ path: 'name', label: 'Name', kind: 'text', fixedOnceSaved: true }, { path: 'template', label: 'Value', kind: 'template' },
       { path: 'source', label: 'From the answer to', kind: 'variable', variableTypes: ['enum', 'boolean'] },

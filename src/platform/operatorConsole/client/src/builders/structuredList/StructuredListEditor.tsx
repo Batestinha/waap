@@ -112,7 +112,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const [draftCaps, setDraftCaps] = useState<{ signature: string; index: number; map: Capabilities }>();
   const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, idPath) ?? ''))), [source, idPath]);
   const allFields = useMemo(() => structuredLayoutFields(layout), [layout]);
-  // Core API 0.3.79: shared fields are the same for every item; they live in another control's part of the settings.
+  // Core API 0.3.80: shared fields are the same for every item; they live in another control's part of the settings.
   const sharedFields = useMemo(() => allFields.filter((field) => field.shared), [allFields]);
   const sharedSource = useMemo(() => sharedValues(asRecord(resolveSourceTextTree(props.config)), sharedFields), [props.config, sharedFields]);
   const [sharedDraft, setSharedDraft] = useState<Item>(sharedSource);
@@ -350,7 +350,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         }
         setPlan(undefined);
       }} />
-    {/* Core API 0.3.79: "New variable" from a text's palette adds a row to the item's variables list and inserts it there. */}
+    {/* Core API 0.3.80: "New variable" from a text's palette adds a row to the item's variables list and inserts it there. */}
     <Modal open={Boolean(newVariable)} title="New variable" okText="Add variable" okButtonProps={{ disabled: Boolean(newVariableProblem) }}
       onOk={addVariable} onCancel={() => { newVariable?.resolve(undefined); setNewVariable(undefined); }} destroyOnClose>
       {newVariable ? <TemplateVariableCreatorContext.Provider value={undefined}><Space direction="vertical" size="middle" className="full-width">

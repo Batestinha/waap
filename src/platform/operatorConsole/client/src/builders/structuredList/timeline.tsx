@@ -183,7 +183,7 @@ function stepItem(stage: StructuredStage): StructuredItem | undefined {
   return stage.steps ? stage.fields.find((field) => field.path === stage.steps!.list && field.kind === 'list')?.item : undefined;
 }
 
-/** A stage's previews: its shared fields (Core API 0.3.79) read the configuration root, the rest the item. */
+/** A stage's previews: its shared fields (Core API 0.3.80) read the configuration root, the rest the item. */
 export function withSharedTexts(source: PreviewSource, shared: PreviewSource | undefined, stage: Pick<StructuredStage, 'fields'>): PreviewSource {
   const paths = new Set(stage.fields.filter((field) => field.shared).map((field) => field.path));
   if (!shared || !paths.size) return source;
@@ -225,7 +225,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     {/* A built-in step cannot be selected: its help is all it says, so it always shows. */}
     {stage.help && (props.active || fixed) ? <Typography.Text type="secondary" className="structured-stage-help">{stage.help}</Typography.Text> : null}
     <div className="structured-stage-body" onClick={select}><PreviewBlocks blocks={stage.preview} source={stageSource} /></div>
-    {/* Core API 0.3.79: what this step gives later texts (a built-in step's answer), by label with its {name}. */}
+    {/* Core API 0.3.80: what this step gives later texts (a built-in step's answer), by label with its {name}. */}
     {stage.provides?.length ? <div className="structured-provides"><Typography.Text type="secondary">Gives</Typography.Text>
       {stage.provides.map((name) => {
         const variable = props.variables.find((candidate) => candidate.token === name);

@@ -16,7 +16,7 @@ export function controlConfigPath(props: OperatorControlBuilderProps): string {
 }
 
 /**
- * Core API 0.3.79: the configuration path of the plugin's configurable control that saves a `shared` field (its path is
+ * Core API 0.3.80: the configuration path of the plugin's configurable control that saves a `shared` field (its path is
  * that control's path or inside it), or undefined when no control owns it (the field is then shown, not editable).
  */
 export function sharedFieldControlPath(props: OperatorControlBuilderProps, fieldPath: string): string | undefined {

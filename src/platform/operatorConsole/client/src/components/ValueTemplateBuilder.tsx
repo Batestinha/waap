@@ -32,7 +32,7 @@ export interface ValueTemplateBuilderProps {
   integrationSets?: string[] | undefined;
 }
 /**
- * Core API 0.3.79: an editor that lets operators make variables (a structured-list item with `variables`) offers "New
+ * Core API 0.3.80: an editor that lets operators make variables (a structured-list item with `variables`) offers "New
  * variable" in every text's palette: it asks for the variable and resolves with its name (undefined when cancelled), which
  * is then inserted where the cursor was.
  */

@@ -238,7 +238,7 @@ describe('safe delete', () => {
   });
 });
 
-describe('shared fields, a text for each answer and operators\' variables (Core API 0.3.79)', async () => {
+describe('shared fields, a text for each answer and operators\' variables (Core API 0.3.80)', async () => {
   const { newVariableIssue, rebaseShared, sharedValues, variableAnswers, variableChoices } = await import('./model');
   const variable = { idPath: 'name', labelPath: 'name', noun: 'Variable', newItem: { name: '', template: '' }, provides: { variable: 'name' },
     fields: [{ path: 'name', label: 'Name', kind: 'text' }, { path: 'template', label: 'Value', kind: 'template' },

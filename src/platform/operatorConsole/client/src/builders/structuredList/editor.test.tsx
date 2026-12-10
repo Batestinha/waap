@@ -172,7 +172,7 @@ describe('settings above, then the conversation and what follows (Core API 0.3.7
   });
 });
 
-describe('configurable built-in steps and operators\' variables (Core API 0.3.79)', async () => {
+describe('configurable built-in steps and operators\' variables (Core API 0.3.80)', async () => {
   const { TemplateVariableCreatorContext } = await import('../../components/ValueTemplateBuilder');
   const variableItem = { idPath: 'name', labelPath: 'name', noun: 'Variable', newItem: { name: '', template: '' }, provides: { variable: 'name' },
     fields: [{ path: 'name', label: 'Name', kind: 'text' }, { path: 'source', label: 'From the answer to', kind: 'variable', variableTypes: ['enum'] },

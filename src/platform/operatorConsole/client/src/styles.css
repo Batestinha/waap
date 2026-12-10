@@ -1186,7 +1186,7 @@ select {
 
 .structured-stage-title { flex: 1 1 auto; }
 .structured-stage-help { display: block; margin-top: 4px; }
-/* Core API 0.3.79: what a step gives later texts, shared fields, and a text for each answer. */
+/* Core API 0.3.80: what a step gives later texts, shared fields, and a text for each answer. */
 .structured-provides { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
 .structured-variable-chip small { color: var(--m-text-muted); margin-left: 2px; }
 .structured-shared-tag { margin-left: 6px; font-weight: normal; }

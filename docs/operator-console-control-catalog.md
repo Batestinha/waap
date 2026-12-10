@@ -262,7 +262,7 @@ draws exactly as before, and v2 words in a v1 layout are refused.
   for when the row holding the role is used (a start time question only for a
   day trip): drawn on that row as a built-in "Only when …" and read by the
   sample event like the row's own condition.
-- Built-in steps and operators' variables (Core API 0.3.79). A field with
+- Built-in steps and operators' variables (Core API 0.3.80). A field with
   `shared: true` is the same for every item: its path is from the plugin's
   configuration root, under the path of another configurable control of the
   plugin, which saves it with the list (a question asked before an item is

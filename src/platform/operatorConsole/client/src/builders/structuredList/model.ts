@@ -190,12 +190,12 @@ export interface FieldSite {
   /** The timeline step (row index of the stage's steps list) drawing it, if any. */
   step?: number | undefined;
   visible: boolean;
-  /** Core API 0.3.79: a `shared` field (the same for every item): `dataPath` is from the configuration root, `owner` the root. */
+  /** Core API 0.3.80: a `shared` field (the same for every item): `dataPath` is from the configuration root, `owner` the root. */
   shared?: boolean | undefined;
 }
 
 /**
- * Core API 0.3.79 `option-values`: each answer's text is a row { option, template }; its text is checked, located and
+ * Core API 0.3.80 `option-values`: each answer's text is a row { option, template }; its text is checked, located and
  * offered variables like any template, as this item's one field.
  */
 export const OPTION_VALUE_TEMPLATE: StructuredField = { path: 'template', label: 'Text', kind: 'template' };
@@ -280,7 +280,7 @@ export function locateIssues(issues: readonly ServerIssue[], layout: StructuredL
     const textAt = path.indexOf('$text');
     if (textAt >= 0) { locale = typeof path[textAt + 1] === 'string' ? String(path[textAt + 1]) : undefined; path = path.slice(0, textAt); }
     if (String(path[0]) !== configPath) {
-      // A shared field's issue (Core API 0.3.79) belongs to no one item: it is placed on that field, whichever item is open.
+      // A shared field's issue (Core API 0.3.80) belongs to no one item: it is placed on that field, whichever item is open.
       const site = items[0] ? bestSite(fieldSites(layout, items[0], 0, configPath, shared).filter((candidate) => candidate.shared), path) : undefined;
       return { message: issue.message, origin: 'server' as const, ...(site ? { site } : {}), ...(locale ? { locale } : {}) };
     }
@@ -360,12 +360,12 @@ export function draftIssues(sites: readonly FieldSite[], capabilities: Capabilit
   return out;
 }
 
-/** Core API 0.3.79 `variable`: the variables it may pick (its `variableTypes`; a variable without a type is text). */
+/** Core API 0.3.80 `variable`: the variables it may pick (its `variableTypes`; a variable without a type is text). */
 export function variableChoices(field: Pick<StructuredField, 'variableTypes'>, variables: readonly CapabilityVariable[]): CapabilityVariable[] {
   return field.variableTypes ? variables.filter((variable) => field.variableTypes!.includes(variable.valueType ?? 'text')) : [...variables];
 }
 
-/** Core API 0.3.79 `option-values`: the answers of a variable, as option rows ({ value, label }); booleans are yes and no. */
+/** Core API 0.3.80 `option-values`: the answers of a variable, as option rows ({ value, label }); booleans are yes and no. */
 export function variableAnswers(variable: CapabilityVariable | undefined): Array<{ value: string; label: string }> {
   if (!variable) return [];
   if (variable.valueType === 'boolean') return [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }];
@@ -644,7 +644,7 @@ export function structureSignature(item: Item, sites: readonly FieldSite[]): str
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Core API 0.3.79: shared fields (the same for every item) are kept apart from the list, as a root-shaped object.
+// Core API 0.3.80: shared fields (the same for every item) are kept apart from the list, as a root-shaped object.
 
 /** The shared fields' values from the configuration root (source wording), and nothing else. */
 export function sharedValues(root: Item, fields: readonly StructuredField[]): Item {

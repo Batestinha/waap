@@ -19,7 +19,7 @@
  * Up to 4 timelines and 40 stages in all (20 in one). A `rowRole` may carry a `condition`: the plugin's own rule for when the
  * row holding the role is used (a start time question only for a day trip), drawn on that row and read by the sample event.
  *
- * Core API 0.3.79 (12-10): a plugin's built-in steps can be configured and operators can make their own variables.
+ * Core API 0.3.80 (12-10): a plugin's built-in steps can be configured and operators can make their own variables.
  * A field may be `shared` (its path is from the configuration root, the same value for every item, saved with the control
  * that owns it). Field kinds `variable` (one of the variables the field's texts may use) and `option-values` (a text for
  * each answer of the variable another field names). A stage may say which variables it `provides`, and the item may name
@@ -37,10 +37,10 @@ export interface StructuredOption { value: string; label: string }
 export type StructuredFieldKind = 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multiselect' | 'time' | 'string-list' | 'template' | 'list'
   | 'permission' | 'condition' | 'variable' | 'option-values';
 
-/** Core API 0.3.79: the kinds of variable a `variable` field may pick. */
+/** Core API 0.3.80: the kinds of variable a `variable` field may pick. */
 export type StructuredVariableType = 'enum' | 'boolean' | 'text' | 'number';
 export const STRUCTURED_VARIABLE_TYPES: readonly StructuredVariableType[] = ['enum', 'boolean', 'text', 'number'];
-/** Core API 0.3.79: field kinds a `shared` field may have. */
+/** Core API 0.3.80: field kinds a `shared` field may have. */
 export const STRUCTURED_SHARED_KINDS: readonly StructuredFieldKind[] = ['text', 'textarea', 'template', 'switch', 'select', 'number'];
 
 export interface StructuredField {
@@ -83,15 +83,15 @@ export interface StructuredField {
    */
   rowRole?: { label: string; condition?: string | undefined } | undefined;
   /**
-   * Core API 0.3.79: the same value for every item. The path is a dot path from the plugin's configuration root (not the
+   * Core API 0.3.80: the same value for every item. The path is a dot path from the plugin's configuration root (not the
    * item); its first part is the configuration path of another configurable control of the plugin, which saves it.
    * Drawn with "Shared by all <noun>s". Only in a section or stage (not in a list's rows); kinds STRUCTURED_SHARED_KINDS.
    */
   shared?: boolean | undefined;
-  /** Core API 0.3.79, `variable`: only variables of these types are offered (all when absent). */
+  /** Core API 0.3.80, `variable`: only variables of these types are offered (all when absent). */
   variableTypes?: StructuredVariableType[] | undefined;
   /**
-   * Core API 0.3.79, `option-values`: the sibling path holding a variable's name. The value is a list of
+   * Core API 0.3.80, `option-values`: the sibling path holding a variable's name. The value is a list of
    * `{ option, template }`: one text for each answer of that variable (enum options, or true and false), each edited as a
    * template with the capabilities of its own path ([...field, index, 'template']).
    */
@@ -126,7 +126,7 @@ export interface StructuredItem {
   /** v2: `inline` draws one compact row per item (for small items such as answer choices). */
   display?: 'cards' | 'inline' | undefined;
   /**
-   * Core API 0.3.79, the top-level item only: the item's list field (`list`) whose rows define template variables (its item
+   * Core API 0.3.80, the top-level item only: the item's list field (`list`) whose rows define template variables (its item
    * `provides: { variable: name }`). Text fields then offer "New variable": a row with `name` and, when given, `template`
    * (the value's text) and `description` set.
    */
@@ -175,7 +175,7 @@ export interface StructuredStage {
   when?: string | undefined;
   /** Core API 0.3.76: drawn only while another path of the item holds one of these values. */
   visibleWhen?: { path: string; values: StructuredValue[] } | undefined;
-  /** Core API 0.3.79: the variables this stage gives later texts (a built-in step's answer), drawn as chips. */
+  /** Core API 0.3.80: the variables this stage gives later texts (a built-in step's answer), drawn as chips. */
   provides?: string[] | undefined;
 }
 

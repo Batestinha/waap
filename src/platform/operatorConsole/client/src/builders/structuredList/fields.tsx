@@ -55,7 +55,7 @@ export interface StructuredEditorContextValue {
   removeRow(request: RemoveRowRequest, remove: () => void): void;
   describeCondition(source: string, variables?: readonly CapabilityVariable[]): string | undefined;
   /**
-   * Core API 0.3.79 `shared` fields: their values (a root-shaped object), the item noun, which control saves a path (none:
+   * Core API 0.3.80 `shared` fields: their values (a root-shaped object), the item noun, which control saves a path (none:
    * shown, not editable) and a setter.
    */
   shared?: { values: Item; noun: string; owner(path: string): string | undefined; set(path: string, value: unknown): void } | undefined;
@@ -117,7 +117,7 @@ function useReveal(key: string) {
 export function FieldEditor(props: FieldProps): ReactElement | null {
   const editor = useEditor();
   const { field } = props;
-  // Core API 0.3.79: a shared field is read from and written to the configuration root, the same for every item.
+  // Core API 0.3.80: a shared field is read from and written to the configuration root, the same for every item.
   const shared = field.shared ? editor.shared : undefined;
   const value = shared ? shared.values : props.value;
   const dataPath: Path = field.shared ? field.path.split('.') : [...props.textPath, ...field.path.split('.')];
@@ -151,7 +151,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     return wrap(<ConditionField label={field.label} help={field.help} value={stringValue(current)} variables={variables} onChange={set} />);
   }
   if (field.kind === 'variable') {
-    // Core API 0.3.79: one of the variables this field's texts may use, by its label, the name as secondary text.
+    // Core API 0.3.80: one of the variables this field's texts may use, by its label, the name as secondary text.
     const offered = variableChoices(field, editor.capabilities.get(key)?.variables ?? []);
     const chosen = stringValue(current);
     const options = [...offered.map((variable) => ({ value: variable.token, label: `${variable.label} {${variable.token}}` })),
@@ -269,7 +269,7 @@ function RenameValue(props: FieldProps & { from: string }): ReactElement {
 }
 
 /**
- * Core API 0.3.79 `option-values`: a text for each answer of the variable the sibling `variablePath` names (its options
+ * Core API 0.3.80 `option-values`: a text for each answer of the variable the sibling `variablePath` names (its options
  * from this field's capabilities). Stored as [{ option, template }]; a row whose answer is gone is shown so it can go.
  */
 function OptionValuesEditor(props: FieldProps & { dataPath: Path; label: ReactElement; help: ReactElement | null }): ReactElement {
