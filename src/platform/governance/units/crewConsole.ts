@@ -1,4 +1,4 @@
-import { EnrollmentStatus, KnownAccessSourceKind, UnitKind, WhatsAppGroupDeparture, type PrismaClient } from '@prisma/client';
+import { Prisma, EnrollmentStatus, KnownAccessSourceKind, UnitKind, WhatsAppGroupDeparture, type PrismaClient } from '@prisma/client';
 import { readCrews, type CrewDistribution } from '../crews/crewRegistry';
 import { dismantledChats, type ChatDismantle } from './chatDepartures';
 import { canaryFixtureChats, chatFixtureStatus, readChatFixtureMarks, type ChatFixtureStatus } from './chatFixtures';
@@ -7,7 +7,7 @@ import { readProfilesMode } from './unitResolver';
 
 type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'unit' | 'identityAccessRecord'
   | 'privateChatProfile' | 'privateContextChoice' | 'botProfile' | 'waIdentity' | 'pluginInstance' | 'roleAssignment'
-  | 'auditLog' | 'groupCommunityMetadata'>;
+  | 'auditLog' | 'groupCommunityMetadata' | 'whatsAppAccountContact' | '$queryRaw'>;
 
 const MEMBER_SOURCES = [KnownAccessSourceKind.MANAGED_GROUP_MEMBER, KnownAccessSourceKind.MANAGED_GROUP_ADMIN];
 
@@ -59,6 +59,8 @@ export interface ConsoleContext { source: PrivateContextSource; label: string; b
 
 export interface ConsolePerson {
   identityId: string;
+  savedBy: string[];
+  privateInboundTo: string[];
   /** The private chat to open (their WhatsApp id). */
   chatId: string;
   name: string;
@@ -88,11 +90,12 @@ async function crewMembers(db: Pick<Db, 'botSetting' | 'runtimeBinding'>, crewId
     ? [{ bindingId: crew.employerBindingId, standing: 'employer' }, ...crew.workers.map((worker) => ({ bindingId: worker.bindingId, standing: 'worker' as const }))]
     : [{ bindingId: crewId, standing: 'solo' }];
   const bindings = await db.runtimeBinding.findMany({ where: { id: { in: members.map((member) => member.bindingId) } },
-    select: { id: true, displayName: true, account: { select: { displayName: true } } } });
+    select: { id: true, displayName: true, whatsAppAccountId: true, account: { select: { displayName: true } } } });
   if (!crew && !bindings.length) throw new Error('Unknown crew.');
   const nameOf = new Map(bindings.map((binding) => [binding.id, binding.account?.displayName ?? binding.displayName ?? binding.id]));
   return {
     crew: crew ?? null,
+    bindings,
     bots: members.map((member) => ({ ...member, name: nameOf.get(member.bindingId) ?? member.bindingId }))
   };
 }
@@ -211,8 +214,9 @@ export function maskedWid(wid: string): string {
  * Bot Profiles console, the crew's Chats page: its communities with their chats, its standalone groups and its people,
  * with what every crew bot uses in each.
  */
-export async function crewChats(db: Db, input: { crewId: string; query?: string | undefined; peopleLimit?: number | undefined }): Promise<CrewChats> {
-  const { crew, bots } = await crewMembers(db, input.crewId);
+export async function crewChats(db: Db, input: { crewId: string; query?: string | undefined; peopleLimit?: number | undefined;
+  directory?: boolean | undefined; savedBy?: string | undefined; inboundTo?: string | undefined; profileId?: string | undefined; profileSource?: 'direct' | 'inherited' | undefined }): Promise<CrewChats> {
+  const { crew, bots, bindings } = await crewMembers(db, input.crewId);
   const ids = bots.map((bot) => bot.bindingId);
   const profilesV2 = (await readProfilesMode(db)).v2;
   // 12-10: the chats a crew bot is in, and those it was in and left (or dismantled first).
@@ -258,7 +262,7 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
   const loose: ConsoleChat[] = [];
   for (const chatId of chatIds) {
     const row = unitOf.get(chatId);
-    if (!row) { loose.push(chatOf(chatId)); continue; }
+    if (!row || (facts.dismantleOf(chatId) && row.unit.rootChatId !== chatId)) { loose.push(chatOf(chatId)); continue; }
     const unit = byUnit.get(row.unit.id) ?? { id: row.unit.id, kind: String(row.unit.kind) as ConsoleUnit['kind'], name: row.unit.name,
       rootChatId: row.unit.rootChatId, members: 0, chats: [], profilesPerBot: {},
       fixture: facts.fixtureOf(row.unit.rootChatId ?? chatId).fixture };
@@ -281,16 +285,43 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
 
   // People: everyone in the crew's chats and everyone with a private-only row with a crew bot.
   const identityIds = [...new Set([...memberRows.map((row) => row.identityId), ...privateRows.map((row) => row.identityId)])];
-  const identities = identityIds.length
-    ? await db.waIdentity.findMany({ where: { id: { in: identityIds } }, select: { id: true, wid: true, displayName: true } })
-    : [];
+  const accountIds = bindings.map(binding => binding.whatsAppAccountId);
+  const [saved, inbound] = input.directory && ids.length ? await Promise.all([
+    db.whatsAppAccountContact.findMany({ where: { whatsAppAccountId: { in: accountIds }, active: true },
+      select: { whatsAppAccountId: true, wid: true, displayName: true } }),
+    db.$queryRaw<Array<{ chatId: string; runtimeBindingId: string }>>`SELECT c."chatId", c."runtimeBindingId" FROM "WaChat" c
+      WHERE c."runtimeBindingId" IN (${Prisma.join(ids)}) AND c."context" = 'PRIVATE'
+      AND EXISTS (SELECT 1 FROM "WaMessage" m WHERE m."runtimeBindingId"=c."runtimeBindingId" AND m."chatId"=c."chatId"
+          AND m."fromMe"=false AND m."archiveDisposition"='user_content')`
+  ]) : [[], []];
+  const addresses = [...new Set([...saved.map(row => row.wid), ...inbound.map(row => row.chatId)])];
+  const identities = identityIds.length || addresses.length ? await db.waIdentity.findMany({ where: { OR: [
+    { id: { in: identityIds } }, { wid: { in: addresses } }, { aliases: { some: { wid: { in: addresses } } } }
+  ] }, select: { id: true, wid: true, displayName: true, aliases: { select: { wid: true } } } }) : [];
+  const canonical = new Map(identities.flatMap(identity => [identity.wid, ...(identity.aliases ?? []).map(row => row.wid)].map(wid => [wid, identity.id] as const)));
+  const byAddress = (wid: string) => canonical.get(wid) ?? `address:${wid}`;
+  const accountBinding = new Map(bindings.map(binding => [binding.whatsAppAccountId, binding.id]));
+  const savedBy = new Map<string, Set<string>>();
+  const privateInboundTo = new Map<string, Set<string>>();
+  const names = new Map<string, string>();
+  const add = (map: Map<string, Set<string>>, id: string, value: string) => {
+    const current = map.get(id) ?? new Set<string>(); current.add(value); map.set(id, current);
+  };
+  for (const contact of saved) {
+    const id = byAddress(contact.wid);
+    const binding = accountBinding.get(contact.whatsAppAccountId);
+    if (binding) add(savedBy, id, binding);
+    if (contact.displayName && !names.has(id)) names.set(id, contact.displayName);
+  }
+  for (const row of inbound) add(privateInboundTo, byAddress(row.chatId), row.runtimeBindingId);
+  const all = [...identities, ...addresses.filter(wid => !canonical.has(wid)).map(wid => ({ id: byAddress(wid), wid, displayName: null }))];
   const needle = input.query?.trim().toLocaleLowerCase() ?? '';
-  const named = identities.map((identity) => ({ ...identity, name: identity.displayName?.trim() || maskedWid(identity.wid) }))
-    .filter((identity) => !needle || identity.name.toLocaleLowerCase().includes(needle) || identity.wid.includes(needle))
-    .sort((left, right) => left.name.localeCompare(right.name));
+  const named = all.map(identity => ({ ...identity, name: names.get(identity.id) ?? (identity.displayName?.trim() || maskedWid(identity.wid)) }))
+    .filter(identity => (!input.savedBy || savedBy.get(identity.id)?.has(input.savedBy))
+      && (!input.inboundTo || privateInboundTo.get(identity.id)?.has(input.inboundTo))
+      && (!needle || identity.name.toLocaleLowerCase().includes(needle) || identity.wid.includes(needle)))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.wid.localeCompare(b.wid));
   const limit = Math.max(1, Math.min(input.peopleLimit ?? 200, 1000));
-  const page = named.slice(0, limit);
-
   const acting = new Map(ids.map((bindingId) => [bindingId, enrolled.filter((group) => group.runtimeBindingId === bindingId && !group.standsAside)
     .flatMap((group) => {
       const link = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0];
@@ -302,11 +333,13 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
   const profileNames = new Map((profileIds.length ? await db.botProfile.findMany({ where: { id: { in: profileIds } }, select: { id: true, name: true } }) : [])
     .map((profile) => [profile.id, profile.name]));
   const asked = new Set(choices.map((choice) => choice.identityId));
-  const rows: ConsolePerson[] = page.map((identity) => {
+  const rows: ConsolePerson[] = named.map((identity) => {
     const mine = memberRows.filter((row) => row.identityId === identity.id);
     const unitNames = [...new Set(mine.flatMap((row) => row.group ? [unitOf.get(row.group.chatId)?.unit.name ?? row.group.displayName ?? row.group.chatId] : []))].sort();
     return {
       identityId: identity.id,
+      savedBy: [...(savedBy.get(identity.id) ?? [])],
+      privateInboundTo: [...(privateInboundTo.get(identity.id) ?? [])],
       chatId: identity.wid,
       name: identity.name,
       units: unitNames,
@@ -324,8 +357,10 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
       }))
     };
   });
+  const filtered = input.profileId || input.profileSource ? rows.filter(row => Object.values(row.cells).some(cell => cell.contexts.some(context =>
+    (!input.profileId || context.botProfileId === input.profileId) && (!input.profileSource || (context.source === 'PRIVATE') === (input.profileSource === 'direct'))))) : rows;
   return { crewId: input.crewId, profilesV2, distribution, bots, communities, groups: [...standalone, ...loose.sort(byName)],
-    people: { total: named.length, rows } };
+    people: { total: filtered.length, rows: filtered.slice(0, limit) } };
 }
 
 export interface UnitDetail {

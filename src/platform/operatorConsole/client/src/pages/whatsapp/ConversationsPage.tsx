@@ -13,7 +13,6 @@ import { ArchivePage } from '../archive/ArchivePage';
 import { createArrivalSignal } from './arrivalSignal';
 import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDrawer, GroupDetailWorkspace, ScopesTab, groupSelectionForChatId, type GroupTreeState } from '../groups/GroupsPage';
 import { ContactSettingsPanel } from './ContactsPage';
-import { CommunitySuggestions } from './CommunitySuggestions';
 import { ConversationSettings } from './ConversationSettings';
 import { MessageComposer } from './MessageComposer';
 import { SyncChatsAndContacts } from './SyncChatsAndContacts';
@@ -32,7 +31,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [query, setQuery] = useState('');
   const [openedContacts,setOpenedContacts]=useState<Record<string,string>>({});
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('all');
+  const filter = params.get('filter') ?? 'all';
+  const setFilter = (value: string) => { const next = new URLSearchParams(params); next.set('filter', value); setParams(next, { replace: true }); };
   const [reply,setReply]=useState<ReplySelection|null>(null);
   const [messageRevision,setMessageRevision]=useState(0);
   const archiveHost=useRef<HTMLDivElement>(null);
@@ -64,7 +64,6 @@ export function ConversationsPage(props: RoutedPageProps) {
   useEffect(() => {
     if (previousRuntime.current === runtimeBindingId) return;
     previousRuntime.current = runtimeBindingId;
-    setParams(runtimeBindingId ? { runtimeBindingId } : {}, { replace: true });
     setEarlierChats([]); setCursor(''); setQuery(''); setSearch(''); setDialog(null);
     setOpenedContacts({}); setSharedContact(undefined); setReply(null);
   }, [runtimeBindingId, setParams]);
@@ -90,17 +89,20 @@ export function ConversationsPage(props: RoutedPageProps) {
       const parentName = parentId ? groupNames.get(parentId) : undefined;
       const avatarDataUrl = photos.get(group.chatId);
       const departure = groupDeparture(group);
-      return { departure, avatarDataUrl, id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', ...(parentId ? { parentId, parentName } : {}), retired: departure !== undefined, ignored: group.enrollmentStatus === 'IGNORED', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };
+      return { departure, avatarDataUrl, id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', ...(parentId ? { parentId, parentName } : {}), ignored: group.enrollmentStatus === 'IGNORED', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };
     });
     const opened:ConversationEntry[]=Object.entries(openedContacts).map(([id,title])=>({id,title,kind:id.endsWith('@g.us') ? 'group' : 'personal',messageCount:0,lastMessageAt:null,searchText:`${title} ${id}`}));
-    return conversationDirectory([archived, people, physical, opened]);
+    const dismantled = new Set(groups.data?.lifecycle?.map(row => row.chatId));
+    const relationships = new Map(groups.data?.historicalRelationships?.map(row => [row.chatId, { parentId: row.formerParentId, label: row.label }]));
+    return conversationDirectory([archived, people, physical, opened]).map(entry => dismantled.has(entry.id)
+      ? { ...entry, dismantled: true, parentId: undefined, parentName: undefined, historical: relationships.get(entry.id) } : entry);
   }, [contacts.data, groups.data, history.data, earlierChats,openedContacts]);
   const selected: ConversationEntry | null = entries.find(entry => entry.id === chatId || entry.aliases?.includes(chatId)) ?? (chatId ? { id: chatId, title: chatId, kind: chatId.endsWith('@g.us') ? 'group' as const : 'personal' as const, messageCount: 0, lastMessageAt: null, searchText: chatId } : null);
   const visible = entries.filter(entry => conversationMatchesFilter(entry, filter) && (!search || entry.searchText.toLocaleLowerCase().includes(search.toLocaleLowerCase()) || history.data?.items.some(chat => chat.id === entry.id)));
   const select = (id: string, label?:string) => {
     id = entries.find(entry => entry.id === id || entry.aliases?.includes(id))?.id ?? id;
     if(label)setOpenedContacts(current=>({...current,[id]:label}));
-    const next = new URLSearchParams({ runtimeBindingId, chatId: id });
+    const next = new URLSearchParams(params); next.set('runtimeBindingId', runtimeBindingId); next.set('chatId', id);
     setParams(next);
   };
   const selectPanel = (value: string) => {
@@ -119,7 +121,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     modal.confirm({
       title: 'Choose a conversation to share this contact',
       content: <Select aria-label="Destination conversation" placeholder="Choose a conversation" className="full-width"
-        showSearch optionFilterProp="label" options={entries.filter(entry => entry.kind !== 'community' && !entry.retired)
+        showSearch optionFilterProp="label" options={entries.filter(entry => entry.kind !== 'community' && !entry.dismantled && !entry.departure)
           .map(entry => ({ value: entry.id, label: readableChatTitle(entry.title, entry.id) }))}
         onChange={value => { destination = value; }} />,
       okText: 'Open composer',
@@ -182,21 +184,11 @@ export function ConversationsPage(props: RoutedPageProps) {
       </Button>
     </List.Item>;
   };
-  const renderGroupDirectory = (linked: typeof liveChildren, includeSuggestions: boolean) => {
-    const current = linked ?? children;
-    const ids = new Set(current.map(child => child.chatId));
-    const retired = registeredChildren.filter(child => !ids.has(child.chatId) && groupDeparture(child));
+  const renderGroupDirectory = (linked: typeof liveChildren, _includeSuggestions: boolean) => {
+    const current = (linked ?? children).filter(row => !entries.find(entry => entry.id === row.chatId)?.dismantled);
     return <>
       <List<(typeof current)[number]> loading={panel === 'chat' && communityDirectory.loading} dataSource={current}
         renderItem={child => renderChild(child, linked !== undefined)} />
-      {retired.length ? <Collapse items={[{ key: 'retired', label: `Retired groups (${retired.length})`, children: <List dataSource={retired} renderItem={child => renderChild(child)} /> }]} /> : null}
-      {includeSuggestions ? <Collapse items={[{ key: 'suggestions', label: 'Subgroup suggestions', children:
-        <CommunitySuggestions key={chatId} runtimeBindingId={runtimeBindingId} communityId={chatId}
-          canReview={communityChildren?.community.latestCapability?.botIsAdmin === true}
-          hintChoices={current.filter(child => registeredChildren.some(group =>
-            group.chatId === child.chatId && group.latestCapability?.botIsMember === true
-          )).map(group => ({ value: group.chatId, label: group.displayName }))} onChanged={reload} />
-      }]} /> : null}
     </>;
   };
   const openGroupInfo = (id: string, label?: string) => {
@@ -216,7 +208,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       key={entry.id} aria-current={entry.id === chatId ? 'true' : undefined} onClick={() => select(entry.id)}>
       <ConversationAvatar size={42} src={entry.avatarDataUrl} kind={entry.kind} label={readableChatTitle(entry.title, entry.id)}/>
       <span className={`conversation-row-copy${summaryOnly ? ' summary-only' : ''}`}>
-        <span className="conversation-row-heading"><strong>{readableChatTitle(entry.title, entry.id)}</strong></span>
+        <span className="conversation-row-heading"><strong>{readableChatTitle(entry.title, entry.id)}</strong>{entry.dismantled ? <span> · Dismantled</span> : entry.departure ? <span> · {entry.departure === 'removed' ? 'Removed' : entry.departure === 'left' ? 'Left' : 'Former chat'}</span> : null}</span>
         {entry.kind === 'community' ? <span className="conversation-row-context">Community</span>
           : knownCount ? <ConversationPreview count={entry.messageCount} lastMessage={entry.lastMessage} lastMessageAt={entry.lastMessageAt}/> : null}
       </span>
@@ -234,9 +226,14 @@ export function ConversationsPage(props: RoutedPageProps) {
       {[contacts.error, groups.error, history.error].filter(Boolean).map(error => <Alert key={error} type="error" message={error}/>)}
       <div className="conversation-list" role="list">
         {conversationSections(visible, entries).map(section => {
-          const header=section.entry?renderConversation(section.entry):<div className="conversation-section-title">Retired standalone groups</div>;
-          const content=<>{section.children.length>0&&<div className="conversation-community-children" role="group" aria-label={section.title}>{section.children.map(renderConversation)}</div>}{section.retiredChildren.length>0&&<ConversationBranch className="conversation-community-children conversation-retired" key={`${runtimeBindingId}:${section.id}:retired`} storageKey={`wabp-branch:${runtimeBindingId}:${section.id}:retired`} label={`Retired · ${section.title}`} forceOpen={Boolean(search) || ['left', 'removed', 'unknown', 'ignored'].includes(filter)} header={<div className="conversation-section-title">Retired</div>}>{section.retiredChildren.map(renderConversation)}</ConversationBranch>}</>;
-          return section.children.length||section.retiredChildren.length ? <ConversationBranch className="conversation-section" key={`${runtimeBindingId}:${section.id}`} storageKey={`wabp-branch:${runtimeBindingId}:${section.id}`} label={section.title} forceOpen={Boolean(search) || ['left', 'removed', 'unknown', 'ignored'].includes(filter)} header={header}>{content}</ConversationBranch>:<div className="conversation-section" key={section.id}>{header}</div>;
+          const header = renderConversation(section.entry);
+          const content = <>{section.children.length > 0 && <div className="conversation-community-children" role="group" aria-label={section.title}>{section.children.map(renderConversation)}</div>}
+            {[...section.historical].map(([label, items]) => <ConversationBranch key={label} className="conversation-community-children"
+              storageKey={`wabp-branch:${runtimeBindingId}:${section.id}:${label}`} label={label} forceOpen={Boolean(search)}
+              header={<div className="conversation-section-title">{label}</div>}>{items.map(renderConversation)}</ConversationBranch>)}</>;
+          return section.children.length || section.historical.size ? <ConversationBranch className="conversation-section" key={section.id}
+            storageKey={`wabp-branch:${runtimeBindingId}:${section.id}`} label={section.title} forceOpen={Boolean(search)} header={header}>{content}</ConversationBranch>
+            : <div className="conversation-section" key={section.id}>{header}</div>;
         })}
         {!visible.length && !history.loading && !contacts.loading && !groups.loading ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching conversations"/> : null}
         {history.loading || contacts.loading || groups.loading ? <Spin className="conversation-list-loading"/> : null}

@@ -2,8 +2,8 @@ import { authCopy } from '../api/browser-auth';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
-import { ArrowLeft, Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
+import { Button, Divider, Drawer, Grid, Layout, Menu, Select, Space, Typography } from 'antd';
+import { Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
@@ -11,10 +11,7 @@ import { pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
 import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
-import { AccountsRail } from './AccountsRail';
-import { AccountAvatar } from '../components/AccountAvatar';
 import { navIcon } from '../components/NavigationIcon';
-import { LinkWhatsAppAccountForm } from '../pages/sessions/WhatsAppAccountsPage';
 
 const { Header, Sider, Content } = Layout;
 
@@ -27,11 +24,10 @@ export function OperatorLayout(props: {
   runtimeContext: RuntimeContextSelection;
   children: ReactNode;
 }): ReactElement {
-  const [accountsCollapsed, setAccountsCollapsed] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const localSignIn = props.session?.provider === 'local';
   const [sectionsCollapsed, setSectionsCollapsed] = useState(false);
-  const [mobileNav, setMobileNav] = useState<'accounts' | 'sections' | null>(null);
+  const [mobileNav, setMobileNav] = useState(false);
   // 12-10: the header's height for what sticks below it (the structured editor's panel, the messages rail): a page
   // description makes the header taller, and a fixed offset let it cover the panel's top (move and remove buttons).
   const headerRef = useRef<HTMLElement>(null);
@@ -44,7 +40,6 @@ export function OperatorLayout(props: {
     observer.observe(header);
     return () => observer.disconnect();
   }, []);
-  const [connectOpen, setConnectOpen] = useState(false);
   const screens = Grid.useBreakpoint();
   const isMobile = screens.lg === false || (screens.lg === undefined && window.innerWidth < 992);
   const location = useLocation();
@@ -56,63 +51,61 @@ export function OperatorLayout(props: {
   const machineRead = props.pages.length > 0 && props.pages.every(page => page.rendererOptions?.machineRead === true);
   const visiblePages = props.pages.filter(page => !page.navHidden).sort(pageSort);
   const localPages = visiblePages.filter(page => page.workspace?.id === activePage?.workspace?.id);
-  const navigateToPage = (page: OperatorConsolePageDescriptor) => {
+  const visited = useRef(new Map<string, string>());
+  const workspaceId = activePage?.workspace?.id;
+  useEffect(() => {
+    if (workspaceId) visited.current.set(workspaceId, location.pathname + location.search);
+  }, [workspaceId, location.pathname, location.search]);
+  const navigateToPage = (page: OperatorConsolePageDescriptor, reopen = false) => {
+    const saved = page.workspace && visited.current.get(page.workspace.id);
     const query = new URLSearchParams();
-    if (selected) query.set('account', selected.id);
-    if (props.runtimeContext.selectedRuntimeBindingId) query.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
-    if (page.runtimeContext === 'single-required') {
-      const scopeId = new URLSearchParams(location.search).get('scopeId');
-      if (scopeId && page.renderer === 'pluginSettings') query.set('scopeId', scopeId);
-    }
-    navigate(routeForPage(page) + (query.size ? `?${query}` : ''));
-    setMobileNav(null);
+    if (page.contextPicker && selected) query.set('account', selected.id);
+    if (page.contextPicker && props.runtimeContext.selectedRuntimeBindingId) query.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
+    navigate(reopen && saved ? saved : routeForPage(page) + (query.size ? `?${query}` : ''));
+    setMobileNav(false);
   };
   const groups = [...new Map(visiblePages.flatMap(page => page.workspace ? [[page.workspace.id, page.workspace] as const] : [])).values()].sort((a, b) => a.order - b.order);
   const menuItems = groups.length ? groups.map(group => {
     const target = visiblePages.find(page => page.workspace?.id === group.id)!;
-    return { key: group.id, icon: navIcon(group.icon), label: group.label, onClick: () => navigateToPage(target) };
+    return { key: group.id, icon: navIcon(group.icon), label: group.label, onClick: () => navigateToPage(target, true) };
   }) : visiblePages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }));
-  const connect = () => { setMobileNav(null); setConnectOpen(true); };
-  const accountRail = (collapsed: boolean) => <AccountsRail collapsed={collapsed} showTooltips={!isMobile}
-    onCollapse={isMobile ? undefined : () => setAccountsCollapsed(value => !value)} onConnect={connect}
-    onSelected={settings => setMobileNav(isMobile && !settings ? 'sections' : null)} />;
-  const sections = machineRead ? <Menu className="operator-nav-menu" theme="dark" mode="inline"
-    selectedKeys={[activePageId]} items={props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs')
-      .map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }))} /> : <>
-    {isMobile ? <Button className="operator-accounts-back" type="text" icon={<ArrowLeft size={16} />} onClick={() => setMobileNav('accounts')}>Accounts</Button> : null}
-    <div className="operator-account-context">
-      {selected ? <AccountAvatar name={selected.displayLabel} src={selected.profilePictureUrl} size={32} /> : null}
-      {(!sectionsCollapsed || isMobile) ? <div><Typography.Text strong>{selected?.displayLabel ?? 'Accounts'}</Typography.Text><Typography.Text type="secondary">{selected ? 'Account workspace' : 'Choose an account'}</Typography.Text></div> : null}
-      {isMobile && selected ? <Button className="operator-account-context-settings" type="text" icon={navIcon(accounts.settingsPage?.accountNavigation?.icon)}
-          aria-label={`Account connections for ${selected.displayLabel}`} onClick={() => { accounts.selectAccount(selected, true); setMobileNav(null); }} />
-      : null}
-    </div>
+  const sections = <>
+    <div className="operator-brand"><WabpMark size={30} />{!sectionsCollapsed || isMobile ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}</div>
     <Menu className="operator-nav-menu" theme="dark" mode="inline" inlineCollapsed={!isMobile && sectionsCollapsed}
-      selectedKeys={activePage?.accountNavigation ? [] : [activePage?.workspace?.id ?? activePageId]} items={menuItems} />
+      selectedKeys={[workspaceId ?? activePageId]} items={machineRead ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs')
+        .map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) })) : menuItems} />
   </>;
+  const crewPicker = activePage?.contextPicker === 'crew';
+  const contextOptions = new Map<string, { value: string; label: string }>();
+  const contextKey = (account: typeof accounts.accounts[number]) => {
+    const bot = props.runtimeContext.state?.bots.find(bot => account.runtimes.some(runtime => runtime.runtimeBindingId === bot.runtimeBindingId));
+    return { key: crewPicker && bot?.crew ? bot.crew.crewId : account.id, bot };
+  };
+  if (activePage?.contextPicker) for (const account of accounts.accounts) {
+    if (crewPicker && !account.runtimes.length) continue;
+    const { key, bot } = contextKey(account);
+    if (!contextOptions.has(key)) contextOptions.set(key, { value: key, label: crewPicker && bot?.crew
+      ? props.runtimeContext.state!.bots.filter(member => member.crew?.crewId === bot.crew!.crewId).map(member => member.whatsAppAccountDisplayName ?? member.label).sort().join(' + ')
+      : account.displayLabel });
+  }
   return <Layout className="operator-shell">
-    {!isMobile ? <>
-      {machineRead ? null : <Sider width="clamp(256px, 18vw, 304px)" collapsedWidth={76} collapsed={accountsCollapsed} className="operator-sider operator-accounts-sider">
-        <div className="operator-brand"><WabpMark size={30} />{!accountsCollapsed ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}</div>
-        {accountRail(accountsCollapsed)}
-      </Sider>}
-      <Sider width={196} collapsedWidth={64} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider>
-    </> : null}
-    <Drawer className="operator-mobile-nav" placement="left" title={machineRead ? 'Navigation' : mobileNav === 'accounts' ? 'Accounts' : selected?.displayLabel ?? 'Account navigation'} open={mobileNav !== null}
-      onClose={() => setMobileNav(null)} width="min(360px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>
-      {mobileNav === 'accounts' ? accountRail(false) : sections}
-    </Drawer>
-    <Drawer title={accounts.settingsPage?.accountNavigation?.connectLabel ?? 'Connect account'} placement="left" open={connectOpen} onClose={() => setConnectOpen(false)} width={isMobile ? 'min(480px, 100vw)' : 480} destroyOnClose>
-      <LinkWhatsAppAccountForm onStarted={sessionId => { setConnectOpen(false); accounts.selectLinkSession(sessionId); }} />
-    </Drawer>
+    {!isMobile ? <Sider width={224} collapsedWidth={64} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider> : null}
+    <Drawer className="operator-mobile-nav" placement="left" title="Workspaces" open={mobileNav}
+      onClose={() => setMobileNav(false)} width="min(320px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>{sections}</Drawer>
     <Layout>
       <Header ref={headerRef} className="operator-header">
         <Space className="operator-header-main">
-          <Button type="text" icon={<MenuIcon size={18} />} onClick={() => isMobile ? setMobileNav(machineRead || selected ? 'sections' : 'accounts') : setSectionsCollapsed(value => !value)} aria-label="Toggle navigation" />
+          <Button type="text" icon={<MenuIcon size={18} />} onClick={() => isMobile ? setMobileNav(true) : setSectionsCollapsed(value => !value)} aria-label="Toggle navigation" />
           <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
         </Space>
         <Space wrap className="operator-header-actions">
-          {isMobile && selected ? <Button type="text" className="operator-mobile-account" onClick={() => setMobileNav('accounts')} aria-label="Open accounts"><AccountAvatar name={selected.displayLabel} src={selected.profilePictureUrl} size={28} /><span>{selected.displayLabel}</span></Button> : null}
+          {!machineRead && activePage?.contextPicker ? <Select className="operator-context-picker" aria-label={crewPicker ? 'Choose crew or solo bot' : 'Choose account'}
+            showSearch optionFilterProp="label" placeholder={crewPicker ? 'Choose crew or solo bot' : 'Choose account'}
+            value={selected ? contextKey(selected).key : undefined} options={[...contextOptions.values()]}
+            onChange={value => {
+              const account = accounts.accounts.find(candidate => contextKey(candidate).key === value);
+              if (account) accounts.selectAccount(account);
+            }} /> : null}
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
           <Divider type="vertical" className="operator-header-divider" />
           {localSignIn ? <Button type="text" icon={<KeyRound size={18} />} onClick={() => setPasswordOpen(true)} aria-label="Change password">{isMobile ? null : props.session?.displayName}</Button>

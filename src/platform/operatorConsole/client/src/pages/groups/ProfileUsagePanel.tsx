@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Empty, List, Space, Spin, Tag, Typography } from 'antd';
 import { api, errorMessage } from '../../api/client';
@@ -44,7 +45,7 @@ export function ProfileUsagePanel(props: { botProfileId: string }): ReactElement
               {bot.privatePeople ? ` · private-only for ${bot.privatePeople} ${bot.privatePeople === 1 ? 'person' : 'people'}` : ''}</Typography.Text>
           </Space>
           <List size="small" dataSource={bot.chats} renderItem={chat => <List.Item>
-            <Space wrap>{chat.displayName}
+            <Space wrap><Link to={'/crew/chats?' + new URLSearchParams({ runtimeBindingId: bot.bindingId, chatId: chat.chatId })}>{chat.displayName}</Link>
               {chat.derived && !chat.direct ? <Tag color="purple">Follows the community</Tag> : null}
               {!chat.acts ? <Tag>Not acting</Tag> : null}
             </Space>

@@ -88,6 +88,7 @@ export interface PluginConsoleMediaStore {
 
 /** Server-side capabilities, bound by the host to one account, plugin and invocation. */
 export interface PluginConsoleContext {
+  readonly tool?: import('./operator-console-tools').ConsoleToolContext | undefined;
   readonly pluginId: string;
   readonly runtimeBindingId: string;
   readonly whatsAppAccountId: string;

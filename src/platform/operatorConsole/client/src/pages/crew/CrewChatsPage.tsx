@@ -1,5 +1,6 @@
+import { ContextualTools } from '../plugins/ContextualTools';
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Collapse, Empty, Grid, Input, Segmented, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Card, Collapse, Empty, Grid, Input, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { X } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -31,17 +32,26 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
-  const [kind, setKind] = useState<Kind>('production');
-  const [when, setWhen] = useState<When>('both');
+  const peopleOnly = props.page.rendererOptions?.directory === 'people';
+  const filter = peopleOnly ? 'people' : (params.get('kind') ?? 'all') as Filter;
+  const updateQuery = (key: string, value: string) => { const next = new URLSearchParams(params); next.set(key, value); setParams(next, { replace: true }); };
+  const setFilter = (value: Filter) => updateQuery('kind', value);
+  const kind = (params.get('fixtures') ?? 'production') as Kind;
+  const setKind = (value: Kind) => updateQuery('fixtures', value);
+  const when = (params.get('when') ?? 'both') as When;
+  const setWhen = (value: When) => updateQuery('when', value);
   const selectedId = params.get('chatId') ?? '';
   const crewId = crew?.crewId ?? '';
 
+  const savedBy = params.get('savedBy') ?? '';
+  const inboundTo = params.get('inboundTo') ?? '';
+  const profileSource = params.get('profileSource') ?? '';
+  const profileId = params.get('profileId') ?? '';
   const load = useCallback(async () => {
     if (!crewId) return;
-    try { setError(null); setData(await runAction<CrewChats>('crew.chats', { crewId, ...(search ? { query: search } : {}) })); }
+    try { setError(null); setData(await runAction<CrewChats>('crew.chats', { crewId, ...(peopleOnly ? { directory: true, savedBy, inboundTo, profileId, ...(profileSource ? { profileSource } : {}) } : {}), ...(search ? { query: search } : {}) })); }
     catch (failure) { setError(errorMessage(failure)); }
-  }, [crewId, search]);
+  }, [crewId, search, peopleOnly, savedBy, inboundTo, profileId, profileSource]);
   useEffect(() => { void load(); }, [load, props.refreshKey]);
   useEffect(() => { const timer = window.setTimeout(() => setSearch(query.trim()), 300); return () => window.clearTimeout(timer); }, [query]);
 
@@ -50,7 +60,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const profiles = useMemo(() => asArray(profileList.data).map(asRecord).filter(row => stringValue(row.kind) !== 'GLOBAL')
     .map(row => ({ value: stringValue(row.id), label: stringValue(row.name, stringValue(row.id)) })), [profileList.data]);
 
-  if (!crew) return <Alert type="info" showIcon message="Choose a crew or a bot in the rail." />;
+  if (!crew) return <Alert type="info" showIcon message="Choose a crew or solo bot." />;
   if (error) return <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>Retry</Button>} />;
   if (!data) return <Spin />;
 
@@ -86,7 +96,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   };
   const compact = Boolean(selectedChat || selectedPerson) || !screens.lg;
   const botColumns = (unitName?: string) => data.bots.map(bot => ({
-    title: <Tooltip title={bot.standing === 'employer' ? 'Employer' : bot.standing === 'worker' ? 'Worker' : undefined}>{bot.name}</Tooltip>,
+    title: bot.name,
     key: bot.bindingId, width: '24%',
     render: (_: unknown, chat: CrewChat) => <ProfileCell cell={chat.cells[bot.bindingId]} unitName={unitName} />
   }));
@@ -141,6 +151,8 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
         return <Tooltip title={<div>{contexts.map(context => <div key={context.label}>{context.label}</div>)}</div>}>
           <Tag className="crew-pill">{contexts.length} profiles</Tag></Tooltip>;
       } })),
+      ...(peopleOnly ? [{ title: 'Saved by', key: 'saved', render: (_: unknown, person: CrewPerson) => data.bots.filter(bot => person.savedBy?.includes(bot.bindingId)).map(bot => bot.name).join(', ') || '—' },
+        { title: 'Private inbound', key: 'inbound', render: (_: unknown, person: CrewPerson) => data.bots.filter(bot => person.privateInboundTo?.includes(bot.bindingId)).map(bot => bot.name).join(', ') || '—' }] : []),
       ...(compact ? [] : [{ title: 'Asked which', key: 'asked', render: (_: unknown, person: CrewPerson) => <Typography.Text type="secondary">{person.asked ? 'Answered' : '—'}</Typography.Text> }])
     ]} locale={{ emptyText: 'No private chats with a profile yet.' }} />;
 
@@ -153,7 +165,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
       <Button type="text" icon={<X size={18} />} aria-label="Close" onClick={close} />
     </div>
     <Tabs items={[
-      { key: 'profiles', label: 'Bot profiles', children: selectedChat
+      { key: 'profiles', label: selectedChat ? 'Who answers' : 'Bot Profiles', children: selectedChat
         ? <Space direction="vertical" className="full-width">
             {selectedChat.chat.former ? <Alert type="info" showIcon message={formerLine(selectedChat.chat, data.bots)} /> : null}
             <ChatFixtureControl key={`fixture-${selectedId}`} chatId={selectedId} status={selectedChat.chat.fixture}
@@ -166,6 +178,13 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
         onOpen={(bindingId, panelName) => navigate(withQueryParams(pagePath(props, 'chat-archive', '/whatsapp/archive'),
           { runtimeBindingId: bindingId, chatId: selectedId, ...(panelName ? { panel: panelName } : {}) }))} /> }
     ]} />
+    {(() => {
+      const current = selectedChat ? data.bots.map(bot => ({ bot, profile: selectedChat.chat.cells[bot.bindingId]?.profile?.id }))
+        : data.bots.map(bot => ({ bot, profile: selectedPerson?.cells[bot.bindingId]?.contexts[0]?.botProfileId }));
+      const actor = current.find(row => row.bot.bindingId === crew.bindingId && row.profile) ?? current.find(row => row.profile);
+      return actor?.profile ? <ContextualTools {...props} target={selectedPerson ? 'person' : selectedChat?.unit?.rootChatId === selectedId && selectedChat.unit.kind === 'COMMUNITY' ? 'community' : 'group'}
+        targetId={selectedId} runtimeBindingId={actor.bot.bindingId} scopeId={actor.profile} /> : null;
+    })()}
     {selectedChat?.unit?.id ? <Button type="link" onClick={() => navigate(withQueryParams(unitsPath, { unitId: selectedChat.unit!.id!, runtimeBindingId: crew.bindingId }))}>
       Open {selectedChat.unit.kind === 'COMMUNITY' ? 'community' : 'group'} page</Button> : null}
   </aside> : null;
@@ -174,13 +193,23 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     {!data.profilesV2 ? <Alert type="info" showIcon message="Bot Profiles is off: each bot still uses its settings entries. Switch it on on the Crew page." /> : null}
     <Space wrap className="crew-filters">
       <Input.Search allowClear aria-label="Search chats and people" placeholder="Search chats and people" value={query} onChange={event => setQuery(event.target.value)} style={{ width: 300 }} />
-      <div className="crew-filter-scroll"><Segmented<Filter> value={filter} onChange={setFilter} options={[
+      {peopleOnly && <>
+        {([{ key:'savedBy', label:'Saved by', value:savedBy }, { key:'inboundTo', label:'Wrote privately to', value:inboundTo }]).map(field =>
+          <Select key={field.key} aria-label={field.label} placeholder={field.label} allowClear value={field.value || undefined}
+            options={data.bots.map(bot => ({ value:bot.bindingId, label:bot.name }))} onChange={value => updateQuery(field.key, value ?? '')} />)}
+        <Select aria-label="Profile source" placeholder="Profile source" allowClear value={profileSource || undefined}
+          options={[{ value:'direct', label:'Direct private assignment' }, { value:'inherited', label:'Inherited from a group or community' }]}
+          onChange={value => updateQuery('profileSource', value ?? '')} />
+        <Select aria-label="Filter by Bot Profile" placeholder="Bot Profile" showSearch optionFilterProp="label" allowClear value={profileId || undefined}
+          options={profiles} onChange={value => updateQuery('profileId', value ?? '')} />
+      </>}
+      {!peopleOnly && <><div className="crew-filter-scroll"><Segmented<Filter> value={filter} onChange={setFilter} options={[
         { value: 'all', label: 'All' }, { value: 'communities', label: `Communities ${counts.communities}` }, { value: 'groups', label: `Groups ${counts.groups}` },
         { value: 'people', label: `People ${counts.people}` }, ...(data.bots.length > 1 ? [{ value: 'differ' as Filter, label: `Profiles differ ${counts.differ}` }] : [])]} /></div>
       <div className="crew-filter-scroll"><Segmented<Kind> aria-label="Production or test groups" value={kind} onChange={setKind} options={[
         { value: 'production', label: `Production ${counts.production}` }, { value: 'fixture', label: `Fixtures ${counts.fixture}` }, { value: 'both', label: 'Both' }]} /></div>
       <div className="crew-filter-scroll"><Segmented<When> aria-label="Current or former chats" value={when} onChange={setWhen} options={[
-        { value: 'current', label: `Current ${counts.current}` }, { value: 'former', label: `Former ${counts.former}` }, { value: 'both', label: 'Both' }]} /></div>
+        { value: 'current', label: `Current ${counts.current}` }, { value: 'former', label: `Former ${counts.former}` }, { value: 'both', label: 'Both' }]} /></div></>}
     </Space>
     <div className={`crew-chats-layout${panel ? ' has-panel' : ''}`}>
       <div className="crew-chats-list">

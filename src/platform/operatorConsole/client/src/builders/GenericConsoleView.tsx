@@ -31,12 +31,13 @@ const ReadPanel = createContext<(params: Record<string, string>) => void>(() => 
 export function GenericConsoleView(props: OperatorControlBuilderProps): ReactElement {
   const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
   const context = useMemo(() => ({
+    ...(typeof props.context.target === 'string' && typeof props.context.targetId === 'string' ? { target: props.context.target, targetId: props.context.targetId, consoleTool: stringValue(props.context.consoleTool) } : {}),
     scopeId: stringValue(props.context.scopeId),
     runtimeBindingId: stringValue(props.context.runtimeBindingId)
-  }), [props.context.scopeId, props.context.runtimeBindingId]);
+  }), [props.context.scopeId, props.context.runtimeBindingId, props.context.target, props.context.targetId, props.context.consoleTool]);
   const [query, setQuery] = useState<Record<string, string>>({});
   const statePath = endpoints.state && context.scopeId
-    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, runtimeBindingId: context.runtimeBindingId })
+    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...(context.target && context.targetId ? { target: context.target, targetId: context.targetId, consoleTool: context.consoleTool } : {}), runtimeBindingId: context.runtimeBindingId })
     : null;
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
   return <ReadPanel.Provider value={setQuery}><Card size="small" title={props.control.descriptor.label}
@@ -224,7 +225,7 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
       }
       const template = props.endpoints[action.endpoint];
       if (!template) throw new Error('This action is not one of the panel\'s endpoints.');
-      const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId });
+      const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId, ...(template.startsWith('/api/v1/plugins/') && props.context.consoleTool ? { target: props.context.target, targetId: props.context.targetId, consoleTool: props.context.consoleTool } : {}) });
       // The runtime binding travels in the body too: host actions (Core API 0.3.50) read it there.
       const response = await api<unknown>(url, { method: 'POST', bodyJson: { ...(action.body ?? {}), ...values, runtimeBindingId: props.context.runtimeBindingId } });
       const notice = consoleViewActionNotice(response);

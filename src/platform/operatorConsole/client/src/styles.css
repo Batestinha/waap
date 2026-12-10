@@ -4012,3 +4012,13 @@ button.m-row-main { cursor:pointer; }
 .crew-chat-bot-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
 .crew-chat-answers-choice { display:flex; flex-direction:column; gap:6px; }
 .crew-chat-answers-choice .ant-segmented { max-width:100%; overflow-x:auto; }
+
+.operator-context-picker { min-width: 10rem; max-width: min(18rem, 42vw); }
+.operator-sections-sider .operator-brand { justify-content: flex-start; gap: .75rem; }
+
+.bot-roster-workspace { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.5rem; align-items: start; }
+.crew-chat-open { color: inherit; background: transparent; padding: 0; border: 0; text-align: left; font: inherit; font-weight: 600; cursor: pointer; }
+
+.crew-filters, .crew-filters > .ant-space-item, .crew-chats-list, .operator-shell > .ant-layout { min-width: 0; max-width: 100%; }
+.crew-filters .ant-select { min-width: 10rem; max-width: 100%; }
+@media (max-width: 767px) { .crew-page .crew-filters { display: grid; grid-template-columns: minmax(0, 1fr); } .crew-filters .ant-input-search { max-width: 100%; } }

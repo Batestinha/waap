@@ -54,24 +54,23 @@ describe('community and retired nesting', () => {
     expect(groupDeparture({ ...retired, membershipObservedAt: '2026-12-05T12:00:00Z' })).toBeUndefined();
     expect(groupDeparture({ enrollmentStatus: 'ENROLLED' })).toBeUndefined();
   });
-  it('keeps retired children inside their community and retired standalone groups separate', async () => {
+  it('separates active membership, dismantled chats and plugin-declared historical relationships', async () => {
     const { conversationSections } = await import('../src/platform/operatorConsole/client/src/pages/whatsapp/conversationDirectory');
     const items = [entry('community@g.us', { kind: 'community', title: 'Neighbours' }),
       entry('active@g.us', { kind: 'group', parentId: 'community@g.us' }),
-      entry('past@g.us', { kind: 'group', parentId: 'community@g.us', retired: true }),
-      entry('old@g.us', { kind: 'group', retired: true }), entry('private@lid')];
+      entry('departed@g.us', { kind: 'group', parentId: 'community@g.us', departure: 'left' }),
+      entry('past@g.us', { kind: 'group', parentId: 'community@g.us', dismantled: true })];
     const sections = conversationSections(items);
-    const community = sections.find(section => section.id === 'community@g.us')!;
-    expect(community.children.map(item => item.id)).toEqual(['active@g.us']);
-    expect(community.retiredChildren.map(item => item.id)).toEqual(['past@g.us']);
-    expect(sections.at(-1)).toMatchObject({ entry: null, children: [{ id: 'old@g.us' }] });
-    expect(conversationSections([items[2]!], items)[0]).toMatchObject({ entry: { title: 'Neighbours' }, retiredChildren: [{ id: 'past@g.us' }] });
+    expect(sections.find(section => section.id === 'community@g.us')!.children.map(child => child.id)).toEqual(['active@g.us', 'departed@g.us']);
+    expect(sections.some(section => section.id === 'past@g.us')).toBe(true);
+    const historical = { ...items[3]!, historical: { parentId: 'community@g.us', label: 'Retired subgroups' } };
+    expect(conversationSections([historical], items)[0]!.historical.get('Retired subgroups')).toEqual([historical]);
   });
   it('uses separate state filters even when membership and discovery records overlap', () => {
     const rows = [
-      entry('ignored@g.us', { kind: 'group', ignored: true, retired: true, departure: 'removed' }),
-      entry('left@g.us', { kind: 'group', retired: true, departure: 'left' }),
-      entry('legacy@g.us', { kind: 'group', retired: true }),
+      entry('ignored@g.us', { kind: 'group', ignored: true, departure: 'removed' }),
+      entry('left@g.us', { kind: 'group', departure: 'left' }),
+      entry('legacy@g.us', { kind: 'group', departure: 'unknown' }),
       entry('active@g.us', { kind: 'group' }), entry('ana@s.whatsapp.net')
     ];
     const ids = (filter: string) => rows.filter(row => conversationMatchesFilter(row, filter)).map(row => row.id);

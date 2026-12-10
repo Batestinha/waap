@@ -1,3 +1,4 @@
+import type { OperationalAssignments, OperationalRoute } from '../../governance/crews/operationalAssignments';
 import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
 import { crewMessageWorkKey, type CrewWorkArbiter } from '../../governance/crews/crewWork';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../governance/units/privateContextResolver';
@@ -120,6 +121,7 @@ interface DispatchScope {
   groupDisplayName?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
   directPrivateChatId?: string | undefined;
+  operationalRoute?: OperationalRoute;
 }
 
 export interface ArchivedStickerSource {
@@ -144,6 +146,7 @@ export interface PluginEventDispatcherDeps {
   /** Settings by the unit a plugin names (Bot Profiles v2). Defaults to the PluginManager, where units are profiles. */
   scopeSettings?: UnitKeyedPluginSettings | undefined;
   /** Bot Profiles v2: crew bots acting in one group handle each message's plugins once (crewWork.ts). */
+  assignments?: OperationalAssignments | undefined;
   crewWork?: Pick<CrewWorkArbiter, 'decideMany'> | undefined;
   /** Bot Profiles v2: a person's private contexts with this bot, for `private.profile.message`. */
   privateContexts?: Pick<PrivateContextResolver, 'contextsFor' | 'rememberedChoice'> | undefined;
@@ -666,12 +669,14 @@ export class PluginEventDispatcher {
       await this.dispatchPrivateMessage(input, actor);
       return;
     }
-    const scopes = await this.resolveGroupScopes(input.message.chatId);
+    const routed = await this.deps.assignments?.routes(input.message.chatId);
+    const scopes = routed ? routed.map(route => ({ scopeId: route.scopeId, botProfileId: route.botProfileId,
+      groupId: route.groupId, groupWid: route.groupWid, managementMode: route.managementMode, operationalRoute: route })) : await this.resolveGroupScopes(input.message.chatId);
     await this.dispatchToPlugins({
       subscription: 'message',
       hookName: 'onMessage',
       scopes,
-      skipPluginIds: await this.pluginsLeftToCrew(input.message),
+      skipPluginIds: routed ? new Set() : await this.pluginsLeftToCrew(input.message),
       actorIdentityId: actor.identityAddress!.identityId!,
       sourceMessage: input.message,
       buildEvent: (plugin, scope): PluginMessageEvent => ({
@@ -1194,6 +1199,11 @@ export class PluginEventDispatcher {
         if (typeof hook !== 'function') {
           continue;
         }
+        const route = scope.operationalRoute;
+        const assignments = this.deps.assignments;
+        const lease = assignments && route && input.sourceMessage
+          ? await assignments.lease(route, crewMessageWorkKey(`message:${pluginId}`, input.sourceMessage)) : null;
+        if (route && (!lease || !assignments || !await assignments.begin(route, lease))) continue;
         try {
           if (configResolution?.kind === 'invalid-config') {
             throw configResolution.error;
@@ -1221,7 +1231,9 @@ export class PluginEventDispatcher {
             ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
             actions
           })));
+          if (lease) await assignments!.finish(lease, 'DONE');
         } catch (error) {
+          if (lease) await assignments!.finish(lease, 'UNCERTAIN');
           this.deps.logger.error({ error: loggableError(error), pluginId, hook: input.hookName }, 'Plugin hook failed');
           await this.deps.audit.record({
             ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),

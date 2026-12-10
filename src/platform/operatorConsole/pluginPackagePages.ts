@@ -42,6 +42,17 @@ export function pluginPackageModuleManifest(input: {
     order: 100, navGroup: PLUGIN_NAV_GROUP, navSection: PLUGIN_NAV_SECTION,
     runtimeContext: 'single-required', mutation: 'durable'
   });
+  for (const tool of metadata.tools ?? []) {
+    const controlIds = tool.panelIds.map(id => `plugin.${input.pluginId}.${id}`);
+    pages.push({
+      id: `plugin.${input.pluginId}.tool.${tool.id}`, title: tool.label, navLabel: tool.label,
+      description: input.pluginName, path: `/plugins/${input.pluginId}/tools/${tool.id}`, navHidden: true,
+      apiPath: '/api/v1/operator-console/controls', renderer: 'pluginTool', order: 110,
+      rendererOptions: { pluginId: input.pluginId, toolId: tool.id, targets: tool.targets, controlIds,
+        queues: metadata.workQueues?.filter(queue => queue.toolId === tool.id) ?? [] },
+      runtimeContext: 'single-required', mutation: 'durable'
+    });
+  }
   if (!pages.length) return null;
   return {
     id: `plugin:${input.pluginId}`, title: input.pluginName, description: input.pluginDescription,

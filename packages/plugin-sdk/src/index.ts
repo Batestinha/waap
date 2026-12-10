@@ -38,3 +38,4 @@ export * from './newcomer-guide';
 export * from './permission-holders';
 export * from './permission-suspensions';
 export * from './host-polls';
+export * from './operator-console-tools';

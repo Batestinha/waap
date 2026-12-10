@@ -1,4 +1,5 @@
 import { reserveCompanion } from '../../platform/whatsapp/companion';
+import { OperationalAssignments } from '../../platform/governance/crews/operationalAssignments';
 import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
 import { crewPluginDataHome } from '../../platform/governance/crews/crewPluginData';
 import { PluginScopeSettings } from '../../platform/governance/units/pluginScopeSettings';
@@ -1422,6 +1423,7 @@ async function main(): Promise<void> {
   pluginEventDispatcher = new PluginEventDispatcher({
     scopeSettings,
     crewWork,
+    assignments: new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook),
     privateContexts,
     askPrivateContext: async (input) => {
       const locale = await i18n.resolveLocale({ message: input.message, actor: input.actor });
@@ -3710,8 +3712,8 @@ async function main(): Promise<void> {
                   if (decision === 'theirs') logger.debug({ messageId: groupMessage.id, chatId: groupMessage.chatId }, 'Left a group command to another crew bot');
                   return decision === 'theirs';
                 } catch (error) {
-                  logger.warn({ error, chatId: groupMessage.chatId }, 'Could not tell whether another bot manages the group; the command is handled here');
-                  return false;
+                  logger.warn({ error, chatId: groupMessage.chatId }, 'Could not resolve command ownership. Deferring the command.');
+                  throw error;
                 }
               },
               textFallback: ({ message, actor: fallbackActor, text }) =>

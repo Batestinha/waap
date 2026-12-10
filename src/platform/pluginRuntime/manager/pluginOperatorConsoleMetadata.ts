@@ -1,3 +1,4 @@
+import { operatorConsoleToolSchema, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/operator-console-tools';
 import { z } from 'zod';
 import { WHATSAPP_TEXT_SURFACE_IDS } from '../../../../packages/plugin-sdk/src/text-surfaces';
 import { INTEGRATION_TEXT_SET_ID_PATTERN } from '../../../../packages/plugin-sdk/src/integration-text';
@@ -303,12 +304,25 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   controls: z.array(operatorConsolePluginControlSchema).default([]),
   pages: z.array(operatorConsolePluginPageSchema).default([]),
   panels: z.array(operatorConsolePluginPanelSchema).default([]),
+  tools: z.array(operatorConsoleToolSchema).optional(),
+  workQueues: z.array(operatorConsoleQueueSchema).optional(),
+  historicalRelationships: z.array(operatorConsoleRelationshipSchema).optional(),
   internalConfigPaths: z.array(operatorConsoleInternalConfigPathSchema).default([])
 }).strict().superRefine((metadata, ctx) => {
   addDuplicateIssues('configPaths', metadata.configPaths, ctx);
   addDuplicateIssues('controls', metadata.controls.map((control) => control.path), ctx);
   addDuplicateIssues('pages', metadata.pages.map((page) => page.id ?? page.path ?? page.title), ctx);
   addDuplicateIssues('panels', metadata.panels.map((panel) => panel.id), ctx);
+  for (const name of ['tools', 'workQueues', 'historicalRelationships'] as const) {
+    addDuplicateIssues(name, (metadata[name] ?? []).map(item => item.id), ctx);
+  }
+  const panels = new Set(metadata.panels.map(panel => panel.id));
+  for (const tool of metadata.tools ?? []) for (const id of tool.panelIds) {
+    if (!panels.has(id)) ctx.addIssue({ code: 'custom', message: `Tool ${tool.id} references unknown panel ${id}.` });
+  }
+  for (const queue of metadata.workQueues ?? []) {
+    if (!metadata.tools?.some(tool => tool.id === queue.toolId)) ctx.addIssue({ code: 'custom', message: `Unknown queue tool ${queue.toolId}.` });
+  }
   addDuplicateIssues('internalConfigPaths', metadata.internalConfigPaths.map((entry) => entry.path), ctx);
 
   if (metadata.settings) {

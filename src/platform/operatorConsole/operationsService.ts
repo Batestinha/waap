@@ -1,3 +1,5 @@
+import { pluginHistoricalRelationships } from './pluginHistoricalRelationships';
+import { resolvePluginToolInvocation } from './pluginToolContext';
 import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { createJobQueue as createLanguageJobQueue } from '../jobs/queue';
 import { StatisticsService } from '../statistics/service';
@@ -413,7 +415,8 @@ const actionSchemas = {
   crewChatStandAside: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema, standsAside: z.boolean() }),
   profileUsage: z.object({ botProfileId: z.string().trim().min(1) }),
   crewUnits: z.object({ crewId: z.string().trim().min(1) }),
-  crewChats: z.object({ crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(), peopleLimit: z.coerce.number().int().min(1).max(1000).optional() }),
+  crewChats: z.object({ directory: z.boolean().optional(), savedBy: z.string().max(200).optional(), inboundTo: z.string().max(200).optional(),
+    profileId: z.string().max(200).optional(), profileSource: z.enum(['direct', 'inherited']).optional(), crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(), peopleLimit: z.coerce.number().int().min(1).max(1000).optional() }),
   unitDetail: z.object({ crewId: z.string().trim().min(1), unitId: z.string().trim().min(1) }),
   chatFixture: z.object({ chatId: groupChatIdSchema, mark: z.enum(['fixture', 'production', 'inherit']) }),
   crewPerson: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200) }),
@@ -1345,8 +1348,15 @@ export class OperatorConsoleOperationsService {
     const tree = await this.groupManagerForBinding(selectedBinding).communityTree(parsed.filter, {
       includeInactive: parsed.includeInactive === true
     });
+    const lifecycle = parsed.includeInactive && tree.ok && tree.groups.length ? await this.db.dismantledChat.findMany({
+      where: { chatId: { in: tree.groups.map(group => group.chatId) } },
+      select: { chatId: true, formerParentChatId: true, formerUnitId: true, formerRelationOwner: true, dismantledAt: true }
+    }) : [];
+    const historicalRelationships = tree.ok && lifecycle.length ? await pluginHistoricalRelationships(this.db, lifecycle, tree.groups,
+      (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: selectedBinding.runtimeBindingId },
+        { runtimeBindingId: selectedBinding.runtimeBindingId }, 'operator', 'read')) : [];
     return {
-      ...tree,
+      ...tree, lifecycle, historicalRelationships,
       bindings,
       selectedBinding,
       database
@@ -3717,9 +3727,15 @@ export class OperatorConsoleOperationsService {
     operationId: string, payload: unknown, authorization: PluginConsoleOperationDeclaration['authorization'], access?: 'read'
   ): Promise<unknown> {
     const config = this.configForRuntime(runtime);
+    const fields = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : null;
+    const pluginId = loaded.source.plugin.manifest.pluginId;
+    const invocation = fields && 'consoleTool' in fields && authorization === 'operator'
+      ? await resolvePluginToolInvocation(this.db, runtime, pluginId, operationId.slice(pluginId.length + 1), fields, profileId => loaded.manager.isEnabled(pluginId, profileId))
+      : null;
     return executePluginConsoleOperation({ plugin: loaded.source.plugin,
-      operationId, authorization, access, payload,
+      operationId, authorization, access, payload: invocation?.payload ?? payload,
       createContext: async declaration => createPluginConsoleContext({
+        tool: invocation?.toolContext,
         db: this.db, manifest: loaded.source.plugin.manifest, declaration, runtime,
         databaseRoot: config.PLUGIN_DATABASE_DIR, publicOrigin: this.operatorConsolePublicOrigin(), manager: loaded.manager,
         archive: {

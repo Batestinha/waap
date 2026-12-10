@@ -12,6 +12,7 @@ import { usableProfileWhere } from '../governance/units/sharedProfiles';
 import { createPluginConsoleArchive, type PluginConsoleArchiveDependencies } from './pluginConsoleArchive';
 
 export function createPluginConsoleContext(input: {
+  tool?: PluginConsoleContext['tool'];
   db: PrismaClient;
   manifest: PluginManifest;
   declaration: PluginConsoleOperationDeclaration;
@@ -58,6 +59,7 @@ export function createPluginConsoleContext(input: {
       select: { id: true, configJson: true, updatedAt: true } });
   };
   const context: PluginConsoleContext = {
+    ...(input.tool ? { tool: input.tool } : {}),
     pluginId: input.manifest.pluginId,
     runtimeBindingId: input.runtime.runtimeBindingId,
     whatsAppAccountId: input.runtime.whatsAppAccountId,

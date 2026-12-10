@@ -27,6 +27,16 @@ function manifest(overrides: Record<string, unknown> = {}) {
 }
 
 describe('plugin-declared console panels', () => {
+  it('limits contextual tools to owned panels and summaries to owned read operations', () => {
+    const tool = { id: 'events', label: 'Events', targets: ['community'], panelIds: ['eventsPanel'] };
+    const catalog = { panels: [panel], tools: [tool], workQueues: [{ id: 'pending', label: 'Pending events', stateOperation: 'eventsForScope', toolId: 'events' }] };
+    expect(pluginPackageManifestSchema.parse(manifest({ operatorConsole: catalog })).operatorConsole.tools).toEqual([tool]);
+    for (const change of [{ panelIds: ['foreignPanel'] }, { panelIds: ['eventsPanel', 'eventsPanel'] }, { targets: ['arbitrary'] }]) {
+      expect(() => pluginPackageManifestSchema.parse(manifest({ operatorConsole: { ...catalog, tools: [{ ...tool, ...change }] } }))).toThrow();
+    }
+    expect(() => pluginPackageManifestSchema.parse(manifest({ operatorConsole: { ...catalog,
+      historicalRelationships: [{ id: 'former', label: 'Former', stateOperation: 'terminate' }] } }))).toThrow();
+  });
   it('accepts a panel that only uses its own builder and declared operations, and renders it generically', () => {
     const parsed = pluginPackageManifestSchema.parse(manifest());
     const [descriptor] = installedPluginPanelDescriptors(parsed as never);

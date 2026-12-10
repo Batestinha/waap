@@ -64,16 +64,19 @@ export function AccountContextProvider(props: {
   };
   const selectAccount = (account: WhatsAppAccountGroup, settings = false) => {
     const next = accountNavigationParams(params, account, selectedAccount?.id !== account.id);
+    if (!settings && settingsPage && props.pages.some(page => page.path === location.pathname && page.renderer === 'conversations')) {
+      for (const key of ['chatId', 'panel']) if (params.get(key)) next.set(key, params.get(key)!);
+    }
     const needsSetup = account.runtimeCount === 0;
     const pathname = (settings || needsSetup) && settingsPage ? settingsPage.path : location.pathname;
-    if (needsSetup) next.set('tab', 'connection');
+    if (needsSetup) next.set('tab', 'linked');
     setRememberedId(account.id);
     props.runtimeContext.setSelectedRuntimeBindingId(selectAccountRuntime(account.runtimes)?.runtimeBindingId ?? '');
     navigate({ pathname, search: next.toString() });
   };
   const selectLinkSession = (sessionId: string) => {
     refresh();
-    const next = new URLSearchParams({ session: sessionId, tab: 'connection' });
+    const next = new URLSearchParams({ session: sessionId, tab: 'linked' });
     navigate({ pathname: settingsPage?.path ?? location.pathname, search: next.toString() });
   };
   return <AccountContext.Provider value={{ state, accounts, selectedAccount, settingsPage, runtimeContext, selectAccount, selectLinkSession, refresh }}>

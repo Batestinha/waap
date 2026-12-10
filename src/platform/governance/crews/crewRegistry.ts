@@ -366,8 +366,14 @@ export class CrewRegistry {
   removeWorker(input: { crewId: string; workerBindingId: string; reason: string; actor: string }) {
     return this.change('runtime.crew.worker_removed', input.actor, (document) => {
       const crew = this.requireCrew(document, input.crewId);
-      this.requireWorker(crew, input.workerBindingId);
-      crew.workers = crew.workers.filter((worker) => worker.bindingId !== input.workerBindingId);
+      if (crew.employerBindingId === input.workerBindingId) {
+        const next = crew.workers.shift();
+        if (next) crew.employerBindingId = next.bindingId;
+        else document.crews = document.crews.filter(row => row.id !== crew.id);
+      } else {
+        this.requireWorker(crew, input.workerBindingId);
+        crew.workers = crew.workers.filter(worker => worker.bindingId !== input.workerBindingId);
+      }
       return { crewId: crew.id, workerBindingId: input.workerBindingId, reason: input.reason };
     });
   }

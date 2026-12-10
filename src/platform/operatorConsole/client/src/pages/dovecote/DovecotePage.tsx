@@ -31,6 +31,19 @@ export function DovecotePage(props: RoutedPageProps): ReactElement {
   </AsyncBoundary>;
 }
 
+export function AccountTelephony(props: { accountId: string | null; number: string | null; refreshKey: number; onAuthLost: () => void }): ReactElement {
+  const state = useOptionalPageData<unknown>(`${DOVECOTE_API}/status`, props.refreshKey, props.onAuthLost);
+  return <AsyncBoundary state={state}>{data => {
+    const status = isDovecoteStatusView(data) ? data : null;
+    const profile = status?.profiles?.find(entry => entry.account?.whatsAppAccountId === props.accountId && props.accountId !== null);
+    return <Section title={props.number ?? 'Phone number'}>
+      {status?.available && status.reachable === false ? <Alert type="warning" message="Dovecote is unavailable" description={status.problem} />
+        : profile && status ? <><ProfileDetails profile={profile} status={status} reload={state.reload} /><ProfileNotes profile={profile} /></>
+        : <Typography.Text type="secondary">This number is managed outside Dovecote.</Typography.Text>}
+    </Section>;
+  }}</AsyncBoundary>;
+}
+
 function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void }): ReactElement {
   const { status } = props;
   const hello = status.hello;

@@ -467,6 +467,13 @@ export const pluginPackageManifestSchema = z.object({
       });
     }
   }
+  for (const section of ['workQueues', 'historicalRelationships'] as const) {
+    for (const [index, declaration] of (manifest.operatorConsole[section] ?? []).entries()) {
+      if (!manifest.consoleOperations.some(op => op.operationId === `${manifest.pluginId}.${declaration.stateOperation}` && op.access === 'read')) {
+        ctx.addIssue({ code: 'custom', message: 'A console contribution must reference its own declared read operation.', path: ['operatorConsole', section, index] });
+      }
+    }
+  }
   for (const [index, panel] of manifest.operatorConsole.panels.entries()) {
     for (const problem of pluginPanelProblems(manifest, panel)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem, path: ['operatorConsole', 'panels', index] });

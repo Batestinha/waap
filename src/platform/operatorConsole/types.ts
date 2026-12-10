@@ -768,12 +768,13 @@ export interface OperatorConsolePageDescriptor {
   navParentId?: string | undefined;
   workspace?: OperatorConsoleNavGroup | undefined;
   navHidden?: boolean | undefined;
+  contextPicker?: 'crew' | 'account';
   accountNavigation?: {
     label: string;
     connectLabel: string;
     settingsLabel?: string;
     icon?: OperatorConsoleNavIcon;
-    tabs?: Array<{ id: 'connection' | 'web'; label: string; icon: OperatorConsoleNavIcon }>;
+    tabs?: Array<{ id: 'telephony' | 'primary' | 'linked'; label: string; icon: OperatorConsoleNavIcon }>;
   } | undefined;
   defaultPage?: boolean | undefined;
   refreshIntervalMs?: number | undefined;
@@ -814,6 +815,8 @@ export type OperatorConsolePageRenderer =
   | 'resource'
   | 'workbench'
   | 'pluginSettings'
+  | 'pluginTool'
+  | 'workQueues'
   | 'aiRouting'
   | 'whatsAppAccountsProviders'
   | 'containerRuntime'
