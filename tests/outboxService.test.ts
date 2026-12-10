@@ -23,6 +23,26 @@ const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
 const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
 
 describe('OutboxService delivery selection', () => {
+  it('pins a retried continuation invitation to its private chat and stable provider key', async () => {
+    const row = outboxRow({
+      chatId: '123@lid', status: OutboxStatus.RETRYING, attempts: 1,
+      payloadJson: { kind: 'text', text: 'Continue?', continuationOfferId: 'offer',
+        privateDeliveryFallback: { chatId: 'origin@g.us', mentionedWids: [] } }
+    });
+    const transport = transportMock();
+    const db = sendDb(row);
+    const allowContinuationOffer = vi.fn(async () => true);
+    const service = outboxService(db, { allowContinuationOffer });
+    await expect(service.sendNext(transport)).resolves.toMatchObject({ kind: 'sent' });
+    expect(allowContinuationOffer).toHaveBeenCalledExactlyOnceWith('offer', row.chatId);
+    expect(transport.sendText).toHaveBeenCalledExactlyOnceWith(row.chatId, 'Continue?', {
+      requiredRemoteChatId: row.chatId, idempotencyKey: 'flow-continuation/offer'
+    });
+    expect(db.outboxMessage.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: OutboxStatus.SENT, providerMessageId: 'message-1' })
+    }));
+  });
+
   it.each(['', 'Stolen.'])('keeps the triggering sticker quote on a taunt with text %j', async (text) => {
     const key = 'official.sticker-thief.announce.line.1';
     const scopeId = 'scope-1';
@@ -684,6 +704,7 @@ function outboxService(
   db: Record<string, unknown>,
   options: {
     audit?: { record: ReturnType<typeof vi.fn> } | undefined;
+    allowContinuationOffer?: import('../src/platform/outbox/outboxService').OutboxServiceOptions['allowContinuationOffer'];
     allowPluginDelivery?: import('../src/platform/outbox/outboxService').OutboxServiceOptions['allowPluginDelivery'];
     times?: Date[] | undefined;
     wait?: ((ms: number) => Promise<void>) | undefined;
@@ -702,6 +723,7 @@ function outboxService(
     'runtime-1',
     {
       now,
+      ...(options.allowContinuationOffer ? { allowContinuationOffer: options.allowContinuationOffer } : {}),
       ...(options.allowPluginDelivery ? { allowPluginDelivery: options.allowPluginDelivery } : {}),
       sleep: options.wait ?? (async () => undefined),
       ...(options.wake ? { wake: options.wake } : {})

@@ -29,6 +29,21 @@ describe('routeReplyOrCommand with another bot in the group', () => {
 });
 
 describe('routeReplyOrCommand flow prompt replies', () => {
+  it('passes fresh private text with both timestamps to the continuation consent check', async () => {
+    const invitationResponse = message({ body: '/continue token', context: 'private', chatId: 'owner@c.us', senderWid: 'owner@c.us' });
+    const receivedAt = new Date(+invitationResponse.timestamp + 100);
+    const commandRouter = commandRouterStub();
+    const answerContinuation = vi.fn().mockResolvedValue(true);
+    const options = { receivedAt, commandRouter, transport: new MockTransportAdapter(), answerContinuation };
+    await routeReplyOrCommand({ ...options, message: invitationResponse });
+    await routeReplyOrCommand({ ...options, message: { ...invitationResponse, isHistoryMessage: true } });
+    await routeReplyOrCommand({ ...options, message: { ...invitationResponse, isForwarded: true } });
+    await routeReplyOrCommand({ ...options, message: { ...invitationResponse, replyTo: { messageId: 'other' } } });
+    expect(answerContinuation).toHaveBeenCalledExactlyOnceWith(
+      invitationResponse.body, 'identity:owner@c.us', invitationResponse.chatId, receivedAt, invitationResponse.timestamp
+    );
+  });
+
   it('accepts unquoted flow prompt replies in private chats', async () => {
     const transport = new MockTransportAdapter();
     const lock = flowPromptLock();

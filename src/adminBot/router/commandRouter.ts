@@ -201,6 +201,19 @@ export class CommandRouter {
       .find((candidate): candidate is CommandRegistration => Boolean(candidate))?.metadata.pluginId;
   }
 
+  /** Automatic recovery is limited to declared in-group commands without durable mutations. */
+  groupRecoveryCommand(command: ParsedCommand): { command: string; pluginId?: string | undefined } | undefined {
+    const registration = commandRouteCandidates(command)
+      .map(route => this.handlers.get(commandKey(route.namespace, route.subcommand)))
+      .find(candidate => candidate !== undefined);
+    if (!registration) return;
+    const { metadata } = registration;
+    const policy = metadata.interactionPolicy;
+    if (metadata.invocation === 'private_only' || metadata.dangerous || metadata.mutation === 'durable'
+      || policy?.kind !== 'immediate' || policy.conversationAudience !== 'invoking_chat' || policy.resultAudience !== 'invoking_chat') return;
+    return { command: commandKey(registration.namespace, registration.subcommand), ...(metadata.pluginId ? { pluginId: metadata.pluginId } : {}) };
+  }
+
   listCommands(): RegisteredCommand[] {
     this.commandInventory ??= [...this.handlers.values()]
       .map((registration) => ({

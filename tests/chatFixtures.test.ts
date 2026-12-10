@@ -59,29 +59,18 @@ describe('the WABP fixture flag (12-10)', () => {
   });
 });
 
-describe('dismantled chats (12-10)', () => {
-  it('reads the host\'s dismantle records and the console\'s dismantle controls; a community took its linked groups', async () => {
-    const db = {
-      auditLog: { findMany: vi.fn(async () => [
-        { action: 'whatsapp.native_control.mutated', createdAt: new Date('2026-11-01T00:00:00Z'), groupId: 'g-root',
-          targetJson: { chatId: 'root@g.us', controlId: 'community.dismantle', runtimeBindingId: 'mag' } },
-        { action: 'whatsapp.native_control.mutated', createdAt: new Date('2026-11-02T00:00:00Z'), groupId: null,
-          targetJson: { chatId: 'solo@g.us', controlId: 'group.dismantle' } },
-        { action: 'group.dismantled', createdAt: new Date('2026-12-10T12:00:00Z'), groupId: 'g-ev', targetJson: { chatId: 'ev@g.us' } },
-        { action: 'group.dismantled', createdAt: new Date('2026-12-10T12:00:00Z'), groupId: null, targetJson: { nope: true } }
-      ]) },
-      groupRegistry: { findMany: vi.fn(async () => [{ id: 'g-ev', runtimeBindingId: 'giz' }, { id: 'g-root', runtimeBindingId: 'mag' }]) },
-      groupCommunityMetadata: { findMany: vi.fn(async () => [{ linkedParentChatId: 'root@g.us', group: { chatId: 'child@g.us' } }]) }
-    };
-    const found = await dismantledChats(db as never, ['root@g.us', 'child@g.us', 'solo@g.us', 'ev@g.us', 'other@g.us']);
-    expect(Object.fromEntries([...found].map(([chatId, record]) => [chatId, [record.bindingId, record.via]]))).toEqual({
-      'root@g.us': ['mag', 'group'], 'child@g.us': ['mag', 'community'], 'solo@g.us': [null, 'group'], 'ev@g.us': ['giz', 'group']
-    });
-    expect(db.auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { OR: [
-      { action: 'group.dismantled' },
-      { action: 'whatsapp.native_control.mutated', targetJson: { path: ['controlId'], equals: 'group.dismantle' } },
-      { action: 'whatsapp.native_control.mutated', targetJson: { path: ['controlId'], equals: 'community.dismantle' } }
-    ] } }));
+describe('dismantled chats', () => {
+  it('uses the verified chat receipt, including children individually verified during a community dismantle', async () => {
+    const now = new Date();
+    const db = { dismantledChat: { findMany: vi.fn().mockResolvedValue([
+      { chatId: 'root@g.us', dismantledAt: now, runtimeBindingId: 'a', via: 'group' },
+      { chatId: 'child@g.us', dismantledAt: now, runtimeBindingId: 'b', via: 'community' }
+    ]) } };
+    const ids = ['root@g.us', 'child@g.us', 'formerly-linked@g.us'];
+    const found = await dismantledChats(db as never, ids);
+    expect(db.dismantledChat.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { chatId: { in: ids } } }));
+    expect(found.get('child@g.us')).toEqual({ at: now, bindingId: 'b', via: 'community' });
+    expect(found.has('formerly-linked@g.us')).toBe(false);
     expect((await dismantledChats(db as never, [])).size).toBe(0);
   });
 });

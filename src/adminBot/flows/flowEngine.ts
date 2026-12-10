@@ -16,6 +16,7 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { FLOW_PRIVATE_DELIVERY_FALLBACK_KEY, lockPrivateFlowRecipient } from '../../platform/governance/crews/privateFlowContinuations';
 import { logger } from '../../platform/logging/logger';
 import { FlowCompletionService, FLOW_COMPLETION_APPROVAL, completionPayload } from './flowCompletion';
 import { pluginFlowOwner } from './pluginFlowOwner';
@@ -209,6 +210,7 @@ export class FlowEngine {
   private readonly flowTypeOwners = new Map<string,string>();
   private readonly resolvedOwners = new WeakMap<FlowDefinition,string>();
   private readonly completion: FlowCompletionService;
+  private privateContinuationAccess?: (id: string, chatId?: string, identityId?: string) => Promise<boolean>;
   flowMediaStores?: FlowMediaStores | undefined;
   private readonly prompts: FlowPromptManager;
   private readonly runtimeBindingId: string;
@@ -246,6 +248,10 @@ export class FlowEngine {
   useNativeControlPolicy(read: () => Promise<NativeControlPolicy>): void {
     this.prompts.nativeControlPolicy = read;
     this.nativeControlsReader = read;
+  }
+
+  usePrivateContinuationAccess(check: NonNullable<FlowEngine['privateContinuationAccess']>): void {
+    this.privateContinuationAccess = check;
   }
 
   register(definition: FlowDefinition): void {
@@ -347,6 +353,7 @@ export class FlowEngine {
       }
 
       try {
+        if (this.privateContinuationAccess && !await this.privateContinuationAccess(session.id, session.chatId, session.identityId)) return false;
         const rawDefinition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
         const rawStep = rawDefinition?.steps[state.currentStepId];
         if (!rawDefinition || !rawStep) {
@@ -1406,6 +1413,8 @@ export class FlowEngine {
     transport: TransportAdapter,
     recovering: boolean
   ): Promise<boolean> {
+    if (lock.flowSessionId && this.privateContinuationAccess
+      && !await this.privateContinuationAccess(lock.flowSessionId, undefined, lock.voterIdentityId)) return false;
     if (lock.commandConversationId && commandConversationExecution.getStore()?.id !== lock.commandConversationId) {
       const conversation = await new CommandConversationService(this.db).load(lock.commandConversationId, this.runtimeBindingId);
       if (!conversation || conversation.actorIdentityId !== lock.voterIdentityId) return false;
@@ -1973,6 +1982,9 @@ export class FlowEngine {
       throw new Error('Flow effects must be declared by an installed plugin.');
     const data: Prisma.FlowSessionUncheckedCreateInput = {
       ...(ownerPluginId ? { ownerPluginId } : {}),
+      ...(ownerPluginId && resolvedScopeId && input.definition.crewContinuation && input.conversationContext === 'private'
+        && !workflowOwner && !input.definition.completionAction
+        ? { continuationMinutes: Math.min(1440, Math.max(1, Math.floor(input.definition.crewContinuation.usefulResponseMinutes ?? 15))) } : {}),
       runtimeBindingId: this.runtimeBindingId,
       flowType: input.definition.flowType,
       ...(conversation ? { commandConversationId: conversation.id } : {}),
@@ -1994,7 +2006,19 @@ export class FlowEngine {
     this.beginPromptFlowStart(input.definition.flowType);
     let session: Awaited<ReturnType<PrismaClient['flowSession']['create']>>;
     try {
-      session = await this.db.flowSession.create({ data });
+      if (this.privateContinuationAccess && data.conversationContext === 'PRIVATE') {
+        session = await this.db.$transaction(async tx => {
+          await lockPrivateFlowRecipient(tx, this.runtimeBindingId, data.identityId);
+          const existing = await tx.flowSession.findFirst({ where: {
+            runtimeBindingId: this.runtimeBindingId, identityId: data.identityId, conversationContext: 'PRIVATE',
+            status: 'ACTIVE', expiresAt: { gt: new Date() }, resumedContinuation: { is: { status: 'ACCEPTED' } }
+          }, select: { id: true } });
+          if (existing) throw new ActivePrivateFlowConflictError(existing.id);
+          return tx.flowSession.create({ data });
+        });
+      } else {
+        session = await this.db.flowSession.create({ data });
+      }
     } catch (error) {
       this.endPromptFlowStart(input.definition.flowType);
       throw error;
@@ -2245,6 +2269,7 @@ export class FlowEngine {
     input: string,
     context?: FlowLookupContext | undefined
   ): Promise<void> {
+    if (this.privateContinuationAccess && !await this.privateContinuationAccess(session.id, message.chatId, session.identityId)) return;
     if (session.commandConversationId && commandConversationExecution.getStore()?.id !== session.commandConversationId) {
       const conversation = await new CommandConversationService(this.db).load(session.commandConversationId, this.runtimeBindingId);
       if (!conversation) throw new Error('Flow command conversation is unavailable.');
@@ -3340,6 +3365,21 @@ export class FlowEngine {
     }
   }
 
+  async portablePrivatePrompt(session: FlowSession): Promise<boolean> {
+    if (!session.ownerPluginId || !session.scopeId) return false;
+    const state = parseFlowState(session.stateJson);
+    if (assistantFlowOwner(state.data)) return false;
+    const definition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+    const owner = definition && (this.flowTypeOwners.get(definition.flowType) ?? this.resolvedOwners.get(definition));
+    if (owner !== session.ownerPluginId || !definition?.crewContinuation || !definition.steps[state.currentStepId]
+      || definition.context === 'group' || definition.scopeDisambiguation || definition.completionAction || definition.completionOutput
+      || Object.values(definition.steps).some(step => step.introduction || step.promptSendOptionsForState)) return false;
+    if (!session.commandConversationId) return true;
+    const conversation = await new CommandConversationService(this.db).load(session.commandConversationId, session.runtimeBindingId);
+    return conversation?.actorIdentityId === session.identityId && conversation.policy.kind === 'guided'
+      && conversation.policy.conversationAudience === 'requester' && conversation.policy.resultAudience === 'requester';
+  }
+
   private resolveDefinitionForSnapshot(
     session: FlowSessionSnapshot
   ): Promise<FlowDefinition | undefined> {
@@ -3469,6 +3509,8 @@ export class FlowEngine {
     chatId: string,
     t: TranslateFn | undefined
   ): Promise<boolean> {
+    const mayNotify = !this.privateContinuationAccess
+      || await this.privateContinuationAccess(session.id, chatId, session.identityId).catch(() => false);
     const expired = await this.db.$transaction(async (transaction) => {
       const updated = await transaction.flowSession.updateMany({
         where: {
@@ -3498,9 +3540,7 @@ export class FlowEngine {
       });
       return true;
     });
-    if (!expired) {
-      return false;
-    }
+    if (!expired || !mayNotify) return expired;
     const expiredState = parseFlowState(session.stateJson);
     // Nobody asked for an automatic flow whose first question never reached them: "the flow expired" would be news
     // of something they never saw, so it ends quietly.
@@ -3613,7 +3653,8 @@ export class FlowEngine {
     recovering: boolean
   ): Promise<StepPromptDeliveryResult> {
     const delivery = currentStepPromptDelivery(state);
-    if (!delivery || delivery.status === 'delivered') {
+    if (!delivery || delivery.status === 'delivered' || (this.privateContinuationAccess
+      && !await this.privateContinuationAccess(session.id, session.chatId, session.identityId))) {
       return { status: 'skipped' };
     }
 
@@ -3643,9 +3684,20 @@ export class FlowEngine {
         }
         await conversations.beforePrivateDelivery(conversation, chatId, transport, definition.t);
         if (session.chatId !== chatId) {
-          await this.db.flowSession.update({ where: { id: session.id }, data: {
-            chatId, conversationChatId: chatId, conversationContext: chatId.endsWith('@g.us') ? 'GROUP' : 'PRIVATE'
-          } });
+          const conversationContext = chatId.endsWith('@g.us') ? 'GROUP' : 'PRIVATE';
+          const update = { where: { id: session.id }, data: { chatId, conversationChatId: chatId, conversationContext } } as const;
+          if (this.privateContinuationAccess && conversationContext === 'PRIVATE') {
+            await this.db.$transaction(async tx => {
+              await lockPrivateFlowRecipient(tx, this.runtimeBindingId, session.identityId);
+              const active = await tx.flowSession.findFirst({ where: { id: { not: session.id },
+                runtimeBindingId: this.runtimeBindingId, identityId: session.identityId, conversationContext: 'PRIVATE',
+                status: 'ACTIVE', expiresAt: { gt: new Date() } }, select: { id: true } });
+              if (active) throw new ActivePrivateFlowConflictError(active.id);
+              await tx.flowSession.update(update);
+            });
+          } else {
+            await this.db.flowSession.update(update);
+          }
           session = { ...session, chatId };
         }
       }
@@ -4567,7 +4619,6 @@ function businessFlowOptionIndex(optionId: string): number | undefined {
   return Number.isSafeInteger(oneBased) ? oneBased - 1 : undefined;
 }
 
-const FLOW_PRIVATE_DELIVERY_FALLBACK_KEY = '__privateDeliveryFallback';
 const FLOW_PROMPT_LOCK_DECISIONS_KEY = '__promptLockDecisions';
 
 function normalizePromptLockRedactionPromptId(value: string): string {

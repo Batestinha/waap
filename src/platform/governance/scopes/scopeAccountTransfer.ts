@@ -78,6 +78,7 @@ export interface ScopeTransferReceipt {
   rekeyedIds: Record<string, string[]>;
   remappedGroupIdFields: Array<{ table: 'AccessRestriction'; id: string; previous: unknown }>;
   personality?: { id: string; botIdentityId: string } | undefined;
+  voiceAssignment?: { botIdentityId: string; scopeId: string; voiceId: string; assignedAt: string } | undefined;
   droppedAccessRecords: number;
   /** Plugins enabled for the scope at apply: from now on they act through the target bot. */
   enabledPlugins: string[];
@@ -228,8 +229,8 @@ export async function planScopeAccountTransfer(db: Db, input: {
     db.localePreference.count({ where: { whatsAppAccountId: to.accountId, subjectKind: 'SCOPE', subjectId: scope.id } }),
     db.languagePackInstallation.count({ where: { whatsAppAccountId: from.accountId, scopeKind: 'SCOPE', scopeId: scope.id } }),
     db.pluginIdentityConfig.count({ where: { whatsAppAccountId: from.accountId, botProfileId: scope.id } }),
-    db.assistantScopePersonality.count({ where: { scopeId: scope.id, botIdentityId: { not: to.botIdentityId ?? '' } } }),
-    db.assistantScopePersonality.count({ where: { scopeId: scope.id, botIdentityId: to.botIdentityId ?? '' } }),
+    db.assistantVoiceAssignment.count({ where: { scopeId: scope.id, botIdentityId: from.botIdentityId ?? '', voiceId: { not: null } } }),
+    db.assistantVoiceAssignment.count({ where: { scopeId: scope.id, botIdentityId: to.botIdentityId ?? '' } }),
     db.accessRestriction.count({ where: sourceScoped }),
     db.pluginQuotaUsage.count({ where: sourceScoped }),
     db.actionRateLimit.count({ where: sourceScoped }),
@@ -241,7 +242,6 @@ export async function planScopeAccountTransfer(db: Db, input: {
     db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: from.bindingId, scopeId: scope.id, validUntil: null } })
   ]);
   if (localeSource && localeTarget) blockers.push('Both accounts have a language preference for this Bot Profile.');
-  if (personality > 1) blockers.push('This Bot Profile has more than one assistant personality.');
   if (personality && targetPersonality) notes.push("The target bot already has an assistant personality for this Bot Profile. The source personality stays with the source bot.");
 
   const body = {
@@ -368,11 +368,13 @@ export async function applyScopeAccountTransfer(db: Db, input: {
     await tx.localePreference.updateMany({ where: { id: { in: await ids('LocalePreference', tx.localePreference.findMany({ where: { ...accountScoped, subjectKind: 'SCOPE', subjectId: plan.scopeId }, select: { id: true } })) } }, data: { whatsAppAccountId: plan.to.accountId } });
     await tx.languagePackInstallation.updateMany({ where: { id: { in: await ids('LanguagePackInstallation', tx.languagePackInstallation.findMany({ where: { ...accountScoped, scopeKind: 'SCOPE', scopeId: plan.scopeId }, select: { id: true } })) } }, data: { whatsAppAccountId: plan.to.accountId } });
     await tx.pluginIdentityConfig.updateMany({ where: { id: { in: await ids('PluginIdentityConfig', tx.pluginIdentityConfig.findMany({ where: { ...accountScoped, botProfileId: plan.scopeId }, select: { id: true } })) } }, data: { whatsAppAccountId: plan.to.accountId } });
-    if (plan.rekeyed.assistantPersonality) {
-      const personality = await tx.assistantScopePersonality.findFirst({ where: { scopeId: plan.scopeId, botIdentityId: { not: to.botIdentityId! } } });
-      if (personality) {
-        receipt.personality = { id: personality.id, botIdentityId: personality.botIdentityId };
-        await tx.assistantScopePersonality.update({ where: { id: personality.id }, data: { botIdentityId: to.botIdentityId! } });
+    if (plan.rekeyed.assistantPersonality && to.botIdentityId) {
+      const source = await tx.assistantVoiceAssignment.findFirst({ where: { scopeId: plan.scopeId,
+        bot: { whatsAppAccount: { id: plan.from.accountId } } }, select: { voiceId: true } });
+      if (source?.voiceId) {
+        const assignment = { botIdentityId: to.botIdentityId, scopeId: plan.scopeId, voiceId: source.voiceId };
+        const written = await tx.assistantVoiceAssignment.createMany({ data: [{ ...assignment, assignedAt: now }], skipDuplicates: true });
+        if (written.count) receipt.voiceAssignment = { ...assignment, assignedAt: now.toISOString() };
       }
     }
     const bindingScoped = { runtimeBindingId: plan.from.bindingId, scopeId: plan.scopeId };
@@ -448,6 +450,10 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
       await tx.accessRestriction.update({ where: { id: row.id }, data: { runtimeBindingId: record.fromBindingId, allowedGroupIds: row.previous as Prisma.InputJsonValue } });
     }
     await restoreScopeArchivePolicy(tx, { scopeId: record.scopeId, toAccountId: record.toAccountId, receipt: receipt.archivePolicy });
+    if (receipt.voiceAssignment) {
+      const { assignedAt, ...key } = receipt.voiceAssignment;
+      await tx.assistantVoiceAssignment.deleteMany({ where: { ...key, assignedAt: new Date(assignedAt) } });
+    }
     if (receipt.personality && fromBinding.account?.identityId) {
       await tx.assistantScopePersonality.update({ where: { id: receipt.personality.id }, data: { botIdentityId: receipt.personality.botIdentityId } });
     }

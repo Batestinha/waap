@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type { PaceClass } from './pace';
 
 /** Interactive and background messages share account pace. Classify queued private work using real inbound history. */
-export function queuedMessageCounts(db: Pick<PrismaClient, '$queryRaw'>) {
+export function queuedMessageCounts(db: Pick<PrismaClient, '$queryRaw'>, interactiveOnly = false) {
   type Counts = { groupMessage: number; privateKnown: number; privateNew: number };
   const recent = new Map<string, { until: number; counts: Promise<Counts> }>();
   return async (accountId: string, kind: PaceClass): Promise<number> => {
@@ -17,10 +17,11 @@ export function queuedMessageCounts(db: Pick<PrismaClient, '$queryRaw'>) {
         FROM (
           SELECT o."chatId" LIKE '%@g.us' AS g, EXISTS (
             SELECT 1 FROM "WaMessage" m WHERE m."runtimeBindingId"=o."runtimeBindingId"
-              AND m."chatId"=o."chatId" AND NOT m."fromMe" AND m."archiveDisposition"='user_content' 
+              AND m."chatId"=o."chatId" AND NOT m."fromMe" AND m."archiveDisposition"='user_content'
           ) AS known
           FROM "OutboxMessage" o JOIN "RuntimeBinding" b ON b.id=o."runtimeBindingId"
           WHERE b."whatsAppAccountId"=${accountId} AND o.status IN ('PENDING','RETRYING')
+          AND (${!interactiveOnly} OR o."deliveryClass"='INTERACTIVE')
           AND (o."chatId" LIKE '%@g.us' OR o."chatId" LIKE '%@s.whatsapp.net' OR o."chatId" LIKE '%@lid' OR o."chatId" LIKE '%@c.us')
         ) q`).then(rows => rows[0]!);
       entry = { until: now + 2_000, counts };

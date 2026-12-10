@@ -561,6 +561,7 @@ model AssistantProfileAiPolicy {
 }
 
 model WaIdentity {
+  voiceAssignments AssistantVoiceAssignment[]
   assistantPersonalityRooms   AssistantPersonalityRoom[]
   assistantPersonalities      AssistantScopePersonality[]
   id                          String                      @id @default(cuid())
@@ -851,6 +852,7 @@ model OtpToken {
 /// A Bot Profile (formerly "scope", shown as "Shared Settings"): the settings a bot uses in a chat.
 /// Stored in the "Scope" table; units (communities/groups) still share these ids until release B splits them.
 model BotProfile {
+  voiceAssignments AssistantVoiceAssignment[]
   assistantPersonalities  AssistantScopePersonality[]
   assistantAiPolicy       AssistantProfileAiPolicy?
   timezone                String?
@@ -889,6 +891,7 @@ model BotProfile {
 
 /// Verified terminal state of the WhatsApp group, independent of any bot's departure.
 model DismantledChat {
+  via                String   @default("group")
   chatId             String   @id
   formerParentChatId String?
   formerUnitId       String?
@@ -1113,6 +1116,33 @@ model PrivateContextChoice {
 /// Which crew bot does one piece of work when several could (a message to answer, a scheduled post). The first
 /// claim wins; distribution decides how long each bot waits before claiming.
 /// Configuration follows the durable target. Routing to a replaceable pool is editable.
+/// A plugin's explicitly shared crew collection. Keys and values belong to that plugin.
+model PluginCrewItem {
+  id              String   @id @default(cuid())
+  pluginId        String
+  crewId          String
+  key             String
+  value           Json
+  revision        Int      @default(1)
+  sourceScopeId   String
+  sourceBindingId String
+  deleted         Boolean  @default(false)
+  updatedAt       DateTime @updatedAt
+  receipts        PluginCrewReceipt[]
+  @@unique([pluginId, crewId, key])
+  @@index([pluginId, crewId, id])
+}
+
+model PluginCrewReceipt {
+  itemId    String
+  bindingId String
+  revision  Int
+  status    String
+  updatedAt DateTime @updatedAt
+  item      PluginCrewItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  @@id([itemId, bindingId])
+}
+
 model OperationalAssignment {
   id         String   @id @default(cuid())
   targetKind String
@@ -1139,12 +1169,20 @@ model OperationalWork {
   fence        Int      @default(0)
   revision     Int?
   leaseUntil   DateTime?
+  observedBindingId String?
+  observedRevision  Int?
+  observedScopeId   String?
+  recoveryJson      Json?
+  expiresAt         DateTime?
+  localReplayOnly   Boolean @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   assignment   OperationalAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
 
   @@unique([assignmentId, workKey])
   @@index([state, leaseUntil])
+  @@index([assignmentId, state, expiresAt])
+  @@index([state, expiresAt])
 }
 
 model CrewWorkClaim {
@@ -1420,18 +1458,35 @@ enum AssistantScopeLearningMode {
 
 model AssistantScopePersonality {
   id               String                     @id @default(cuid())
-  botIdentityId    String
-  scopeId          String
+  botIdentityId    String?
+  scopeId          String?
+  name             String                     @default("Voice")
+  replyStyle       Json?
+  assignments      AssistantVoiceAssignment[]
   mode             AssistantScopeLearningMode
   generation       Int                        @default(1)
   summary          Json                       @default("[]")
-  bot              WaIdentity                 @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
-  scope            BotProfile                 @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  bot              WaIdentity?                 @relation(fields: [botIdentityId], references: [id], onDelete: SetNull)
+  scope            BotProfile?                 @relation(fields: [scopeId], references: [id], onDelete: SetNull)
   evidence         AssistantScopeEvidence[]
   humourCandidates AssistantHumourCandidate[]
 
   @@unique([botIdentityId, scopeId])
   @@index([scopeId])
+}
+
+// A personality may serve any number of bot/profile pairs. The nullable source fields above preserve its origins.
+model AssistantVoiceAssignment {
+  botIdentityId String
+  scopeId       String
+  voiceId       String?
+  assignedAt    DateTime @default(now())
+  bot           WaIdentity @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
+  scope         BotProfile @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  voice         AssistantScopePersonality? @relation(fields: [voiceId], references: [id], onDelete: SetNull)
+
+  @@id([botIdentityId, scopeId])
+  @@index([voiceId])
 }
 
 model AssistantScopeEvidence {
@@ -1445,6 +1500,8 @@ model AssistantScopeEvidence {
   seededAt            DateTime?
   sourceChatId        String?
   sourceMessageId     String?
+  sourceBotIdentityId String?
+  sourceScopeId       String?
   semanticCandidateId String?
   semanticCandidate   AssistantHumourCandidate? @relation(fields: [profileId, semanticCandidateId], references: [profileId, id], onDelete: Cascade)
   profile             AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
@@ -1452,6 +1509,7 @@ model AssistantScopeEvidence {
   @@id([profileId, sourceKey])
   @@index([profileId, practice, occurredAt])
   @@index([profileId, semanticCandidateId])
+  @@index([profileId, sourceBotIdentityId, sourceScopeId], map: "AssistantScopeEvidence_source_context_idx")
 }
 
 // Queue and classification cache. Text stays in the archive.
@@ -1460,6 +1518,8 @@ model AssistantHumourCandidate {
   profileId    String
   chatId       String
   targetId     String
+  sourceBotIdentityId String?
+  sourceScopeId String?
   discoveredAt DateTime                  @default(now())
   nextCheckAt  DateTime
   leaseUntil   DateTime?
@@ -1477,6 +1537,7 @@ model AssistantHumourCandidate {
   @@id([profileId, id])
   @@unique([profileId, chatId, targetId])
   @@index([profileId, nextCheckAt])
+  @@index([profileId, sourceBotIdentityId, sourceScopeId, nextCheckAt], map: "AssistantHumourCandidate_source_context_idx")
   @@index([profileId, status])
   @@index([sourceIds], type: Gin)
 }
@@ -1932,6 +1993,9 @@ model FlowCompletionDelivery {
 }
 
 model FlowSession {
+  continuationMinutes Int?
+  continuation FlowContinuation? @relation("FlowContinuationSource")
+  resumedContinuation FlowContinuation? @relation("FlowContinuationTarget")
   ownerPluginId String?
   completionDelivery FlowCompletionDelivery?
   id                     String            @id @default(cuid())
@@ -1960,6 +2024,29 @@ model FlowSession {
   @@unique([runtimeBindingId, externalIdempotencyKey])
   @@index([runtimeBindingId, chatId, identityId, status])
   @@index([expiresAt])
+}
+
+model FlowContinuation {
+  id              String   @id @default(uuid())
+  flowSessionId   String?  @unique
+  resumedSessionId String? @unique
+  deliveryKey     String
+  sourceBindingId String
+  targetBindingId String
+  inviteBindingId String
+  crewId          String
+  identityId      String
+  chatId          String
+  targetChatId    String
+  status          String   @default("OFFERED")
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+  decidedAt       DateTime?
+  session         FlowSession? @relation("FlowContinuationSource", fields: [flowSessionId], references: [id], onDelete: SetNull)
+  resumedSession  FlowSession? @relation("FlowContinuationTarget", fields: [resumedSessionId], references: [id], onDelete: SetNull)
+
+  @@index([inviteBindingId, status])
+  @@index([targetBindingId, status])
 }
 
 model MenuOption {

@@ -55,6 +55,7 @@ export type OutboxPayload =
 
   | {
       kind: 'text';
+      continuationOfferId?: string | undefined;
       deliveryGuard?: { pluginId: string; scopeId: string; input: Record<string, unknown> } | undefined;
       urlPreview?: NativeUrlPreview | undefined;
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
@@ -128,6 +129,7 @@ export type OutboxDeliveryTurnResult =
     };
 
 export interface OutboxServiceOptions {
+  allowContinuationOffer?: (id: string, chatId: string) => Promise<boolean>;
   allowPluginDelivery?: (guard: NonNullable<Extract<OutboxPayload, { kind: 'text' }>['deliveryGuard']>, recipient: string) => Promise<boolean>;
   /** Worker bots: picks and reserves the crew member that sends a background private text (see CrewPrivateDelivery). */
   crewRoute?: ((row: OutboxMessage, payload: Record<string, unknown>) => Promise<CrewRoute | undefined>) | undefined;
@@ -158,6 +160,7 @@ export type OutboxRetryResult =
 export class OutboxService {
   private consecutiveInteractiveSends = 0;
   private readonly now: () => Date;
+  private readonly allowContinuationOffer: OutboxServiceOptions['allowContinuationOffer'];
   private readonly allowPluginDelivery: OutboxServiceOptions['allowPluginDelivery'];
   private readonly crewRoute: OutboxServiceOptions['crewRoute'];
   private readonly wait: (ms: number) => Promise<void>;
@@ -169,6 +172,7 @@ export class OutboxService {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(),
     options: OutboxServiceOptions = {}
   ) {
+    this.allowContinuationOffer = options.allowContinuationOffer;
     this.allowPluginDelivery = options.allowPluginDelivery;
     this.crewRoute = options.crewRoute;
     this.now = options.now ?? (() => new Date());
@@ -679,6 +683,16 @@ export class OutboxService {
   }
 
   private async deliverPayload(row: OutboxMessage, payload: OutboxPayload, transport: TransportAdapter): Promise<OutboundSendResult | CrewHandoffReceipt | void> {
+    if (payload.kind === 'text' && payload.continuationOfferId) {
+      const { continuationOfferId } = payload;
+      if (!await this.allowContinuationOffer?.(continuationOfferId, row.chatId)) {
+        throw new IneligiblePrivateDelivery('The continuation invitation is no longer available.');
+      }
+      return transport.sendText(row.chatId, payload.text, {
+        requiredRemoteChatId: row.chatId,
+        idempotencyKey: 'flow-continuation/' + continuationOfferId
+      });
+    }
     if (payload.kind === 'text' && payload.deliveryGuard) {
       if (!this.allowPluginDelivery) throw new Error('Private delivery check unavailable.');
       if (row.chatId.endsWith('@g.us') || payload.privateDeliveryFallback || !await this.allowPluginDelivery(payload.deliveryGuard, row.chatId)) {

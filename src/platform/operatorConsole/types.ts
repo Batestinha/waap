@@ -51,6 +51,12 @@ export interface ConsolePersonalityPractice {
   score: number;
 }
 export interface ConsolePersonalityState {
+  library?: {
+    selectedId: string | null;
+    voices: Array<{ id: string; name: string; uses: number }>;
+    style: unknown;
+    fields: Array<{ key: string; label: string; options: Array<{ value: string; label: string }> }>;
+  };
   bot: { identityId: string | null; label: string };
   scope: { id: string; name: string };
   mode: AssistantScopeLearningMode | 'OFF';

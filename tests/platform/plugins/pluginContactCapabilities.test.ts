@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createPluginContactCapabilities } from '../../../src/platform/pluginRuntime/runtime/pluginContactCapabilities';
+import { createPluginContactCapabilities, receiveCrewContact } from '../../../src/platform/pluginRuntime/runtime/pluginContactCapabilities';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
 import { IdentityAddressTestDouble } from '../../identityAddressTestDouble';
 
@@ -92,5 +92,50 @@ describe('plugin contact capability', () => {
         { targetJson: { path: ['pluginId'], equals: 'official.address-book-sync' } },
         { targetJson: { path: ['actionType'], equals: 'contact.saveToAddressBook' } }
       ] } }));
+  });
+});
+
+describe('native crew contact delivery', () => {
+  function delivery(audience: 'crew' | 'participants') {
+    const f = fixture();
+    const requiredConfig = { enabled: true, audience };
+    const sourceEnabled = vi.fn(async () => true);
+    const item = { id: 'item', sourceScopeId: 'original-unit', sourceBindingId: 'publisher', value: {
+      kind: 'saved-contact', wid: f.request.wid, name: 'Crew name', audience, requiredConfig } };
+    const db = { botSetting: { findUnique: async () => ({ valueJson: {
+      crews: [{ id: 'crew', employerBindingId: 'publisher', workers: [{ bindingId: 'receiver' }] }] } }) },
+      pluginCrewItem: { findFirst: async () => item, count: async () => 1 },
+      runtimeBinding: { findUniqueOrThrow: async () => ({ whatsAppAccountId: 'source-account' }) },
+      whatsAppAccountContact: { findFirst: async () => ({ id: 'source-readback' }) },
+      runtimeSetting: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn() } };
+    const host = { ...f.input, crewDb: db as never, bindingId: 'receiver', sourceEnabled,
+      manifest: { ...f.input.manifest, crewCollection: true } };
+    return { ...f, host, sourceEnabled, db, requiredConfig };
+  }
+  it('uses the publishing profile and verifies the result on the actual receiver', async () => {
+    const f = delivery('crew');
+    await expect(receiveCrewContact(f.host, 'item', 2)).resolves.toBe('confirmed');
+    expect(f.sourceEnabled).toHaveBeenCalledWith(f.host.manifest.pluginId, 'source-account', 'publisher', 'original-unit', f.requiredConfig);
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.db.runtimeSetting.upsert).toHaveBeenCalledTimes(1);
+  });
+  it('requires explicit whole-crew opt-in and current source consent', async () => {
+    const local = delivery('participants');
+    await expect(receiveCrewContact(local.host, 'item', 1)).resolves.toBe('preserved');
+    expect(local.execute).not.toHaveBeenCalled();
+    const f = delivery('crew');
+    f.sourceEnabled.mockResolvedValue(false);
+    await expect(receiveCrewContact(f.host, 'item', 1)).resolves.toBe('retry');
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it('protects a manually edited receiver name and checks provider readback before acknowledging a write', async () => {
+    const f = delivery('crew');
+    f.state.name = 'Edited on the phone';
+    f.db.runtimeSetting.findUnique.mockResolvedValue({ valueJson: 'Older plugin name' });
+    await expect(receiveCrewContact(f.host, 'item', 1)).resolves.toBe('preserved');
+    expect(f.execute).not.toHaveBeenCalled();
+    f.state.name = undefined; f.state.confirm = false;
+    await expect(receiveCrewContact(f.host, 'item', 1)).resolves.toBe('retry');
+    expect(f.db.runtimeSetting.upsert).not.toHaveBeenCalled();
   });
 });

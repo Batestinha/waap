@@ -1,7 +1,9 @@
+import { PrivateFlowContinuations } from '../../platform/governance/crews/privateFlowContinuations';
 import { pluginCrewCollection } from '../../platform/pluginRuntime/runtime/pluginCrewCollection';
 import { queuedMessageCounts } from '../../platform/transport/queuedPace';
 import { reserveCompanion } from '../../platform/whatsapp/companion';
 import { OperationalAssignments } from '../../platform/governance/crews/operationalAssignments';
+import { operationalArchiveReference, readOperationalArchive } from '../../platform/governance/crews/operationalWorkRecovery';
 import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
 import { crewPluginDataHome } from '../../platform/governance/crews/crewPluginData';
 import { PluginScopeSettings } from '../../platform/governance/units/pluginScopeSettings';
@@ -40,6 +42,7 @@ import { mintArchiveSignInLink, NATIVE_ARCHIVE_INSTALLATION_ID } from '../../pla
 import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chatArchiveScopeHistory';
 import { createFreshScopeMembershipReader, createFreshScopeParticipantReader } from '../../platform/governance/authz/freshScopeMembership';
 import { createPluginOperatorCapabilities } from '../../platform/pluginRuntime/runtime/pluginOperatorCapabilities';
+import { startCrewContactDelivery } from '../../platform/pluginRuntime/runtime/crewContactDelivery';
 import { createPluginContactCapabilities } from '../../platform/pluginRuntime/runtime/pluginContactCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
 import { createPluginWorkflowTransport } from '../../platform/pluginRuntime/runtime/pluginWorkflowTransport';
@@ -118,7 +121,7 @@ import {
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '../../adminBot/router/replyRouter';
-import { parseCommand } from '../../adminBot/router/commandParser';
+import { parseCommand, parseIncomingMessage } from '../../adminBot/router/commandParser';
 import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
 import { PrivateContextFlow } from '../../adminBot/router/privateContextFlow';
@@ -473,14 +476,15 @@ async function main(): Promise<void> {
     crewPolicies.set(accountId, fresh);
     return fresh;
   };
-  const paceOutlook = createPaceOutlook({
+  const paceDeps: Parameters<typeof createPaceOutlook>[0] = {
     groupPace: crewGroupPace,
-    queued: queuedMessageCounts(prisma),
     messagePace: privateMessageSafetyStore,
     groupCooldown: crewGroupCooldown.store,
     groupPolicy: (accountId) => crewPolicyFor(accountId).group,
     messagePolicy: (accountId) => crewPolicyFor(accountId).message
-  });
+  };
+  const paceOutlook = createPaceOutlook({ ...paceDeps, queued: queuedMessageCounts(prisma) });
+  const interactiveOutlook = createPaceOutlook({ ...paceDeps, queued: queuedMessageCounts(prisma, true), requirePrivateSafetyState: true });
   // Bot Profiles v2: which crew bot does the work of a chat several of them act in (crew order or synergetic).
   const assignments = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook);
   const crewWork = new CrewWorkArbiter(prisma, config.RUNTIME_BINDING_ID, { paceOutlook });
@@ -508,6 +512,7 @@ async function main(): Promise<void> {
     {
       wake: createOutboxWakeCallback(outboxQueue),
       crewRoute: (row, payload) => crewPrivateDelivery.route(row, payload),
+      allowContinuationOffer: (id, chatId) => continuations.maySend(id, chatId),
       allowPluginDelivery: async (guard, recipient) => {
         if (!await scopeSettings.isEnabled(guard.pluginId, guard.scopeId)) return false;
         const result = await pluginServiceRegistry.forPlugin(guard.pluginId).call<{ allowed: boolean }>({
@@ -587,6 +592,14 @@ async function main(): Promise<void> {
   await pluginManager.prepareSourceBackedDatabases();
   // Plugins name a unit (community or group); settings belong to the Bot Profile this bot uses there.
   const scopeSettings = new PluginScopeSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
+  const sourceContactSyncEnabled = async (pluginId: string, accountId: string, bindingId: string, scopeId: string, requiredConfig: Record<string, string | boolean>) => {
+    const profile = await new UnitResolver(prisma, bindingId).profileForUnit(scopeId);
+    const settings = pluginManager.readViewForAccount(accountId, bindingId);
+    if (!profile || !await settings.isEnabled(pluginId, profile)) return false;
+    const { config: current } = await settings.resolveConfig(pluginId, profile);
+    return Object.entries(requiredConfig).every(([key, value]) => Object.hasOwn(current, key) && current[key] === value);
+  };
+
   // Bot Profiles v2: a person's private contexts with this bot (none until v2 is on).
   const privateContexts = new PrivateContextResolver(prisma, config.RUNTIME_BINDING_ID, new UnitResolver(prisma, config.RUNTIME_BINDING_ID),
     Date.now, crewHandOffEmployer(prisma, identityAddresses, config.RUNTIME_BINDING_ID));
@@ -1231,6 +1244,14 @@ async function main(): Promise<void> {
     },
     identityAddresses
   );
+  const continuations = new PrivateFlowContinuations(prisma, config.RUNTIME_BINDING_ID, {
+    outlook: interactiveOutlook, wake: wakeOutboxOf,
+    portable: async session => Boolean(session.ownerPluginId && session.scopeId
+      && await scopeSettings.isEnabled(session.ownerPluginId, session.scopeId) && await flowEngine.portablePrivatePrompt(session)),
+    resume: id => flowEngine.ensureSessionStepPromptDelivered(id),
+    invitation: async (identity, scope, source, target, token) => (await i18n.translatorForIdentity(identity, scope))('core.flow.continuationOffer', { source, target, token })
+  });
+  flowEngine.usePrivateContinuationAccess((id, chat, identity) => continuations.mayUseResumed(id, chat, identity));
   flowEngine.useNativeControlPolicy(() => runtimeConfig.cachedNativeControlPolicy());
   // Announced events whose card lags the plugin's latest details are published again after a restart and hourly.
   const sweepEventAnnouncements = () => void flowEngine.sweepEventAnnouncements()
@@ -1424,6 +1445,11 @@ async function main(): Promise<void> {
     getCurrentBotWid: () => transport.getCurrentBotWid(),
     getGroupParticipants: pluginGroupParticipants
   });
+  const stopCrewContactDelivery = startCrewContactDelivery(prisma, config.RUNTIME_BINDING_ID, {
+    accountId: config.WHATSAPP_ACCOUNT_ID, transport, actions: pluginActionExecutor, sourceEnabled: sourceContactSyncEnabled,
+    resolve: wid => identityAddresses.resolveStableIdentity(wid), contactLookupAddresses: identity => identityAddresses.contactLookupAddresses(identity)
+  }, id => pluginManager.getManifest(id), error => logger.warn({ error: describeRuntimeError(error) }, 'Crew contact delivery deferred'));
+
   pluginEventDispatcher = new PluginEventDispatcher({
     scopeSettings,
     crewWork,
@@ -1446,6 +1472,7 @@ async function main(): Promise<void> {
       scopeId => scopeSettings.isEnabled(plugin.manifest.pluginId, scopeId)),
     contactCapabilitiesFor: plugin => createPluginContactCapabilities({
       db: prisma, crewDb: prisma, bindingId: config.RUNTIME_BINDING_ID, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
+      sourceEnabled: sourceContactSyncEnabled,
       scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
       enabledFor: scopeId => scopeSettings.isEnabled(plugin.manifest.pluginId, scopeId),
       resolve: wid => identityAddresses.resolveStableIdentity(wid),
@@ -2193,8 +2220,54 @@ async function main(): Promise<void> {
     logger
   });
   let scopeTransferNoticeTimer: ReturnType<typeof setInterval> | undefined;
+  const recoverOperationalDuties = () => assignments.recover(async (input, work, route) => {
+    if (runtimeDraining || interactiveMessageOperations || !work.observedBindingId) return;
+    const botIdentityIds = currentBotIdentityId ? [currentBotIdentityId] : [];
+    if (input.kind === 'job') {
+      const job = await queue.getJob(input.jobId);
+      if (!job || job.timestamp !== input.queuedAt || job.data.type !== 'plugin.job'
+        || !await pluginEventDispatcher.hasOperationalHook(input.pluginId, 'onPluginJob')) return;
+      const payload = job.data.payload;
+      if (payload.commandConversation || payload.groupWid !== route.groupWid || payload.pluginId !== input.pluginId
+        || payload.scopeId && payload.scopeId !== route.scopeId && payload.scopeId !== route.botProfileId) return;
+      const status = await job.getState();
+      if (status !== 'completed' && status !== 'failed') return;
+      return () => pluginEventDispatcher.dispatchPluginJob({
+        pluginId: input.pluginId, jobName: payload.jobName, payload: payload.payload,
+        scopeId: route.scopeId, groupWid: route.groupWid, groupId: route.groupId, runAt: new Date(input.queuedAt)
+      }, { route, pluginId: input.pluginId });
+    }
+    if (input.kind === 'participant') {
+      if (input.event.chatId !== route.groupWid || !await pluginEventDispatcher.hasOperationalHook(input.pluginId, 'onParticipantChange')) return;
+      return () => pluginEventDispatcher.dispatchParticipantChange({ event: { ...input.event, timestamp: new Date(input.event.timestamp) },
+        botIdentityIds, receivedAt: new Date(input.observedAt) }, { route, pluginId: input.pluginId });
+    }
+    const message = await readOperationalArchive(prisma, work.observedBindingId, route.groupWid, input);
+    if (!message) return;
+    if (input.kind === 'message') {
+      if (!await pluginEventDispatcher.hasOperationalHook(input.pluginId, 'onMessage')) return;
+      return () => pluginEventDispatcher.dispatchMessage({
+        message, actorWid: message.authorWid, isCommandLike: message.body.trim().startsWith('/'), mentionsBot: false,
+        botIdentityId: currentBotIdentityId, receivedAt: new Date(input.observedAt)
+      }, { route, pluginId: input.pluginId });
+    }
+    const parsed = parseIncomingMessage(message, { hasActiveFlow: false });
+    if (parsed.type !== 'command') return;
+    const registered = router.groupRecoveryCommand(parsed.command);
+    if (!registered || registered.command !== input.command || registered.pluginId !== input.pluginId) return;
+    const actor = await router.resolveActor(message, transport);
+    return async () => {
+      await executeParsedCommand({
+        message, actor, command: parsed.command, commandRouter: router, transport, outbox, queue,
+        scopeId: route.scopeId, recoveredGroupDuty: true
+      });
+    };
+  });
   const deliverScopeTransferNotices = (): void => {
     if (runtimeDraining) return;
+    if (!interactiveMessageOperations) void recoverOperationalDuties()
+      .catch(error => logger.warn({ error: describeRuntimeError(error) }, 'Group duty recovery deferred'));
+    void continuations.scan().catch(error => logger.warn({ error: describeRuntimeError(error) }, 'Private continuation scan deferred'));
     void scopeTransferNotices.deliverPending().catch((error) => {
       logger.warn({ error: describeRuntimeError(error) }, 'Scope transfer notices failed');
     });
@@ -3145,6 +3218,7 @@ async function main(): Promise<void> {
       runtimeContext: () => pluginEventDispatcher.runtimeContextForPlugin(plugin.manifest.pluginId),
       contacts: createPluginContactCapabilities({
         db: prisma, crewDb: prisma, bindingId: config.RUNTIME_BINDING_ID, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
+      sourceEnabled: sourceContactSyncEnabled,
         scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
         enabledFor: scopeId => scopeSettings.isEnabled(plugin.manifest.pluginId, scopeId),
         resolve: wid => identityAddresses.resolveStableIdentity(wid),
@@ -3707,8 +3781,13 @@ async function main(): Promise<void> {
               pluginActionExecutor,
               pluginManifests: loadedPluginManifests,
               privateManagedTargetFlow,
-              routeGroupCommand: (message, command, run) => assignments.command(message.chatId, router.pluginOfCommand(command),
-                crewMessageWorkKey('command', message), run),
+              answerContinuation: (body, identity, chatId, received, sent) => continuations.answer(body, identity, chatId, received, sent),
+              routeGroupCommand: (message, command, run) => {
+                const registered = router.groupRecoveryCommand(command);
+                const reference = registered && operationalArchiveReference(message, receivedAt);
+                return assignments.command(message.chatId, router.pluginOfCommand(command), crewMessageWorkKey('command', message), run,
+                  registered && reference ? { kind: 'command', ...registered, ...reference } : undefined);
+              },
               leaveCommandToAnotherBot: async (groupMessage, command) => {
                 try {
                   const left = await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: groupMessage.chatId });
@@ -3917,6 +3996,7 @@ async function main(): Promise<void> {
         await assistantWorker?.close();
         await outboxWorker?.close();
         await transport.stop();
+        await stopCrewContactDelivery();
         await pluginEventDispatcher?.shutdown();
         await queue.close();
         await assistantContinuationQueue.close();

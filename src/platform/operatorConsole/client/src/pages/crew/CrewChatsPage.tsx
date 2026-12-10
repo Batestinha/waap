@@ -163,10 +163,10 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
         return <Tooltip title={<div>{contexts.map(context => <div key={context.label}>{context.label}</div>)}</div>}>
           <Tag className="crew-pill">{contexts.length} profiles</Tag></Tooltip>;
       } })),
-      ...(peopleOnly ? [{ title: 'Saved by', key: 'saved', render: (_: unknown, person: CrewPerson) => data.bots.filter(bot => person.savedBy?.includes(bot.bindingId)).map(bot => bot.name).join(', ') || '—' },
-        { title: 'Private inbound', key: 'inbound', render: (_: unknown, person: CrewPerson) => data.bots.filter(bot => person.privateInboundTo?.includes(bot.bindingId)).map(bot => bot.name).join(', ') || '—' }] : []),
+      ...(peopleOnly ? [{ title: 'Saved in WhatsApp', key: 'saved', render: (_: unknown, person: CrewPerson) => data.bots.filter(bot => person.savedBy?.includes(bot.bindingId)).map(bot => bot.name).join(', ') || '—' },
+        { title: 'Wrote privately to', key: 'inbound', render: (_: unknown, person: CrewPerson) => data.bots.filter(bot => person.privateInboundTo?.includes(bot.bindingId)).map(bot => bot.name).join(', ') || '—' }] : []),
       ...(compact ? [] : [{ title: 'Asked which', key: 'asked', render: (_: unknown, person: CrewPerson) => <Typography.Text type="secondary">{person.asked ? 'Answered' : '—'}</Typography.Text> }])
-    ]} locale={{ emptyText: 'No private chats with a profile yet.' }} />;
+    ]} locale={{ emptyText: peopleOnly ? 'No people match these filters.' : 'No private conversations with a profile yet.' }} />;
 
   const panel = selectedChat || selectedPerson ? <aside className="crew-chat-panel" aria-label="Selected chat">
     <div className="crew-chat-panel-head">
@@ -176,6 +176,11 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
       </div>
       <Button type="text" icon={<X size={18} />} aria-label="Close" onClick={close} />
     </div>
+    {selectedPerson ? <dl className="person-contact-evidence">
+      <div><dt>Saved in WhatsApp by</dt><dd>{data.bots.filter(bot => selectedPerson.savedBy.includes(bot.bindingId)).map(bot => bot.name).join(', ') || 'No observed save'}</dd></div>
+      <div><dt>Primary phone address book</dt><dd>No device readback available</dd></div>
+      <div><dt>Wrote privately to</dt><dd>{data.bots.filter(bot => selectedPerson.privateInboundTo.includes(bot.bindingId)).map(bot => bot.name).join(', ') || 'No recorded inbound message'}</dd></div>
+    </dl> : null}
     <Tabs items={[
       { key: 'profiles', label: selectedChat ? 'Who answers' : 'Bot Profiles', children: selectedChat
         ? <Space direction="vertical" className="full-width">
@@ -208,7 +213,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     <Space wrap className="crew-filters">
       <Input.Search allowClear aria-label="Search chats and people" placeholder="Search chats and people" value={query} onChange={event => setQuery(event.target.value)} style={{ width: 300 }} />
       {peopleOnly && <>
-        {([{ key:'savedBy', label:'Saved by', value:savedBy }, { key:'inboundTo', label:'Wrote privately to', value:inboundTo }]).map(field =>
+        {([{ key:'savedBy', label:'Saved in WhatsApp by', value:savedBy }, { key:'inboundTo', label:'Wrote privately to', value:inboundTo }]).map(field =>
           <Select key={field.key} aria-label={field.label} placeholder={field.label} allowClear value={field.value || undefined}
             options={data.bots.map(bot => ({ value:bot.bindingId, label:bot.name }))} onChange={value => updateQuery(field.key, value ?? '')} />)}
         <Select aria-label="Profile source" placeholder="Profile source" allowClear value={profileSource || undefined}

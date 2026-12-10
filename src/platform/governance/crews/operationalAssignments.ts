@@ -1,13 +1,17 @@
-import type { OperationalAssignment, Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type OperationalAssignment, type OperationalWork, type PrismaClient } from '@prisma/client';
 import type { PaceOutlookReader } from '../../transport/paceOutlook';
 import { withScopeClockContext } from '../scopes/scopeClockContext';
-import { cachedProfilesMode } from '../units/unitResolver';
+import { cachedProfilesMode, readProfilesMode } from '../units/unitResolver';
 import { CREWS_SETTING_KEY, crewRoleOf, readCrews, type CrewDocument } from './crewRegistry';
 import { crewMembers, rankCrewBots, CREW_CLAIM_STEP_MS } from './crewWork';
+import { operationalRecoverySchema, type OperationalRecovery } from './operationalWorkRecovery';
 
 type Db = Pick<PrismaClient, '$transaction' | 'botSetting' | 'groupRegistry' | 'unitChat' | 'dismantledChat' | 'operationalAssignment' | 'operationalWork' | 'pluginInstance'>;
 type Source = { bindingId: string; profileId: string; directlyAttached: boolean };
 const LEASE_MS = 30_000;
+const RECOVERY_MS = 30 * 60_000;
+const RECOVERY_BATCH = 24;
+const ABANDONED_EXECUTION_MS = 15 * 60_000;
 
 export function assignmentMembers(assignment: Pick<OperationalAssignment, 'routeKind' | 'routeId'>, document: CrewDocument): string[] {
   if (assignment.routeKind === 'solo') return [assignment.routeId];
@@ -29,12 +33,14 @@ export interface OperationalRoute {
   starts?: Promise<Map<string, number>>;
   scopeId: string; botProfileId: string; groupId: string; groupWid: string;
   managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
-  candidates: Array<{ bindingId: string; accountId: string; preferred: boolean }>;
+  candidates: Array<{ bindingId: string; accountId: string; preferred: boolean; verified: boolean }>;
 }
 interface Fence { id: string; assignmentId: string; fence: number; revision: number }
 
 export class OperationalAssignments {
   private readonly mode: ReturnType<typeof cachedProfilesMode>;
+  private recovering = false;
+  private recoveryAfterId: string | undefined;
   constructor(private readonly db: Db, private readonly actorId: string, private readonly outlook?: PaceOutlookReader) {
     this.mode = cachedProfilesMode(db);
   }
@@ -43,7 +49,7 @@ export class OperationalAssignments {
   async routes(chatId: string): Promise<OperationalRoute[] | null> {
     if (!(await this.mode()).v2) return null;
     const [groups, unit, dismantled, document, assignments] = await Promise.all([
-      this.db.groupRegistry.findMany({ where: { chatId, enrollmentStatus: 'ENROLLED' },
+      this.db.groupRegistry.findMany({ where: { chatId, enrollmentStatus: 'ENROLLED', whatsAppDeparture: null },
         select: { id: true, runtimeBindingId: true, standsAside: true, managementMode: true,
           binding: { select: { whatsAppAccountId: true, desiredRunning: true, whatsAppSession: { select: { state: true } } } },
           communityMetadata: { select: { isCommunity: true } },
@@ -74,53 +80,80 @@ export class OperationalAssignments {
         if (!members.includes(group.runtimeBindingId) || group.standsAside || !group.binding.desiredRunning || group.binding.whatsAppSession.state !== 'READY') return [];
         const cap = group.capabilitySnapshots[0];
         const preferred = group.chatProfiles[0]?.botProfileId === assignment.profileId;
-        if (cap?.botIsMember === false || !preferred && (!cap?.canSend || !cap.botIsMember || group.managementMode === 'MANAGE' && !cap.botIsAdmin)) return [];
-        return [{ bindingId: group.runtimeBindingId, accountId: group.binding.whatsAppAccountId, preferred }];
+        const verified = Boolean(cap?.botIsMember && cap.canSend && (group.managementMode !== 'MANAGE' || cap.botIsAdmin));
+        if (cap?.botIsMember === false || cap?.canSend === false || !preferred && !verified) return [];
+        return [{ bindingId: group.runtimeBindingId, accountId: group.binding.whatsAppAccountId, preferred, verified }];
       });
-      if (!candidates.some(candidate => candidate.bindingId === this.actorId)) return [];
       return [{ assignment, observedAt, candidates, scopeId: unit?.unitId ?? assignment.profileId, botProfileId: assignment.profileId,
         groupId: self.id, groupWid: chatId, managementMode: self.managementMode }];
     });
   }
 
   /** Revalidate membership and revision under the same locks used when changing either. */
-  private async current(tx: Prisma.TransactionClient, route: OperationalRoute) {
+  private async current(tx: Prisma.TransactionClient, route: OperationalRoute, ready: boolean, requireVerified = false) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
     const [assignment] = await tx.$queryRaw<OperationalAssignment[]>`SELECT * FROM "OperationalAssignment" WHERE id = ${route.assignment.id} FOR SHARE`;
-    if (!assignment?.active || assignment.revision !== route.assignment.revision
+    if (!(await readProfilesMode(tx)).v2 || !assignment?.active || assignment.revision !== route.assignment.revision
       || !assignmentMembers(assignment, await readCrews(tx)).includes(this.actorId)) return false;
-    const group = await tx.groupRegistry.findFirst({ where: { id: route.groupId, runtimeBindingId: this.actorId,
-      enrollmentStatus: 'ENROLLED', standsAside: false, binding: { desiredRunning: true, whatsAppSession: { state: 'READY' } } },
-      select: { capabilitySnapshots: { take: 1, orderBy: { checkedAt: 'desc' }, select: { botIsMember: true, canSend: true, botIsAdmin: true } } } });
-    if (!group || await tx.dismantledChat.findUnique({ where: { chatId: route.groupWid }, select: { chatId: true } })) return false;
+    const [group, unit, dismantled] = await Promise.all([
+      tx.groupRegistry.findFirst({ where: { id: route.groupId, runtimeBindingId: this.actorId, chatId: route.groupWid,
+        enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
+        ...(ready ? { binding: { desiredRunning: true, whatsAppSession: { state: 'READY' } } } : {}) },
+        select: { managementMode: true,
+          chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true } },
+          capabilitySnapshots: { take: 1, orderBy: { checkedAt: 'desc' }, select: { botIsMember: true, canSend: true, botIsAdmin: true } } } }),
+      tx.unitChat.findUnique({ where: { chatId: route.groupWid }, select: { unitId: true } }),
+      tx.dismantledChat.findUnique({ where: { chatId: route.groupWid }, select: { chatId: true } })
+    ]);
+    if (!group || dismantled || group.managementMode !== route.managementMode || (unit?.unitId ?? assignment.profileId) !== route.scopeId) return false;
     const caps = group.capabilitySnapshots[0];
-    const preferred = route.candidates.some(candidate => candidate.bindingId === this.actorId && candidate.preferred);
-    if (!preferred && (!caps?.botIsMember || !caps.canSend || route.managementMode === 'MANAGE' && !caps.botIsAdmin)) return false;
-    return caps?.botIsMember !== false;
+    if (!ready) return caps?.botIsMember !== false;
+    const preferred = group.chatProfiles[0]?.botProfileId === assignment.profileId;
+    if (requireVerified || !preferred) return Boolean(caps?.botIsMember && caps.canSend && (group.managementMode !== 'MANAGE' || caps.botIsAdmin));
+    return caps?.botIsMember !== false && caps?.canSend !== false;
 
   }
 
-  async lease(route: OperationalRoute, workKey: string): Promise<Fence | null> {
+  private async remember(route: OperationalRoute, workKey: string, input: OperationalRecovery) {
+    const parsed = operationalRecoverySchema.safeParse(input);
+    if (!parsed.success) return;
+    await this.db.$transaction(async tx => {
+      if (!await this.current(tx, route, false)) return;
+      await tx.operationalWork.createMany({ data: [{ assignmentId: route.assignment.id, workKey,
+        observedBindingId: this.actorId, observedRevision: route.assignment.revision, observedScopeId: route.scopeId,
+        recoveryJson: parsed.data as Prisma.InputJsonObject, expiresAt: new Date(route.observedAt + RECOVERY_MS),
+        localReplayOnly: input.kind === 'job' }], skipDuplicates: true });
+    });
+  }
+
+  async lease(route: OperationalRoute, workKey: string, input?: OperationalRecovery, recovering = false): Promise<Fence | null> {
+    if (input) await this.remember(route, workKey, input);
     const now = route.observedAt;
+    const candidates = route.candidates.filter(candidate => !recovering || candidate.verified);
+    if (!candidates.some(candidate => candidate.bindingId === this.actorId)) return null;
     route.starts ??= Promise.all(route.candidates.map(async member => [member.bindingId,
       this.outlook ? await this.outlook(member.accountId, 'groupMessage', 1, now).then(result => result.startAt, () => Infinity) : now] as const)).then(entries => new Map(entries));
     const starts = await route.starts;
-    const members = route.candidates.map(member => member.bindingId);
+    const members = candidates.map(member => member.bindingId);
     const ranked = rankCrewBots({ members, eligible: new Set(members), mode: 'synergetic', workKey, startAt: starts, now });
-    const preferred = new Set(route.candidates.filter(member => member.preferred && (starts.get(member.bindingId) ?? Infinity) <= now + CREW_CLAIM_STEP_MS).map(member => member.bindingId));
+    const preferred = new Set(candidates.filter(member => member.preferred && (starts.get(member.bindingId) ?? Infinity) <= now + CREW_CLAIM_STEP_MS).map(member => member.bindingId));
     ranked.sort((a, b) => Number(preferred.has(b)) - Number(preferred.has(a)));
     const rank = ranked.indexOf(this.actorId);
-    if (rank < 0 || !Number.isFinite(starts.get(this.actorId))) return null;
+    const start = starts.get(this.actorId) ?? Infinity;
+    if (rank < 0 || !Number.isFinite(start) || (input || recovering) && start > now + 30_000) return null;
     const wait = now + rank * CREW_CLAIM_STEP_MS - Date.now();
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
     return this.db.$transaction(async tx => {
-      if (!await this.current(tx, route)) return null;
+      if (!await this.current(tx, route, true, recovering)) return null;
       const assignmentId = route.assignment.id;
       const revision = route.assignment.revision;
       const at = new Date();
-      await tx.operationalWork.createMany({ data: [{ assignmentId, workKey }], skipDuplicates: true });
-      const result = await tx.operationalWork.updateMany({ where: { assignmentId, workKey, OR: [
-        { state: 'WAITING' }, { state: 'LEASED', leaseUntil: { lt: at } }, { state: 'LEASED', revision: { not: revision } }
+      if (!recovering) await tx.operationalWork.createMany({ data: [{ assignmentId, workKey }], skipDuplicates: true });
+      const observed = { observedRevision: revision, observedScopeId: route.scopeId, expiresAt: { gt: at } };
+      const result = await tx.operationalWork.updateMany({ where: { assignmentId, workKey, AND: [
+        { OR: [observed, ...(!recovering ? [{ observedRevision: null }] : [])] },
+        { OR: [{ localReplayOnly: false }, { observedBindingId: this.actorId }] },
+        { OR: [{ state: 'WAITING' }, { state: 'LEASED', leaseUntil: { lt: at } }, { state: 'LEASED', revision: { not: revision } }] }
       ] }, data: { actorId: this.actorId, revision, state: 'LEASED', fence: { increment: 1 }, leaseUntil: new Date(at.getTime() + LEASE_MS) } });
       if (!result.count) return null;
       const row = await tx.operationalWork.findUniqueOrThrow({ where: { assignmentId_workKey: { assignmentId, workKey } }, select: { id: true, fence: true } });
@@ -128,17 +161,20 @@ export class OperationalAssignments {
     });
   }
 
-  async begin(route: OperationalRoute, lease: Fence): Promise<boolean> {
+  async begin(route: OperationalRoute, lease: Fence, recovering = false): Promise<boolean> {
+    if (lease.assignmentId !== route.assignment.id || lease.revision !== route.assignment.revision) return false;
     return this.db.$transaction(async tx => {
-      if (!await this.current(tx, route)) return false;
+      if (!await this.current(tx, route, true, recovering)) return false;
+      const now = new Date();
       const row = await tx.operationalWork.updateMany({ where: { id: lease.id, fence: lease.fence, actorId: this.actorId,
-        revision: lease.revision, state: 'LEASED', leaseUntil: { gt: new Date() } }, data: { state: 'EXECUTING', leaseUntil: null } });
+        revision: lease.revision, state: 'LEASED', leaseUntil: { gt: now }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        data: { state: 'EXECUTING', leaseUntil: null } });
       return row.count === 1;
     });
   }
 
   /** A command is one request even when two profiles declare its plugin. Keep the chosen duty stable on every reader. */
-  async command(chatId: string, pluginId: string | undefined, workKey: string, run: (scopeId: string) => Promise<void>): Promise<boolean> {
+  async command(chatId: string, pluginId: string | undefined, workKey: string, run: (scopeId: string) => Promise<void>, input?: OperationalRecovery): Promise<boolean> {
     const routes = await this.routes(chatId);
     if (routes === null) return false;
     const all = await this.db.operationalAssignment.findMany({ where: { targetKind: { in: ['group', 'community'] }, targetId: chatId, active: true },
@@ -150,19 +186,74 @@ export class OperationalAssignments {
     if (!selected) return false;
     const route = routes.find(row => row.assignment.id === selected.id);
     if (!route) return true;
-    const lease = await this.lease(route, workKey);
-    if (!lease || !await this.begin(route, lease)) return true;
+    await this.execute(route, workKey, () => run(route.scopeId), input);
+    return true;
+  }
+
+  private async execute(route: OperationalRoute, workKey: string, run: () => Promise<void>, input?: OperationalRecovery, recovering = false) {
+    const lease = await this.lease(route, workKey, input, recovering);
+    if (!lease || !await this.begin(route, lease, recovering)) return;
     try {
-      await withScopeClockContext({ scopeId: route.scopeId, botProfileId: route.botProfileId, groupWid: chatId }, () => run(route.scopeId));
+      await withScopeClockContext({ scopeId: route.scopeId, botProfileId: route.botProfileId, groupWid: route.groupWid }, run);
     } catch (error) {
       await this.finish(lease, 'UNCERTAIN');
       throw error;
     }
     await this.finish(lease, 'DONE');
-    return true;
   }
 
   async finish(lease: Fence, state: 'DONE' | 'UNCERTAIN') {
-    await this.db.operationalWork.updateMany({ where: { id: lease.id, fence: lease.fence, actorId: this.actorId, state: 'EXECUTING' }, data: { state } });
+    await this.db.operationalWork.updateMany({ where: { id: lease.id, fence: lease.fence, actorId: this.actorId,
+      state: state === 'DONE' ? { in: ['EXECUTING', 'UNCERTAIN'] } : 'EXECUTING' }, data: { state, recoveryJson: Prisma.DbNull } });
+  }
+
+  async recover(prepare: (input: OperationalRecovery, work: OperationalWork, route: OperationalRoute) => Promise<(() => Promise<void>) | undefined>) {
+    if (this.recovering) return;
+    this.recovering = true;
+    try {
+      if (!(await this.mode()).v2) return;
+      const crew = crewRoleOf(await readCrews(this.db), this.actorId)?.crew;
+      const duty: Prisma.OperationalAssignmentWhereInput = { OR: [{ routeKind: 'solo', routeId: this.actorId },
+        ...(crew ? [{ routeKind: 'crew', routeId: crew.id }] : [])] };
+      const now = new Date();
+      const abandoned = { state: 'EXECUTING', updatedAt: { lte: new Date(+now - ABANDONED_EXECUTION_MS) } };
+      const expired = { state: { in: ['WAITING', 'LEASED'] }, expiresAt: { lte: now } };
+      for (const [condition, state] of [[{ assignment: duty, ...abandoned }, 'UNCERTAIN'], [expired, 'EXPIRED']] as const) {
+        const rows = await this.db.operationalWork.findMany({ where: condition,
+          select: { id: true }, orderBy: { id: 'asc' }, take: RECOVERY_BATCH });
+        if (rows.length) await this.db.operationalWork.updateMany({ where: { id: { in: rows.map(row => row.id) }, ...condition },
+          data: { state, leaseUntil: null, recoveryJson: Prisma.DbNull } });
+      }
+      const waiting = await this.db.operationalWork.findMany({ where: { assignment: { ...duty, active: true },
+        expiresAt: { gt: now }, ...(this.recoveryAfterId ? { id: { gt: this.recoveryAfterId } } : {}), AND: [
+          { OR: [{ state: 'WAITING' }, { state: 'LEASED', leaseUntil: { lte: now } }] },
+          { OR: [{ localReplayOnly: false }, { observedBindingId: this.actorId }] }
+        ] },
+        include: { assignment: true }, orderBy: { id: 'asc' }, take: RECOVERY_BATCH });
+      this.recoveryAfterId = waiting.length === RECOVERY_BATCH ? waiting.at(-1)?.id : undefined;
+      const routes = new Map<string, OperationalRoute[] | null>();
+      let firstError: unknown;
+      for (const work of waiting) {
+        try {
+          if (work.assignment.revision !== work.observedRevision || !work.observedBindingId) continue;
+          if (!routes.has(work.assignment.targetId)) routes.set(work.assignment.targetId, await this.routes(work.assignment.targetId));
+          const route = routes.get(work.assignment.targetId)?.find(route => route.assignment.id === work.assignmentId
+            && route.assignment.revision === work.observedRevision && route.scopeId === work.observedScopeId);
+          if (!route?.candidates.some(candidate => candidate.bindingId === this.actorId && candidate.verified)) continue;
+          const parsed = operationalRecoverySchema.safeParse(work.recoveryJson);
+          if (!parsed.success || (parsed.data.kind === 'job' && work.observedBindingId !== this.actorId)) continue;
+          if (parsed.data.pluginId && !await this.db.pluginInstance.findUnique({ where: {
+            pluginId_botProfileId: { botProfileId: route.botProfileId, pluginId: parsed.data.pluginId }
+          }, select: { enabled: true } }).then(row => row?.enabled)) continue;
+          const run = await prepare(parsed.data, work, route);
+          if (run) await this.execute(route, work.workKey, run, undefined, true);
+        } catch (error) {
+          firstError ??= error;
+        }
+      }
+      if (firstError) throw firstError;
+    } finally {
+      this.recovering = false;
+    }
   }
 }

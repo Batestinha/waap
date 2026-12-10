@@ -49,6 +49,7 @@ export const registryPluginVersionSchema = z.object({
   dataVersion: z.string().min(1).optional(),
   aiTasks: pluginAiTasksSchema.optional(),
   scopeClock: scopeClockMetadataSchema.optional(),
+  crewCollection: z.boolean().optional(),
   configuration: pluginConfigurationMetadataSchema.optional(),
   consoleOperations: z.array(pluginConsoleOperationDeclarationSchema).optional(),
   source: registrySourceSchema,

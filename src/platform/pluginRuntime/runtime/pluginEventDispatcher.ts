@@ -1,4 +1,5 @@
 import type { OperationalAssignments, OperationalRoute } from '../../governance/crews/operationalAssignments';
+import { operationalArchiveReference, type OperationalRecovery } from '../../governance/crews/operationalWorkRecovery';
 import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
 import { crewMessageWorkKey, type CrewWorkArbiter } from '../../governance/crews/crewWork';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../governance/units/privateContextResolver';
@@ -354,6 +355,17 @@ export interface DispatchPluginJobInput {
   groupWid?: string | undefined;
   runAt?: Date | undefined;
   receivedAt?: Date | undefined;
+  queuedJob?: { id: string; timestamp: number; bindingId: string } | undefined;
+}
+
+interface OperationalReplay {
+  route: OperationalRoute;
+  pluginId: string;
+}
+
+function operationalDispatchScope(route: OperationalRoute, live: boolean): DispatchScope {
+  return { scopeId: route.scopeId, botProfileId: route.botProfileId, groupId: route.groupId, groupWid: route.groupWid,
+    managementMode: route.managementMode, ...(live ? { operationalRoute: route } : {}) };
 }
 
 export interface DispatchGroupDismantledInput {
@@ -666,18 +678,24 @@ export class PluginEventDispatcher {
 
   private async operationalGroupScopes(chatId: string) {
     const routes = await this.deps.assignments?.routes(chatId);
-    return routes?.map(route => ({ scopeId: route.scopeId, botProfileId: route.botProfileId,
-      groupId: route.groupId, groupWid: route.groupWid, managementMode: route.managementMode, operationalRoute: route }));
+    return routes?.map(route => operationalDispatchScope(route, true));
   }
 
-  async dispatchMessage(input: DispatchPluginMessageInput): Promise<void> {
+  async hasOperationalHook(pluginId: string, hook: HookName): Promise<boolean> {
+    await this.initialize();
+    return this.acceptingDispatches && typeof this.hooks.get(pluginId)?.[hook] === 'function';
+  }
+
+  async dispatchMessage(input: DispatchPluginMessageInput, replay?: OperationalReplay): Promise<void> {
     const actor = await this.resolveMessageActor(input);
     if (input.message.context === 'private') {
       await this.dispatchPrivateMessage(input, actor);
       return;
     }
-    const routed = await this.operationalGroupScopes(input.message.chatId);
+    const routed = replay ? [operationalDispatchScope(replay.route, false)] : await this.operationalGroupScopes(input.message.chatId);
     const scopes = routed ?? await this.resolveGroupScopes(input.message.chatId);
+    const reference = replay || input.mentionsBot || input.isQuoteReplyToBot ? undefined
+      : operationalArchiveReference(input.message, input.receivedAt ?? new Date());
     await this.dispatchToPlugins({
       subscription: 'message',
       hookName: 'onMessage',
@@ -685,6 +703,8 @@ export class PluginEventDispatcher {
       skipPluginIds: routed ? new Set() : await this.pluginsLeftToCrew(input.message),
       actorIdentityId: actor.identityAddress!.identityId!,
       sourceMessage: input.message,
+      ...(replay ? { targetPluginId: replay.pluginId, throwOnHookError: true, operationalReplay: true } : {}),
+      ...(reference ? { recovery: (pluginId: string): OperationalRecovery => ({ kind: 'message', ...reference, pluginId }) } : {}),
       buildEvent: (plugin, scope): PluginMessageEvent => ({
         pluginId: plugin.manifest.pluginId,
         scopeId: scope.scopeId,
@@ -825,7 +845,7 @@ export class PluginEventDispatcher {
     };
   }
 
-  async dispatchParticipantChange(input: DispatchPluginParticipantChangeInput): Promise<void> {
+  async dispatchParticipantChange(input: DispatchPluginParticipantChangeInput, replay?: OperationalReplay): Promise<void> {
     const identityBySourceWid = new Map<string, Promise<StableIdentityAddressResolution>>();
     const resolveIdentityOnce = (wid: string): Promise<StableIdentityAddressResolution> => {
       const sourceWid = wid.trim();
@@ -846,9 +866,10 @@ export class PluginEventDispatcher {
       ? input.event.timestamp
       : receivedAt;
     const botIdentityIds = [...new Set(input.botIdentityIds.map((identityId) => identityId.trim()).filter(Boolean))];
-    const scopes = await this.operationalGroupScopes(input.event.chatId) ?? await this.resolveGroupScopes(input.event.chatId);
+    const scopes = replay ? [operationalDispatchScope(replay.route, false)]
+      : await this.operationalGroupScopes(input.event.chatId) ?? await this.resolveGroupScopes(input.event.chatId);
     const affectedIdentityIds = affectedIdentities.map((identity) => identity.identityId);
-    if (input.event.action === 'membership_request') {
+    if (!replay && input.event.action === 'membership_request') {
       // Attribute names only: they show what WhatsApp reports about a request without logging who.
       this.deps.logger.info({ chatId: input.event.chatId, requestMethod: input.event.requestMethod ?? null,
         requestAttributeKeys: input.event.requestAttributeKeys ?? [], hasActor: Boolean(input.event.actorWid) }, 'Group membership request received');
@@ -857,7 +878,7 @@ export class PluginEventDispatcher {
       });
     }
     // Plugins are told how each person arrived: joined, added, or let in on request (the transports don't say).
-    const action = await arrivalAction({
+    const action = replay ? input.event.action : await arrivalAction({
       action: input.event.action,
       chatId: input.event.chatId,
       actorIdentityId: actorIdentity?.identityId,
@@ -871,6 +892,16 @@ export class PluginEventDispatcher {
       hookName: 'onParticipantChange',
       workKey: 'participant:' + input.event.id,
       scopes,
+      ...(replay ? { targetPluginId: replay.pluginId, throwOnHookError: true, operationalReplay: true } : {
+        recovery: (pluginId: string): OperationalRecovery => ({
+          kind: 'participant', pluginId, observedAt: receivedAt.toISOString(), event: {
+            id: input.event.id, chatId: input.event.chatId, affectedWids: input.event.affectedWids, action,
+            timestamp: occurredAt.toISOString(),
+            ...(input.event.actorWid ? { actorWid: input.event.actorWid } : {}),
+            ...(input.event.requestMethod ? { requestMethod: input.event.requestMethod } : {})
+          }
+        })
+      }),
       ...(actorIdentity ? { actorIdentityId: actorIdentity.identityId } : {}),
       buildEvent: (plugin, scope): PluginParticipantChangeEvent => ({
         pluginId: plugin.manifest.pluginId,
@@ -1053,12 +1084,20 @@ export class PluginEventDispatcher {
     });
   }
 
-  async dispatchPluginJob(input: DispatchPluginJobInput): Promise<void> {
+  async dispatchPluginJob(input: DispatchPluginJobInput, replay?: OperationalReplay): Promise<void> {
     // BullMQ keeps the original job ID, payload, dedupe key and retry count across the rename.
     const pluginId = dispatchedJobPluginId(input.pluginId, input.jobName,
       (candidate) => this.deps.plugins.some(plugin => plugin.manifest.pluginId === candidate));
     if (pluginId !== input.pluginId) input = { ...input, pluginId };
-    const scopes = await this.resolveJobScopes(input);
+    const groupJob = input.groupWid && input.queuedJob ? input.queuedJob : undefined;
+    const operational = replay ? [operationalDispatchScope(replay.route, false)]
+      : groupJob ? await this.operationalGroupScopes(input.groupWid!) : undefined;
+    let scopes = operational?.filter(scope => !input.scopeId || scope.scopeId === input.scopeId || scope.botProfileId === input.scopeId)
+      ?? await this.resolveJobScopes(input);
+    if (operational && input.scopeId && scopes.length > 1) {
+      const profile = (await this.deps.scopeResolver.resolveScope(input.scopeId))?.botProfileId;
+      scopes = scopes.filter(scope => profile && scope.botProfileId === profile);
+    }
     if (input.scopeId && !scopes.length) {
       // Bot Profiles v2: this bot acts in no chat of the unit. Its plugin databases may hold a stale copy of another
       // bot's unit data; running the job would show the plugin a disabled or unknown unit and let it clean up real data.
@@ -1072,7 +1111,12 @@ export class PluginEventDispatcher {
       scopes,
       targetPluginId: input.pluginId,
       targetJobName: input.jobName,
+      ...(groupJob && !replay && operational ? {
+        workKey: 'job:' + groupJob.bindingId + ':' + groupJob.id + ':' + groupJob.timestamp,
+        recovery: (pluginId: string): OperationalRecovery => ({ kind: 'job', jobId: groupJob.id, queuedAt: groupJob.timestamp, pluginId })
+      } : {}),
       throwOnHookError: true,
+      ...(replay ? { operationalReplay: true } : {}),
       buildEvent: (plugin, scope): PluginJobEvent => ({
         pluginId: plugin.manifest.pluginId,
         scopeId: scope.scopeId,
@@ -1144,6 +1188,8 @@ export class PluginEventDispatcher {
     throwOnHookError?: boolean | undefined;
     sourceMessage?: NormalizedMessage | undefined;
     workKey?: string | undefined;
+    recovery?: (pluginId: string) => OperationalRecovery;
+    operationalReplay?: boolean;
     /** Plugins another crew bot handles this for. */
     skipPluginIds?: ReadonlySet<string> | undefined;
     buildEvent(plugin: BotPlugin, scope: DispatchScope): Event;
@@ -1210,7 +1256,7 @@ export class PluginEventDispatcher {
         const route = scope.operationalRoute;
         const assignments = this.deps.assignments;
         const workKey = input.sourceMessage ? crewMessageWorkKey(`message:${pluginId}`, input.sourceMessage) : input.workKey && `${input.workKey}:${pluginId}`;
-        const lease = assignments && route && workKey ? await assignments.lease(route, workKey) : null;
+        const lease = assignments && route && workKey ? await assignments.lease(route, workKey, input.recovery?.(pluginId)) : null;
         if (route && (!lease || !assignments || !await assignments.begin(route, lease))) continue;
         try {
           if (configResolution?.kind === 'invalid-config') {
@@ -1228,7 +1274,7 @@ export class PluginEventDispatcher {
             ? await this.deps.services.runWithInstalledJob(pluginId, input.targetJobName, invokeHook)
             : await invokeHook();
           const actions = normalizeActions(hookResult);
-          await withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => this.deps.actionExecutor.executeMany({
+          const outcomes = await withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => this.deps.actionExecutor.executeMany({
             pluginId,
             manifest: plugin.manifest,
             scopeId: scope.scopeId,
@@ -1239,6 +1285,9 @@ export class PluginEventDispatcher {
             ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
             actions
           })));
+          if ((lease || input.operationalReplay) && outcomes?.some(outcome => outcome.status === 'failed')) {
+            throw new Error('Some group duty effects could not be confirmed.');
+          }
           if (lease) await assignments!.finish(lease, 'DONE');
         } catch (error) {
           if (lease) await assignments!.finish(lease, 'UNCERTAIN');

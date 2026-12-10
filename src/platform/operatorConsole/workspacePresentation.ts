@@ -21,7 +21,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'plugin-catalog': { workspace: 'plugins', label: 'Library & WABS', order: 20 },
   'group-control-traffic': { workspace: 'accounts', label: 'Delivery', order: 30 },
   'ai-routing': { workspace: 'settings', label: 'AI Routing', order: 31.5 },
-  'platform-language': { workspace: 'settings', label: 'Language', order: 31 },
+  'platform-language': { workspace: 'accounts', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'accounts', label: 'Bot defaults', order: 32 },
   scopes: { workspace: 'bots', label: 'Bot Profiles', order: 24 },
   crews: { workspace: 'bots', label: 'Roster', order: 1 },
@@ -52,7 +52,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'group-control-traffic' ? { title: 'Delivery', description: 'How quickly the bot works on WhatsApp, and which messages it marks as read.' } : {}),
       ...(page.id === 'platform-messages' ? { title: 'Bot replies', description: 'The words the bot uses in its own replies and notices.' } : {}),
       ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
-      ...(['chat-archive', 'group-control-traffic', 'platform-messages'].includes(page.id) ? { contextPicker: 'account' as const } : {}),
+      ...(['chat-archive', 'group-control-traffic', 'platform-messages', 'platform-language'].includes(page.id) ? { contextPicker: 'account' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
       ...(['groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
       ...(page.id === 'scopes' ? { title: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'The settings a bot uses in its chats: plugins, language, timezone, archive policy and AI.' } : {}),
@@ -82,9 +82,12 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   if (overview) presented.push({ ...overview, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
     path: '/operations/work', routeAliases: [], renderer: 'workQueues', rendererOptions: {}, order: 40.25 });
   const language=presented.find(page => page.id === 'platform-language');
-  if (language) presented.push({ ...language, id: 'installation-general', title: 'Installation', navLabel: 'General',
-    description: 'Installation-wide profile settings.', path: '/installation/general', routeAliases: [],
-    workspace: workspaces.settings, navHidden: false, defaultPage: false, renderer: 'installation', order: 1, rendererOptions: {} });
-  if(language)presented.push({...language,id:'language-packs',title:'Language packs',description:'Generate, check and install translation packs for the bot.',navLabel:'Language packs',path:'/installation/language-packs',routeAliases:[{path:'/operations/language-packs'}],workspace:workspaces.settings,navHidden:false,defaultPage:false,order:42,rendererOptions:{...language.rendererOptions,mode:'tools'}});
+  if (language) {
+    const { contextPicker: _picker, ...installation } = language;
+    presented.push({ ...installation, id: 'installation-general', title: 'Installation', navLabel: 'General',
+      description: 'Installation-wide profile settings.', path: '/installation/general', routeAliases: [],
+      workspace: workspaces.settings, navHidden: false, defaultPage: false, renderer: 'installation', order: 1, rendererOptions: {} });
+  }
+  if(language)presented.push({...language,id:'language-packs',title:'Language packs',description:'Generate, check and install translation packs for the bot.',navLabel:'Language packs',path:'/accounts/language-packs',routeAliases:[{path:'/operations/language-packs'},{path:'/installation/language-packs'}],workspace:workspaces.accounts,contextPicker:'account',navHidden:false,defaultPage:false,order:42,rendererOptions:{...language.rendererOptions,mode:'tools'}});
   return {...module,pages:presented};
 }

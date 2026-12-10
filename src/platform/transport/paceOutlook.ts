@@ -32,6 +32,8 @@ export interface PaceOutlookDeps {
   groupCooldown?: Pick<GroupControlCooldownStore, 'read'> | undefined;
   /** Calls of a kind already waiting on the account (its outbox, its deferred actions); 0 when not given. */
   queued?: ((accountId: string, paceClass: PaceClass) => Promise<number>) | undefined;
+  /** Continuation decisions require positive evidence of pace and honor a hold on either private account. */
+  requirePrivateSafetyState?: boolean | undefined;
 }
 
 const GROUP_CLASSES: ReadonlySet<PaceClass> = new Set<PaceClass>(['lookup', 'groupChange', 'groupCreate', 'contactSave']);
@@ -58,7 +60,13 @@ export function createPaceOutlook(deps: PaceOutlookDeps): PaceOutlookReader {
     const state = await (deps.messagePace.peek
       ? deps.messagePace.peek(accountId)
       : deps.messagePace.update(accountId, (current) => ({ state: current, result: current })))
-      .catch(() => emptyPrivateMessageSafetyState());
+      .catch((error: unknown) => {
+        if (deps.requirePrivateSafetyState) throw error;
+        return emptyPrivateMessageSafetyState();
+      });
+    if (deps.requirePrivateSafetyState && paceClass !== 'groupMessage' && (state.pauseUntil ?? 0) > now) {
+      return { queued, startAt: state.pauseUntil!, doneAt: state.pauseUntil!, pausedUntil: state.pauseUntil };
+    }
     const forecast = messageOutlook(state, policy, paceClass as 'groupMessage' | 'privateKnown' | 'privateNew', queued, calls, now);
     if (paceClass !== 'privateNew') return forecast;
     // A first private contact consumes both buckets, as the eventual send does.

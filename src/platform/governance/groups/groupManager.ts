@@ -1097,13 +1097,14 @@ export class GroupManager {
   }
 
   /** 12-10: this bot dismantled the group (verified gone from WhatsApp): the crew's Chats page lists it as dismantled. */
-  async recordDismantled(chatId: string, detail: { chatDeleted: boolean }): Promise<void> {
+  async recordDismantled(chatId: string, detail: { chatDeleted: boolean; parentChatId?: string }): Promise<void> {
     const group = await this.db.$transaction(async tx => {
       const row = await tx.groupRegistry.findUnique({ where: this.groupChatWhere(chatId),
         select: { id: true, communityMetadata: { select: { linkedParentChatId: true } } } });
       const link = await tx.unitChat.findUnique({ where: { chatId }, include: { unit: { select: { rootChatId: true, kind: true } } } });
       await tx.dismantledChat.upsert({ where: { chatId }, create: { chatId, runtimeBindingId: this.runtimeBindingId,
-        formerParentChatId: row?.communityMetadata?.linkedParentChatId ?? null, formerUnitId: link?.unitId ?? null, formerRelationOwner: link?.derivedByPluginId ?? null,
+        via: detail.parentChatId ? 'community' : 'group', formerParentChatId: detail.parentChatId ?? row?.communityMetadata?.linkedParentChatId ?? (link?.unit.kind === 'COMMUNITY' && link.unit.rootChatId !== chatId ? link.unit.rootChatId : null),
+        formerUnitId: link?.unitId ?? null, formerRelationOwner: link?.derivedByPluginId ?? null,
         ...(link ? { formerAttachment: { id: link.id, unitId: link.unitId, chatId, origin: link.origin, derivedByPluginId: link.derivedByPluginId, createdAt: link.createdAt.toISOString(), updatedAt: link.updatedAt.toISOString() } } : {}) }, update: {} });
       await tx.groupCommunityMetadata.updateMany({ where: { group: { chatId }, linkedParentChatId: { not: null } }, data: { linkedParentChatId: null } });
       if (link?.unit.kind === 'COMMUNITY' && link.unit.rootChatId !== chatId) await tx.unitChat.deleteMany({ where: { chatId, unitId: link.unitId } });

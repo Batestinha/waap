@@ -7,7 +7,7 @@ import { readProfilesMode } from './unitResolver';
 
 type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'unit' | 'identityAccessRecord'
   | 'privateChatProfile' | 'privateContextChoice' | 'botProfile' | 'waIdentity' | 'pluginInstance' | 'roleAssignment'
-  | 'auditLog' | 'groupCommunityMetadata' | 'whatsAppAccountContact' | '$queryRaw'>;
+  | 'auditLog' | 'dismantledChat' | 'groupCommunityMetadata' | 'whatsAppAccountContact' | '$queryRaw'>;
 
 const MEMBER_SOURCES = [KnownAccessSourceKind.MANAGED_GROUP_MEMBER, KnownAccessSourceKind.MANAGED_GROUP_ADMIN];
 
@@ -110,15 +110,14 @@ const GROUP_ROW_SELECT = { runtimeBindingId: true, chatId: true, displayName: tr
 function cellFor(group: GroupRow | undefined, dismantle?: ChatDismantle | undefined): ConsoleChatCell {
   if (!group) return { present: false, standsAside: false, profile: null, acts: false, departure: null };
   const link = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0];
-  const present = group.enrollmentStatus === EnrollmentStatus.ENROLLED;
+  const present = !dismantle && group.enrollmentStatus === EnrollmentStatus.ENROLLED;
   const gone = group.enrollmentStatus === EnrollmentStatus.LEFT;
   return {
     present,
     standsAside: group.standsAside,
     profile: link ? { id: link.botProfileId, name: link.botProfile.name, follows: !link.directlyAttached } : null,
     acts: present && !group.standsAside && Boolean(link),
-    departure: !gone ? null
-      : dismantle && (dismantle.bindingId === null || dismantle.bindingId === group.runtimeBindingId) ? 'dismantled'
+    departure: dismantle?.bindingId === group.runtimeBindingId ? 'dismantled' : !gone ? null
         : group.whatsAppDeparture === WhatsAppGroupDeparture.REMOVED ? 'removed' : 'left'
   };
 }
@@ -154,7 +153,7 @@ function consoleChat(input: { chatId: string; origin: string | null; members: nu
     members: input.members,
     cells,
     distribution: input.distribution,
-    former: !Object.values(cells).some((cell) => cell.present) && Object.values(cells).some((cell) => cell.departure !== null),
+    former: Boolean(input.dismantle) || (!Object.values(cells).some((cell) => cell.present) && Object.values(cells).some((cell) => cell.departure !== null)),
     dismantled: input.dismantle ? { at: input.dismantle.at.toISOString(), bindingId: input.dismantle.bindingId, via: input.dismantle.via } : null,
     fixture: input.fixture
   };
@@ -250,7 +249,7 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
   }
   const chatOf = (chatId: string): ConsoleChat => consoleChat({
     chatId, ids,
-    origin: unitOf.get(chatId) ? String(unitOf.get(chatId)!.origin) : null,
+    origin: !facts.dismantleOf(chatId) && unitOf.get(chatId) ? String(unitOf.get(chatId)!.origin) : null,
     members: membersOf.get(chatId)?.size ?? 0,
     copies: groups.filter((group) => group.chatId === chatId),
     distribution: crew?.chatDistribution?.[chatId] ?? null,

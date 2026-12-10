@@ -327,7 +327,8 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
       title: 'Language',
       renderer: 'language',
-      workspace: { id:'installation' }
+      workspace: { id:'accounts' },
+      contextPicker: 'account'
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
       title: 'Native UI',

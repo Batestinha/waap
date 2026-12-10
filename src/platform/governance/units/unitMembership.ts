@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { UnitChatOrigin, UnitKind, type PrismaClient } from '@prisma/client';
 
-type Db = Pick<PrismaClient, 'unit' | 'unitChat' | 'chatProfile' | 'groupRegistry'>;
+type Db = Pick<PrismaClient, 'unit' | 'unitChat' | 'chatProfile' | 'groupRegistry'> & Partial<Pick<PrismaClient, 'dismantledChat'>>;
 
 /** A chat's own group unit id (the same as the database trigger gives it), so its data comes back when it leaves a community. */
 export function ownGroupUnitId(chatId: string): string {
@@ -24,6 +24,9 @@ export async function joinCommunityUnit(db: Db, input: {
   pluginId: string;
   origin?: 'GOVERNOR_DERIVED' | 'GOVERNOR_ADOPTED' | undefined;
 }): Promise<UnitMembershipChange> {
+  if (await db.dismantledChat?.findFirst({ where: { chatId: { in: [input.rootChatId, input.childChatId] } }, select: { chatId: true } })) {
+    return { kind: 'unchanged', unitId: null };
+  }
   const root = await db.unitChat.findUnique({ where: { chatId: input.rootChatId }, select: { unitId: true } });
   if (!root) return { kind: 'unchanged', unitId: null };
   const unit = await db.unit.findUnique({ where: { id: root.unitId }, select: { kind: true, rootChatId: true } });

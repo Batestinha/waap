@@ -80,12 +80,15 @@ export function OperatorLayout(props: {
   useEffect(() => {
     if (workspaceId) visited.current.set(workspaceId, location.pathname + location.search);
   }, [workspaceId, location.pathname, location.search]);
-  const navigateToPage = (page: OperatorConsolePageDescriptor, reopen = false) => {
+  const hrefFor = (page: OperatorConsolePageDescriptor, reopen = false) => {
     const saved = page.workspace && visited.current.get(page.workspace.id);
     const query = new URLSearchParams();
     if (page.contextPicker && selected) query.set('account', selected.id);
     if (page.contextPicker && props.runtimeContext.selectedRuntimeBindingId) query.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
-    navigate(reopen && saved ? saved : routeForPage(page) + (query.size ? `?${query}` : ''));
+    return reopen && saved ? saved : routeForPage(page) + (query.size ? `?${query}` : '');
+  };
+  const navigateToPage = (page: OperatorConsolePageDescriptor, reopen = false) => {
+    navigate(hrefFor(page, reopen));
     setMobileNav(false);
   };
   const groups = [...new Map(visiblePages.flatMap(page => page.workspace ? [[page.workspace.id, page.workspace] as const] : [])).values()].sort((a, b) => a.order - b.order);
@@ -142,7 +145,12 @@ export function OperatorLayout(props: {
       <Content ref={content} className="operator-content">
         {activePage?.runtimeContext === 'internal-multi' ? <div className="operator-page-scope">All accounts</div> : null}
         {activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden) ? <nav className="operator-local-nav" aria-label={`${activePage.workspace.label} navigation`}>
-          {localPages.map(page => <Button key={page.id} type={page.id === activePageId ? 'primary' : 'text'} onClick={() => navigateToPage(page)} aria-current={page.id === activePageId ? 'page' : undefined}>{page.navLabel}</Button>)}
+          {localPages.map(page => <a key={page.id} href={hrefFor(page)} aria-current={page.id === activePageId ? 'page' : undefined}
+            onClick={event => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              navigateToPage(page);
+            }}>{page.navLabel}</a>)}
         </nav> : null}
         {props.children}
       </Content>

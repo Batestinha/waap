@@ -1,3 +1,4 @@
+import { voiceAssignment, voiceIsCurrent, voiceSource } from './namedVoices';
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
@@ -47,6 +48,42 @@ export function practiceSummary(value: Prisma.JsonValue): PracticeSummary[] {
 }
 
 export async function setPersonalityMode(db: Prisma.TransactionClient, key: PersonalityKey, mode: LearningMode | 'FORGET'): Promise<void> {
+  const assigned = await voiceAssignment(db, key);
+  if (assigned) {
+    if (mode === 'FORGET') {
+      let legacyVoiceRemoved = false;
+      if (assigned.voiceId) {
+        const voice = await db.assistantScopePersonality.update({ where: { id: assigned.voiceId },
+          data: { generation: { increment: 1 } }, select: { summary: true, botIdentityId: true, scopeId: true } });
+        const source = { profileId: assigned.voiceId, ...voiceSource(key) };
+        const foreign = { profileId: assigned.voiceId, OR: [
+          { sourceBotIdentityId: { not: key.botIdentityId } }, { sourceScopeId: { not: key.scopeId } },
+          { sourceBotIdentityId: null }, { sourceScopeId: null }
+        ] };
+        if (await db.assistantVoiceAssignment.count({ where: { voiceId: assigned.voiceId } }) === 1 &&
+          !await db.assistantScopeEvidence.findFirst({ where: foreign, select: { sourceKey: true } }) &&
+          !await db.assistantHumourCandidate.findFirst({ where: foreign, select: { id: true } })) {
+          await db.assistantScopePersonality.delete({ where: { id: assigned.voiceId } });
+          legacyVoiceRemoved = voice.botIdentityId === key.botIdentityId && voice.scopeId === key.scopeId;
+        } else {
+          const affected = await db.assistantScopeEvidence.findMany({ where: source, select: { practice: true }, distinct: ['practice'] });
+          await db.assistantHumourCandidate.deleteMany({ where: source });
+          await db.assistantScopeEvidence.deleteMany({ where: source });
+          if (affected.length) await refreshPersonalitySummary(db, assigned.voiceId, practiceSummary(voice.summary), affected.map(row => row.practice));
+        }
+      }
+      if (legacyVoiceRemoved) await db.assistantVoiceAssignment.delete({ where: { botIdentityId_scopeId: key } });
+      else await db.assistantVoiceAssignment.update({ where: { botIdentityId_scopeId: key }, data: { voiceId: null } });
+      await db.assistantPersonalityRoom.deleteMany({ where: key });
+    } else if (assigned.voiceId) {
+      await db.assistantScopePersonality.updateMany({ where: { id: assigned.voiceId, mode: { not: mode } }, data: { mode, generation: { increment: 1 } } });
+    } else if (mode !== 'PAUSED') {
+      const profile = await db.botProfile.findUniqueOrThrow({ where: { id: key.scopeId }, select: { name: true } });
+      const fresh = await db.assistantScopePersonality.create({ data: { name: profile.name + ' voice', mode } });
+      await db.assistantVoiceAssignment.update({ where: { botIdentityId_scopeId: key }, data: { voiceId: fresh.id } });
+    }
+    return;
+  }
   if (mode === 'FORGET') {
     await db.assistantScopePersonality.deleteMany({ where: key });
     await db.assistantPersonalityRoom.deleteMany({ where: key });
@@ -111,16 +148,27 @@ export class AssistantPersonalityStore {
     });
     if (!scope) return;
     const config = scope.pluginInstances[0]?.configJson;
-    const explicit = config && typeof config === 'object' && !Array.isArray(config) ? configuredReplyStyle(config.replyStyle) : undefined;
-    const profile = scope.assistantPersonalities[0];
+    const assignment = await voiceAssignment(this.db, { botIdentityId, scopeId });
+    const direct = config && typeof config === 'object' && !Array.isArray(config) ? config.replyStyle : undefined;
+    const voice = assignment?.voice;
+    const legacy = voice?.botIdentityId === botIdentityId && voice.scopeId === scopeId;
+    const explicit = configuredReplyStyle(assignment ? voice?.replyStyle ?? (legacy ? direct : undefined) : direct);
+    const profile = assignment ? (assignment.voice?.mode === 'ACTIVE' ? assignment.voice : null) : scope.assistantPersonalities[0];
     const summary = profile && practiceSummary(profile.summary);
     const observed = summary && learnedConversationStyle(summary);
     const quote = conversation?.messages.filter(message => message.source !== 'current_message').at(-1)?.text;
     return { replyStyle: observed ? { ...observed, ...explicit } : explicit,
-      learnedPersonality: summary && learnedScopeVoice(scope.name, summary, scopedHumour(summary, question, quote)) };
+      learnedPersonality: summary ? learnedScopeVoice(scope.name, summary, scopedHumour(summary, question, quote)) : undefined };
   }
   private async readProfile(key: PersonalityKey, group: Prisma.GroupRegistryWhereInput): Promise<ScopePersonality | undefined> {
     if (key.botIdentityId !== this.ownIdentity()) return;
+    const assignment = await voiceAssignment(this.db, key);
+    if (assignment) {
+      const voice = assignment.voice;
+      if (!voice || !await this.db.chatProfile.findFirst({ where: { botProfileId: key.scopeId, botProfile: await this.usableProfile(key.botIdentityId),
+        group: { ...group, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } }, select: { id: true } })) return;
+      return { id: voice.id, generation: voice.generation, mode: voice.mode, summary: practiceSummary(voice.summary) };
+    }
     const row = await this.db.assistantScopePersonality.findFirst({
       where: { scopeId: key.scopeId, botIdentityId: key.botIdentityId, scope: { ...await this.usableProfile(key.botIdentityId),
         chats: { some: { group: { ...group, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } } } },
@@ -131,11 +179,16 @@ export class AssistantPersonalityStore {
   }
   async configure(a: PersonalityAddress, mode: LearningMode | 'FORGET'): Promise<boolean> {
     if (a.botIdentityId !== this.ownIdentity()) return false;
-    return this.db.$transaction(async tx => {
-      if (!await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return false;
-      await setPersonalityMode(tx, { botIdentityId: a.botIdentityId, scopeId: a.scopeId }, mode);
-      return true;
-    });
+    try {
+      return await this.db.$transaction(async tx => {
+        if (!await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return false;
+        await setPersonalityMode(tx, { botIdentityId: a.botIdentityId, scopeId: a.scopeId }, mode);
+        return true;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') return false;
+      throw error;
+    }
   }
   async sent(a: PersonalityAddress, ticket: PersonalityTicket, messageId: string, text: string): Promise<void> {
     const id = personalityStanza(messageId, a.groupWid);
@@ -183,15 +236,16 @@ export class AssistantPersonalityStore {
     if (!room || room.mode === 'PAUSED') return;
     const { sourceKey } = personalityEvidenceKeys(room.id, a.groupWid, actorId, true, target);
     const where = { profileId_sourceKey: { profileId: room.id, sourceKey } };
-    const prior = await this.db.assistantScopeEvidence.findUnique({ where, select: { seededAt: true } });
+    const sourceWhere = { ...where.profileId_sourceKey, ...voiceSource(a) };
+    const prior = await this.db.assistantScopeEvidence.findFirst({ where: sourceWhere, select: { seededAt: true } });
     if (!prior?.seededAt) return;
     const removed = withdrawn || !['👍', '👎', '❤️', '❤'].includes(emoji);
     const change = { reaction: true, occurredAt: at.getTime(), feedback: emoji, removed };
     await this.db.$transaction(async tx => {
       const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality"
         WHERE id = ${room.id} AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
-      if (!locked || a.botIdentityId !== this.ownIdentity() || !await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return;
-      const vote = await tx.assistantScopeEvidence.findUnique({ where });
+      if (!locked || !await voiceIsCurrent(tx, { botIdentityId: a.botIdentityId, scopeId: a.scopeId }, room.id) || a.botIdentityId !== this.ownIdentity() || !await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return;
+      const vote = await tx.assistantScopeEvidence.findFirst({ where: sourceWhere });
       if (!vote?.seededAt || !vote.practice || !newerFeedback(change, vote)) return;
       await tx.assistantScopeEvidence.update({ where, data: { weight: removed ? 0 : emoji === '👎' ? -1 : 1, seedBatchId: null, occurredAt: at,
         sourceChatId: a.groupWid, sourceMessageId } });
@@ -208,6 +262,7 @@ export class AssistantPersonalityStore {
     if (!feedback || feedback.groupWid !== a.groupWid) return;
     const where = { profileId_sourceKey: { profileId: room.id, sourceKey: feedback.sourceKey } };
     const current = await this.db.assistantScopeEvidence.findUnique({ where });
+    if (current && (current.sourceBotIdentityId !== a.botIdentityId || current.sourceScopeId !== a.scopeId)) return;
     if (!newerFeedback(feedback, current)) return;
     const signal = feedback.removed ? undefined : await interpret({ reply: feedback.reply, feedback: feedback.feedback, reaction: feedback.reaction ?? false });
     if (signal || feedback.reaction) {
@@ -215,22 +270,25 @@ export class AssistantPersonalityStore {
         // Serialize only actual changes, including withdrawal while a provider call is in flight.
         const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality" WHERE id = ${room.id}
           AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
-        if (!locked || a.botIdentityId !== this.ownIdentity()) return;
+        if (!locked || !await voiceIsCurrent(tx, { botIdentityId: a.botIdentityId, scopeId: a.scopeId }, room.id) || a.botIdentityId !== this.ownIdentity()) return;
         if (!await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return;
         const previous = await tx.assistantScopeEvidence.findUnique({ where });
+        if (previous && (previous.sourceBotIdentityId !== a.botIdentityId || previous.sourceScopeId !== a.scopeId)) return;
         if (!newerFeedback(feedback, previous)) return;
         const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? (previous?.seededAt ? previous.practice : ''), weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt),
           sourceChatId: feedback.groupWid, sourceMessageId: feedback.sourceMessageId ?? null };
-        await tx.assistantScopeEvidence.upsert({ where, create: { ...where.profileId_sourceKey, ...vote }, update: { ...vote, seedBatchId: null } });
+        await tx.assistantScopeEvidence.upsert({ where, create: { ...where.profileId_sourceKey, ...voiceSource(a), ...vote }, update: { ...vote, seedBatchId: null } });
         const affected = [...new Set([previous?.practice, vote.practice].filter((p): p is string => !!p))];
         if (affected.length) {
           // Retain the four latest days per member/practice and all votes still open to a reaction change.
           await tx.$executeRaw`WITH days AS (
             SELECT DISTINCT practice, "occurredAt"::date AS day FROM "AssistantScopeEvidence"
             WHERE "profileId" = ${room.id} AND "memberKey" = ${feedback.memberKey} AND practice IN (${Prisma.join(affected)})
+            AND "sourceBotIdentityId" = ${a.botIdentityId} AND "sourceScopeId" = ${a.scopeId}
           ), ranked AS (SELECT *, dense_rank() OVER (PARTITION BY practice ORDER BY day DESC) AS position FROM days)
           DELETE FROM "AssistantScopeEvidence" e USING ranked r WHERE e."profileId" = ${room.id}
             AND e."memberKey" = ${feedback.memberKey} AND e.practice = r.practice AND e."occurredAt"::date = r.day
+            AND e."sourceBotIdentityId" = ${a.botIdentityId} AND e."sourceScopeId" = ${a.scopeId}
             AND r.position > 4 AND e."occurredAt" < (NOW() AT TIME ZONE 'UTC') - INTERVAL '8 days'`;
           await refreshPersonalitySummary(tx, room.id, practiceSummary(locked.summary), affected, signal?.practice);
         }

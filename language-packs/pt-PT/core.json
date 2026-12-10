@@ -88,6 +88,7 @@
   "flow.textHelpWithBack": "Responde com a tua resposta, /back, /cancel ou /stop.",
   "flow.cancelled": "Fluxo cancelado.",
   "flow.complete": "Fluxo concluído.",
+  "flow.continuationOffer": "{source} tem uma resposta pendente na tua conversa. {target} pode continuá-la contigo numa conversa privada. Para aceitar, responde aqui /continue {token}. Para aguardar por {source}, responde /decline {token}.",
   "flow.expired": "O fluxo expirou. Começa novamente quando estiveres pronto.",
   "flow.definitionMissing": "A definição do fluxo não está carregada. Tenta novamente mais tarde.",
   "flow.privateOnly": "Este passo tem de ser concluído numa conversa privada.",

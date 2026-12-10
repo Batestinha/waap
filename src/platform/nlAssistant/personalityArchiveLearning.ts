@@ -1,3 +1,5 @@
+import { learningVoiceWhere, voiceIsCurrent, voiceSource } from './namedVoices';
+import type { PersonalityKey } from './personality';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
@@ -100,12 +102,13 @@ async function archivedConversationPage(tx: Prisma.TransactionClient, binding: s
 }
 
 async function recordConversationPage(tx: Prisma.TransactionClient, profileId: string,
-  observations: NonNullable<Awaited<ReturnType<typeof archivedConversationPage>>>['observations']) {
+  observations: NonNullable<Awaited<ReturnType<typeof archivedConversationPage>>>['observations'], key: PersonalityKey) {
+  const source = voiceSource(key);
   const votes = observations.map(({ author, timestamp, practice, sourceChatId, sourceMessageId, replay }) => {
     const isoDay = timestamp.toISOString().slice(0, 10);
     // A member contributes at most once per practice and UTC day across the whole scope.
     return { profileId, ...personalityEvidenceKeys(profileId, '', author, false, practice + ':' + isoDay),
-      practice, weight: 2, occurredAt: new Date(isoDay), sourceChatId, sourceMessageId, replay };
+      ...source, practice, weight: 2, occurredAt: new Date(isoDay), sourceChatId, sourceMessageId, replay };
   });
   const byKey = new Map<string, typeof votes[number]>();
   for (const vote of votes) {
@@ -119,7 +122,8 @@ async function recordConversationPage(tx: Prisma.TransactionClient, profileId: s
   if (legacy.length) {
     await tx.$executeRaw`UPDATE "AssistantScopeEvidence" e SET "sourceChatId" = v.chat, "sourceMessageId" = v.message
       FROM (VALUES ${Prisma.join(legacy.map(v => Prisma.sql`(${v.sourceKey}, ${v.sourceChatId}, ${v.sourceMessageId})`))}) AS v(key,chat,message)
-      WHERE e."profileId" = ${profileId} AND e."sourceKey" = v.key AND e."sourceMessageId" IS NULL`;
+      WHERE e."profileId" = ${profileId} AND e."sourceKey" = v.key AND e."sourceMessageId" IS NULL
+      AND e."sourceBotIdentityId" = ${source.sourceBotIdentityId} AND e."sourceScopeId" = ${source.sourceScopeId}`;
   }
   const data = distinct.filter(v => !v.replay || isNewVoicePractice(v.practice)).map(({ replay, ...vote }) => vote);
   if (!data.length) return [];
@@ -129,7 +133,8 @@ async function recordConversationPage(tx: Prisma.TransactionClient, profileId: s
   const members = [...new Set(data.map(vote => vote.memberKey))];
   await tx.$executeRaw`WITH ranked AS (
     SELECT "sourceKey", row_number() OVER (PARTITION BY practice, "memberKey" ORDER BY "occurredAt" DESC) AS position
-    FROM "AssistantScopeEvidence" WHERE "profileId" = ${profileId} AND practice IN (${Prisma.join(practices)})
+    FROM "AssistantScopeEvidence" WHERE "profileId" = ${profileId} AND "sourceBotIdentityId" = ${source.sourceBotIdentityId}
+    AND "sourceScopeId" = ${source.sourceScopeId} AND practice IN (${Prisma.join(practices)})
     AND "memberKey" IN (${Prisma.join(members)})
   ) DELETE FROM "AssistantScopeEvidence" e USING ranked c
     WHERE e."profileId" = ${profileId} AND e."sourceKey" = c."sourceKey" AND c.position > 4`;
@@ -184,14 +189,14 @@ export class AssistantArchiveLearner {
       const row = await tx.runtimeSetting.findUnique({ where: { id: setting.id }, select: { valueJson: true, updatedAt: true, key: true } });
       const learning = readConversationSetting(row?.valueJson);
       if (!row || !learning || row.key !== conversationSetting(this.accountId, learning.scopeId, identity).key) return false;
+      const key = { botIdentityId: identity, scopeId: learning.scopeId };
       const profile = await tx.assistantScopePersonality.findFirst({
-        where: { id: learning.profileId, botIdentityId: identity, scopeId: learning.scopeId, mode: { not: 'PAUSED' },
-          scope: { whatsAppAccountId: this.accountId, account: { identityId: identity, runtimeBinding: { id: this.binding } } } },
+        where: learningVoiceWhere(learning.profileId, key, this.accountId, this.binding),
         select: { id: true, generation: true }
       });
       if (!profile) return false;
       const groups = await personalitySources(tx, learning.scopeId, this.binding);
-      const groupIds = await selectedPersonalitySources(tx, { scopeId: learning.scopeId, botIdentityId: identity }, this.accountId, groups);
+      const groupIds = await selectedPersonalitySources(tx, key, this.accountId, groups);
       const replay = { ...(learning.voiceReplayThrough ?? learning.cursors) };
       const seen = learning.voiceReplayThrough ? learning.cursors : {};
       const since = new Date(learning.since);
@@ -205,7 +210,7 @@ export class AssistantArchiveLearner {
       // Reopen only stored operator marks, in bounded pages even when the chat is quiet.
       const reviewDue = !learning.taughtReview || Date.parse(learning.taughtReview.due) <= +now;
       const reviewed = reviewDue && groupIds.length ? await tx.assistantScopeEvidence.findMany({
-        where: { profileId: profile.id, semanticCandidateId: null, practice: { startsWith: 'humour|operator|' },
+        where: { profileId: profile.id, ...voiceSource(key), semanticCandidateId: null, practice: { startsWith: 'humour|operator|' },
           sourceChatId: { in: groupIds }, sourceKey: { gt: learning.taughtReview?.after ?? '' } },
         orderBy: { sourceKey: 'asc' }, take: 13, select: { sourceChatId: true, sourceMessageId: true, sourceKey: true }
       }) : [];
@@ -236,7 +241,7 @@ export class AssistantArchiveLearner {
         if (!page && !humour && !changed && !history && !reviewMark) continue;
         const [locked] = await tx.$queryRaw<{ summary: Prisma.JsonValue }[]>`SELECT summary FROM "AssistantScopePersonality"
           WHERE id = ${profile.id} AND generation = ${profile.generation} AND mode <> 'PAUSED' FOR UPDATE`;
-        if (!locked || this.ownIdentity() !== identity) return false;
+        if (!locked || this.ownIdentity() !== identity || !await voiceIsCurrent(tx, key, profile.id)) return false;
         if (page && (page.scanned > 0 || replay[group]?.time === page.cursor.time && replay[group]?.id === page.cursor.id)) delete replay[group];
         const cursors = Object.fromEntries(Object.entries(seen).filter(([id]) => groupIds.includes(id)));
         const voiceReplayThrough = Object.fromEntries(Object.entries(replay).filter(([id]) => groupIds.includes(id)));
@@ -249,20 +254,20 @@ export class AssistantArchiveLearner {
             cursors: { ...backfill.cursors, [group]: historyPage?.cursor ?? null } } }) };
         const moved = await tx.runtimeSetting.updateMany({ where: { id: setting.id, updatedAt: row.updatedAt }, data: { valueJson } });
         if (!moved.count) return false;
-        const affected = page?.observations.length ? await recordConversationPage(tx, profile.id, page.observations) : [];
+        const affected = page?.observations.length ? await recordConversationPage(tx, profile.id, page.observations, key) : [];
         for (const chatId of new Set(reviewRows.flatMap(row => row.sourceChatId ?? []))) {
           const ids = [...new Set(reviewRows.filter(row => row.sourceChatId === chatId).flatMap(row => row.sourceMessageId ?? []))];
           const events = await humourEvents(tx, { runtimeBindingId: this.binding, chatId }, learning.scopeId, ids, since, now);
-          affected.push(...await recordHumourEvents(tx, profile.id, chatId, events, ids));
+          affected.push(...await recordHumourEvents(tx, profile.id, chatId, events, ids, key));
         }
-        if (humour) affected.push(...await recordHumourEvents(tx, profile.id, group, humour.events, []));
-        if (changed) affected.push(...await recordHumourEvents(tx, profile.id, changed.group, changed.events, changed.ids));
+        if (humour) affected.push(...await recordHumourEvents(tx, profile.id, group, humour.events, [], key));
+        if (changed) affected.push(...await recordHumourEvents(tx, profile.id, changed.group, changed.events, changed.ids, key));
         if (semantic && semanticSince) {
           const window = semanticSince;
-          if (historyPage) await enqueueHumourCandidates(tx, profile.id, group, historyPage.events, [], window, now, semantic.config.maxCandidates);
-          if (humour) await enqueueHumourCandidates(tx, profile.id, group, humour.events, [], window, now, semantic.config.maxCandidates);
+          if (historyPage) await enqueueHumourCandidates(tx, profile.id, group, historyPage.events, [], window, now, semantic.config.maxCandidates, key);
+          if (humour) await enqueueHumourCandidates(tx, profile.id, group, humour.events, [], window, now, semantic.config.maxCandidates, key);
           if (changed) await enqueueHumourCandidates(tx, profile.id, changed.group, changed.events,
-            [...new Set([...changed.ids, ...changed.targets])], window, now, semantic.config.maxCandidates);
+            [...new Set([...changed.ids, ...changed.targets])], window, now, semantic.config.maxCandidates, key);
         }
         if (affected.length) await refreshPersonalitySummary(tx, profile.id, practiceSummary(locked.summary), [...new Set(affected)]);
         return true;

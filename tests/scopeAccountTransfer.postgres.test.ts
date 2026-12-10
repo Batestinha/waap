@@ -90,7 +90,10 @@ database('scope account transfer with PostgreSQL', () => {
     expect(await db.accessRestriction.findFirst({ where: { scopeId: scope.id } })).toMatchObject({ runtimeBindingId: target.bindingId,
       allowedGroupIds: [targetChild.groupId] });
     expect(await db.identityAccessRecord.count({ where: { scopeId: scope.id } })).toBe(0);
-    expect(await db.assistantScopePersonality.findFirst({ where: { scopeId: scope.id } })).toMatchObject({ botIdentityId: target.botIdentityId });
+    const originalVoice = await db.assistantScopePersonality.findFirstOrThrow({ where: { scopeId: scope.id } });
+    expect(originalVoice.botIdentityId).toBe(source.botIdentityId);
+    expect(await db.assistantVoiceAssignment.findUnique({ where: { botIdentityId_scopeId: {
+      botIdentityId: target.botIdentityId, scopeId: scope.id } } })).toMatchObject({ voiceId: originalVoice.id });
     expect(await db.pluginInstance.findFirst({ where: { botProfileId: scope.id } })).toMatchObject({ enabled: true, configJson: { kept: true } });
     // The archive triggers closed the source's links and opened the target's as the links moved.
     const archive = await db.waChatArchiveScopeLink.findMany({ where: { scopeId: scope.id, chatId: child.chatId } });
@@ -108,6 +111,8 @@ database('scope account transfer with PostgreSQL', () => {
     expect(await db.topologyCoverageGrant.count({ where: { rootGroupId: knownRoot.id } })).toBe(0);
     expect(await db.accessRestriction.findFirst({ where: { scopeId: scope.id } })).toMatchObject({ runtimeBindingId: source.bindingId, allowedGroupIds: [child.id] });
     expect(await db.assistantScopePersonality.findFirst({ where: { scopeId: scope.id } })).toMatchObject({ botIdentityId: source.botIdentityId });
+    expect(await db.assistantVoiceAssignment.count({ where: { botIdentityId: target.botIdentityId, scopeId: scope.id } })).toBe(0);
+    expect(await db.assistantVoiceAssignment.count({ where: { botIdentityId: source.botIdentityId, scopeId: scope.id, voiceId: originalVoice.id } })).toBe(1);
     expect(await db.waChatArchiveScopeLink.count({ where: { scopeId: scope.id, runtimeBindingId: source.bindingId, chatId: child.chatId, validUntil: null } })).toBe(1);
     expect(await db.waChatArchiveScopeLink.count({ where: { scopeId: scope.id, runtimeBindingId: target.bindingId, validUntil: null } })).toBe(0);
     expect(member.id).toBeTruthy();
