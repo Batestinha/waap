@@ -34,6 +34,7 @@ import type { TransportAdapter } from '../transport/transportTypes';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
 import { PermissionManager } from '../governance/permissions/permissionManager';
 import {
+  loadedPermissionOwnerManifests,
   PermissionSuspensionService,
   pluginPermissionSuspensionsReader,
   pluginSuspendablePermissionsReader
@@ -164,8 +165,9 @@ async function main(): Promise<void> {
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   // Core API 0.3.77: plugins pause people's permissions; the loaded manifests say who owns each permission.
+  const permissionOwnerManifests = loadedPermissionOwnerManifests(pluginRuntime.pluginRecords);
   const permissionSuspensions = new PermissionSuspensionService({
-    manifests: () => pluginRuntime.plugins.map((plugin) => plugin.manifest),
+    manifests: () => permissionOwnerManifests,
     ownerIdentityId: () => ownerManager.getOwnerIdentityId()
   }, prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   for (const plugin of pluginRuntime.plugins) {

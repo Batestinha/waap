@@ -17,6 +17,8 @@ export interface PolicySnapshot {
   rolePermissionEffects: Array<'ALLOW' | 'DENY'>;
   /** Core API 0.3.77: plugin-recorded suspensions of this permission for the actor; any one denies it (never the owner or a subowner). */
   actorPermissionSuspensions?: ReadonlyArray<{ pluginId: string; endsAt?: Date | string | undefined }> | undefined;
+  /** The permission as people read it (its title, else its plugin's name), for the suspension refusal. */
+  actionTitle?: string | undefined;
   allowCurrentManagedGroupMember?: boolean | undefined;
   /** Core API 0.3.77: the entry point allows its permission by default (`permissionDefault: 'allow'`). */
   permissionAllowedByDefault?: boolean | undefined;
@@ -93,9 +95,10 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
   const suspensions = snapshot.actorIsOwner || snapshot.actorIsSubowner ? [] : snapshot.actorPermissionSuspensions ?? [];
   if (suspensions.length > 0) {
     const until = suspensionEnd(suspensions);
+    const title = snapshot.actionTitle?.trim() || snapshot.action;
     addReason(until ? `A plugin revoked ${snapshot.action} for this person until ${until}.` : `A plugin revoked ${snapshot.action} for this person.`, until
-      ? { key: 'core.guard.policyPermissionSuspendedUntil', params: { action: snapshot.action, until } }
-      : { key: 'core.guard.policyPermissionSuspended', params: { action: snapshot.action } });
+      ? { key: 'core.guard.policyPermissionSuspendedUntil', params: { action: snapshot.action, title, until } }
+      : { key: 'core.guard.policyPermissionSuspended', params: { action: snapshot.action, title } });
   }
 
   const hasAllow =

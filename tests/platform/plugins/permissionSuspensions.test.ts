@@ -3,7 +3,10 @@ import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtim
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
 import {
   activePermissionSuspensions,
+  installedPermissionTitle,
   liftPermissionSuspension,
+  listPermissionSuspensionsForConsole,
+  loadedPermissionOwnerManifests,
   PermissionSuspensionService,
   permissionOwners,
   permissionSuspensionsAllowed,
@@ -77,6 +80,45 @@ describe('permission owners', () => {
   });
 });
 
+describe('permission names', () => {
+  const installations = [
+    { pluginId: 'official.weather', packageManifestJson: { name: 'Weather', requiredPermissions: ['plugin.weather.use'],
+      operationPermissions: [{ action: 'plugin.weather.use', title: 'Use Weather' }] } },
+    { pluginId: 'official.sticker-thief', packageManifestJson: { name: 'Sticker Thief', requiredPermissions: ['plugin.sticker-thief.use'] } }
+  ];
+  const db = { pluginInstallation: { findMany: vi.fn(async () => installations) } };
+
+  it("names loaded plugins as their packages are, keeping a name the code manifest declares", () => {
+    const named = loadedPermissionOwnerManifests([
+      { plugin: { manifest: { pluginId: 'official.weather', requiredPermissions: ['plugin.weather.use'] } }, packageName: 'Weather' },
+      { plugin: { manifest: { pluginId: 'official.poll-assistant', name: 'Poll Assistant', requiredPermissions: ['polls.create'] } }, packageName: 'Other' },
+      { plugin: { manifest: { pluginId: 'acme.bundled', requiredPermissions: ['acme.bundled.use'] } } }
+    ]);
+    expect(named.map((manifest) => manifest.name)).toEqual(['Weather', 'Poll Assistant', undefined]);
+    const owners = permissionOwners(named);
+    expect(owners.get('plugin.weather.use')?.pluginName).toBe('Weather');
+    expect(owners.get('acme.bundled.use')?.pluginName).toBe('acme.bundled');
+  });
+
+  it("reads a permission's title from the installed packages, else its plugin's name", async () => {
+    await expect(installedPermissionTitle(db as never, 'plugin.weather.use')).resolves.toBe('Use Weather');
+    await expect(installedPermissionTitle(db as never, 'plugin.sticker-thief.use')).resolves.toBe('Sticker Thief');
+    await expect(installedPermissionTitle(db as never, 'plugin.unknown.use')).resolves.toBeUndefined();
+  });
+
+  it('gives the console the same names', async () => {
+    const consoleDb = {
+      ...db,
+      permissionSuspension: { findMany: vi.fn(async () => [{ id: 's1', pluginId: 'official.weather', scopeId: 'root', identityId: 'member',
+        permissions: ['plugin.weather.use'], reason: 'test', startedAt: NOW, endsAt: null,
+        unit: { name: 'Group' }, identity: { wid: 'member@s.whatsapp.net', displayName: 'Member' } }]) }
+    };
+    const [row] = await listPermissionSuspensionsForConsole(consoleDb as never, { runtimeBindingId: 'binding', now: NOW });
+    expect(row?.pluginName).toBe('Weather');
+    expect(row?.permissions).toEqual([{ action: 'plugin.weather.use', title: 'Use Weather', pluginName: 'Weather' }]);
+  });
+});
+
 describe('PermissionSuspensionService', () => {
   it('records the sorted permissions in the executing plugin scope', async () => {
     const { db, service } = harness();
@@ -91,7 +133,7 @@ describe('PermissionSuspensionService', () => {
 
   it('records nothing until an operator allows it', async () => {
     const { db, service } = harness({ allowed: false });
-    await expect(service.suspend(suspend())).rejects.toThrow('An operator can allow it in the console, under Access & Permissions');
+    await expect(service.suspend(suspend())).rejects.toThrow('An operator can allow it in the console, under Settings → Bot access.');
     expect(db.permissionSuspension.upsert).not.toHaveBeenCalled();
   });
 
@@ -184,13 +226,21 @@ describe('policy decision with a suspension', () => {
       actorPermissionSuspensions: [{ pluginId: 'official.admin-assistant', endsAt: new Date('2026-12-16T18:30:00Z') }] });
     expect(decision.allowed).toBe(false);
     expect(decision.reasonMessages).toContainEqual({ key: 'core.guard.policyPermissionSuspendedUntil',
-      params: { action: 'plugin.event-manager.create', until: '2026-12-16 18:30 UTC' } });
+      params: { action: 'plugin.event-manager.create', title: 'plugin.event-manager.create', until: '2026-12-16 18:30 UTC' } });
+  });
+
+  it('names the permission as people read it when the engine knows its title', () => {
+    const decision = evaluatePolicySnapshot({ ...base, rolePermissionEffects: ['ALLOW'], actionTitle: 'Create events',
+      actorPermissionSuspensions: [{ pluginId: 'official.admin-assistant', endsAt: new Date('2026-12-16T18:30:00Z') }] });
+    expect(decision.reasonMessages).toContainEqual({ key: 'core.guard.policyPermissionSuspendedUntil',
+      params: { action: 'plugin.event-manager.create', title: 'Create events', until: '2026-12-16 18:30 UTC' } });
   });
 
   it('denies a member let in by membership, with no end when any suspension lasts until restored', () => {
     const decision = evaluatePolicySnapshot({ ...base, allowCurrentManagedGroupMember: true, currentManagedGroupMembershipOk: true,
       actorPermissionSuspensions: [{ pluginId: 'a', endsAt: new Date('2026-12-16T18:30:00Z') }, { pluginId: 'b' }] });
-    expect(decision.reasonMessages).toEqual([{ key: 'core.guard.policyPermissionSuspended', params: { action: 'plugin.event-manager.create' } }]);
+    expect(decision.reasonMessages).toEqual([{ key: 'core.guard.policyPermissionSuspended',
+      params: { action: 'plugin.event-manager.create', title: 'plugin.event-manager.create' } }]);
   });
 
   it('never binds the owner or a subowner, and changes nothing without suspensions', () => {
