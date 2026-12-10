@@ -112,7 +112,9 @@ export function PrimaryDeviceAccountPanel(props: {
         { label: 'Routing status', value: companion.detail }
       ]} />
       {!held ? <label>External primary exit <Select aria-label="External primary exit" allowClear disabled={savingExit}
-        value={companion.manualExit} placeholder="Choose an exit" options={['host', ...companion.exits].map(value => ({ value, label: value }))}
+        value={companion.manualExit} placeholder="Choose your phone’s exit" options={companion.exits.map(value => ({
+          value, label: value === 'host' ? 'Host address' : value
+        }))}
         onChange={async value => {
           setSavingExit(true);
           try {

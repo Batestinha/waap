@@ -90,7 +90,7 @@ export function ExitsSection(props: { exits: ExitsView; reload: () => void }): R
         <Button type="primary" icon={<Plus size={15} />} onClick={() => setAdding(true)}>Add exit</Button>
       </Space>}>
       <FactList facts={[
-        { label: 'When every exit is taken', value: exits.whenFull ? WHEN_FULL[exits.whenFull] : 'Not reported' },
+        { label: 'Host allocation fallback', value: exits.whenFull ? WHEN_FULL[exits.whenFull] : 'Not reported' },
         { label: 'Assigned exits', value: Object.entries(exits.assign).map(([key, name]) => `${identityKeyText(key)}: ${name}`).join(' · ') || 'None: each identity gets a free exit' },
         { label: 'Android\'s own traffic', value: `${systemText(exits.system)} (set on the host)` },
         { label: 'On the host\'s address', value: `${exits.direct.map(identityKeyText).join(', ') || 'None'} (set on the host)` }
@@ -244,7 +244,8 @@ function ExitSettingsModal(props: { exits: ExitsView; onClose: () => void; answe
     ]}>
     <Form<SettingsForm> form={form} layout="vertical" onFinish={(values) => void save(values)}
       initialValues={{ whenFull: props.exits.whenFull ?? 'refuse', assign: Object.fromEntries(props.exits.apps.map((key) => [key, props.exits.assign[key] ?? any])) }}>
-      <Form.Item name="whenFull" label="When every exit is taken, a new identity">
+      <Form.Item name="whenFull" label="Host allocation fallback"
+        extra="The Separate identities setting governs account placement. New dedicated accounts use free exits from this pool.">
         <Radio.Group>
           <Space direction="vertical">
             <Radio value="refuse">Waits: its app does not start until an exit is free</Radio>

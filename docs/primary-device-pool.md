@@ -91,6 +91,16 @@ One policy, in one file, shown and edited on a console settings page:
   an app, `until-full` shares one only when out of room (an account that never shares still never does). An app
   that holds an account keeps the identity it has, whatever the setting; so do the direct identities (TB1, MAG, GIZ),
   which the host pins.
+
+  With companion routing enabled for an account, Whatsmeow and the linked browser use the current managed primary's
+  route. Neither claims another VPN exit. A primary without a dedicated identity uses Android's configured default
+  route. If that route is blocked, the linked connections wait. Whatsmeow's device profile is applied at pairing.
+
+  For an external primary, declare the exit the phone already uses in the account's Primary device panel.
+  `never` allows the host address, `until-full` allows the host address or an available dedicated exit, and `always`
+  requires a dedicated exit. A declared tunnel occupies one slot in the same pool as Android. WABP cannot configure
+  the external phone, so an unavailable declaration blocks the linked connections until the route is available or the
+  operator updates the declaration to match the phone.
 - `usersPerDevice` and `runningUsersPerDevice`: how many Android users a device may have, and how many may run.
   `usersPerDevice` above 4 needs `fw.max_users` set at boot.
 - `memoryBudgetPerDevice` and `hostMemoryFloor`: the service refuses to start a user or a device that would cross
