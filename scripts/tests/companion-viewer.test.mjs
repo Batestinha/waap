@@ -75,4 +75,9 @@ test('central viewer delegates a real browser, enforces its shared capacity and 
   } finally {cdp.destroy();}
   for(let i=0;i<120 && (await rpc(control,'GET','/browsers')).open;i++) await delay(100);
   assert.equal((await rpc(control,'GET','/browsers')).open,0);
+  if (hello.protocols.includes(2)) {
+    const check=await rpc(control,'POST','/browsers',{profile,media:false,companion:binding,protocol:2,check:true});
+    assert.ok(check.endpoint.startsWith(worker+'/session-') && check.endpoint.endsWith('/engine.sock'));
+    await rpc(control,'DELETE','/browsers/'+check.id);
+  }
 });
