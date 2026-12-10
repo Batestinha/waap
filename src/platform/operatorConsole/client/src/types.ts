@@ -259,6 +259,7 @@ export interface WhatsAppAccountSummary {
   phoneNumberVerifiedAt: string | null;
   lastReadyAt: string | null;
   providerLinks: WhatsAppProviderLinkSummary[];
+  viewerLink?: Pick<WhatsAppProviderLinkSummary, 'status' | 'lastReadyAt'> | null | undefined;
   sessionIds: string[];
   runtimeBindingId: string | null;
   envFile: string | null;

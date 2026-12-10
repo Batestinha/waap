@@ -1,3 +1,4 @@
+import { ConversationLanguage } from '../runtime/LanguagePage';
 import { ContextualTools } from '../plugins/ContextualTools';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Alert, Button, Card, Collapse, Empty, Grid, Input, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
@@ -93,8 +94,8 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     current: inView.filter(chat => !chat.former).length, former: inView.filter(chat => chat.former).length
   };
   const show = (section: Filter) => filter === 'all' || filter === section || (filter === 'differ' && section !== 'people');
-  const select = (chatId: string) => { const next = new URLSearchParams(params); next.set('chatId', chatId); setParams(next); };
-  const close = () => { const next = new URLSearchParams(params); next.delete('chatId'); setParams(next); };
+  const select = (chatId: string) => { const next = new URLSearchParams(params); next.delete('detailTab'); next.delete('forAccount'); next.set('chatId', chatId); setParams(next); };
+  const close = () => { const next = new URLSearchParams(params); next.delete('chatId'); next.delete('detailTab'); next.delete('forAccount'); setParams(next); };
   const allChats = [...data.communities.flatMap(unit => unit.chats.map(chat => ({ chat, unit }))), ...data.groups.map(chat => ({ chat, unit: null as CrewUnit | null }))];
   const selectedChat = allChats.find(entry => entry.chat.chatId === selectedId);
   const selectedPerson = data.people.rows.find(person => person.chatId === selectedId);
@@ -103,7 +104,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const answers = (chat: CrewChat): ReactElement => {
     const acting = data.bots.filter(bot => chat.cells[bot.bindingId]?.acts);
     if (acting.length === 1) return <Typography.Text type="secondary">{acting[0]!.name}</Typography.Text>;
-    if (!acting.length) return <Typography.Text type="secondary">Nobody</Typography.Text>;
+    if (!acting.length) return <Typography.Text type="secondary">None assigned</Typography.Text>;
     return <Typography.Text type="secondary">{acting.map(bot => bot.name).join(' · ')}</Typography.Text>;
   };
   const compact = Boolean(selectedChat || selectedPerson) || !screens.lg;
@@ -123,10 +124,10 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
           {chat.former && chat.dismantled ? <DepartureTag departure="dismantled" /> : null}</Space>
         <Typography.Text type="secondary">{chat.former ? formerLine(chat, data.bots)
           : unit ? ORIGIN_LABEL[chat.origin ?? ''] ?? 'Group' : `${chat.members} ${chat.members === 1 ? 'member' : 'members'}`}</Typography.Text>
-        {compact && data.bots.length > 1 && !chat.former ? <span className="crew-chat-answers"><Typography.Text type="secondary">Answers: </Typography.Text>{answers(chat)}</span> : null}
+        {compact && data.bots.length > 1 && !chat.former ? <span className="crew-chat-answers"><Typography.Text type="secondary">Assigned accounts · </Typography.Text>{answers(chat)}</span> : null}
       </div> },
       ...botColumns(unit?.name),
-      ...(data.bots.length > 1 && !compact ? [{ title: 'Who answers', key: 'answers', render: (_: unknown, chat: CrewChat) =>
+      ...(data.bots.length > 1 && !compact ? [{ title: 'Assigned accounts', key: 'answers', render: (_: unknown, chat: CrewChat) =>
         chat.former ? <Typography.Text type="secondary">—</Typography.Text> : answers(chat) }] : [])
     ]} />;
   /** Current chats, then the crew's former ones (left, removed or dismantled) folded below, unless only those are shown. */
@@ -168,6 +169,10 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
       ...(compact ? [] : [{ title: 'Asked which', key: 'asked', render: (_: unknown, person: CrewPerson) => <Typography.Text type="secondary">{person.asked ? 'Answered' : '—'}</Typography.Text> }])
     ]} locale={{ emptyText: peopleOnly ? 'No people match these filters.' : 'No private conversations with a profile yet.' }} />;
 
+  const forAccount = data.bots.find(bot => bot.bindingId === (params.get('forAccount') ?? crew.bindingId));
+  const accountChoice = <Select aria-label="Account for this conversation" value={forAccount?.bindingId}
+    placeholder="Choose an account" options={data.bots.map(bot => ({ value: bot.bindingId, label: bot.name }))}
+    onChange={id => updateQuery('forAccount', id)} />;
   const panel = selectedChat || selectedPerson ? <aside className="crew-chat-panel" aria-label="Selected chat">
     <div className="crew-chat-panel-head">
       <div>
@@ -181,7 +186,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
       <div><dt>Primary phone address book</dt><dd>No device readback available</dd></div>
       <div><dt>Wrote privately to</dt><dd>{data.bots.filter(bot => selectedPerson.privateInboundTo.includes(bot.bindingId)).map(bot => bot.name).join(', ') || 'No recorded inbound message'}</dd></div>
     </dl> : null}
-    <Tabs items={[
+    <Tabs activeKey={params.get('detailTab') ?? 'profiles'} onChange={tab => updateQuery('detailTab', tab)} items={[
       { key: 'profiles', label: selectedChat ? 'Who answers' : 'Bot Profiles', children: selectedChat
         ? <Space direction="vertical" className="full-width">
             {selectedChat.chat.former ? <Alert type="info" showIcon message={formerLine(selectedChat.chat, data.bots)} /> : null}
@@ -191,17 +196,30 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
             <CrewChatBots key={selectedId} chatId={selectedId} displayName={selectedChat.chat.displayName} runtimeBindingId={crew.bindingId} profiles={profiles} onChanged={() => void load()} />
           </Space>
         : <CrewPersonProfiles key={selectedId} chatId={selectedId} runtimeBindingId={crew.bindingId} profiles={profiles} /> },
+      { key: 'language', label: 'Language', children: <Space direction="vertical">{accountChoice}
+        {forAccount && <ConversationLanguage key={forAccount.bindingId + selectedId} runtimeBindingId={forAccount.bindingId}
+          subjectKind={selectedPerson ? 'IDENTITY' : 'GROUP'} subjectId={selectedPerson?.identityId ?? selectedId}
+          name={selectedPerson?.name ?? selectedChat!.chat.displayName} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />}</Space> },
+      ...(selectedPerson ? [{ key: 'access', label: 'Access', children: <Space direction="vertical">{accountChoice}
+        {forAccount && <Button onClick={() => navigate(withQueryParams('/chats/person-access', { runtimeBindingId: forAccount.bindingId, person: selectedId }))}>
+          Open access for {selectedPerson.name} on {forAccount.name}</Button>}</Space> }] : []),
       { key: 'conversation', label: 'Conversation', children: <OpenAs bots={data.bots} chat={selectedChat?.chat}
         onOpen={(bindingId, panelName) => navigate(withQueryParams(pagePath(props, 'chat-archive', '/whatsapp/archive'),
           { runtimeBindingId: bindingId, chatId: selectedId, ...(panelName ? { panel: panelName } : {}) }))} /> }
     ]} />
     {(() => {
-      const current = selectedChat ? data.bots.map(bot => ({ bot, profile: selectedChat.chat.cells[bot.bindingId]?.profile?.id }))
-        : data.bots.map(bot => ({ bot, profile: selectedPerson?.cells[bot.bindingId]?.contexts[0]?.botProfileId }));
+      const current = data.bots.flatMap(bot => {
+        if (selectedChat) {
+          const profile = selectedChat.chat.cells[bot.bindingId]?.profile;
+          return profile ? [{ bot, profile: profile.id, name: profile.name }] : [];
+        }
+        const contexts = selectedPerson?.cells[bot.bindingId]?.contexts ?? [];
+        return [...new Map(contexts.map(context => [context.botProfileId, { bot, profile: context.botProfileId, name: context.label }])).values()];
+      });
       const target = selectedPerson ? 'person' : selectedChat?.unit?.rootChatId === selectedId && selectedChat.unit.kind === 'COMMUNITY' ? 'community' : 'group';
       const contexts = current.filter(row => row.profile);
       return contexts.map(row => <ContextualTools key={row.bot.bindingId + row.profile} {...props} target={target}
-        label={contexts.length > 1 ? `Tools for ${row.bot.name}` : 'Tools'} targetId={selectedId} runtimeBindingId={row.bot.bindingId} scopeId={row.profile!} />);
+        label={`Tools · ${row.bot.name} · ${row.name}`} targetId={selectedId} runtimeBindingId={row.bot.bindingId} scopeId={row.profile!} />);
 
     })()}
     {selectedChat?.unit?.id ? <Button type="link" onClick={() => navigate(withQueryParams(unitsPath, { unitId: selectedChat.unit!.id!, runtimeBindingId: crew.bindingId }))}>

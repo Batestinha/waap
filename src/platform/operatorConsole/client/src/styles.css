@@ -4059,3 +4059,23 @@ button.m-row-main { cursor:pointer; }
   .operator-header-actions > .ant-space-item:has(.operator-header-divider) { display: none; }
   .operator-context-picker { max-width: min(45vw, 13rem); }
 }
+
+.account-lifecycle-list { display: grid; gap: 12px; margin-block: 12px; }
+.account-lifecycle { min-width: 0; border: 1px solid var(--m-border); border-radius: var(--m-radius); }
+.account-lifecycle-name, .account-lifecycle-stage-title { display: flex; align-items: center; gap: 8px; }
+.account-lifecycle-name { padding: 10px 14px; border-bottom: 1px solid var(--m-border); }
+.account-lifecycle-name strong { flex: 1; }
+.account-lifecycle-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.account-lifecycle-stages a { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; padding: 12px; overflow-wrap: anywhere; color: inherit; }
+.account-lifecycle-stages a + a { border-inline-start: 1px solid var(--m-border); }
+.account-lifecycle a:hover, .account-lifecycle a:focus-visible { background: var(--m-raised); }
+.account-lifecycle-stage-title { font-weight: 600; }
+.account-lifecycle-stage-title svg { flex: none; }
+.account-number-choice, .account-settings-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding-block: 8px; }
+.account-number-choice { justify-content: space-between; }
+.account-settings-back { display: inline-block; margin-bottom: 12px; }
+@media (max-width: 720px) {
+  .account-lifecycle-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .account-lifecycle-stages a:nth-child(odd) { border-inline-start: 0; }
+  .account-lifecycle-stages a:nth-child(n+3) { border-top: 1px solid var(--m-border); }
+}

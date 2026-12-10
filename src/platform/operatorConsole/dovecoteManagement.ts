@@ -80,6 +80,15 @@ export class DovecoteManagementService {
 
   constructor(private readonly deps: DovecoteManagementDeps) {}
 
+  /** Only number ownership and availability are needed on the account overview. */
+  async accountInventory() {
+    const profiles = await this.withAccounts(await this.call(() => this.deps.dovecote.profiles()));
+    return { available: true, numbers: profiles.map(profile => ({
+      id: profile.id, number: profile.number, label: profile.label ?? profile.nickname,
+      accountId: profile.account?.whatsAppAccountId ?? null, lifecycle: profile.lifecycle, onCard: profile.onCard
+    })) };
+  }
+
   async status(): Promise<DovecoteStatusView> {
     let hello: Hello;
     try {

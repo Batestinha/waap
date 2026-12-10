@@ -34,6 +34,9 @@ const PROVIDER_TONE: Record<OnboardingView['providers'][number]['state'], Tone> 
 
 function stateText(job: OnboardingView): { text: string; tone: Tone } {
   if (job.state === 'code-required' && job.code?.source === 'sim') return { text: 'Reading the code from the SIM…', tone: 'info' };
+  if (job.state === 'done' && job.providers.some(provider => provider.state !== 'linked')) {
+    return { text: 'Registered · linking incomplete', tone: 'warning' };
+  }
   if (!job.moveTo) return STATE_TEXT[job.state];
   const app = APP_NAMES[job.moveTo];
   if (job.state === 'registering') return { text: `Registering the number in ${app}`, tone: 'info' };
@@ -47,27 +50,30 @@ function stateText(job: OnboardingView): { text: string; tone: Tone } {
  * registers the number if needed and types every provider's pairing code. Without one, or for
  * a QR code, the manual form (`manualLink`) is the way.
  */
-export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccount: (sessionId: string) => void }): ReactElement {
+export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined; manualLink: ReactNode; onOpenAccount: (sessionId: string, device?: 'bot' | 'web') => void }): ReactElement {
   const { message } = App.useApp();
   const [info, setInfo] = useState<OnboardingInfo | null>(null);
   const [job, setJob] = useState<OnboardingView | null>(null);
-  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState(props.initialNumber ?? '');
+  const [lookupError, setLookupError] = useState('');
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   const [displayName, setDisplayName] = useState('');
   const [app, setApp] = useState<PrimaryDeviceApp | 'policy'>('policy');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let live = true;
+    setLookupError('');
     api<OnboardingInfo>(BASE).then((value) => {
       if (!live) return;
       setInfo(value);
       // Pick up an onboarding that is still running (the drawer was closed meanwhile).
       if (value.onboarding && !finished(value.onboarding.state)) setJob(value.onboarding);
-    }).catch(() => {
-      if (live) setInfo({ available: false, onboarding: null });
+    }).catch((failure: unknown) => {
+      if (live) setLookupError(errorMessage(failure));
     });
     return () => { live = false; };
-  }, []);
+  }, [lookupAttempt]);
 
   const start = useCallback(async () => {
     setBusy(true);
@@ -82,6 +88,9 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
     }
   }, [message, phoneNumber, displayName, app]);
 
+  if (lookupError) return <Space direction="vertical"><Alert type="warning" message="Primary device lookup failed" description={lookupError}
+    action={<Button onClick={() => setLookupAttempt(value => value + 1)}>Retry</Button>} />
+    <Collapse items={[{ key: 'manual', label: 'Link manually instead', children: props.manualLink }]} /></Space>;
   if (!info) return <Typography.Paragraph type="secondary">Checking for a primary device…</Typography.Paragraph>;
   if (!info.available) return <>{props.manualLink}</>;
 
@@ -160,7 +169,7 @@ function DeviceRoomNote(props: { app: PrimaryDeviceApp | 'policy' }): ReactEleme
 export function OnboardingJobPanel(props: {
   job: OnboardingView;
   onJob: (job: OnboardingView) => void;
-  onOpenAccount?: ((sessionId: string) => void) | undefined;
+  onOpenAccount?: ((sessionId: string, device?: 'bot' | 'web') => void) | undefined;
   reset?: { label: string; onReset: () => void } | undefined;
 }): ReactElement {
   const { message } = App.useApp();
@@ -227,15 +236,18 @@ export function OnboardingJobPanel(props: {
           {provider.detail && provider.state !== 'linked' ? <Typography.Text type="secondary">{provider.detail}</Typography.Text> : null}
         </div>
       }))} /> : null}
-      {job.state === 'done' && job.providers.some((p) => p.state !== 'linked')
-        ? <Alert type="warning" showIcon message="Some connections did not link."
-          description="Each one says why above. Link with the primary device again, or link the WhatsApp connection by hand on the account's Connection tab." /> : null}
+      {finished(job.state) && job.whatsAppSessionId && props.onOpenAccount && job.providers.filter(provider => provider.state !== 'linked').map(provider => {
+        const device = provider.providerId === 'console-workspace' || provider.providerId === 'web' ? 'web' : 'bot';
+        return <Button key={provider.providerId} onClick={() => props.onOpenAccount?.(job.whatsAppSessionId!, device)}>
+          {device === 'web' ? 'Recover Chromium viewer link' : 'Recover bot connection'}
+        </Button>;
+      })}
       {job.state === 'failed' && job.error ? <Alert type="error" showIcon message={job.error} /> : null}
       <Space wrap>
         {!finished(job.state)
           ? <Button icon={<Square size={14} />} loading={busy} onClick={() => void send(`${BASE}/${encodeURIComponent(job.id)}/cancel`, {})}>Cancel</Button>
           : null}
-        {job.state === 'done' && job.whatsAppSessionId && props.onOpenAccount
+        {job.state === 'done' && job.providers.every(provider => provider.state === 'linked') && job.whatsAppSessionId && props.onOpenAccount
           ? <Button type="primary" icon={<ExternalLink size={14} />} onClick={() => props.onOpenAccount?.(job.whatsAppSessionId!)}>Open account</Button>
           : null}
         {finished(job.state) && props.reset

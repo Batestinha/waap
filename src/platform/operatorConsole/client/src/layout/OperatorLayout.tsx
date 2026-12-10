@@ -81,6 +81,7 @@ export function OperatorLayout(props: {
     if (workspaceId) visited.current.set(workspaceId, location.pathname + location.search);
   }, [workspaceId, location.pathname, location.search]);
   const hrefFor = (page: OperatorConsolePageDescriptor, reopen = false) => {
+    if (page.accountNavigation) return routeForPage(page);
     const saved = page.workspace && visited.current.get(page.workspace.id);
     const query = new URLSearchParams();
     if (page.contextPicker && selected) query.set('account', selected.id);

@@ -12,8 +12,8 @@ import {
 } from '../primaryDevice/primaryDeviceModel';
 
 /** Starts "Link with the primary device" for an account; the job shows in the account's primary device panel. */
-export async function startDeviceLink(whatsAppSessionId: string): Promise<OnboardingView> {
-  return api<OnboardingView>(`${PRIMARY_DEVICE_API}/connect`, { method: 'POST', bodyJson: { whatsAppSessionId } });
+export async function startDeviceLink(whatsAppSessionId: string, target?: 'bot'): Promise<OnboardingView> {
+  return api<OnboardingView>(`${PRIMARY_DEVICE_API}/connect`, { method: 'POST', bodyJson: { whatsAppSessionId, ...(target ? { target } : {}) } });
 }
 
 /**
@@ -22,6 +22,7 @@ export async function startDeviceLink(whatsAppSessionId: string): Promise<Onboar
  */
 export function DeviceLinkButton(props: {
   onLink: () => void;
+  botOnly?: boolean;
   disabled?: boolean | undefined;
   loading?: boolean | undefined;
   primary?: boolean | undefined;
@@ -31,8 +32,8 @@ export function DeviceLinkButton(props: {
 }): ReactElement {
   return <Popconfirm title="Link with the primary device?"
     description={<div className="primary-device-confirm">
-      The primary device links every connection of this account that is not linked, then WhatsApp Web in the console.
-      The bot stops while a connection links and starts again after. Linked connections are kept.
+      {props.botOnly ? 'The primary phone links the bot connection for this account.' : 'The primary phone links the bot connection and the Chromium viewer for this account.'}
+      {' The runtime pauses while the bot links and resumes afterward.'}
     </div>}
     okText="Link" onConfirm={props.onLink} disabled={Boolean(props.disabled)}>
     <Button type={props.primary ? 'primary' : 'default'} size={props.size ?? 'middle'} icon={<Link2 size={props.size ? 14 : 15} />}

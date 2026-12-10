@@ -36,6 +36,7 @@ import type {
   WhatsappConnectionState,
   WhatsappSessionState
 } from './types';
+import { readProfilesMode } from '../governance/units/unitResolver';
 import { crewRoleOf, readCrews, type CrewDocument } from '../governance/crews/crewRegistry';
 import {
   accountRuntimeNetworkAlias,
@@ -282,6 +283,10 @@ export class OperatorConsoleAccountRuntimeService {
       if (!account) {
         throw Object.assign(new Error(`Unknown WhatsApp account ${whatsAppAccountId}.`), { statusCode: 404 });
       }
+      // Holding the parent prevents a new FK-backed profile or unit from appearing between the guard and the cascade.
+      if ((await readProfilesMode(tx)).v2) {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "WhatsAppAccount" WHERE id = ${whatsAppAccountId} FOR UPDATE`);
+      }
       await this.assertWhatsAppAccountDeletionAllowed(tx, whatsAppAccountId);
       const sessionIdsForDeletion = uniqueStrings([
         ...stringArrayInput(input.whatsAppSessionIds),
@@ -329,10 +334,24 @@ export class OperatorConsoleAccountRuntimeService {
     return response;
   }
 
+  async checkAccountDeletion(whatsAppAccountId: string): Promise<void> {
+    await this.assertWhatsAppAccountDeletionAllowed(this.db, whatsAppAccountId);
+  }
+
   private async assertWhatsAppAccountDeletionAllowed(
     db: PrismaClient | Prisma.TransactionClient,
     whatsAppAccountId: string
   ): Promise<void> {
+    if ((await readProfilesMode(db)).v2) {
+      const [profile, unit] = await Promise.all([
+        db.botProfile.findFirst({ where: { whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { name: true }, orderBy: { id: 'asc' } }),
+        db.unit.findFirst({ where: { whatsAppAccountId, kind: { not: 'ACCOUNT' } }, select: { name: true }, orderBy: { id: 'asc' } })
+      ]);
+      if (profile || unit) {
+        const owners = [profile && `Bot Profile “${profile.name}”`, unit && `group or community “${unit.name}”`].filter(Boolean).join(' and ');
+        throw Object.assign(new Error(`This account still owns shared records, including ${owners}. Deleting it would also delete those records.`), { statusCode: 409 });
+      }
+    }
     const [mfaReceipt, mfaRateWindow] = await Promise.all([
       db.topomareMfaWhatsappReceipt.findFirst({
         where: { whatsAppAccountId },
@@ -2296,7 +2315,7 @@ export class OperatorConsoleAccountRuntimeService {
     return sharedEnv;
   }
 
-  private async accountSummaries(runtimes: AccountRuntimeState[]): Promise<WhatsAppAccountSummary[]> {
+  private async accountSummaries(runtimes: AccountRuntimeState[]) {
     const runtimeByAccountId = new Map(runtimes.map((runtime) => [runtime.whatsAppAccountId, runtime]));
     const rows = await this.db.whatsAppAccount.findMany({
       include: {
@@ -2323,6 +2342,7 @@ export class OperatorConsoleAccountRuntimeService {
     });
     return rows.map((row) => {
       const runtime = runtimeByAccountId.get(row.id);
+      const viewer = row.providerLinks.find(link => link.providerId === 'web' && link.role === 'operator-console-browser');
       return {
         whatsAppAccountId: row.id,
         profilePictureUrl: row.wid ? `/api/v1/whatsapp-accounts/${encodeURIComponent(row.id)}/profile-picture?v=${encodeURIComponent(row.updatedAt.toISOString())}` : null,
@@ -2335,7 +2355,8 @@ export class OperatorConsoleAccountRuntimeService {
         appType: row.verifiedAppPhone && row.verifiedAppPhone === (row.phoneNumber || row.wid?.split('@')[0] || '').replace(/\D/g,'') ? row.verifiedAppType ?? 'unknown' : 'unknown',
         phoneNumberVerifiedAt: dateString(row.phoneNumberVerifiedAt),
         lastReadyAt: dateString(row.lastReadyAt),
-        // The account's WhatsApp connection only: the WhatsApp Web viewer's own device is not shown, counted or offered.
+        // The viewer records its own identity checks. Only the bot link participates in runtime recovery.
+        viewerLink: viewer ? { status: viewer.status, lastReadyAt: dateString(viewer.lastReadyAt) } : null,
         providerLinks: row.providerLinks.filter((link) => isWhatsAppConnectionProvider(link.providerId)).map((link) => ({
           providerId: link.providerId,
           providerLabel: WHATSAPP_CONNECTION_LABEL,

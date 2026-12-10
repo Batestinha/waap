@@ -33,7 +33,7 @@ export function pluginPackageModuleManifest(input: {
   const pages = metadata.pages.filter(page => !legacy.includes(page)).map(page => pluginPackagePageDescriptor(input.pluginId, page));
   if (controls.length) pages.unshift({
     id: `plugin.${input.pluginId}.settings`, title: input.pluginName, navLabel: input.pluginName,
-    description: `Configure ${input.pluginName} for a community or group.`,
+    description: `Configure ${input.pluginName} for a Bot Profile.`,
     path: pluginSettingsPath(input.pluginId),
     routeAliases: [...new Set([...(metadata.settings?.routeAliases ?? []), ...legacy.flatMap(page => page.path ?? [])])]
       .filter(path => path !== pluginSettingsPath(input.pluginId)).map(path => ({ path })),

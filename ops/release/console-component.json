@@ -39,7 +39,6 @@
       "src/platform/operatorConsole/runtimeBridgeClient.ts",
       "src/platform/operatorConsole/types.ts",
       "src/platform/operatorConsole/actionDefinitions.ts",
-      "src/platform/operatorConsole/operationsService.ts",
       "src/platform/operatorConsole/envFile.ts",
       "src/platform/operatorConsole/controlCatalog/**",
       "src/platform/operatorConsole/scopeTransferConsole.ts",
@@ -54,7 +53,6 @@
     "lifecycleBroker": [
       "src/platform/operatorConsole/lifecycleBrokerClient.ts",
       "src/platform/operatorConsole/standaloneLifecycleBroker.ts",
-      "src/platform/operatorConsole/accountRuntimeService.ts",
       "src/platform/transport/whatsmeow/internal/lifecyclebroker/**",
       "src/platform/transport/whatsmeow/cmd/wabp-lifecycle-broker/**"
     ],
@@ -67,7 +65,6 @@
       "src/platform/operatorConsole/pluginConsoleContext.ts",
       "src/platform/operatorConsole/consolePluginSource.ts",
       "src/platform/operatorConsole/pluginPageService.ts",
-      "src/platform/operatorConsole/pluginPackagePages.ts",
       "src/platform/operatorConsole/pluginSettingsLayout.ts"
     ]
   }

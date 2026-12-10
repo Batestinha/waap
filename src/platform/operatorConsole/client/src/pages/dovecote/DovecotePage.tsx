@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Alert, App, Button, Drawer, Form, Input, InputNumber, Popconfirm, Tabs, Typography } from 'antd';
 import { Activity, Bell, MessageSquare, Pencil, RefreshCw, Server, Smartphone, Unplug } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
@@ -23,7 +24,7 @@ export function DovecotePage(props: RoutedPageProps): ReactElement {
   const state = useOptionalPageData<unknown>(props.page.apiPath ?? `${DOVECOTE_API}/status`, props.refreshKey, props.onAuthLost);
   return <AsyncBoundary state={state}>
     {(data) => isDovecoteStatusView(data) && data.available
-      ? <DovecoteContent status={data} reload={state.reload} />
+      ? <DovecoteContent status={data} reload={state.reload} accountsPath={props.manifest.modules.flatMap(module => module.pages).find(page => page.accountNavigation)?.path} />
       : <div className="m-page dovecote-page">
         <EmptyState icon={<Smartphone size={22} />} title="This install has no Dovecote"
           description="Dovecote, the phone-number platform, reads WhatsApp's codes from the bots' SIMs and keeps prepaid numbers alive. Without it, WhatsApp's codes are entered by hand when a number registers." />
@@ -37,14 +38,14 @@ export function AccountTelephony(props: { accountId: string | null; number: stri
     const status = isDovecoteStatusView(data) ? data : null;
     const profile = status?.profiles?.find(entry => entry.account?.whatsAppAccountId === props.accountId && props.accountId !== null);
     return <Section title={props.number ?? 'Phone number'}>
-      {status?.available && status.reachable === false ? <Alert type="warning" message="Dovecote is unavailable" description={status.problem} />
+      {!status || (status.available && (status.problem || status.reachable === false || !status.profiles)) ? <Alert type="warning" message="Dovecote inventory unavailable" description={status?.problem} />
         : profile && status ? <><ProfileDetails profile={profile} status={status} reload={state.reload} /><ProfileNotes profile={profile} /></>
         : <Typography.Text type="secondary">This number is managed outside Dovecote.</Typography.Text>}
     </Section>;
   }}</AsyncBoundary>;
 }
 
-function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void }): ReactElement {
+function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void; accountsPath: string | undefined }): ReactElement {
   const { status } = props;
   const hello = status.hello;
   const profiles = status.profiles ?? [];
@@ -53,8 +54,7 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
   if (!status.reachable) {
     return <div className="m-page dovecote-page">
       <Alert type="error" showIcon message="Dovecote does not answer" description={status.problem} />
-      <EmptyState icon={<Unplug size={22} />} title="No numbers to show"
-        description="Check that Dovecote runs on the host and its modem is plugged in. Meanwhile WhatsApp's codes are entered by hand." />
+      <Button icon={<RefreshCw size={15} />} onClick={props.reload}>Retry number inventory</Button>
     </div>;
   }
   const atRisk = profiles.filter((profile) => profile.retention.state === 'failed' || profile.retention.state === 'due').length;
@@ -88,7 +88,7 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
         { label: 'Dovecote revision', value: hello?.revision ?? null, technical: true }
       ]} />
     </Section>
-    <ProfileDrawer profile={selected} status={status} onClose={() => setEditing(null)} reload={props.reload} />
+    <ProfileDrawer profile={selected} status={status} onClose={() => setEditing(null)} reload={props.reload} accountsPath={props.accountsPath} />
   </div>;
 }
 
@@ -132,12 +132,15 @@ function ProfilesSection(props: { status: DovecoteStatusView; onEdit: (id: strin
   </Section>;
 }
 
-function ProfileDrawer(props: { profile: DovecoteProfileView | null; status: DovecoteStatusView; onClose: () => void; reload: () => void }): ReactElement {
+function ProfileDrawer(props: { profile: DovecoteProfileView | null; status: DovecoteStatusView; onClose: () => void; reload: () => void; accountsPath: string | undefined }): ReactElement {
   const { profile } = props;
   return <Drawer open={Boolean(profile)} onClose={props.onClose} width={560} destroyOnHidden
     title={profile ? profileTitle(profile) : ''}>
     {profile ? <>
       <ProfileDetails profile={profile} status={props.status} reload={props.reload} />
+      {props.accountsPath && (profile.account
+        ? <Link to={props.accountsPath + '?' + new URLSearchParams({ account: profile.account.whatsAppAccountId, tab: 'primary' })}>Open primary device</Link>
+        : profile.number && profile.lifecycle === 'active' && profile.onCard && <Link to={props.accountsPath + '?' + new URLSearchParams({ connect: profile.id })}>Connect this number</Link>)}
       <Typography.Title level={5}>This console's notes</Typography.Title>
       <ProfileNotes profile={profile} />
     </> : null}

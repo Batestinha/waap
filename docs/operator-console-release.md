@@ -37,8 +37,16 @@ Two checks in `scripts/console-component.cjs` decide whether a change can go out
 A console file that turns out to matter to the bots, such as a type or a client they use, belongs in a
 contract. Add it there in the same pull request that makes the bots depend on it.
 
-Changes to `operationsService.ts`, `accountRuntimeService.ts` and the other files in the `runtimeApi`,
-`lifecycleBroker` and `plugins` lists need a WABP release, even when they look cosmetic.
+The console owns the implementations in `operationsService.ts`, `accountRuntimeService.ts` and
+`pluginPackagePages.ts`. Their browser routes, account summaries, device workflows and package
+presentation can ship in a console release. The runtime HTTP server and bridge client, lifecycle
+broker and its client, plugin SDK, database schema and shared transport types keep their own contracts.
+The import-ownership check also rejects console implementation code loaded by a bot or worker.
+
+For a core running the previous ownership declaration, the signed console release controller recognizes
+one reviewed pair of declaration hashes. It verifies both source trees and images against the new
+contract, records the running application's original contract, and checks both digests during activation
+and reactivation. Operators can review this transition in the console release receipt.
 
 ## How the host runs one
 

@@ -36,7 +36,7 @@ export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
  * the operator asks, not when the tab is shown. A panel handoff needs WhatsApp Web's tools, so it
  * opens Linked device.
  */
-export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; handoff?: { chatId: string; panel: NativeChatPanel } | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
+export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; linkedOnly?: boolean; handoff?: { chatId: string; panel: NativeChatPanel } | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
   /** Where the operator opened the window: a place, `auto` for the recommended one, or null while closed. */
   const [openAt, setOpenAt] = useState<'auto' | NativeUiPlace | null>(props.autoOpen ? 'auto' : null);
   const open = openAt !== null;
@@ -57,7 +57,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
       root.style.removeProperty('--whatsapp-web-viewport-height');
     };
   }, []);
-  const statusPath = props.whatsAppSessionId ? withQueryParams('/api/v1/whatsapp-web/status', { whatsAppSessionId: props.whatsAppSessionId }) : null;
+  const statusPath = props.whatsAppSessionId ? withQueryParams('/api/v1/whatsapp-web/status', { whatsAppSessionId: props.whatsAppSessionId, display: props.linkedOnly ? 'web' : undefined }) : null;
   const state = useOptionalPageData<WhatsAppWebStatus>(statusPath, props.refreshKey, props.onAuthLost);
   return (
     <AsyncBoundary state={state}>
@@ -75,7 +75,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             <span>{status.running ? `Open in ${status.display ? NATIVE_UI_PLACES[status.display].label : 'a window'}` : 'Closed'}</span>
             <p>Messages sent here skip the bot's plugins, rules and speed limits.</p>
             <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh status</Button>
-            <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />
+            {!props.linkedOnly && <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />}
             {open ? <Button size="small" icon={<Square size={15} />} aria-label="Close native UI" onClick={() => { setOpenAt(null); setStreamStatus(null); }}>Close native UI</Button> : null}
           </div>}>
             <Button type="text" size="small" icon={<Info size={16} />} aria-label="Native UI information" />
@@ -85,11 +85,14 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
           {props.toolbarHost === undefined ? toolbar : props.toolbarHost ? createPortal(toolbar, props.toolbarHost) : null}
           {status.identityStatus === 'mismatched' ? <Alert type="error" showIcon message="Linked device (WhatsApp Web) is signed in to a different number"
             description={`Expected ${status.expectedAccountPhoneNumber ?? props.label}. Sign out of WhatsApp Web and link it to this account again.`} /> : null}
+          {props.linkedOnly && !open && <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />}
           {open && status.display === 'web' && !status.observedWid && status.identityStatus !== 'mismatched'
             ? <PrimaryDeviceWorkspaceLink banner whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} /> : null}
           {open
             ? <RemoteWhatsAppWeb handoff={props.handoff} runtimeBindingId={props.runtimeBindingId} surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus}
-                display={openAt === 'auto' && props.handoff ? 'web' : openAt ?? 'auto'} />
+                display={props.linkedOnly || openAt === 'auto' && props.handoff ? 'web' : openAt ?? 'auto'} />
+            : props.linkedOnly ? <Button type="primary" disabled={Boolean(status.choices && !nativeUiChoice(status, 'web')?.view)}
+                onClick={() => setOpenAt('web')}>{running ? 'View Chromium session' : 'Open Chromium viewer'}</Button>
             : <EmptyState icon={<WhatsAppQrIcon size={26} />} title={running ? 'The native UI is already open' : 'The native UI is closed'}
                 description="Primary shows the primary device's own screen; Linked device shows WhatsApp Web. You can watch first and take control when needed."
                 action={<OpenNativeUi status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />} />}

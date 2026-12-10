@@ -45,6 +45,7 @@ export function dovecoteModule(options: { dovecote?: boolean } = {}): OperatorCo
       };
       const profileId = (params: unknown) => profileParamsSchema.parse(params).profileId;
       server.get(DOVECOTE_STATUS_API, async () => (deps.dovecote ? deps.dovecote.status() : { available: false }));
+      server.get('/api/v1/dovecote/inventory', async () => deps.dovecote?.accountInventory() ?? { available: false });
       server.patch('/api/v1/dovecote/profiles/:profileId', async (request) => dovecote().patchProfile(profileId(request.params), request.body));
       server.post('/api/v1/dovecote/profiles/:profileId/activity', async (request) => dovecote().reportActivity(profileId(request.params)));
     }

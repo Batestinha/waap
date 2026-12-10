@@ -14,7 +14,7 @@ interface AccountContextValue {
   settingsPage: OperatorConsolePageDescriptor | undefined;
   runtimeContext: RuntimeContextSelection;
   selectAccount: (account: WhatsAppAccountGroup, settings?: boolean) => void;
-  selectLinkSession: (sessionId: string) => void;
+  selectLinkSession: (sessionId: string, device?: 'bot' | 'web') => void;
   refresh: () => void;
 }
 const AccountContext = createContext<AccountContextValue | null>(null);
@@ -74,9 +74,9 @@ export function AccountContextProvider(props: {
     props.runtimeContext.setSelectedRuntimeBindingId(selectAccountRuntime(account.runtimes)?.runtimeBindingId ?? '');
     navigate({ pathname, search: next.toString() });
   };
-  const selectLinkSession = (sessionId: string) => {
+  const selectLinkSession = (sessionId: string, device: 'bot' | 'web' = 'bot') => {
     refresh();
-    const next = new URLSearchParams({ session: sessionId, tab: 'linked' });
+    const next = new URLSearchParams({ session: sessionId, tab: 'linked', device });
     navigate({ pathname: settingsPage?.path ?? location.pathname, search: next.toString() });
   };
   return <AccountContext.Provider value={{ state, accounts, selectedAccount, settingsPage, runtimeContext, selectAccount, selectLinkSession, refresh }}>

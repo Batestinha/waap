@@ -1,0 +1,131 @@
+import { Alert, Button, Input, Space, Typography } from 'antd';
+import { Cable, ChevronRight, Monitor, Phone, Smartphone } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { accountNavigationParams } from '../../app/accountSelection';
+import { useOptionalPageData } from '../../app/hooks';
+import type { RoutedPageProps } from '../../app/routes';
+import { withQueryParams } from '../../api/client';
+import { AccountAvatar } from '../../components/AccountAvatar';
+import { EmptyState, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
+import { appName, slotState, type SlotView } from '../primaryDevice/primaryDeviceModel';
+import { accountReadiness, type WhatsAppAccountGroup } from './accountModel';
+
+type DeviceTab = 'telephony' | 'primary' | 'linked';
+export type LinkedDevice = 'bot' | 'web';
+type Stage = { label: string; tone: Tone; detail?: string | undefined };
+interface TenantNumber { id: string; number: string | null; label: string | null; accountId: string | null; lifecycle: string; onCard: boolean }
+interface NumberInventory { available: boolean; numbers?: TenantNumber[] }
+interface PhoneInventory { available: boolean; slots?: SlotView[] }
+
+export function lifecycleDestination(path: string, account: WhatsAppAccountGroup, tab?: DeviceTab, device?: LinkedDevice): string {
+  const params = accountNavigationParams(new URLSearchParams(), account, false);
+  if (tab) params.set('tab', tab);
+  if (device) params.set('device', device);
+  return path + '?' + params.toString();
+}
+
+export function botLinkStage(account: WhatsAppAccountGroup): Stage {
+  const link = account.providerLinks.find(item => item.providerId === 'whatsmeow');
+  if (link?.status === 'MISMATCHED') return { label: 'Different number', tone: 'critical' };
+  if (link?.status === 'ERROR') return { label: 'Link error', tone: 'critical' };
+  if (account.loggedOut) return { label: 'Logged out', tone: 'critical' };
+  if (link?.status === 'LINKING' || account.state === 'PAIRING_CODE_WAITING' || account.state === 'QR_WAITING') return { label: 'Pairing', tone: 'info' };
+  if (link?.status === 'UNLINKED' || account.state === 'UNLINKED') return { label: 'Unlinked', tone: 'warning' };
+  const readiness = accountReadiness(account);
+  return { label: readiness.ready ? 'Online' : readiness.shortLabel, tone: readiness.ready ? 'ok' : 'warning' };
+}
+
+export function viewerLinkStage(account: WhatsAppAccountGroup): Stage {
+  const link = account.viewerLink;
+  if (!link) return { label: link === undefined ? 'Unknown' : 'No link recorded', tone: 'neutral' };
+  const states: Record<typeof link.status, Stage> = {
+    LINKED: { label: 'Linked', tone: 'ok', detail: link.lastReadyAt ? 'Last verified ' + formatWhen(link.lastReadyAt) : 'Recorded link' },
+    UNLINKED: { label: 'Unlinked', tone: 'warning' },
+    MISMATCHED: { label: 'Different number', tone: 'critical' },
+    ERROR: { label: 'Link error', tone: 'critical' },
+    LINKING: { label: 'Pairing', tone: 'info' }
+  };
+  return states[link.status];
+}
+
+function phoneStage(id: string | null, inventory: PhoneInventory | null, failed: boolean): Stage {
+  if (failed) return { label: 'Inventory unavailable', tone: 'warning' };
+  if (!inventory) return { label: 'Loading…', tone: 'neutral' };
+  if (!inventory.available) return { label: 'External phone', tone: 'neutral' };
+  const slots = inventory.slots?.filter(slot => id && slot.account?.whatsAppAccountId === id) ?? [];
+  const slot = slots.find(item => item.state === 'registered') ?? slots[0];
+  if (!slot) return { label: 'No registration recorded', tone: 'neutral' };
+  const state = slotState(slot.state);
+  return { label: slot.state === 'registered' ? 'Registered' : state.text, tone: state.tone,
+    detail: [appName(slot.app), 'Android user ' + slot.androidUser, slot.checkedAt && formatWhen(slot.checkedAt)].filter(Boolean).join(' · ') };
+}
+
+function numberStage(account: WhatsAppAccountGroup, inventory: NumberInventory | null, failed: boolean): Stage {
+  if (failed) return { label: 'Number source unavailable', tone: 'warning' };
+  if (!inventory) return { label: 'Loading…', tone: 'neutral' };
+  const managed = account.whatsAppAccountId && inventory.numbers?.find(number => number.accountId === account.whatsAppAccountId);
+  if (managed) return { label: 'Dovecote', tone: 'info', detail: managed.label ?? undefined };
+  return { label: account.whatsAppAccountPhoneNumber ? 'External number' : 'Number pending', tone: 'neutral' };
+}
+
+export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshKey' | 'onAuthLost'> & {
+  accounts: WhatsAppAccountGroup[]; named?: boolean; connect?: string | null;
+  onConnect?: (number: string) => ReactNode; onCloseConnect?: () => void;
+}) {
+  const { page, refreshKey, onAuthLost } = props;
+  const numbers = useOptionalPageData<NumberInventory>('/api/v1/dovecote/inventory', refreshKey, onAuthLost);
+  const phone = useOptionalPageData<PhoneInventory>('/api/v1/primary-device/inventory', refreshKey, onAuthLost);
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const visible = props.accounts.filter(account => [account.displayLabel, account.id, account.whatsAppAccountPhoneNumber, account.whatsAppAccountFormattedPhoneNumber]
+    .some(text => text?.toLowerCase().includes(term)));
+  const available = (numbers.data?.numbers ?? []).filter(number => number.accountId === null && number.number && number.lifecycle === 'active' && number.onCard);
+  const chosen = available.find(number => number.id === props.connect);
+  const pool = !props.named && !phone.error && phone.data?.available ? phone.data.slots ?? [] : [];
+  const free = pool.filter(slot => slot.takesAccount).length;
+  return <>
+    <Section title={props.named ? 'Account lifecycle' : 'Accounts'} actions={props.named ? undefined :
+      <Link className="ant-btn ant-btn-primary" to={withQueryParams(page.path, { connect: 'external' })}>Connect account</Link>}>
+      {!props.named && props.accounts.length > 1 ? <Input.Search allowClear aria-label="Find an account" placeholder="Find an account by name or number"
+        value={query} onChange={event => setQuery(event.target.value)} /> : null}
+      {numbers.error ? <Alert type="warning" message="Number inventory unavailable" description={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
+      {phone.error ? <Alert type="warning" message="Primary phone inventory unavailable" description={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
+      <div className="account-lifecycle-list">{visible.map(account => {
+        const stages = [
+          { title: 'Telephony', Icon: Phone, stage: numberStage(account, numbers.data, Boolean(numbers.error)), path: lifecycleDestination(page.path, account, 'telephony') },
+          { title: 'Primary device', Icon: Smartphone, stage: phoneStage(account.whatsAppAccountId, phone.data, Boolean(phone.error)), path: lifecycleDestination(page.path, account, 'primary') },
+          { title: 'Bot · whatsmeow', Icon: Cable, stage: botLinkStage(account), path: lifecycleDestination(page.path, account, 'linked', 'bot') },
+          { title: 'Viewer · Chromium', Icon: Monitor, stage: viewerLinkStage(account), path: lifecycleDestination(page.path, account, 'linked', 'web') }
+        ];
+        return <article className="account-lifecycle" aria-label={account.displayLabel} key={account.id}>
+          {!props.named && <Link className="account-lifecycle-name" to={lifecycleDestination(page.path, account)}>
+            <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={34} />
+            <strong>{account.displayLabel}</strong><ChevronRight size={16} />
+          </Link>}
+          <div className="account-lifecycle-stages">{stages.map(({ title, Icon, stage, path }) =>
+            <Link key={title} to={path} aria-label={account.displayLabel + ' · ' + title + ' · ' + stage.label}>
+              <span className="account-lifecycle-stage-title"><Icon size={15} />{title}</span>
+              <StatusLabel tone={stage.tone}>{stage.label}</StatusLabel>
+              {title === 'Telephony' && <span>{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber}</span>}
+              {stage.detail && <span>{stage.detail}</span>}
+            </Link>)}</div>
+        </article>;
+      })}</div>
+      {!visible.length ? <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} /> : null}
+    </Section>
+    {pool.length > 0 && <Section title="Primary device capacity"><div className="account-number-choice">
+      <span>{free} of {pool.length} slots can accept an account</span>
+      <Link to="/operations/primary-device">Device pool and placement rules</Link>
+    </div></Section>}
+    {!props.named && available.length > 0 && <Section title="Available Dovecote numbers">
+      {available.map(number => <div key={number.id} className="account-number-choice">
+        <Typography.Text>{[number.label, number.number].filter(Boolean).join(' · ')}</Typography.Text>
+        <Link to={withQueryParams(page.path, { connect: number.id })}>Connect this number</Link>
+      </div>)}
+    </Section>}
+    {props.connect && (props.connect === 'external' || chosen ? props.onConnect?.(chosen?.number ?? '') :
+      <Alert type="info" message={numbers.loading ? 'Checking the selected number…' : 'This number is unavailable for registration'}
+        action={<Space><Button onClick={props.onCloseConnect}>Back to accounts</Button></Space>} />)}
+  </>;
+}
