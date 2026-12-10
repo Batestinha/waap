@@ -197,8 +197,8 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
               }
             },
             run: async (context, input) => ({
-              content: await withInvocationAudience({scopeId: context.scopeId, actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
-                surface: context.message.context, chatId: context.message.chatId}, () => this.invoke('official.nl-assistant', {
+              content: await withInvocationAudience(context.message?.chatId ? {scopeId: context.scopeId, actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
+                surface: context.message.context, chatId: context.message.chatId} : undefined, () => this.invoke('official.nl-assistant', {
                 serviceId: record.serviceId, method: record.method.name, scopeId: context.scopeId,
                 actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
                 groupId: context.groupId, groupWid: context.groupWid, managementMode: context.managementMode,

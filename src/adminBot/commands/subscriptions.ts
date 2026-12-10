@@ -28,12 +28,12 @@ export function registerSubscriptions(router: CommandRouter, manager?: MemberSub
       if (key && words.length > 1) {
         const declaration = request.declaration(key);
         if (words.length !== 2 || declaration?.kind !== 'internal') return reply(ctx.t('core.subscriptions.unavailable'));
-        const state = await request.set(actor.identityId, scope.id, key, words[1]!);
+        const state = await request.set(actor.identityId, scope.id, key, words[1]!,scope.groupWid);
         return reply(state ? ctx.t('core.subscriptions.saved', {
           name: ctx.t(declaration.labelKey), state: offerStatus(ctx, { key, declaration, state })
         }) : ctx.t('core.subscriptions.unavailable'));
       }
-      const offers = await request.list(actor.identityId, scope.id, key);
+      const offers = await request.list(actor.identityId, scope.id, key,scope.groupWid);
       const page = words[0] === 'page' && /^\d+$/.test(words[1] ?? '')
         ? Math.min(Number(words[1]), Math.max(0, Math.ceil(offers.length / 6) - 1)) : 0;
       const selected = key ? offers[0] : undefined;

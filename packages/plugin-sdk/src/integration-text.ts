@@ -114,6 +114,7 @@ export interface ReadIntegrationTextValuesInput {
   setTokens?: Iterable<string> | undefined;
   language?: string | undefined;
   groupId?: string | undefined;
+  groupWid?: string | undefined;
   /** Whose request this is, when the provider reads member-level settings (the registry checks it like any call). */
   actorIdentityId?: string | undefined;
   signal?: AbortSignal | undefined;
@@ -135,7 +136,7 @@ export async function readIntegrationTextValues(services: PluginServiceCaller, i
     const raw = await services.call({
       serviceId: input.serviceId, method: input.method, scopeId: input.scopeId,
       ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
-      ...(input.groupId ? { groupId: input.groupId } : {}), ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.groupId ? { groupId: input.groupId } : {}), ...(input.groupWid ? {groupWid:input.groupWid} : {}), ...(input.signal ? { signal: input.signal } : {}),
       input: integrationTextValuesInputSchema.parse({ setId: input.setId, context: input.context, tokens, ...(input.language ? { language: input.language } : {}) })
     });
     const parsed = integrationTextValuesOutputSchema.parse(raw);

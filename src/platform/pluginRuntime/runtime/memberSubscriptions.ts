@@ -3,7 +3,7 @@ import type { PluginManager } from '../manager/pluginManager';
 import type { PluginServiceRegistry } from './pluginServiceRegistry';
 import { privateManagedTargetLabels, type PrivateManagedTargetResolver, type PrivateManagedTarget } from '../../../adminBot/router/privateManagedTargetResolver';
 
-type Scope = { id: string; name: string };
+type Scope = { id: string; name: string; groupWid?: string };
 export type MemberOffer = { key: string; declaration: MemberSubscription; state: MemberSubscriptionState; unavailable?: boolean };
 type Dependencies = {
   plugins: Pick<PluginManager, 'getManifest' | 'listEnabledPluginIds' | 'resolveConfig' | 'isEnabled'>;
@@ -48,10 +48,13 @@ export class MemberSubscriptions {
     }
     if (unreadable && !eligible.length) throw new Error('Current membership is unavailable.');
     const labels = privateManagedTargetLabels(eligible);
-    return eligible.map((target, i) => ({ id: target.scopeId, name: labels[i] ?? target.displayName }));
+    return eligible.map((target, i) => ({
+      id: target.scopeId, name: labels[i] ?? target.displayName,
+      ...(groupWid ? {groupWid} : !target.memberGroups || target.memberGroups.length===1 ? {groupWid:target.groupWid} : {})
+    }));
   }
 
-  private async invoke(actor: string, source: string, pluginId: string, offer: MemberSubscription, choice?: string) {
+  private async invoke(actor: string, source: string, pluginId: string, offer: MemberSubscription, choice?: string, groupWid?:string) {
     const plugins = this.deps.plugins;
     if (!await plugins.isEnabled(pluginId, source) || (await plugins.resolveConfig(pluginId, source, actor)).config.enabled === false) return null;
     const owner = offer.scope === 'community' ? (await this.deps.memberScope(source, pluginId)).id : source;
@@ -60,6 +63,7 @@ export class MemberSubscriptions {
     if (choice !== undefined && (offer.kind !== 'internal' || !offer.choices.some(c => c.id === choice))) throw new Error('Invalid subscription choice.');
     const state = memberSubscriptionState.parse(await this.deps.services.callForMember({
       scopeId: owner, actorIdentityId: actor, serviceId: offer.serviceId,
+      ...(groupWid && offer.scope==='current'?{groupWid}:{}),
       method: choice === undefined ? 'read' : 'set', input: choice === undefined ? {} : { choice }
     }));
     if (state && (offer.kind === 'internal'
@@ -74,14 +78,14 @@ export class MemberSubscriptions {
     return this.deps.plugins.getManifest(pluginId)?.memberSubscriptions?.find(o => o.id === key.slice(split + 1));
   }
 
-  async list(actor: string, source: string, selectedKey?: string): Promise<MemberOffer[]> {
+  async list(actor: string, source: string, selectedKey?: string, groupWid?:string): Promise<MemberOffer[]> {
     if (!await this.deps.isMember(source, actor)) return [];
     const ids = selectedKey ? [selectedKey.slice(0, selectedKey.lastIndexOf('.'))] : await this.deps.plugins.listEnabledPluginIds(source);
     const reads = ids.flatMap(id => (this.deps.plugins.getManifest(id)?.memberSubscriptions ?? []).map(async declaration => {
       const key = id + '.' + declaration.id;
       if (selectedKey && key !== selectedKey) return undefined;
       try {
-        const state = await this.invoke(actor, source, id, declaration);
+        const state = await this.invoke(actor, source, id, declaration, undefined,groupWid);
         return state ? { key, declaration, state } : undefined;
       } catch {
         return { key, declaration, state: null, unavailable: true };
@@ -90,15 +94,15 @@ export class MemberSubscriptions {
     return (await Promise.all(reads)).flatMap(row => row ? [row] : []);
   }
 
-  async set(actor: string, source: string, key: string, choice: string) {
+  async set(actor: string, source: string, key: string, choice: string,groupWid?:string) {
     if (!await this.deps.isMember(source, actor)) return null;
     const split = key.lastIndexOf('.');
     const pluginId = key.slice(0, split);
     const offer = this.declaration(key);
     if (!offer || offer.kind !== 'internal' || !offer.choices.some(c => c.id === choice)) return null;
-    const previous = await this.invoke(actor, source, pluginId, offer);
+    const previous = await this.invoke(actor, source, pluginId, offer,undefined,groupWid);
     if (!previous || previous.choice === choice) return previous;
     if (!await this.freshMember(source, actor)) return null;
-    return this.invoke(actor, source, pluginId, offer, choice);
+    return this.invoke(actor, source, pluginId, offer, choice,groupWid);
   }
 }
