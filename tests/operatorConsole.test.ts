@@ -237,6 +237,7 @@ describe('operator console', () => {
     const operationsTabs = manifest.modules.flatMap(module => module.pages)
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
       .sort((left, right) => left.order - right.order);
+    expect(operationsTabs.find(page => page.id === 'work-queues')?.contextPicker).toBe('account');
     expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'Activity', 'Diagnostics', 'Archive management', 'Statistics']);
     const withDevices = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
       .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden);

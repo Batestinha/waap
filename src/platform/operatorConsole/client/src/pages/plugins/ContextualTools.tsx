@@ -71,15 +71,20 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null,
     props.refreshKey, props.onAuthLost);
   const choices = asArray(scopes.data).map(asRecord).filter(row => row.kind !== 'GLOBAL');
-  const scopeId = params.get('scopeId') ?? stringValue(choices[0]?.id);
+  const requestedScope = params.get('scopeId');
+  const scopeId = requestedScope && choices.some(row => row.id === requestedScope) ? requestedScope : stringValue(choices[0]?.id);
   const profile = useOptionalPageData<{ pluginInstances?: Array<{ pluginId: string; enabled: boolean }> }>(
     scopeId && runtimeBindingId ? withQueryParams('/api/v1/scopes/detail', { scopeId, runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const queues = toolPages(props).filter(page => profile.data?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === page.rendererOptions?.pluginId))
     .flatMap(page => asArray(page.rendererOptions?.queues).map(asRecord).map(queue => ({ page, queue })));
+  if (!runtimeBindingId) return <Empty description="Choose an account with a linked runtime to view its queues." />;
+  if (scopes.error) return <Alert type="error" showIcon message="Unable to load Bot Profiles" description={scopes.error} />;
+  if (scopes.data && !choices.length) return <Empty description="This account has no Bot Profiles." />;
   return <Space direction="vertical" className="full-width">
-    <Select<string> aria-label="Bot Profile" {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile" showSearch optionFilterProp="label"
+    <Select<string> aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile" showSearch optionFilterProp="label"
       options={choices.map(row => ({ value: stringValue(row.id), label: stringValue(row.name) }))}
       onChange={(id: string) => { const next = new URLSearchParams(params); next.set('scopeId', id); setParams(next); }} />
+    {profile.error ? <Alert type="error" showIcon message="Unable to load this profile’s queues" description={profile.error} /> : null}
     {queues.map(({page, queue}) => <WorkQueue key={page.id + stringValue(queue.id)} {...props} tool={page}
       scopeId={scopeId} runtimeBindingId={runtimeBindingId} label={stringValue(queue.label)} operation={stringValue(queue.stateOperation)} />)}
     {profile.data && !queues.length ? <Empty description="No enabled plugin declares a work queue in this profile." /> : null}

@@ -80,7 +80,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   const overview=presented.find(page => page.id === 'operator-overview');
   if(overview)presented.push({...overview,id:'operator-activity',title:'Activity',description:'What changed in this console, and what the bot and its plugins did.',navLabel:'Activity',path:'/operations/activity',routeAliases:[],renderer:'activity',order:40.5,rendererOptions:{}});
   if (overview) presented.push({ ...overview, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
-    path: '/operations/work', routeAliases: [], renderer: 'workQueues', rendererOptions: {}, order: 40.25 });
+    path: '/operations/work', routeAliases: [], renderer: 'workQueues', contextPicker: 'account', rendererOptions: {}, order: 40.25 });
   const language=presented.find(page => page.id === 'platform-language');
   if (language) {
     const { contextPicker: _picker, ...installation } = language;
