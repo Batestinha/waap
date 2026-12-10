@@ -171,12 +171,6 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   </aside> : null;
 
   return <div className="crew-page">
-    <div className="crew-page-head">
-      <div>
-        <Typography.Title level={3}>Chats</Typography.Title>
-        <Typography.Paragraph type="secondary">Every chat a bot of {crew.name} is in or was in, grouped by community. One column per crew bot: the Bot Profile it uses in that chat, or how it left.</Typography.Paragraph>
-      </div>
-    </div>
     {!data.profilesV2 ? <Alert type="info" showIcon message="Bot Profiles is off: each bot still uses its settings entries. Switch it on on the Crew page." /> : null}
     <Space wrap className="crew-filters">
       <Input.Search allowClear aria-label="Search chats and people" placeholder="Search chats and people" value={query} onChange={event => setQuery(event.target.value)} style={{ width: 300 }} />
