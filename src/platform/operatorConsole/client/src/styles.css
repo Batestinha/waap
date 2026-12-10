@@ -1235,11 +1235,14 @@ select {
 .structured-move .ant-btn:not(:disabled):hover { color: var(--m-accent); }
 .structured-stage-top { display: flex; align-items: center; gap: 8px; }
 .structured-stage-top > .structured-stage-header { flex: 1 1 auto; min-width: 0; }
-/* Touch screens: a finger-sized target for each arrow. */
+/* Touch screens: a finger-sized target for each arrow, and for every icon button of the editor (a choice's arrows, Remove). */
 @media (pointer: coarse) {
   .structured-move { gap: 6px; }
-  .structured-move .ant-btn { min-width: 40px; height: 40px; }
+  .structured-move .ant-btn,
+  .structured-list-frame .ant-btn.ant-btn-icon-only { min-width: 40px; height: 40px; }
 }
+/* 12-10: a select never widens the page past its column; a long label is cut with an ellipsis (it was 564 px wide on a 390 px phone). */
+.structured-list-frame .ant-select { max-width: 100%; }
 
 .structured-step-number {
   display: inline-flex;
