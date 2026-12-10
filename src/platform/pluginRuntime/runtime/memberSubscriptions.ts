@@ -3,7 +3,8 @@ import type { PluginManager } from '../manager/pluginManager';
 import type { PluginServiceRegistry } from './pluginServiceRegistry';
 import { privateManagedTargetLabels, type PrivateManagedTargetResolver, type PrivateManagedTarget } from '../../../adminBot/router/privateManagedTargetResolver';
 
-type Scope = { id: string; name: string; groupWid?: string };
+type Scope = { id: string; name: string; groupWid?: string; scopeId?:string };
+function chatChoice(scope:string,chat:string) {return 'subscription-chat.'+Buffer.from(JSON.stringify([scope,chat])).toString('base64url');}
 export type MemberOffer = { key: string; declaration: MemberSubscription; state: MemberSubscriptionState; unavailable?: boolean };
 type Dependencies = {
   plugins: Pick<PluginManager, 'getManifest' | 'listEnabledPluginIds' | 'resolveConfig' | 'isEnabled'>;
@@ -33,7 +34,7 @@ export class MemberSubscriptions {
     const targets = await this.deps.targets.list({ actorIdentityId: actor, collapseCommunities: true, preferCommunityParent: true });
     const byScope = new Map<string, PrivateManagedTarget>();
     for (const target of targets) {
-      if (selectedId && target.scopeId !== selectedId) continue;
+      if (selectedId && target.scopeId !== selectedId && !selectedId.startsWith('subscription-chat.')) continue;
       if (groupWid && groupWid !== target.groupWid && !target.memberGroups?.some(group => group.groupWid === groupWid)) continue;
       if (!byScope.has(target.scopeId)) byScope.set(target.scopeId, target);
     }
@@ -48,10 +49,13 @@ export class MemberSubscriptions {
     }
     if (unreadable && !eligible.length) throw new Error('Current membership is unavailable.');
     const labels = privateManagedTargetLabels(eligible);
-    return eligible.map((target, i) => ({
-      id: target.scopeId, name: labels[i] ?? target.displayName,
-      ...(groupWid ? {groupWid} : !target.memberGroups || target.memberGroups.length===1 ? {groupWid:target.groupWid} : {})
-    }));
+    return eligible.flatMap((target,i):Scope[]=>{
+      const groups=target.memberGroups?.length ? target.memberGroups : [target];
+      if(groups.length===1) return [{id:target.scopeId,groupWid:groups[0]!.groupWid,name:labels[i] ?? target.displayName}];
+      return groups.filter(g=>!groupWid || groupWid===g.groupWid).map(g=>({
+        id:chatChoice(target.scopeId,g.groupWid),scopeId:target.scopeId,groupWid:g.groupWid,name:g.displayName
+      }));
+    }).filter(row=>!selectedId || row.id===selectedId || row.scopeId===selectedId);
   }
 
   private async invoke(actor: string, source: string, pluginId: string, offer: MemberSubscription, choice?: string, groupWid?:string) {
