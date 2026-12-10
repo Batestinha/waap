@@ -49,7 +49,7 @@ export function CrewsPage(props: RoutedPageProps) {
   const crew = overview.crews.find(row => row.id === crewId);
   const solo = overview.available.find(row => row.id === crewId);
   const options = overview.available.map(binding => ({ value: binding.id, label: nameOf(binding) }));
-  const picker = <Select value={adding || undefined} aria-label="Available bot" placeholder="Choose a bot" options={options}
+  const picker = <Select<string> {...(adding ? { value: adding } : {})} aria-label="Available bot" placeholder="Choose a bot" options={options}
     showSearch optionFilterProp="label" onChange={setAdding} style={{ minWidth: 180 }} />;
   const remove = (binding: Binding) => {
     let reason = '';

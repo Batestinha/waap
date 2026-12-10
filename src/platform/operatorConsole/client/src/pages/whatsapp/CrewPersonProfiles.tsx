@@ -20,7 +20,7 @@ async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
   return (await api<{ result: T }>(ACTION(id), { method: 'POST', bodyJson: body })).result;
 }
 const SOURCE: Record<Context['source'], string> = { GROUP: 'From a group', COMMUNITY: 'From a community', PRIVATE: 'Private only' };
-const STANDING: Record<Bot['standing'], string> = { employer: 'Employer', worker: 'Worker', solo: 'Bot' };
+
 
 export function CrewPersonProfiles(props: {
   chatId: string;
@@ -49,13 +49,13 @@ export function CrewPersonProfiles(props: {
 
   return <Space direction="vertical" size="middle" className="full-width crew-person-profiles">
     {!overview.profilesV2 ? <Alert type="info" showIcon message="Bot Profiles is off"
-      description="Private chats keep today's behaviour until it is switched on (Bot crews page). Private-only profiles set here take effect then." /> : null}
+      description="Private chats keep today's behaviour until it is switched on (Installation). Private-only profiles set here take effect then." /> : null}
     {overview.bots.map(bot => {
       const added = new Set(bot.privateProfiles.map(profile => profile.id));
       const options = library.filter(profile => !added.has(profile.value));
       return <div key={bot.bindingId} className="crew-person-bot">
         <Space wrap align="center" className="full-width" style={{ justifyContent: 'space-between' }}>
-          <Space wrap><Typography.Text strong>{bot.name}</Typography.Text><Tag {...(bot.standing === 'employer' ? { color: 'blue' } : {})}>{STANDING[bot.standing]}</Tag></Space>
+          <Space wrap><Typography.Text strong>{bot.name}</Typography.Text></Space>
           <Space>
             <Switch size="small" checked={!bot.standsAside} loading={busy === `${bot.bindingId}:stand-aside` || busy === `${bot.bindingId}:resume`}
               aria-label={`${bot.name} acts in this private chat`}

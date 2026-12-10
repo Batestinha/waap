@@ -1,5 +1,5 @@
 import { ContextualTools } from '../plugins/ContextualTools';
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Alert, Button, Card, Collapse, Empty, Grid, Input, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { X } from 'lucide-react';
@@ -9,7 +9,7 @@ import { errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { CrewChatBots } from '../groups/CrewChatBots';
 import { CrewPersonProfiles } from '../whatsapp/CrewPersonProfiles';
-import { DISTRIBUTION_LABEL, DepartureTag, FixtureTag, ORIGIN_LABEL, ProfileCell, pagePath, profilesDiffer, runAction, useCrew,
+import { DepartureTag, FixtureTag, ORIGIN_LABEL, ProfileCell, pagePath, profilesDiffer, runAction, useCrew,
   type CrewBot, type CrewChat, type CrewChats, type CrewPerson, type CrewUnit } from './crewModel';
 import { ChatFixtureControl } from './ChatFixtureControl';
 
@@ -30,8 +30,9 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState<CrewChats | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
+  const search = params.get('q') ?? '';
+  const [query, setQuery] = useState(search);
+  const request = useRef(0);
   const peopleOnly = props.page.rendererOptions?.directory === 'people';
   const filter = peopleOnly ? 'people' : (params.get('kind') ?? 'all') as Filter;
   const updateQuery = (key: string, value: string) => { const next = new URLSearchParams(params); next.set(key, value); setParams(next, { replace: true }); };
@@ -48,12 +49,24 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const profileSource = params.get('profileSource') ?? '';
   const profileId = params.get('profileId') ?? '';
   const load = useCallback(async () => {
+    const generation = ++request.current;
     if (!crewId) return;
-    try { setError(null); setData(await runAction<CrewChats>('crew.chats', { crewId, ...(peopleOnly ? { directory: true, savedBy, inboundTo, profileId, ...(profileSource ? { profileSource } : {}) } : {}), ...(search ? { query: search } : {}) })); }
-    catch (failure) { setError(errorMessage(failure)); }
+    try { setError(null); const result = await runAction<CrewChats>('crew.chats', { crewId, ...(peopleOnly ? { directory: true, savedBy, inboundTo, profileId, ...(profileSource ? { profileSource } : {}) } : {}), ...(search ? { query: search } : {}) });
+      if (generation === request.current) setData(result);
+    } catch (failure) { if (generation === request.current) setError(errorMessage(failure)); }
   }, [crewId, search, peopleOnly, savedBy, inboundTo, profileId, profileSource]);
-  useEffect(() => { void load(); }, [load, props.refreshKey]);
-  useEffect(() => { const timer = window.setTimeout(() => setSearch(query.trim()), 300); return () => window.clearTimeout(timer); }, [query]);
+  useEffect(() => { setData(null); void load(); return () => { request.current++; }; }, [load, props.refreshKey]);
+  useEffect(() => { setQuery(search); }, [search]);
+  useEffect(() => {
+    if (query.trim() === search) return;
+    const timer = window.setTimeout(() => setParams(current => {
+      const next = new URLSearchParams(current);
+      if (query.trim()) next.set('q', query.trim());
+      else next.delete('q');
+      return next;
+    }, { replace: true }), 300);
+    return () => window.clearTimeout(timer);
+  }, [query, search, setParams]);
 
   const profileList = useOptionalPageData<unknown[]>(crew ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId: crew.bindingId }) : null,
     props.refreshKey, props.onAuthLost);
@@ -91,8 +104,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     const acting = data.bots.filter(bot => chat.cells[bot.bindingId]?.acts);
     if (acting.length === 1) return <Typography.Text type="secondary">{acting[0]!.name}</Typography.Text>;
     if (!acting.length) return <Typography.Text type="secondary">Nobody</Typography.Text>;
-    return chat.distribution ? <Tag color="gold">{DISTRIBUTION_LABEL[chat.distribution]}</Tag>
-      : <Typography.Text type="secondary">{DISTRIBUTION_LABEL[data.distribution]}</Typography.Text>;
+    return <Typography.Text type="secondary">{acting.map(bot => bot.name).join(' · ')}</Typography.Text>;
   };
   const compact = Boolean(selectedChat || selectedPerson) || !screens.lg;
   const botColumns = (unitName?: string) => data.bots.map(bot => ({
@@ -190,7 +202,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   </aside> : null;
 
   return <div className="crew-page">
-    {!data.profilesV2 ? <Alert type="info" showIcon message="Bot Profiles is off: each bot still uses its settings entries. Switch it on on the Crew page." /> : null}
+    {!data.profilesV2 ? <Alert type="info" showIcon message="Bot Profiles is off. Enable shared profiles in Installation." /> : null}
     <Space wrap className="crew-filters">
       <Input.Search allowClear aria-label="Search chats and people" placeholder="Search chats and people" value={query} onChange={event => setQuery(event.target.value)} style={{ width: 300 }} />
       {peopleOnly && <>

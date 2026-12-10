@@ -69,7 +69,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     } satisfies OperatorConsolePageDescriptor;
   });
   const archive=presented.find(page => page.id === 'chat-archive');
-  if(archive) for (const page of presented) if(page.id === 'access-permissions') {
+  for (const page of presented) if(page.id === 'access-permissions') {
     page.renderer='crewChats'; page.title='People'; page.description='Contacts and private conversations across the selected crew.'; page.rendererOptions={directory:'people'};
   }
   if (archive) archive.routeAliases = [...(archive.routeAliases ?? []), { path: '/bot/people/groups' }];
@@ -82,6 +82,9 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   if (overview) presented.push({ ...overview, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
     path: '/operations/work', routeAliases: [], renderer: 'workQueues', rendererOptions: {}, order: 40.25 });
   const language=presented.find(page => page.id === 'platform-language');
+  if (language) presented.push({ ...language, id: 'installation-general', title: 'Installation', navLabel: 'General',
+    description: 'Installation-wide profile settings.', path: '/installation/general', routeAliases: [],
+    workspace: workspaces.settings, navHidden: false, defaultPage: false, renderer: 'installation', order: 1, rendererOptions: {} });
   if(language)presented.push({...language,id:'language-packs',title:'Language packs',description:'Generate, check and install translation packs for the bot.',navLabel:'Language packs',path:'/installation/language-packs',routeAliases:[{path:'/operations/language-packs'}],workspace:workspaces.settings,navHidden:false,defaultPage:false,order:42,rendererOptions:{...language.rendererOptions,mode:'tools'}});
   return {...module,pages:presented};
 }

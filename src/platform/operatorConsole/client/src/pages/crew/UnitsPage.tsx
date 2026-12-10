@@ -15,7 +15,7 @@ export function UnitsPage(props: RoutedPageProps): ReactElement {
   const crew = useCrew(props);
   const [params] = useSearchParams();
   const unitId = params.get('unitId') ?? '';
-  if (!crew) return <Alert type="info" showIcon message="Choose a crew or a bot in the rail." />;
+  if (!crew) return <Alert type="info" showIcon message="Choose a crew or solo bot." />;
   return unitId ? <UnitView {...props} crewId={crew.crewId} bindingId={crew.bindingId} unitId={unitId} /> : <UnitList {...props} crewId={crew.crewId} bindingId={crew.bindingId} crewName={crew.name} />;
 }
 

@@ -49,6 +49,30 @@ export function OperatorLayout(props: {
   const activePageId = pageIdForPath(location.pathname, props.pages) || props.pages[0]?.id || '';
   const activePage = props.pages.find(page => page.id === activePageId);
   const machineRead = props.pages.length > 0 && props.pages.every(page => page.rendererOptions?.machineRead === true);
+  const positions = useRef(new Map<string, number>());
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = content.current;
+    const key = location.pathname + location.search;
+    if (!element) return;
+    const previous = positions.current.get(key) ?? 0;
+    element.scrollTop = previous;
+    const child = element.lastElementChild;
+    const observer = previous && child && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+      element.scrollTop = previous;
+      if (element.scrollTop >= previous) observer?.disconnect();
+    }) : undefined;
+    if (observer && child) observer.observe(child);
+    const stop = () => observer?.disconnect();
+    element.addEventListener('pointerdown', stop);
+    element.addEventListener('wheel', stop);
+    return () => {
+      positions.current.set(key, element.scrollTop);
+      observer?.disconnect();
+      element.removeEventListener('wheel', stop);
+      element.removeEventListener('pointerdown', stop);
+    };
+  }, [location.pathname, location.search]);
   const visiblePages = props.pages.filter(page => !page.navHidden).sort(pageSort);
   const localPages = visiblePages.filter(page => page.workspace?.id === activePage?.workspace?.id);
   const visited = useRef(new Map<string, string>());
@@ -115,7 +139,7 @@ export function OperatorLayout(props: {
         </Space>
       </Header>
       {localSignIn ? <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} /> : null}
-      <Content className="operator-content">
+      <Content ref={content} className="operator-content">
         {activePage?.runtimeContext === 'internal-multi' ? <div className="operator-page-scope">All accounts</div> : null}
         {activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden) ? <nav className="operator-local-nav" aria-label={`${activePage.workspace.label} navigation`}>
           {localPages.map(page => <Button key={page.id} type={page.id === activePageId ? 'primary' : 'text'} onClick={() => navigateToPage(page)} aria-current={page.id === activePageId ? 'page' : undefined}>{page.navLabel}</Button>)}

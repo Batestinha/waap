@@ -5,7 +5,7 @@ plugin contracts, types and pure helpers; runtime services, account ownership
 and persistence stay in WABP and are passed to plugins through their contexts.
 The SDK never imports WABP's source, production configuration or other plugins.
 
-- **Version:** SDK 0.3.94, for **Core API 0.3.83** (`PLUGIN_CORE_API_VERSION`
+- **Version:** SDK 0.3.95, for **Core API 0.3.84** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
 - **Compatibility:** a package declares the Core API range it needs in
   `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).
@@ -194,3 +194,15 @@ plugin. See [the full contract](../../docs/plugin-command-interactions.md).
 ### Plugin translations
 
 Declare source wording in `manifest.defaultMessages`, under your own message namespace. WABP supplies installed target catalogs and applies scope overrides when a plugin calls its translator. For an explicit translation of authored content within a command or hook, call `ctx.i18n.translateText({ text, sourceLocale, targetLocale, signal })`. A successful result contains `{ kind: 'translated', text }`. Handle `kind: 'unavailable'` by retaining the original. The host bills the requesting plugin and applies the invocation scope's AI policy. The plugin decides whether to persist a returned translation in its own record.
+
+## Contextual operator tools
+
+A package can publish a task from one or more places in the console with `operatorConsole.tools`. Each declaration has a local `id`, a `label`, `targets` and an ordered list of `panelIds`. The console resolves the panels inside that package. Each panel keeps its existing read operation, action permissions and host renderer. Its settings page remains available.
+
+```json
+{"id":"events","label":"Events","targets":["community","group"],"panelIds":["eventsPanel"]}
+```
+
+The operation receives its configuration profile in the request and a verified target in `context.tool`. The target includes the selected identifier, profile and operational domain. The context also identifies the executing account and runtime. A package can publish ordinary work with `operatorConsole.workQueues`. The declared read operation returns `items` with an id, label, target and targetId for the queue's tool.
+
+A package can describe a former chat relationship with `operatorConsole.historicalRelationships`. The host supplies verified dismantle facts that the enabled profile could see. The read operation returns pairs of `chatId` and `formerParentId` in `relationships`. Its declaration provides the display label.

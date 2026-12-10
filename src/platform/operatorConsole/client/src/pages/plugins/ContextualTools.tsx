@@ -77,9 +77,9 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   const queues = toolPages(props).filter(page => profile.data?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === page.rendererOptions?.pluginId))
     .flatMap(page => asArray(page.rendererOptions?.queues).map(asRecord).map(queue => ({ page, queue })));
   return <Space direction="vertical" className="full-width">
-    <Select aria-label="Bot Profile" value={scopeId || undefined} placeholder="Choose a Bot Profile" showSearch optionFilterProp="label"
+    <Select<string> aria-label="Bot Profile" {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile" showSearch optionFilterProp="label"
       options={choices.map(row => ({ value: stringValue(row.id), label: stringValue(row.name) }))}
-      onChange={id => { const next = new URLSearchParams(params); next.set('scopeId', id); setParams(next); }} />
+      onChange={(id: string) => { const next = new URLSearchParams(params); next.set('scopeId', id); setParams(next); }} />
     {queues.map(({page, queue}) => <WorkQueue key={page.id + stringValue(queue.id)} {...props} tool={page}
       scopeId={scopeId} runtimeBindingId={runtimeBindingId} label={stringValue(queue.label)} operation={stringValue(queue.stateOperation)} />)}
     {profile.data && !queues.length ? <Empty description="No enabled plugin declares a work queue in this profile." /> : null}

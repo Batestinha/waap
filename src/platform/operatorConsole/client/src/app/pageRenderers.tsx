@@ -1,3 +1,4 @@
+import { InstallationPage } from '../pages/runtime/InstallationPage';
 import { PluginToolPage, WorkQueuesPage } from '../pages/plugins/ContextualTools';
 import { ConversationsPage } from '../pages/whatsapp/ConversationsPage';
 import { StatisticsPage } from '../pages/operations/StatisticsPage';
@@ -38,6 +39,7 @@ const PAGE_RENDERERS = {
   controls: (props) => <ControlsPage {...props} />,
   resource: (props) => <ResourcePage {...props} />,
   pluginTool: props => <PluginToolPage {...props} />,
+  installation: props => <InstallationPage {...props} />,
   workQueues: props => <WorkQueuesPage {...props} />,
   pluginSettings: (props) => <PluginSettingsWorkspace {...props} />,
   workbench: (props) => <WorkbenchPage {...props} />,

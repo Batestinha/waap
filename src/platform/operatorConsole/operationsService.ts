@@ -1,3 +1,4 @@
+import { assignChatProfile, moveOperationalRoute } from '../governance/crews/chatAssignments';
 import { pluginHistoricalRelationships } from './pluginHistoricalRelationships';
 import { resolvePluginToolInvocation } from './pluginToolContext';
 import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
@@ -412,6 +413,10 @@ const actionSchemas = {
   crewDefaultBot: z.object({ crewId: z.string().trim().min(1), bindingId: z.string().trim().min(1) }),
   profilesV2: z.object({ enabled: z.boolean(), reason: z.string().trim().min(1) }),
   crewChat: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema }),
+  chatProfile: z.object({ bindingId: z.string().min(1), chatId: groupChatIdSchema, expectedProfileId: z.string().min(1).nullable(),
+    profileId: z.string().min(1).nullable(), copyName: z.string().trim().min(1).max(120).optional() }),
+  operationalRoute: z.object({ assignmentId: z.string().min(1), revision: z.number().int().positive(),
+    routeKind: z.enum(['crew', 'solo']), routeId: z.string().min(1) }),
   crewChatStandAside: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema, standsAside: z.boolean() }),
   profileUsage: z.object({ botProfileId: z.string().trim().min(1) }),
   crewUnits: z.object({ crewId: z.string().trim().min(1) }),
@@ -2173,6 +2178,19 @@ export class OperatorConsoleOperationsService {
         return this.crews.applyStartingDefault({ ...actionSchemas.crewDefaultBot.parse(body), actor: this.crewActor });
       case 'chat.crew.overview':
         return crewChatOverview(this.db, actionSchemas.crewChat.parse(body));
+      case 'operational.route.move':
+        return moveOperationalRoute(this.db, actionSchemas.operationalRoute.parse(body), this.crewActor);
+      case 'chat.profile.select': {
+        const { profileId, copyName, ...target } = actionSchemas.chatProfile.parse(body);
+        if (!copyName) return this.db.$transaction(tx => assignChatProfile(tx, target, profileId, this.crewActor));
+        if (!profileId) throw httpError(400, 'Choose a source profile.');
+        const context = await this.runtimeContextFromBody({ runtimeBindingId: target.bindingId });
+        const archivePolicy = await this.runtimeConfigForRuntime(context).chatArchivePolicy(this.configForRuntime(context));
+        return new ScopeDuplicationService(this.db, context.whatsAppAccountId, target.bindingId).duplicate({
+          sourceScopeId: profileId, name: copyName, assignTo: target, copyPlugins: true, copyLanguage: true,
+          copyArchivePolicy: true, copyGroups: false, copyAccess: false, copyIdentityPluginConfig: false
+        }, { actorIdentityId: await this.ensureOperatorConsoleActorIdentityId(), actorWid: this.operatorConsoleActorWid, archivePolicy });
+      }
       case 'chat.crew.stand-aside':
         return setChatStandsAside(this.db, { ...actionSchemas.crewChatStandAside.parse(body), actor: this.crewActor });
       case 'crew.units':

@@ -56,7 +56,7 @@ export const ORIGIN_LABEL: Record<string, string> = {
   ROOT: 'Main group', GOVERNOR_DERIVED: 'Linked group', GOVERNOR_ADOPTED: 'Adopted group', DIRECT: 'Group'
 };
 export const ORIGIN_REASON: Record<string, string> = {
-  ROOT: 'Main group of the community', GOVERNOR_DERIVED: 'Linked in WhatsApp', GOVERNOR_ADOPTED: 'Adopted by Community Governor; not linked in WhatsApp',
+  ROOT: 'Main group of the community', GOVERNOR_DERIVED: 'Linked in WhatsApp', GOVERNOR_ADOPTED: 'Associated by a plugin',
   DIRECT: 'A group of its own'
 };
 

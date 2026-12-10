@@ -188,6 +188,20 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'chat.profile.select', title: 'Choose a chat profile', domain: 'groups',
+    description: 'Assign an existing profile, follow an inherited profile, or make and assign a named copy of the settings.',
+    commands: [], mutation: 'durable', permission: 'group.scope.manage', runtime: 'operator-console', status: 'implemented',
+    inputSchema: { type: 'object', properties: { bindingId: { type: 'string', required: true }, chatId: { type: 'string', required: true },
+      expectedProfileId: { type: 'string' }, profileId: { type: 'string' }, copyName: { type: 'string' } } }
+  }),
+  action({
+    id: 'operational.route.move', title: 'Change the serving crew or solo bot', domain: 'groups',
+    description: 'Move a duty and its pending work to another crew or solo bot.',
+    commands: [], mutation: 'durable', permission: 'group.scope.manage', runtime: 'operator-console', status: 'implemented',
+    inputSchema: { type: 'object', properties: { assignmentId: { type: 'string', required: true },
+      revision: { type: 'number', required: true }, routeKind: { type: 'string', required: true }, routeId: { type: 'string', required: true } } }
+  }),
+  action({
     id: 'chat.crew.stand-aside',
     title: 'A bot stops or resumes acting in a group',
     description: "Bot Profiles: the bot stays in the group but does nothing there (no plugins, no commands); its profile choice is kept for when it resumes.",
