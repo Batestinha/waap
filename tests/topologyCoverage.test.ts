@@ -252,6 +252,8 @@ function withCommunityUnit(db: Record<string, unknown>, writes: Array<{ op: stri
   });
   const chatProfile = db.chatProfile as Record<string, unknown>;
   chatProfile.findFirst = vi.fn(async () => ({ id: 'acted' }));
+  const groupRegistry = db.groupRegistry as Record<string, unknown>;
+  groupRegistry.findFirst = vi.fn(async () => ({ displayName: 'Child', binding: { whatsAppAccountId: 'acc' } }));
   return db;
 }
 

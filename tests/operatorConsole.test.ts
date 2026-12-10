@@ -3878,7 +3878,8 @@ describe('operator console', () => {
     expect(css).toContain('.operator-sider .ant-layout-sider-children');
     expect(css).toContain('height: 100vh;');
     expect(css).toContain('.operator-workbench-rail');
-    expect(css).toContain('max-height: calc(100vh - 104px);');
+    // #372 (12-10): the workbench rail sits below the header, whatever its height.
+    expect(css).toContain('max-height: calc(100vh - var(--operator-header-height, 64px) - 40px);');
     expect(css).toContain('overscroll-behavior: contain;');
     expect(css).toContain('.operator-nav-menu.ant-menu-inline .ant-menu-submenu-title .ant-menu-submenu-arrow');
     expect(css).toContain('padding-inline-end: 44px !important;');
