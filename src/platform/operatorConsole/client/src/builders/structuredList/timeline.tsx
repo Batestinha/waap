@@ -2,15 +2,17 @@ import { useContext, useEffect, useMemo, useState, type ReactElement, type React
 import { Badge, Button, Checkbox, Input, Space, Switch, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Clock, GitBranch, Lock, Plus, SkipForward, Trash2 } from 'lucide-react';
 import {
-  structuredGet, structuredSet, type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredSection, type StructuredStage,
-  type StructuredTimeline
+  structuredGet, structuredSequence, structuredSequenceEntries, structuredSequenceInsertRow, structuredSequenceMove, structuredSequenceRowSlots, structuredSet,
+  type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredSection, type StructuredSequenceEntry, type StructuredStage,
+  type StructuredStepBuiltIn, type StructuredStepBuiltIns, type StructuredTimeline
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { TemplateComparisonValue } from '../../components/TemplatePredicateInput';
 import { TemplateSampleContext } from '../../components/ValueTemplateBuilder';
 import { ConfiguredTextContext } from '../../components/ConfiguredTextContext';
 import {
-  capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, roleConditions, rowRoleFields, sampleContext, stageVisible, stepStates, summaryBadges,
-  textDefinition, withVariableSets, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent, type VariableSetOffer
+  capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, roleConditions, rowRoleFields, sampleContext, sequenceStates, stageVisible,
+  summaryBadges, textDefinition, withVariableSets, type BuiltInStepState, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path,
+  type SampleEvent, type VariableSetOffer
 } from './model';
 import { useRowKeys } from '../../components/rowKeys';
 import { FieldGroup, RowRoleSwitches, StructuredEditorContext, type FieldProps, type RemoveRowRequest } from './fields';
@@ -108,6 +110,31 @@ type TimelineLayout = StructuredListLayout & { view: { kind: 'timeline'; stages:
 /** A stage the plugin draws for orientation only (its own fixed step): nothing in it is edited. */
 export const fixedStage = (stage: StructuredStage): boolean => stage.fields.length === 0 && !stage.steps && !stage.panel;
 
+/** Core API 0.3.82: the stages a steps stage places among its rows (drawn there, not in their own place). */
+export function placedStageIds(stages: readonly StructuredStage[]): Set<string> {
+  return new Set(stages.flatMap((stage) => stage.steps?.builtIns?.entries.map((entry) => entry.stage) ?? []));
+}
+
+/** Core API 0.3.82: the steps stage that places `stageId` among its rows, and that built-in. */
+export function builtInPlacement(stages: readonly StructuredStage[], stageId: string): { owner: StructuredStage; entry: StructuredStepBuiltIn } | undefined {
+  for (const owner of stages) {
+    const entry = owner.steps?.builtIns?.entries.find((candidate) => candidate.stage === stageId);
+    if (entry) return { owner, entry };
+  }
+  return undefined;
+}
+
+/**
+ * A steps stage's sequence, made whole: its rows, and (Core API 0.3.82) the built-in steps among them. Without built-ins
+ * the sequence is the rows in order.
+ */
+export function stepsSequence(stage: StructuredStage, item: Item): { builtIns: StructuredStepBuiltIns; order: string[]; entries: StructuredSequenceEntry[]; placed: boolean } {
+  const rows = stage.steps ? asRows(structuredGet(item, stage.steps.list)) : [];
+  const builtIns = stage.steps?.builtIns ?? { orderPath: '', entries: [] };
+  const order = stage.steps?.builtIns ? structuredSequence(structuredGet(item, builtIns.orderPath), rows.length, builtIns) : rows.map(() => '*');
+  return { builtIns, order, entries: structuredSequenceEntries(order, builtIns), placed: Boolean(stage.steps?.builtIns) };
+}
+
 /** The stage selected for editing: the chosen one when it is drawn and editable, else the first that is. */
 export function selectedStage(layout: TimelineLayout, item: Item, selection: TimelineSelection): StructuredStage | undefined {
   const editable = layout.view.stages.filter((stage) => !fixedStage(stage) && stageVisible(stage, item));
@@ -143,6 +170,7 @@ export function TimelineView(props: TimelineProps): ReactElement {
   const source = previewSource(props.item, base, props.capabilities, props.variables, props.sample, undefined, variableSets);
   const selected = selectedStage(props.layout, props.item, props.selection);
   const editor = selected ? <TimelineEditor {...props} stage={selected} /> : null;
+  const placed = placedStageIds(stages);
   const fieldProps: Omit<FieldProps, 'field'> = { value: props.item, root: props.item, saved: props.saved, onChange: props.onChange,
     textPath: [props.configPath, props.itemIndex], parentIds: [String(structuredGet(props.item, props.layout.item.idPath) ?? '')],
     savedItem: props.savedItem, onBeforeApply: props.onBeforeApply };
@@ -165,9 +193,9 @@ export function TimelineView(props: TimelineProps): ReactElement {
               {timeline.help ? <Typography.Text type="secondary">{timeline.help}</Typography.Text> : null}
             </header> : null}
             <ol className="structured-timeline-list">
-              {timeline.stages.filter((stage) => stageVisible(stage, props.item)).map((stage) => <li key={stage.id} className="structured-timeline-entry">
+              {timeline.stages.filter((stage) => stageVisible(stage, props.item) && !placed.has(stage.id)).map((stage) => <li key={stage.id} className="structured-timeline-entry">
                 {stage.when ? <div className="structured-stage-when"><Clock size={13} aria-hidden /><span>{source.note(stage.when)}</span></div> : null}
-                <StageCard {...props} stage={stage} source={source} active={stage.id === selected?.id} />
+                <StageCard {...props} stage={stage} source={source} active={stage.id === selected?.id} selectedId={selected?.id} narrowEditor={narrow ? editor : null} />
                 {narrow && editor && stage.id === selected?.id ? <div className="structured-timeline-inline-editor">{editor}</div> : null}
               </li>)}
             </ol>
@@ -190,7 +218,8 @@ export function withSharedTexts(source: PreviewSource, shared: PreviewSource | u
   return { ...source, text: (path) => paths.has(path) ? shared.text(path) : source.text(path), flag: (path) => paths.has(path) ? shared.flag(path) : source.flag(path) };
 }
 
-function StageCard(props: TimelineProps & { stage: StructuredStage; source: PreviewSource; active: boolean }): ReactElement {
+function StageCard(props: TimelineProps & { stage: StructuredStage; source: PreviewSource; active: boolean; selectedId?: string | undefined;
+  narrowEditor?: ReactNode; placed?: { entry: StructuredStepBuiltIn; state?: BuiltInStepState | undefined } | undefined }): ReactElement {
   const { stage } = props;
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets ?? [];
   const sharedValues = useContext(StructuredEditorContext)?.shared?.values;
@@ -200,30 +229,48 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
   const stageIssues = props.issues.filter((issue) => issue.site?.group === stage.id && issue.site.step === undefined).length;
   const list = stepItem(stage);
   const rows = stage.steps ? asRows(structuredGet(props.item, stage.steps.list)) : [];
-  const states = list ? stepStates(rows, list, props.variables, props.sample,
-    (row) => roleConditions(stage.fields, stage.steps!.list, props.item, row)) : [];
+  const sequence = stepsSequence(stage, props.item);
+  const stageById = (id: string) => props.layout.view.stages.find((candidate) => candidate.id === id);
+  const sequenced = list ? sequenceStates(rows, list, props.variables, props.sample,
+    (row) => roleConditions(stage.fields, stage.steps!.list, props.item, row),
+    { entries: sequence.entries, provides: (id) => stageById(sequence.builtIns.entries.find((entry) => entry.id === id)?.stage ?? '')?.provides ?? [] }) : undefined;
+  const states = sequenced?.rows ?? [];
   const conditionPath = list?.fields.find((field) => field.kind === 'condition')?.path;
   const ownVariable = list?.provides && 'variable' in list.provides ? list.provides.variable : undefined;
   const stepKeys = useRowKeys(states.map((state) => list ? String(structuredGet(state.row, list.idPath) ?? '') : ''));
-  const insert = (index: number) => {
+  // Core API 0.3.82: a row added at a place of the sequence (built-in steps may sit between rows).
+  const insert = (slot: number) => {
     const row = newRow(list!, rows);
-    props.onChange(structuredSet(props.item, stage.steps!.list, [...rows.slice(0, index), row, ...rows.slice(index)]));
-    props.onSelect({ stage: stage.id, step: index });
+    const placedRow = sequence.placed ? structuredSequenceInsertRow(sequence.order, slot) : { order: [], rowIndex: slot };
+    let next = structuredSet(props.item, stage.steps!.list, [...rows.slice(0, placedRow.rowIndex), row, ...rows.slice(placedRow.rowIndex)]);
+    if (sequence.placed) next = structuredSet(next, sequence.builtIns.orderPath, placedRow.order);
+    props.onChange(next);
+    props.onSelect({ stage: stage.id, step: placedRow.rowIndex });
   };
+  const slots = structuredSequenceRowSlots(sequence.order, sequence.builtIns);
+  const lastRow = sequence.entries.reduce((at, entry, position) => entry.kind === 'row' ? position : at, -1);
+  // The "Add …" button sits after the last row (where a new row goes); "Add … here" in the other places a row may go.
+  const lastSlot = lastRow >= 0 ? lastRow + 1 : slots.last;
   const fixed = fixedStage(stage);
   const select = () => { if (!fixed) props.onSelect({ stage: stage.id }); };
   const head = <>
     <span className="structured-stage-icon">{stage.icon ? <StageIcon icon={stage.icon} /> : fixed ? <Lock size={14} aria-hidden /> : null}</span>
     <span className="structured-stage-title">{stage.title}</span>
-    {fixed ? <Tag title="The plugin does this step itself; there is nothing to set here.">Built in</Tag> : null}
+    {fixed ? <Tag title="The plugin does this step itself; there is nothing to set here.">Built in</Tag>
+      : props.placed ? <Tag title={props.placed.entry.fixed ? 'A step of the plugin\'s own: it stays where it is.'
+        : 'A step of the plugin\'s own: move it among the others; it cannot be removed.'}>Built in</Tag> : null}
     {off ? <Tag>Off</Tag> : null}
     {stageIssues ? <Badge count={stageIssues} title={`${stageIssues} need attention`} /> : null}
   </>;
-  return <article className={`structured-stage${props.active && props.selection.step === undefined ? ' is-selected' : ''}${off ? ' is-off' : ''}${fixed ? ' is-fixed' : ''}`}>
+  const placedState = props.placed?.state;
+  return <article className={`structured-stage${props.active && props.selection.step === undefined ? ' is-selected' : ''}${off ? ' is-off' : ''}${fixed ? ' is-fixed' : ''}${props.placed ? ' is-placed' : ''}${placedState?.skipped ? ' is-skipped' : ''}`}>
     {fixed ? <div className="structured-stage-header">{head}</div>
       : <button type="button" className="structured-stage-header" onClick={select} aria-pressed={props.active && props.selection.step === undefined}>{head}</button>}
     {/* A built-in step cannot be selected: its help is all it says, so it always shows. */}
     {stage.help && (props.active || fixed) ? <Typography.Text type="secondary" className="structured-stage-help">{stage.help}</Typography.Text> : null}
+    {placedState?.condition ? <div className="structured-branch is-built-in" title="A rule of the plugin's own"><Lock size={14} />
+      <span>{placedState.invalid ? 'Only when … (the plugin\'s rule cannot be read)' : `Only when ${props.describeCondition(placedState.condition) ?? placedState.description ?? placedState.condition}`}</span></div> : null}
+    {placedState?.skipped ? <div className="structured-branch is-skipped"><SkipForward size={14} /><span>Skipped for this sample event</span></div> : null}
     <div className="structured-stage-body" onClick={select}><PreviewBlocks blocks={stage.preview} source={stageSource} /></div>
     {/* Core API 0.3.80: what this step gives later texts (a built-in step's answer), by label with its {name}. */}
     {stage.provides?.length ? <div className="structured-provides"><Typography.Text type="secondary">Gives</Typography.Text>
@@ -233,7 +280,20 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
           {variable?.label ?? name} <small>{`{${name}}`}</small></Tag>;
       })}</div> : null}
     {stage.steps && list ? <ol className="structured-steps">
-      {states.map((state) => {
+      {sequence.entries.map((entry, position) => {
+        const insertHere = position === lastSlot ? <InsertHere onClick={() => insert(position)} noun={list.noun} last />
+          : stage.steps!.insertable && position >= slots.first && position <= slots.last ? <InsertHere onClick={() => insert(position)} noun={list.noun} /> : null;
+        if (entry.kind === 'builtIn') {
+          const target = stageById(entry.builtIn.stage);
+          if (!target || !stageVisible(target, props.item)) return insertHere ? <li key={entry.builtIn.stage} className="structured-step-entry">{insertHere}</li> : null;
+          return <li key={entry.builtIn.stage} className="structured-step-entry is-built-in">
+            {insertHere}
+            <StageCard {...props} stage={target} active={target.id === props.selectedId} placed={{ entry: entry.builtIn, state: sequenced?.builtIns.get(entry.id) }} />
+            {props.narrowEditor && target.id === props.selectedId ? <div className="structured-timeline-inline-editor">{props.narrowEditor}</div> : null}
+          </li>;
+        }
+        const state = states[entry.index];
+        if (!state) return null;
         const row = state.row;
         const token = ownVariable ? String(structuredGet(row, ownVariable) ?? '') : undefined;
         const rowBase: Path = [props.configPath, props.itemIndex, ...stage.steps!.list.split('.'), state.index];
@@ -242,7 +302,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
         const badges = summaryBadges(list, row, (source) => props.describeCondition(source, conditionVariables)).filter((badge) => !badge.startsWith('Only when'));
         const selected = props.active && props.selection.step === state.index;
         return <li key={stepKeys[state.index]} className="structured-step-entry">
-          {stage.steps!.insertable ? <InsertHere onClick={() => insert(state.index)} noun={list.noun} /> : null}
+          {insertHere}
           <div role="button" tabIndex={0} className={`structured-step${selected ? ' is-selected' : ''}${state.skipped ? ' is-skipped' : ''}`}
             onClick={() => props.onSelect({ stage: stage.id, step: state.index })}
             onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); props.onSelect({ stage: stage.id, step: state.index }); } }}>
@@ -260,7 +320,9 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
           </div>
         </li>;
       })}
-      {list ? <li className="structured-step-entry"><InsertHere onClick={() => insert(rows.length)} noun={list.noun} last /></li> : null}
+      {lastSlot === sequence.entries.length ? <li className="structured-step-entry"><InsertHere onClick={() => insert(lastSlot)} noun={list.noun} last /></li>
+        : stage.steps!.insertable && slots.last === sequence.entries.length
+          ? <li className="structured-step-entry"><InsertHere onClick={() => insert(sequence.entries.length)} noun={list.noun} /></li> : null}
     </ol> : null}
   </article>;
 }
@@ -285,17 +347,30 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
     const rowId = String(structuredGet(row, list.idPath) ?? '');
     const savedRow = savedRows.find((saved) => String(structuredGet(saved, list.idPath) ?? '') === rowId);
     const setRows = (next: Item[]) => props.onChange(structuredSet(props.item, listPath, next));
-    const move = (delta: number) => {
-      const next = [...rows]; const [moved] = next.splice(step, 1); next.splice(step + delta, 0, moved!); setRows(next);
-      props.onSelect({ stage: stage.id, step: step + delta });
+    // Core API 0.3.82: moving crosses the next row (the rows swap) or a built-in step (the order list changes).
+    const sequence = stepsSequence(stage, props.item);
+    const position = sequence.entries.findIndex((entry) => entry.kind === 'row' && entry.index === step);
+    const planMove = (delta: -1 | 1) => structuredSequenceMove(sequence.order, position, delta, sequence.builtIns);
+    const move = (delta: -1 | 1) => {
+      const planned = planMove(delta);
+      if (!planned) return;
+      if (planned.swapRows) {
+        const [from, to] = planned.swapRows;
+        const next = [...rows]; const [moved] = next.splice(from, 1); next.splice(to, 0, moved!);
+        props.onChange(sequence.placed ? structuredSet(structuredSet(props.item, listPath, next), sequence.builtIns.orderPath, planned.order)
+          : structuredSet(props.item, listPath, next));
+        props.onSelect({ stage: stage.id, step: to });
+        return;
+      }
+      props.onChange(structuredSet(props.item, sequence.builtIns.orderPath, planned.order));
     };
     const label = String(structuredGet(row, list.labelPath) || rowId || `${list.noun} ${step + 1}`);
     return <Space direction="vertical" size="middle" className="full-width">
       <div className="structured-editor-head">
         <Typography.Title level={5}>{list.noun} {step + 1}: {label}</Typography.Title>
         <Space>
-          {list.orderable ? <><Button size="small" aria-label="Move up" icon={<ArrowUp size={14} />} disabled={step === 0} onClick={() => move(-1)} />
-            <Button size="small" aria-label="Move down" icon={<ArrowDown size={14} />} disabled={step === rows.length - 1} onClick={() => move(1)} /></> : null}
+          {list.orderable ? <><Button size="small" aria-label="Move up" icon={<ArrowUp size={14} />} disabled={!planMove(-1)} onClick={() => move(-1)} />
+            <Button size="small" aria-label="Move down" icon={<ArrowDown size={14} />} disabled={!planMove(1)} onClick={() => move(1)} /></> : null}
           <Button size="small" danger icon={<Trash2 size={14} />} disabled={rows.length <= (list.minItems ?? 0)}
             onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>
         </Space>
@@ -313,9 +388,22 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
   }
   const enabledField = stage.enabledPath ? stage.fields.find((field) => field.path === stage.enabledPath) : undefined;
   const fields: StructuredField[] = stage.fields.filter((field) => field !== enabledField && !(stage.steps && field.path === stage.steps.list));
+  // Core API 0.3.82: a built-in step placed among a steps stage's rows moves there like one of them.
+  const placement = builtInPlacement(props.layout.view.stages, stage.id);
+  const ownerSequence = placement ? stepsSequence(placement.owner, props.item) : undefined;
+  const placedAt = placement && ownerSequence ? ownerSequence.order.indexOf(placement.entry.id) : -1;
+  const planPlacedMove = (delta: -1 | 1) => ownerSequence && placedAt >= 0 ? structuredSequenceMove(ownerSequence.order, placedAt, delta, ownerSequence.builtIns) : undefined;
+  const movePlaced = (delta: -1 | 1) => {
+    const planned = planPlacedMove(delta);
+    if (planned && ownerSequence) props.onChange(structuredSet(props.item, ownerSequence.builtIns.orderPath, planned.order));
+  };
   return <Space direction="vertical" size="middle" className="full-width">
     <div className="structured-editor-head">
       <Typography.Title level={5}>{stage.title}</Typography.Title>
+      {placement && !placement.entry.fixed ? <Space>
+        <Button size="small" aria-label="Move up" icon={<ArrowUp size={14} />} disabled={!planPlacedMove(-1)} onClick={() => movePlaced(-1)} />
+        <Button size="small" aria-label="Move down" icon={<ArrowDown size={14} />} disabled={!planPlacedMove(1)} onClick={() => movePlaced(1)} />
+      </Space> : null}
       {stage.enabledPath ? <Space><Switch aria-label={enabledField?.label ?? `${stage.title} on`} checked={structuredGet(props.item, stage.enabledPath) === true}
         onChange={(next) => props.onChange(structuredSet(props.item, stage.enabledPath!, next))} />
         <Typography.Text>{enabledField?.label ?? 'On'}</Typography.Text></Space> : null}

@@ -1216,6 +1216,12 @@ select {
 .structured-stage-header:hover { background: var(--m-hover); }
 .structured-step.is-skipped { opacity: 0.6; border-style: dashed; }
 
+/* Core API 0.3.82: a built-in step placed among the steps — a stage card inside the thread, on the plugin's tint. */
+.structured-step-entry.is-built-in > .structured-stage { margin: 0; background: var(--m-surface-2, var(--m-surface)); }
+.structured-step-entry.is-built-in > .structured-stage .structured-stage-header { padding-top: 6px; padding-bottom: 6px; }
+.structured-stage.is-placed.is-skipped { opacity: 0.6; border-style: dashed; }
+.structured-step-entry.is-built-in > .structured-timeline-inline-editor { margin-top: 6px; }
+
 .structured-step-head {
   display: flex;
   flex-wrap: wrap;

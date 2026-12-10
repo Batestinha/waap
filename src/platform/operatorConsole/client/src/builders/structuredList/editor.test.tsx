@@ -224,3 +224,73 @@ describe('configurable built-in steps and operators\' variables (Core API 0.3.80
     expect(draw({ stage: 'type' }, () => Promise.resolve('meetingPoint'))).toContain('New variable');
   });
 });
+
+describe('built-in steps among the questions (Core API 0.3.82)', async () => {
+  const { removeItemRow, fieldSites, locateIssues, sequenceStates } = await import('./model');
+  const { structuredSequenceEntries } = await import('../../../../../../../packages/plugin-sdk/src/structured-list');
+  const placed = parseStructuredListLayout({ kind: 'structured-list.v2', item: { idPath: 'id', labelPath: 'label', noun: 'Profile', newItem: {} },
+    view: { kind: 'timeline', timelines: [{ id: 'conversation', title: 'The conversation', stages: [
+      { id: 'asks', title: 'The bot asks', fields: [{ path: 'questions', label: 'Questions', kind: 'list', item: { ...question, orderable: true } }],
+        steps: { list: 'questions', insertable: true, builtIns: { orderPath: 'order', entries: [
+          { id: 'length', stage: 'length' }, { id: 'end', stage: 'end', condition: 'isMultiDay == true' },
+          { id: 'summary', stage: 'summary', fixed: true }, { id: 'publication', stage: 'publication', passesFixed: true }] } } },
+      { id: 'length', title: 'Day trip or several days', provides: ['isMultiDay'], fields: [{ path: 'span.prompt', label: 'Question', kind: 'template' }] },
+      { id: 'end', title: 'Last day and end time', fields: [{ path: 'end.datePrompt', label: 'Question', kind: 'template' }] },
+      { id: 'summary', title: 'Summary to confirm', fields: [{ path: 'confirm.template', label: 'Summary', kind: 'template' }] },
+      { id: 'publication', title: 'Poll or group now', fields: [{ path: 'publication.pollPrompt', label: 'Question', kind: 'template' }] }] }] } }, ['layout']);
+  if (!placed.ok) throw new Error(placed.reason);
+  const placedLayout = placed.layout as typeof placed.layout & { view: { kind: 'timeline'; stages: never[] } };
+  const context = { builder: {}, endpoints: {}, capabilities: new Map(), issues: new Map(), removeRow: () => undefined, describeCondition: () => undefined } as unknown as StructuredEditorContextValue;
+  const item = (): Item => ({ ...profile(), order: ['*', 'length', '*', '*', 'end', '*', 'summary', 'publication'] });
+  const draw = (value: Item, selection: { stage: string; step?: number }, sample = {}) => renderToStaticMarkup(<StructuredEditorContext.Provider value={context}>
+    <TimelineView layout={placedLayout} item={value} itemIndex={0} configPath="list" saved savedItem={value} capabilities={new Map()}
+      variables={[{ token: 'isMultiDay', label: 'Several days', valueType: 'boolean' }]} sample={sample}
+      onSample={() => undefined} issues={[]} selection={selection} onSelect={() => undefined} onChange={() => undefined} onBeforeApply={() => Promise.resolve(true)}
+      removeRow={() => undefined} describeCondition={() => undefined} panel={() => null} />
+  </StructuredEditorContext.Provider>);
+  const titles = (html: string) => [...html.matchAll(/structured-stage-title">([^<]*)<|structured-step-number">(\d+)</gu)].map((match) => match[1] ?? `#${match[2]}`);
+
+  it('draws each built-in step where the order puts it, once, among the questions', () => {
+    const html = draw(item(), { stage: 'asks' });
+    expect(titles(html)).toEqual(['The bot asks', '#1', 'Day trip or several days', '#2', '#3', 'Last day and end time', '#4', 'Summary to confirm', 'Poll or group now']);
+    expect(html).toMatch(/is-placed[\s\S]*Built in/u);
+    // The plugin's rule for a built-in step, and the sample event skipping it.
+    expect(html).toMatch(/is-placed[\s\S]*Last day and end time[\s\S]*is-built-in[^>]*>[\s\S]*Only when Several days is true/u);
+    expect(draw(item(), { stage: 'asks' }, { isMultiDay: { value: false, available: true } })).toMatch(/is-placed is-skipped[\s\S]*Last day and end time/u);
+    // "Add question" sits after the last question; "here" wherever else a question may go, never after the summary.
+    expect(html.match(/Add question here/gu)).toHaveLength(6);
+    expect(html.match(/>Add question</gu)).toHaveLength(1);
+    expect(html).toMatch(/Add question<\/span><\/button>[\s\S]*Summary to confirm/u);
+  });
+
+  it('moves a built-in step from its own editor, except the fixed one', () => {
+    const lengthEditor = draw(item(), { stage: 'length' });
+    expect(lengthEditor).toMatch(/structured-timeline-editor[\s\S]*aria-label="Move up"[\s\S]*aria-label="Move down"/u);
+    expect(draw(item(), { stage: 'summary' })).not.toMatch(/structured-timeline-editor[\s\S]*aria-label="Move up"/u);
+    // A question just above the summary cannot move below it.
+    const last = draw(item(), { stage: 'asks', step: 3 });
+    expect(last).toMatch(/aria-label="Move down"[^>]*disabled/u);
+  });
+
+  it('keeps the order whole when a question is removed, and places an order issue on the steps stage', () => {
+    const next = removeItemRow(item(), placedLayout, ['questions'], 1);
+    expect(next.order).toEqual(['*', 'length', '*', 'end', '*', 'summary', 'publication']);
+    expect((next.questions as Item[]).map((row) => row.key)).toEqual(['style', 'place', 'bus']);
+    expect(fieldSites(placedLayout, item(), 0, 'list').find((site) => site.field.path === 'order')).toMatchObject({ group: 'asks', step: undefined });
+    expect(locateIssues([{ path: ['list', 0, 'order'], message: 'The end comes after the date question.' }], placedLayout, [item()], 'list')[0]?.site)
+      .toMatchObject({ group: 'asks', step: undefined });
+  });
+
+  it('lets a skipped built-in step take back what it gives from the steps after it', () => {
+    const value = item();
+    const entries = structuredSequenceEntries(value.order as string[], placedLayout.view.stages[0]!.steps!.builtIns!);
+    const rows = (value.questions as Item[]).map((row, index) => index === 3 ? { ...row, askWhen: 'isMultiDay == true' } : row);
+    const states = sequenceStates(rows, question as never, [{ token: 'isMultiDay', label: 'Several days', valueType: 'boolean' }],
+      { isMultiDay: { value: true, available: true } }, () => [],
+      { entries: entries.map((entry) => entry.kind === 'builtIn' && entry.id === 'length' ? { ...entry, builtIn: { ...entry.builtIn, condition: 'false == true' } } : entry),
+        provides: (id) => id === 'length' ? ['isMultiDay'] : [] });
+    expect(states.builtIns.get('length')).toMatchObject({ skipped: true });
+    // The length was skipped, so "several days" is unknown for the last question: its condition does not hold.
+    expect(states.rows[3]).toMatchObject({ skipped: true });
+  });
+});

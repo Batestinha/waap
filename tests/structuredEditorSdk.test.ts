@@ -5,7 +5,10 @@ import {
   valueTemplateUsesRemoval, type TemplateConditionVariable
 } from '../packages/plugin-sdk/src/templates';
 import { localizedTextIssuePath, localizedTextIssueTarget } from '../packages/plugin-sdk/src/configured-text';
-import { parseStructuredListLayout, structuredLayoutFields, structuredPrune, structuredSlug } from '../packages/plugin-sdk/src/structured-list';
+import {
+  parseStructuredListLayout, structuredLayoutFields, structuredPrune, structuredSequence, structuredSequenceEntries, structuredSequenceInsertRow,
+  structuredSequenceMove, structuredSequenceRemoveRow, structuredSequenceRowSlots, structuredSlug, type StructuredStepBuiltIns
+} from '../packages/plugin-sdk/src/structured-list';
 
 // 12-09: T&M removed the choice "Viagem" (id Travel) while its poll and group titles still said {{#if style == "Travel"}}.
 const style: TemplateConditionVariable = { token: 'style', label: 'What type of event?', valueType: 'enum',
@@ -296,5 +299,78 @@ describe('built-in steps and operators\' variables (Core API 0.3.80)', () => {
       sections: [{ title: 'Calendar', fields: [{ path: 'label', label: 'Name', kind: 'text', shared: true }] }] };
     refused(v1, 'needs a structured-list.v2 layout');
     refused({ ...v1, sections: [{ title: 'x', fields: [{ path: 'a', label: 'A', kind: 'variable' }] }] }, 'is not a known field');
+  });
+});
+
+describe('built-in steps among the rows (Core API 0.3.82)', () => {
+  const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: { key: '', prompt: '' }, orderable: true,
+    fields: [{ path: 'prompt', label: 'Prompt', kind: 'template' }] };
+  const builtIns = { orderPath: 'conversationOrder', entries: [
+    { id: 'length', stage: 'length', condition: 'spanKind != "fixed"' }, { id: 'end', stage: 'end' },
+    { id: 'summary', stage: 'summary', fixed: true }, { id: 'publication', stage: 'publication', passesFixed: true }] };
+  const layout = (steps: Record<string, unknown> = { list: 'questions', insertable: true, builtIns }, extra: unknown[] = []) => ({ kind: 'structured-list.v2',
+    item: { idPath: 'id', labelPath: 'label', noun: 'Profile', newItem: {} },
+    view: { kind: 'timeline', timelines: [{ id: 'conversation', title: 'Creating an event', stages: [
+      { id: 'asks', title: 'The bot asks', fields: [{ path: 'questions', label: 'Questions', kind: 'list', item: question }], steps },
+      { id: 'length', title: 'Day trip or several days', fields: [{ path: 'span.mode', label: 'Ask', kind: 'text' }], provides: ['spanKind'] },
+      { id: 'end', title: 'Last day', fields: [{ path: 'end.datePrompt', label: 'Question', kind: 'template' }] },
+      { id: 'summary', title: 'Summary', fields: [{ path: 'confirm.template', label: 'Summary', kind: 'template' }] },
+      { id: 'publication', title: 'Poll or group now', fields: [{ path: 'publication.pollPrompt', label: 'Question', kind: 'template' }] }, ...extra] }] } });
+
+  it('reads where the built-in steps sit and what each may do', () => {
+    const parsed = parseStructuredListLayout(layout(), ['layout']);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    if (parsed.layout.view.kind !== 'timeline') throw new Error('a timeline view');
+    expect(parsed.layout.view.stages[0]!.steps).toEqual({ list: 'questions', insertable: true, builtIns });
+  });
+
+  it('refuses built-ins it could not place', () => {
+    const refused = (value: unknown, words: string) => expect(parseStructuredListLayout(value, ['layout'])).toEqual({ ok: false, reason: expect.stringContaining(words) });
+    const withEntries = (entries: unknown[]) => layout({ list: 'questions', builtIns: { orderPath: 'conversationOrder', entries } });
+    refused(withEntries([{ id: 'x', stage: 'nowhere' }]), 'must name another stage of the same timeline');
+    refused(withEntries([{ id: 'x', stage: 'asks' }]), 'must name another stage of the same timeline');
+    refused(withEntries([{ id: 'a', stage: 'end' }, { id: 'b', stage: 'end' }]), 'is placed twice');
+    refused(withEntries([{ id: 'a', stage: 'end' }, { id: 'a', stage: 'summary' }]), 'is used twice');
+    refused(withEntries([{ id: 'two words', stage: 'end' }]), 'must be a name');
+    refused(withEntries([{ id: 'a', stage: 'end', fixed: true, passesFixed: true }]), 'cannot pass others');
+    refused(withEntries([{ id: 'a', stage: 'end', condition: 'spanKind ==' }]), 'condition cannot be read');
+    refused(withEntries(Array.from({ length: 9 }, (_v, index) => ({ id: `b${index}`, stage: 'end' }))), 'a list of at most 8');
+    refused(layout({ list: 'questions', builtIns: { entries: [] } }), 'orderPath must be a dot path');
+    refused(layout(undefined, [{ id: 'other', title: 'Other', fields: [{ path: 'others', label: 'Others', kind: 'list', item: question }],
+      steps: { list: 'others', builtIns: { orderPath: 'otherOrder', entries: [{ id: 'end', stage: 'end' }] } } }]), 'is placed twice');
+  });
+
+  const rules = builtIns as StructuredStepBuiltIns;
+  it('makes an order list whole for the rows it has', () => {
+    // No order list yet: the built-ins in the plugin's order, the rows just before the first fixed one (a plugin sends its own default).
+    expect(structuredSequence(undefined, 2, rules)).toEqual(['length', 'end', '*', '*', 'summary', 'publication']);
+    expect(structuredSequence(['length', '*', '*', 'end', 'summary', 'publication'], 3, rules)).toEqual(['length', '*', '*', '*', 'end', 'summary', 'publication']);
+    expect(structuredSequence(['length', '*', 'end', '*', '*', 'summary', 'publication'], 1, rules)).toEqual(['length', '*', 'end', 'summary', 'publication']);
+    expect(structuredSequence(['nope', 'end', '*', 'end', 7, 'summary'], 1, rules)).toEqual(['end', '*', 'length', 'summary', 'publication']);
+    expect(structuredSequence([], 0, rules)).toEqual(['length', 'end', 'summary', 'publication']);
+    expect(structuredSequenceEntries(['length', '*', 'end', '*'], rules).map((entry) => entry.kind === 'row' ? entry.index : entry.id)).toEqual(['length', 0, 'end', 1]);
+  });
+
+  it('moves rows past rows and built-ins, never a row past a fixed one', () => {
+    const order = ['length', '*', '*', 'end', 'summary', 'publication'];
+    expect(structuredSequenceMove(order, 1, 1, rules)).toEqual({ order, swapRows: [0, 1] });
+    expect(structuredSequenceMove(order, 2, 1, rules)).toEqual({ order: ['length', '*', 'end', '*', 'summary', 'publication'] });
+    expect(structuredSequenceMove(order, 1, -1, rules)).toEqual({ order: ['*', 'length', '*', 'end', 'summary', 'publication'] });
+    expect(structuredSequenceMove(order, 0, -1, rules)).toBeUndefined();
+    // The summary stays; the end may not pass it; the poll question may (asked after the summary, as before).
+    expect(structuredSequenceMove(order, 4, -1, rules)).toBeUndefined();
+    expect(structuredSequenceMove(order, 3, 1, rules)).toBeUndefined();
+    expect(structuredSequenceMove(order, 5, -1, rules)).toEqual({ order: ['length', '*', '*', 'end', 'publication', 'summary'] });
+    expect(structuredSequenceMove(['length', '*', 'summary'], 1, 1, rules)).toBeUndefined();
+  });
+
+  it('adds and removes rows where rows may be', () => {
+    const order = ['length', '*', '*', 'end', 'summary', 'publication'];
+    expect(structuredSequenceRowSlots(order, rules)).toEqual({ first: 0, last: 4 });
+    expect(structuredSequenceRowSlots(['summary', 'length'], rules)).toEqual({ first: 0, last: 0 });
+    expect(structuredSequenceInsertRow(order, 3)).toEqual({ order: ['length', '*', '*', '*', 'end', 'summary', 'publication'], rowIndex: 2 });
+    expect(structuredSequenceInsertRow(order, 0)).toEqual({ order: ['*', 'length', '*', '*', 'end', 'summary', 'publication'], rowIndex: 0 });
+    expect(structuredSequenceRemoveRow(['length', '*', 'end', '*'], 1)).toEqual(['length', '*', 'end']);
+    expect(structuredSequenceRemoveRow(['length', '*', 'end', '*'], 0)).toEqual(['length', 'end', '*']);
   });
 });

@@ -24,6 +24,12 @@
  * that owns it). Field kinds `variable` (one of the variables the field's texts may use) and `option-values` (a text for
  * each answer of the variable another field names). A stage may say which variables it `provides`, and the item may name
  * the list that defines its `variables`, so text fields offer "New variable".
+ *
+ * Core API 0.3.82 (12-10): a stage's `steps` may place the plugin's built-in steps among the rows (`steps.builtIns`): each
+ * names another stage of the same timeline, drawn inside the sequence where an order list on the item puts it, and moved
+ * among the rows like one of them. The order list holds the built-in ids and `'*'` for each row ("the next row"), so rows
+ * keep their own order and ids; `structuredSequence*` read and change it. A `fixed` built-in stays where it is and rows
+ * never cross it; a `passesFixed` one may.
  */
 import { parseTemplatePredicate } from './template-predicates';
 
@@ -169,7 +175,11 @@ export interface StructuredStage {
   enabledPath?: string | undefined;
   fields: StructuredField[];
   preview?: StructuredPreviewBlock[] | undefined;
-  steps?: { list: string; title?: string | undefined; preview?: StructuredPreviewBlock[] | undefined; insertable?: boolean | undefined } | undefined;
+  steps?: {
+    list: string; title?: string | undefined; preview?: StructuredPreviewBlock[] | undefined; insertable?: boolean | undefined;
+    /** Core API 0.3.82: the plugin's built-in steps placed among the rows. */
+    builtIns?: StructuredStepBuiltIns | undefined;
+  } | undefined;
   panel?: { endpoint: string; params?: Record<string, string> | undefined } | undefined;
   /** Core API 0.3.76: what starts this stage ("When the poll closes"), drawn on the line before it; `{path}` shows an item value. */
   when?: string | undefined;
@@ -178,6 +188,25 @@ export interface StructuredStage {
   /** Core API 0.3.80: the variables this stage gives later texts (a built-in step's answer), drawn as chips. */
   provides?: string[] | undefined;
 }
+
+/** Core API 0.3.82: one built-in step placed among a steps list's rows; `stage` is drawn there, not in its own place. */
+export interface StructuredStepBuiltIn {
+  id: string;
+  stage: string;
+  /** Stays where it is (no Move buttons); rows never cross it. */
+  fixed?: boolean | undefined;
+  /** May cross a fixed built-in (a question asked before or after the summary). */
+  passesFixed?: boolean | undefined;
+  /** The plugin's own rule for when the step is asked, in the `{{#if …}}` language: drawn on it and read by the sample event. */
+  condition?: string | undefined;
+}
+
+/** Core API 0.3.82: where `entries` sit among the rows is the item's string list at `orderPath`: built-in ids and `'*'` per row. */
+export interface StructuredStepBuiltIns { orderPath: string; entries: StructuredStepBuiltIn[] }
+
+/** In a built-in order list: the next row of the list. */
+export const STRUCTURED_SEQUENCE_ROW = '*' as const;
+export const STRUCTURED_STEP_BUILT_INS_MAX = 8;
 
 /** Core API 0.3.76: one titled timeline of a timeline view. */
 export interface StructuredTimeline {
@@ -416,8 +445,9 @@ function stage(raw: unknown, where: string, endpoints: ReadonlySet<string>): Str
     const listPath = path(st.list, `${where}.steps.list`);
     if (!fields.some((candidate) => candidate.kind === 'list' && candidate.path === listPath)) throw new LayoutError(`${where}.steps.list must name a list field of the stage`);
     const stepPreview = previews(st.preview, `${where}.steps.preview`);
+    const builtIns = st.builtIns === undefined ? undefined : stepBuiltIns(st.builtIns, `${where}.steps.builtIns`);
     return { list: listPath, ...(st.title !== undefined ? { title: path(st.title, `${where}.steps.title`) } : {}),
-      ...(stepPreview ? { preview: stepPreview } : {}), ...(st.insertable === true ? { insertable: true } : {}) };
+      ...(stepPreview ? { preview: stepPreview } : {}), ...(st.insertable === true ? { insertable: true } : {}), ...(builtIns ? { builtIns } : {}) };
   })();
   const stagePanel = panel(s.panel, `${where}.panel`, endpoints);
   const enabledPath = optPath(s.enabledPath, `${where}.enabledPath`);
@@ -434,6 +464,49 @@ function stage(raw: unknown, where: string, endpoints: ReadonlySet<string>): Str
     ...(provides?.length ? { provides } : {}),
     ...(stagePreview ? { preview: stagePreview } : {}), ...(steps ? { steps } : {}), ...(stagePanel ? { panel: stagePanel } : {}),
     ...(s.when !== undefined ? { when: text(s.when, `${where}.when`) } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
+}
+
+function stepBuiltIns(raw: unknown, where: string): StructuredStepBuiltIns {
+  const b = record(raw, where);
+  const ids = new Set<string>();
+  const entries = list(b.entries, `${where}.entries`, STRUCTURED_STEP_BUILT_INS_MAX).map((rawEntry, index): StructuredStepBuiltIn => {
+    const at = `${where}.entries[${index}]`;
+    const e = record(rawEntry, at);
+    if (typeof e.id !== 'string' || !TOKEN.test(e.id)) throw new LayoutError(`${at}.id must be a name`);
+    if (ids.has(e.id)) throw new LayoutError(`${at}.id ${e.id} is used twice`);
+    ids.add(e.id);
+    if (typeof e.stage !== 'string' || !KEY.test(e.stage)) throw new LayoutError(`${at}.stage must be a stage id`);
+    for (const flag of ['fixed', 'passesFixed'] as const) {
+      if (e[flag] !== undefined && typeof e[flag] !== 'boolean') throw new LayoutError(`${at}.${flag} must be true or false`);
+    }
+    if (e.fixed === true && e.passesFixed === true) throw new LayoutError(`${at}: a fixed built-in does not move, so it cannot pass others`);
+    const condition = e.condition === undefined ? undefined : text(e.condition, `${at}.condition`);
+    if (condition) {
+      try { parseTemplatePredicate(condition); } catch (error) {
+        throw new LayoutError(`${at}.condition cannot be read: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return { id: e.id, stage: e.stage, ...(e.fixed === true ? { fixed: true } : {}), ...(e.passesFixed === true ? { passesFixed: true } : {}),
+      ...(condition ? { condition } : {}) };
+  });
+  return { orderPath: path(b.orderPath, `${where}.orderPath`), entries };
+}
+
+/** A built-in names another stage of its timeline that has no steps of its own; no stage is placed twice. */
+function checkStepBuiltIns(timelines: readonly StructuredTimeline[]): void {
+  const placed = new Set<string>();
+  for (const entry of timelines) {
+    for (const owner of entry.stages) {
+      for (const builtIn of owner.steps?.builtIns?.entries ?? []) {
+        const target = entry.stages.find((candidate) => candidate.id === builtIn.stage);
+        const where = `layout.view: ${owner.id}.steps.builtIns ${builtIn.id}`;
+        if (!target || target === owner) throw new LayoutError(`${where} must name another stage of the same timeline`);
+        if (target.steps) throw new LayoutError(`${where}: the stage ${target.id} has steps of its own`);
+        if (placed.has(target.id)) throw new LayoutError(`${where}: the stage ${target.id} is placed twice`);
+        placed.add(target.id);
+      }
+    }
+  }
 }
 
 function timeline(raw: unknown, where: string, endpoints: ReadonlySet<string>): StructuredTimeline {
@@ -487,6 +560,7 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
       if (ids.has(entry.id)) throw new LayoutError(`layout.view: the id ${entry.id} is used twice`);
       ids.add(entry.id);
     }
+    checkStepBuiltIns(timelines);
     const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections: [], view: { kind: 'timeline', stages, settings, timelines } };
     checkVariablesList(layout);
     return { ok: true, layout };
@@ -575,4 +649,108 @@ export function structuredTemplate(template: string, target: unknown): string | 
     missing = true; return '';
   });
   return missing ? undefined : value;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Core API 0.3.82: built-in steps among a steps list's rows. The item keeps an order list (built-in ids, '*' per row).
+
+export type StructuredSequenceEntry = { kind: 'row'; index: number } | { kind: 'builtIn'; id: string; builtIn: StructuredStepBuiltIn };
+
+/**
+ * The order list made whole for `rowCount` rows: unknown ids and repeats dropped; a missing built-in added at the end, or
+ * before the first fixed one unless it passes fixed ones; rows missing a `'*'` added after the last row (before the first
+ * fixed built-in when there is none); extra `'*'` dropped from the end.
+ */
+export function structuredSequence(order: unknown, rowCount: number, builtIns: StructuredStepBuiltIns): string[] {
+  const known = new Map(builtIns.entries.map((entry) => [entry.id, entry]));
+  const seen = new Set<string>();
+  const next: string[] = [];
+  for (const value of Array.isArray(order) ? order : []) {
+    if (value === STRUCTURED_SEQUENCE_ROW) { next.push(value); continue; }
+    if (typeof value !== 'string' || !known.has(value) || seen.has(value)) continue;
+    seen.add(value); next.push(value);
+  }
+  const firstFixed = () => next.findIndex((value) => known.get(value)?.fixed === true);
+  for (const entry of builtIns.entries) {
+    if (seen.has(entry.id)) continue;
+    const fixedAt = firstFixed();
+    if (entry.fixed || entry.passesFixed || fixedAt < 0) next.push(entry.id); else next.splice(fixedAt, 0, entry.id);
+  }
+  let rows = next.filter((value) => value === STRUCTURED_SEQUENCE_ROW).length;
+  for (; rows > rowCount; rows--) next.splice(next.lastIndexOf(STRUCTURED_SEQUENCE_ROW), 1);
+  for (; rows < rowCount; rows++) {
+    const last = next.lastIndexOf(STRUCTURED_SEQUENCE_ROW);
+    const fixedAt = firstFixed();
+    next.splice(last >= 0 ? last + 1 : fixedAt >= 0 ? fixedAt : next.length, 0, STRUCTURED_SEQUENCE_ROW);
+  }
+  return next;
+}
+
+/** The entries of a whole order list, rows numbered in their list's order. */
+export function structuredSequenceEntries(order: readonly string[], builtIns: StructuredStepBuiltIns): StructuredSequenceEntry[] {
+  let row = 0;
+  return order.flatMap((value): StructuredSequenceEntry[] => {
+    if (value === STRUCTURED_SEQUENCE_ROW) return [{ kind: 'row', index: row++ }];
+    const builtIn = builtIns.entries.find((entry) => entry.id === value);
+    return builtIn ? [{ kind: 'builtIn', id: value, builtIn }] : [];
+  });
+}
+
+/**
+ * Moves the entry at `position` of a whole order list one place up (-1) or down (1). Two rows swap in their list
+ * (`swapRows`, the order is unchanged); otherwise the order changes. Undefined when the move is not allowed: at an end, a
+ * fixed built-in, or a row (or a built-in that doesn't pass fixed ones) crossing a fixed built-in.
+ */
+export function structuredSequenceMove(order: readonly string[], position: number, direction: -1 | 1, builtIns: StructuredStepBuiltIns):
+  { order: string[]; swapRows?: [number, number] | undefined } | undefined {
+  const target = position + direction;
+  if (position < 0 || position >= order.length || target < 0 || target >= order.length) return undefined;
+  const entry = (value: string) => builtIns.entries.find((candidate) => candidate.id === value);
+  const moving = order[position]!; const other = order[target]!;
+  const movingEntry = entry(moving); const otherEntry = entry(other);
+  if (movingEntry?.fixed) return undefined;
+  if (otherEntry?.fixed && !movingEntry?.passesFixed) return undefined;
+  if (moving === STRUCTURED_SEQUENCE_ROW && other === STRUCTURED_SEQUENCE_ROW) {
+    const rowAt = order.slice(0, position).filter((value) => value === STRUCTURED_SEQUENCE_ROW).length;
+    return { order: [...order], swapRows: [rowAt, rowAt + direction] };
+  }
+  const next = [...order];
+  next[position] = other; next[target] = moving;
+  return { order: next };
+}
+
+/**
+ * Where a row may be added: slots (0..length) not separated from the rows by a fixed built-in. With no rows, the slots
+ * before the first fixed built-in.
+ */
+export function structuredSequenceRowSlots(order: readonly string[], builtIns: StructuredStepBuiltIns): { first: number; last: number } {
+  const fixed = (value: string) => builtIns.entries.some((entry) => entry.id === value && entry.fixed);
+  const firstRow = order.indexOf(STRUCTURED_SEQUENCE_ROW);
+  const lastRow = order.lastIndexOf(STRUCTURED_SEQUENCE_ROW);
+  if (firstRow < 0) {
+    const fixedAt = order.findIndex(fixed);
+    return { first: 0, last: fixedAt < 0 ? order.length : fixedAt };
+  }
+  let first = firstRow; while (first > 0 && !fixed(order[first - 1]!)) first--;
+  let last = lastRow + 1; while (last < order.length && !fixed(order[last]!)) last++;
+  return { first, last };
+}
+
+/** A row added at `slot` of a whole order list: the new order and the index the row takes in its list. */
+export function structuredSequenceInsertRow(order: readonly string[], slot: number): { order: string[]; rowIndex: number } {
+  const at = Math.max(0, Math.min(slot, order.length));
+  return { order: [...order.slice(0, at), STRUCTURED_SEQUENCE_ROW, ...order.slice(at)],
+    rowIndex: order.slice(0, at).filter((value) => value === STRUCTURED_SEQUENCE_ROW).length };
+}
+
+/** The order list without the `'*'` of row `rowIndex`. */
+export function structuredSequenceRemoveRow(order: readonly string[], rowIndex: number): string[] {
+  let row = -1;
+  const at = order.findIndex((value) => value === STRUCTURED_SEQUENCE_ROW && ++row === rowIndex);
+  return at < 0 ? [...order] : [...order.slice(0, at), ...order.slice(at + 1)];
+}
+
+/** The stage whose steps list is `listPath` and places built-ins among its rows (a row's list changes reach its order list). */
+export function structuredSequenceStepsStage(layout: StructuredListLayout, listPath: string): StructuredStage | undefined {
+  return layout.view.kind === 'timeline' ? layout.view.stages.find((stage) => stage.steps?.list === listPath && stage.steps.builtIns) : undefined;
 }

@@ -277,6 +277,25 @@ draws exactly as before, and v2 words in a v1 layout are refused.
   `variables: { list, name, template?, description? }` names the list whose rows
   define variables (its item `provides: { variable: name }`): every text field
   then offers "New variable", which adds a row and inserts `{name}` there.
+- Built-in steps among the rows (Core API 0.3.82). A stage's `steps` may carry
+  `builtIns: { orderPath, entries }`: each entry `{ id, stage, fixed?,
+  passesFixed?, condition? }` names another stage of the same timeline (one
+  without steps of its own), drawn inside the sequence, not in its own place, as
+  a stage card marked "Built in" that is selected and edited like any stage. The
+  item's string list at `orderPath` says where each built-in sits: built-in ids,
+  and `'*'` for each row in the rows' own order ("the next row"), so rows keep
+  their ids and order and renames never touch it. Move up and Move down cross
+  the next entry: two rows swap in their list; a row and a built-in swap in the
+  order list. A `fixed` entry has no Move buttons and rows never cross it (a
+  summary after every question); a `passesFixed` entry may cross it (a question
+  asked before or after the summary). "Add … here" appears only where a row may
+  go, and "Add …" right after the last row. Removing a row (safe delete too)
+  removes its `'*'`. `condition` is the plugin's rule for when the step is asked,
+  drawn as a built-in "Only when …" and read by the sample event; a skipped
+  entry takes back what its stage `provides` from the steps after it. The
+  console draws the list made whole (`structuredSequence`) and writes it whole on
+  every change; an issue at `orderPath` is placed on the steps stage. A core
+  before 0.3.82 ignores `builtIns`.
 - Row identity is the console's (12-09). A row's ID (`idPath`) is the plugin's
   data and may change while someone types (a new row's ID follows its label,
   `idFrom`), so the console never builds a React key from it: rows, cards and

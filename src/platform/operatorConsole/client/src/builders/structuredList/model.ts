@@ -4,8 +4,8 @@
  * No React here, so all of it is tested in node.
  */
 import {
-  structuredGet, structuredLayoutFields, structuredSet, structuredSlug, structuredTemplate,
-  type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredOption, type StructuredStage
+  structuredGet, structuredLayoutFields, structuredSequence, structuredSequenceRemoveRow, structuredSet, structuredSlug, structuredTemplate,
+  type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredOption, type StructuredSequenceEntry, type StructuredStage
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import {
   describeTemplatePredicate, evaluateTemplatePredicate, parseTemplatePredicate, previewTemplateFragment, renderValueTemplate,
@@ -242,6 +242,12 @@ export function fieldSites(layout: StructuredListLayout, item: Item, itemIndex: 
       if (field.shared) visit(field, shared, [], [], group.id, undefined, shown);
       else visit(field, item, [configPath, itemIndex], [], group.id, undefined, shown, group.stage?.steps?.list);
     }
+    // Core API 0.3.82: the order of built-in steps among the rows belongs to the steps stage (an issue about it lands there).
+    const builtIns = group.stage?.steps?.builtIns;
+    if (builtIns) {
+      sites.push({ field: { path: builtIns.orderPath, label: `${group.title}: order`, kind: 'string-list' }, dataPath: [configPath, itemIndex, ...builtIns.orderPath.split('.')],
+        owner: item, rows: [], group: group.id, step: undefined, visible: shown });
+    }
   }
   return sites;
 }
@@ -457,11 +463,46 @@ export function roleConditions(fields: readonly StructuredField[], list: string,
  */
 export function stepStates(rows: Item[], item: StructuredItem | undefined, variables: readonly TemplateConditionVariable[], sample: SampleEvent,
   rules: (row: Item) => Array<{ label: string; condition: string }> = () => []): StepState[] {
+  return sequenceStates(rows, item, variables, sample, rules).rows;
+}
+
+/** Core API 0.3.82: a built-in step placed among the rows, as the sample event meets it. */
+export interface BuiltInStepState {
+  id: string;
+  /** The plugin's rule for when the step is asked ('' = always). */
+  condition: string;
+  description?: string | undefined;
+  skipped: boolean;
+  invalid?: boolean | undefined;
+}
+
+/**
+ * stepStates over a steps list with built-in steps among its rows (`entries`, in order): a skipped built-in no longer
+ * gives the variables its stage `provides(id)` names to the steps after it.
+ */
+export function sequenceStates(rows: Item[], item: StructuredItem | undefined, variables: readonly TemplateConditionVariable[], sample: SampleEvent,
+  rules: (row: Item) => Array<{ label: string; condition: string }> = () => [],
+  sequence?: { entries: readonly StructuredSequenceEntry[]; provides(id: string): readonly string[] }): { rows: StepState[]; builtIns: Map<string, BuiltInStepState> } {
   const conditionField = item?.fields.find((field) => field.kind === 'condition');
   const providedToken = item?.provides && 'variable' in item.provides ? item.provides.variable : undefined;
   const { conditionValues } = sampleContext(variables, sample);
   const values: Record<string, TemplateScalar | undefined> = { ...conditionValues };
-  return rows.map((row, index) => {
+  const builtIns = new Map<string, BuiltInStepState>();
+  const rowStates = new Map<number, StepState>();
+  const builtInState = (id: string, source: string): BuiltInStepState => {
+    const condition = source.trim();
+    let skipped = false; let invalid = false; let description: string | undefined;
+    if (condition) {
+      try {
+        const predicate = parseTemplatePredicate(condition);
+        description = describeTemplatePredicate(predicate, variables).replace(/^\((.*)\)$/su, '$1');
+        skipped = !evaluateTemplatePredicate(predicate, values);
+      } catch { invalid = true; }
+    }
+    if (skipped) for (const token of sequence?.provides(id) ?? []) values[token] = undefined;
+    return { id, condition, skipped, ...(description ? { description } : {}), ...(invalid ? { invalid } : {}) };
+  };
+  const rowState = (row: Item, index: number): StepState => {
     const condition = conditionField ? String(structuredGet(row, conditionField.path) ?? '').trim() : '';
     let skipped = false; let invalid = false; let description: string | undefined;
     if (condition) {
@@ -481,7 +522,15 @@ export function stepStates(rows: Item[], item: StructuredItem | undefined, varia
     }
     return { index, row, condition, skipped, ...(description ? { description: description.replace(/^\((.*)\)$/su, '$1') } : {}), ...(invalid ? { invalid } : {}),
       ...(builtIn.length ? { builtIn } : {}) };
-  });
+  };
+  const order = sequence?.entries ?? rows.map((_row, index): StructuredSequenceEntry => ({ kind: 'row', index }));
+  for (const entry of order) {
+    if (entry.kind === 'builtIn') builtIns.set(entry.id, builtInState(entry.id, entry.builtIn.condition ?? ''));
+    else if (rows[entry.index]) rowStates.set(entry.index, rowState(rows[entry.index]!, entry.index));
+  }
+  // Rows the order list does not reach (it is made whole before drawing, so none in practice) are read last.
+  rows.forEach((row, index) => { if (!rowStates.has(index)) rowStates.set(index, rowState(row, index)); });
+  return { rows: rows.map((_row, index) => rowStates.get(index)!), builtIns };
 }
 
 /** The variables a condition reads; none when it cannot be read. */
@@ -627,6 +676,20 @@ export function setAtDataPath(target: Item, path: Path, value: unknown): Item {
 }
 
 /** The item without its own row `index` of the list at `listPath` (row path from the item: [...dot parts, index, ...]). */
+/**
+ * Core API 0.3.82: removes row `index` of an item's list (`listPath` from the item) and, when a steps stage places built-in
+ * steps among that list's rows, that row's place in the order list too.
+ */
+export function removeItemRow(item: Item, layout: StructuredListLayout, listPath: Path, index: number): Item {
+  const dotted = listPath.join('.');
+  const view = layout.view as StructuredListLayout['view'] | undefined;
+  const builtIns = view?.kind === 'timeline' ? view.stages.find((stage) => stage.steps?.list === dotted && stage.steps.builtIns)?.steps?.builtIns : undefined;
+  if (!builtIns) return removeAtDataPath(item, listPath, index);
+  const rows = asRows(structuredGet(item, dotted));
+  const order = structuredSequenceRemoveRow(structuredSequence(structuredGet(item, builtIns.orderPath), rows.length, builtIns), index);
+  return structuredSet(removeAtDataPath(item, listPath, index), builtIns.orderPath, order);
+}
+
 export function removeAtDataPath(target: Item, listPath: Path, index: number): Item {
   let list: unknown = target;
   for (const part of listPath) list = list && typeof list === 'object' ? (list as Record<string | number, unknown>)[part as never] : undefined;

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Button, List, Modal, Radio, Space, Tag, Typography } from 'antd';
 import { structuredGet, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import {
-  applyRemoval, capabilityKey, fieldSites, findUses, removeAtDataPath, removalFor, setAtDataPath, siteLabel,
+  applyRemoval, capabilityKey, fieldSites, findUses, removeItemRow, removalFor, setAtDataPath, siteLabel,
   type FieldSite, type Item, type Path, type RemovalTarget, type RowRef, type Use
 } from './model';
 import type { RemoveRowRequest } from './fields';
@@ -53,7 +53,7 @@ export function applyPlan(item: Item, plan: RemovalPlan, decisions: ReadonlyMap<
     const key = JSON.stringify([removal.listPath, removal.index]);
     if (seen.has(key)) continue;
     seen.add(key);
-    next = removeAtDataPath(next, removal.listPath, removal.index);
+    next = removeItemRow(next, layout, removal.listPath, removal.index);
   }
   return next;
 }
