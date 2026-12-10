@@ -3827,6 +3827,7 @@ button.m-row-main { cursor:pointer; }
 }
 @container account-connections (max-width:800px) {
   .operator-shell:has(.whatsapp-web-workspace) .operator-local-nav { display:none; }
+  .whatsapp-web-workspace:has(.whatsapp-web-frame) :is(.account-stage-overview, .account-linked-selector) { display:none; }
   .whatsapp-web-workspace .m-detail-header { display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:4px 8px; padding:5px 8px; }
   .whatsapp-web-workspace .m-detail-header:has(.m-detail-back) .m-detail-leading { display:none; }
   .whatsapp-web-workspace .m-panel-tabs .ant-btn { width:36px; min-width:36px; padding-inline:0; }
