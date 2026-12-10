@@ -3982,3 +3982,10 @@ button.m-row-main { cursor:pointer; }
 .crew-distribution-option.ant-radio-wrapper-checked { border-color:var(--m-accent); background:var(--m-raised); }
 .profile-usage-crew { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid var(--m-border); border-radius:10px; }
 .profile-usage-bot { padding-left:8px; border-left:2px solid var(--m-border); }
+.crew-chat-answers { display:flex; align-items:center; gap:4px; flex-wrap:wrap; margin-top:2px; }
+.crew-filter-scroll { max-width:100%; overflow-x:auto; }
+.crew-chat-bot-list { display:flex; flex-direction:column; gap:8px; }
+.crew-chat-bot { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border:1px solid var(--m-border); border-radius:8px; }
+.crew-chat-bot-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.crew-chat-answers-choice { display:flex; flex-direction:column; gap:6px; }
+.crew-chat-answers-choice .ant-segmented { max-width:100%; overflow-x:auto; }

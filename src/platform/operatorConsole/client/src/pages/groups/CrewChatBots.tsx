@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { Alert, App, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Alert, App, Select, Space, Switch, Tag, Typography } from 'antd';
 import { api, errorMessage } from '../../api/client';
+import { pluginName } from '../crew/crewModel';
 
 /**
  * Bot Profiles v2 (user 12-09): a group is managed per crew. Every bot of the selected bot's crew, the profile it uses
@@ -64,28 +65,42 @@ export function CrewChatBots(props: {
         ? `Part of the community ${overview.unit.name}${overview.unit.origin === 'ROOT' ? ' (its main group)' : ''}: its data, members and roles are the community's.`
         : `A group of its own: its data, members and roles are this group's.`}
     </Typography.Text> : null}
-    <Table<Bot> size="small" pagination={false} rowKey="bindingId" dataSource={overview.bots} columns={[
-      { title: 'Bot', render: (_, bot) => <Space wrap>{bot.name}<Tag {...(bot.standing === 'employer' ? { color: 'blue' } : {})}>{STANDING[bot.standing]}</Tag></Space> },
-      { title: 'Profile here', render: (_, bot) => bot.enrollmentStatus === null
-        ? <Typography.Text type="secondary">Not in this group</Typography.Text>
-        : <Space direction="vertical" size={2}>
-          <Select size="small" className="crew-select" showSearch optionFilterProp="label" placeholder="Choose a profile" options={props.profiles}
-            {...(bot.profile ? { value: bot.profile.id } : {})} loading={busy === `profile:${bot.bindingId}`} aria-label={`Profile ${bot.name} uses here`}
-            onChange={(value: string) => void choose(bot, value)} />
-          {bot.profile?.derived && !bot.profile.direct ? <Tag color="purple">Follows the community</Tag> : null}
-          {bot.profile?.derived && bot.profile.direct
-            ? <Typography.Link onClick={() => void follow(bot)}>Follow the community instead</Typography.Link> : null}
-        </Space> },
-      { title: 'Acts here', render: (_, bot) => bot.enrollmentStatus === null ? null : <Space direction="vertical" size={2}>
-        <Switch size="small" checked={!bot.standsAside} loading={busy === `aside:${bot.bindingId}`} aria-label={`${bot.name} acts here`}
-          onChange={on => void standAside(bot, !on)} />
-        {bot.enrollmentStatus !== 'ENROLLED' ? <Typography.Text type="secondary">Not managed yet</Typography.Text>
-          : !bot.profile ? <Typography.Text type="secondary">No profile</Typography.Text> : null}
-      </Space> }
-    ]} />
+    <div className="crew-chat-bot-list">
+      {overview.bots.map(bot => <div key={bot.bindingId} className="crew-chat-bot">
+        <div className="crew-chat-bot-head">
+          <Space wrap size={4}><Typography.Text strong>{bot.name}</Typography.Text><Tag {...(bot.standing === 'employer' ? { color: 'blue' } : {})}>{STANDING[bot.standing]}</Tag></Space>
+          {bot.enrollmentStatus === null ? null : <Space size={6}>
+            <Switch size="small" checked={!bot.standsAside} loading={busy === `aside:${bot.bindingId}`} aria-label={`${bot.name} acts here`}
+              onChange={on => void standAside(bot, !on)} />
+            <Typography.Text>Acts here</Typography.Text>
+          </Space>}
+        </div>
+        {bot.enrollmentStatus === null ? <Typography.Text type="secondary">Not in this group</Typography.Text>
+          : bot.standsAside ? <Typography.Text type="secondary">{bot.name} does nothing in this group.</Typography.Text>
+          : <>
+            <Select size="small" className="full-width" showSearch optionFilterProp="label" placeholder="Choose a profile" options={props.profiles}
+              {...(bot.profile ? { value: bot.profile.id } : {})} loading={busy === `profile:${bot.bindingId}`} aria-label={`Profile ${bot.name} uses here`}
+              onChange={(value: string) => void choose(bot, value)} />
+            <Space wrap size={4}>
+              {bot.profile?.derived && !bot.profile.direct ? <Tag color="purple">Follows the community</Tag> : null}
+              {bot.profile?.derived && bot.profile.direct ? <Typography.Link onClick={() => void follow(bot)}>Follow the community instead</Typography.Link> : null}
+              {bot.enrollmentStatus !== 'ENROLLED' ? <Typography.Text type="secondary">Not managed yet</Typography.Text>
+                : !bot.profile ? <Typography.Text type="secondary">No profile: no plugins run here</Typography.Text> : null}
+            </Space>
+          </>}
+      </div>)}
+    </div>
+    {overview.crewId && overview.bots.filter(bot => bot.acts).length > 1 ? <div className="crew-chat-answers-choice">
+      <Typography.Text strong>Who answers here</Typography.Text>
+      <Select<string> size="small" className="full-width" value={overview.chatDistribution ?? 'crew'} loading={busy === 'distribution'} aria-label="Who answers here"
+        options={[{ value: 'crew', label: `As the crew: ${overview.distribution === 'synergetic' ? 'synergetic' : 'crew order'}` },
+          { value: 'crewOrder', label: 'Crew order: the employer first' }, { value: 'synergetic', label: 'Synergetic: whoever can answer soonest' }]}
+        onChange={value => void act('distribution', () => run('crew.distribution.set', { crewId: overview.crewId, chatId: props.chatId, mode: value === 'crew' ? null : value }),
+          value === 'crew' ? 'This group follows the crew\'s setting.' : 'Set for this group.')} />
+    </div> : null}
     {overview.sharedPluginIds.length ? <Alert type="info" showIcon
       message={`${overview.sharedPluginIds.length} ${overview.sharedPluginIds.length === 1 ? 'plugin runs' : 'plugins run'} in more than one crew bot here`}
-      description={`${overview.sharedPluginIds.join(', ')}: each piece of work is done once, by ${overview.distribution === 'synergetic'
-        ? 'the bot that can do it soonest' : 'the first bot in crew order that can'}${overview.chatDistribution ? ' (set for this group)' : ' (the crew\'s setting)'}.`} /> : null}
+      description={`${overview.sharedPluginIds.map(pluginName).join(', ')}: each piece of work is done once, by ${(overview.chatDistribution ?? overview.distribution) === 'synergetic'
+        ? 'the bot that can do it soonest' : 'the first bot in crew order that can'}.`} /> : null}
   </Space>;
 }

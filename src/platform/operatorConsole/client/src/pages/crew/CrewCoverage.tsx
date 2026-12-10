@@ -35,8 +35,9 @@ export function CrewCoverage(props: { crewId: string; gaps: Record<string, Cover
           <Typography.Text type="secondary">{row.context}</Typography.Text></div> },
         ...data.bots.map(bot => ({ title: bot.name, key: bot.bindingId, render: (_: unknown, row: { chat: CrewChat }) => {
           const gap = gapFor(bot.bindingId, row.chat.chatId);
+          const cell = row.chat.cells[bot.bindingId];
           return <Space size={4} wrap>
-            <ProfileCell cell={row.chat.cells[bot.bindingId]} />
+            {gap && !cell?.present ? null : <ProfileCell cell={cell} />}
             {gap ? gap.state === 'unknown' ? <Tag>Not checked yet</Tag> : !gap.member ? <Tag color="red">Not a member</Tag> : !gap.admin ? <Tag color="orange">Not admin</Tag> : null : null}
           </Space>;
         } }))

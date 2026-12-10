@@ -21,7 +21,8 @@ function crewGroups<T extends { account: WhatsAppAccountGroup; worker: boolean }
     groups.push({ key: row.account.id, title: row.account.displayLabel, rows: [row] });
   }
   for (const group of groups) if (group.rows.length > 1) group.title = `${group.title}'s crew`;
-  return groups;
+  // Crews first, then bots that work alone; each keeps the rail's own order.
+  return [...groups.filter(group => group.rows.length > 1), ...groups.filter(group => group.rows.length === 1)];
 }
 
 export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean; onCollapse?: (() => void) | undefined; onConnect: () => void; onSelected: (settings: boolean) => void }) {

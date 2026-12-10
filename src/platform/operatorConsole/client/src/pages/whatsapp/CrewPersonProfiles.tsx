@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { Alert, App, Button, Empty, List, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
 import { Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
+import { pluginName } from '../crew/crewModel';
 
 /**
  * Bot Profiles v2 (user 12-09): a person holds any number of profiles with each bot: one from each group they are in,
@@ -83,7 +84,8 @@ export function CrewPersonProfiles(props: {
           </Space>
           <List size="small" dataSource={bot.overlaps} renderItem={overlap => <List.Item>
             <Space direction="vertical" size={0}>
-              <Typography.Text>{pluginName(overlap.pluginId)}: {overlap.contexts.join(' · ')}</Typography.Text>
+              <Typography.Text strong>{pluginName(overlap.pluginId)}</Typography.Text>
+              <div className="crew-tags">{overlap.contexts.map(label => <Tag key={label} {...(overlap.choice?.label === label ? { color: 'green' } : {})}>{label}</Tag>)}</div>
               <Typography.Text type="secondary">{overlap.choice
                 ? `Uses ${overlap.choice.label}: the person picked it, kept until ${new Date(overlap.choice.expiresAt).toLocaleTimeString(undefined, { timeStyle: 'short' })} unless used again`
                 : 'The plugin decides when it already knows (a reply to its message, a conversation in progress); otherwise the bot asks once.'}</Typography.Text>
@@ -101,9 +103,4 @@ export function CrewPersonProfiles(props: {
     })}
     <Typography.Text type="secondary">When more than one of these could answer the same thing, the bot asks the person once which one they mean and remembers it for 30 minutes.</Typography.Text>
   </Space>;
-}
-
-function pluginName(pluginId: string): string {
-  const last = pluginId.split('.').pop() ?? pluginId;
-  return last.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }

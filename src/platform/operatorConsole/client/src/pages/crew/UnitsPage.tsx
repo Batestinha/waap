@@ -87,7 +87,7 @@ function UnitView(props: RoutedPageProps & { crewId: string; bindingId: string; 
             columns={[
               { title: 'Chat', key: 'chat', render: (_, chat) => <div className="crew-chat-name"><Typography.Text strong>{chat.displayName}</Typography.Text>
                 <Typography.Text type="secondary">{chat.members} members</Typography.Text></div> },
-              ...(community ? [{ title: 'Belongs because', key: 'origin', render: (_: unknown, chat: CrewChat) => <Typography.Text type="secondary">{ORIGIN_REASON[chat.origin ?? ''] ?? '—'}</Typography.Text> }] : []),
+              ...(community ? [{ title: 'Belongs because', key: 'origin', width: 260, render: (_: unknown, chat: CrewChat) => <Typography.Text type="secondary">{ORIGIN_REASON[chat.origin ?? ''] ?? '—'}</Typography.Text> }] : []),
               ...detail.bots.map(bot => ({ title: bot.name, key: bot.bindingId, render: (_: unknown, chat: CrewChat) => <ProfileCell cell={chat.cells[bot.bindingId]} unitName={detail.unit.name} /> }))
             ]} />
         </Card>

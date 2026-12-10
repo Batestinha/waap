@@ -76,3 +76,9 @@ export const DISTRIBUTION_LABEL: Record<Distribution, string> = { crewOrder: 'Cr
 export function pagePath(props: Pick<RoutedPageProps, 'manifest'>, pageId: string, fallback: string): string {
   return props.manifest.modules.flatMap(module => module.pages).find(page => page.id === pageId)?.path ?? fallback;
 }
+
+/** A plugin's id as people read it: official.event-manager → Event Manager. */
+export function pluginName(pluginId: string): string {
+  const last = pluginId.split('.').pop() ?? pluginId;
+  return last.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+}

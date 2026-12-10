@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Empty, Input, Segmented, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Card, Empty, Grid, Input, Segmented, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { X } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -20,6 +20,7 @@ type Filter = 'all' | 'communities' | 'groups' | 'people' | 'differ';
  */
 export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const crew = useCrew(props);
+  const screens = Grid.useBreakpoint();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState<CrewChats | null>(null);
@@ -64,6 +65,14 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const selectedPerson = data.people.rows.find(person => person.chatId === selectedId);
   const unitsPath = pagePath(props, 'units', '/crew/communities');
 
+  const answers = (chat: CrewChat): ReactElement => {
+    const acting = data.bots.filter(bot => chat.cells[bot.bindingId]?.acts);
+    if (acting.length === 1) return <Typography.Text type="secondary">{acting[0]!.name}</Typography.Text>;
+    if (!acting.length) return <Typography.Text type="secondary">Nobody</Typography.Text>;
+    return chat.distribution ? <Tag color="gold">{DISTRIBUTION_LABEL[chat.distribution]}</Tag>
+      : <Typography.Text type="secondary">{DISTRIBUTION_LABEL[data.distribution]}</Typography.Text>;
+  };
+  const compact = Boolean(selectedChat || selectedPerson) || !screens.lg;
   const botColumns = (unitName?: string) => data.bots.map(bot => ({
     title: <Tooltip title={bot.standing === 'employer' ? 'Employer' : bot.standing === 'worker' ? 'Worker' : undefined}>{bot.name}</Tooltip>,
     key: bot.bindingId, width: '24%',
@@ -77,15 +86,10 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
       { title: 'Chat', key: 'chat', render: (_, chat) => <div className="crew-chat-name">
         <Typography.Text strong>{chat.displayName}</Typography.Text>
         <Typography.Text type="secondary">{unit ? ORIGIN_LABEL[chat.origin ?? ''] ?? 'Group' : `${chat.members} ${chat.members === 1 ? 'member' : 'members'}`}</Typography.Text>
+        {compact && data.bots.length > 1 ? <span className="crew-chat-answers"><Typography.Text type="secondary">Answers: </Typography.Text>{answers(chat)}</span> : null}
       </div> },
       ...botColumns(unit?.name),
-      ...(data.bots.length > 1 ? [{ title: 'Who answers', key: 'answers', render: (_: unknown, chat: CrewChat) => {
-        const acting = data.bots.filter(bot => chat.cells[bot.bindingId]?.acts);
-        if (acting.length === 1) return <Typography.Text type="secondary">{acting[0]!.name}</Typography.Text>;
-        if (!acting.length) return <Typography.Text type="secondary">Nobody</Typography.Text>;
-        return chat.distribution ? <Tag color="gold">{DISTRIBUTION_LABEL[chat.distribution]}</Tag>
-          : <Typography.Text type="secondary">{DISTRIBUTION_LABEL[data.distribution]}</Typography.Text>;
-      } }] : [])
+      ...(data.bots.length > 1 && !compact ? [{ title: 'Who answers', key: 'answers', render: (_: unknown, chat: CrewChat) => answers(chat) }] : [])
     ]} />;
 
   const peopleTable = <Table<CrewPerson> size="small" rowKey="identityId" dataSource={data.people.rows}
@@ -95,7 +99,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     columns={[
       { title: 'Person', key: 'person', render: (_, person) => <div className="crew-chat-name">
         <Typography.Text strong>{person.name}</Typography.Text>
-        <Typography.Text type="secondary">{person.units.length ? person.units.join(', ') : 'No groups'}</Typography.Text>
+        <Typography.Text type="secondary">{person.units.length ? person.units.join(', ') : 'No groups'}{compact && person.asked ? ' · answered which' : ''}</Typography.Text>
       </div> },
       ...data.bots.map(bot => ({ title: bot.name, key: bot.bindingId, width: '24%', render: (_: unknown, person: CrewPerson) => {
         const cell = person.cells[bot.bindingId];
@@ -107,8 +111,8 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
         return <Tooltip title={<div>{contexts.map(context => <div key={context.label}>{context.label}</div>)}</div>}>
           <Tag className="crew-pill">{contexts.length} profiles</Tag></Tooltip>;
       } })),
-      { title: 'Asked which', key: 'asked', render: (_, person) => <Typography.Text type="secondary">{person.asked ? 'Answered' : '—'}</Typography.Text> }
-    ]} />;
+      ...(compact ? [] : [{ title: 'Asked which', key: 'asked', render: (_: unknown, person: CrewPerson) => <Typography.Text type="secondary">{person.asked ? 'Answered' : '—'}</Typography.Text> }])
+    ]} locale={{ emptyText: 'No private chats with a profile yet.' }} />;
 
   const panel = selectedChat || selectedPerson ? <aside className="crew-chat-panel" aria-label="Selected chat">
     <div className="crew-chat-panel-head">
@@ -140,9 +144,9 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     {!data.profilesV2 ? <Alert type="info" showIcon message="Bot Profiles is off: each bot still uses its settings entries. Switch it on on the Crew page." /> : null}
     <Space wrap className="crew-filters">
       <Input.Search allowClear aria-label="Search chats and people" placeholder="Search chats and people" value={query} onChange={event => setQuery(event.target.value)} style={{ width: 300 }} />
-      <Segmented<Filter> value={filter} onChange={setFilter} options={[
+      <div className="crew-filter-scroll"><Segmented<Filter> value={filter} onChange={setFilter} options={[
         { value: 'all', label: 'All' }, { value: 'communities', label: `Communities ${counts.communities}` }, { value: 'groups', label: `Groups ${counts.groups}` },
-        { value: 'people', label: `People ${counts.people}` }, { value: 'differ', label: `Profiles differ ${counts.differ}` }]} />
+        { value: 'people', label: `People ${counts.people}` }, ...(data.bots.length > 1 ? [{ value: 'differ' as Filter, label: `Profiles differ ${counts.differ}` }] : [])]} /></div>
     </Space>
     <div className={`crew-chats-layout${panel ? ' has-panel' : ''}`}>
       <div className="crew-chats-list">
