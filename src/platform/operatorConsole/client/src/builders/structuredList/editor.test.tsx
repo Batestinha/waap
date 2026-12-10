@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { parseStructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
+import { parseStructuredListLayout, type StructuredStepBuiltIns } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { ApiError } from '../../api/client';
 import { ValueTemplateBuilder, TemplateSampleContext } from '../../components/ValueTemplateBuilder';
 import { refusedIssues } from './StructuredListEditor';
@@ -283,7 +283,7 @@ describe('built-in steps among the questions (Core API 0.3.82)', async () => {
 
   it('lets a skipped built-in step take back what it gives from the steps after it', () => {
     const value = item();
-    const entries = structuredSequenceEntries(value.order as string[], placedLayout.view.stages[0]!.steps!.builtIns!);
+    const entries = structuredSequenceEntries(value.order as string[], (placedLayout.view.stages as Array<{ steps?: { builtIns?: StructuredStepBuiltIns } }>)[0]!.steps!.builtIns!);
     const rows = (value.questions as Item[]).map((row, index) => index === 3 ? { ...row, askWhen: 'isMultiDay == true' } : row);
     const states = sequenceStates(rows, question as never, [{ token: 'isMultiDay', label: 'Several days', valueType: 'boolean' }],
       { isMultiDay: { value: true, available: true } }, () => [],
