@@ -12,7 +12,6 @@ import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorDraftActivity } from '../../app/editActivity';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { BuilderTokenTemplateInput } from '../../components/GuidedBuilder';
-import { TemplateVariableCreatorContext } from '../../components/ValueTemplateBuilder';
 import { ConfiguredTextContext, resolveSourceTextTree } from '../../components/ConfiguredTextContext';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { GenericConsoleView } from '../GenericConsoleView';
@@ -21,7 +20,7 @@ import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegis
 import { controlConfigPath, endpointUrl, sharedFieldControlPath } from './endpoints';
 import { FieldGroup, StructuredEditorContext, type RemoveRowRequest, type StructuredEditorContextValue } from './fields';
 import {
-  capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, newVariableIssue, rebaseItems,
+  capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, rebaseItems,
   rebaseShared, sharedValues, siteLabel, storedSourceLocale, structureSignature, unsavedEntries,
   type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
 } from './model';
@@ -124,7 +123,6 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     sharedSent.current = undefined;
     setSharedDraft((current) => rebaseShared(current, before, sharedSource, sharedFields));
   }, [sharedSource]);
-  const [newVariable, setNewVariable] = useState<{ name: string; template: string; resolve(token: string | undefined): void }>();
   const baseline = useRef(source);
   // The draft this editor last sent: after its own save, edits made while saving stay and the rest takes the saved value.
   const sent = useRef<Item[] | undefined>(undefined);
@@ -260,19 +258,6 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     if (item) setPlan(planRemoval(request, layout, item, selected, configPath, sourceLocale, storedItem));
   };
   const variablesList = layout.item.variables;
-  const createVariable = variablesList && item ? () => new Promise<string | undefined>((resolve) => setNewVariable({ name: '', template: '', resolve })) : undefined;
-  const addVariable = () => {
-    if (!newVariable || !item || !variablesList) return;
-    const listField = allFields.find((field) => field.kind === 'list' && field.path === variablesList.list);
-    let row = structuredClone(listField?.item?.newItem ?? {}) as Item;
-    row = structuredSet(row, variablesList.name, newVariable.name);
-    if (variablesList.template) row = structuredSet(row, variablesList.template, newVariable.template);
-    update(structuredSet(item, variablesList.list, [...asArray(structuredGet(item, variablesList.list)).map(asRecord), row]));
-    newVariable.resolve(newVariable.name); setNewVariable(undefined);
-  };
-  const takenNames = [...variables.map((variable) => variable.token),
-    ...(variablesList && item ? asArray(structuredGet(item, variablesList.list)).map((row) => String(structuredGet(asRecord(row), variablesList.name) ?? '')) : [])];
-  const newVariableProblem = newVariable ? newVariableIssue(newVariable.name.trim(), takenNames) : undefined;
   const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities, issues: issueMap, focus,
     removeRow: (request) => removeRow(request), describeCondition,
     shared: { values: sharedDraft, noun: layout.item.noun, owner: (path) => sharedFieldControlPath(props, path),
@@ -302,7 +287,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   }
   const statusIssues: DraftIssue[] = error ? located : blocking;
   // The bar sits beside the list, not inside it, so it can stay at the bottom of the screen while the list scrolls.
-  return <StructuredEditorContext.Provider value={context}><TemplateVariableCreatorContext.Provider value={createVariable}><div className="structured-list-frame">
+  return <StructuredEditorContext.Provider value={context}><div className="structured-list-frame">
     <Space direction="vertical" size="middle" className="full-width structured-list-editor">
       <Space wrap className="structured-list-items">
         <Select aria-label={layout.item.noun} style={{ minWidth: 280 }} showSearch optionFilterProp="label" {...(draft.length ? { value: selected } : {})}
@@ -350,23 +335,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         }
         setPlan(undefined);
       }} />
-    {/* Core API 0.3.80: "New variable" from a text's palette adds a row to the item's variables list and inserts it there. */}
-    <Modal open={Boolean(newVariable)} title="New variable" okText="Add variable" okButtonProps={{ disabled: Boolean(newVariableProblem) }}
-      onOk={addVariable} onCancel={() => { newVariable?.resolve(undefined); setNewVariable(undefined); }} destroyOnClose>
-      {newVariable ? <TemplateVariableCreatorContext.Provider value={undefined}><Space direction="vertical" size="middle" className="full-width">
-        <Space direction="vertical" size={4} className="full-width">
-          <Typography.Text strong>Name</Typography.Text>
-          <Input aria-label="Variable name" autoFocus value={newVariable.name} placeholder="meetingPoint"
-            onChange={(event) => setNewVariable({ ...newVariable, name: event.target.value.replace(/\s+/gu, '') })} />
-          <Typography.Text type={newVariable.name && newVariableProblem ? 'danger' : 'secondary'}>
-            {newVariable.name && newVariableProblem ? newVariableProblem : `Texts use it as {${newVariable.name.trim() || 'name'}}.`}</Typography.Text>
-        </Space>
-        {variablesList?.template ? <BuilderTokenTemplateInput label="Value" value={newVariable.template} variables={variables} multiline
-          templateDialect="conditional-values-v2" onChange={(template: string) => setNewVariable({ ...newVariable, template })} /> : null}
-        <Typography.Text type="secondary">A fixed text, or one built from other variables and conditions. {variablesList ? 'More kinds (a value for each answer) are in the variables list.' : ''}</Typography.Text>
-      </Space></TemplateVariableCreatorContext.Provider> : null}
-    </Modal>
-  </div></TemplateVariableCreatorContext.Provider></StructuredEditorContext.Provider>;
+  </div></StructuredEditorContext.Provider>;
 }
 
 /** Issues as readable lines, each with where it is and Go to; never raw JSON. */

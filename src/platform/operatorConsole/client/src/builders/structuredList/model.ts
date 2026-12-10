@@ -730,10 +730,3 @@ export function rebaseShared(draft: Item, before: Item, after: Item, fields: rea
   return out;
 }
 
-/** A name operators may give a new variable: variable syntax, and not one the item's texts already use. */
-export function newVariableIssue(name: string, taken: Iterable<string>): string | undefined {
-  if (!name) return 'Give the variable a name.';
-  if (!/^[A-Za-z][A-Za-z0-9_-]*$/u.test(name)) return 'A name starts with a letter and has only letters, digits, - and _.';
-  if ([...taken].includes(name)) return `{${name}} is already a variable.`;
-  return undefined;
-}

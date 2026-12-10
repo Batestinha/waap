@@ -239,7 +239,7 @@ describe('safe delete', () => {
 });
 
 describe('shared fields, a text for each answer and operators\' variables (Core API 0.3.80)', async () => {
-  const { newVariableIssue, rebaseShared, sharedValues, variableAnswers, variableChoices } = await import('./model');
+  const { rebaseShared, sharedValues, variableAnswers, variableChoices } = await import('./model');
   const variable = { idPath: 'name', labelPath: 'name', noun: 'Variable', newItem: { name: '', template: '' }, provides: { variable: 'name' },
     fields: [{ path: 'name', label: 'Name', kind: 'text' }, { path: 'template', label: 'Value', kind: 'template' },
       { path: 'source', label: 'From the answer to', kind: 'variable', variableTypes: ['enum'] },
@@ -287,16 +287,12 @@ describe('shared fields, a text for each answer and operators\' variables (Core 
     expect(draftIssues(sites, capabilities, 0).map((issue) => issue.message)).toEqual(['{place} is not a variable this can use.']);
   });
 
-  it('keeps a shared value edited here when the settings change elsewhere, and names new variables carefully', () => {
+  it('keeps a shared value edited here when the settings change elsewhere, ', () => {
     const fields = [{ path: 'eventTypeQuestion.prompt', label: 'Q', kind: 'template' as const, shared: true }, { path: 'other.flag', label: 'F', kind: 'switch' as const, shared: true }];
     const before = sharedValues({ eventTypeQuestion: { prompt: 'A' }, other: { flag: false }, unrelated: 1 }, fields);
     expect(before).toEqual({ eventTypeQuestion: { prompt: 'A' }, other: { flag: false } });
     const after = { eventTypeQuestion: { prompt: 'B' }, other: { flag: true } };
     expect(rebaseShared({ eventTypeQuestion: { prompt: 'Mine' }, other: { flag: false } }, before, after, fields))
       .toEqual({ eventTypeQuestion: { prompt: 'Mine' }, other: { flag: true } });
-    expect(newVariableIssue('', [])).toBe('Give the variable a name.');
-    expect(newVariableIssue('ponto de encontro', [])).toMatch(/starts with a letter/u);
-    expect(newVariableIssue('style', ['style'])).toBe('{style} is already a variable.');
-    expect(newVariableIssue('pontoDeEncontro', ['style'])).toBeUndefined();
   });
 });

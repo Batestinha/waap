@@ -275,8 +275,11 @@ draws exactly as before, and v2 words in a v1 layout are refused.
   stage's `provides` names the variables it gives later texts (a built-in step's
   answer), drawn as chips by label, fixed stages too. The top-level item's
   `variables: { list, name, template?, description? }` names the list whose rows
-  define variables (its item `provides: { variable: name }`): every text field
-  then offers "New variable", which adds a row and inserts `{name}` there.
+  define variables (its item `provides: { variable: name }`); texts offer them
+  like any variable. Since 12-10 the console has no "New variable" in texts: a
+  text never makes a variable (USER: "remove variable creation and edition"). A
+  row's own variable (`provides.variable`, e.g. a question's key) is shown at the
+  top of its editor as "Answer variable" and on its card as "Gives {key}".
 - Built-in steps among the rows (Core API 0.3.82). A stage's `steps` may carry
   `builtIns: { orderPath, entries }`: each entry `{ id, stage, fixed?,
   passesFixed?, condition? }` names another stage of the same timeline (one

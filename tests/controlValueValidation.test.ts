@@ -10,9 +10,11 @@ describe('control values', () => {
     const text = { $text: { en: 'What type of event?', pt: 'Que atividade vamos fazer?' }, defaultLocale: 'pt' };
     expect(validateValue(control('object'), text)).toEqual(text);
   });
-  it('refuses a string, an array or null for an object control', () => {
-    for (const value of ['What type of event?', ['a'], null]) {
-      expect(() => validateValue(control('object'), value)).toThrow('What type of event? must be an object.');
+  // A plain string is a localized text's simple form (operatorConsoleContainerRuntime: Community Events' notice template).
+  it('takes a plain string for an object control, and refuses an array, a number or null', () => {
+    expect(validateValue(control('object'), 'What type of event?')).toBe('What type of event?');
+    for (const value of [['a'], 1, null]) {
+      expect(() => validateValue(control('object'), value)).toThrow('What type of event? must be a text or an object.');
     }
   });
   it('still checks strings and arrays as before', () => {
