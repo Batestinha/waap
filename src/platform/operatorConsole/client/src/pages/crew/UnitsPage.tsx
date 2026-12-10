@@ -33,8 +33,6 @@ function UnitList(props: RoutedPageProps & { crewId: string; bindingId: string; 
   if (!data) return <Spin />;
   const open = (unitId: string) => navigate(withQueryParams(props.page.path, { unitId, runtimeBindingId: props.bindingId }));
   return <div className="crew-page">
-    <Typography.Title level={3}>Communities &amp; groups</Typography.Title>
-    <Typography.Paragraph type="secondary">What {props.crewName} manages. A community owns its chats: they share its members, archive, roles and plugin data. Each group outside a community stands on its own.</Typography.Paragraph>
     <div className="crew-unit-grid">
       {data.communities.map(unit => <UnitCard key={unit.id ?? unit.name} unit={unit} onOpen={unit.id ? () => open(unit.id!) : undefined} />)}
     </div>
