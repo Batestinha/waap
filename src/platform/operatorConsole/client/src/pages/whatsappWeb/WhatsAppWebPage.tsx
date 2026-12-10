@@ -91,8 +91,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
           {open
             ? <RemoteWhatsAppWeb handoff={props.handoff} runtimeBindingId={props.runtimeBindingId} surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus}
                 display={props.linkedOnly || openAt === 'auto' && props.handoff ? 'web' : openAt ?? 'auto'} />
-            : props.linkedOnly ? <Button type="primary" disabled={Boolean(status.choices && !nativeUiChoice(status, 'web')?.view)}
-                onClick={() => setOpenAt('web')}>{running ? 'View Chromium session' : 'Open Chromium viewer'}</Button>
+            : props.linkedOnly ? <OpenNativeUi linkedOnly status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />
             : <EmptyState icon={<WhatsAppQrIcon size={26} />} title={running ? 'The native UI is already open' : 'The native UI is closed'}
                 description="Primary shows the primary device's own screen; Linked device shows WhatsApp Web. You can watch first and take control when needed."
                 action={<OpenNativeUi status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />} />}
@@ -107,9 +106,14 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
  * another operator acts on opens to watch only; a place the operator may not use is disabled and
  * says why.
  */
-function OpenNativeUi(props: { status: WhatsAppWebStatus; handoff: boolean; onOpen: (place: 'auto' | NativeUiPlace) => void }): ReactElement {
+function OpenNativeUi(props: { linkedOnly?: boolean; status: WhatsAppWebStatus; handoff: boolean; onOpen: (place: 'auto' | NativeUiPlace) => void }): ReactElement {
   if (!props.status.choices) {
-    return <Button type="primary" icon={<WhatsAppQrIcon size={20} />} onClick={() => props.onOpen(props.handoff ? 'web' : 'auto')}>Open native UI</Button>;
+    return <Button type="primary" icon={<WhatsAppQrIcon size={20} />} onClick={() => props.onOpen(props.linkedOnly || props.handoff ? 'web' : 'auto')}>Open native UI</Button>;
+  }
+  if (props.linkedOnly) {
+    return <Button type="primary" disabled={!nativeUiChoice(props.status, 'web')?.view} onClick={() => props.onOpen('web')}>
+      {props.status.running ? 'View Chromium session' : 'Open Chromium viewer'}
+    </Button>;
   }
   const places = [...NATIVE_UI_PLACE_ORDER].sort((a, b) =>
     Number(Boolean(nativeUiChoice(props.status, b)?.recommended)) - Number(Boolean(nativeUiChoice(props.status, a)?.recommended)));

@@ -21,6 +21,7 @@ interface PhoneInventory { available: boolean; slots?: SlotView[] }
 export function lifecycleDestination(path: string, account: WhatsAppAccountGroup, tab?: DeviceTab, device?: LinkedDevice): string {
   const params = accountNavigationParams(new URLSearchParams(), account, false);
   if (tab) params.set('tab', tab);
+  else if (!account.whatsAppAccountId) params.set('tab', 'overview');
   if (device) params.set('device', device);
   return path + '?' + params.toString();
 }

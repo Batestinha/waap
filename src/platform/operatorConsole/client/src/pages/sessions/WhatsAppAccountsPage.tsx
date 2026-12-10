@@ -15,7 +15,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { App, Alert, Button, Collapse, Drawer, Empty, Input, Segmented, Select, Space, Typography } from 'antd';
 import { Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
@@ -74,11 +74,12 @@ function usesWebViewer(tab: AccountTab | undefined, params: URLSearchParams): bo
 function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const context = useAccountContext();
   const [params, setParams] = useSearchParams();
+  const accountPage = context.settingsPage ?? props.page;
   const runtimePage = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'containerRuntime');
   const tabs = (context.settingsPage?.accountNavigation?.tabs ?? []).map(tab => ({ ...tab, icon: navIcon(tab.icon) }));
   const tabParam = params.get('tab');
   const tab: AccountTab | undefined = tabParam === 'primary' || tabParam === 'telephony' ? tabParam
-    : tabParam || params.has('session') ? 'linked' : undefined;
+    : tabParam === 'overview' ? undefined : tabParam || params.has('session') ? 'linked' : undefined;
   const scoped = ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
   const account = scoped ? context.selectedAccount : null;
   const back = () => setParams({});
@@ -86,11 +87,11 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
     {() => account ? <div className={usesWebViewer(tab, params) ? 'account-settings-workspace whatsapp-web-workspace' : 'account-settings-workspace'}>
       <AccountDetail key={account.id} account={account} tab={tab} tabs={tabs} onBack={back}
         onTab={nextTab => { const next = new URLSearchParams(params); next.set('tab', nextTab); next.delete('device'); setParams(next); }}
-        runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'} routed={props}
+        runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'} routed={{ ...props, page: accountPage }}
         onChanged={context.refresh} onDeleted={() => { back(); context.refresh(); }} />
     </div> : <>
       {scoped ? <Alert type="warning" message="This account is unavailable." /> : null}
-      <AccountLifecycle {...props} accounts={context.accounts} connect={params.get('connect')} onCloseConnect={back}
+      <AccountLifecycle {...props} page={accountPage} accounts={context.accounts} connect={params.get('connect')} onCloseConnect={back}
         onConnect={number => <Drawer title="Connect account" open onClose={back} destroyOnHidden>
           <LinkWhatsAppAccountForm key={number} initialNumber={number} onStarted={context.selectLinkSession} />
         </Drawer>} />
@@ -114,6 +115,7 @@ function AccountDetail(props: {
   const web = usesWebViewer(props.tab, params);
   const runtime = selectAccountRuntime(props.account.runtimes);
   const accountHome = props.tab === undefined;
+  const navigate = useNavigate();
   const accountProfiles = useOptionalPageData<Array<{ id: string; kind: string; name: string }>>(accountHome && runtime?.runtimeBindingId
     ? '/api/v1/scopes/list?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId }) : null, props.routed.refreshKey, props.routed.onAuthLost);
   const toolProfiles = accountProfiles.data?.filter(profile => profile.kind !== 'GLOBAL') ?? [];
@@ -122,8 +124,8 @@ function AccountDetail(props: {
   const settings = props.routed.manifest.modules.flatMap(module => module.pages).filter(page => page.rendererOptions?.accountSetting === true);
   return <>
     <DetailHeader
-      onBack={props.onBack}
-      backLabel="Back to accounts"
+      onBack={accountHome ? props.onBack : () => navigate(accountPath)}
+      backLabel={accountHome ? "Back to accounts" : props.account.displayLabel + " · Account overview"}
       leading={<AccountAvatar name={props.account.displayLabel} src={props.account.profilePictureUrl} size={40} />}
       title={props.account.displayLabel}
       subtitle={<>{props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber} · {appTypeLabel(props.account.appType)}</>}
@@ -134,13 +136,13 @@ function AccountDetail(props: {
     />
     <DetailBody>
       {accountHome ? <AccountLifecycle {...props.routed} named accounts={[props.account]} /> :
-        <Link to={accountPath}>{props.account.displayLabel} · Account overview</Link>}
+        <Link className="account-stage-overview" to={accountPath}>{props.account.displayLabel} · Account overview</Link>}
       {props.tab === 'telephony' ? <AccountTelephony accountId={props.account.whatsAppAccountId}
         number={props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber}
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
       {props.tab === 'primary' ? <SessionWorkspace primary account={props.account} onChanged={props.onChanged}
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
-      {props.tab === 'linked' ? <Segmented aria-label="Linked device" value={web ? 'web' : 'bot'}
+      {props.tab === 'linked' ? <Segmented className="account-linked-selector" aria-label="Linked device" value={web ? 'web' : 'bot'}
         options={[{ value: 'bot', label: 'Bot connection' }, { value: 'web', label: 'WhatsApp Web' }]}
         onChange={value => { const next = new URLSearchParams(params); next.set('tab', 'linked'); next.set('device', String(value)); setParams(next); }} /> : null}
       {props.tab === 'linked' && !web ? <>
