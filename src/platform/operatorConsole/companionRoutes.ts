@@ -5,7 +5,7 @@ import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { whatsappSessionLocalAuthPath } from './envFile';
 import { companionRoutingRequired, desktopModel, reserveCompanion } from '../whatsapp/companion';
-import type { IdentityChannel } from './primaryDeviceIdentities';
+import type { IdentityChannel, IdentityStatus } from './primaryDeviceIdentities';
 
 const exit = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
 const routes = z.object({
@@ -15,6 +15,12 @@ const routes = z.object({
     source: z.enum(['primary', 'manual', 'unknown']), detail: z.string().max(250)
   }))
 });
+
+function availableExits(status: IdentityStatus | null, current?: string | null): string[] {
+  return (status?.exitList ?? []).filter(e => e.up && !e.system && (e.name === current || (status?.exits.whenFull === 'share'
+    ? e.assigned.every(holder => /^WABP companion \d+$/.test(holder))
+    : e.assigned.length === 0 && e.identities.length === 0))).map(e => e.name);
+}
 
 export interface CompanionView {
   slot: number;
@@ -128,8 +134,7 @@ export class CompanionRoutes {
     return { slot: profile.slot, enforced: companionRoutingRequired(profile.slot), model: desktopModel(profile.slot), os: 'Linux (Debian 12)', pairingLabel: 'Chrome (Linux)',
       applied: Boolean(profile.appliedDevice && !profile.pendingKey), manualExit: profile.manualExit, route: entry?.route ?? null,
       state: entry?.state ?? 'unknown', detail: entry?.detail ?? 'Waiting for the host to confirm the route.',
-      exits: (status?.exitList ?? []).filter(e => e.up && !e.system && (e.name === profile.manualExit ||
-        status?.exits.whenFull === 'share' || (!e.identities.length && !e.assigned.length))).map(e => e.name) };
+      exits: availableExits(status, profile.manualExit) };
   }
 
   async setManual(accountId: string | null, sessionId: string, raw: unknown): Promise<void> {
@@ -140,8 +145,7 @@ export class CompanionRoutes {
     if (profile.manualExit === choice) { await this.sync(); return; }
     if (choice && choice !== 'host') {
       const status = await this.channel.status();
-      if (!status?.exitList?.some(e => e.name === choice && e.up && !e.system && (status.exits.whenFull === 'share' ||
-          (!e.identities.length && !e.assigned.length)))) throw Object.assign(new Error('Select an available account exit.'), { statusCode: 409 });
+      if (!availableExits(status).includes(choice)) throw Object.assign(new Error('Select an available account exit.'), { statusCode: 409 });
     }
     await this.db.whatsmeowCompanion.update({ where: { slot: profile.slot }, data: { manualExit: choice } });
     await this.sync();

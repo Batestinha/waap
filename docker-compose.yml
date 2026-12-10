@@ -267,6 +267,8 @@ services:
       - label=disable
     command: ["node", "dist/src/platform/operatorConsole/bootstrap.js"]
     environment:
+      WABP_COMPANION_EGRESS_VOLUME: ${WABP_COMPANION_EGRESS_VOLUME:-wabp-companion-egress-v1}
+      WABP_COMPANION_VIEWER_VOLUME: ${WABP_COMPANION_VIEWER_VOLUME:-wabp-companion-viewers-v1}
       WABP_COMPANION_ROUTING: ${WABP_COMPANION_ROUTING:-report}
       WABP_WEB_RUNTIME_SOCKET: ${WABP_WEB_RUNTIME_SOCKET:-}
       WABP_WEB_MEDIA_ROLLOUT: ${WABP_WEB_MEDIA_ROLLOUT:-off}
