@@ -5,7 +5,7 @@ plugin contracts, types and pure helpers; runtime services, account ownership
 and persistence stay in WABP and are passed to plugins through their contexts.
 The SDK never imports WABP's source, production configuration or other plugins.
 
-- **Version:** SDK 0.3.88, for **Core API 0.3.77** (`PLUGIN_CORE_API_VERSION`
+- **Version:** SDK 0.3.92, for **Core API 0.3.81** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
 - **Compatibility:** a package declares the Core API range it needs in
   `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).
@@ -27,6 +27,8 @@ Import from the module subpaths, for example
 - **Polls:** `host-polls`, `poll-contract`, `poll-ordering`, `poll-readback`, `poll-vote-identity`.
 - **Archive:** `chat-archive`, `archive-policy`.
 - **Services and integrations:** `services`, `hooks`, `client-credentials`.
+
+Core API 0.3.81 moves group participant identity evidence (`participant-evidence`) to version 2: `providerTargets: { baileys, whatsmeow }` becomes `targets: { phoneNumberJid, storageJid }`, named by use. `phoneNumberJid` is how a group create, add or link names the person; `storageJid` is the address WhatsApp stores them under (their LID when known, else the phone number). WABP has had only the whatsmeow connection since 2026-12-09. The host builds evidence fresh for every operation and never stores it; a creator binding's `evidenceDigest` that a plugin kept from before stays a valid opaque reference. `GroupMetadataSnapshot.source` no longer lists `baileys.groupMetadata`.
 
 `member-standing` describes the host standings of Core API 0.3.24, now retired:
 the host no longer keeps them, and a moderation plugin publishes its own

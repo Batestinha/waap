@@ -139,8 +139,6 @@ Outside the gate is only the protocol's own housekeeping that every WhatsApp cli
 encryption sessions and device lists, and acknowledging what arrives. Still to close:
 - look-ups the whatsmeow daemon makes inside one call (reading a group before changing it) ride on that
   call's token until the daemon reports them;
-- the Baileys provider starts its own connection when a Baileys-only method is first used; it goes away with
-  Baileys;
 - the console's WhatsApp Web compatibility monitor loads WhatsApp Web on its own schedule and pauses after a
   rate limit; it isn't bot traffic and doesn't use the transport.
 
