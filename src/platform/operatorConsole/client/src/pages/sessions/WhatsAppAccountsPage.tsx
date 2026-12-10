@@ -2,6 +2,7 @@ import { ContextualTools } from '../plugins/ContextualTools';
 import { AccountTelephony } from '../dovecote/DovecotePage';
 import {CloudConnectionPanel,appTypeLabel} from './CloudConnectionPanel';
 import { PrimaryDeviceConnect } from './PrimaryDeviceConnect';
+import { AccountLifecycle, lifecycleDestination, type LinkedDevice } from './AccountLifecycle';
 import { DeviceLinkButton, PrimaryDeviceAccountPanel, startDeviceLink, useDeviceAccountPolling } from './PrimaryDeviceAccountPanel';
 import { finished, isDeviceAccountView, PRIMARY_DEVICE_API, type OnboardingView } from '../primaryDevice/primaryDeviceModel';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
@@ -14,12 +15,12 @@ import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { App, Alert, Button, Collapse, Drawer, Empty, Input, Segmented, Select, Space, Typography } from 'antd';
 import { Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import {
-  DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, Section, SettingRow,
+  DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, FactList, Section, SettingRow,
   StatusLabel, formatWhen, type Tone
 } from '../../components/modern';
 import { AccountRuntimePanel } from '../runtime/ContainerRuntimePage';
@@ -33,7 +34,6 @@ import type {
 } from '../../types';
 import { api, errorMessage } from '../../api/client';
 import {
-  whatsAppAccountOperationalState,
   whatsAppAccountRecoveryAction,
   type WhatsAppAccountRecoveryAction
 } from './whatsAppAccountState';
@@ -62,23 +62,12 @@ export function WhatsAppAccountsProvidersPage(props: RoutedPageProps): ReactElem
 
 type AccountTab = 'telephony' | 'primary' | 'linked';
 
-function accountTone(account: WhatsAppAccountGroup): { tone: Tone; label: string } {
-  const connection = connectionLinkForAccount(account);
-  if (connection && (connection.status === 'MISMATCHED' || connection.status === 'ERROR')) return { tone: 'critical', label: 'Needs attention' };
-  if (!account.whatsAppAccountWid && !account.wid) return { tone: 'warning', label: 'Not linked' };
-  const state = whatsAppAccountOperationalState({ sessionState: account.state, runtimeCount: account.runtimeCount, runningRuntimeCount: account.runningRuntimes });
-  if (state === 'ready') return { tone: 'ok', label: 'Connected' };
-  if (state === 'runtime_stopped') return { tone: 'critical', label: 'Bot stopped' };
-  if (state === 'runtime_missing') return { tone: 'warning', label: 'No bot' };
-  return { tone: 'warning', label: 'Not connected' };
-}
-
 /** The stored link of the account's WhatsApp connection; links of other providers, from before, are ignored. */
 function connectionLinkForAccount(account: WhatsAppAccountGroup): WhatsAppProviderLinkSummary | undefined {
   return (account.providerLinks ?? []).find((link) => link.providerId === CONNECTION_PROVIDER_ID);
 }
 
-function usesWebViewer(tab: AccountTab, params: URLSearchParams): boolean {
+function usesWebViewer(tab: AccountTab | undefined, params: URLSearchParams): boolean {
   return tab === 'linked' && (params.get('device') === 'web' || params.get('tab') === 'web');
 }
 
@@ -87,9 +76,9 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
   const runtimePage = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'containerRuntime');
   const tabs = (context.settingsPage?.accountNavigation?.tabs ?? []).map(tab => ({ ...tab, icon: navIcon(tab.icon) }));
-  const [connecting, setConnecting] = useState(false);
   const tabParam = params.get('tab');
-  const tab: AccountTab = tabParam === 'primary' || tabParam === 'telephony' ? tabParam : 'linked';
+  const tab: AccountTab | undefined = tabParam === 'primary' || tabParam === 'telephony' ? tabParam
+    : tabParam || params.has('session') ? 'linked' : undefined;
   const scoped = ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
   const account = scoped ? context.selectedAccount : null;
   const back = () => setParams({});
@@ -99,27 +88,19 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
         onTab={nextTab => { const next = new URLSearchParams(params); next.set('tab', nextTab); next.delete('device'); setParams(next); }}
         runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'} routed={props}
         onChanged={context.refresh} onDeleted={() => { back(); context.refresh(); }} />
-    </div> : <Section title="Accounts" actions={<Button type="primary" onClick={() => setConnecting(true)}>Connect account</Button>}>
+    </div> : <>
       {scoped ? <Alert type="warning" message="This account is unavailable." /> : null}
-      <div className="m-list">{context.accounts.map(row => {
-        const status = accountTone(row);
-        return <EntityRow key={row.id} title={row.displayLabel}
-          leading={<AccountAvatar name={row.displayLabel} src={row.profilePictureUrl} size={36} />}
-          subtitle={row.whatsAppAccountFormattedPhoneNumber ?? row.whatsAppAccountPhoneNumber ?? 'Link pending'}
-          meta={<StatusLabel tone={status.tone}>{status.label}</StatusLabel>}
-          onClick={() => context.selectAccount(row, true)} />;
-      })}</div>
-      {!context.accounts.length ? <EmptyState title="No accounts connected" /> : null}
-      <Drawer title="Connect account" open={connecting} onClose={() => setConnecting(false)} destroyOnHidden>
-        <LinkWhatsAppAccountForm onStarted={id => { setConnecting(false); context.selectLinkSession(id); }} />
-      </Drawer>
-    </Section>}
+      <AccountLifecycle {...props} accounts={context.accounts} connect={params.get('connect')} onCloseConnect={back}
+        onConnect={number => <Drawer title="Connect account" open onClose={back} destroyOnHidden>
+          <LinkWhatsAppAccountForm key={number} initialNumber={number} onStarted={context.selectLinkSession} />
+        </Drawer>} />
+    </>}
   </AsyncBoundary>;
 }
 
 function AccountDetail(props: {
   account: WhatsAppAccountGroup;
-  tab: AccountTab;
+  tab: AccountTab | undefined;
   tabs: Array<{ id: AccountTab; label: string; icon: ReactNode }>;
   onTab: (tab: AccountTab) => void;
   onBack?: (() => void) | undefined;
@@ -131,71 +112,82 @@ function AccountDetail(props: {
   const [webToolbarTarget, setWebToolbarTarget] = useState<HTMLDivElement | null>(null);
   const [params, setParams] = useSearchParams();
   const web = usesWebViewer(props.tab, params);
-  const status = accountTone(props.account);
   const runtime = selectAccountRuntime(props.account.runtimes);
-  const accountProfiles = useOptionalPageData<Array<{ id: string; kind: string; name: string }>>(props.tab === 'linked' && !web && runtime?.runtimeBindingId
+  const accountHome = props.tab === undefined;
+  const accountProfiles = useOptionalPageData<Array<{ id: string; kind: string; name: string }>>(accountHome && runtime?.runtimeBindingId
     ? '/api/v1/scopes/list?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId }) : null, props.routed.refreshKey, props.routed.onAuthLost);
   const toolProfiles = accountProfiles.data?.filter(profile => profile.kind !== 'GLOBAL') ?? [];
-  const activeProfile = params.get('toolProfile') ?? toolProfiles[0]?.id ?? '';
+  const activeProfile = toolProfiles.find(profile => profile.id === params.get('toolProfile'))?.id;
+  const accountPath = lifecycleDestination(props.routed.page.path, props.account);
+  const settings = props.routed.manifest.modules.flatMap(module => module.pages).filter(page => page.rendererOptions?.accountSetting === true);
   return <>
     <DetailHeader
       onBack={props.onBack}
       backLabel="Back to accounts"
       leading={<AccountAvatar name={props.account.displayLabel} src={props.account.profilePictureUrl} size={40} />}
       title={props.account.displayLabel}
-      subtitle={<><StatusLabel tone={status.tone}>{status.label}</StatusLabel><span>{appTypeLabel(props.account.appType)}</span><span>{props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber ?? ''}</span></>}
+      subtitle={<>{props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber} · {appTypeLabel(props.account.appType)}</>}
       tabs={props.tabs}
       activeTab={props.tab}
       onTab={(id) => props.onTab(id as AccountTab)}
       actions={web ? <div className="account-viewer-tools" ref={setWebToolbarTarget} /> : undefined}
     />
     <DetailBody>
+      {accountHome ? <AccountLifecycle {...props.routed} named accounts={[props.account]} /> :
+        <Link to={accountPath}>{props.account.displayLabel} · Account overview</Link>}
       {props.tab === 'telephony' ? <AccountTelephony accountId={props.account.whatsAppAccountId}
         number={props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber}
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
       {props.tab === 'primary' ? <SessionWorkspace primary account={props.account} onChanged={props.onChanged}
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
-      {props.tab === 'linked' && !web ? <Segmented aria-label="Linked device" value="bot"
+      {props.tab === 'linked' ? <Segmented aria-label="Linked device" value={web ? 'web' : 'bot'}
         options={[{ value: 'bot', label: 'Bot connection' }, { value: 'web', label: 'WhatsApp Web' }]}
         onChange={value => { const next = new URLSearchParams(params); next.set('tab', 'linked'); next.set('device', String(value)); setParams(next); }} /> : null}
       {props.tab === 'linked' && !web ? <>
-        {runtime?.runtimeBindingId ? <SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} /> : null}
         {props.account.whatsAppAccountId ? <AccountRuntimePanel apiPath={props.runtimeApiPath} whatsAppAccountId={props.account.whatsAppAccountId}
           runtimeBindingId={runtime?.runtimeBindingId} refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} runtimeContext={props.routed.runtimeContext} /> : null}
-        {runtime?.runtimeBindingId ? <><CloudConnectionPanel key={runtime.runtimeBindingId} binding={runtime.runtimeBindingId} onChanged={props.onChanged}/><NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} /></> : null}
         <SessionWorkspace
           account={props.account}
           onChanged={props.onChanged}
           refreshKey={props.routed.refreshKey}
           onAuthLost={props.routed.onAuthLost}
         />
-        {props.account.whatsAppAccountId ? <DangerZone>
-          <DangerRow title="Delete this account" description="Removes the account, its device links and its bot from WABP. The primary device keeps WhatsApp." action={<DeleteAccountButton account={props.account} onDeleted={props.onDeleted} />} />
-        </DangerZone> : null}
       </> : null}
-      {web ? <WhatsAppWebPanel runtimeBindingId={runtime?.runtimeBindingId} whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
+      {web ? <WhatsAppWebPanel linkedOnly runtimeBindingId={runtime?.runtimeBindingId} whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} toolbarHost={webToolbarTarget} /> : null}
-      {props.tab === 'linked' && !web && runtime?.runtimeBindingId && props.account.whatsAppAccountId && activeProfile ? <>
-        {toolProfiles.length > 1 ? <Select aria-label="Profile for account tools" value={activeProfile} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
-          onChange={id => { const next = new URLSearchParams(params); next.set('toolProfile', id); setParams(next); }} /> : null}
-        <ContextualTools {...props.routed} target="account" targetId={props.account.whatsAppAccountId} scopeId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />
+      {accountHome && runtime && <Section title="Sender settings"><div className="account-settings-links">{settings.map(page =>
+        <Link key={page.id} to={lifecycleDestination(page.path, props.account)}>{page.navLabel}</Link>)}</div></Section>}
+      {accountHome && runtime && props.account.whatsAppAccountId ? <>
+        <CloudConnectionPanel binding={runtime.runtimeBindingId} onChanged={props.onChanged} />
+        <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} />
+        <SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} />
+        {toolProfiles.length > 0 && <Section title="Account tools"><Select<string> aria-label="Profile for account tools" placeholder="Choose a Bot Profile"
+          value={activeProfile ?? null} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
+          onChange={id => { const next = new URLSearchParams(params); next.set('toolProfile', id); setParams(next); }} />
+          {activeProfile && <ContextualTools {...props.routed} target="account" targetId={props.account.whatsAppAccountId} scopeId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
+        </Section>}
       </> : null}
+      {accountHome && props.account.whatsAppAccountId && <DangerZone>
+        <DangerRow title="Delete this account" description="Removes this account, its device links and bot runtime. Shared Bot Profiles, groups and communities owned by the account block deletion." action={<DeleteAccountButton account={props.account} onDeleted={props.onDeleted} />} />
+      </DangerZone>}
     </DetailBody>
   </>;
 }
 
 export function LinkWhatsAppAccountForm(props: {
-  onStarted: (sessionId: string) => void;
+  initialNumber?: string;
+  onStarted: (sessionId: string, device?: LinkedDevice) => void;
 }): ReactElement {
   // With a primary device the number is enough; the manual form stays for QR codes and installs without one.
-  return <PrimaryDeviceConnect manualLink={<ManualLinkForm {...props} />} onOpenAccount={props.onStarted} />;
+  return <PrimaryDeviceConnect initialNumber={props.initialNumber} manualLink={<ManualLinkForm {...props} />} onOpenAccount={props.onStarted} />;
 }
 
 function ManualLinkForm(props: {
+  initialNumber?: string;
   onStarted: (sessionId: string) => void;
 }): ReactElement {
   const { message } = App.useApp();
-  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState(props.initialNumber ?? '');
   const [starting, setStarting] = useState(false);
   return (
     <div className="link-account-form">
@@ -269,7 +261,7 @@ function SessionWorkspace(props: {
   onAuthLost: () => void;
 }): ReactElement {
   const linkState = useOptionalPageData<WhatsAppSessionLinkState>(
-    `/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/link`,
+    props.primary ? null : `/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/link`,
     props.refreshKey,
     props.onAuthLost
   );
@@ -315,7 +307,7 @@ function SessionLinkingPanel(props: {
   const linkThroughDevice = async () => {
     setDeviceLinkStarting(true);
     try {
-      setDeviceJob(await startDeviceLink(props.account.whatsAppSessionId));
+      setDeviceJob(await startDeviceLink(props.account.whatsAppSessionId, props.primary ? undefined : 'bot'));
       props.linkState.reload();
     } catch (error) {
       message.error(errorMessage(error));
@@ -333,7 +325,7 @@ function SessionLinkingPanel(props: {
   useEffect(() => {
     const active = props.linkState.data?.session?.active;
     const intervalMs = active ? 2500 : props.account.runningRuntimes > 0 ? 5000 : null;
-    if (!intervalMs) return;
+    if (props.primary || !intervalMs) return;
     const timer = window.setInterval(() => props.linkState.reload(), intervalMs);
     return () => window.clearInterval(timer);
   }, [props.account.runningRuntimes, props.linkState, props.linkState.data?.session?.active]);
@@ -477,6 +469,13 @@ function SessionLinkingPanel(props: {
     });
   };
 
+  if (props.primary) return <AsyncBoundary state={props.deviceState}>{value => {
+    if (!isDeviceAccountView(value)) return <EmptyState title="External primary phone" description="Use the account’s phone to manage its linked devices." />;
+    return <PrimaryDeviceAccountPanel sessionId={props.account.whatsAppSessionId} view={value}
+      needsLink={connectionLinkForAccount(props.account)?.status !== 'LINKED'} job={deviceJob}
+      onJob={next => { setDeviceJob(next); if (!next || finished(next.state)) { props.deviceState.reload(); props.onChanged(); } }}
+      onLink={() => void linkThroughDevice()} linking={deviceLinkStarting} reload={props.deviceState.reload} />;
+  }}</AsyncBoundary>;
   return (
     <AsyncBoundary state={props.linkState}>
       {(data) => {
@@ -484,19 +483,6 @@ function SessionLinkingPanel(props: {
         const linked = connection.linked || Boolean(connection.userWid);
         const stale = !linked && isStaleLinkSession(data.session);
         const canCancel = data.session?.active && data.session.state !== 'UNLINKING';
-        const needsLink = !providerIsConfirmedLinked(connection);
-        if (props.primary) {
-            return device ? <PrimaryDeviceAccountPanel
-              sessionId={props.account.whatsAppSessionId}
-              view={device}
-              needsLink={needsLink}
-              job={deviceJob}
-              onJob={(job) => { setDeviceJob(job); if (!job || finished(job.state)) refresh(); }}
-              onLink={() => void linkThroughDevice()}
-              linking={deviceLinkStarting}
-              reload={props.deviceState.reload}
-            /> : <EmptyState title="No managed primary device" description="This account can be linked manually from its phone." />;
-        }
         return (
           <Space direction="vertical" size="large" className="full-width whatsapp-link-panel">
             <BindingConfigDriftAlert account={props.account} />
@@ -685,7 +671,7 @@ export function WhatsAppConnectionPanel(props: {
       {!linked && !providerActive && deviceLink ? (
         <>
           <Space wrap>
-            <DeviceLinkButton primary onLink={deviceLink.onLink} loading={deviceLink.linking} disabled={deviceLink.busy} />
+            <DeviceLinkButton botOnly primary label="Recover bot connection" onLink={deviceLink.onLink} loading={deviceLink.linking} disabled={deviceLink.busy} />
             <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
           </Space>
           {canStartLink ? <LinkByHand>

@@ -38,7 +38,7 @@ function UnitList(props: RoutedPageProps & { crewId: string; bindingId: string; 
     </div>
     {data.groups.length ? <Card size="small" className="crew-section" title="Groups">
       <List dataSource={data.groups} renderItem={chat => <List.Item extra={<Typography.Text type="secondary">{chat.members} members</Typography.Text>}>
-        <Typography.Text strong>{chat.displayName}</Typography.Text>
+        <Button type="link" onClick={() => navigate(withQueryParams(pagePath(props, 'crew-chats', '/crew/chats'), { runtimeBindingId: props.bindingId, chatId: chat.chatId }))}>{chat.displayName}</Button>
       </List.Item>} />
     </Card> : null}
     {!data.communities.length && !data.groups.length ? <Empty description="This crew manages no communities or groups yet." /> : null}
@@ -71,7 +71,7 @@ function UnitView(props: RoutedPageProps & { crewId: string; bindingId: string; 
     <div className="crew-page-head">
       <div>
         <Space><Tag color={community ? 'blue' : 'default'}>{community ? 'Community' : 'Group'}</Tag>
-          {community ? <Typography.Text type="secondary">Its chats are decided by Community Governor</Typography.Text> : null}</Space>
+          </Space>
         <Space wrap><Typography.Title level={3}>{detail.unit.name}</Typography.Title><FixtureTag status={detail.unit.fixture} /></Space>
         <Typography.Text type="secondary">{detail.chats.length} {detail.chats.length === 1 ? 'chat' : 'chats'} · {detail.members.total} members</Typography.Text>
       </div>
@@ -96,7 +96,7 @@ function UnitView(props: RoutedPageProps & { crewId: string; bindingId: string; 
               const groups = detail.layout[bot.bindingId] ?? [];
               return <div key={bot.bindingId} className="crew-layout-bot">
                 <Typography.Text strong>{bot.name}</Typography.Text>
-                <Typography.Text type="secondary">{!groups.length ? "Doesn't act in this community" : groups.length === 1 ? 'One profile for the whole community' : `${groups.length} profile groups`}</Typography.Text>
+                <Typography.Text type="secondary">{!groups.length ? "No profile assigned here" : groups.length === 1 ? 'One profile for the whole community' : `${groups.length} profile groups`}</Typography.Text>
                 {groups.map(group => <div key={group.botProfileId} className="crew-layout-group">
                   <Tag className="crew-pill">{group.name}</Tag>
                   <Typography.Text type="secondary">{group.chats.join(', ')}</Typography.Text>
@@ -104,7 +104,7 @@ function UnitView(props: RoutedPageProps & { crewId: string; bindingId: string; 
               </div>;
             })}
           </div>
-          <Typography.Paragraph type="secondary" className="crew-note">To change a bot's profile in one chat, open the chat on the Chats page. Community Governor's next release sets the layout here.</Typography.Paragraph>
+          <Typography.Paragraph type="secondary" className="crew-note">Open a chat to change its profile assignment.</Typography.Paragraph>
         </Card> : null}
       </div>
       <div className="crew-unit-side">
@@ -113,7 +113,6 @@ function UnitView(props: RoutedPageProps & { crewId: string; bindingId: string; 
             <Space direction="vertical" size={0}><Typography.Text>{pluginName(plugin.pluginId)}</Typography.Text>
               <Typography.Text type="secondary">{plugin.profiles.join(', ')}</Typography.Text></Space>
           </List.Item>} /> : <Typography.Text type="secondary">No profile here turns on a plugin.</Typography.Text>}
-          <Typography.Paragraph type="secondary" className="crew-note">Each bot keeps its own plugin data for now; the crew's shared copy comes with a later release.</Typography.Paragraph>
         </Card>
         <Card size="small" className="crew-section" title="At a glance">
           <Descriptions size="small" column={1} items={[

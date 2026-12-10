@@ -77,6 +77,8 @@ import {
   permissionSuspensionsAllowed,
   setPermissionSuspensionsAllowed
 } from '../governance/permissions/permissionSuspensionService';
+import { readProfilesMode } from '../governance/units/unitResolver';
+import { usableUnitWhere } from '../governance/units/sharedProfiles';
 import { scopePermissionInventory } from '../governance/permissions/scopePermissionInventory';
 import { registerPermissionCommands } from '../../adminBot/commands/permissionCommands';
 import { AccountManager, type AccessPlaneFilter, type KnownTypeFilter } from '../governance/accounts/accountManager';
@@ -980,7 +982,10 @@ export class OperatorConsoleOperationsService {
   async operatorContactAccessDetail(input:unknown) {
     const body=operatorTargetSchema.parse(input);
     const context=await this.runtimeContextFromBody(body);
-    return this.accountManagerForRuntime(context).contactAccessDetail(body.chatId,this.cachedContactTransport(context.whatsAppAccountId));
+    const person = await this.accountManagerForRuntime(context).contactAccessDetail(body.chatId,this.cachedContactTransport(context.whatsAppAccountId));
+    if (!z.object({ identity: z.literal('true') }).safeParse(input).success) return person;
+    const address = await this.identityAddresses.resolveStableIdentity(body.chatId);
+    return { ...person, identityId: address?.identityId, knownType: person.strongestKnownType, accessPlane: person.accessPlanes[0] };
   }
 
   async operatorContacts(input: unknown) {
@@ -3205,6 +3210,7 @@ export class OperatorConsoleOperationsService {
 
   async permissionsView(input: unknown = {}) {
     const parsed = selectedRuntimeSchema.extend({
+      domains: z.boolean().optional(),
       filter: z.string().optional(),
       rolePluginId: z.string().trim().min(1).optional(),
       scopeId: z.string().trim().min(1).optional(),
@@ -3233,7 +3239,10 @@ export class OperatorConsoleOperationsService {
       whatsAppAccountId: context.whatsAppAccountId,
       runtimeBindingId: context.runtimeBindingId
     }) : undefined;
-    return { roles, assignments, overrides, permissionCatalog, suspensions, suspensionsAllowed, ...(scopeAccess ? { scopeAccess } : {}) };
+    const domains = parsed.domains ? ((await readProfilesMode(this.db)).v2
+      ? await this.db.unit.findMany({ where: usableUnitWhere(context.whatsAppAccountId), select: { id: true, name: true }, orderBy: { name: 'asc' } })
+      : await this.db.botProfile.findMany({ where: { whatsAppAccountId: context.whatsAppAccountId }, select: { id: true, name: true }, orderBy: { name: 'asc' } })) : undefined;
+    return { roles, assignments, overrides, permissionCatalog, suspensions, suspensionsAllowed, ...(domains ? { domains } : {}), ...(scopeAccess ? { scopeAccess } : {}) };
   }
 
   /** Browser acceptance projection: role labels and permission catalog only. */

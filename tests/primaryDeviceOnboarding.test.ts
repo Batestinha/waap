@@ -485,6 +485,14 @@ describe('PrimaryDeviceOnboardingService', () => {
     await expect(f.service.start({ phoneNumber: '351910000003', displayName: 'Second' })).resolves.toMatchObject({ state: 'checking' });
   });
 
+  it('repairs only the named bot when the operator chooses its linked device', async () => {
+    const f = fake({ existingSession: true, workspace: 'linked' });
+    const job = await f.service.connect({ whatsAppSessionId: 'session-old', target: 'bot' });
+    const result = await until(f, job.id, finished);
+    expect(result).toMatchObject({ state: 'done', whatsAppSessionId: 'session-old', providers: [{ providerId: 'whatsmeow', state: 'linked' }] });
+    expect(f.calls.some(call => call.startsWith('workspace '))).toBe(false);
+  });
+
   it('links the console workspace last, after the bots run again', async () => {
     const f = fake({ existingSession: true, workspace: 'linked' });
     const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).id, finished);

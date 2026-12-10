@@ -49,8 +49,10 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       order: presentation.order, defaultPage: presentation.home ?? false,
       ...(page.id === 'operator-notifications' ? { title: 'Attention', description: 'Unresolved problems and the next action for each affected account, chat or plugin.' } : {}),
       ...(page.id === 'operator-overview' ? { title: 'Diagnostics', description: 'Health of the bots, their WhatsApp connections, the database and plugins.' } : {}),
-      ...(page.id === 'group-control-traffic' ? { title: 'Delivery', description: 'How quickly the bot works on WhatsApp, and which messages it marks as read.' } : {}),
-      ...(page.id === 'platform-messages' ? { title: 'Bot replies', description: 'The words the bot uses in its own replies and notices.' } : {}),
+      ...(page.id === 'group-control-traffic' ? { title: 'Sender delivery', navLabel: 'Delivery', navHidden: true,
+        rendererOptions: { ...page.rendererOptions, accountSetting: true }, description: 'Read receipts, pacing and delivery budgets for this account.' } : {}),
+      ...(page.id === 'platform-messages' ? { title: 'Fallback replies', navLabel: 'Fallback replies', navHidden: true,
+        rendererOptions: { ...page.rendererOptions, accountSetting: true }, description: 'Core replies and notices for this sender.' } : {}),
       ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
       ...(['chat-archive', 'group-control-traffic', 'platform-messages', 'platform-language'].includes(page.id) ? { contextPicker: 'account' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
@@ -63,7 +65,8 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
           { id: 'primary', label: 'Primary device', icon: 'runtime' },
           { id: 'linked', label: 'Linked devices', icon: 'whatsapp-qr' }
         ] }, routeAliases: [...(page.routeAliases ?? []), ...ACCOUNT_TAB_ALIASES] } : {}),
-      ...(page.id === 'platform-language' ? { title: 'Language', description: 'The language the bot speaks by default and in each conversation.', rendererOptions: { ...page.rendererOptions, mode: 'settings' } } : {}),
+      ...(page.id === 'platform-language' ? { title: 'Fallback language', navLabel: 'Fallback language', navHidden: true,
+        description: 'The language this account uses when a conversation has no preference.', rendererOptions: { ...page.rendererOptions, mode: 'settings', accountSetting: true } } : {}),
       ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'Conversations',description:'Read and reply as one bot, and its WhatsApp settings for each chat.',rendererOptions:{...page.rendererOptions,sharedSettingsPath:'/settings/bot-profiles',conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'ignored',label:'Ignored'},{id:'dismantled',label:'Dismantled'},{id:'left',label:'Left'},{id:'removed',label:'Kicked out'},{id:'unknown',label:'Unknown'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Bot Profile',targets:['group','community']}]}} : {}),
       ...(page.id === 'plugin-catalog' ? { title: 'Plugins' } : {})
     } satisfies OperatorConsolePageDescriptor;
@@ -76,7 +79,19 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   if(archive)presented.push({...archive,id:'archive-settings',title:'Archive settings',navLabel:'Archive policy',path:'/settings/archive',routeAliases:[],workspace:workspaces.whatsapp,contextPicker:'account',order:33,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'policy'}});
   if(archive)presented.push({...archive,id:'archive-management',title:'Archive management',navLabel:'Archive management',path:'/operations/archive',routeAliases:[],workspace:workspaces.operations,order:42.5,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'management'}});
   const access=presented.find(page => page.id === 'access-permissions');
-  if(access)presented.push({...access,id:'access-administration',title:'Bot access administration',navLabel:'Bot access',path:'/settings/access',routeAliases:[],workspace:workspaces.accounts,contextPicker:'account',navHidden:false,defaultPage:false,renderer:'permissions',order:34});
+  if (access) {
+    presented.push({ ...access, id: 'access-administration', title: 'Account administrators', navLabel: 'Administrators and access',
+      description: 'Subowners of this account and its permission for plugins to suspend access.', path: '/settings/access', routeAliases: [],
+      workspace: workspaces.accounts, contextPicker: 'account', navHidden: true, defaultPage: false, renderer: 'permissions',
+      rendererOptions: { accountSetting: true }, order: 34 });
+    presented.push({ ...access, id: 'person-access', title: 'Person access', navLabel: 'Person access',
+      description: 'Rights and restrictions for the selected person on this account.', path: '/chats/person-access', routeAliases: [],
+      contextPicker: 'account', navHidden: true, defaultPage: false, renderer: 'permissions', rendererOptions: { personAccess: true } });
+  }
+  const replies = presented.find(page => page.id === 'platform-messages');
+  if (replies) presented.push({ ...replies, id: 'profile-replies', title: 'Profile replies', navLabel: 'Replies',
+    description: 'Core replies and notices for this Bot Profile.', path: '/bots/profile-replies', routeAliases: [], workspace: workspaces.bots,
+    rendererOptions: { ...replies.rendererOptions, accountSetting: false, profileOnly: true, allowAccountDefault: false } });
   const overview=presented.find(page => page.id === 'operator-overview');
   if(overview)presented.push({...overview,id:'operator-activity',title:'Activity',description:'What changed in this console, and what the bot and its plugins did.',navLabel:'Activity',path:'/operations/activity',routeAliases:[],renderer:'activity',order:40.5,rendererOptions:{}});
   if (overview) presented.push({ ...overview, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
@@ -88,6 +103,9 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       description: 'Installation-wide profile settings.', path: '/installation/general', routeAliases: [],
       workspace: workspaces.settings, navHidden: false, defaultPage: false, renderer: 'installation', order: 1, rendererOptions: {} });
   }
-  if(language)presented.push({...language,id:'language-packs',title:'Language packs',description:'Generate, check and install translation packs for the bot.',navLabel:'Language packs',path:'/accounts/language-packs',routeAliases:[{path:'/operations/language-packs'},{path:'/installation/language-packs'}],workspace:workspaces.accounts,contextPicker:'account',navHidden:false,defaultPage:false,order:42,rendererOptions:{...language.rendererOptions,mode:'tools'}});
+  if (language) presented.push({ ...language, id: 'language-packs', title: 'Language packs', navLabel: 'Language packs',
+    description: 'Generate and validate packs. Select the account for installation or rollout.', path: '/installation/language-packs',
+    routeAliases: [{ path: '/operations/language-packs' }, { path: '/accounts/language-packs' }], workspace: workspaces.settings,
+    contextPicker: 'account', navHidden: false, defaultPage: false, order: 42, rendererOptions: { mode: 'tools' } });
   return {...module,pages:presented};
 }

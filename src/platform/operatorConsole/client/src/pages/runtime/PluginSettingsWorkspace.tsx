@@ -75,15 +75,8 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const pluginId = stringValue(options.pluginId);
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const store = useOptionalPageData<Record<string, unknown>>(pluginId && pluginId !== CORE_PLUGIN_ID ? '/api/v1/plugin-store' : null, props.refreshKey, props.onAuthLost);
-  const scopeRows = asArray(scopes.data).map(asRecord);
+  const scopeRows = asArray(scopes.data).map(asRecord).filter(scope => scope.kind !== 'GLOBAL');
   const validScope = !scopeId && allowAccountDefault || Boolean(scopeId && scopeRows.some(scope => scope.id === scopeId));
-  // With a single shared setting there is nothing to choose: open it straight away.
-  useEffect(() => {
-    if (!runtimeBindingId || scopeId || allowAccountDefault || !scopes.data) return;
-    const choices = scopeRows.filter(scope => stringValue(scope.kind) !== 'GLOBAL');
-    const only = choices.length === 1 ? choices[0] : scopeRows.length === 1 ? scopeRows[0] : undefined;
-    if (only) choose({ runtimeBindingId, scopeId: stringValue(only.id) }, { replace: true });
-  }, [runtimeBindingId, scopeId, allowAccountDefault, scopes.data]);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }>(runtimeBindingId && validScope
     ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, ...(scopeId ? { scopeId } : {}), pluginId }) : null, props.refreshKey, props.onAuthLost);
   const actions = useOperatorActionRunner(controls.reload, runtimeBindingId);
@@ -102,14 +95,14 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const pluginNames = new Map(asArray(asRecord(store.data).plugins).map(asRecord).map(row => [stringValue(row.pluginId), stringValue(row.name, stringValue(row.pluginId))]));
   const settings = <div className="m-page">
     {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
-      <div className="plugin-config-scope m-setting-rows">
+      {options.accountSetting !== true && <div className="plugin-config-scope m-setting-rows">
         <SettingRow label="Settings for" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Bot Profile overrides them.' : 'Each Bot Profile keeps its own plugin settings.'}>
-          <Select aria-label="Community or group" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
+          <Select aria-label="Bot Profile" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
             placeholder="Choose a Bot Profile" options={scopeOptions}
             onChange={value => choose({ runtimeBindingId, scopeId: value ?? '' })} />
         </SettingRow>
-      </div>
-      {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="That Bot Profile belongs to another bot. Choose one of this bot's entries." /> : null}
+      </div>}
+      {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
       {selectedSettings.data && scopeId ? <SettingRow label="Plugin enabled">
         <Switch aria-label="Plugin enabled" checked={instance?.enabled === true}
           onChange={enabled => void lifecycle.runAction({

@@ -78,6 +78,7 @@ export interface OnboardingView {
 }
 
 interface Job extends OnboardingView {
+  repairSessionId?: string | undefined;
   number: string;
   /** The app an operator chose for this connection, instead of the placement policy's. */
   app?: App | undefined;
@@ -203,7 +204,7 @@ export class PrimaryDeviceOnboardingService {
     const digits = normalizePhoneNumber(parsed.data.phoneNumber);
     const number = primaryDeviceNumber(digits);
     if (!digits || !number) throw new OnboardingError(400, 'Enter the account number with its country code, e.g. +351 912 345 678.');
-    return this.begin(digits, number, parsed.data.displayName, undefined, parsed.data.app);
+    return this.begin(digits, number, parsed.data.displayName, { app: parsed.data.app });
   }
 
   /**
@@ -229,7 +230,7 @@ export class PrimaryDeviceOnboardingService {
       throw new OnboardingError(409, `This account is critical: ${critical}. It is offline for some minutes while it moves. Confirm the move to go on.`);
     }
     const name = (account?.displayName ?? '').trim().slice(0, 25) || 'WhatsApp account';
-    return this.begin(digits, number, name, parsed.data.app);
+    return this.begin(digits, number, name, { moveTo: parsed.data.app });
   }
 
   /** Which app holds the account on the primary device. Reads the sidecar's record; the device itself is not touched. */
@@ -264,7 +265,7 @@ export class PrimaryDeviceOnboardingService {
    * hold is connected from its number instead (`start`), because registering it here logs it out of its device.
    */
   async connect(raw: unknown): Promise<OnboardingView> {
-    const parsed = workspaceLinkSchema.safeParse(raw ?? {});
+    const parsed = workspaceLinkSchema.extend({ target: z.literal('bot').optional() }).safeParse(raw ?? {});
     if (!parsed.success) throw new OnboardingError(400, 'Choose the WhatsApp account to link.');
     const session = await this.deps.db.whatsAppSession.findUnique({
       where: { id: parsed.data.whatsAppSessionId },
@@ -287,7 +288,7 @@ export class PrimaryDeviceOnboardingService {
         : 'The primary device does not hold this account. Connect it from its number to move it there.');
     }
     const name = (slot.profileName ?? account?.displayName ?? '').trim().slice(0, 25) || 'WhatsApp account';
-    return this.begin(digits, number, name);
+    return this.begin(digits, number, name, { repairSessionId: parsed.data.target === 'bot' ? parsed.data.whatsAppSessionId : undefined });
   }
 
   /** Whether an onboarding or a move is working on this number now: nobody else should relink it meanwhile. */
@@ -319,7 +320,7 @@ export class PrimaryDeviceOnboardingService {
     return link ? { ...link } : null;
   }
 
-  private begin(digits: string, number: string, displayName: string, moveTo?: App, app?: App): OnboardingView {
+  private begin(digits: string, number: string, displayName: string, options: Pick<Job, 'moveTo' | 'app' | 'repairSessionId'> = {}): OnboardingView {
     const active = [...this.jobs.values()].find((job) => !isFinished(job.state));
     if (active) throw new OnboardingError(409, `The primary device is ${active.moveTo ? 'moving' : 'connecting'} ${active.displayName}. Wait until it finishes or cancel it.`);
     if (this.linkingWorkspace()) throw new OnboardingError(409, 'The primary device is linking a WhatsApp Web workspace. Wait until it finishes.');
@@ -327,12 +328,11 @@ export class PrimaryDeviceOnboardingService {
     const job: Job = {
       id: randomUUID(),
       state: 'checking',
-      ...(moveTo ? { moveTo } : {}),
-      ...(app ? { app } : {}),
+      ...options,
       phoneNumber: formattedPhoneNumber(digits) ?? digits,
       number,
       displayName,
-      providers: [...ONBOARDING_PROVIDERS, ...(this.deps.workspace ? [CONSOLE_WORKSPACE_STEP] : [])]
+      providers: [...ONBOARDING_PROVIDERS, ...(this.deps.workspace && !options.repairSessionId ? [CONSOLE_WORKSPACE_STEP] : [])]
         .map((providerId) => ({ providerId, state: 'waiting' as const })),
       startedAt: now,
       updatedAt: now,
@@ -449,14 +449,14 @@ export class PrimaryDeviceOnboardingService {
 
   private async run(job: Job): Promise<void> {
     try {
-      await this.ensureRegistered(job);
+      if (!job.repairSessionId) await this.ensureRegistered(job);
       if (job.moveTo) await this.forgetVerifiedApp(job);
       await this.linkProviders(job);
       this.abortIfCanceled(job);
-      await this.linkWorkspace(job);
+      if (!job.repairSessionId) await this.linkWorkspace(job);
       this.abortIfCanceled(job);
       const failed = job.providers.filter((p) => p.state !== 'linked');
-      if (!failed.length) this.relinkAfterMove.delete(job.number);
+      if (!failed.length && !job.repairSessionId) this.relinkAfterMove.delete(job.number);
       this.update(job, { state: 'done' });
       const what = job.moveTo ? `Moved ${job.displayName} to ${APP_NAMES[job.moveTo]}` : `Connected ${job.displayName}`;
       this.deps.log(`[primary-device] ${what} (session ${job.whatsAppSessionId ?? '?'}): ${job.providers.map((p) => `${p.providerId} ${p.state}`).join(', ')}.`);
@@ -738,6 +738,9 @@ export class PrimaryDeviceOnboardingService {
   private async linkProviders(job: Job): Promise<void> {
     this.update(job, { state: 'linking', code: undefined, retryMessage: undefined });
     const existing = await this.accountSession(job.number);
+    if (job.repairSessionId && existing?.id !== job.repairSessionId) {
+      throw new OnboardingError(409, 'The account session changed. Reopen this account before linking the bot.');
+    }
     let sessionId = existing?.id;
     let accountId = existing?.whatsAppAccountId ?? undefined;
     if (existing?.lostAccount) job.lostAccount = true;

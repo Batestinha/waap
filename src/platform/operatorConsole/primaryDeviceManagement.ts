@@ -192,6 +192,12 @@ export class PrimaryDeviceManagementService {
     this.now = deps.now ?? Date.now;
   }
 
+  /** Read the sidecar's recorded slots without opening the phone or verifying accounts. */
+  async accountInventory() {
+    const inventory = await this.deps.device.inventory();
+    return { available: true, slots: await this.slotViews(inventory.slots) };
+  }
+
   async status(): Promise<PrimaryDeviceStatusView> {
     const job = this.deps.onboarding.running();
     const workspaceLink = this.deps.onboarding.workspaceLinking();

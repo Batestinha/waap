@@ -538,6 +538,10 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
       });
       server.delete('/api/v1/whatsapp-accounts/:whatsAppAccountId', async (request) => {
         const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
+        if (z.object({ confirm: z.literal(true) }).safeParse(request.body).success === false) {
+          throw Object.assign(new Error('Confirm account deletion before unlinking devices.'), { statusCode: 400 });
+        }
+        await deps.accountRuntimes.checkAccountDeletion(whatsAppAccountId);
         const providerLogout = await deps.whatsappLinks.unlinkAccountProvidersForDeletion(whatsAppAccountId, request.body);
         if (providerLogout.failed.length) {
           const failedProviders = providerLogout.failed.map((failure) => `${failure.providerId} (${failure.error})`).join(', ');
@@ -720,9 +724,10 @@ function accessPermissionsModule(): OperatorConsoleModule {
     ],
     register(server, deps) {
       server.get('/api/v1/permissions', async (request) => {
-        const query = request.query as { filter?: string | undefined; scopeId?: string | undefined; runtimeBindingId?: string | undefined; locale?: string | undefined; rolePluginId?: string };
+        const query = request.query as { filter?: string | undefined; scopeId?: string | undefined; runtimeBindingId?: string | undefined; locale?: string | undefined; rolePluginId?: string; domains?: string };
         return deps.operations.permissionsView({
           runtimeBindingId: runtimeBindingQuerySchema.parse(query).runtimeBindingId,
+          ...(query.domains === 'true' ? { domains: true } : {}),
           ...(query.filter ? { filter: query.filter } : {}),
           ...(query.rolePluginId ? { rolePluginId: query.rolePluginId } : {}),
           ...(query.scopeId ? { scopeId: query.scopeId } : {}),

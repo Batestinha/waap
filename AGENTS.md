@@ -31,6 +31,8 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 
 ## Repository Container Changes
 
+- Release operator-console UI, account administration, and plugin page presentation with the signed console-only workflow in `docs/operator-console-release.md` when the running core is compatible. Rebuild and recreate the console container. Verify the running bot container IDs and start times across activation.
+
 - Any code or configuration change that affects a container built from this repository must include a rebuild/recreate verification step before handoff for each affected repository-owned service. Use that service's normal Compose project and environment invocation, such as `docker compose up -d --build operator-console` for the primary operator console or the profile-specific Compose command for managed bot containers.
 - A passing dev bind-mounted run is not sufficient final verification. Dev mode proves the edit loop; the rebuilt image proves deployability.
 - If a change adds runtime-required files, directories, generated assets, config files, migrations, language packs, plugin catalog assets, or other files needed inside `/app`, update `Dockerfile` and `.dockerignore` as needed and verify the image path contains them.

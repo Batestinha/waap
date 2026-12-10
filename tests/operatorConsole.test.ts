@@ -5140,6 +5140,7 @@ describe('operator console', () => {
     };
     const accountRuntimes = {
       launcherState: vi.fn(),
+      checkAccountDeletion: vi.fn(async () => undefined),
       deleteWhatsAppAccount: vi.fn(async () => ({ whatsAppAccountId: 'account-a', deleted: true, deletedEnvFiles: [] }))
     };
     const server = createOperatorConsoleServer({
@@ -5192,6 +5193,7 @@ describe('operator console', () => {
     };
     const accountRuntimes = {
       launcherState: vi.fn(),
+      checkAccountDeletion: vi.fn(async () => undefined),
       deleteWhatsAppAccount: vi.fn()
     };
     const server = createOperatorConsoleServer({

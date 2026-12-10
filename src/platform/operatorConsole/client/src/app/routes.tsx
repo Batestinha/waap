@@ -1,6 +1,6 @@
 import { Fragment, type ReactElement } from 'react';
 import { Button, Result } from 'antd';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import type { OperatorConsoleActionDescriptor, OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath } from './paths';
 import { renderOperatorConsolePage } from './pageRenderers';
@@ -49,6 +49,14 @@ export function PageRouter(props: {
   if (!page) {
     return <Result status="404" title="No pages registered" />;
   }
+  if (page.id === 'platform-messages' && requested.get('scopeId')) {
+    const profileReplies = props.pages.find(candidate => candidate.id === 'profile-replies');
+    if (profileReplies) return <Navigate replace to={profileReplies.path + location.search} />;
+  }
+  const accountSetting = page.rendererOptions?.accountSetting === true;
+  const named = requested.has('account') || requested.has('runtimeBindingId');
+  if ((accountSetting || page.rendererOptions?.personAccess === true) && !named && accounts.settingsPage) return <Result title="Choose the account to configure"
+    extra={<Link to={accounts.settingsPage.path}>Open accounts</Link>} />;
 
   const routedProps: RoutedPageProps = {
     manifest: props.manifest,
@@ -62,7 +70,13 @@ export function PageRouter(props: {
   // A new account must not inherit local dialogs, recipients, or reply drafts.
   // Shared operations keep their state because their scope spans all accounts.
   const accountKey = page.runtimeContext === 'single-required' ? props.runtimeContext.selectedRuntimeBindingId : '';
-  return <Fragment key={`${page.id}:${accountKey}`}>{renderOperatorConsolePage(routedProps)}</Fragment>;
+  return <Fragment key={`${page.id}:${accountKey}`}>
+    {accountSetting && accounts.settingsPage && accounts.selectedAccount && <Link className="account-settings-back"
+      to={accounts.settingsPage.path + '?' + new URLSearchParams({ account: accounts.selectedAccount.id })}>
+      ‹ {accounts.selectedAccount.displayLabel} · Account overview
+    </Link>}
+    {renderOperatorConsolePage(routedProps)}
+  </Fragment>;
 }
 
 function actionsForPage(manifest: OperatorConsoleManifest, page: OperatorConsolePageDescriptor): OperatorConsoleActionDescriptor[] {

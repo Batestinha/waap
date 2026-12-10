@@ -2186,6 +2186,20 @@ describe('operator console container runtime catalog', () => {
     expect(db.state.whatsAppSessions).toEqual([]);
   });
 
+  it('preserves shared profiles and units before deleting their creating account', async () => {
+    const db = fakeDb({ whatsAppAccounts: [{ id: 'creator', displayName: 'Creator' }] });
+    const check = (found: boolean) => vi.fn(async () => found ? { name: 'Shared record' } : null);
+    Object.assign(db, { botSetting: { findUnique: async () => ({ valueJson: { enabled: true } }) },
+      botProfile: { findFirst: check(true) }, unit: { findFirst: check(false) }, $queryRaw: vi.fn(async () => []) });
+    const service = new OperatorConsoleAccountRuntimeService(loadOperatorConsoleConfig({ repoRoot: makeTempDir(),
+      env: { OPERATOR_CONSOLE_HOST: '127.0.0.1' } as NodeJS.ProcessEnv }), { db: db as never });
+    await expect(service.checkAccountDeletion('creator')).rejects.toThrow('Bot Profile “Shared record”');
+    Object.assign(db, { botProfile: { findFirst: check(false) }, unit: { findFirst: check(true) } });
+    await expect(service.deleteWhatsAppAccount('creator', { confirm: true })).rejects.toThrow('group or community “Shared record”');
+    expect(db.state.whatsAppAccounts).toHaveLength(1);
+    expect(db.state.deletedRuntimeBindingIds).toEqual([]);
+  });
+
   it('rejects account deletion before runtime or env mutation when MFA evidence exists', async () => {
     const repoRoot = makeTempDir();
     const envPath = path.join(repoRoot, '.env.bot-a');

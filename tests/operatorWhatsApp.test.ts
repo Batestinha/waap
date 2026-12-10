@@ -94,8 +94,7 @@ describe('operator WhatsApp boundaries',() => {
     const modules=createDefaultOperatorConsoleModules();
     const original=modules.flatMap(module => module.manifest.pages);
     const pages=modules.map(module => workspacePresentation(module.manifest)).flatMap(module => module.pages);
-    // Bot Profiles console (user 12-10): Chats, Communities & groups, Bot Profiles, Plugins, Crew, Settings, Operations.
-    expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','communities','profiles','plugins','crew','settings','operations']));
+    expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','bots','plugins','installation','operations']));
     expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['crew-chats']);
     // A page may move (scopes: /bot/scopes -> /settings/bot-profiles), but its original path stays a plain route alias.
     for(const page of original){
