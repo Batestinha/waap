@@ -15,7 +15,8 @@ diff --git a/src/random.rs b/src/random.rs
 @@ -203,7 +205,6 @@
      let isolating = settings.enabled;
      let holding = pool()?.map(|pool| pool.hold.clone()).unwrap_or_default();
- 
+-
++
 -    let _lock = lock()?;
      let mut state = read_state()?;
      // Each identity starts at its own time after Android's start (src/hold.rs): before it, no
