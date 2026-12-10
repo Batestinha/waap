@@ -161,8 +161,8 @@ function AccountDetail(props: {
         <CloudConnectionPanel binding={runtime.runtimeBindingId} onChanged={props.onChanged} />
         <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} />
         <SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} />
-        {toolProfiles.length > 0 && <Section title="Account tools"><Select aria-label="Profile for account tools" placeholder="Choose a Bot Profile"
-          value={activeProfile} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
+        {toolProfiles.length > 0 && <Section title="Account tools"><Select<string> aria-label="Profile for account tools" placeholder="Choose a Bot Profile"
+          value={activeProfile ?? null} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
           onChange={id => { const next = new URLSearchParams(params); next.set('toolProfile', id); setParams(next); }} />
           {activeProfile && <ContextualTools {...props.routed} target="account" targetId={props.account.whatsAppAccountId} scopeId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
         </Section>}
