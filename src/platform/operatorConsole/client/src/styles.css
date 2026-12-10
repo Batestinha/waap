@@ -3812,7 +3812,7 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-web-mode-button.ant-btn, .native-ui-place-button.ant-btn { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; padding-inline:7px; color:var(--m-text); background:var(--m-bg); border-radius:8px; }
 .whatsapp-web-mode-menu-item { display:flex; flex-direction:column; gap:2px; }
 .whatsapp-web-mode-menu-item small { color:var(--m-text-muted); font-size:12px; font-weight:400; }
-/* The ways to open the native UI (Primary, Secondary), the recommended one first. */
+/* The ways to open the native UI (Primary, Linked device), the recommended one first. */
 .native-ui-open-choices { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; }
 .whatsapp-web-floating .whatsapp-web-mode-group { flex-wrap:nowrap; gap:3px; }
 .whatsapp-web-floating-heading strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

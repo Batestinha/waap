@@ -3,11 +3,11 @@
  *
  * - **Primary** is the primary device's own screen. It is cheap, but one device shows one account
  *   at a time.
- * - **Secondary** is the account's WhatsApp Web workspace, a linked device. It costs a Chromium
+ * - **Linked device** is the account's WhatsApp Web workspace, a linked device. It costs a Chromium
  *   per window, but every account has its own.
  *
  * One account can be open in both at once: one operator acts on Primary while another acts on
- * Secondary. Primary is recommended whenever it is free.
+ * Linked device. Primary is recommended whenever it is free.
  *
  * Primary is locked for interacting while another operator acts on it; watching it stays
  * allowed. Showing another account there is locked while another operator looks at it, because
@@ -44,7 +44,7 @@ export interface ChoiceInput {
   deviceOffersAccount: boolean;
   /**
    * A device step (linking, a check) holds the device: nobody watches or acts on Primary until it ends, and its
-   * viewers move to Secondary (user 12-06).
+   * viewers move to Linked device (user 12-06).
    */
   deviceBusy: boolean;
   /** The window on the device's screen, of any account. */
@@ -77,31 +77,31 @@ export interface DisplayChoice {
 
 export interface Choices {
   primary: DisplayChoice;
-  secondary: DisplayChoice;
+  linkedDevice: DisplayChoice;
   /** Where the account opens on `auto`; null when it must wait. */
   recommended: LaneDisplay | null;
 }
 
 export function displayChoices(input: ChoiceInput): Choices {
   const primary = primaryChoice(input);
-  const secondary = secondaryChoice(input);
+  const linkedDevice = linkedDeviceChoice(input);
   // A busy device shows nothing until its step ends, so WhatsApp Web, when free, shows the account now.
-  const order = input.deviceBusy ? [secondary, primary] : [primary, secondary];
+  const order = input.deviceBusy ? [linkedDevice, primary] : [primary, linkedDevice];
   const recommended = order.find(choice => choice.interact && !choice.displaces)
     ?? order.find(choice => choice.interact)
     // Nowhere to act: watch Primary when it already shows this account.
     ?? (primary.open && primary.view ? primary : undefined);
-  return { primary, secondary, recommended: recommended?.display ?? null };
+  return { primary, linkedDevice, recommended: recommended?.display ?? null };
 }
 
 /** The place `preference` opens: null when the operator may not watch there now. Automatic retries never displace anyone. */
 export function chosenDisplay(choices: Choices, preference: DisplayPreference, displace = true): LaneDisplay | null {
   const allowed = (choice: DisplayChoice) => choice.view && (displace || !choice.displaces);
   if (preference === 'primary-device') return allowed(choices.primary) ? 'primary-device' : null;
-  if (preference === 'web') return allowed(choices.secondary) ? 'web' : null;
+  if (preference === 'web') return allowed(choices.linkedDevice) ? 'web' : null;
   if (!choices.recommended) return null;
   // The recommendation displaces someone only when no place is free.
-  return allowed(choices.recommended === 'primary-device' ? choices.primary : choices.secondary) ? choices.recommended : null;
+  return allowed(choices.recommended === 'primary-device' ? choices.primary : choices.linkedDevice) ? choices.recommended : null;
 }
 
 function primaryChoice(input: ChoiceInput): DisplayChoice {
@@ -121,7 +121,7 @@ function primaryChoice(input: ChoiceInput): DisplayChoice {
   return { ...choice, view: true, interact: true, reclaim: holder.whatsAppSessionId, displaces: holder.viewers > 0 };
 }
 
-function secondaryChoice(input: ChoiceInput): DisplayChoice {
+function linkedDeviceChoice(input: ChoiceInput): DisplayChoice {
   const choice: DisplayChoice = { display: 'web', open: false, view: false, interact: false, reclaim: null, displaces: false, reason: null };
   // An open window of this account is joined; control passes between its viewers as before.
   if (input.webWindows.some(window => window.whatsAppSessionId === input.whatsAppSessionId)) {
@@ -142,21 +142,21 @@ export function choiceRefusal(reason: ChoiceRefusal, holder: string | null): str
     case 'device-unavailable':
       return 'Primary is unavailable: the primary device does not hold this account or cannot show its screen.';
     case 'device-busy':
-      return 'Primary is unavailable while the primary device runs a background step (linking, a check, a backup). Use Secondary until it ends.';
+      return 'Primary is unavailable while the primary device runs a background step (linking, a check, a backup). Use Linked device until it ends.';
     case 'display-in-use':
       return `Primary shows ${holder ?? 'another account'} for another operator.`;
     case 'display-controlled':
-      return 'Another operator is acting on Primary. You can watch, or open Secondary to act.';
+      return 'Another operator is acting on Primary. You can watch, or open Linked device to act.';
     case 'web-unavailable':
-      return 'Secondary is unavailable: this account\'s WhatsApp Web workspace is not linked.';
+      return 'Linked device is unavailable: this account\'s WhatsApp Web workspace is not linked.';
     case 'web-full':
-      return 'Every Secondary window is in use by other operators.';
+      return 'Every Linked device window is in use by other operators.';
   }
 }
 
 /** Why an account cannot open anywhere now: both refusals. */
 export function waitingNotice(choices: Choices, holder: string | null): string {
-  const reasons = [choices.primary.reason, choices.secondary.reason]
+  const reasons = [choices.primary.reason, choices.linkedDevice.reason]
     .filter((reason): reason is ChoiceRefusal => reason !== null)
     .map(reason => choiceRefusal(reason, holder));
   return [...reasons, 'The native UI opens when a window is free.'].join(' ');

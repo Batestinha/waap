@@ -433,7 +433,7 @@ function whatsAppWebModule(): OperatorConsoleModule {
     manifest: {
       id: 'whatsapp-web',
       title: 'Native UI',
-      description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Secondary, WhatsApp Web.',
+      description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Linked device, WhatsApp Web.',
       navOrder: 37,
       permissions: ['operator_console.read', 'operator_console.whatsapp_web.view'],
       actions: [],
@@ -441,7 +441,7 @@ function whatsAppWebModule(): OperatorConsoleModule {
         id: 'whatsapp-web',
         title: 'Native UI',
         navLabel: 'Native UI',
-        description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Secondary, WhatsApp Web.',
+        description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Linked device, WhatsApp Web.',
         path: '/platform/whatsapp-web',
         apiPath: '/api/v1/whatsapp-web/status',
         renderer: 'whatsAppWeb',

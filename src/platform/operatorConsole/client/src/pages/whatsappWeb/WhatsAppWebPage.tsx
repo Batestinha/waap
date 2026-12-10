@@ -31,10 +31,10 @@ export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
 }
 
 /**
- * The native UI of one account: Primary, the primary device's own screen, or Secondary, its
- * WhatsApp Web workspace. Secondary starts a real browser on the server, so nothing opens until
+ * The native UI of one account: Primary, the primary device's own screen, or Linked device, its
+ * WhatsApp Web workspace. Linked device starts a real browser on the server, so nothing opens until
  * the operator asks, not when the tab is shown. A panel handoff needs WhatsApp Web's tools, so it
- * opens Secondary.
+ * opens Linked device.
  */
 export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; handoff?: { chatId: string; panel: NativeChatPanel } | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
   /** Where the operator opened the window: a place, `auto` for the recommended one, or null while closed. */
@@ -83,7 +83,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
         </div>;
         return <section className="whatsapp-web-section" aria-label="Native UI">
           {props.toolbarHost === undefined ? toolbar : props.toolbarHost ? createPortal(toolbar, props.toolbarHost) : null}
-          {status.identityStatus === 'mismatched' ? <Alert type="error" showIcon message="Secondary (WhatsApp Web) is signed in to a different number"
+          {status.identityStatus === 'mismatched' ? <Alert type="error" showIcon message="Linked device (WhatsApp Web) is signed in to a different number"
             description={`Expected ${status.expectedAccountPhoneNumber ?? props.label}. Sign out of WhatsApp Web and link it to this account again.`} /> : null}
           {open && status.display === 'web' && !status.observedWid && status.identityStatus !== 'mismatched'
             ? <PrimaryDeviceWorkspaceLink banner whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} /> : null}
@@ -91,7 +91,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             ? <RemoteWhatsAppWeb handoff={props.handoff} runtimeBindingId={props.runtimeBindingId} surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus}
                 display={openAt === 'auto' && props.handoff ? 'web' : openAt ?? 'auto'} />
             : <EmptyState icon={<WhatsAppQrIcon size={26} />} title={running ? 'The native UI is already open' : 'The native UI is closed'}
-                description="Primary shows the primary device's own screen; Secondary shows WhatsApp Web. You can watch first and take control when needed."
+                description="Primary shows the primary device's own screen; Linked device shows WhatsApp Web. You can watch first and take control when needed."
                 action={<OpenNativeUi status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />} />}
         </section>;
       }}
@@ -100,7 +100,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
 }
 
 /**
- * The ways to open the native UI: Primary and Secondary, the recommended one first. Primary that
+ * The ways to open the native UI: Primary and Linked device, the recommended one first. Primary that
  * another operator acts on opens to watch only; a place the operator may not use is disabled and
  * says why.
  */
@@ -121,7 +121,7 @@ function OpenNativeUi(props: { status: WhatsAppWebStatus; handoff: boolean; onOp
       </Button>;
       return choice?.notice ? <Tooltip key={place} title={choice.notice}>{button}</Tooltip> : button;
     })}
-    {props.handoff ? <Typography.Text type="secondary">The requested WhatsApp panel opens in Secondary.</Typography.Text> : null}
+    {props.handoff ? <Typography.Text type="secondary">The requested WhatsApp panel opens in Linked device.</Typography.Text> : null}
   </div>;
 }
 

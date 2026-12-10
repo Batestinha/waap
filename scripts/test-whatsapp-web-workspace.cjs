@@ -133,7 +133,7 @@ if (out)
         await page.waitForSelector('.whatsapp-web-overlay-button');
         await page.click('.whatsapp-web-overlay-button');
         await page.waitForSelector('.whatsapp-web-floating');
-        // The production row of tools: the place picker on Secondary, then media, tools and connected events.
+        // The production row of tools: the place picker on Linked device, then media, tools and connected events.
         await page.evaluate(() => {
             Object.assign(fixture.status, { display: 'web', mediaAvailable: true, choices: {
                 primary: { open: false, view: true, interact: true, recommended: false, notice: null },
@@ -175,7 +175,7 @@ if (out)
                         .map(b => b.getAttribute('aria-label') || b.textContent), place: n.querySelector('.native-ui-place-button')?.getAttribute('aria-label') };
                 });
                 assert.ok(tools.count >= 5, 'the full tool row is shown: ' + tools.names.join(', '));
-                assert.equal(tools.place, 'Native UI place: Secondary');
+                assert.equal(tools.place, 'Native UI place: Linked device');
                 assert.deepEqual(tools.outside, [], 'every tool fits the window at ' + width + ' × ' + height + ' (' + preset + ')');
                 await windowOption('Restore size');
                 const grip=await page.$('.corner-se'), rect=await grip.boundingBox();

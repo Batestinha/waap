@@ -13,11 +13,11 @@ const base: ChoiceInput = {
 const choices = (patch: Partial<ChoiceInput>) => displayChoices({ ...base, ...patch });
 
 describe('where an account\'s native UI may open', () => {
-  it('recommends a free Primary, and offers Secondary beside it', () => {
+  it('recommends a free Primary, and offers Linked device beside it', () => {
     const result = choices({});
     expect(result.recommended).toBe('primary-device');
     expect(result.primary).toMatchObject({ open: false, view: true, interact: true, reclaim: null, reason: null });
-    expect(result.secondary).toMatchObject({ open: false, view: true, interact: true, reclaim: null });
+    expect(result.linkedDevice).toMatchObject({ open: false, view: true, interact: true, reclaim: null });
   });
 
   it('takes Primary from a window nobody has open', () => {
@@ -25,7 +25,7 @@ describe('where an account\'s native UI may open', () => {
     expect(choices({ deviceWindow: window('b', 0, false) }).recommended).toBe('primary-device');
   });
 
-  it('locks Primary showing another account while another operator looks at it, and recommends Secondary', () => {
+  it('locks Primary showing another account while another operator looks at it, and recommends Linked device', () => {
     const result = choices({ deviceWindow: window('b', 1, true) });
     expect(result.primary).toMatchObject({ view: false, interact: false, reason: 'display-in-use' });
     expect(result.recommended).toBe('web');
@@ -35,7 +35,7 @@ describe('where an account\'s native UI may open', () => {
     const result = choices({ deviceWindow: window('a', 1, true, true) });
     expect(result.primary).toMatchObject({ open: true, view: true, interact: false, reason: 'display-controlled' });
     expect(result.recommended).toBe('web');
-    // With Secondary full, the operator still watches Primary.
+    // With Linked device full, the operator still watches Primary.
     const full = choices({ deviceWindow: window('a', 1, true, true), webWindows: [window('c', 1, true)] });
     expect(full.recommended).toBe('primary-device');
     expect(full.primary.interact).toBe(false);
@@ -47,7 +47,7 @@ describe('where an account\'s native UI may open', () => {
     expect(result.recommended).toBe('primary-device');
   });
 
-  it('prefers a free Secondary to the asking operator\'s own Primary window, which gives way only when nothing is free', () => {
+  it('prefers a free Linked device to the asking operator\'s own Primary window, which gives way only when nothing is free', () => {
     expect(choices({ deviceWindow: window('b', 1, false) })).toMatchObject({ recommended: 'web' });
     const full = choices({ deviceWindow: window('b', 1, false), webWindows: [window('c', 1, true)] });
     expect(full).toMatchObject({ recommended: 'primary-device', primary: { reclaim: 'b', displaces: true } });
@@ -55,37 +55,37 @@ describe('where an account\'s native UI may open', () => {
 
   it('never closes a window another operator looks at', () => {
     const result = choices({ deviceWindow: window('b', 1, true), webWindows: [window('c', 2, true)] });
-    expect(result).toMatchObject({ recommended: null, primary: { reason: 'display-in-use' }, secondary: { reason: 'web-full' } });
+    expect(result).toMatchObject({ recommended: null, primary: { reason: 'display-in-use' }, linkedDevice: { reason: 'web-full' } });
   });
 
-  it('reuses a Secondary window nobody has open, then one only the asking operator looks at', () => {
-    expect(choices({ deviceWindow: window('b', 1, true), webWindows: [window('c', 0, false)] }).secondary)
+  it('reuses a Linked device window nobody has open, then one only the asking operator looks at', () => {
+    expect(choices({ deviceWindow: window('b', 1, true), webWindows: [window('c', 0, false)] }).linkedDevice)
       .toMatchObject({ interact: true, reclaim: 'c', displaces: false });
-    expect(choices({ deviceWindow: window('b', 1, true), webWindows: [window('c', 1, false)] }).secondary)
+    expect(choices({ deviceWindow: window('b', 1, true), webWindows: [window('c', 1, false)] }).linkedDevice)
       .toMatchObject({ interact: true, reclaim: 'c', displaces: true });
   });
 
-  it('joins this account\'s open Secondary window whatever the cap', () => {
-    expect(choices({ webWindows: [window('a', 1, true)] }).secondary).toMatchObject({ open: true, view: true, interact: true, reclaim: null });
+  it('joins this account\'s open Linked device window whatever the cap', () => {
+    expect(choices({ webWindows: [window('a', 1, true)] }).linkedDevice).toMatchObject({ open: true, view: true, interact: true, reclaim: null });
   });
 
-  it('refuses Primary while a device step holds the device, even when Secondary is full (user 12-06)', () => {
+  it('refuses Primary while a device step holds the device, even when Linked device is full (user 12-06)', () => {
     expect(choices({ deviceBusy: true })).toMatchObject({ recommended: 'web', primary: { view: false, interact: false, reason: 'device-busy' } });
     expect(choices({ deviceBusy: true, deviceWindow: window('a', 1, false) }).primary).toMatchObject({ open: true, view: false, reason: 'device-busy' });
     expect(choices({ deviceBusy: true, webWindows: [window('c', 1, true)] }).recommended).toBe(null);
   });
 
-  it('refuses Secondary for a device account whose workspace is not linked', () => {
-    expect(choices({ deviceWindow: window('b', 1, true), webUsable: false })).toMatchObject({ recommended: null, secondary: { reason: 'web-unavailable' } });
+  it('refuses Linked device for a device account whose workspace is not linked', () => {
+    expect(choices({ deviceWindow: window('b', 1, true), webUsable: false })).toMatchObject({ recommended: null, linkedDevice: { reason: 'web-unavailable' } });
   });
 
-  it('keeps Secondary for an account the device does not hold', () => {
+  it('keeps Linked device for an account the device does not hold', () => {
     const result = choices({ deviceOffersAccount: false });
     expect(result).toMatchObject({ recommended: 'web', primary: { view: false, reason: 'device-unavailable' } });
     expect(choices({ deviceOffersAccount: false, webWindows: [window('c', 1, true)] }).recommended).toBeNull();
   });
 
-  it('uses more Secondary windows when the install allows them', () => {
+  it('uses more Linked device windows when the install allows them', () => {
     expect(choices({ deviceWindow: window('b', 1, true), webWindows: [window('c', 1, true)], webWindowCap: 2 }).recommended).toBe('web');
   });
 
@@ -106,6 +106,6 @@ describe('where an account\'s native UI may open', () => {
     }
     expect(choiceRefusal('display-in-use', 'Bot B')).toBe('Primary shows Bot B for another operator.');
     expect(waitingNotice(choices({ deviceWindow: window('b', 1, true), webWindows: [window('c', 1, true)] }), 'Bot B'))
-      .toBe('Primary shows Bot B for another operator. Every Secondary window is in use by other operators. The native UI opens when a window is free.');
+      .toBe('Primary shows Bot B for another operator. Every Linked device window is in use by other operators. The native UI opens when a window is free.');
   });
 });

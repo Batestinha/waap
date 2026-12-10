@@ -79,7 +79,7 @@ refused with "Every viewer browser is in use", and a profile already open with "
 in use".
 
 With a primary device that shows its display in the console, this viewer is the Native UI's
-Secondary. It takes the windows that cannot use Primary, the device's display, at that moment:
+Linked device. It takes the windows that cannot use Primary, the device's display, at that moment:
 another account is on it, or another operator acts there (see `ops/primary-device/README.md`).
 So a browser runs only while Primary is taken. This viewer stays even when every account is on the
 device.

@@ -20,7 +20,7 @@ async function main() {
     const remoteCdp = await remote.createCDPSession();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, {} as never) as any;
     // The session service hands input to the engine of the window the viewer controls; this one drives the remote page
-    // directly (no WhatsApp Web, so no open()). One Secondary window, as a finished start leaves it.
+    // directly (no WhatsApp Web, so no open()). One Linked device window, as a finished start leaves it.
     const lane: any = { key: 'web:fixture', whatsAppSessionId: 'fixture', display: 'web', engine: null, epoch: 0, starting: null, controllerViewerId: null,
         interactiveSurface: null, lastFrame: null, lastError: null, locationRequest: null, lastInputAt: 0 };
     service.lanes.set(lane.key, lane);

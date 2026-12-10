@@ -63,14 +63,14 @@ export interface WhatsAppWebStatus {
   navAvailable: boolean;
   mediaAvailable?: boolean;
   files?: WhatsAppWebFilesStatus;
-  /** Where this viewer's window of the account is open: Primary (the device's screen) or Secondary (WhatsApp Web). */
+  /** Where this viewer's window of the account is open: Primary (the device's screen) or Linked device (WhatsApp Web). */
   display?: LaneDisplay;
   deviceState?: PrimaryDeviceDisplayStatus['deviceState'];
   deviceDetail?: string | null;
   deviceControl?: boolean;
   /** Why this viewer's window waits instead of opening; it opens when a window is free. */
   placementNotice?: string | null;
-  /** Why the console moved this viewer from Primary to Secondary by itself (a device step took the device). */
+  /** Why the console moved this viewer from Primary to Linked device by itself (a device step took the device). */
   movedNotice?: string | null;
   /** Where the operator may open the account now, and which place the console recommends. */
   choices?: WhatsAppWebChoices;
@@ -97,7 +97,7 @@ export interface WhatsAppWebChoices {
   /** The primary device's own screen. */
   primary: WhatsAppWebChoice;
   /** The account's WhatsApp Web workspace. */
-  secondary: WhatsAppWebChoice;
+  linkedDevice: WhatsAppWebChoice;
 }
 
 export interface WhatsAppWebInputResult {
@@ -124,7 +124,7 @@ interface Viewer {
   preference: DisplayPreference;
   /** Why the viewer waits. */
   waiting: string | null;
-  /** Why the console moved the viewer to Secondary by itself; cleared when the operator picks a place. */
+  /** Why the console moved the viewer to Linked device by itself; cleared when the operator picks a place. */
   moved?: string | null;
   /**
    * Interact asked for before the viewer had a window: its stream connects first and is placed after, and the page
@@ -226,7 +226,7 @@ export interface WhatsAppWebWindow {
 
 /**
  * One window of an account's native UI ("lane"): Primary, the primary device's screen, or
- * Secondary, a WhatsApp Web browser. Its viewers share it, and one of them at a time controls
+ * Linked device, a WhatsApp Web browser. Its viewers share it, and one of them at a time controls
  * it. An account can be open in both, and windows of different accounts run side by side;
  * viewerPlacement.ts decides where each one may open.
  */
@@ -250,9 +250,9 @@ interface Lane {
 
 const laneKey = (whatsAppSessionId: string, display: LaneDisplay) => `${display}:${whatsAppSessionId}`;
 
-/** What a viewer the console moved from Primary to Secondary is told. */
-const MOVED_FOR_STEP = 'A background step needs the primary device, so this window moved to Secondary (WhatsApp Web). Primary is available again when the step ends.';
-const MOVED_DEVICE_GONE = 'The primary device went offline (a backup or a restart), so this window moved to Secondary (WhatsApp Web).';
+/** What a viewer the console moved from Primary to Linked device is told. */
+const MOVED_FOR_STEP = 'A background step needs the primary device, so this window moved to Linked device (WhatsApp Web). Primary is available again when the step ends.';
+const MOVED_DEVICE_GONE = 'The primary device went offline (a backup or a restart), so this window moved to Linked device (WhatsApp Web).';
 
 /** How long Primary stays locked for other operators after its controller's last input: the device's own control lapse. */
 const CONTROL_LOCK_MS = 3 * 60_000;
@@ -290,7 +290,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private readonly lanes = new Map<string, Lane>();
   /** What the device and the database said about an account's places, briefly reused by statuses. */
   private readonly offers = new Map<string, { at: number; offer: Promise<AccountOffer> }>();
-  /** Primary windows whose viewers are moving to Secondary now. */
+  /** Primary windows whose viewers are moving to Linked device now. */
   private readonly evacuating = new Set<string>();
   /** Waiting viewers whose retry is under way. */
   private readonly retrying = new WeakSet<Viewer>();
@@ -501,7 +501,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       const offer = await this.choicesFor(whatsAppSessionId, request.requester, true);
       const display = chosenDisplay(offer.choices, preference, request.displace ?? true);
       if (!display) {
-        const asked = preference === 'primary-device' ? offer.choices.primary : preference === 'web' ? offer.choices.secondary : null;
+        const asked = preference === 'primary-device' ? offer.choices.primary : preference === 'web' ? offer.choices.linkedDevice : null;
         const holder = await this.holderLabel(offer.holder);
         return { refused: asked?.reason ? choiceRefusal(asked.reason, holder) : waitingNotice(offer.choices, holder) };
       }
@@ -510,7 +510,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       const existing = this.lanes.get(key);
       if (existing && (existing.engine?.isOpen || existing.starting)) return { lane: existing, fresh: false };
       if (display === 'web') await this.releaseTestViewport(whatsAppSessionId);
-      const choice = display === 'primary-device' ? offer.choices.primary : offer.choices.secondary;
+      const choice = display === 'primary-device' ? offer.choices.primary : offer.choices.linkedDevice;
       const giving = choice.reclaim ? this.lanes.get(laneKey(choice.reclaim, display)) : undefined;
       if (giving) await this.yieldLane(giving);
       if (existing) await this.closeEngine(existing);
@@ -577,7 +577,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   /**
-   * Moves a viewer between Primary and Secondary. The window it leaves closes when nobody else
+   * Moves a viewer between Primary and Linked device. The window it leaves closes when nobody else
    * watches it; control comes along where the new place allows it.
    */
   async switchDisplay(rawInput: unknown): Promise<WhatsAppWebStatus> {
@@ -617,7 +617,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return this.status({ whatsAppSessionId, display: lane?.display });
   }
 
-  /** Deletes the account's WhatsApp Web profile; only its Secondary window closes. */
+  /** Deletes the account's WhatsApp Web profile; only its Linked device window closes. */
   async clearProfile(rawInput: unknown): Promise<{ cleared: true; status: WhatsAppWebStatus }> {
     const input = requiredSessionSchema.extend({ confirm: z.literal(true) }).parse(rawInput ?? {});
     await this.releaseTestViewport(input.whatsAppSessionId);
@@ -1057,7 +1057,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const choices = displayChoices({
       whatsAppSessionId,
       deviceOffersAccount: offer.device.offers,
-      // A device step holds the device: Primary is refused, and its window's viewers move to Secondary (user 12-06).
+      // A device step holds the device: Primary is refused, and its window's viewers move to Linked device (user 12-06).
       deviceBusy: offer.device.busy,
       deviceWindow: holder ? window(holder) : null,
       webUsable: offer.webUsable,
@@ -1197,7 +1197,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       },
       failed: message => {
         if (!current()) return;
-        // Failing the window drops its control; the operator who had it keeps it in Secondary.
+        // Failing the window drops its control; the operator who had it keeps it in Linked device.
         const controller = lane.controllerViewerId;
         this.failLane(lane, message);
         if (lane.display === 'primary-device') void this.evacuatePrimary(lane, 'device-gone', controller);
@@ -1291,9 +1291,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
   /**
    * A device step took the primary device, or its service stopped answering. User 12-06: "these background jobs that
    * need the waydroid ui should kick users into whatsapp web so they can run the ui themselves. the ui should remain
-   * unavalable for remoting while these run." Every viewer of the Primary window moves to the account's Secondary
+   * unavalable for remoting while these run." Every viewer of the Primary window moves to the account's Linked device
    * window, as switchDisplay moves one, control included, and Primary stays refused (device-busy, or
-   * device-unavailable while the device does not answer) until the step ends. A viewer whose Secondary cannot open
+   * device-unavailable while the device does not answer) until the step ends. A viewer whose Linked device cannot open
    * stays where it is and sees Primary busy, as before.
    */
   private async evacuatePrimary(lane: Lane, why: 'device-step' | 'device-gone', controller = lane.controllerViewerId): Promise<void> {
@@ -1447,7 +1447,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     };
   }
 
-  /** Primary and Secondary for this account and login, as statuses show them. Unknown (the device does not answer): nothing. */
+  /** Primary and Linked device for this account and login, as statuses show them. Unknown (the device does not answer): nothing. */
   private async choiceStatus(whatsAppSessionId: string, requester: string | null): Promise<WhatsAppWebChoices | null> {
     const offer = await this.choicesFor(whatsAppSessionId, requester).catch(() => null);
     if (!offer) return null;
@@ -1459,7 +1459,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       recommended: offer.choices.recommended === choice.display,
       notice: choice.reason ? choiceRefusal(choice.reason, holder) : null
     });
-    return { primary: shown(offer.choices.primary), secondary: shown(offer.choices.secondary) };
+    return { primary: shown(offer.choices.primary), linkedDevice: shown(offer.choices.linkedDevice) };
   }
 
   /** The open windows of every account, for operators deciding where to look. */
