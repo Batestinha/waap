@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { PrismaClient } from '@prisma/client';
 import { EnrollmentStatus, UnitKind } from '@prisma/client';
 import { readProfilesMode } from '../../governance/units/unitResolver';
+import { createAuditRow } from '../../audit/auditLog';
 import { usableUnitWhere } from '../../governance/units/sharedProfiles';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
@@ -654,7 +655,7 @@ async function completeManagedCommunitySubgroup(
   const runStage = async <T>(stage: string, run: () => Promise<T>): Promise<T> => {
     const startedAt = Date.now();
     const record = async (status: 'started' | 'completed' | 'failed', error?: unknown) => {
-      await deps.db.auditLog.create({ data: {
+      await createAuditRow(deps.db, {
         scopeId: input.scopeId,
         action: `community_subgroup.complete.${status}`,
         targetJson: { chatId: input.created.chatId, parentCommunityWid: input.parentCommunityWid },
@@ -663,7 +664,7 @@ async function completeManagedCommunitySubgroup(
           durationMs: Date.now() - startedAt,
           ...(error ? { reason: error instanceof Error ? error.message : String(error) } : {})
         }
-      } });
+      });
     };
     // Persist the entry fence before an external effect. A crash then leaves
     // the exact last attempted stage visible to the operator and readback path.

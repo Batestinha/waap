@@ -46,6 +46,8 @@ function childDb(input: {
   rootGranted?: boolean;
   existingDerived?: Array<Record<string, unknown>>;
   childStatus?: EnrollmentStatus;
+  rootMode?: ManagementMode;
+  rootProfiles?: boolean;
 } = {}) {
   const writes: Array<{ op: string; args: unknown }> = [];
   const db = {
@@ -67,9 +69,9 @@ function childDb(input: {
             chatId: ROOT_CHAT,
             displayName: 'Ops Community',
             enrollmentStatus: EnrollmentStatus.ENROLLED,
-            managementMode: ManagementMode.MANAGE,
+            managementMode: input.rootMode ?? ManagementMode.MANAGE,
             topologyCoverageGrants: input.rootGranted === false ? [] : [{ id: 'grant-1' }],
-            chatProfiles: root.attachedScopes.map((scope) => ({ botProfile: scope }))
+            chatProfiles: input.rootProfiles === false ? [] : root.attachedScopes.map((scope) => ({ botProfile: scope }))
           };
         }
         return null;
@@ -224,6 +226,67 @@ describe('GroupManager coverage writer', () => {
     await registerChild(manager);
 
     expect(writes).toEqual([]);
+  });
+});
+
+/** Bot Profiles v2 on, with the root's community unit owning the child (B.2). */
+function withCommunityUnit(db: Record<string, unknown>, writes: Array<{ op: string; args: unknown }>) {
+  const chats: Record<string, { unitId: string; origin: string; derivedByPluginId: string | null }> = {
+    [ROOT_CHAT]: { unitId: 'unit-community', origin: 'ROOT', derivedByPluginId: null },
+    [CHILD_CHAT]: { unitId: 'unit-community', origin: 'GOVERNOR_DERIVED', derivedByPluginId: PLUGIN }
+  };
+  Object.assign(db, {
+    botSetting: { findUnique: vi.fn(async () => ({ valueJson: { enabled: true } })) },
+    unit: {
+      findUnique: vi.fn(async () => ({ kind: 'COMMUNITY', rootChatId: ROOT_CHAT })),
+      upsert: vi.fn(async (args: unknown) => { writes.push({ op: 'unit.upsert', args }); return {}; }),
+      update: vi.fn(async (args: unknown) => { writes.push({ op: 'unit.update', args }); return {}; })
+    },
+    unitChat: {
+      findUnique: vi.fn(async ({ where }: { where: { chatId: string } }) => chats[where.chatId] ?? null),
+      delete: vi.fn(async (args: unknown) => { writes.push({ op: 'unitChat.delete', args }); return {}; }),
+      create: vi.fn(async (args: unknown) => { writes.push({ op: 'unitChat.create', args }); return {}; }),
+      update: vi.fn(async (args: unknown) => { writes.push({ op: 'unitChat.update', args }); return {}; }),
+      upsert: vi.fn(async (args: unknown) => { writes.push({ op: 'unitChat.upsert', args }); return {}; })
+    }
+  });
+  const chatProfile = db.chatProfile as Record<string, unknown>;
+  chatProfile.findFirst = vi.fn(async () => ({ id: 'acted' }));
+  return db;
+}
+
+describe('community units follow only a bot that manages the community (B.2)', () => {
+  const withdraw = () => providerReturning({ kind: 'decided', pluginId: PLUGIN, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } });
+
+  it('keeps the child in the shared community when an observing bot without a profile at the root decides', async () => {
+    const { db, writes } = childDb({ childStatus: EnrollmentStatus.ENROLLED, rootMode: ManagementMode.OBSERVE, rootProfiles: false });
+    withCommunityUnit(db, writes);
+    const { manager } = managerFor(db, withdraw());
+
+    await registerChild(manager);
+
+    expect(writes.filter((write) => write.op.startsWith('unit'))).toEqual([]);
+  });
+
+  it('keeps it too when the bot manages the root but uses no profile there', async () => {
+    const { db, writes } = childDb({ childStatus: EnrollmentStatus.ENROLLED, rootProfiles: false });
+    withCommunityUnit(db, writes);
+    const { manager } = managerFor(db, withdraw());
+
+    await registerChild(manager);
+
+    expect(writes.filter((write) => write.op.startsWith('unit'))).toEqual([]);
+  });
+
+  it('lets the bot that manages the root with a profile withdraw the community\'s ownership', async () => {
+    const { db, writes } = childDb({ childStatus: EnrollmentStatus.ENROLLED });
+    withCommunityUnit(db, writes);
+    const { manager, audit } = managerFor(db, withdraw());
+
+    await registerChild(manager);
+
+    expect(writes).toContainEqual({ op: 'unitChat.delete', args: { where: { chatId: CHILD_CHAT } } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'unit.chat.left_community' }));
   });
 });
 

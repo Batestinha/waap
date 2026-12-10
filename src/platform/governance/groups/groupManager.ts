@@ -1830,9 +1830,13 @@ export class GroupManager {
     const inheritedScopes = root.attachedScopes.filter((scope) =>
       decision.scopeIds.includes(scope.id) && allowedScopeIds.has(scope.id)
     );
+    // B.2 (12-10): the community's unit is shared by every bot, so only a bot that manages the community's main group
+    // with a profile there may move chats in or out of it. An observer's decision (no profile at the root: it covers
+    // nothing) changed only its own links; 12-10 09:33Z GIZ's took a linked group out of Topo & Maré for every bot.
+    const governsUnit = communityGroup.managementMode === ManagementMode.MANAGE && root.attachedScopes.length > 0;
     if (inheritedScopes.length === 0) {
       await this.reconcileInheritedScopeLinks(group.id, communityGroup.id, [], derivedByPluginId);
-      await this.reconcileCommunityUnit(group, communityGroup, false, derivedByPluginId);
+      if (governsUnit) await this.reconcileCommunityUnit(group, communityGroup, false, derivedByPluginId);
       return;
     }
 
@@ -1862,7 +1866,7 @@ export class GroupManager {
       inheritedScopes.map((scope) => scope.id),
       derivedByPluginId
     );
-    await this.reconcileCommunityUnit(group, communityGroup, true, derivedByPluginId);
+    if (governsUnit) await this.reconcileCommunityUnit(group, communityGroup, true, derivedByPluginId);
 
     for (const communityScope of inheritedScopes) {
       const newlyInherited = !inheritedBefore.has(communityScope.id);
