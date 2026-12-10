@@ -1,3 +1,5 @@
+import { selectedVoice, voiceAssignment, voiceLibrary, voiceSource } from '../nlAssistant/namedVoices';
+import { assistantReplyStyleFields, assistantReplyStyleSchema } from '../nlAssistant/replyStyle';
 import { operatorAuditSubject } from './authProvider';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -24,7 +26,12 @@ const target = z.object({
   expected: z.object({ id: z.string().min(1), generation: z.number().int().positive() }).strict().nullable()
 });
 const previewRequest = target.extend({ filter: historyFilter }).strict();
+const voiceName = z.string().trim().min(1).max(100);
 const changeSchema = z.discriminatedUnion('mode', [
+  target.extend({ mode: z.literal('CREATE_VOICE'), name: voiceName }).strict(),
+  target.extend({ mode: z.literal('ASSIGN_VOICE'), voiceId: z.string().min(1).nullable() }).strict(),
+  target.extend({ mode: z.literal('RENAME_VOICE'), name: voiceName }).strict(),
+  target.extend({ mode: z.literal('VOICE_STYLE'), style: assistantReplyStyleSchema }).strict(),
   target.extend({ mode: z.enum(learningModes) }).strict(),
   target.extend({ mode: z.literal('FORGET'), confirm: z.literal(true) }).strict(),
   target.extend({ mode: z.literal('START_FRESH'), confirm: z.literal(true) }).strict(),
@@ -67,10 +74,8 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
   const scope = await consoleProfile(db, runtimeBindingId, scopeId);
   if (!scope) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
   const { identityId, displayName, runtimeBinding } = scope.account;
-  const profile = identityId && await db.assistantScopePersonality.findUnique({
-    where: { botIdentityId_scopeId: { botIdentityId: identityId, scopeId } },
-    select: { id: true, generation: true, mode: true, summary: true }
-  });
+  const key = identityId ? { botIdentityId: identityId, scopeId } : undefined;
+  const profile = key ? await selectedVoice(db, key) : null;
   const practices = practiceSummary(profile ? profile.summary : []).flatMap<ConsolePersonalityPractice>(practice => {
     const key = practice.practice;
     const humour = humourCard(key);
@@ -92,19 +97,22 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
   });
   const learning = readConversationSetting(setting ? setting.valueJson : undefined);
   const conversationLearning = learning?.profileId === (profile || undefined)?.id ? learning : undefined;
-  if (includeLabels && profile) {
+  if (includeLabels && profile && key) {
     const keys = practices.filter(p => p.key.startsWith('humour|reference|') || p.key.startsWith('humour|subject|')).map(p => p.key);
-    const labels = await humourLabels(db, runtimeBindingId, scopeId, profile.id, keys, historyGroupIdsForScope, new Date(conversationLearning?.since ?? 0));
+    const labels = await humourLabels(db, runtimeBindingId, key, profile.id, keys, historyGroupIdsForScope, new Date(conversationLearning?.since ?? 0));
     for (const practice of practices) {
       const phrase = labels.get(practice.key);
       if (phrase) practice.label = humourCard(practice.key, phrase)!.label;
     }
   }
-  const batches = profile ? await db.assistantScopeEvidence.groupBy({
-    by: ['seedBatchId', 'seededAt'], where: { profileId: profile.id, seedBatchId: { not: null } },
+  const batches = profile && key ? await db.assistantScopeEvidence.groupBy({
+    by: ['seedBatchId', 'seededAt'], where: { profileId: profile.id, ...voiceSource(key), seedBatchId: { not: null } },
     _count: { _all: true }, orderBy: { seededAt: 'desc' }
   }) : [];
-  return { bot: { identityId, label: displayName || runtimeBinding?.displayName || runtimeBindingId },
+  const library = includeLabels && db.assistantVoiceAssignment ? await voiceLibrary(db, key) : null;
+  return { ...(library ? { library: { ...library, fields: Object.entries(assistantReplyStyleFields).map(([key, field]) => ({
+    key, label: field.label, options: field.options.map(([value, label]) => ({ value, label })) })) } } : {}),
+    bot: { identityId, label: displayName || runtimeBinding?.displayName || runtimeBindingId },
     scope: { id: scope.id, name: scope.name }, mode: profile ? profile.mode : 'OFF',
     expected: profile ? { id: profile.id, generation: profile.generation } : null, practices, groups, historyGroupIds: historyGroupIdsForScope,
     ...(includeLabels && identityId && { semanticHumour: await semanticHumourState(db, runtimeBindingId, scope.whatsAppAccountId, scopeId,
@@ -117,8 +125,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
 type ImportChange = Extract<z.infer<typeof changeSchema>, { mode: 'IMPORT' | 'UNDO_IMPORT' }>;
 async function changeImport(tx: Prisma.TransactionClient, context: ConsoleScope, state: ConsolePersonalityState, change: ImportChange) {
   const key = { botIdentityId: change.botIdentityId, scopeId: context.scopeId };
-  const profile = () => tx.assistantScopePersonality.findUniqueOrThrow({ where: { botIdentityId_scopeId: key },
-    select: { id: true, summary: true } });
+  const profile = async () => { const voice = await selectedVoice(tx, key); if (!voice) throw conflict(); return voice; };
   let affected: string[], count: number, batchId: string;
   if (change.mode === 'IMPORT') {
     const { votes } = await historyPreview(tx, context.runtimeBindingId, state, change.filter);
@@ -134,14 +141,14 @@ async function changeImport(tx: Prisma.TransactionClient, context: ConsoleScope,
     const seededAt = new Date();
     const data = fresh.map(vote => ({ profileId: row.id, ...personalityEvidenceKeys(row.id, vote.groupWid, vote.actor, vote.reaction, vote.stanza),
       practice: vote.practice.toLowerCase(), weight: vote.weight, occurredAt: vote.occurredAt, seedBatchId: batchId, seededAt,
-      sourceChatId: vote.groupWid, sourceMessageId: vote.sourceMessageId }));
+      ...voiceSource(key), sourceChatId: vote.groupWid, sourceMessageId: vote.sourceMessageId }));
     count = (await tx.assistantScopeEvidence.createMany({ data, skipDuplicates: true })).count;
     if (!count) return;
     affected = fresh.map(vote => vote.practice);
   } else {
     if (!state.expected) return;
     batchId = change.batchId;
-    const where = { profileId: state.expected.id, seedBatchId: batchId };
+    const where = { profileId: state.expected.id, ...voiceSource(key), seedBatchId: batchId };
     const rows = await tx.assistantScopeEvidence.findMany({ where, select: { practice: true }, distinct: ['practice'] });
     if (!rows.length) return;
     count = (await tx.assistantScopeEvidence.deleteMany({ where })).count;
@@ -191,7 +198,24 @@ export class AssistantPersonalityService {
         const semanticSetting = semanticHumourSetting(scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
         let batch;
         let semanticMode;
-        if (change.mode === 'SEMANTIC_HUMOUR') {
+        if (change.mode === 'CREATE_VOICE' || change.mode === 'ASSIGN_VOICE') {
+          const current = await voiceAssignment(tx, key);
+          if (current && change.mode === 'ASSIGN_VOICE' && current.voiceId === change.voiceId) return state;
+          const selected = change.mode === 'CREATE_VOICE'
+            ? await tx.assistantScopePersonality.create({ data: { name: change.name, mode: 'REVIEW', replyStyle: {} }, select: { id: true } })
+            : change.voiceId ? await tx.assistantScopePersonality.findUnique({ where: { id: change.voiceId }, select: { id: true } }) : null;
+          if (change.mode === 'ASSIGN_VOICE' && change.voiceId && !selected) throw conflict();
+          if (state.expected && state.expected.id !== selected?.id) {
+            // Work that started under the previous assignment must not survive a switch away and back.
+            await tx.assistantScopePersonality.update({ where: { id: state.expected.id }, data: { generation: { increment: 1 } } });
+            await tx.runtimeSetting.deleteMany({ where: conversation });
+          }
+          await tx.assistantVoiceAssignment.upsert({ where: { botIdentityId_scopeId: key },
+            create: { ...key, voiceId: selected?.id ?? null }, update: { voiceId: selected?.id ?? null, assignedAt: new Date() } });
+        } else if (change.mode === 'RENAME_VOICE' || change.mode === 'VOICE_STYLE') {
+          if (!state.expected || !await tx.assistantScopePersonality.updateMany({ where: { id: state.expected.id, generation: state.expected.generation },
+            data: { generation: { increment: 1 }, ...(change.mode === 'RENAME_VOICE' ? { name: change.name } : { replyStyle: change.style }) } }).then(row => row.count)) throw conflict();
+        } else if (change.mode === 'SEMANTIC_HUMOUR') {
           const current = await readSemanticHumourPolicy(tx, scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
           const config = semanticHumourConfig.parse({ ...(current?.config ?? defaultSemanticHumour), ...change.config });
           const routeChanged = config.mode !== current?.config.mode || config.localAccountId !== current?.config.localAccountId ||
@@ -212,7 +236,7 @@ export class AssistantPersonalityService {
           const valueJson = { enabledAt, config };
           await tx.runtimeSetting.upsert({ where: { whatsAppAccountId_key: semanticSetting },
             create: { ...semanticSetting, valueJson }, update: { valueJson } });
-          if (routeChanged && state.expected) await purgeSemanticHumour(tx, state.expected.id);
+          if (routeChanged && state.expected) await purgeSemanticHumour(tx, state.expected.id, voiceSource(key));
           semanticMode = config.mode;
         } else if (change.mode === 'SAVE_HISTORY_GROUPS') {
           historyGroupsFor(state, change.groupIds);
@@ -222,32 +246,34 @@ export class AssistantPersonalityService {
           if (JSON.stringify(current?.valueJson) === JSON.stringify(change.groupIds)) return state;
           await tx.runtimeSetting.upsert({ where, create: { ...setting, valueJson: change.groupIds },
             update: { valueJson: change.groupIds } });
-          if (state.expected) await purgeSemanticHumour(tx, state.expected.id, { chatId: { notIn: change.groupIds } });
+          if (state.expected) await purgeSemanticHumour(tx, state.expected.id, { ...voiceSource(key), chatId: { notIn: change.groupIds } });
         } else if (change.mode === 'LEARN_FROM_CONVERSATIONS') {
           if (change.enabled === Boolean(state.conversationLearning)) return state;
           if (change.enabled) {
             if (!state.expected) await setPersonalityMode(tx, key, 'ACTIVE');
-            const profile = await tx.assistantScopePersonality.findUniqueOrThrow({
-              where: { botIdentityId_scopeId: key }, select: { id: true }
-            });
+            const profile = await selectedVoice(tx, key);
+            if (!profile) throw conflict();
             await setConversation(profile.id, true);
           } else {
             await tx.runtimeSetting.deleteMany({ where: conversation });
-            if (state.expected) await purgeSemanticHumour(tx, state.expected.id);
+            if (state.expected) await purgeSemanticHumour(tx, state.expected.id, voiceSource(key));
           }
         } else if (change.mode === 'IMPORT' || change.mode === 'UNDO_IMPORT') {
           batch = await changeImport(tx, context, state, change);
           if (!batch) return state;
         } else {
           if (change.mode === state.mode || (!state.expected && (change.mode === 'PAUSED' || change.mode === 'FORGET'))) return state;
+          const previousVoice = change.mode === 'START_FRESH' ? await selectedVoice(tx, key) : null;
           if (change.mode === 'START_FRESH') await setPersonalityMode(tx, key, 'FORGET');
           await setPersonalityMode(tx, key, change.mode === 'START_FRESH' ? 'ACTIVE' : change.mode);
           if (change.mode === 'FORGET') await tx.runtimeSetting.deleteMany({ where: { OR: [conversation, semanticSetting] } });
-          if (change.mode === 'START_FRESH' && state.conversationLearning) {
-            const profile = await tx.assistantScopePersonality.findUniqueOrThrow({
-              where: { botIdentityId_scopeId: key }, select: { id: true }
-            });
-            await setConversation(profile.id, false);
+          if (change.mode === 'START_FRESH') {
+            const profile = await selectedVoice(tx, key);
+            if (!profile) throw conflict();
+            if (previousVoice?.replyStyle !== null && previousVoice?.replyStyle !== undefined) {
+              await tx.assistantScopePersonality.update({ where: { id: profile.id }, data: { replyStyle: previousVoice.replyStyle } });
+            }
+            if (state.conversationLearning) await setConversation(profile.id, false);
           }
           if (state.mode === 'PAUSED' && (change.mode === 'REVIEW' || change.mode === 'ACTIVE') && state.conversationLearning && state.expected) {
             await setConversation(state.expected.id, false);
@@ -261,7 +287,8 @@ export class AssistantPersonalityService {
         return readState(tx, context);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') throw conflict();
+      if (error instanceof Prisma.PrismaClientKnownRequestError &&
+        (error.code === 'P2034' || (change.mode === 'ASSIGN_VOICE' && error.code === 'P2003'))) throw conflict();
       throw error;
     }
   }

@@ -23,64 +23,33 @@ if (out)
             await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click();
         }
 
-        async function checkAccountRail(selector, collapsed = false) {
-            await page.waitForSelector(selector + ' .is-crew-worker .operator-account-avatar', { visible: true });
-            const rows = await page.$$eval(selector + ' .operator-account-row', nodes => nodes.map(node => {
-                const rect = element => element.getBoundingClientRect();
-                const avatar = node.querySelector('.operator-account-avatar'), tags = node.querySelector('.operator-account-tags');
-                const pic = avatar.querySelector('img'), badgeBoxes = tags ? [...tags.children].map(rect) : [];
-                return { width: rect(avatar).width, height: rect(avatar).height, fit: pic && getComputedStyle(pic).objectFit,
-                    badges: badgeBoxes.length, tagsFit: badgeBoxes.every(box => box.top >= rect(avatar).bottom &&
-                        box.left >= rect(node).left - 0.1 && box.right <= rect(node).right + 0.1) };
-            }));
-            assert.equal(rows.length, 2);
-            for (const row of rows) {
-                assert.ok(Math.abs(row.width - 38) < 0.1 && Math.abs(row.height - 38) < 0.1, 'avatar keeps its square size');
-                assert.equal(row.fit, 'cover');
-                assert.equal(row.badges, collapsed ? 0 : 3); assert.ok(row.tagsFit);
-            }
-        }
-
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
         await page.setRequestInterception(true);
         page.on('request', r => { const url = new URL(r.url()); const asset = ['/client.js', '/client-fixture.js', '/client.css'].includes(url.pathname); const file = path.join(root, asset ? url.pathname : 'index.html'); void r.respond({ status: 200, contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(file) }); });
         for (const [width, height] of [[1440, 1000], [412, 915], [320, 600], [412, 480], [740, 360]]) {
             await page.setViewport({ width, height, deviceScaleFactor: 2, ...(!firefox ? { isMobile: width < 768, hasTouch: width < 768 } : {}) });
-            await page.goto('http://127.0.0.1:18764/platform/whatsapp-accounts-providers?account=fixture&tab=web', { waitUntil: 'networkidle0' });
+            await page.goto('http://127.0.0.1:18764/platform/whatsapp-accounts-providers?account=fixture&tab=linked&device=web', { waitUntil: 'networkidle0' });
             await page.waitForSelector('.whatsapp-web-section');
             if (!firefox && width < 768) {
                 // Touch navigation must not leave a tooltip floating over the
                 // page after its source drawer has closed.
-                for (const [opener, shortcut] of [
-                    ['[aria-label="Toggle navigation"]', '.operator-account-context-settings'],
-                    ['[aria-label="Open accounts"]', '.operator-account-settings']
-                ]) {
-                    await page.tap(opener);
-                    await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(n => n.getBoundingClientRect().x >= -0.1));
-                    if (shortcut === '.operator-account-settings') await checkAccountRail('.ant-drawer-open .operator-account-rail');
-                    await page.tap('.operator-mobile-nav ' + shortcut);
-                    await page.waitForSelector('.ant-drawer-mask', { hidden: true });
-                    await page.locator('.m-panel-tabs [aria-label="Connection"]').click();
-                    await page.waitForFunction(() => !document.querySelector('.whatsapp-web-workspace'));
-                    const layout = await page.evaluate(() => ({
-                        header: document.querySelector('.operator-header').getBoundingClientRect().height,
-                        tooltips: [...document.querySelectorAll('[role="tooltip"]')].filter(n => n.textContent.includes('Account connections') && n.getBoundingClientRect().height && getComputedStyle(n).visibility !== 'hidden').length
-                    }));
-                    assert.equal(layout.tooltips, 0, 'closed touch drawer leaves no tooltip');
-                    assert.ok(layout.header <= 88, 'mobile Connections header stays compact');
-                }
-                await page.locator('.m-panel-tabs [aria-label="Native UI"]').click();
-                await page.waitForSelector('.whatsapp-web-section');
+                await page.tap('[aria-label="Toggle navigation"]');
+                await page.waitForSelector('.operator-mobile-nav [role="menuitem"]', { visible: true });
+                const menus = await page.$$eval('.operator-mobile-nav [role="menuitem"]', items => items.map(item => item.textContent.trim()));
+                assert.deepEqual(menus, ['Chats', 'Accounts & devices', 'Operations']);
+                await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(node => node.getBoundingClientRect().x >= -0.1));
+                await page.tap('.operator-mobile-nav .ant-drawer-close');
+                await page.waitForSelector('.ant-drawer-mask', { hidden: true });
+                const layout = await page.evaluate(() => ({
+                    header: document.querySelector('.operator-header').getBoundingClientRect().height,
+                    tooltips: [...document.querySelectorAll('[role="tooltip"]')].filter(n => n.getBoundingClientRect().height && getComputedStyle(n).visibility !== 'hidden').length
+                }));
+                assert.equal(layout.tooltips, 0, 'closed workspace drawer leaves no tooltip');
+                assert.ok(layout.header <= 88, 'mobile account header stays compact');
             }
             if (width === 1440) {
-                const rail = '.operator-accounts-sider .operator-account-rail';
-                for (const screenWidth of [1743, 1024, width]) {
-                    await page.setViewport({ width: screenWidth, height, deviceScaleFactor: 2 });
-                    await checkAccountRail(rail);
-                }
-                await page.click('[aria-label="Collapse accounts"]');
-                await checkAccountRail(rail, true);
-                await page.click('[aria-label="Expand accounts"]');
+                assert.equal(await page.$$eval('.operator-sider', rails => rails.length), 1);
+                assert.equal(await page.$('.operator-context-picker'), null, 'the account detail provides its own context');
                 const info = '[aria-label="Native UI information"]';
                 const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
                 await page.click(info);
@@ -133,7 +102,7 @@ if (out)
         await page.waitForSelector('.whatsapp-web-overlay-button');
         await page.click('.whatsapp-web-overlay-button');
         await page.waitForSelector('.whatsapp-web-floating');
-        // The production row of tools: the place picker on Secondary, then media, tools and connected events.
+        // The production row of tools: the place picker on Linked device, then media, tools and connected events.
         await page.evaluate(() => {
             Object.assign(fixture.status, { display: 'web', mediaAvailable: true, choices: {
                 primary: { open: false, view: true, interact: true, recommended: false, notice: null },
@@ -175,7 +144,7 @@ if (out)
                         .map(b => b.getAttribute('aria-label') || b.textContent), place: n.querySelector('.native-ui-place-button')?.getAttribute('aria-label') };
                 });
                 assert.ok(tools.count >= 5, 'the full tool row is shown: ' + tools.names.join(', '));
-                assert.equal(tools.place, 'Native UI place: Secondary');
+                assert.equal(tools.place, 'Native UI place: Linked device');
                 assert.deepEqual(tools.outside, [], 'every tool fits the window at ' + width + ' × ' + height + ' (' + preset + ')');
                 await windowOption('Restore size');
                 const grip=await page.$('.corner-se'), rect=await grip.boundingBox();
@@ -213,7 +182,7 @@ if (out)
         assert.equal(after.height,before.height+dy,'both resize axes reach the pointer');
         await page.$eval('#resize-iframe-fixture',n=>n.remove());
         await page.click('[aria-label="Close native UI overlay"]');
-        await page.click('a[href*="tab=web"]');
+        await page.click('a[href*="device=web"]');
         await page.waitForSelector('.whatsapp-web-workspace');
         assert.equal(await page.$('.whatsapp-web-overlay-button'), null);
         await page.evaluate(() => window.fixtureNavigate('/whatsapp/archive'));

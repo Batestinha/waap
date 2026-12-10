@@ -5,7 +5,7 @@ import type { CommandRouteInput, CommandContext, CommandResponse, CommandResult,
 export type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 import { scopeMessageSlot } from '../../platform/delivery/deliverMessageSlot';
 import { withInvocationAudience } from '../../platform/pluginRuntime/runtime/invocationAudience';
-import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
+import { currentScopeClockContext, withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
 import { logger } from '../../platform/logging/logger';
@@ -199,6 +199,19 @@ export class CommandRouter {
     return commandRouteCandidates(command)
       .map((route) => this.handlers.get(commandKey(route.namespace, route.subcommand)))
       .find((candidate): candidate is CommandRegistration => Boolean(candidate))?.metadata.pluginId;
+  }
+
+  /** Automatic recovery is limited to declared in-group commands without durable mutations. */
+  groupRecoveryCommand(command: ParsedCommand): { command: string; pluginId?: string | undefined } | undefined {
+    const registration = commandRouteCandidates(command)
+      .map(route => this.handlers.get(commandKey(route.namespace, route.subcommand)))
+      .find(candidate => candidate !== undefined);
+    if (!registration) return;
+    const { metadata } = registration;
+    const policy = metadata.interactionPolicy;
+    if (metadata.invocation === 'private_only' || metadata.dangerous || metadata.mutation === 'durable'
+      || policy?.kind !== 'immediate' || policy.conversationAudience !== 'invoking_chat' || policy.resultAudience !== 'invoking_chat') return;
+    return { command: commandKey(registration.namespace, registration.subcommand), ...(metadata.pluginId ? { pluginId: metadata.pluginId } : {}) };
   }
 
   listCommands(): RegisteredCommand[] {
@@ -402,7 +415,7 @@ export class CommandRouter {
             triggerMessageId: delegated?.sourceMessageId ?? context.message.id
           })
         : undefined;
-      const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid, ...(decision.botProfileId ? { botProfileId: decision.botProfileId } : {}) }, () => registration.handler({
+      const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid, botProfileId: decision.botProfileId ?? (effectiveScopeId ? currentScopeClockContext(effectiveScopeId).botProfileId : undefined) }, () => registration.handler({
         ...actorContext,
         ...(commandConversation ? { commandConversation } : {}),
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),

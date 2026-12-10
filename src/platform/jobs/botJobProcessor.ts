@@ -88,6 +88,9 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
         ...(payload.scopeId ? { scopeId: payload.scopeId } : {}),
         ...(payload.groupId ? { groupId: payload.groupId } : {}),
         ...(payload.groupWid ? { groupWid: payload.groupWid } : {}),
+        ...(payload.groupWid && !payload.commandConversation && job.id && deps.flowEngine.workflowRuntimeBindingId ? {
+          queuedJob: { id: job.id, timestamp: job.timestamp, bindingId: deps.flowEngine.workflowRuntimeBindingId }
+        } : {}),
         runAt: new Date(job.timestamp)
       });
       const queuedConversation = payload.commandConversation;

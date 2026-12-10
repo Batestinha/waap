@@ -192,7 +192,7 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
   - The sidecar's own steps come first (user 12-06). A step that needs the device while someone
     controls it ends that control at once (`control-ended preempted` in the journal) and runs; a
     control request while a step waits is refused. `GET /hello` says who holds the device
-    (`holder`). The console moves the session's viewers to Secondary (WhatsApp Web) and refuses
+    (`holder`). The console moves the session's viewers to Linked device (WhatsApp Web) and refuses
     Primary until the step ends.
   - Text a US keyboard types goes as keys, other text through the clipboard. A wheel notch is a
     short swipe that stops before lifting, so Android does not fling. Keys that would leave
@@ -259,17 +259,17 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
   panels, media) are not offered. The status says `display: 'primary-device'` with the session's
   state; identity is what the sidecar proved, and no WhatsApp Web connection is recorded for it.
 
-**Primary and Secondary: the console's Native UI.** Operators see an account's own WhatsApp
+**Primary and Linked device: the console's Native UI.** Operators see an account's own WhatsApp
 screens in the console's Native UI tab, in one of two places. The display shows one account at a
 time, so it is the first choice, not the only one. `src/platform/operatorConsole/viewerPlacement.ts`
 decides where each window may open:
 - **Primary** is this display. It needs the device to hold the account. It is recommended whenever
   it is free.
-- **Secondary** is the account's WhatsApp Web workspace. It needs the workspace to be linked, which
+- **Linked device** is the account's WhatsApp Web workspace. It needs the workspace to be linked, which
   onboarding and the relink supervisor do for every account, and a free Web window
   (`WABP_WHATSAPP_WEB_WINDOWS`, default 1). Chromium runs only while such a window is open. It is
   recommended when Primary is not free, or while a device step holds the device.
-- **One account in both places.** A second operator can act on an account through Secondary while
+- **One account in both places.** A second operator can act on an account through Linked device while
   the first acts on Primary.
 - **The lock.** While another operator acts on Primary (holds control and used it in the last 3
   minutes, the device's own control lapse), interacting there is locked and taking control is
@@ -280,7 +280,7 @@ decides where each window may open:
   operator's window never gives way.
 - **Otherwise it waits.** The window says why (which account Primary shows), and opens when a
   window closes. Automatic retries take only free places.
-- **Moving a window.** An operator moves their own view between Primary and Secondary; control comes
+- **Moving a window.** An operator moves their own view between Primary and Linked device; control comes
   along where the new place allows it. The window left behind closes when nobody else watches it.
 
 So `ops/web-viewer`, its compatibility monitor and the viewer qualification stay, even when every

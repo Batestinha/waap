@@ -52,6 +52,7 @@ function fakeDb() {
     },
     auditLog: { findMany: vi.fn(async () => [
       { action: 'group.dismantled', createdAt: new Date('2026-12-01T10:00:00.000Z'), groupId: 'mag-ev', targetJson: { chatId: 'ev@g.us', runtimeBindingId: 'mag' } }]) },
+    dismantledChat: { findMany: vi.fn(async () => [{ chatId: 'ev@g.us', runtimeBindingId: 'mag', dismantledAt: new Date('2026-12-01T10:00:00.000Z'), via: 'group' }]) },
     groupCommunityMetadata: { findMany: vi.fn(async () => []) },
     runtimeBinding: { findMany: vi.fn(async () => [{ id: 'mag', displayName: null, account: { displayName: 'MAG' } }, { id: 'giz', displayName: 'GIZ', account: null }]) },
     groupRegistry: { findMany: vi.fn(async ({ where }: { where: { chatId?: { in: string[] } } }) =>
@@ -83,20 +84,21 @@ describe('crew chats', () => {
     const result = await crewChats(fakeDb() as never, { crewId: 'crew-1' });
     expect(result.bots.map((bot) => [bot.name, bot.standing])).toEqual([['MAG', 'employer'], ['GIZ', 'worker']]);
     expect(result.communities.map((unit) => [unit.name, unit.members, unit.chats.map((chat) => chat.displayName), unit.profilesPerBot]))
-      .toEqual([['Walking club', 1, ['Walking club', 'Event 1', 'Group 2', 'Group 5', 'Old trip'], { mag: 2, giz: 2 }]]);
-    const g5 = result.communities[0]!.chats[3]!;
+      .toEqual([['Walking club', 1, ['Walking club', 'Group 2', 'Group 5', 'Old trip'], { mag: 2, giz: 2 }]]);
+    const g5 = result.communities[0]!.chats.find(chat => chat.displayName === 'Group 5')!;
     expect(g5.distribution).toBe('synergetic');
     expect(g5.cells.giz).toEqual({ present: true, standsAside: false, profile: { id: 'quiet', name: 'Group 5 · quiet', follows: false }, acts: true, departure: null });
     expect(g5.former).toBe(false);
-    expect(result.communities[0]!.chats[2]!.cells.giz).toMatchObject({ standsAside: true, acts: false, profile: { follows: true } });
+    expect(result.communities[0]!.chats.find(chat => chat.displayName === 'Group 2')!.cells.giz).toMatchObject({ standsAside: true, acts: false, profile: { follows: true } });
     expect(result.groups.map((chat) => [chat.displayName, chat.cells.mag?.profile?.name, chat.cells.giz?.present]))
-      .toEqual([['Book club', 'Book club', false], ['Canary', undefined, true], ['Teste A', 'Book club', false]]);
+      .toEqual([['Book club', 'Book club', false], ['Canary', undefined, true], ['Event 1', 'Walking club', false], ['Teste A', 'Book club', false]]);
   });
 
   it('lists the chats the crew left, telling a dismantle and a removal apart from leaving (12-10)', async () => {
     const result = await crewChats(fakeDb() as never, { crewId: 'crew-1' });
     const chats = new Map(result.communities[0]!.chats.map((chat) => [chat.displayName, chat]));
-    const event = chats.get('Event 1')!;
+    expect(chats.has('Event 1')).toBe(false);
+    const event = result.groups.find(row => row.chatId === 'ev@g.us')!;
     expect(event.former).toBe(true);
     expect(event.dismantled).toEqual({ at: '2026-12-01T10:00:00.000Z', bindingId: 'mag', via: 'group' });
     expect([event.cells.mag!.departure, event.cells.giz!.departure]).toEqual(['dismantled', 'left']);
@@ -119,7 +121,7 @@ describe('crew chats', () => {
     try {
       const marked = await crewChats(fakeDb() as never, { crewId: 'crew-1' });
       expect(marked.communities[0]!.fixture).toBe(true);
-      expect(marked.communities[0]!.chats.map((chat) => chat.fixture.reason)).toEqual(['marked', 'community', 'community', 'community', 'community']);
+      expect(marked.communities[0]!.chats.map((chat) => chat.fixture.reason)).toEqual(['marked', 'community', 'community', 'community']);
     } finally { fixtureMarks.pop(); }
   });
 

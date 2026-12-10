@@ -1,5 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { voiceSource } from '../nlAssistant/namedVoices';
+import type { PersonalityKey } from '../nlAssistant/personality';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { humourEvents, semanticHumourExchange } from '../nlAssistant/palhacoteCoreArchive';
 import { cachedHumourResult } from '../nlAssistant/palhacoteCoreSemantic';
@@ -38,16 +40,16 @@ async function linkedHumour(tx: Prisma.TransactionClient, binding: string, scope
   return result;
 }
 
-export async function humourLabels(tx: Prisma.TransactionClient, binding: string, scopeId: string, profileId: string,
+export async function humourLabels(tx: Prisma.TransactionClient, binding: string, key: PersonalityKey, profileId: string,
   practices: string[], groups: string[], since: Date) {
   const locations = [];
   for (const practice of practices) {
-    const examples = await tx.assistantScopeEvidence.findMany({ where: { profileId, practice, sourceChatId: { in: groups }, weight: { gt: 0 } },
+    const examples = await tx.assistantScopeEvidence.findMany({ where: { profileId, ...voiceSource(key), practice, sourceChatId: { in: groups }, weight: { gt: 0 } },
       orderBy: { occurredAt: 'desc' }, take: 3, select: { sourceChatId: true, sourceMessageId: true } });
     locations.push(...examples.flatMap(r => r.sourceChatId && r.sourceMessageId ? [{ chatId: r.sourceChatId, waMsgId: r.sourceMessageId }] : []));
   }
   const labels = new Map<string, string>();
-  for (const { event } of await linkedHumour(tx, binding, scopeId, locations, since)) {
+  for (const { event } of await linkedHumour(tx, binding, key.scopeId, locations, since)) {
     for (const vote of event.votes) if (vote.label && practices.includes(vote.practice)) labels.set(vote.practice, vote.label);
   }
   return labels;
@@ -132,13 +134,14 @@ async function visibleSources(tx: Prisma.TransactionClient, binding: string, ref
 export async function personalityEvidencePage(tx: Prisma.TransactionClient, binding: string, state: ConsolePersonalityState,
   input: z.infer<typeof evidenceQuery>): Promise<PersonalityEvidencePage> {
   const { profileId, practice, after, view } = input;
-  if (state.expected?.id !== profileId || !state.practices.some(habit => habit.key === practice)) {
+  if (!state.bot.identityId || state.expected?.id !== profileId || !state.practices.some(habit => habit.key === practice)) {
     throw Object.assign(new Error('This habit has changed. Refresh the personality panel.'), { statusCode: 409 });
   }
   if (input.groupId && !state.groups.some(group => group.id === input.groupId)) {
     throw Object.assign(new Error('Choose a source group covered by this Bot Profile.'), { statusCode: 400 });
   }
-  const where = { profileId, practice: practice.toLowerCase(), weight: { not: 0 }, ...(input.groupId && { sourceChatId: input.groupId }) };
+  const source = voiceSource({ botIdentityId: state.bot.identityId, scopeId: state.scope.id });
+  const where = { profileId, ...source, practice: practice.toLowerCase(), weight: { not: 0 }, ...(input.groupId && { sourceChatId: input.groupId }) };
   const limit = view === 'all' ? 20 : 3;
   const rows = await tx.assistantScopeEvidence.findMany({
     where: { ...where, ...(after && { OR: [{ occurredAt: { lt: after.occurredAt } },
@@ -151,7 +154,7 @@ export async function personalityEvidencePage(tx: Prisma.TransactionClient, bind
   const candidateIds = page.flatMap(row => row.semanticCandidateId ? [row.semanticCandidateId] : []);
   if (candidateIds.length) {
     const candidates = await tx.assistantHumourCandidate.findMany({
-      where: { profileId, id: { in: candidateIds }, chatId: { in: state.historyGroupIds } },
+      where: { profileId, ...source, id: { in: candidateIds }, chatId: { in: state.historyGroupIds } },
       select: { id: true, chatId: true, targetId: true, result: true }
     });
     for (const candidate of candidates) {

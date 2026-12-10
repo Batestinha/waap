@@ -3625,6 +3625,7 @@ button.m-row-main { cursor:pointer; }
 /* Account connections: the WhatsApp connection and WhatsApp Web. */
 .account-settings-workspace { min-height:calc(100dvh - 190px); border:1px solid var(--m-border); border-radius:var(--m-radius); overflow:hidden; }
 .account-settings-workspace.whatsapp-web-workspace { display:flex; flex-direction:column; flex:1; min-height:0; border:0; border-radius:0; }
+.account-settings-workspace .m-detail-back { display:inline-flex; flex-shrink:0; }
 .operator-account-rail { display:flex; flex-direction:column; gap:12px; padding:12px 10px; }
 .operator-account-rail-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 4px; }
 .operator-account-list { display:flex; flex-direction:column; gap:6px; }
@@ -3812,7 +3813,7 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-web-mode-button.ant-btn, .native-ui-place-button.ant-btn { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; padding-inline:7px; color:var(--m-text); background:var(--m-bg); border-radius:8px; }
 .whatsapp-web-mode-menu-item { display:flex; flex-direction:column; gap:2px; }
 .whatsapp-web-mode-menu-item small { color:var(--m-text-muted); font-size:12px; font-weight:400; }
-/* The ways to open the native UI (Primary, Secondary), the recommended one first. */
+/* The ways to open the native UI (Primary, Linked device), the recommended one first. */
 .native-ui-open-choices { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; }
 .whatsapp-web-floating .whatsapp-web-mode-group { flex-wrap:nowrap; gap:3px; }
 .whatsapp-web-floating-heading strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -3825,7 +3826,9 @@ button.m-row-main { cursor:pointer; }
   .operator-shell:has(.account-settings-workspace:not(.whatsapp-web-workspace)) .top-context-description { display:none; }
 }
 @container account-connections (max-width:800px) {
+  .operator-shell:has(.whatsapp-web-workspace) .operator-local-nav { display:none; }
   .whatsapp-web-workspace .m-detail-header { display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:4px 8px; padding:5px 8px; }
+  .whatsapp-web-workspace .m-detail-header:has(.m-detail-back) .m-detail-leading { display:none; }
   .whatsapp-web-workspace .m-panel-tabs .ant-btn { width:36px; min-width:36px; padding-inline:0; }
   .whatsapp-web-workspace .m-panel-tab-label { display:none; }
   .whatsapp-web-workspace .m-detail-actions { grid-column:1 / -1; justify-content:flex-end; }
@@ -4012,3 +4015,47 @@ button.m-row-main { cursor:pointer; }
 .crew-chat-bot-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
 .crew-chat-answers-choice { display:flex; flex-direction:column; gap:6px; }
 .crew-chat-answers-choice .ant-segmented { max-width:100%; overflow-x:auto; }
+
+.operator-context-picker { min-width: 10rem; max-width: min(18rem, 42vw); }
+.operator-sections-sider .operator-brand { justify-content: flex-start; gap: .75rem; }
+
+.bot-roster-workspace { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.5rem; align-items: start; }
+.crew-chat-open { color: inherit; background: transparent; padding: 0; border: 0; text-align: left; font: inherit; font-weight: 600; cursor: pointer; }
+
+.crew-filters, .crew-filters > .ant-space-item, .crew-chats-list, .operator-shell > .ant-layout { min-width: 0; max-width: 100%; }
+.crew-filters .ant-select { min-width: 10rem; max-width: 100%; }
+@media (max-width: 767px) { .crew-page .crew-filters { display: grid; grid-template-columns: minmax(0, 1fr); } .crew-filters .ant-input-search { max-width: 100%; } }
+
+/* Workspace navigation and its task-local pages share the same reading order at every viewport. */
+.operator-sections-sider .operator-brand { min-height: 76px; padding-inline: 20px; letter-spacing: -.025em; }
+.operator-sections-sider .operator-nav-menu { padding-inline: 6px; }
+.operator-nav-menu .ant-menu-item.ant-menu-item-selected { background: var(--m-accent-soft); color: var(--m-accent); box-shadow: inset 3px 0 var(--m-accent); }
+.operator-header { padding-block: 14px; align-items: center; }
+.top-context { display: grid; align-content: center; gap: 2px; min-width: 0; }
+.top-context-workspace { color: var(--m-text-soft); font-size: 12px; line-height: 1.35; font-weight: 500; }
+.operator-header h1.top-context-title { margin: 0; color: var(--m-text); letter-spacing: -.035em; font-size: clamp(20px, 2.2vw, 29px); line-height: 1.18; }
+.top-context-description { color: var(--m-text-soft); line-height: 1.4; max-width: 70ch; }
+.operator-local-nav { max-width: 100%; gap: 4px 20px; padding: 0; margin-bottom: 20px; align-items: stretch; }
+.operator-local-nav a { position: relative; display: inline-flex; align-items: center; min-height: 43px; padding: 0 2px; color: var(--m-text-soft); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.operator-local-nav a:hover, .operator-local-nav a[aria-current="page"] { color: var(--m-accent); }
+.operator-local-nav a[aria-current="page"]::after { content: ''; position: absolute; inset: auto 0 -1px; border-bottom: 3px solid currentColor; }
+.operator-local-nav a:focus-visible { outline: 2px solid var(--m-accent); outline-offset: -2px; }
+.person-contact-evidence { display: grid; margin: 12px 0; padding: 0; gap: 10px; }
+.person-contact-evidence dt { color: var(--m-text-soft); font-size: .85rem; }
+.person-contact-evidence dd { margin: 2px 0 0; }
+@media (max-width: 991px) {
+  .operator-local-nav { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; gap: 16px; scrollbar-width: thin; }
+  .operator-local-nav a { flex: 0 0 auto; min-height: 44px; }
+  .operator-local-nav a[aria-current="page"]::after { bottom: 0; }
+  .operator-header-actions:has(.operator-context-picker) { width: auto; max-width: 100%; }
+  .operator-context-picker { min-width: 7rem; }
+}
+@media (max-width: 540px) {
+  .operator-header { gap: 6px; padding: 10px 12px; }
+  .operator-header-main { flex: 1 1 48%; max-width: 100%; }
+  .operator-header .top-context, .operator-header h1.top-context-title { max-width: 100%; }
+  .operator-header .top-context-description { display: none; }
+  .operator-header-actions { width: auto; max-width: 100%; margin-left: auto; }
+  .operator-header-actions > .ant-space-item:has(.operator-header-divider) { display: none; }
+  .operator-context-picker { max-width: min(45vw, 13rem); }
+}

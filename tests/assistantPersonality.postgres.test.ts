@@ -7,6 +7,7 @@ import { humourEstablished, scopedHumour } from '../src/platform/nlAssistant/pal
 import { AssistantPersonalityStore } from '../src/platform/nlAssistant/personalityStore';
 import { AssistantArchiveLearner, conversationSetting, readConversationSetting } from '../src/platform/nlAssistant/personalityArchiveLearning';
 import { AssistantSemanticHumourWorker } from '../src/platform/nlAssistant/palhacoteCoreSemanticWorker';
+import { semanticHumourConfig } from '../src/platform/nlAssistant/palhacoteCoreSemanticConfig';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { type PersonalityAddress } from '../src/platform/nlAssistant/personality';
 import { DeterministicAssistantModel } from '../src/platform/nlAssistant/model';
@@ -235,6 +236,71 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect(await current()).toEqual(style);
     await db.identityAccessRecord.update({ where: { id: member.id }, data: { active: false } });
     expect(await current()).toBeUndefined();
+  });
+
+  it('keeps archive consent, queued work and evidence local when two bots share a named voice', async () => {
+    const first = await identity(), second = await identity();
+    const chat = 'shared-voice-' + randomUUID();
+    const { a } = await first.group(chat);
+    const { a: b } = await second.group(chat);
+    const ca = { runtimeBindingId: first.runtimeBindingId, scopeId: a.scopeId };
+    const cb = { runtimeBindingId: second.runtimeBindingId, scopeId: b.scopeId };
+    const service = new AssistantPersonalityService(db);
+    const apply = async (context: typeof ca, botIdentityId: string, action: Record<string, unknown>) => service.update(context, {
+      scopeId: context.scopeId, botIdentityId, expected: (await service.state(context)).expected, ...action
+    }, 'operator');
+    const voice = (await apply(ca, first.bot, { mode: 'CREATE_VOICE', name: 'Group guide' })).expected!.id;
+    await apply(ca, first.bot, { mode: 'VOICE_STYLE', style: { tone: 'direct' } });
+    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: b.scopeId, enabled: true,
+      configJson: { replyStyle: { tone: 'professional' } } } });
+    await apply(cb, second.bot, { mode: 'ASSIGN_VOICE', voiceId: null });
+    expect(await second.store.replyStyle(b.scopeId, b.botIdentityId, { groupWid: b.groupWid })).toBeUndefined();
+    expect((await service.state(cb)).library).toMatchObject({ selectedId: null, style: null });
+    await apply(ca, first.bot, { mode: 'LEARN_FROM_CONVERSATIONS', enabled: true });
+    await apply(cb, second.bot, { mode: 'ASSIGN_VOICE', voiceId: voice });
+    expect(await second.store.replyStyle(b.scopeId, b.botIdentityId, { groupWid: b.groupWid })).toEqual({ tone: 'direct' });
+    expect((await service.state(cb)).conversationLearning).toBeNull();
+    await apply(cb, second.bot, { mode: 'LEARN_FROM_CONVERSATIONS', enabled: true });
+
+    const now = new Date();
+    for (const [owner, address, label] of [[first, a, 'first example'], [second, b, 'second example']] as const) {
+      const location = { runtimeBindingId: owner.runtimeBindingId, chatId: address.groupWid };
+      const bodyText = `Please give a concrete ${label}.`;
+      const waMsgId = `${label.replace(' ', '-')}-message`;
+      await db.waChat.create({ data: { ...location, context: 'GROUP' } });
+      const data = { ...location, fromMe: false, timestamp: now, messageType: 'chat' };
+      await db.waMessage.create({ data: { ...data, waMsgId, searchDocument: { create: {
+        ...data, bodyText, searchText: '', bodyLength: bodyText.length, paginationTimestamp: now
+      } } } });
+      await db.assistantScopeEvidence.create({ data: { profileId: voice, sourceKey: (owner === first ? '1' : '2').repeat(64),
+        memberKey: label, practice: 'worked_example', weight: 2, occurredAt: now, sourceChatId: address.groupWid, sourceMessageId: waMsgId,
+        sourceBotIdentityId: owner.bot, sourceScopeId: address.scopeId } });
+    }
+    await db.assistantScopePersonality.update({ where: { id: voice }, data: {
+      summary: [{ practice: 'worked_example', people: 2, days: 1, score: 4, span: 0 }]
+    } });
+    const evidence = { profileId: voice, practice: 'worked_example', view: 'all' };
+    const local = await service.evidence(ca, evidence);
+    expect(local.total).toBe(1);
+    expect(local.entries[0]?.excerpt).toContain('first example');
+    expect((await service.evidence(cb, evidence)).entries[0]?.excerpt).toContain('second example');
+
+    const candidate = await db.assistantHumourCandidate.create({ data: { profileId: voice, chatId: b.groupWid, targetId: 'second-target',
+      nextCheckAt: now, sourceBotIdentityId: second.bot, sourceScopeId: b.scopeId } });
+    const worker = new AssistantSemanticHumourWorker(db, {} as AppConfig, first.runtimeBindingId, first.accountId, () => first.bot);
+    const since = (await service.state(ca)).conversationLearning?.since;
+    if (!since) throw new Error('Expected the first bot’s archive learning to be active');
+    await worker.advance({ profileId: voice, botIdentityId: first.bot, scopeId: a.scopeId, archiveSince: new Date(since) },
+      { enabledAt: since, config: semanticHumourConfig.parse({ mode: 'local', localAccountId: 'unused' }) }, now);
+    expect(await db.assistantHumourCandidate.findUnique({ where: { profileId_id: { profileId: voice, id: candidate.id } } }))
+      .toMatchObject({ status: 'pending', leaseUntil: null });
+    await apply(ca, first.bot, { mode: 'LEARN_FROM_CONVERSATIONS', enabled: false });
+    expect((await service.state(cb)).conversationLearning).not.toBeNull();
+    expect(await db.assistantHumourCandidate.count({ where: { profileId: voice, sourceBotIdentityId: second.bot } })).toBe(1);
+    await apply(ca, first.bot, { mode: 'FORGET', confirm: true });
+    expect(await db.assistantScopeEvidence.count({ where: { profileId: voice, sourceBotIdentityId: first.bot } })).toBe(0);
+    expect((await service.evidence(cb, evidence)).total).toBe(1);
+    await db.assistantScopePersonality.delete({ where: { id: voice } });
   });
 
   it('learns across enrolled groups, applies the same habits in current member PMs, and isolates bots and scopes', async () => {

@@ -93,6 +93,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'flow.textHelpWithBack': 'Reply with your answer, /back, /cancel, or /stop.',
   'flow.cancelled': 'Flow cancelled.',
   'flow.complete': 'Flow complete.',
+  'flow.continuationOffer': '{source} has a reply pending in your conversation. {target} can continue it with you in a private chat. To agree, reply /continue {token} here. To keep waiting for {source}, reply /decline {token}.',
   'flow.expired': 'Flow expired. Start again when ready.',
   'flow.definitionMissing': 'Flow definition is not loaded. Try again later.',
   'flow.privateOnly': 'This step must be completed in a private chat.',

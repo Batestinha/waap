@@ -9,7 +9,8 @@ export interface ConversationEntry {
   lastMessage?: LastMessagePreview | undefined;
   messageCount: number;
   lastMessageAt: string | null;
-  retired?: boolean | undefined;
+  dismantled?: boolean | undefined;
+  historical?: { parentId: string; label: string } | undefined;
   ignored?: boolean | undefined;
   departure?: 'left' | 'removed' | 'unknown' | undefined;
   searchText: string;
@@ -41,9 +42,10 @@ export function readableChatTitle(title: string, id: string): string {
 }
 
 export function conversationMatchesFilter(entry: ConversationEntry, filter: string): boolean {
+  if (filter === 'dismantled') return Boolean(entry.dismantled);
   if (filter === 'ignored') return Boolean(entry.ignored);
   if (filter === 'left' || filter === 'removed' || filter === 'unknown') {
-    return (entry.departure ?? (entry.retired ? 'unknown' : undefined)) === filter;
+    return entry.departure === filter;
   }
   if (entry.ignored) return false;
   if (filter === 'all') return true;
@@ -86,23 +88,26 @@ export function conversationDirectory(sources: ReadonlyArray<ReadonlyArray<Conve
   return [...found.values()].sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '') || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
 }
 
-/** Preserve community and retirement hierarchy even in filtered/search results. */
 export function conversationSections(visible: ConversationEntry[], directory = visible) {
-  type Section = { id: string; title: string; entry: ConversationEntry | null; children: ConversationEntry[]; retiredChildren: ConversationEntry[] };
-  const roots = new Map<string, Section>();
-  const retired: Section = { id: 'retired-standalone', title: 'Retired', entry: null, children: [], retiredChildren: [] };
+  type Section = { id: string; title: string; entry: ConversationEntry; children: ConversationEntry[]; historical: Map<string, ConversationEntry[]> };
+  const sections = new Map<string, Section>();
   for (const item of visible) {
-    if (item.kind === 'group' && item.retired && !item.parentId) { retired.children.push(item); continue; }
-    const id = item.parentId ?? item.id;
-    let section = roots.get(id);
+    const parentId = item.dismantled ? item.historical?.parentId : item.parentId;
+    const id = parentId ?? item.id;
+    let section = sections.get(id);
     if (!section) {
-      const entry = directory.find(candidate => candidate.id === id) ?? { ...item, id,
-        lastMessage: undefined, messageCount: 0, lastMessageAt: null, title: item.parentName ?? 'Community', kind: 'community' as const, parentId: undefined, parentName: undefined };
-      section = { id, title: entry.title, entry, children: [], retiredChildren: [] }; roots.set(id, section);
+      const entry = directory.find(candidate => candidate.id === id) ?? { ...item, id, title: item.parentName ?? 'Community',
+        kind: 'community' as const, lastMessage: undefined, messageCount: 0, lastMessageAt: null, parentId: undefined, parentName: undefined };
+      section = { id, title: entry.title, entry, children: [], historical: new Map() };
+      sections.set(id, section);
     }
-    if (item.parentId) (item.retired ? section.retiredChildren : section.children).push(item);
+    if (parentId && item.dismantled && item.historical) {
+      const rows = section.historical.get(item.historical.label) ?? [];
+      rows.push(item);
+      section.historical.set(item.historical.label, rows);
+    } else if (parentId) section.children.push(item);
   }
-  const latest = (section: Section) =>
-    [...(section.entry ? [section.entry] : []), ...section.children, ...section.retiredChildren].map(item => item.lastMessageAt ?? '').sort().at(-1) ?? '';
-  return [...roots.values()].sort((a, b) => latest(b).localeCompare(latest(a)) || a.title.localeCompare(b.title)).concat(retired.children.length ? [retired] : []);
+  const latest = (section: Section) => [section.entry, ...section.children, ...[...section.historical.values()].flat()]
+    .map(item => item.lastMessageAt ?? '').sort().at(-1) ?? '';
+  return [...sections.values()].sort((a, b) => latest(b).localeCompare(latest(a)) || a.title.localeCompare(b.title));
 }

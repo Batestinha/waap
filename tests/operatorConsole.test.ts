@@ -237,36 +237,25 @@ describe('operator console', () => {
     const operationsTabs = manifest.modules.flatMap(module => module.pages)
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
       .sort((left, right) => left.order - right.order);
-    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Language packs', 'Archive management', 'Statistics']);
-    // An install with a primary device lists its page after Diagnostics.
-    const withDevice = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true })).manifest(config)
-      .modules.flatMap(module => module.pages)
-      .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
-      .sort((left, right) => left.order - right.order);
-    expect(withDevice.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Primary device', 'Language packs', 'Archive management', 'Statistics']);
-    expect(withDevice.find(page => page.id === 'primary-device')).toMatchObject({
-      renderer: 'primaryDevice', path: '/operations/primary-device', apiPath: '/api/v1/primary-device/status', runtimeContext: 'hidden'
-    });
-    // And one with Dovecote (the phone-number platform) lists Dovecote after it.
-    const withDovecote = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
-      .modules.flatMap(module => module.pages)
-      .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
-      .sort((left, right) => left.order - right.order);
-    expect(withDovecote.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Primary device', 'Dovecote', 'Language packs', 'Archive management', 'Statistics']);
-    expect(withDovecote.find(page => page.id === 'dovecote')).toMatchObject({
-      renderer: 'dovecote', path: '/operations/dovecote', apiPath: '/api/v1/dovecote/status', runtimeContext: 'hidden'
-    });
+    expect(operationsTabs.find(page => page.id === 'work-queues')?.contextPicker).toBe('account');
+    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'Activity', 'Diagnostics', 'Archive management', 'Statistics']);
+    const withDevices = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
+      .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden);
+    expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Device pool' });
+    expect(withDevices.find(page => page.id === 'dovecote')).toMatchObject({ renderer: 'dovecote', navLabel: 'Number inventory' });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
       'operator-statistics',
       'operator-notifications',
       'operator-activity',
+      'work-queues',
       'ai-routing',
       'platform-messages',
       'platform-language',
       'chat-archive',
       'archive-settings',
       'archive-management',
+      'installation-general',
       'language-packs',
       'whatsapp-accounts-providers',
       'group-control-traffic',
@@ -339,7 +328,8 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
       title: 'Language',
       renderer: 'language',
-      workspace: { id:'settings' }
+      workspace: { id:'accounts' },
+      contextPicker: 'account'
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
       title: 'Native UI',
@@ -348,7 +338,7 @@ describe('operator console', () => {
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([]);
     const workspaces = [...new Set(manifest.modules.flatMap(module => module.pages).map(page => page.workspace?.label))];
-    expect(workspaces.sort()).toEqual(['Accounts','Bot Profiles','Chats','Communities & groups','Crew','Operations','Plugins','Settings']);
+    expect(workspaces.sort()).toEqual(['Accounts & devices','Bots','Chats','Installation','Operations','Plugins']);
     expect(manifest.modules.flatMap(module => module.pages).filter(page => page.navParentId)).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
@@ -376,19 +366,19 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'official.community-permanent-member-tag.applyScope' })
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-accounts-providers')).toMatchObject({
-      title: 'Account connections',
-      navHidden: true,
-      accountNavigation: { label: 'Crews', connectLabel: 'Connect account' },
+      title: 'Accounts & devices',
+      navHidden: false,
+      accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' },
       apiPath: '/api/v1/accounts',
       renderer: 'whatsAppAccountsProviders',
       rendererOptions: { mode: 'sessions' },
       path: '/platform/whatsapp-accounts-providers',
-      workspace: {label:'Accounts'},
+      workspace: {label:'Accounts & devices'},
       defaultPage:false,
       refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crews')).toMatchObject({
-      title: 'Bot crews', navLabel: 'Crew', workspace: { id: 'crew' }, path: '/bot/crews',
+      title: 'Bots', navLabel: 'Roster', workspace: { id: 'bots' }, path: '/bot/crews',
       routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }]
     });
     // Bot Profiles console (user 12-10): the crew's Chats overview is the landing page; communities have their own.
@@ -396,10 +386,10 @@ describe('operator console', () => {
       renderer: 'crewChats', navLabel: 'Overview', workspace: { id: 'whatsapp', label: 'Chats' }, path: '/crew/chats', defaultPage: true
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'units')).toMatchObject({
-      renderer: 'units', workspace: { id: 'communities' }, path: '/crew/communities'
+      renderer: 'units', workspace: { id: 'whatsapp' }, path: '/crew/communities'
     });
-    // Accounts live in the rail, so the section menu has no Accounts entry.
-    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.workspace?.id === 'accounts' && !page.navHidden)).toEqual([]);
+    expect(manifest.modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden)
+      .map(page => page.id)).toContain('whatsapp-accounts-providers');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({
       title: 'Delivery',
       renderer: 'controls',
@@ -416,7 +406,7 @@ describe('operator console', () => {
         ])
       },
       runtimeContext: 'single-required',
-      workspace: {id:'settings'}
+      workspace: { id: 'accounts' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-governor-status')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('whatsapp-sessions');
@@ -3905,7 +3895,9 @@ describe('operator console', () => {
     const paths = readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/paths.ts'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(layout).toContain('<AccountsRail');
+    expect(layout).not.toContain('<AccountsRail');
+    expect(layout).toContain("activePage?.contextPicker === 'crew'");
+    expect(layout.match(/<Sider\s/g)).toHaveLength(1);
     expect(layout).not.toContain('RuntimeContextControls');
     expect(layout).toContain('page.workspace');
     expect(layout).toContain('props.pages.filter(page => !page.navHidden)');

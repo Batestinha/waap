@@ -650,6 +650,26 @@ describe('PluginEventDispatcher', () => {
     expect(onPluginJob).toHaveBeenCalledTimes(1);
   });
 
+  it('records an explicit group job by its original queue identity when no member can begin', async () => {
+    const lease = vi.fn(async () => null);
+    const onPluginJob = vi.fn();
+    const route = { assignment: { id: 'duty' }, scopeId: 'unit', botProfileId: 'profile', groupId: 'group-1',
+      groupWid: 'group@g.us', managementMode: 'MANAGE', candidates: [] };
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('target.plugin', ['plugin.job'], { onPluginJob })],
+      manager: managerMock({ enabled: { 'target.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      assignments: { routes: vi.fn(async () => [route]), lease } as never
+    });
+    await dispatcher.dispatchPluginJob({
+      pluginId: 'target.plugin', jobName: 'digest', scopeId: 'unit', groupWid: 'group@g.us', payload: { retainedInQueue: true },
+      queuedJob: { id: 'job-1', bindingId: 'bot-1', timestamp: 1000 }
+    });
+    expect(lease).toHaveBeenCalledExactlyOnceWith(route, 'job:bot-1:job-1:1000:target.plugin',
+      { kind: 'job', jobId: 'job-1', queuedAt: 1000, pluginId: 'target.plugin' });
+    expect(onPluginJob).not.toHaveBeenCalled();
+  });
+
   it("Bot Profiles v2: skips a unit's job on a bot that acts in no chat of the unit and runs every other job", async () => {
     const onPluginJob = vi.fn();
     const info = vi.spyOn(logger, 'info');
@@ -1625,11 +1645,13 @@ function dispatcherFor(input: {
   scopeResolver?: ReturnType<typeof scopeResolverMock> | undefined;
   privateContexts?: ConstructorParameters<typeof PluginEventDispatcher>[0]['privateContexts'];
   askPrivateContext?: ConstructorParameters<typeof PluginEventDispatcher>[0]['askPrivateContext'];
+  assignments?: ConstructorParameters<typeof PluginEventDispatcher>[0]['assignments'];
 }) {
   return new PluginEventDispatcher({
     ...(input.arrivalRequests ? { arrivalRequests: input.arrivalRequests } : {}),
     ...(input.privateContexts ? { privateContexts: input.privateContexts } : {}),
     ...(input.askPrivateContext ? { askPrivateContext: input.askPrivateContext } : {}),
+    ...(input.assignments ? { assignments: input.assignments } : {}),
     plugins: input.plugins,
     config: {} as never,
     pluginManager: input.manager as never,

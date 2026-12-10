@@ -11,7 +11,7 @@ import type { DismantleManagedGroupStepName, DismantleManagedGroupStepStatus, Di
 export interface DismantleGroupManagementRegistry {
   markLeft(chatId: string): Promise<number | void>;
   /** 12-10: records that this bot dismantled the group (the crew's Chats page tells it apart from a group it left). */
-  recordDismantled?(chatId: string, detail: { chatDeleted: boolean }): Promise<void>;
+  recordDismantled?(chatId: string, detail: { chatDeleted: boolean; parentChatId?: string }): Promise<void>;
 }
 
 export async function dismantleManagedGroup(input: {
@@ -495,10 +495,11 @@ export async function markDismantledGroupsLeftForArchiveLineage(input: {
 async function markDismantledGroupResultLeftForArchiveLineage(
   groups: DismantleGroupManagementRegistry,
   result: DismantleManagedGroupResult,
-  liveChatIds: Set<string>
+  liveChatIds: Set<string>,
+  parentChatId?: string
 ): Promise<void> {
   for (const child of result.childResults ?? []) {
-    await markDismantledGroupResultLeftForArchiveLineage(groups, child, liveChatIds);
+    await markDismantledGroupResultLeftForArchiveLineage(groups, child, liveChatIds, result.chatId);
   }
   if (result.alreadyAbsent) {
     return;
@@ -528,8 +529,14 @@ async function markDismantledGroupResultLeftForArchiveLineage(
       if (!markedLeft) {
         result.managementMarkLeftFailed = 'Group was not marked left in management.';
       } else {
-        // A missing record only hides the dismantle on the crew's Chats page: it must not fail the dismantle.
-        await groups.recordDismantled?.(result.chatId, { chatDeleted: result.chatDeleted === true }).catch(() => undefined);
+        try {
+          await groups.recordDismantled?.(result.chatId, { chatDeleted: result.chatDeleted === true, ...(parentChatId ? { parentChatId } : {}) });
+        } catch (error) {
+          result.managementMarkLeftFailed = errorMessage(error);
+          result.steps.push({ name: 'managementCleanup', status: 'failed',
+            message: 'Dismantling verified in WhatsApp. Recording the terminal state in WABP failed.',
+            details: { reason: result.managementMarkLeftFailed, absentFromLiveGroups: true } });
+        }
       }
     } catch (error) {
       result.managementMarkedLeft = false;

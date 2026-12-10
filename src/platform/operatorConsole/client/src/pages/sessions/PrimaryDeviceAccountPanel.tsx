@@ -151,7 +151,7 @@ export function PrimaryDeviceAccountPanel(props: {
         <Button icon={<ArrowRightLeft size={15} />} loading={moving} disabled={blocked}>Move to {appName(app)}</Button>
       </Popconfirm>)}
       <Popconfirm title="List this account's linked devices?"
-        description={<div className="primary-device-confirm">The primary device opens Linked devices in WhatsApp. This takes about a minute; anyone using Primary moves to Secondary meanwhile.</div>}
+        description={<div className="primary-device-confirm">The primary device opens Linked devices in WhatsApp. This takes about a minute; anyone using Primary moves to Linked device meanwhile.</div>}
         okText="List" onConfirm={() => void listDevices()} disabled={blocked}>
         <Button icon={<List size={15} />} loading={listing || checkingDevices} disabled={blocked}>
           {checkingDevices ? 'Reading linked devices' : 'Show linked devices'}

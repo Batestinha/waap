@@ -1,3 +1,6 @@
+import { copyProfileArchiveSettings } from '../../chatArchive/archivePolicyTransfer';
+import { assignChatProfile, type ChatSelection } from '../crews/chatAssignments';
+import { readProfilesMode } from '../units/unitResolver';
 import {
   ConfigRestartRequirement,
   LocalePreferenceSubjectKind,
@@ -22,6 +25,7 @@ export interface ScopeDuplicationOptions {
 export interface ScopeDuplicationInput extends ScopeDuplicationOptions {
   sourceScopeId: string;
   name: string;
+  assignTo?: ChatSelection;
 }
 
 export interface ScopeDuplicationCounts {
@@ -96,10 +100,12 @@ export class ScopeDuplicationService {
   }
 
   async duplicate(input: ScopeDuplicationInput, context: ScopeDuplicationContext): Promise<ScopeDuplicationResult> {
+    const shared = input.assignTo && (await readProfilesMode(this.db)).v2;
+    const ownerFilter = shared ? {} : { whatsAppAccountId: this.whatsAppAccountId };
     const source = await this.db.botProfile.findFirst({
       where: {
         id: input.sourceScopeId,
-        whatsAppAccountId: this.whatsAppAccountId
+        ...ownerFilter
       },
       select: {
         id: true,
@@ -138,11 +144,12 @@ export class ScopeDuplicationService {
       const transactionSource = await tx.botProfile.findFirst({
         where: {
           id: source.id,
-          whatsAppAccountId: this.whatsAppAccountId
+          ...ownerFilter
         },
         select: {
           id: true,
           parentScopeId: true,
+          whatsAppAccountId: true,
           timezone: true,
           kind: true,
           memberCollection: true
@@ -235,7 +242,7 @@ export class ScopeDuplicationService {
       if (input.copyLanguage) {
         const installations = await tx.languagePackInstallation.findMany({
           where: {
-            whatsAppAccountId: this.whatsAppAccountId,
+            whatsAppAccountId: transactionSource.whatsAppAccountId,
             scopeKind: LocalePreferenceSubjectKind.SCOPE,
             scopeId: transactionSource.id
           },
@@ -277,7 +284,7 @@ export class ScopeDuplicationService {
 
         const localePreferences = await tx.localePreference.findMany({
           where: {
-            whatsAppAccountId: this.whatsAppAccountId,
+            whatsAppAccountId: transactionSource.whatsAppAccountId,
             subjectKind: LocalePreferenceSubjectKind.SCOPE,
             subjectId: transactionSource.id
           },
@@ -386,11 +393,15 @@ export class ScopeDuplicationService {
         }
       }
 
-      if (input.copyArchivePolicy) {
+      if (input.copyArchivePolicy && input.assignTo) {
+        counts.archiveScopePolicies = Number(await copyProfileArchiveSettings(tx, transactionSource.whatsAppAccountId,
+          transactionSource.id, this.whatsAppAccountId, destination.id));
+      } else if (input.copyArchivePolicy) {
         const archiveCopy = remapArchivePolicy(
           context.archivePolicy,
           transactionSource.id,
-          destination.id
+          destination.id,
+          !input.assignTo
         );
         counts.archiveScopePolicies = archiveCopy.copiedScopePolicy ? 1 : 0;
         counts.archiveScopeEnrollments = archiveCopy.copiedScopeEnrollment ? 1 : 0;
@@ -418,6 +429,9 @@ export class ScopeDuplicationService {
         }
       }
 
+      if (input.assignTo) {
+        await assignChatProfile(tx, input.assignTo, destination.id, context.actorWid);
+      }
       const options = duplicationOptions(input);
       await tx.auditLog.create({
         data: {
@@ -478,7 +492,8 @@ function copyJson(value: Prisma.JsonValue): Prisma.InputJsonValue {
 function remapArchivePolicy(
   policy: ChatArchivePolicy,
   sourceScopeId: string,
-  destinationScopeId: string
+  destinationScopeId: string,
+  includeEnrollment = true
 ): {
   policy: ChatArchivePolicy;
   changed: boolean;
@@ -486,7 +501,7 @@ function remapArchivePolicy(
   copiedScopeEnrollment: boolean;
 } {
   const sourcePolicy = policy.scopePolicies?.[sourceScopeId];
-  const sourceExplicitlyIncluded = (policy.scopeIds ?? []).includes(sourceScopeId);
+  const sourceExplicitlyIncluded = includeEnrollment && (policy.scopeIds ?? []).includes(sourceScopeId);
   const scopePolicies = { ...(policy.scopePolicies ?? {}) };
   if (sourcePolicy) {
     scopePolicies[destinationScopeId] = { ...sourcePolicy };

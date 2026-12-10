@@ -79,7 +79,9 @@ export async function routeReplyOrCommand(input: {
     text: string;
   }) => Promise<boolean>) | undefined;
   privateManagedTargetFlow?: Pick<PrivateManagedTargetFlow, 'start'> | undefined;
+  answerContinuation?: ((text: string, identity: string, privateChat: string, receivedAt: Date, messageAt: Date) => Promise<boolean>) | undefined;
   /** Whether another of the operator's bots manages this group and answers its commands. */
+  routeGroupCommand?: ((message: NormalizedMessage, command: ParsedCommand, run: (scopeId: string) => Promise<void>) => Promise<boolean>) | undefined;
   leaveCommandToAnotherBot?: ((message: NormalizedMessage, command: ParsedCommand) => Promise<boolean>) | undefined;
   /** When the platform received the message, before plugins handled it. */
   receivedAt?: Date | undefined;
@@ -100,6 +102,9 @@ export async function routeReplyOrCommand(input: {
     if (prompt?.handled && prompt.locked) await input.flowLookup?.dispatchPromptLock(prompt.lock, input.transport);
     return;
   }
+  if (!message.fromMe && message.context === 'private' && !message.replyTo && !message.isHistoryMessage
+    && !message.isEditedAfterReceivedAsHistory && !message.isForwarded && (message.type === 'chat' || message.type === 'text')
+    && await input.answerContinuation?.(message.body, actor.identityAddress.identityId, message.chatId, input.receivedAt ?? new Date(), message.timestamp)) return;
   if (message.replyTo) {
     const t = await resolveFlowReplyTranslator();
     const prompt = await input.flowLookup?.observeQuotedReply({
@@ -163,39 +168,43 @@ export async function routeReplyOrCommand(input: {
     return;
   }
 
-  if (message.context === 'group' && await input.leaveCommandToAnotherBot?.(message, parsed.command)) {
-    return;
-  }
-
-  const result = await executeParsedCommand({
-    message,
-    command: parsed.command,
-    actor,
-    commandRouter: input.commandRouter,
-    transport: input.transport,
-    outbox: input.outbox,
-    queue: input.queue,
-    ...(input.scopeId ? { scopeId: input.scopeId } : {}),
-    ...(input.signal ? { signal: input.signal } : {}),
-    ...(input.pluginActionExecutor ? { pluginActionExecutor: input.pluginActionExecutor } : {}),
-    ...(input.pluginManifests ? { pluginManifests: input.pluginManifests } : {})
-  });
-  if (result.privateManagedTargetSelection) {
-    if (!input.privateManagedTargetFlow) {
-      throw new Error('Private managed target selection flow is not configured.');
-    }
-    const t = await resolveFlowReplyTranslator();
-    if (!t) {
-      throw new Error('Private managed target selection translator is not configured.');
-    }
-    await input.privateManagedTargetFlow.start({
+  const command = parsed.command;
+  const run = async (scopeId?: string) => {
+    const result = await executeParsedCommand({
       message,
+      command: command,
       actor,
-      command: parsed.command,
-      selection: result.privateManagedTargetSelection,
-      t
+      commandRouter: input.commandRouter,
+      transport: input.transport,
+      outbox: input.outbox,
+      queue: input.queue,
+      ...(scopeId ? { scopeId } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.pluginActionExecutor ? { pluginActionExecutor: input.pluginActionExecutor } : {}),
+      ...(input.pluginManifests ? { pluginManifests: input.pluginManifests } : {})
     });
+    if (result.privateManagedTargetSelection) {
+      if (!input.privateManagedTargetFlow) {
+        throw new Error('Private managed target selection flow is not configured.');
+      }
+      const t = await resolveFlowReplyTranslator();
+      if (!t) {
+        throw new Error('Private managed target selection translator is not configured.');
+      }
+      await input.privateManagedTargetFlow.start({
+        message,
+        actor,
+        command: command,
+        selection: result.privateManagedTargetSelection,
+        t
+      });
+    }
+  };
+  if (message.context === 'group') {
+    if (await input.routeGroupCommand?.(message, command, run)) return;
+    if (await input.leaveCommandToAnotherBot?.(message, command)) return;
   }
+  await run(input.scopeId);
 }
 
 export async function executeParsedCommand(input: {
@@ -212,6 +221,8 @@ export async function executeParsedCommand(input: {
   pluginActionExecutor?: PluginActionExecutor | undefined;
   pluginManifests?: PluginManifest[] | undefined;
   dispatchResponse?: boolean | undefined;
+  /** Replayed group requests can produce a response in that group only. */
+  recoveredGroupDuty?: true | undefined;
   delegated?: DelegatedCommand | undefined;
 }) {
   const result = await input.commandRouter.route({
@@ -223,6 +234,11 @@ export async function executeParsedCommand(input: {
     ...(input.privateManagedTargetId ? { privateManagedTargetId: input.privateManagedTargetId } : {}),
     ...(input.signal ? { signal: input.signal } : {})
   }, input.delegated);
+
+  if (input.recoveredGroupDuty && (result.outcome === 'failed' || result.pluginActions?.length
+    || result.privateManagedTargetSelection || !groupOnlyResponse(result.response, input.message.chatId))) {
+    throw new Error('The recovered group command did not produce a confirmed group response.');
+  }
 
   if (result.pluginActions?.length) {
     const pluginId = result.metadata.pluginId;
@@ -264,6 +280,12 @@ export async function executeParsedCommand(input: {
   }
 
   return result;
+}
+
+function groupOnlyResponse(response: Awaited<ReturnType<typeof executeParsedCommand>>['response'], chatId: string): boolean {
+  if (!response || response.kind === 'none') return true;
+  if (response.kind === 'multi') return response.responses.every(reply => groupOnlyResponse(reply, chatId));
+  return (!response.chatId || response.chatId === chatId) && (!response.audience || response.audience === 'invoking_chat');
 }
 
 export function commandResponseText(response: Awaited<ReturnType<typeof executeParsedCommand>>['response']): string | undefined {

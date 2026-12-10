@@ -13,10 +13,10 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-back-br
         const errors = [];
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
         await page.setRequestInterception(true);
-        page.on('request', r => { const [contentType, body] = assets[new URL(r.url()).pathname] || ['text/html', '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/fixture.js"></script><script src="/client.js"></script>']; void r.respond({ status: 200, contentType, body }); });
-        const account = '/platform/whatsapp-accounts-providers?account=fixture&tab=web&runtimeBindingId=fixture';
+        page.on('request', r => { const [contentType, body] = assets[new URL(r.url()).pathname] || ['text/html', '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/fixture.js"></script><script src="/client.js"></script>']; void r.respond({ status: 200, contentType, body }); });
+        const account = '/platform/whatsapp-accounts-providers?account=fixture&tab=linked&device=web&runtimeBindingId=fixture';
         await page.goto('http://127.0.0.1:18766/whatsapp/archive', { waitUntil: 'networkidle0' });
-        await page.click('a[href*="tab=web"]');
+        await page.click('a[href*="device=web"]');
         async function interactionMode(label) {
             await page.click('.whatsapp-web-mode-button');
             await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click();

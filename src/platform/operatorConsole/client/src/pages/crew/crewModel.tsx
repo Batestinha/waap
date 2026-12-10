@@ -19,7 +19,7 @@ export interface CrewChat { chatId: string; displayName: string; origin: string 
 export interface CrewUnit { id: string | null; kind: 'COMMUNITY' | 'GROUP' | null; name: string; rootChatId: string | null; members: number; chats: CrewChat[];
   profilesPerBot: Record<string, number>; fixture: boolean }
 export interface PersonContext { source: 'GROUP' | 'COMMUNITY' | 'PRIVATE'; label: string; botProfileId: string; unitId: string }
-export interface CrewPerson { identityId: string; chatId: string; name: string; units: string[]; asked: boolean;
+export interface CrewPerson { savedBy: string[]; privateInboundTo: string[]; identityId: string; chatId: string; name: string; units: string[]; asked: boolean;
   cells: Record<string, { standsAside: boolean; contexts: PersonContext[] }> }
 export type Distribution = 'crewOrder' | 'synergetic';
 export interface CrewChats { crewId: string; profilesV2: boolean; distribution: Distribution; bots: CrewBot[]; communities: CrewUnit[]; groups: CrewChat[];
@@ -46,17 +46,17 @@ export function useCrew(props: Pick<RoutedPageProps, 'runtimeContext'>): { crewI
   const bots = props.runtimeContext.state?.bots ?? [];
   const bot = bots.find(candidate => candidate.runtimeBindingId === bindingId);
   const crew = bot?.crew;
-  const employer = crew ? bots.find(candidate => candidate.runtimeBindingId === crew.employerBindingId) : bot;
-  const employerName = employer ? employer.whatsAppAccountDisplayName ?? employer.label : undefined;
-  return { crewId: crew?.crewId ?? bindingId, bindingId: crew?.employerBindingId ?? bindingId,
-    name: crew ? `${employerName ?? 'Employer'}'s crew` : employerName ?? 'This bot' };
+  const name = crew ? bots.filter(member => member.crew?.crewId === crew.crewId).map(member => member.whatsAppAccountDisplayName ?? member.label).sort().join(' + ')
+    : bot?.whatsAppAccountDisplayName ?? bot?.label ?? 'Solo bot';
+  return { crewId: crew?.crewId ?? bindingId, bindingId, name };
+
 }
 
 export const ORIGIN_LABEL: Record<string, string> = {
   ROOT: 'Main group', GOVERNOR_DERIVED: 'Linked group', GOVERNOR_ADOPTED: 'Adopted group', DIRECT: 'Group'
 };
 export const ORIGIN_REASON: Record<string, string> = {
-  ROOT: 'Main group of the community', GOVERNOR_DERIVED: 'Linked in WhatsApp', GOVERNOR_ADOPTED: 'Adopted by Community Governor; not linked in WhatsApp',
+  ROOT: 'Main group of the community', GOVERNOR_DERIVED: 'Linked in WhatsApp', GOVERNOR_ADOPTED: 'Associated by a plugin',
   DIRECT: 'A group of its own'
 };
 

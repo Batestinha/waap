@@ -20,6 +20,8 @@ describe('WhatsApp Web floating launcher', () => {
   it('omits the launcher only on the dedicated viewer when enabled', () => {
     expect(visible('/platform/whatsapp-accounts-providers', true, '?account=a&tab=web')).toBe(false);
     expect(visible('/platform/whatsapp-accounts-providers/', true, '?tab=web')).toBe(false);
+    expect(visible('/platform/whatsapp-accounts-providers', true, '?account=a&tab=linked&device=web')).toBe(false);
+    expect(visible('/platform/whatsapp-accounts-providers', true, '?account=a&tab=primary&device=web')).toBe(true);
     expect(visible('/platform/whatsapp-web', true)).toBe(false);
     expect(visible('/platform/whatsapp-accounts-providers', true, '?tab=connection')).toBe(true);
     expect(visible('/platform/whatsapp-accounts-providers', true, '?tab=runtime')).toBe(true);

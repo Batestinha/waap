@@ -71,6 +71,8 @@ interface CommunityNode {
 }
 
 export interface GroupTreeState {
+  historicalRelationships?: Array<{ pluginId: string; label: string; chatId: string; formerParentId: string }>;
+  lifecycle?: Array<{ chatId: string; formerParentChatId: string | null; formerUnitId: string | null; dismantledAt: string }>;
   ok: boolean;
   groups: GroupSummary[];
   communities: CommunityNode[];

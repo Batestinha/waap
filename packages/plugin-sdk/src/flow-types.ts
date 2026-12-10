@@ -137,6 +137,9 @@ export interface FlowScopeDisambiguation {
 }
 
 export interface FlowDefinition {
+  /** Opt in only when all steps can resume on another eligible account after explicit consent.
+   * Account linking, proof of possession and other sender-bound flows must stay on the original account. */
+  crewContinuation?: { usefulResponseMinutes?: number | undefined } | undefined;
   flowType: string;
   /** Also required for plugin flows that can start outside a command handler. */
   interactionPolicy?: CommandInteractionPolicy | undefined;

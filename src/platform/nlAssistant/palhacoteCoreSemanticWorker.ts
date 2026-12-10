@@ -1,3 +1,4 @@
+import { learningVoiceWhere, voiceSource } from './namedVoices';
 import type { AppliedProfile } from './modelTiers';
 import { Prisma, type AssistantHumourCandidate, type PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -166,21 +167,23 @@ export class AssistantSemanticHumourWorker {
   }
 
   private async claim(target: SemanticHumourTarget, now: Date) {
-    const due = { profileId: target.profileId, nextCheckAt: { lte: now },
+    const source = { profileId: target.profileId, ...voiceSource(target) };
+    const due = { ...source, nextCheckAt: { lte: now },
       OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] };
     const rows = await this.db.$transaction(async tx => {
       const candidate = await tx.assistantHumourCandidate.findFirst({ where: due, select: { id: true } });
       if (!candidate) return [];
       const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantScopePersonality"
-        WHERE id = ${target.profileId} AND "scopeId" = ${target.scopeId} AND "botIdentityId" = ${target.botIdentityId}
+        WHERE id = ${target.profileId} AND EXISTS (SELECT 1 FROM "AssistantVoiceAssignment" a WHERE a."voiceId"=${target.profileId}
+          AND a."scopeId"=${target.scopeId} AND a."botIdentityId"=${target.botIdentityId})
           AND mode <> 'PAUSED' FOR UPDATE`;
       if (!locked || await tx.assistantHumourCandidate.findFirst({
-        where: { profileId: target.profileId, leaseUntil: { gt: now } }, select: { id: true }
+        where: { ...source, leaseUntil: { gt: now } }, select: { id: true }
       })) return [];
       const rows = await tx.assistantHumourCandidate.findMany({ where: due, take: maxChecks, orderBy: [{ nextCheckAt: 'asc' }, { id: 'asc' }] });
       const leaseUntil = new Date(+now + leaseMs);
       if (rows.length) await tx.assistantHumourCandidate.updateMany({
-        where: { profileId: target.profileId, id: { in: rows.map(row => row.id) } }, data: { leaseUntil }
+        where: { ...source, id: { in: rows.map(row => row.id) } }, data: { leaseUntil }
       });
       return rows.map(row => ({ ...row, leaseUntil }));
     });
@@ -190,8 +193,7 @@ export class AssistantSemanticHumourWorker {
   private async scope(tx: Tx, target: SemanticHumourTarget) {
     if (this.bot() !== target.botIdentityId || this.abort.signal.aborted) return;
     const profile = await tx.assistantScopePersonality.findFirst({
-      where: { id: target.profileId, scopeId: target.scopeId, botIdentityId: target.botIdentityId, mode: { not: 'PAUSED' },
-        scope: { whatsAppAccountId: this.account, account: { identityId: target.botIdentityId, runtimeBinding: { id: this.binding } } } },
+      where: learningVoiceWhere(target.profileId, target, this.account, this.binding),
       select: { summary: true, generation: true }
     });
     if (!profile) return;
@@ -213,7 +215,7 @@ export class AssistantSemanticHumourWorker {
       ...[local, cloud].map(row => row &&
         [row.id, row.provider, row.model, row.endpoint, row.reasoningEffort, row.enabled, Boolean(row.encryptedCredential),
           ...(row.fastModel || row.frontierModel || row.balancedTierEnabled === false ? [row.fastModel, row.frontierModel, row.balancedTierEnabled] : [])])]);
-    return { profile, policy, groups, route, keepLocal, accounts: [local, cloud].filter(row => row !== null), since: semanticHumourSince(policy, new Date(0)) };
+    return { profile, policy, groups, route, keepLocal, accounts: [local, cloud].filter(row => row !== null), since: semanticHumourSince(policy, target.archiveSince) };
   }
 
   private async inspect(tx: Tx, row: AssistantHumourCandidate, scope: Scope, now: Date) {
@@ -326,9 +328,10 @@ export class AssistantSemanticHumourWorker {
       if (!scope || scope.route !== previous.route || JSON.stringify(scope.policy) !== JSON.stringify(previous.policy)) return;
       const affected = new Set<string>();
       const expired: string[] = [];
+      const source = voiceSource(target);
       for (const { row, key } of items) {
         const current = await tx.assistantHumourCandidate.findFirst({
-          where: { profileId: row.profileId, id: row.id, leaseUntil: row.leaseUntil }, select: { id: true }
+          where: { profileId: row.profileId, ...source, id: row.id, leaseUntil: row.leaseUntil }, select: { id: true }
         });
         if (!current) continue;
         if (!scope.groups.has(row.chatId) || +row.discoveredAt + scope.policy.config.retentionDays * day <= +now) {
@@ -342,7 +345,7 @@ export class AssistantSemanticHumourWorker {
         const nextCheckAt = outcome?.retryAt ?? new Date(+now +
           (status === 'pending' ? scope.policy.config.intervalSeconds * 1000 : reviewedInterval));
         await tx.assistantHumourCandidate.updateMany({
-          where: { profileId: row.profileId, id: row.id, leaseUntil: row.leaseUntil },
+          where: { profileId: row.profileId, ...source, id: row.id, leaseUntil: row.leaseUntil },
           data: { leaseUntil: null, nextCheckAt, status,
             ...(!fresh && (row.inputKey || row.result || row.sourceIds.length > 0) && {
               inputKey: null, result: Prisma.DbNull, sourceIds: [], attempts: 0
@@ -359,7 +362,7 @@ export class AssistantSemanticHumourWorker {
         for (const practice of await setSemanticHumourEvidence(tx, row, observation)) affected.add(practice);
       }
       if (affected.size) await refreshPersonalitySummary(tx, target.profileId, practiceSummary(scope.profile.summary), [...affected]);
-      if (expired.length) await purgeSemanticHumour(tx, target.profileId, { id: { in: expired } });
+      if (expired.length) await purgeSemanticHumour(tx, target.profileId, { ...source, id: { in: expired } });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15_000 });
   }
 }

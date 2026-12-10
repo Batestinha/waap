@@ -6,13 +6,13 @@ import type { NativeUiChoice, NativeUiPlace, WhatsAppWebStatus } from '../../typ
 /** The operator's names for the two places an account's native UI shows. Icons are components: nothing renders on import. */
 export const NATIVE_UI_PLACES: Record<NativeUiPlace, { label: string; description: string; Icon: LucideIcon }> = {
   'primary-device': { label: 'Primary', description: 'The primary device\'s own screen', Icon: Smartphone },
-  web: { label: 'Secondary', description: 'WhatsApp Web, a linked device', Icon: Globe }
+  web: { label: 'Linked device', description: 'WhatsApp Web, a linked device', Icon: Globe }
 };
 
 export const NATIVE_UI_PLACE_ORDER: NativeUiPlace[] = ['primary-device', 'web'];
 
 export function nativeUiChoice(status: Pick<WhatsAppWebStatus, 'choices'> | null | undefined, place: NativeUiPlace): NativeUiChoice | undefined {
-  return place === 'primary-device' ? status?.choices?.primary : status?.choices?.secondary;
+  return place === 'primary-device' ? status?.choices?.primary : status?.choices?.linkedDevice;
 }
 
 /** Primary while another operator acts there: watching is allowed, interacting is locked. */
@@ -21,7 +21,7 @@ export function interactLocked(choice: NativeUiChoice | undefined): boolean {
 }
 
 /**
- * Moves the open window between Primary and Secondary. The menu marks the recommended place, and
+ * Moves the open window between Primary and Linked device. The menu marks the recommended place, and
  * a lock on Primary while another operator acts there: watching it stays allowed.
  */
 export function NativeUiPlacePicker(props: { status: WhatsAppWebStatus | null; busy: boolean; onPick: (place: NativeUiPlace) => void }): ReactElement | null {

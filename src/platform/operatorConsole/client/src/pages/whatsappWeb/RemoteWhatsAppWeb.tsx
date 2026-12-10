@@ -50,7 +50,7 @@ export function RemoteWhatsAppWeb(props: {
   toolbarTarget?: HTMLElement | null | undefined;
   /** Minimized: stay connected (keeps the window open) but skip rendering frames. */
   paused?: boolean | undefined;
-  /** Where the window opens first: Primary, Secondary, or `auto` for the recommended place. */
+  /** Where the window opens first: Primary, Linked device, or `auto` for the recommended place. */
   display?: 'auto' | NativeUiPlace | undefined;
   layout?: 'auto' | 'phone' | 'desktop' | undefined;
 }): ReactElement {
@@ -168,7 +168,7 @@ export function RemoteWhatsAppWeb(props: {
     });
     source.onerror = (event) => {
       // EventSource calls onerror for those reports too: only a lost connection drops the viewer's credential
-      // (12-07: after Primary failed to open, Secondary and Interact answered "Reconnect this WhatsApp viewer.").
+      // (12-07: after Primary failed to open, Linked device and Interact answered "Reconnect this WhatsApp viewer.").
       if (event instanceof MessageEvent) return;
       setStreamError('The native UI stream disconnected.');
       setViewerCredential(viewerId);
@@ -337,7 +337,7 @@ export function RemoteWhatsAppWeb(props: {
     : status?.deviceState === 'opening' || status?.deviceState === 'showing' ? 'Bringing this account to the front on the primary device and checking it.'
     : status?.deviceState === 'busy' ? status.deviceDetail ?? 'The primary device is running another step.'
     : null;
-  // Primary (the device's screen) or Secondary (WhatsApp Web): the operator moves this window between them.
+  // Primary (the device's screen) or Linked device (WhatsApp Web): the operator moves this window between them.
   const [switching, setSwitching] = useState(false);
   const switchDisplay = (place: NativeUiPlace) => {
     setSwitching(true);
@@ -616,7 +616,7 @@ export function RemoteWhatsAppWeb(props: {
             <span>{status?.placementNotice ? 'Waiting for a free window'
               : onDevice
               ? status?.state === 'failed' ? 'Primary, the primary device\'s screen, failed to open' : 'Waiting for Primary, the primary device\'s screen'
-              : status?.state === 'stopped' ? 'The native UI is closed' : status?.state === 'failed' ? 'Secondary (WhatsApp Web) failed to start' : status?.starting ? 'Starting Secondary (WhatsApp Web)' : 'Waiting for Secondary (WhatsApp Web)'}</span>
+              : status?.state === 'stopped' ? 'The native UI is closed' : status?.state === 'failed' ? 'Linked device (WhatsApp Web) failed to start' : status?.starting ? 'Starting Linked device (WhatsApp Web)' : 'Waiting for Linked device (WhatsApp Web)'}</span>
           </div>
         )}
       </div>

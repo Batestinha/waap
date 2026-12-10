@@ -366,6 +366,7 @@ export const pluginPackageManifestSchema = z.object({
   workflowActions: z.array(workflowActionDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).optional(),
   integrations: z.array(pluginIntegrationSchema).optional(),
+  crewCollection: z.boolean().optional(),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   dataVersion: z.string().min(1).optional(),
@@ -465,6 +466,13 @@ export const pluginPackageManifestSchema = z.object({
         message: `Plugins cannot declare reserved core command /${reserved}`,
         path: ['commands', index]
       });
+    }
+  }
+  for (const section of ['workQueues', 'historicalRelationships'] as const) {
+    for (const [index, declaration] of (manifest.operatorConsole[section] ?? []).entries()) {
+      if (!manifest.consoleOperations.some(op => op.operationId === `${manifest.pluginId}.${declaration.stateOperation}` && op.access === 'read')) {
+        ctx.addIssue({ code: 'custom', message: 'A console contribution must reference its own declared read operation.', path: ['operatorConsole', section, index] });
+      }
     }
   }
   for (const [index, panel] of manifest.operatorConsole.panels.entries()) {
@@ -636,6 +644,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     workflowActions: packageManifest.workflowActions,
     dependencies: packageManifest.dependencies,
     integrations: packageManifest.integrations,
+    crewCollection: packageManifest.crewCollection,
     databases: packageManifest.databases,
     ownedData: packageManifest.ownedData,
     dataVersion: packageManifest.dataVersion,
@@ -761,6 +770,7 @@ export function assertRuntimeManifestMatchesPackage(
     if (problem) throw new Error(`Runtime plugin manifest: ${problem}`);
   }
   compareJson('integrations', runtimeManifest.integrations, packageManifest.integrations);
+  compareJson('crewCollection', runtimeManifest.crewCollection, packageManifest.crewCollection);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');

@@ -28,6 +28,7 @@ function fakeDb(input: { crews?: unknown; v2?: boolean }) {
     pluginInstance: { findMany: vi.fn(async () => [
       { pluginId: 'official.event-manager', botProfileId: 'walk' }, { pluginId: 'official.onboarding', botProfileId: 'walk' },
       { pluginId: 'official.event-manager', botProfileId: 'quiet' }]) },
+    operationalAssignment: { findMany: vi.fn(async () => []) },
     botProfile: { findMany: vi.fn(async () => []) },
     auditLog: { create: vi.fn(async () => ({})) }
   };
@@ -52,6 +53,7 @@ describe('crew view of a group', () => {
   it('shows a bot without a crew as a one-bot crew', async () => {
     const overview = await crewChatOverview(fakeDb({}) as never, { bindingId: 'mag', chatId: 'g1@g.us' });
     expect(overview.crewId).toBeNull();
+    expect(overview.routeOptions).toContainEqual({ kind: 'solo', id: 'mag', name: 'MAG' });
     expect(overview.distribution).toBe('crewOrder');
     expect(overview.bots.map((bot) => [bot.bindingId, bot.standing])).toEqual([['mag', 'solo']]);
     expect(overview.sharedPluginIds).toEqual([]);

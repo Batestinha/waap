@@ -1,27 +1,30 @@
 import { createHash } from 'node:crypto';
 import { Prisma, type AssistantHumourCandidate } from '@prisma/client';
+import { voiceSource } from './namedVoices';
+import type { PersonalityKey } from './personality';
 import { practiceSummary, refreshPersonalitySummary } from './personalityStore';
 import type { HumourEvent } from './palhacoteCoreArchive';
 
 type Tx = Prisma.TransactionClient;
-type Candidate = Pick<AssistantHumourCandidate, 'id' | 'profileId' | 'chatId' | 'targetId'>;
+type Candidate = Pick<AssistantHumourCandidate, 'id' | 'profileId' | 'chatId' | 'targetId' | 'sourceBotIdentityId' | 'sourceScopeId'>;
 
 export async function enqueueHumourCandidates(tx: Tx, profileId: string, chatId: string, events: HumourEvent[],
-  changed: string[], since: Date, now: Date, limit: number) {
+  changed: string[], since: Date, now: Date, limit: number, key: PersonalityKey) {
+  const source = voiceSource(key);
   if (changed.length) await tx.assistantHumourCandidate.updateMany({
-    where: { profileId, chatId, OR: [{ targetId: { in: changed } }, { sourceIds: { hasSome: changed } }],
+    where: { profileId, ...source, chatId, OR: [{ targetId: { in: changed } }, { sourceIds: { hasSome: changed } }],
       nextCheckAt: { gt: now } },
     data: { nextCheckAt: now }
   });
   const ids = [...new Set(events.flatMap(event => event.semanticTarget && event.semanticTarget.at >= since ? [event.semanticTarget.id] : []))];
   if (!ids.length) return;
-  const available = Math.max(0, limit - await tx.assistantHumourCandidate.count({ where: { profileId } }));
+  const available = Math.max(0, limit - await tx.assistantHumourCandidate.count({ where: { profileId, ...source } }));
   if (!available) return;
   const existing = await tx.assistantHumourCandidate.findMany({ where: { profileId, chatId, targetId: { in: ids } },
     select: { targetId: true } });
   const alreadyQueued = new Set(existing.map(row => row.targetId));
   const data = ids.filter(id => !alreadyQueued.has(id)).slice(0, available).map(targetId => ({
-    profileId, chatId, targetId, nextCheckAt: now, discoveredAt: now
+    profileId, ...source, chatId, targetId, nextCheckAt: now, discoveredAt: now
   }));
   if (data.length) await tx.assistantHumourCandidate.createMany({ data, skipDuplicates: true });
 }
@@ -40,7 +43,8 @@ export async function setSemanticHumourEvidence(tx: Tx, candidate: Candidate, ob
   if (existing.length) await tx.assistantScopeEvidence.deleteMany({ where });
   if (observation && memberKey && desired.size) await tx.assistantScopeEvidence.createMany({
     data: [...desired].map(practice => ({
-      ...where, sourceKey: hash(['semantic-humour', candidate.chatId, candidate.targetId, practice]),
+      ...where, sourceBotIdentityId: candidate.sourceBotIdentityId, sourceScopeId: candidate.sourceScopeId,
+      sourceKey: hash(['semantic-humour', candidate.chatId, candidate.targetId, practice]),
       memberKey, practice, weight: 2, occurredAt: observation.at, sourceChatId: candidate.chatId, sourceMessageId: candidate.targetId
     })), skipDuplicates: true
   });

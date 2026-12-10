@@ -42,7 +42,7 @@ const PHRASES: Array<[RegExp, string]> = [
   [/^operator_console\.whatsapp_web\.stopped$/, 'closed the native UI'],
   [/^operator_console\.whatsapp_web\.control\.acquired$/, 'took control of the native UI'],
   [/^operator_console\.whatsapp_web\.control\.released$/, 'gave back native UI control'],
-  [/^operator_console\.whatsapp_web\.display\.switched$/, 'moved the native UI between Primary and Secondary'],
+  [/^operator_console\.whatsapp_web\.display\.switched$/, 'moved the native UI between Primary and Linked device'],
   [/^operator_console\.whatsapp_web\.waiting$/, 'waited for a free native UI window'],
   [/^operator_console\.assistant_account\.created$/, 'added an assistant account'],
   [/^operator_console\.assistant_account\.updated$/, 'edited an assistant account'],

@@ -51,6 +51,12 @@ export interface ConsolePersonalityPractice {
   score: number;
 }
 export interface ConsolePersonalityState {
+  library?: {
+    selectedId: string | null;
+    voices: Array<{ id: string; name: string; uses: number }>;
+    style: unknown;
+    fields: Array<{ key: string; label: string; options: Array<{ value: string; label: string }> }>;
+  };
   bot: { identityId: string | null; label: string };
   scope: { id: string; name: string };
   mode: AssistantScopeLearningMode | 'OFF';
@@ -768,12 +774,13 @@ export interface OperatorConsolePageDescriptor {
   navParentId?: string | undefined;
   workspace?: OperatorConsoleNavGroup | undefined;
   navHidden?: boolean | undefined;
+  contextPicker?: 'crew' | 'account';
   accountNavigation?: {
     label: string;
     connectLabel: string;
     settingsLabel?: string;
     icon?: OperatorConsoleNavIcon;
-    tabs?: Array<{ id: 'connection' | 'web'; label: string; icon: OperatorConsoleNavIcon }>;
+    tabs?: Array<{ id: 'telephony' | 'primary' | 'linked'; label: string; icon: OperatorConsoleNavIcon }>;
   } | undefined;
   defaultPage?: boolean | undefined;
   refreshIntervalMs?: number | undefined;
@@ -814,6 +821,9 @@ export type OperatorConsolePageRenderer =
   | 'resource'
   | 'workbench'
   | 'pluginSettings'
+  | 'pluginTool'
+  | 'workQueues'
+  | 'installation'
   | 'aiRouting'
   | 'whatsAppAccountsProviders'
   | 'containerRuntime'

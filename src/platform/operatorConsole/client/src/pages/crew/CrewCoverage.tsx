@@ -10,7 +10,7 @@ export type CoverageGap = { chatId: string; state: 'known' | 'unknown'; member: 
  * Bot Profiles console (user 12-10, mockup "Crew"): can each crew bot stand in for the other? One row per chat of the
  * crew, one column per bot: what it uses there, and what keeps it from standing in (not in the group, not an admin).
  */
-export function CrewCoverage(props: { crewId: string; gaps: Record<string, CoverageGap[]>; refreshKey: number }): ReactElement {
+export function CrewCoverage(props: { crewId: string; gaps: Record<string, CoverageGap[]>; refreshKey: number; onOpen?: (id: string) => void }): ReactElement {
   const [data, setData] = useState<CrewChats | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -29,9 +29,10 @@ export function CrewCoverage(props: { crewId: string; gaps: Record<string, Cover
     <Typography.Text type="secondary">can each bot stand in for the other in every chat?</Typography.Text></Space>}
     extra={data.bots.length > 1 ? missing ? <Tag color="gold">{missing} {missing === 1 ? 'gap' : 'gaps'}</Tag> : <Tag color="green">No gaps</Tag> : null}>
     <Table<{ chat: CrewChat; context: string }> size="small" rowKey={row => row.chat.chatId} dataSource={rows} scroll={{ x: 'max-content' }}
+      onRow={row => props.onOpen ? { onClick: () => props.onOpen?.(row.chat.chatId), style: { cursor: 'pointer' } } : {}}
       pagination={rows.length > 20 ? { pageSize: 20, size: 'small' } : false}
       columns={[
-        { title: 'Chat', key: 'chat', render: (_, row) => <div className="crew-chat-name"><Typography.Text strong>{row.chat.displayName}</Typography.Text>
+        { title: 'Chat', key: 'chat', render: (_, row) => <div className="crew-chat-name"><button type="button" className="crew-chat-open" onClick={event => { event.stopPropagation(); props.onOpen?.(row.chat.chatId); }}>{row.chat.displayName}</button>
           <Typography.Text type="secondary">{row.context}</Typography.Text></div> },
         ...data.bots.map(bot => ({ title: bot.name, key: bot.bindingId, render: (_: unknown, row: { chat: CrewChat }) => {
           const gap = gapFor(bot.bindingId, row.chat.chatId);

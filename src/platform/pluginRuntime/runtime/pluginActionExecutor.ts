@@ -1534,7 +1534,10 @@ export class PluginActionExecutor {
         action: this.auditAction(input.action),
         ...(input.recipientResolution ? { recipientResolution: input.recipientResolution } : {})
       },
-      ...(reason ? { metadataJson: { reason, ...details } } : {})
+      ...((reason || input.action.type === 'contact.saveToAddressBook' && this.deps.actionIntents?.accountId) ? {
+        metadataJson: { ...(reason ? { reason, ...details } : {}), ...(input.action.type === 'contact.saveToAddressBook'
+          && this.deps.actionIntents?.accountId ? { contactAccountId: this.deps.actionIntents.accountId } : {}) }
+      } : {})
     });
   }
 

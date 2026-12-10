@@ -48,6 +48,19 @@ async function writePolicy(tx: Tx, accountId: string, hadRow: boolean, policy: P
   }
 }
 
+export async function copyProfileArchiveSettings(tx: Prisma.TransactionClient, sourceAccount: string, sourceId: string,
+  targetAccount: string, destinationId: string): Promise<boolean> {
+  const { policy } = await readPolicy(tx, sourceAccount);
+  const entry = scopeEntry(policy, sourceId).scopePolicy;
+  if (!entry) return false;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CHAT_ARCHIVE_POLICY_KEY}), hashtext(${targetAccount}))`;
+  await tx.$queryRaw`SELECT id FROM "RuntimeSetting" WHERE "whatsAppAccountId"=${targetAccount} AND key=${CHAT_ARCHIVE_POLICY_KEY} FOR UPDATE`;
+  const target = await readPolicy(tx, targetAccount);
+  await writePolicy(tx, targetAccount, Boolean(target.row), { ...target.policy,
+    scopePolicies: { ...record(target.policy?.scopePolicies), [destinationId]: entry } });
+  return true;
+}
+
 /**
  * Copies the scope's archive entry from the source account's policy to the target's. `overwrite: false` keeps an
  * entry the target already has (the reconciliation of earlier moves never undoes an operator's choice).

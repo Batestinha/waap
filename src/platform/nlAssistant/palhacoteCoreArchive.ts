@@ -4,6 +4,8 @@ import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../t
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { personalityArchiveTextTypes, personalityHumanAuthors } from './personalitySources';
 import { eligibleSemanticHumourText, explicitHumourObjection, humourSignals, isHumourBoundary, isLaughingReply, laughterEmoji, taughtHumourPractices } from './palhacoteCore';
+import { voiceSource } from './namedVoices';
+import type { PersonalityKey } from './personality';
 
 type Tx = Prisma.TransactionClient;
 type Location = { runtimeBindingId: string; chatId: string };
@@ -301,15 +303,16 @@ export async function humourArchivePage(tx: Tx, location: Location, scopeId: str
     events: await humourEvents(tx, location, scopeId, rows.map(r => r.waMsgId), since, now, semantic) };
 }
 
-export async function recordHumourEvents(tx: Tx, profileId: string, group: string, events: HumourEvent[], changedIds: string[]) {
+export async function recordHumourEvents(tx: Tx, profileId: string, group: string, events: HumourEvent[], changedIds: string[], key: PersonalityKey) {
   if (!events.length && !changedIds.length) return [];
+  const source = voiceSource(key);
   const desired = new Map<string, Prisma.AssistantScopeEvidenceCreateManyInput>();
   for (const event of events) for (const v of event.votes) {
     const sourceKey = event.family + hash([v.practice]).slice(0,32);
     desired.set(sourceKey, { profileId, sourceKey, memberKey: hash([profileId,v.member]), practice: v.practice, weight: 2,
-      occurredAt: v.at, sourceChatId: group, sourceMessageId: event.sourceId });
+      occurredAt: v.at, ...source, sourceChatId: group, sourceMessageId: event.sourceId });
   }
-  const existing = await tx.assistantScopeEvidence.findMany({ where: { profileId, semanticCandidateId: null,
+  const existing = await tx.assistantScopeEvidence.findMany({ where: { profileId, ...source, semanticCandidateId: null,
     OR: [...events.map(e => ({ sourceKey: { gte: e.family+'0'.repeat(32), lte: e.family+'f'.repeat(32) } })),
       ...(changedIds.length ? [{ sourceChatId: group, sourceMessageId: { in: changedIds }, practice: { startsWith: 'humour|' } }] : [])] },
     select: { sourceKey: true, practice: true, sourceMessageId: true, memberKey: true, occurredAt: true } });
@@ -321,13 +324,14 @@ export async function recordHumourEvents(tx: Tx, profileId: string, group: strin
     }
     return true;
   });
-  if (obsolete.length) await tx.assistantScopeEvidence.deleteMany({ where: { profileId, sourceKey: { in: obsolete.map(e => e.sourceKey) } } });
+  if (obsolete.length) await tx.assistantScopeEvidence.deleteMany({ where: { profileId, ...source, sourceKey: { in: obsolete.map(e => e.sourceKey) } } });
   const data = [...desired.values()];
   if (data.length) await tx.assistantScopeEvidence.createMany({ data, skipDuplicates: true });
   const changed = [...new Set([...data, ...obsolete].map(v => v.practice))];
   if (data.length) await tx.$executeRaw`WITH ranked AS (
     SELECT "sourceKey", dense_rank() OVER (PARTITION BY practice, "memberKey" ORDER BY "occurredAt"::date DESC) AS day
-    FROM "AssistantScopeEvidence" WHERE "profileId"=${profileId} AND practice IN (${Prisma.join(changed)}) AND "memberKey" IN (${Prisma.join([...new Set(data.map(v => v.memberKey))])})
+    FROM "AssistantScopeEvidence" WHERE "profileId"=${profileId} AND "sourceBotIdentityId"=${source.sourceBotIdentityId} AND "sourceScopeId"=${source.sourceScopeId}
+    AND practice IN (${Prisma.join(changed)}) AND "memberKey" IN (${Prisma.join([...new Set(data.map(v => v.memberKey))])})
   ) DELETE FROM "AssistantScopeEvidence" e USING ranked r WHERE e."profileId"=${profileId} AND e."sourceKey"=r."sourceKey" AND r.day>4`;
   return changed;
 }

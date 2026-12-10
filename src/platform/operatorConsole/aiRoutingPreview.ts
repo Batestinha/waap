@@ -1,3 +1,4 @@
+import { selectedVoice } from '../nlAssistant/namedVoices';
 import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { pluginAiTaskSchema, type AiModelTier, type PluginAiTask } from '../../../packages/plugin-sdk/src/ai';
@@ -129,7 +130,7 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
   }
   const config = policy.config;
   const [profile, learning, remaining] = await Promise.all([
-    db.assistantScopePersonality.findUnique({ where: { botIdentityId_scopeId: { botIdentityId: identityId, scopeId } }, select: { id: true, mode: true } }),
+    selectedVoice(db, { botIdentityId: identityId, scopeId }),
     db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: conversationSetting(accountId, scopeId, identityId) }, select: { valueJson: true } }),
     semanticHumourQuotaRemaining(db, runtimeBindingId, scopeId, identityId, config, now)
   ]);

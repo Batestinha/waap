@@ -3013,7 +3013,7 @@ export class PluginManager {
    * Another account's plugin settings, read with this runtime's plugin manifests: a crew standby uses it to serve
    * its employer's communities for crew roles (crewRoles.ts). Only for reads such as listEnabledScopes and resolveConfig.
    */
-  readViewForAccount(whatsAppAccountId: string, runtimeBindingId: string): Pick<PluginManager, 'listEnabledScopes' | 'resolveConfig'> {
+  readViewForAccount(whatsAppAccountId: string, runtimeBindingId: string): Pick<PluginManager, 'listEnabledScopes' | 'resolveConfig' | 'isEnabled'> {
     return new PluginManager(this.db, this.manifests, this.audit, { ...this.options, whatsAppAccountId, runtimeBindingId });
   }
 

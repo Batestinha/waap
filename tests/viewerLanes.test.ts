@@ -93,7 +93,7 @@ function fakeChromium() {
   return { launch, pages };
 }
 
-describe('the native UI of several accounts at once: Primary and Secondary', () => {
+describe('the native UI of several accounts at once: Primary and Linked device', () => {
   const roots: string[] = [];
   afterEach(() => {
     vi.restoreAllMocks();
@@ -156,16 +156,16 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
   /** Lets the work a leaving viewer starts (closing its window, opening a waiting one) run. */
   const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 10)); };
 
-  it('opens a second account in Secondary while another operator watches Primary', async () => {
+  it('opens a second account in Linked device while another operator watches Primary', async () => {
     const { service, fake, chromium, connect, statusOf, leave } = setup();
     expect(await connect('a', 'op1')).toMatchObject({ running: true, display: 'primary-device',
-      choices: { primary: { open: true, interact: true, recommended: true }, secondary: { open: false, view: true, recommended: false } } });
+      choices: { primary: { open: true, interact: true, recommended: true }, linkedDevice: { open: false, view: true, recommended: false } } });
     expect(fake.device.openViewport).toHaveBeenCalledWith(ACCOUNTS.a!.number);
     expect(chromium.launch).not.toHaveBeenCalled();
 
     const b = await connect('b', 'op2');
     expect(b).toMatchObject({ running: true, display: 'web',
-      choices: { primary: { view: false, interact: false, recommended: false }, secondary: { open: true, recommended: true } } });
+      choices: { primary: { view: false, interact: false, recommended: false }, linkedDevice: { open: true, recommended: true } } });
     expect(b.choices?.primary.notice).toBe('Primary shows Bot A for another operator.');
     expect(chromium.launch).toHaveBeenCalledTimes(1);
     expect(fake.device.closeViewport).not.toHaveBeenCalled();
@@ -187,7 +187,7 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     leave('op1-a');
     await settle();
     expect(fake.device.closeViewport).toHaveBeenCalledTimes(1);
-    expect(await statusOf('op2-b')).toMatchObject({ running: true, choices: { primary: { view: true, recommended: true }, secondary: { recommended: false } } });
+    expect(await statusOf('op2-b')).toMatchObject({ running: true, choices: { primary: { view: true, recommended: true }, linkedDevice: { recommended: false } } });
     expect(await connect('c', 'op3')).toMatchObject({ running: true, display: 'primary-device' });
     expect(chromium.launch).toHaveBeenCalledTimes(1);
     await service.shutdown();
@@ -198,15 +198,15 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     await connect('a', 'op1');
     await service.setControl({ whatsAppSessionId: 'a', viewerId: 'op1-a', mode: 'interactive' });
 
-    // Another operator on the same account: Secondary is recommended for acting, Primary is open to watch.
+    // Another operator on the same account: Linked device is recommended for acting, Primary is open to watch.
     const watching = await connect('a', 'op2', 'primary-device');
     expect(watching).toMatchObject({ running: true, display: 'primary-device', controllerViewerId: 'op1-a',
-      controlLock: 'Another operator is acting on Primary. You can watch, or open Secondary to act.',
-      choices: { primary: { open: true, view: true, interact: false, recommended: false }, secondary: { view: true, interact: true, recommended: true } } });
+      controlLock: 'Another operator is acting on Primary. You can watch, or open Linked device to act.',
+      choices: { primary: { open: true, view: true, interact: false, recommended: false }, linkedDevice: { view: true, interact: true, recommended: true } } });
     await expect(service.setControl({ whatsAppSessionId: 'a', viewerId: 'op2-a', mode: 'interactive' })).rejects.toMatchObject({ statusCode: 409 });
     expect((await statusOf('op1-a')).controllerViewerId).toBe('op1-a');
 
-    // Opening Secondary as well: the account is in both places, each with its own controller.
+    // Opening Linked device as well: the account is in both places, each with its own controller.
     expect(await service.switchDisplay({ viewerId: 'op2-a', display: 'web' })).toMatchObject({ running: true, display: 'web' });
     await service.setControl({ whatsAppSessionId: 'a', viewerId: 'op2-a', mode: 'interactive' });
     expect(chromium.launch).toHaveBeenCalledTimes(1);
@@ -246,7 +246,7 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     const waiting = await connect('c', 'op3');
     expect(waiting).toMatchObject({ running: false, state: 'stopped' });
     expect(waiting.placementNotice).toContain('Primary shows Bot A for another operator.');
-    expect(waiting.placementNotice).toContain('Every Secondary window is in use');
+    expect(waiting.placementNotice).toContain('Every Linked device window is in use');
     expect(waiting.placementNotice).not.toMatch(/phone/i);
 
     leave('op2-b');
@@ -283,11 +283,11 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     await service.shutdown();
   });
 
-  it('moves a window to Secondary on request only when Secondary can take it, keeping control', async () => {
+  it('moves a window to Linked device on request only when Linked device can take it, keeping control', async () => {
     const { service, fake, connect, statusOf, leave } = setup();
     await connect('a', 'op1');
     await connect('b', 'op2');
-    await expect(service.switchDisplay({ viewerId: 'op1-a', display: 'web' })).rejects.toThrow(/Every Secondary window is in use/);
+    await expect(service.switchDisplay({ viewerId: 'op1-a', display: 'web' })).rejects.toThrow(/Every Linked device window is in use/);
     expect((await statusOf('op1-a')).display).toBe('primary-device');
 
     leave('op2-b');
@@ -302,14 +302,14 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     await service.shutdown();
   });
 
-  it('shows an account in Secondary while a device step holds the device', async () => {
+  it('shows an account in Linked device while a device step holds the device', async () => {
     const { service, fake, connect } = setup({ busy: true });
-    expect(await connect('a', 'op1')).toMatchObject({ running: true, display: 'web', choices: { secondary: { recommended: true } } });
+    expect(await connect('a', 'op1')).toMatchObject({ running: true, display: 'web', choices: { linkedDevice: { recommended: true } } });
     expect(fake.device.openViewport).not.toHaveBeenCalled();
     await service.shutdown();
   });
 
-  it('moves Primary viewers to Secondary, control included, while a device step holds the device', async () => {
+  it('moves Primary viewers to Linked device, control included, while a device step holds the device', async () => {
     const { service, fake, chromium, connect, statusOf, heartbeat } = setup();
     expect(await connect('a', 'op1')).toMatchObject({ running: true, display: 'primary-device' });
     await connect('a', 'op3', 'primary-device');
@@ -319,7 +319,7 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     // User 12-06: background jobs kick the operators into WhatsApp Web, and Primary stays unavailable meanwhile.
     expect(await statusOf('op1-a')).toMatchObject({ running: true, display: 'web', controllerViewerId: 'op1-a',
       movedNotice: expect.stringMatching(/background step/),
-      choices: { primary: { view: false, interact: false, notice: expect.stringMatching(/background step/) }, secondary: { open: true, recommended: true } } });
+      choices: { primary: { view: false, interact: false, notice: expect.stringMatching(/background step/) }, linkedDevice: { open: true, recommended: true } } });
     expect(await statusOf('op3-a')).toMatchObject({ running: true, display: 'web', movedNotice: expect.stringMatching(/background step/) });
     expect(chromium.launch).toHaveBeenCalledTimes(1);
     expect(fake.device.closeViewport).toHaveBeenCalledTimes(1);
@@ -332,7 +332,7 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     expect(await statusOf('op1-a')).toMatchObject({ display: 'web', movedNotice: expect.stringMatching(/background step/) });
 
     // The step ends. The console does not see it (the Primary window closed), so the viewers' heartbeat asks again:
-    // the moved operators stay in Secondary and are offered Primary, and the one who asked for Primary gets it.
+    // the moved operators stay in Linked device and are offered Primary, and the one who asked for Primary gets it.
     fake.step(false);
     await settle();
     await heartbeat('op1-a');
@@ -344,7 +344,7 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     await service.shutdown();
   });
 
-  it('moves Primary viewers to Secondary, control included, when the primary device goes offline', async () => {
+  it('moves Primary viewers to Linked device, control included, when the primary device goes offline', async () => {
     const { service, fake, connect, statusOf } = setup();
     expect(await connect('a', 'op1')).toMatchObject({ display: 'primary-device' });
     await service.setControl({ whatsAppSessionId: 'a', viewerId: 'op1-a', mode: 'interactive' });
@@ -364,20 +364,20 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     await service.shutdown();
   });
 
-  it('does not offer Secondary for a device account whose workspace is not linked', async () => {
+  it('does not offer Linked device for a device account whose workspace is not linked', async () => {
     const { service, chromium, connect } = setup({ unlinked: ['b'] });
     await connect('a', 'op1');
     const b = await connect('b', 'op2');
-    expect(b).toMatchObject({ running: false, choices: { secondary: { view: false, notice: expect.stringMatching(/not linked/) } } });
+    expect(b).toMatchObject({ running: false, choices: { linkedDevice: { view: false, notice: expect.stringMatching(/not linked/) } } });
     expect(b.placementNotice).toMatch(/not linked/);
     expect(chromium.launch).not.toHaveBeenCalled();
     await service.shutdown();
   });
 
-  it('keeps Secondary for an account the device does not hold', async () => {
+  it('keeps Linked device for an account the device does not hold', async () => {
     const { service, fake, connect } = setup();
     expect(await connect('d', 'op1')).toMatchObject({ running: true, display: 'web',
-      choices: { primary: { view: false, notice: expect.stringMatching(/^Primary is unavailable/) }, secondary: { recommended: true } } });
+      choices: { primary: { view: false, notice: expect.stringMatching(/^Primary is unavailable/) }, linkedDevice: { recommended: true } } });
     expect(fake.device.openViewport).not.toHaveBeenCalled();
     await service.shutdown();
   });

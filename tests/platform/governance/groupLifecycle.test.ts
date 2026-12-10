@@ -62,7 +62,7 @@ describe('dismantle records (12-10)', () => {
     const gone = { chatId: 'gone@g.us', alreadyAbsent: true, left: false, chatDeleted: false, steps: [] };
     const result = { chatId: 'root@g.us', alreadyAbsent: false, left: true, chatDeleted: true, steps: [], childResults: [child, gone] };
     await markDismantledGroupsLeftForArchiveLineage({ groups: { markLeft: vi.fn(async () => 1), recordDismantled }, transport, result: result as never });
-    expect(recordDismantled.mock.calls).toEqual([['child@g.us', { chatDeleted: false }], ['root@g.us', { chatDeleted: true }]]);
+    expect(recordDismantled.mock.calls).toEqual([['child@g.us', { chatDeleted: false, parentChatId: 'root@g.us' }], ['root@g.us', { chatDeleted: true }]]);
   });
 
   it('never fails the dismantle when the record cannot be written', async () => {

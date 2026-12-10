@@ -324,6 +324,7 @@ export interface PluginExternalActionContacts {
 
 export interface PluginExternalActionRegistrationContext
   extends Omit<PluginServiceRegistrationContext, 'platform'> {
+  crewCollection?: import('../../../packages/plugin-sdk/src/data-store').PluginCrewCollection | undefined;
   contacts?: import('../../../packages/plugin-sdk/src/contacts').PluginContactCapabilities | undefined;
   operator?: import('../../../packages/plugin-sdk/src/operator-actions').PluginOperatorCapabilities | undefined;
   releaseContext?: import('../../../packages/plugin-sdk/src/ai').PluginReleaseContext | undefined;

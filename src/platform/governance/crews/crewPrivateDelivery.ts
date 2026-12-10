@@ -9,18 +9,11 @@ import {
   type PrivateMessageSafetyPolicy,
   type PrivateMessageSafetyStore
 } from '../../transport/privateMessageSafety';
+import { crewMembers } from './crewWork';
+import { cachedProfilesMode } from '../units/unitResolver';
 import { crewRoleOf, readCrews } from './crewRegistry';
 
-/**
- * Worker bots, phase 2: the employer's background private messages are spread across its crew.
- *
- * At send time the employer (which still checks the plugin's delivery guard) picks the sender for each
- * recipient: someone who already talks to the employer stays with it; anyone else gets a stable order over
- * the employer and its "private messages" workers (a worker the person already wrote to goes first), and the
- * first member whose own limits allow a send right now is reserved and sends it. A worker therefore sends
- * within seconds of the hand-off, under its own budget; the crew multiplies capacity, never one number's rate.
- * When nobody can send now, the message stays with the employer and waits as before.
- */
+/** Delivery of portable background work by a ready member of the same crew, subject to recipient-wide admission. */
 export const CREW_HANDOFF_SUFFIX = ':crew';
 /** A handed-off message the worker has not sent within this long goes back to the employer. */
 export const CREW_HANDOFF_RECLAIM_MS = 10 * 60_000;
@@ -45,6 +38,7 @@ interface Member { bindingId: string; accountId: string }
 
 export class CrewPrivateDelivery {
   private crewCache: { at: number; workers: Member[] } | undefined;
+  private profilesMode?: ReturnType<typeof cachedProfilesMode>;
   private readonly policies = new Map<string, { at: number; policy: PrivateMessageSafetyPolicy }>();
 
   constructor(private readonly options: {
@@ -170,7 +164,9 @@ export class CrewPrivateDelivery {
     if (this.crewCache && now - this.crewCache.at < CREW_CACHE_MS) return this.crewCache.workers;
     const document = await readCrews(this.options.db);
     const membership = crewRoleOf(document, this.options.employer.bindingId);
-    const ids = membership?.role === 'employer'
+    this.profilesMode ??= cachedProfilesMode(this.options.db);
+    const v2 = (await this.profilesMode()).v2;
+    const ids = v2 && membership ? crewMembers(membership.crew).filter(id => id !== this.options.employer.bindingId) : membership?.role === 'employer'
       ? membership.crew.workers.filter((worker) => worker.duties.includes('privateMessages')).map((worker) => worker.bindingId)
       : [];
     const bindings = ids.length ? await this.options.db.runtimeBinding.findMany({

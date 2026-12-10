@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { resolveAssistantScopeLocality } from '../nlAssistant/aiRouting';
+import { voiceSource } from '../nlAssistant/namedVoices';
 import {
   defaultSemanticHumour, readSemanticHumourPolicy, semanticHumourQuotaRemaining
 } from '../nlAssistant/palhacoteCoreSemanticConfig';
@@ -15,13 +16,14 @@ export async function semanticHumourState(db: Prisma.TransactionClient, binding:
   const cloudReady = config.mode === 'hybrid' &&
     accounts.some(account => account.id === config.cloudAccountId && account.provider === 'openai') &&
     await resolveAssistantScopeLocality(db, scopeId) !== 'local-only';
+  const source = { profileId, ...voiceSource({ scopeId, botIdentityId }) };
   const [candidates, remaining, evidence] = await Promise.all([
-    db.assistantHumourCandidate.groupBy({ by: ['status'], where: { profileId },
+    db.assistantHumourCandidate.groupBy({ by: ['status'], where: source,
       _count: { _all: true }, _sum: { cacheHits: true, inputTokens: true, outputTokens: true } }),
     semanticHumourQuotaRemaining(db, binding, scopeId, botIdentityId, config, new Date()),
     Promise.all([
-      db.assistantScopeEvidence.count({ where: { profileId, practice: { startsWith: 'humour|' }, semanticCandidateId: null } }),
-      db.assistantScopeEvidence.count({ where: { profileId, semanticCandidateId: { not: null } } })
+      db.assistantScopeEvidence.count({ where: { ...source, practice: { startsWith: 'humour|' }, semanticCandidateId: null } }),
+      db.assistantScopeEvidence.count({ where: { ...source, semanticCandidateId: { not: null } } })
     ])
   ]);
   const statuses = Object.fromEntries(candidates.map(row => [row.status, row._count._all]));
