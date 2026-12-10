@@ -40,3 +40,8 @@ FOR EACH STATEMENT EXECUTE FUNCTION wabp_companion_routes_changed();
 CREATE TRIGGER companion_workspace_change AFTER UPDATE OF "localAuthPath","whatsAppAccountId" ON "WhatsAppSession"
 FOR EACH ROW WHEN (OLD."localAuthPath" IS DISTINCT FROM NEW."localAuthPath" OR OLD."whatsAppAccountId" IS DISTINCT FROM NEW."whatsAppAccountId")
 EXECUTE FUNCTION wabp_companion_routes_changed();
+CREATE TRIGGER companion_runtime_membership AFTER INSERT OR DELETE ON "RuntimeBinding"
+FOR EACH STATEMENT EXECUTE FUNCTION wabp_companion_routes_changed();
+CREATE TRIGGER companion_runtime_change AFTER UPDATE OF "whatsAppSessionId","whatsAppAccountId" ON "RuntimeBinding"
+FOR EACH ROW WHEN (OLD."whatsAppSessionId" IS DISTINCT FROM NEW."whatsAppSessionId" OR OLD."whatsAppAccountId" IS DISTINCT FROM NEW."whatsAppAccountId")
+EXECUTE FUNCTION wabp_companion_routes_changed();

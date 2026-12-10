@@ -49,7 +49,7 @@ type LinkerChildMessage = {
   message: string;
 } | {
   type: 'ready';
-  companionReserved?: boolean;
+  provisionalCompanion?: boolean;
   botWid: string;
   identity: SessionLinkerReadyIdentity;
   providerId?: TransportProviderRuntimeId | undefined;
@@ -914,7 +914,7 @@ export class OperatorConsoleWhatsAppLinkService {
               );
               return;
             }
-            if (message.companionReserved) await adoptCompanion(this.db, managed.sessionId, account.id, readyIdentity.match.phoneNumber ?? null);
+            if (message.provisionalCompanion) await adoptCompanion(this.db, managed.sessionId, account.id, match.phoneNumber);
             await this.db.whatsAppAccount.update({
               where: { id: account.id },
               data: {
@@ -967,7 +967,7 @@ export class OperatorConsoleWhatsAppLinkService {
               message.displayName ?? session?.displayName
             );
             if (account?.id) {
-              if (message.companionReserved) await adoptCompanion(this.db, managed.sessionId, account.id, readyIdentity.match.phoneNumber ?? null);
+              if (message.provisionalCompanion) await adoptCompanion(this.db, managed.sessionId, account.id, readyIdentity.match.phoneNumber ?? null);
               managed.whatsAppAccountId = account.id;
               await this.endOtherProviderLinks(account.id);
               await this.setProviderLinkStatus(managed, WhatsAppProviderLinkStatus.LINKED, {

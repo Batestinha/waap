@@ -50,6 +50,7 @@ type ChildMessage = {
   message: string;
 } | {
   type: 'ready';
+  provisionalCompanion?: boolean;
   botWid: string;
   identity: SessionLinkerReadyIdentity;
   providerId?: TransportProviderRuntimeId | undefined;
@@ -130,7 +131,7 @@ async function main(): Promise<void> {
         observedWid: botWid,
         providerId: info?.providerId ?? SESSION_LINKER_PROVIDER_ID
       });
-      send({ type: 'ready', botWid, identity, companionReserved: true, ...readyInfoPayload(info) });
+      send({ type: 'ready', botWid, identity, provisionalCompanion: !targetAccountId, ...readyInfoPayload(info) });
       await stopTransport();
       process.exit(0);
     },

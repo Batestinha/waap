@@ -88,16 +88,22 @@ export class CompanionRoutes {
         if (!['ENOENT', 'ELOOP'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
       }
     }
-    const sessionFields = { id: true, localAuthPath: true } as const;
+    const sessionFields = { id: true, localAuthPath: true, whatsAppAccountId: true } as const;
     const rows = await this.db.whatsmeowCompanion.findMany({ orderBy: { slot: 'asc' }, select: {
-      slot: true, routeKey: true, targetNumber: true, manualExit: true, session: { select: sessionFields },
-      account: { select: { phoneNumber: true, wid: true, sessions: { select: sessionFields, orderBy: { id: 'asc' } } } }
+      slot: true, routeKey: true, targetNumber: true, manualExit: true,
+      session: { select: { ...sessionFields, runtimeBindings: { select: { id: true }, take: 1 } } },
+      account: { select: { phoneNumber: true, wid: true, sessions: { select: sessionFields },
+        runtimeBinding: { select: { whatsAppSession: { select: sessionFields } } } } }
     } });
-    const accounts = rows.map(r => ({ slot: r.slot, key: r.routeKey,
-      number: (r.account?.phoneNumber ?? /^(\d{6,15})(?::\d+)?@(?:c\.us|s\.whatsapp\.net)$/.exec(r.account?.wid ?? '')?.[1]
-        ?? r.targetNumber ?? '').replace(/\D/g, ''), manual: r.manualExit,
-      profiles: (r.account?.sessions ?? (r.session ? [r.session] : [])).map(session =>
-        path.join(session.localAuthPath || whatsappSessionLocalAuthPath(session.id), 'operator-console-browser')) }));
+    const accounts = rows.flatMap(r => {
+      if (r.session?.whatsAppAccountId || r.session?.runtimeBindings.length) return [];
+      const sessions = r.session ? [r.session] : [...(r.account?.sessions ?? [])];
+      if (r.account?.runtimeBinding) sessions.push(r.account.runtimeBinding.whatsAppSession);
+      const profiles = sessions.map(session => path.join(session.localAuthPath || whatsappSessionLocalAuthPath(session.id), 'operator-console-browser'));
+      return [{ slot: r.slot, key: r.routeKey, profiles: [...new Set(profiles)].sort(), manual: r.manualExit,
+        number: (r.account?.phoneNumber ?? /^(\d{6,15})(?::\d+)?@(?:c\.us|s\.whatsapp\.net)$/.exec(r.account?.wid ?? '')?.[1]
+          ?? r.targetNumber ?? '').replace(/\D/g, '') }];
+    });
     const temp = file + '.' + randomUUID();
     try {
       await fs.writeFile(temp, JSON.stringify({ format: 1, revision: String(revision), accounts }), { flag: 'wx', mode: 0o600 });
