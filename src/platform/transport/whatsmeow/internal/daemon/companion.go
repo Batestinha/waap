@@ -8,17 +8,20 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
 
 // One daemon owns one account or provisional linking session for its lifetime.
 // Route choice and the credential store are immutable inside that process.
 type CompanionConfig struct {
+	RouteKey       string
 	Slot           int
 	AccountID      string
 	SessionID      string
@@ -67,13 +70,17 @@ func (s *Server) reservation(ctx context.Context, options *StartOptions) (*compa
 	}
 	r := &companionReservation{column: column, owner: owner}
 	var catalogue int
-	err = s.companionStore.QueryRowContext(ctx, `SELECT c.catalogue,c."pendingKey",c."appliedKey",
+	var routeKey string
+	err = s.companionStore.QueryRowContext(ctx, `SELECT c."routeKey"::text,c.catalogue,c."pendingKey",c."appliedKey",
         COALESCE(NULLIF(a."phoneNumber",''), CASE WHEN a.wid LIKE '%@s.whatsapp.net' OR a.wid LIKE '%@c.us'
-        THEN split_part(a.wid,'@',1) END, c."targetNumber",'') FROM "WhatsmeowCompanion" c
+        THEN split_part(split_part(a.wid,'@',1),':',1) END, c."targetNumber",'') FROM "WhatsmeowCompanion" c
         LEFT JOIN "WhatsAppAccount" a ON a.id=c."accountId" WHERE c.slot=$1 AND c.`+column+`=$2`,
-		cfg.Slot, owner).Scan(&catalogue, &r.pending, &r.applied, &r.phone)
+		cfg.Slot, owner).Scan(&routeKey, &catalogue, &r.pending, &r.applied, &r.phone)
 	if err != nil {
 		return nil, fmt.Errorf("resolve companion reservation: %w", err)
+	}
+	if routeKey != cfg.RouteKey {
+		return nil, errors.New("companion route no longer belongs to this reservation")
 	}
 	if catalogue != 1 {
 		return nil, errors.New("unsupported companion catalogue revision")
@@ -88,6 +95,11 @@ func (s *Server) reservation(ctx context.Context, options *StartOptions) (*compa
 		options.AccountPhoneNumber = r.phone
 	}
 	return r, nil
+}
+
+func (c CompanionConfig) commitment() string {
+	digest := sha256.Sum256([]byte(c.RouteKey))
+	return hex.EncodeToString(digest[:])
 }
 
 func publicDeviceKey(device *store.Device) string {
@@ -168,6 +180,29 @@ func (s *Server) prepareCompanion(ctx context.Context, r *companionReservation, 
 	return nil, nil // An existing linked device keeps its metadata until its next natural pairing.
 }
 
+// Called by whatsmeow before it persists credentials or acknowledges the pairing.
+func (s *Server) acceptsCompanionPair(r *companionReservation, binding *companionDevice, jid types.JID) bool {
+	if r.phone != "" && !whatsmeowJIDMatchesPhone(&jid, r.phone) {
+		return false
+	}
+	if r.column != `"sessionId"` {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(s.connectionContext, 3*time.Second)
+	defer cancel()
+	phone := digitsOnly(jid.User)
+	if phone == "" {
+		return false
+	}
+	var available bool
+	err := s.companionStore.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM "WhatsmeowCompanion"
+        WHERE slot=$1 AND "sessionId"=$2 AND "pendingKey"=$3)
+        AND NOT EXISTS (SELECT 1 FROM "WhatsAppAccount" a JOIN "WhatsmeowCompanion" c ON c."accountId"=a.id
+        WHERE a."phoneNumber" IN ($4, '+' || $4) OR a.wid IN ($4 || '@s.whatsapp.net', $4 || '@c.us'))`,
+		binding.slot, r.owner, binding.key, phone).Scan(&available)
+	return err == nil && available
+}
+
 func (s *Server) confirmCompanion(ctx context.Context, binding *companionDevice, jid string) error {
 	if binding == nil {
 		return nil
@@ -178,7 +213,14 @@ func (s *Server) confirmCompanion(ctx context.Context, binding *companionDevice,
 		return err
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return errors.New("companion pairing reservation was replaced")
+		var confirmed bool
+		if err := s.companionStore.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM "WhatsmeowCompanion"
+            WHERE slot=$1 AND "appliedKey"=$2 AND "appliedDevice"=$3)`, binding.slot, binding.key, jid).Scan(&confirmed); err != nil {
+			return err
+		}
+		if !confirmed {
+			return errors.New("companion pairing reservation was replaced")
+		}
 	}
 	return nil
 }

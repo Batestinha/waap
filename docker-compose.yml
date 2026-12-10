@@ -27,6 +27,7 @@ x-wa-bot-app: &wa-bot-app
     WA_PAIRING_PHONE_NUMBER: ${WA_PAIRING_PHONE_NUMBER:-}
     WA_PAIRING_CODE_SHOW_NOTIFICATION: ${WA_PAIRING_CODE_SHOW_NOTIFICATION:-true}
     WA_PAIRING_CODE_INTERVAL_MS: ${WA_PAIRING_CODE_INTERVAL_MS:-180000}
+    WABP_COMPANION_ROUTING: ${WABP_COMPANION_ROUTING:-report}
     WA_WHATSMEOW_DAEMON_URL: ${WA_WHATSMEOW_DAEMON_URL:-http://127.0.0.1:32145}
     WA_WHATSMEOW_DAEMON_COMMAND: ${WA_WHATSMEOW_DAEMON_COMMAND:-/usr/local/bin/wabp-whatsmeow-daemon}
     WA_WHATSMEOW_STORE_DSN: ${WA_WHATSMEOW_STORE_DSN:-}
@@ -216,6 +217,7 @@ services:
       - app-tmp:/app/tmp
       - backups:/app/backups
       - instance-data:/app/data/instance:ro
+      - companion-egress:/run/wabp-companions:ro
     healthcheck:
       test: ["CMD-SHELL", 'node -e "const p=process.env.APP_PORT||3000; fetch(''http://127.0.0.1:''+p+''/ready'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
       # Each probe starts a Node process (~0.1 s CPU). Probe every 5 s while starting, then once a minute.
@@ -243,6 +245,7 @@ services:
     tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777,size=384m"]
     environment:
       HOME: /tmp
+      WABP_COMPANION_ROUTING: ${WABP_COMPANION_ROUTING:-report}
       WABP_WEB_RUNTIME_SOCKET: /run/wabp-web/control.sock
     command: ["node", "scripts/whatsapp-web-runtime/server.mjs"]
     healthcheck:
@@ -252,6 +255,7 @@ services:
       retries: 3
     volumes:
       - whatsapp-web-ipc:/run/wabp-web
+      - companion-viewers:/run/wabp-web/companions
       - whatsapp-auth:/app/data/wwebjs_auth
       - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
 
@@ -263,6 +267,7 @@ services:
       - label=disable
     command: ["node", "dist/src/platform/operatorConsole/bootstrap.js"]
     environment:
+      WABP_COMPANION_ROUTING: ${WABP_COMPANION_ROUTING:-report}
       WABP_WEB_RUNTIME_SOCKET: ${WABP_WEB_RUNTIME_SOCKET:-}
       WABP_WEB_MEDIA_ROLLOUT: ${WABP_WEB_MEDIA_ROLLOUT:-off}
       WABP_WEB_MEDIA_FIXTURES: ${WABP_WEB_MEDIA_FIXTURES:-}
@@ -366,6 +371,8 @@ services:
       - "${WABP_ARCHIVE_PUBLISH_IP:-127.0.0.1}:${WABP_ARCHIVE_PORT:-3101}:${WABP_ARCHIVE_PORT:-3101}"
     volumes:
       - whatsapp-web-ipc:/run/wabp-web
+      - companion-viewers:/run/wabp-web/companions
+      - companion-egress:/run/wabp-companions:ro
       - primary-device-ipc:/run/wabp-primary-device
       - dovecote-ipc:/run/wabp-dovecote
       - whatsapp-auth:/app/data/wwebjs_auth
@@ -449,6 +456,14 @@ secrets:
     file: ${WABP_WEB_TURN_HOST_FILE:-/dev/null}
 
 volumes:
+  companion-egress:
+    name: ${WABP_COMPANION_EGRESS_VOLUME:-wabp-companion-egress-v1}
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=1m,uid=0,gid=0,mode=0711,nosuid,nodev,noexec" }
+  companion-viewers:
+    name: ${WABP_COMPANION_VIEWER_VOLUME:-wabp-companion-viewers-v1}
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=256m,uid=0,gid=0,mode=0711,nosuid,nodev,noexec" }
   lifecycle-ipc:
     driver: local
     driver_opts:

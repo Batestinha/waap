@@ -127,6 +127,7 @@ services:
     build: !reset null
     extra_hosts: !reset []
     volumes: !override
+      - { type: volume, source: companion-egress, target: /run/wabp-companions, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
       - { type: volume, source: media-storage, target: /app/data/media-storage, volume: { nocopy: true } }
       - { type: volume, source: plugin-installations, target: /app/data/plugin-installations, volume: { nocopy: true } }
@@ -176,6 +177,7 @@ services:
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
     volumes: !override
       - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
+      - { type: volume, source: companion-viewers, target: /run/wabp-web/companions, volume: { nocopy: true } }
       - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
       - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }
 
@@ -240,6 +242,8 @@ services:
       BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt
     volumes: !override
       - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
+      - { type: volume, source: companion-viewers, target: /run/wabp-web/companions, volume: { nocopy: true } }
+      - { type: volume, source: companion-egress, target: /run/wabp-companions, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: primary-device-ipc, target: /run/wabp-primary-device, volume: { nocopy: true } }
       - { type: volume, source: dovecote-ipc, target: /run/wabp-dovecote, volume: { nocopy: true } }
       - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }

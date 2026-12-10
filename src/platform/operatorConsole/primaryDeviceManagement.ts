@@ -1,3 +1,4 @@
+import type { CompanionRoutes, CompanionView } from './companionRoutes';
 import type { PrismaClient } from '@prisma/client';
 import { primaryDeviceNumber, type PrimaryDeviceClient } from '../primaryDevice/client';
 import type { AuditLogger } from '../audit/auditLog';
@@ -121,6 +122,7 @@ export interface ProviderRelinkView {
 
 /** The primary device's record of one console account. */
 export interface PrimaryDeviceAccountView {
+  companion?: CompanionView | null;
   /** False when this install has no primary device. */
   available: boolean;
   problem?: string | undefined;
@@ -157,6 +159,7 @@ export interface AccountPlacementView extends AccountPlacement {
 }
 
 export interface PrimaryDeviceManagementDeps {
+  companions?: CompanionRoutes | null;
   db: Pick<PrismaClient, 'whatsAppAccount' | 'whatsAppSession' | 'runtimeBinding' | 'botSetting'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'linkedDevices' | 'viewport'>;
   onboarding: Pick<PrimaryDeviceOnboardingService, 'running' | 'latestFor' | 'recent' | 'workspaceLinking' | 'placement' | 'identityContext'>;
@@ -276,6 +279,7 @@ export class PrimaryDeviceManagementService {
     const request = policy ? accountRequest(policy, accountId) : null;
     const empty: PrimaryDeviceAccountView = {
       available: true, slot: null, app: null, moveTo: [],
+      companion: this.deps.companions ? await this.deps.companions.view(accountId, whatsAppSessionId) : null,
       placement: policy && request && accountId ? {
         ...own, effectiveApp: request.app ?? (policy.businessShare >= 100 ? 'business' : policy.businessShare <= 0 ? 'whatsapp' : null), effectiveSharing: request.appSharing,
         businessShare: policy.businessShare, policySharing: policy.appSharing, separateIdentities: policy.separateIdentities, revision: policy.revision
@@ -353,7 +357,22 @@ export class PrimaryDeviceManagementService {
     return (await this.status()).placement;
   }
 
-  /** Changes one account's own placement: its app, whether it may go to the other app, and whether it is critical. */
+  /** A phone outside the managed device can have an explicit companion exit. */
+  async updateCompanionExit(sessionId: string, raw: unknown): Promise<PrimaryDeviceAccountView> {
+    const accountId = await this.sessionAccountId(sessionId);
+    if (!this.deps.companions || !await this.deps.db.whatsAppSession.findUnique({ where: { id: sessionId }, select: { id: true } })) {
+      throw new OnboardingError(404, 'Companion routes unavailable.');
+    }
+    const number = await this.sessionNumber(sessionId);
+    const slots = (await this.deps.device.inventory()).slots;
+    if (number && slotHolding(slots, number)?.state === 'registered') {
+      throw new OnboardingError(409, 'This account inherits the route of its registered primary.');
+    }
+    await this.deps.companions.setManual(accountId, sessionId, raw);
+    await this.deps.audit?.record({ action: 'operator_console.primary_device.companion_exit_changed', targetJson: { accountId, sessionId } });
+    return this.account(sessionId);
+  }
+
   async updateAccountPlacement(whatsAppSessionId: string, raw: unknown): Promise<PrimaryDeviceAccountView> {
     const parsed = accountPlacementUpdateSchema.safeParse(raw ?? {});
     if (!parsed.success) throw new OnboardingError(400, 'Choose the account\'s WhatsApp app and app sharing, and say in up to 200 characters what depends on it if it is critical.');

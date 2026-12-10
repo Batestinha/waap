@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -32,12 +34,21 @@ func main() {
 		if err != nil || slot < 1 || slot > 65535 {
 			log.Fatal("invalid companion slot")
 		}
-		config.Companion = &daemon.CompanionConfig{Slot: slot, AccountID: os.Getenv("WABP_COMPANION_ACCOUNT"), SessionID: os.Getenv("WABP_COMPANION_SESSION"), ApplicationDSN: os.Getenv("DATABASE_URL")}
-	}
-	if socket := os.Getenv("WABP_COMPANION_EGRESS_SOCKET"); socket != "" {
-		config.OutboundHTTP = daemon.CompanionHTTPClient(socket)
-		// This dedicated process also fetches unencrypted profile previews with net/http.
-		http.DefaultClient = config.OutboundHTTP
+		key := os.Getenv("WABP_COMPANION_ROUTE_KEY")
+		parsed, err := uuid.Parse(key)
+		if err != nil || parsed.String() != key {
+			log.Fatal("invalid companion reservation key")
+		}
+		config.Companion = &daemon.CompanionConfig{Slot: slot, RouteKey: key, AccountID: os.Getenv("WABP_COMPANION_ACCOUNT"), SessionID: os.Getenv("WABP_COMPANION_SESSION"), ApplicationDSN: os.Getenv("DATABASE_URL")}
+		switch os.Getenv("WABP_COMPANION_ENFORCE") {
+		case "1":
+			config.OutboundHTTP = daemon.CompanionHTTPClient(filepath.Join("/run/wabp-companions", key, "egress.sock"))
+			// This dedicated process also fetches unencrypted profile previews with net/http.
+			http.DefaultClient = config.OutboundHTTP
+		case "0":
+		default:
+			log.Fatal("missing or invalid companion routing policy")
+		}
 	}
 	app := daemon.NewServer(config)
 	defer app.Close()

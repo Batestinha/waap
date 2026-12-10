@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { companionRoutingRequired, type CompanionBinding } from '../whatsapp/companion';
 import { splitTemplateTransportText } from '../templates/resolvedMessage';
@@ -276,6 +277,8 @@ export const WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS = 5_000;
 
 interface HealthResponse {
   companionSlot?: number;
+  companionBinding?: string;
+  companionRouted?: boolean;
   providerId: string;
   ready: boolean;
   connected: boolean;
@@ -2434,6 +2437,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private async startAccountDaemon(): Promise<void> {
     const binding = this.companion;
     if ((!binding || !this.spawnDaemon || this.daemonProcess) && await this.isDaemonHealthy()) return;
+    if (binding && this.daemonProcess) {
+      // A busy daemon still owns this account. Never start a second process behind its live sockets.
+      await this.waitForDaemon();
+      return;
+    }
     if (!this.spawnDaemon) throw new Error('The configured Whatsmeow daemon is unavailable for this account.');
     const child = spawn(this.command, [], {
       env: {
@@ -2445,8 +2453,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
           WABP_COMPANION_SLOT: String(binding.slot),
           WABP_COMPANION_ACCOUNT: binding.accountId ?? '',
           WABP_COMPANION_SESSION: binding.sessionId ?? '',
-          ...(companionRoutingRequired(binding.slot)
-            ? { WABP_COMPANION_EGRESS_SOCKET: `/run/wabp-companions/${binding.routeKey}/egress.sock` } : {})
+          WABP_COMPANION_ROUTE_KEY: binding.routeKey,
+          WABP_COMPANION_ENFORCE: companionRoutingRequired(binding.slot) ? '1' : '0'
         } : {})
       },
       stdio: 'pipe'
@@ -2454,7 +2462,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.daemonProcess = child;
     child.on('error', () => { if (this.daemonProcess === child) this.daemonProcess = undefined; });
     child.stderr.on('data', chunk => logger.warn({ message: chunk.toString('utf8').trim() }, 'Whatsmeow daemon stderr'));
-    child.once('exit', () => { if (this.daemonProcess === child) this.daemonProcess = undefined; });
+    child.once('exit', (code, signal) => {
+      logger.info({ code, signal }, 'Whatsmeow daemon exited');
+      if (this.daemonProcess === child) this.daemonProcess = undefined;
+    });
     const output = createInterface({ input: child.stdout });
     try {
       if (binding) {
@@ -2481,13 +2492,19 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     } catch (error) {
       child.kill('SIGTERM');
       throw error;
-    } finally { output.close(); }
+    } finally {
+      output.close();
+      child.stdout.on('data', chunk => logger.info({ message: chunk.toString('utf8').trim() }, 'Whatsmeow daemon stdout'));
+    }
   }
 
   private async isDaemonHealthy(): Promise<boolean> {
     try {
       const health = await this.request<HealthResponse>('GET', '/v1/health', undefined, 500);
-      return health.providerId === 'whatsmeow' && (!this.companion || health.companionSlot === this.companion.slot);
+      const binding = this.companion;
+      return health.providerId === 'whatsmeow' && (!binding || (health.companionSlot === binding.slot &&
+        health.companionBinding === createHash('sha256').update(binding.routeKey).digest('hex') &&
+        Boolean(health.companionRouted) === companionRoutingRequired(binding.slot)));
     } catch {
       return false;
     }

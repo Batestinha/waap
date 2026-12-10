@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import http from 'node:http';
 import net from 'node:net';
 import { createInterface } from 'node:readline';
@@ -28,7 +29,22 @@ export async function issueTurnServers() {
   return z.object({ iceServers: iceSchema }).parse(await response.json()).iceServers;
 }
 
+const viewerRoute = new AsyncLocalStorage<{ key: string; slot: number }>();
+
+export async function withViewerRoute<T>(key: string, slot: number, run: () => Promise<T>): Promise<T> {
+  const hello = await runtimeRequest('GET', '/hello');
+  if (!z.object({ features: z.array(z.string()) }).parse(hello).features.includes('account-egress')) {
+    throw new Error('The viewer cannot apply this account’s network route.');
+  }
+  return viewerRoute.run({ key, slot }, run);
+}
+
 export async function runtimeRequest(method: string, route: string, body?: unknown): Promise<unknown> {
+  if (method === 'POST' && route === '/browsers' && (viewerRoute.getStore() || process.env.WABP_COMPANION_ROUTING === 'enforce')) {
+    const companion = viewerRoute.getStore();
+    if (!companion) throw new Error('Browser launch requires an account route.');
+    body = { ...z.record(z.string(), z.unknown()).parse(body), companion };
+  }
   return new Promise((resolve, reject) => {
     const req = http.request({ socketPath: process.env.WABP_WEB_RUNTIME_SOCKET, path: route, method,
       signal: AbortSignal.timeout(22000), headers: { 'content-type': 'application/json' } }, res => {

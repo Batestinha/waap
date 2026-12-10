@@ -1,3 +1,5 @@
+import { companionRoutingRequired, reserveCompanion } from '../whatsapp/companion';
+import { withViewerRoute } from './whatsappWebRuntime';
 import type { ViewportResult } from '../webCompatibility/viewport';
 import { randomBytes } from 'node:crypto';
 import { pasteSchema } from './whatsappWebPageTools';
@@ -388,13 +390,13 @@ export class OperatorConsoleWhatsAppWebSessionService {
     mkdirSync(profile, { recursive: true });
     /** The account the page last showed, and whether it is this account's identity. */
     const seen: { wid: string | null; matches: boolean } = { wid: null, matches: false };
-    const result = await linkProfileWithCode({ profile, phone, signal, enterCode, matchesAccount: async wid => {
+    const result = await this.withAccountRoute(sessionId, () => linkProfileWithCode({ profile, phone, signal, enterCode, matchesAccount: async wid => {
       if (wid !== seen.wid) {
         seen.matches = (await this.identityAddresses.findByWid(wid))?.id === account.identityId;
         seen.wid = wid;
       }
       return seen.matches;
-    } });
+    } }));
     const observed = seen.wid;
     // Recorded only when the core matched the account the page logged in to, never on the engine's word alone.
     if ((result.status === 'linked' || result.status === 'already-linked') && observed && seen.matches) {
@@ -434,13 +436,13 @@ export class OperatorConsoleWhatsAppWebSessionService {
     let observed: string | null = null;
     let identityMatches = false;
     // The engine reports the account it sees; the core decides whether it belongs to this profile.
-    return checkLinkedProfile({ profile, phone, signal, checkIdleProbes, groupName, launcher: this.chromium, matchesAccount: async wid => {
+    return this.withAccountRoute(sessionId, () => checkLinkedProfile({ profile, phone, signal, checkIdleProbes, groupName, launcher: this.chromium, matchesAccount: async wid => {
       if (wid !== observed) {
         identityMatches = (await this.identityAddresses.findByWid(wid))?.id === account.identityId;
         observed = wid;
       }
       return identityMatches;
-    } });
+    } }));
   }
 
   async getSettings(): Promise<WhatsAppWebSettings> {
@@ -1022,8 +1024,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
     expireQuarantinedProfiles(profilePath);
     const media = process.env.WABP_WEB_RUNTIME_SOCKET ? await this.mediaAllowed(lane.whatsAppSessionId) : false;
     let engine: WhatsAppWebEngine | null = null;
-    engine = await launchWhatsAppWebEngine({ profile: profilePath, media, launcher: this.chromium,
-      host: this.engineHost(lane, () => engine !== null && current(engine)) });
+    engine = await this.withAccountRoute(lane.whatsAppSessionId, () => launchWhatsAppWebEngine({ profile: profilePath, media, launcher: this.chromium,
+      host: this.engineHost(lane, () => engine !== null && current(engine)) }));
     if (!this.isCurrent(lane)) {
       await engine.close().catch(() => undefined);
       throw new Error('The window closed while it was opening.');
@@ -1488,6 +1490,17 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return candidates.reduce((largest, candidate) =>
       candidate.width * candidate.height > largest.width * largest.height ? candidate : largest
     );
+  }
+
+  private async withAccountRoute<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+    const mode = process.env.WABP_COMPANION_ROUTING;
+    if (!mode || mode === 'report') return run();
+    const session = await this.db.whatsAppSession.findUniqueOrThrow({ where: { id: sessionId },
+      select: { whatsAppAccountId: true, runtimeBindings: { select: { whatsAppAccountId: true }, take: 1 } } });
+    const companion = await reserveCompanion(this.db, session.whatsAppAccountId ?? session.runtimeBindings[0]?.whatsAppAccountId ?? null, sessionId);
+    if (!companionRoutingRequired(companion.slot, mode)) return run();
+    if (!process.env.WABP_WEB_RUNTIME_SOCKET) throw new Error('The account viewer worker is unavailable.');
+    return withViewerRoute(companion.routeKey, companion.slot, run);
   }
 
   private async profilePath(whatsAppSessionId: string): Promise<string> {

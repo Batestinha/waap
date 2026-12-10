@@ -257,6 +257,8 @@ export interface ProviderRelinkView {
 }
 
 export interface DeviceAccountView {
+  companion?: { slot: number; enforced: boolean; model: string; os: string; pairingLabel: string; applied: boolean; route: string | null;
+    state: 'ready' | 'reported' | 'blocked' | 'unknown'; detail: string; manualExit: string | null; exits: string[] } | null;
   available: boolean;
   problem?: string | undefined;
   slot: SlotView | null;

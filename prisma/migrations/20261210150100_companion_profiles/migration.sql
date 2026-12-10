@@ -33,8 +33,8 @@ CREATE TRIGGER companion_route_membership AFTER INSERT OR DELETE ON "WhatsmeowCo
 FOR EACH STATEMENT EXECUTE FUNCTION wabp_companion_routes_changed();
 CREATE TRIGGER companion_route_change AFTER UPDATE OF "accountId","sessionId","manualExit","targetNumber","routeKey" ON "WhatsmeowCompanion"
 FOR EACH ROW WHEN (OLD IS DISTINCT FROM NEW) EXECUTE FUNCTION wabp_companion_routes_changed();
-CREATE TRIGGER companion_route_phone AFTER UPDATE OF "phoneNumber" ON "WhatsAppAccount"
-FOR EACH ROW WHEN (OLD."phoneNumber" IS DISTINCT FROM NEW."phoneNumber") EXECUTE FUNCTION wabp_companion_routes_changed();
+CREATE TRIGGER companion_route_phone AFTER UPDATE OF "phoneNumber","wid" ON "WhatsAppAccount"
+FOR EACH ROW WHEN (OLD."phoneNumber" IS DISTINCT FROM NEW."phoneNumber" OR OLD.wid IS DISTINCT FROM NEW.wid) EXECUTE FUNCTION wabp_companion_routes_changed();
 CREATE TRIGGER companion_workspace_membership AFTER INSERT OR DELETE ON "WhatsAppSession"
 FOR EACH STATEMENT EXECUTE FUNCTION wabp_companion_routes_changed();
 CREATE TRIGGER companion_workspace_change AFTER UPDATE OF "localAuthPath","whatsAppAccountId" ON "WhatsAppSession"

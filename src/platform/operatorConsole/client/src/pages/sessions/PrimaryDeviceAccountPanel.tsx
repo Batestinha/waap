@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Popconfirm, Space, Typography } from 'antd';
+import { Alert, App, Button, Popconfirm, Select, Space, Typography } from 'antd';
 import { ArrowRightLeft, Link2, List } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
@@ -61,6 +61,9 @@ export function PrimaryDeviceAccountPanel(props: {
   const { view, job } = props;
   const [moving, setMoving] = useState(false);
   const [listing, setListing] = useState(false);
+  const [savedCompanion, setSavedCompanion] = useState<{ source: DeviceAccountView; result: DeviceAccountView } | null>(null);
+  const companion = savedCompanion?.source === view ? savedCompanion.result.companion : view.companion;
+  const [savingExit, setSavingExit] = useState(false);
   const slot = view.slot;
   const held = slot?.state === 'registered';
   const state = slot ? slotState(slot.state) : { text: 'Not on this device', tone: 'neutral' as Tone };
@@ -98,6 +101,26 @@ export function PrimaryDeviceAccountPanel(props: {
     description="The device that holds this account's WhatsApp. Each connection below is a linked device of it, and the primary device links them by itself."
     actions={<StatusLabel tone={state.tone}>{held && view.app ? `In ${appName(view.app)}` : state.text}</StatusLabel>}>
     {view.problem ? <Alert type="warning" showIcon message={view.problem} /> : null}
+    {companion ? <>
+      <FactList facts={[
+        { label: 'Whatsmeow companion', value: companion.model },
+        { label: 'Device profile', value: companion.applied ? 'Applied' : 'Reserved · applies at next relink' },
+        { label: 'Operating system', value: companion.os },
+        { label: 'Pairing label', value: companion.pairingLabel },
+        { label: 'Network exit', value: [companion.route, companion.state].filter(Boolean).join(' · ') },
+        { label: 'Routing policy', value: companion.enforced ? 'Required on connection' : 'Report only' },
+        { label: 'Routing status', value: companion.detail }
+      ]} />
+      {!held ? <label>External primary exit <Select aria-label="External primary exit" allowClear disabled={savingExit}
+        value={companion.manualExit} placeholder="Choose an exit" options={['host', ...companion.exits].map(value => ({ value, label: value }))}
+        onChange={async value => {
+          setSavingExit(true);
+          try {
+            const result = await api<DeviceAccountView>(`${PRIMARY_DEVICE_API}/accounts/${encodeURIComponent(props.sessionId)}/companion-exit`, { method: 'PUT', bodyJson: { exit: value ?? null } });
+            setSavedCompanion({ source: view, result });
+          } catch (error) { message.error(errorMessage(error)); } finally { setSavingExit(false); }
+        }} /></label> : null}
+    </> : null}
     {slot ? <FactList facts={[
       { label: 'WhatsApp app', value: appName(slot.app) },
       { label: 'Android user', value: androidUserLabel(slot.androidUser, view.androidUserLabel) },

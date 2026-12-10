@@ -1,3 +1,4 @@
+import { openWorkerBrowser, relayWorkerRequest, serveCompanionEgress, workerSocket } from './companion.mjs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -37,6 +38,10 @@ const protocols = existsSync(engineBundle) ? [1, 2] : [1];
 // The engine runs the private-probe code the console sends with a check (web-viewer-protocol PROBE_RUNNER_FEATURE),
 // and links a logged-out profile with a link code (LINK_CODE_FEATURE).
 const features = protocols.includes(2) ? ['probe-runner', 'link-code'] : [];
+const workerKey = process.env.WABP_COMPANION_WORKER_KEY;
+const workerSlot = Number(process.env.WABP_COMPANION_SLOT);
+const delegated = new Map();
+if (!workerKey) features.push('account-egress');
 let interactive = false;
 let identity;
 
@@ -149,6 +154,7 @@ async function closeBrowser(instance) {
     if (instance.files) await rm(instance.files, { recursive: true, force: true });
     if (instance.home) await rm(instance.home, { recursive: true, force: true });
   })().finally(() => {
+    instance.workerLease?.end();
     browsers.delete(instance.id);
     profiles.delete(instance.profile);
     if (instance.media) interactive = false;
@@ -170,6 +176,29 @@ async function launch(input) {
   // A compatibility check (protocol 2): the engine runs the live journeys, without media.
   const check = input.check === true;
   if (check && (protocol !== 2 || input.media === true)) throw new Error('A check needs protocol 2 and no media');
+  if (!workerKey && input.companion) {
+    const target = workerSocket(shared, input.companion);
+    profiles.add(profile);
+    if (input.media) interactive = true;
+    let id;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (id) delegated.delete(id);
+      profiles.delete(profile);
+      if (input.media) interactive = false;
+    };
+    try {
+      const lease = await openWorkerBrowser(target, input, release);
+      if (released) throw new Error('Account viewer stopped during launch');
+      id = lease.info.id;
+      delegated.set(id, { target, close: lease.close });
+      return lease.info;
+    } catch (error) { release(); throw error; }
+  }
+  if (workerKey && (input.companion?.key !== workerKey || input.companion?.slot !== workerSlot)) throw new Error('Wrong viewer account');
+  if (!workerKey && process.env.WABP_COMPANION_ROUTING === 'enforce') throw new Error('Account route required');
   const instance = { id: randomUUID(), profile, media: input.media === true, protocol, check, peers: new Map(), listeners: new Set() };
   profiles.add(profile);
   if (instance.media) interactive = true;
@@ -365,7 +394,7 @@ async function route(req) {
   if (req.method === 'GET' && req.url === '/health') return { ready: true };
   if (req.method === 'GET' && req.url === '/hello') return hello();
   // A component release refuses to restart a viewer that someone is using.
-  if (req.method === 'GET' && req.url === '/browsers') return { open: browsers.size };
+  if (req.method === 'GET' && req.url === '/browsers') return { open: profiles.size };
   let bytes = 0;
   const chunks = [];
   for await (const chunk of req) {
@@ -374,7 +403,8 @@ async function route(req) {
     chunks.push(chunk);
   }
   const input = bytes ? JSON.parse(Buffer.concat(chunks).toString()) : {};
-  if (req.method === 'POST' && req.url === '/browsers') return launch(input);
+  if (req.method === 'POST' && req.url === '/browsers' && !workerKey) return launch(input);
+  if (req.method === 'POST' && req.url === '/worker/browsers' && workerKey) return launch(input);
   const match = /^\/browsers\/([a-f0-9-]{36})(?:\/peers\/([a-f0-9-]{36}))?$/.exec(req.url);
   const browser = match && browsers.get(match[1]);
   if (!browser) throw new Error('Browser unavailable');
@@ -401,6 +431,21 @@ async function route(req) {
 
 await mkdir(shared, { recursive: true, mode: 0o700 });
 const server = http.createServer((req, res) => {
+  const remote = /^\/browsers\/([a-f0-9-]{36})(?:\/|$)/.exec(req.url);
+  const delegatedBrowser = remote && delegated.get(remote[1]);
+  if (delegatedBrowser) { relayWorkerRequest(delegatedBrowser.target, req, res); return; }
+  if (workerKey && req.method === 'POST' && req.url === '/worker/browsers') {
+    void route(req).then(info => {
+      const browser = browsers.get(info.id);
+      if (!browser) throw new Error('Account browser closed');
+      if (res.destroyed) { void closeBrowser(browser); return; }
+      browser.workerLease = res;
+      res.once('close', () => void closeBrowser(browser));
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      res.write(JSON.stringify(info) + '\n');
+    }).catch(() => { res.writeHead(503); res.end(); });
+    return;
+  }
   const eventRoute = req.method === 'GET' && /^\/browsers\/([a-f0-9-]{36})\/notifications$/.exec(req.url);
   if (eventRoute) {
     const browser = browsers.get(eventRoute[1]);
@@ -427,7 +472,10 @@ if (existsSync(socket)) {
 server.listen(socket);
 await once(server, 'listening');
 await chmod(socket, 0o600);
+const egress = workerKey ? await serveCompanionEgress(process.env.WABP_COMPANION_EGRESS_LISTEN || '/run/wabp-companion-egress/egress.sock') : null;
 async function shutdown() {
+  egress?.close();
+  for (const browser of delegated.values()) browser.close();
   server.close();
   await Promise.allSettled([...browsers.values()].map(closeBrowser));
   process.exit(0);

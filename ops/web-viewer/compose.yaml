@@ -29,6 +29,7 @@ services:
     # WhatsApp Web settings are saved only when Chromium closes normally.
     stop_grace_period: 30s
     environment:
+      WABP_COMPANION_ROUTING: ${WABP_COMPANION_ROUTING:-report}
       WABP_WEB_VIEWER_REVISION: ${WEB_VIEWER_REVISION:?set the component revision}
       # Browsers at once: the console's WhatsApp Web windows (WABP_WHATSAPP_WEB_WINDOWS) plus one
       # for a compatibility check. Raise mem_limit with it: one WhatsApp Web fills ~1 GiB.
@@ -44,10 +45,12 @@ services:
     networks: [wabp]
     volumes:
       - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
+      - { type: volume, source: companion-viewers, target: /run/wabp-web/companions, volume: { nocopy: true } }
       - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
       - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }
 # Created by the WABP release. This service only attaches to them.
 volumes:
+  companion-viewers: { external: true, name: "${WABP_COMPANION_VIEWER_VOLUME:-wabp-companion-viewers-v1}" }
   whatsapp-web-ipc: { external: true, name: whatsapp-bot-platform_whatsapp-web-ipc }
   whatsapp-auth: { external: true, name: topomare-wabp-whatsapp-auth-v1 }
   operator-console-whatsapp-web: { external: true, name: topomare-wabp-operator-console-whatsapp-web-v1 }

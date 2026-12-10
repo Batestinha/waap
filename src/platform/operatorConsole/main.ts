@@ -1,3 +1,4 @@
+import { CompanionRoutes } from './companionRoutes';
 import { WhatsAppWebCompatibilityMonitor } from '../webCompatibility/monitor';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { loadOperatorConsoleConfig } from './config';
@@ -67,6 +68,8 @@ async function main(): Promise<void> {
   // The device also links the accounts' console WhatsApp Web workspaces: operators have no device to scan a QR with.
   // Separate identities and their exits: requests to silver-rabbit-net on the host, beside the device socket.
   const identityChannel = primaryDevice ? IdentityChannel.fromEnv() : null;
+  const companionRoutes = identityChannel ? new CompanionRoutes(prisma, identityChannel) : null;
+  companionRoutes?.start(line => accountRuntimes.appendLauncherLog(line));
   const linkWorkspace: WorkspaceLinker = (sessionId, enterCode, signal, options) => whatsappWeb.linkWorkspace(sessionId, enterCode, signal, options);
   const primaryDeviceOnboarding = primaryDevice
     ? new PrimaryDeviceOnboardingService({
@@ -88,6 +91,7 @@ async function main(): Promise<void> {
       db: prisma,
       device: primaryDevice,
       onboarding: primaryDeviceOnboarding,
+      companions: companionRoutes,
       exits: identityChannel
         ? new PrimaryDeviceExits({ channel: identityChannel, audit: new PrismaAuditLogger(prisma), log: (line) => accountRuntimes.appendLauncherLog(line) })
         : null,
@@ -166,6 +170,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     clearInterval(catalogTimer);
+    companionRoutes?.stop();
     await relinks?.stop();
     dovecote?.stop();
     await compatibility.stop();

@@ -58,6 +58,8 @@ export function primaryDeviceModule(options: { primaryDevice?: boolean } = {}): 
       server.post('/api/v1/primary-device/check', async () => device().startCheck());
       // Where new and moving accounts go: the policy, and one account's own entry.
       server.put('/api/v1/primary-device/placement', async (request) => device().updatePolicy(request.body));
+      server.put('/api/v1/primary-device/accounts/:sessionId/companion-exit', async request =>
+        device().updateCompanionExit(sessionId(request.params), request.body));
       server.put('/api/v1/primary-device/accounts/:sessionId/placement', async (request) =>
         device().updateAccountPlacement(sessionId(request.params), request.body));
       // Exits for identities of their own, for any provider (primaryDeviceExits.ts).

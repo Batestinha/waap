@@ -2869,6 +2869,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	})
 	client := whatsmeow.NewClient(device, waLog.Stdout("Whatsmeow", "WARN", false))
 	if binding != nil {
+		client.PrePairCallback = func(jid types.JID, _, _ string) bool { return s.acceptsCompanionPair(reservation, binding, jid) }
 		if err := configureDesktop(client, binding.slot); err != nil {
 			_ = polls.db.Close()
 			_ = container.Close()
@@ -3175,6 +3176,8 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 	}
 	if s.config.Companion != nil {
 		response.CompanionSlot = s.config.Companion.Slot
+		response.CompanionBinding = s.config.Companion.commitment()
+		response.CompanionRouted = s.config.OutboundHTTP != nil
 	}
 	if client != nil && client.Store != nil {
 		if client.Store.ID != nil {

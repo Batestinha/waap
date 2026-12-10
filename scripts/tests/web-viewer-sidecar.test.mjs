@@ -38,7 +38,7 @@ test('it attaches to existing volumes and network and creates none', () => {
   const names = Object.values({ ...sidecar.volumes, ...sidecar.networks }).map((item) => [item.name, item.external]);
   assert.deepEqual(names.sort(), [
     ['topomare-wabp-operator-console-whatsapp-web-v1', true], ['topomare-wabp-whatsapp-auth-v1', true],
-    ['whatsapp-bot-platform_default', true], ['whatsapp-bot-platform_whatsapp-web-ipc', true]
+    ['wabp-companion-viewers-v1', true], ['whatsapp-bot-platform_default', true], ['whatsapp-bot-platform_whatsapp-web-ipc', true]
   ]);
 });
 
