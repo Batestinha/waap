@@ -80,6 +80,7 @@ export async function routeReplyOrCommand(input: {
   }) => Promise<boolean>) | undefined;
   privateManagedTargetFlow?: Pick<PrivateManagedTargetFlow, 'start'> | undefined;
   /** Whether another of the operator's bots manages this group and answers its commands. */
+  routeGroupCommand?: ((message: NormalizedMessage, command: ParsedCommand, run: (scopeId: string) => Promise<void>) => Promise<boolean>) | undefined;
   leaveCommandToAnotherBot?: ((message: NormalizedMessage, command: ParsedCommand) => Promise<boolean>) | undefined;
   /** When the platform received the message, before plugins handled it. */
   receivedAt?: Date | undefined;
@@ -163,39 +164,43 @@ export async function routeReplyOrCommand(input: {
     return;
   }
 
-  if (message.context === 'group' && await input.leaveCommandToAnotherBot?.(message, parsed.command)) {
-    return;
-  }
-
-  const result = await executeParsedCommand({
-    message,
-    command: parsed.command,
-    actor,
-    commandRouter: input.commandRouter,
-    transport: input.transport,
-    outbox: input.outbox,
-    queue: input.queue,
-    ...(input.scopeId ? { scopeId: input.scopeId } : {}),
-    ...(input.signal ? { signal: input.signal } : {}),
-    ...(input.pluginActionExecutor ? { pluginActionExecutor: input.pluginActionExecutor } : {}),
-    ...(input.pluginManifests ? { pluginManifests: input.pluginManifests } : {})
-  });
-  if (result.privateManagedTargetSelection) {
-    if (!input.privateManagedTargetFlow) {
-      throw new Error('Private managed target selection flow is not configured.');
-    }
-    const t = await resolveFlowReplyTranslator();
-    if (!t) {
-      throw new Error('Private managed target selection translator is not configured.');
-    }
-    await input.privateManagedTargetFlow.start({
+  const command = parsed.command;
+  const run = async (scopeId?: string) => {
+    const result = await executeParsedCommand({
       message,
+      command: command,
       actor,
-      command: parsed.command,
-      selection: result.privateManagedTargetSelection,
-      t
+      commandRouter: input.commandRouter,
+      transport: input.transport,
+      outbox: input.outbox,
+      queue: input.queue,
+      ...(scopeId ? { scopeId } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.pluginActionExecutor ? { pluginActionExecutor: input.pluginActionExecutor } : {}),
+      ...(input.pluginManifests ? { pluginManifests: input.pluginManifests } : {})
     });
+    if (result.privateManagedTargetSelection) {
+      if (!input.privateManagedTargetFlow) {
+        throw new Error('Private managed target selection flow is not configured.');
+      }
+      const t = await resolveFlowReplyTranslator();
+      if (!t) {
+        throw new Error('Private managed target selection translator is not configured.');
+      }
+      await input.privateManagedTargetFlow.start({
+        message,
+        actor,
+        command: command,
+        selection: result.privateManagedTargetSelection,
+        t
+      });
+    }
+  };
+  if (message.context === 'group') {
+    if (await input.routeGroupCommand?.(message, command, run)) return;
+    if (await input.leaveCommandToAnotherBot?.(message, command)) return;
   }
+  await run(input.scopeId);
 }
 
 export async function executeParsedCommand(input: {

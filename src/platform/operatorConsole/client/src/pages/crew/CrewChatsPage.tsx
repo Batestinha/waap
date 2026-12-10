@@ -193,9 +193,11 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
     {(() => {
       const current = selectedChat ? data.bots.map(bot => ({ bot, profile: selectedChat.chat.cells[bot.bindingId]?.profile?.id }))
         : data.bots.map(bot => ({ bot, profile: selectedPerson?.cells[bot.bindingId]?.contexts[0]?.botProfileId }));
-      const actor = current.find(row => row.bot.bindingId === crew.bindingId && row.profile) ?? current.find(row => row.profile);
-      return actor?.profile ? <ContextualTools {...props} target={selectedPerson ? 'person' : selectedChat?.unit?.rootChatId === selectedId && selectedChat.unit.kind === 'COMMUNITY' ? 'community' : 'group'}
-        targetId={selectedId} runtimeBindingId={actor.bot.bindingId} scopeId={actor.profile} /> : null;
+      const target = selectedPerson ? 'person' : selectedChat?.unit?.rootChatId === selectedId && selectedChat.unit.kind === 'COMMUNITY' ? 'community' : 'group';
+      const contexts = current.filter(row => row.profile);
+      return contexts.map(row => <ContextualTools key={row.bot.bindingId + row.profile} {...props} target={target}
+        label={contexts.length > 1 ? `Tools for ${row.bot.name}` : 'Tools'} targetId={selectedId} runtimeBindingId={row.bot.bindingId} scopeId={row.profile!} />);
+
     })()}
     {selectedChat?.unit?.id ? <Button type="link" onClick={() => navigate(withQueryParams(unitsPath, { unitId: selectedChat.unit!.id!, runtimeBindingId: crew.bindingId }))}>
       Open {selectedChat.unit.kind === 'COMMUNITY' ? 'community' : 'group'} page</Button> : null}

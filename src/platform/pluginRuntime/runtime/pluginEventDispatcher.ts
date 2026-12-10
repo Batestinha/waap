@@ -207,6 +207,7 @@ export interface PluginEventDispatcherDeps {
   deleteMessage?: NonNullable<PluginRuntimeContext['deleteMessage']> | undefined;
   setGroupSubject?: NonNullable<PluginRuntimeContext['setGroupSubject']> | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
+  crewCollectionFor?: ((plugin: BotPlugin) => NonNullable<PluginRuntimeContext['crewCollection']>) | undefined;
   contactCapabilitiesFor?: ((plugin: BotPlugin) => NonNullable<PluginRuntimeContext['contacts']>) | undefined;
   privateDeliveryStatusFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryStatus) | undefined;
   privateDeliveryEstimateFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryEstimate) | undefined;
@@ -663,15 +664,20 @@ export class PluginEventDispatcher {
     return this.runtimeContext(plugin);
   }
 
+  private async operationalGroupScopes(chatId: string) {
+    const routes = await this.deps.assignments?.routes(chatId);
+    return routes?.map(route => ({ scopeId: route.scopeId, botProfileId: route.botProfileId,
+      groupId: route.groupId, groupWid: route.groupWid, managementMode: route.managementMode, operationalRoute: route }));
+  }
+
   async dispatchMessage(input: DispatchPluginMessageInput): Promise<void> {
     const actor = await this.resolveMessageActor(input);
     if (input.message.context === 'private') {
       await this.dispatchPrivateMessage(input, actor);
       return;
     }
-    const routed = await this.deps.assignments?.routes(input.message.chatId);
-    const scopes = routed ? routed.map(route => ({ scopeId: route.scopeId, botProfileId: route.botProfileId,
-      groupId: route.groupId, groupWid: route.groupWid, managementMode: route.managementMode, operationalRoute: route })) : await this.resolveGroupScopes(input.message.chatId);
+    const routed = await this.operationalGroupScopes(input.message.chatId);
+    const scopes = routed ?? await this.resolveGroupScopes(input.message.chatId);
     await this.dispatchToPlugins({
       subscription: 'message',
       hookName: 'onMessage',
@@ -840,7 +846,7 @@ export class PluginEventDispatcher {
       ? input.event.timestamp
       : receivedAt;
     const botIdentityIds = [...new Set(input.botIdentityIds.map((identityId) => identityId.trim()).filter(Boolean))];
-    const scopes = await this.resolveGroupScopes(input.event.chatId);
+    const scopes = await this.operationalGroupScopes(input.event.chatId) ?? await this.resolveGroupScopes(input.event.chatId);
     const affectedIdentityIds = affectedIdentities.map((identity) => identity.identityId);
     if (input.event.action === 'membership_request') {
       // Attribute names only: they show what WhatsApp reports about a request without logging who.
@@ -863,6 +869,7 @@ export class PluginEventDispatcher {
     await this.dispatchToPlugins({
       subscription: 'participant.change',
       hookName: 'onParticipantChange',
+      workKey: 'participant:' + input.event.id,
       scopes,
       ...(actorIdentity ? { actorIdentityId: actorIdentity.identityId } : {}),
       buildEvent: (plugin, scope): PluginParticipantChangeEvent => ({
@@ -1136,6 +1143,7 @@ export class PluginEventDispatcher {
     targetJobName?: string | undefined;
     throwOnHookError?: boolean | undefined;
     sourceMessage?: NormalizedMessage | undefined;
+    workKey?: string | undefined;
     /** Plugins another crew bot handles this for. */
     skipPluginIds?: ReadonlySet<string> | undefined;
     buildEvent(plugin: BotPlugin, scope: DispatchScope): Event;
@@ -1201,8 +1209,8 @@ export class PluginEventDispatcher {
         }
         const route = scope.operationalRoute;
         const assignments = this.deps.assignments;
-        const lease = assignments && route && input.sourceMessage
-          ? await assignments.lease(route, crewMessageWorkKey(`message:${pluginId}`, input.sourceMessage)) : null;
+        const workKey = input.sourceMessage ? crewMessageWorkKey(`message:${pluginId}`, input.sourceMessage) : input.workKey && `${input.workKey}:${pluginId}`;
+        const lease = assignments && route && workKey ? await assignments.lease(route, workKey) : null;
         if (route && (!lease || !assignments || !await assignments.begin(route, lease))) continue;
         try {
           if (configResolution?.kind === 'invalid-config') {
@@ -1494,6 +1502,7 @@ export class PluginEventDispatcher {
       logger: this.deps.logger.child({ pluginId }),
       audit: this.deps.audit,
       dataStore: this.deps.dataStoreFactory?.(pluginId) ?? new PrismaPluginDataStore(pluginId),
+      ...(plugin.manifest.crewCollection && this.deps.crewCollectionFor ? { crewCollection: this.deps.crewCollectionFor(plugin) } : {}),
       ...(this.deps.contactCapabilitiesFor ? { contacts: this.deps.contactCapabilitiesFor(plugin) } : {}),
       ephemeralStore: this.deps.ephemeralStoreFactory?.(pluginId) ?? new MemoryPluginEphemeralStore(pluginId),
       ...(this.deps.mediaStoreFactory ? { mediaStore: this.deps.mediaStoreFactory(pluginId) } : {}),

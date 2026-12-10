@@ -15,7 +15,7 @@ function toolPages(props: Pick<RoutedPageProps, 'manifest'>): OperatorConsolePag
 }
 
 export function ContextualTools(props: Pick<RoutedPageProps, 'manifest' | 'refreshKey' | 'onAuthLost'> & {
-  target: ConsoleToolTarget; targetId: string; runtimeBindingId: string; scopeId: string;
+  label?: string; target: ConsoleToolTarget; targetId: string; runtimeBindingId: string; scopeId: string;
 }): ReactElement | null {
   const location = useLocation();
   const candidates = toolPages(props).filter(page => asArray(page.rendererOptions?.targets).includes(props.target));
@@ -24,7 +24,7 @@ export function ContextualTools(props: Pick<RoutedPageProps, 'manifest' | 'refre
     props.refreshKey, props.onAuthLost);
   const links = candidates.filter(page => scope.data?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === page.rendererOptions?.pluginId));
   if (!links.length) return null;
-  return <section aria-label="Tools"><Typography.Title level={5}>Tools</Typography.Title><Space wrap>{links.map(page =>
+  return <section aria-label={props.label ?? 'Tools'}><Typography.Title level={5}>{props.label ?? 'Tools'}</Typography.Title><Space wrap>{links.map(page =>
     <Link key={page.id} to={withQueryParams(page.path, { target: props.target, targetId: props.targetId, scopeId: props.scopeId,
       runtimeBindingId: props.runtimeBindingId, returnTo: location.pathname + location.search })}>{page.title}</Link>
   )}</Space></section>;

@@ -404,7 +404,7 @@ describe('operator console', () => {
         ])
       },
       runtimeContext: 'single-required',
-      workspace: {id:'settings'}
+      workspace: { id: 'accounts' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-governor-status')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('whatsapp-sessions');

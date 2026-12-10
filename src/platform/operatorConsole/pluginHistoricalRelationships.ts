@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { historicalChatRelationshipsSchema } from '../../../packages/plugin-sdk/src/operator-console-tools';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
 
-type Fact = { chatId: string; formerParentChatId: string | null; formerUnitId: string | null; formerRelationOwner: string | null };
+type Fact = { dismantledAt: Date; chatId: string; formerParentChatId: string | null; formerUnitId: string | null; formerRelationOwner: string | null };
 type Group = { chatId: string; scopes: Array<{ id: string }> };
 type Db = Pick<PrismaClient, 'pluginInstallation' | 'pluginInstance' | 'unit'>;
 

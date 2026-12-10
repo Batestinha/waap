@@ -117,6 +117,7 @@ export interface PluginRuntimeContext {
   assistantPersonality?: import('../../nlAssistant/personalityStore').AssistantPersonalityStore | undefined;
   polls?: import('../../../../packages/plugin-sdk/src/host-polls').HostPolls | undefined;
   privatePolls?: import('../../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls | undefined;
+  crewCollection?: import('../../../../packages/plugin-sdk/src/data-store').PluginCrewCollection | undefined;
   contacts?: import('../../../../packages/plugin-sdk/src/contacts').PluginContactCapabilities | undefined;
   identityAccess?: import('../../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;

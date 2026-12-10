@@ -59,7 +59,12 @@ export function createPaceOutlook(deps: PaceOutlookDeps): PaceOutlookReader {
       ? deps.messagePace.peek(accountId)
       : deps.messagePace.update(accountId, (current) => ({ state: current, result: current })))
       .catch(() => emptyPrivateMessageSafetyState());
-    return messageOutlook(state, policy, paceClass as 'groupMessage' | 'privateKnown' | 'privateNew', queued, calls, now);
+    const forecast = messageOutlook(state, policy, paceClass as 'groupMessage' | 'privateKnown' | 'privateNew', queued, calls, now);
+    if (paceClass !== 'privateNew') return forecast;
+    // A first private contact consumes both buckets, as the eventual send does.
+    const allPrivate = Math.max(queued, await deps.queued?.(accountId, 'privateKnown') ?? 0);
+    const shared = messageOutlook(state, policy, 'privateKnown', allPrivate, calls, now);
+    return { ...forecast, startAt: Math.max(forecast.startAt, shared.startAt), doneAt: Math.max(forecast.doneAt, shared.doneAt) };
   };
 }
 

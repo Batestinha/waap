@@ -58,7 +58,7 @@ export function OperatorLayout(props: {
     const previous = positions.current.get(key) ?? 0;
     element.scrollTop = previous;
     const child = element.lastElementChild;
-    const observer = previous && child && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+    const observer: ResizeObserver | undefined = previous > 0 && child && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
       element.scrollTop = previous;
       if (element.scrollTop >= previous) observer?.disconnect();
     }) : undefined;

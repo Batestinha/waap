@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { crewRoleOf, readCrews } from '../../governance/crews/crewRegistry';
 import type { PrismaClient } from '@prisma/client';
 import type { PluginContactCapabilities, PluginContactSnapshot } from '../../../../packages/plugin-sdk/src/contacts';
 import type { PluginManifest } from '../manifest';
@@ -19,6 +21,8 @@ async function serialized<T>(account: object, run: () => Promise<T>): Promise<T>
 
 export function createPluginContactCapabilities(input: {
   db: Pick<PrismaClient, 'botProfile' | 'auditLog'> & Partial<Pick<PrismaClient, 'unit'>>;
+  crewDb?: PrismaClient;
+  bindingId?: string;
   accountId: string;
   manifest: PluginManifest;
   scopes: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'> & Partial<Pick<PluginScopeResolver, 'scopesAreUnits'>>;
@@ -56,6 +60,39 @@ export function createPluginContactCapabilities(input: {
   };
   return {
     inspect,
+    ...(input.crewDb && input.bindingId && input.manifest.crewCollection ? {
+      async savedPage(scopeId: string, after?: string) {
+        await authorize(scopeId);
+        const rows = await input.crewDb!.whatsAppAccountContact.findMany({ where: { whatsAppAccountId: input.accountId, active: true,
+          ...(after ? { id: { gt: after } } : {}), displayName: { not: null } }, orderBy: { id: 'asc' }, take: 100,
+          select: { id: true, wid: true, displayName: true } });
+        return rows.map(row => ({ id: row.id, wid: row.wid, name: row.displayName! }));
+      },
+      async receiveShared(scopeId: string, itemId: string, revision: number) {
+        return serialized(input.transport, async () => {
+          await authorize(scopeId);
+          const db = input.crewDb!;
+          const members = await readCrews(db);
+          const membership = crewRoleOf(members, input.bindingId!);
+          if (!membership) return 'preserved' as const;
+          const item = await db.pluginCrewItem.findFirst({ where: { id: itemId, crewId: membership.crew.id, pluginId: input.manifest.pluginId, revision, deleted: false } });
+          if (!item || crewRoleOf(members, item.sourceBindingId)?.crew.id !== membership.crew.id) return 'preserved' as const;
+          const data = z.object({ kind: z.literal('saved-contact'), wid: z.string().max(200), name: z.string().trim().min(1).max(255) }).parse(item.value);
+          const source = await db.runtimeBinding.findUniqueOrThrow({ where: { id: item.sourceBindingId }, select: { whatsAppAccountId: true } });
+          const confirmed = await db.whatsAppAccountContact.findFirst({ where: { whatsAppAccountId: source.whatsAppAccountId, wid: data.wid, active: true, displayName: data.name }, select: { id: true } });
+          if (!confirmed) return 'retry' as const;
+          const [current] = await inspect(scopeId, [data.wid]);
+          if (!current) return 'retry' as const;
+          const self = await input.transport.getCurrentBotWid();
+          if (!self || (await input.resolve(self)).identityId === current.identityId) return 'preserved' as const;
+          if (current.contactName) return current.contactName === data.name ? 'confirmed' as const : 'preserved' as const;
+          if (crewRoleOf(await readCrews(db), input.bindingId!)?.crew.id !== membership.crew.id) return 'retry' as const;
+          await input.actions.execute({ pluginId: input.manifest.pluginId, manifest: input.manifest, scopeId,
+            action: { type: 'contact.saveToAddressBook', wid: current.wid, contactName: data.name, reason: 'Shared contact from a crew member', abortBatchOnFailure: true } });
+          return (await inspect(scopeId, [data.wid]))[0]?.contactName === data.name ? 'confirmed' as const : 'retry' as const;
+        });
+      }
+    } : {}),
     async readSaveReceipts(scopeId) {
       await authorize(scopeId);
       return input.db.auditLog.findMany({ where: { scopeId, action: 'plugin.action.executed',

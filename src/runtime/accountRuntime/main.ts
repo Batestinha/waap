@@ -1,3 +1,5 @@
+import { pluginCrewCollection } from '../../platform/pluginRuntime/runtime/pluginCrewCollection';
+import { queuedMessageCounts } from '../../platform/transport/queuedPace';
 import { reserveCompanion } from '../../platform/whatsapp/companion';
 import { OperationalAssignments } from '../../platform/governance/crews/operationalAssignments';
 import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
@@ -473,12 +475,14 @@ async function main(): Promise<void> {
   };
   const paceOutlook = createPaceOutlook({
     groupPace: crewGroupPace,
+    queued: queuedMessageCounts(prisma),
     messagePace: privateMessageSafetyStore,
     groupCooldown: crewGroupCooldown.store,
     groupPolicy: (accountId) => crewPolicyFor(accountId).group,
     messagePolicy: (accountId) => crewPolicyFor(accountId).message
   });
   // Bot Profiles v2: which crew bot does the work of a chat several of them act in (crew order or synergetic).
+  const assignments = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook);
   const crewWork = new CrewWorkArbiter(prisma, config.RUNTIME_BINDING_ID, { paceOutlook });
   const crewWorkQueues = createPaceEnqueue(config);
   const crewPrivateDelivery = new CrewPrivateDelivery({
@@ -1423,7 +1427,7 @@ async function main(): Promise<void> {
   pluginEventDispatcher = new PluginEventDispatcher({
     scopeSettings,
     crewWork,
-    assignments: new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook),
+    assignments,
     privateContexts,
     askPrivateContext: async (input) => {
       const locale = await i18n.resolveLocale({ message: input.message, actor: input.actor });
@@ -1438,8 +1442,10 @@ async function main(): Promise<void> {
     commandDiscovery,
     messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),
     hostPollsFor,
+    crewCollectionFor: plugin => pluginCrewCollection(prisma, config.RUNTIME_BINDING_ID, plugin.manifest.pluginId,
+      scopeId => scopeSettings.isEnabled(plugin.manifest.pluginId, scopeId)),
     contactCapabilitiesFor: plugin => createPluginContactCapabilities({
-      db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
+      db: prisma, crewDb: prisma, bindingId: config.RUNTIME_BINDING_ID, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
       scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
       enabledFor: scopeId => scopeSettings.isEnabled(plugin.manifest.pluginId, scopeId),
       resolve: wid => identityAddresses.resolveStableIdentity(wid),
@@ -3138,7 +3144,7 @@ async function main(): Promise<void> {
       commandContext: () => pluginCommandContextFor(plugin, assistantTools),
       runtimeContext: () => pluginEventDispatcher.runtimeContextForPlugin(plugin.manifest.pluginId),
       contacts: createPluginContactCapabilities({
-        db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
+        db: prisma, crewDb: prisma, bindingId: config.RUNTIME_BINDING_ID, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
         scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
         enabledFor: scopeId => scopeSettings.isEnabled(plugin.manifest.pluginId, scopeId),
         resolve: wid => identityAddresses.resolveStableIdentity(wid),
@@ -3701,6 +3707,8 @@ async function main(): Promise<void> {
               pluginActionExecutor,
               pluginManifests: loadedPluginManifests,
               privateManagedTargetFlow,
+              routeGroupCommand: (message, command, run) => assignments.command(message.chatId, router.pluginOfCommand(command),
+                crewMessageWorkKey('command', message), run),
               leaveCommandToAnotherBot: async (groupMessage, command) => {
                 try {
                   const left = await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: groupMessage.chatId });

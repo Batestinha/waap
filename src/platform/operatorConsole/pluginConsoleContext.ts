@@ -34,6 +34,7 @@ export function createPluginConsoleContext(input: {
   const scopes = new PluginConsoleScopeDirectory(input.db, input.runtime.whatsAppAccountId, profilesMode);
   const groups = new PluginConsoleGroupDirectory(input.db, input.runtime, profilesMode);
   const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId, undefined, profilesMode);
+  const settingsId = (id: string) => input.tool && input.tool.domainId === id ? input.tool.profileId : id;
   const assertScope = async (scopeId: string) => {
     if (!await consoleScopeExists(input.db, input.runtime.whatsAppAccountId, scopeId, (await profilesMode()).v2)) throw forbidden('Bot Profile not found.', 404);
   };
@@ -54,6 +55,7 @@ export function createPluginConsoleContext(input: {
     if (input.declaration.access !== 'mutation') throw forbidden('This console operation is read-only.');
   };
   const read = async (scopeId: string) => {
+    scopeId = settingsId(scopeId);
     await assertScope(scopeId);
     return input.db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId: input.manifest.pluginId, botProfileId: scopeId } },
       select: { id: true, configJson: true, updatedAt: true } });
@@ -70,8 +72,23 @@ export function createPluginConsoleContext(input: {
       assertOperator, assertMutation, actorWid: input.actorWid, scopes, groups }) } : {}),
     ...(input.mediaStore ? { mediaStore: input.mediaStore } : {}),
     assertScope,
-    localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(scopeId); },
-    clockFor: async scopeId => { await assertScope(scopeId); return clockFor(scopeId); },
+    async targetsForProfile(profileId) {
+      profileId = settingsId(profileId);
+      assertOperator();
+      await assertScope(profileId);
+      if (!await input.manager.isEnabled(input.manifest.pluginId, profileId)) return [];
+      const rows = await input.db.groupRegistry.findMany({ where: { runtimeBindingId: input.runtime.runtimeBindingId, enrollmentStatus: 'ENROLLED',
+        standsAside: false, chatProfiles: { some: { botProfileId: profileId } } }, select: { chatId: true, displayName: true,
+        communityMetadata: { select: { isCommunity: true } }, chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true } } } });
+      const visible = rows.filter(row => row.chatProfiles[0]?.botProfileId === profileId);
+      const units = (await profilesMode()).v2 && visible.length ? await input.db.unitChat.findMany({ where: { chatId: { in: visible.map(row => row.chatId) } },
+        select: { chatId: true, unitId: true } }) : [];
+      const domain = new Map(units.map(row => [row.chatId, row.unitId]));
+      return visible.map(row => ({ chatId: row.chatId, name: row.displayName ?? row.chatId,
+        domainId: domain.get(row.chatId) ?? profileId, kind: row.communityMetadata?.isCommunity ? 'community' : 'group' }));
+    },
+    localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(settingsId(scopeId)); },
+    clockFor: async scopeId => { await assertScope(scopeId); return clockFor(settingsId(scopeId)); },
     openDatabases() {
       const registry = createPluginDatabaseRegistry({ rootDir: input.databaseRoot,
         whatsAppAccountId: input.runtime.whatsAppAccountId, pluginId: input.manifest.pluginId,
@@ -80,17 +97,20 @@ export function createPluginConsoleContext(input: {
       return registry;
     },
     configuration: {
-      enabled: async scopeId => { await assertScope(scopeId); return input.manager.isEnabled(input.manifest.pluginId, scopeId); },
+      enabled: async scopeId => { await assertScope(scopeId); return input.manager.isEnabled(input.manifest.pluginId, settingsId(scopeId)); },
       read,
       resolve: async scopeId => {
+        scopeId = settingsId(scopeId);
         await assertScope(scopeId);
         return (await input.manager.resolveConfig(input.manifest.pluginId, scopeId)).config as Record<string, unknown>;
       },
       configure: async (scopeId, config) => {
+        scopeId = settingsId(scopeId);
         assertMutation(); await assertScope(scopeId);
         await input.manager.configure(input.manifest.pluginId, scopeId, config);
       },
       compareAndSet: async (scopeId, expected, config) => {
+        scopeId = settingsId(scopeId);
         assertMutation();
         if (!config || typeof config !== 'object' || Array.isArray(config)) throw forbidden('Plugin configuration must be an object.', 400);
         const current = await read(scopeId);

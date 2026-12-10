@@ -25,17 +25,17 @@ export async function resolvePluginToolInvocation(db: Db, runtime: Runtime, plug
   let domainId = profileId;
   if (target === 'group' || target === 'community') {
     const group = await db.groupRegistry.findUnique({ where: { runtimeBindingId_chatId: { runtimeBindingId: runtime.runtimeBindingId, chatId: targetId } },
-      select: { communityMetadata: { select: { isCommunity: true } }, chatProfiles: { select: { botProfileId: true } } } });
-    if (!group || Boolean(group.communityMetadata?.isCommunity) !== (target === 'community') || !group.chatProfiles.some(link => link.botProfileId === profileId)) deny('The chat is outside this profile.');
+      select: { communityMetadata: { select: { isCommunity: true } }, enrollmentStatus: true, standsAside: true, chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true } } } });
+    if (!group || Boolean(group.communityMetadata?.isCommunity) !== (target === 'community') || group.enrollmentStatus !== 'ENROLLED' || group.standsAside || group.chatProfiles[0]?.botProfileId !== profileId) deny('The chat is outside this profile.');
     domainId = (await db.unitChat.findUnique({ where: { chatId: targetId }, select: { unitId: true } }))?.unitId ?? profileId;
   } else if (target === 'person') {
     const known = await db.waChat.findUnique({ where: { runtimeBindingId_chatId: { runtimeBindingId: runtime.runtimeBindingId, chatId: targetId } }, select: { context: true } });
     const contact = known?.context === 'PRIVATE' || await db.whatsAppAccountContact.findFirst({ where: { whatsAppAccountId: runtime.whatsAppAccountId, wid: targetId, active: true }, select: { id: true } })
       || await db.identityAccessRecord.findFirst({ where: { runtimeBindingId: runtime.runtimeBindingId, active: true, identity: { OR: [{ wid: targetId }, { aliases: { some: { wid: targetId } } }] } }, select: { id: true } });
     if (!contact) deny('This person is outside the account directory.');
-    domainId = targetId;
+    domainId = profileId;
   } else if (target === 'account' && targetId !== runtime.whatsAppAccountId || target === 'profile' && targetId !== profileId ||
       target === 'installation' && targetId !== 'installation') deny('Target does not match the selected context.');
   const toolContext: ConsoleToolContext = { target: target as ConsoleToolTarget, targetId, profileId, domainId };
-  return { payload, toolContext };
+  return { payload: { ...payload, scopeId: domainId }, toolContext };
 }

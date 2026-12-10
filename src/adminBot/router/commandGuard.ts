@@ -1,6 +1,6 @@
 import { SubownerStatus, type PrismaClient } from '@prisma/client';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../platform/governance/units/privateContextResolver';
-import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
+import { currentScopeClockContext, withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import { UnitResolver } from '../../platform/governance/units/unitResolver';
 import { usableUnitWhere } from '../../platform/governance/units/sharedProfiles';
 import { prisma } from '../../platform/db/prisma';
@@ -538,6 +538,12 @@ export class CommandGuard {
       return { scopeId: globalScope?.id };
     }
 
+    const invocation = context.scopeId && currentScopeClockContext(context.scopeId);
+    if (context.scopeId && invocation && invocation.botProfileId && invocation.groupWid === context.message.chatId) {
+      const group = await this.db.groupRegistry.findFirst({ where: { chatId: context.message.chatId, runtimeBindingId: this.runtimeBindingId,
+        enrollmentStatus: 'ENROLLED', standsAside: false }, select: { id: true, managementMode: true } });
+      if (group) return { scopeId: context.scopeId, groupWid: context.message.chatId, groupId: group.id, managementMode: group.managementMode };
+    }
     const resolvedScopes = await this.scopeResolver.resolveGroupScopes(context.message.chatId);
     const resolved = context.scopeId
       ? resolvedScopes.find((scope) => scope.scopeId === context.scopeId)

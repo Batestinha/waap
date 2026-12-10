@@ -1,3 +1,4 @@
+import { copyProfileArchiveSettings } from '../../chatArchive/archivePolicyTransfer';
 import { assignChatProfile, type ChatSelection } from '../crews/chatAssignments';
 import { readProfilesMode } from '../units/unitResolver';
 import {
@@ -392,7 +393,10 @@ export class ScopeDuplicationService {
         }
       }
 
-      if (input.copyArchivePolicy) {
+      if (input.copyArchivePolicy && input.assignTo) {
+        counts.archiveScopePolicies = Number(await copyProfileArchiveSettings(tx, transactionSource.whatsAppAccountId,
+          transactionSource.id, this.whatsAppAccountId, destination.id));
+      } else if (input.copyArchivePolicy) {
         const archiveCopy = remapArchivePolicy(
           context.archivePolicy,
           transactionSource.id,

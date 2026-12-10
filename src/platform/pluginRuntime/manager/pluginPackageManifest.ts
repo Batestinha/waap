@@ -366,6 +366,7 @@ export const pluginPackageManifestSchema = z.object({
   workflowActions: z.array(workflowActionDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).optional(),
   integrations: z.array(pluginIntegrationSchema).optional(),
+  crewCollection: z.boolean().optional(),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   dataVersion: z.string().min(1).optional(),
@@ -643,6 +644,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     workflowActions: packageManifest.workflowActions,
     dependencies: packageManifest.dependencies,
     integrations: packageManifest.integrations,
+    crewCollection: packageManifest.crewCollection,
     databases: packageManifest.databases,
     ownedData: packageManifest.ownedData,
     dataVersion: packageManifest.dataVersion,
@@ -768,6 +770,7 @@ export function assertRuntimeManifestMatchesPackage(
     if (problem) throw new Error(`Runtime plugin manifest: ${problem}`);
   }
   compareJson('integrations', runtimeManifest.integrations, packageManifest.integrations);
+  compareJson('crewCollection', runtimeManifest.crewCollection, packageManifest.crewCollection);
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
