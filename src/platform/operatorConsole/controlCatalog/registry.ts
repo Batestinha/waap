@@ -1513,8 +1513,9 @@ export function validateValue(descriptor: ControlDescriptor, value: unknown): un
   const schema = descriptor.schema;
   if (schema.type === 'boolean') return z.boolean().parse(value);
   // 12-10: an object control (a localized text, saved whole by a structured list's shared field) is checked by its owner's schema.
+  // A localized text may also be a plain string (one text for every language), as object controls took before #368.
   if (schema.type === 'object') {
-    if (!isRecord(value)) throw httpError(400, `${descriptor.label} must be an object.`);
+    if (!isRecord(value) && typeof value !== 'string') throw httpError(400, `${descriptor.label} must be a text or an object.`);
     return value;
   }
   if (schema.type === 'number') {
