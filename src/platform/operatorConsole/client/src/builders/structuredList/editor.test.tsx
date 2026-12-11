@@ -87,7 +87,8 @@ it('shows only questions reached by the sample, in conversation order', () => {
     { token: 'style', label: 'Type', valueType: 'enum' as const, options: [{ value: 'Hike', label: 'Hike' }, { value: 'Travel', label: 'Travel' }] },
     { token: 'place', label: 'Place' }, { token: 'providerFlag', label: 'Provider flag', valueType: 'boolean' as const }
   ];
-  const tokens = (style: string) => [...sampleQuestions(layout.view.stages, profile(), variables, { style: { value: style, available: true } })];
+  const { stages } = layout.view;
+  const tokens = (style: string) => [...sampleQuestions(stages, profile(), variables, { style: { value: style, available: true } })];
   expect(tokens('Hike')).toEqual(['style', 'date']);
   expect(tokens('Travel')).toEqual(['style', 'date', 'place', 'bus']);
 });
