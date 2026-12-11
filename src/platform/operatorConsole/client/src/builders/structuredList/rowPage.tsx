@@ -6,6 +6,19 @@ import { useLocation, useNavigate } from 'react-router-dom';
 export type RowSelection = { stage: string; step?: number | undefined };
 interface RowPageEntry { owner: string; stage: string; step: number; rowId: string }
 
+/** An overflowing wrapper with visible overflow leaves scrolling to an ancestor. */
+export function rowScrollPositions(target: HTMLElement): Array<[HTMLElement, number]> {
+  const positions: Array<[HTMLElement, number]> = [];
+  const doc = target.ownerDocument;
+  for (let node: HTMLElement | null = target; node; node = node.parentElement) {
+    const hasRange = node.scrollHeight > node.clientHeight;
+    const overflow = hasRange ? doc.defaultView?.getComputedStyle(node).overflowY : undefined;
+    const canScroll = hasRange && (node.scrollTop !== 0 || overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay');
+    if (node === doc.scrollingElement || canScroll) positions.push([node, node.scrollTop]);
+  }
+  return positions;
+}
+
 /** The list and the detail share their caller's draft. Only the drill-down gets a history entry. */
 export function RowPage(props: {
   owner: string; selection: RowSelection; focusNonce?: number | undefined; focusInRow: boolean;
@@ -30,10 +43,8 @@ export function RowPage(props: {
     if (!selected) {
       const target = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-step-position]') ?? [])
         .find(node => node.dataset.stepPosition === JSON.stringify([next.stage, next.step]));
-      const scroll: Array<[HTMLElement, number]> = [];
-      for (let node: HTMLElement | null = target ?? list.current; node; node = node.parentElement) {
-        if (node === document.scrollingElement || node.scrollHeight > node.clientHeight) scroll.push([node, node.scrollTop]);
-      }
+      const start = target ?? list.current;
+      const scroll = start ? rowScrollPositions(start) : [];
       origin.current = { target, top: target?.getBoundingClientRect().top, scroll };
     }
     if (selected?.stage === next.stage && selected.step === next.step) return;
@@ -64,17 +75,25 @@ export function RowPage(props: {
       for (const [node, top] of scroll) node.scrollTo({ top, behavior: 'instant' });
       // Returning from detail can reflow previews above this row as capabilities or fonts settle.
       // Preserve the row's position in the viewport until the operator resumes interacting.
-      const scroller = scroll[0]?.[0];
-      if (target && top !== undefined && scroller && list.current) {
+      if (target && top !== undefined && scroll.length && list.current) {
         const align = () => {
-          const shift = target.getBoundingClientRect().top - top;
-          if (Math.abs(shift) > 1) scroller.scrollBy({ top: shift, behavior: 'instant' });
+          for (const [scroller] of scroll) {
+            const shift = target.getBoundingClientRect().top - top;
+            if (Math.abs(shift) <= 1) break;
+            scroller.scrollBy({ top: shift, behavior: 'instant' });
+          }
         };
         align();
         const observer = new ResizeObserver(align);
         observer.observe(list.current);
-        const stop = () => { observer.disconnect(); events.abort(); window.clearTimeout(timer); };
+        // Native history can restore the document after React commits, without resizing the list.
+        let frame = window.requestAnimationFrame(align);
         const events = new AbortController();
+        window.addEventListener('scroll', () => {
+          window.cancelAnimationFrame(frame);
+          frame = window.requestAnimationFrame(align);
+        }, { capture: true, passive: true, signal: events.signal });
+        const stop = () => { observer.disconnect(); events.abort(); window.cancelAnimationFrame(frame); window.clearTimeout(timer); };
         for (const name of ['pointerdown', 'wheel', 'touchstart', 'keydown']) window.addEventListener(name, stop, { capture: true, signal: events.signal });
         const timer = window.setTimeout(stop, 800);
         wasOpen.current = false;
