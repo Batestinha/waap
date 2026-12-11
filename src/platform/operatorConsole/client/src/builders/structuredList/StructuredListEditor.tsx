@@ -217,29 +217,37 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const sampleVariables = useMemo(() => capabilities === emptyCapabilities && priorSampleCaps
     ? itemVariables(sites, priorSampleCaps) : variables, [capabilities, priorSampleCaps, sites, variables]);
 
-  const save = async (edited = draft, explicit = false, sharedEdited = sharedDraft): Promise<boolean> => {
-    const next = prepareListForSave(edited, source, stored, idPath, allFields);
+  const savingRequest = useRef<{ draft: Item[]; shared: Item; result: Promise<boolean> } | undefined>(undefined);
+  const save = (): Promise<boolean> => {
+    const pending = savingRequest.current;
+    if (pending) return pending.draft === draft && pending.shared === sharedDraft ? pending.result : Promise.resolve(false);
+    const next = prepareListForSave(draft, source, stored, idPath, allFields);
     let nextConfig: Item = { ...props.config, [configPath]: next };
     const paths = new Set([configPath]);
     // Shared values go to the control that owns them, in the same save.
     for (const field of sharedFields) {
       const owner = sharedFieldControlPath(props, field.path);
       if (!owner) continue;
-      nextConfig = structuredSet(nextConfig, field.path, structuredGet(sharedEdited, field.path));
+      nextConfig = structuredSet(nextConfig, field.path, structuredGet(sharedDraft, field.path));
       paths.add(owner);
     }
-    setSaving(true); sent.current = edited; sharedSent.current = sharedEdited;
-    try {
-      await props.onConfigSaved(asRecord(preserveLocalizedTextTree(nextConfig, props.config)),
-        explicit ? `${layout.item.noun} saved.` : '', { reloadControls: false, changedConfigPaths: [...paths] });
-      setError(''); setServerIssues([]); return true;
-    } catch (reason) {
+    setSaving(true); sent.current = draft; sharedSent.current = sharedDraft;
+    const result = Promise.resolve().then(() => props.onConfigSaved(asRecord(preserveLocalizedTextTree(nextConfig, props.config)),
+      '', { reloadControls: false, changedConfigPaths: [...paths] })).then(() => {
+      setError(''); setServerIssues([]);
+      return true;
+    }, (reason: unknown) => {
       sent.current = undefined; sharedSent.current = undefined;
       const issues = refusedIssues(reason);
       setServerIssues(issues);
       setError(issues.length ? issues[0]!.message : errorMessage(reason));
       return false;
-    } finally { setSaving(false); }
+    }).finally(() => {
+      savingRequest.current = undefined;
+      setSaving(false);
+    });
+    savingRequest.current = { draft, shared: sharedDraft, result };
+    return result;
   };
   // Field edits save on their own once typing pauses; new entries, refused drafts and drafts the check holds wait.
   const ready = dirty && !saving && !error && !newEntries && !blocking.length;
@@ -337,7 +345,6 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         </Space> }))} />;
   }
   const statusIssues: DraftIssue[] = error ? located : blocking;
-  // The bar sits beside the list, not inside it, so it can stay at the bottom of the screen while the list scrolls.
   return <StructuredEditorContext.Provider value={context}><div className="structured-list-frame">
     <Space direction="vertical" size="middle" className="full-width structured-list-editor">
       <Space wrap className="structured-list-items">
@@ -359,23 +366,18 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         {item ? <Popconfirm title={`Remove this ${noun}?`} description="Its settings are removed with it." onConfirm={remove}>
           <Button danger icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
       </Space>
-      {body}
-    </Space>
-    {dirty || saving || error || blocking.length ? <div className="structured-list-savebar">
+      <StructuredListSaveStrip dirty={dirty} saving={saving} failed={Boolean(error)} blocked={blocking.length > 0}
+        onSave={() => void save()} onDiscard={() => { edit(() => source); setSharedDraft(sharedSource); }} />
       {error ? <Alert type="error" showIcon message="Not saved. Your changes are kept."
         description={statusIssues.length ? <IssueList issues={statusIssues} layout={layout} draft={draft} onGoTo={goTo} /> : error} /> : null}
       {!error && blocking.length ? <Alert type="warning" showIcon
         message={blocking.length === 1 ? 'One field needs attention before this saves.' : `${blocking.length} fields need attention before this saves.`}
         description={<IssueList issues={blocking} layout={layout} draft={draft} onGoTo={goTo} />} /> : null}
-      <Space wrap>
-        {saving || newEntries || (!error && !blocking.length) ? <Typography.Text role="status">{saving ? 'Saving…' : newEntries === 1
-          ? 'A new entry is not saved yet. Check its ID first: it cannot change once saved.'
-          : newEntries ? `${newEntries} new entries are not saved yet. Check their IDs first: they cannot change once saved.`
-          : 'Unsaved changes, saving…'}</Typography.Text> : null}
-        {newEntries || error ? <Button type="primary" loading={saving} disabled={blocking.length > 0} onClick={() => void save(draft, true)}>{error ? 'Try again' : 'Save'}</Button> : null}
-        {dirty ? <Button disabled={saving} onClick={() => { edit(() => source); setSharedDraft(sharedSource); }}>Discard changes</Button> : null}
-      </Space>
-    </div> : null}
+      {newEntries > 0 ? <Alert type="info" showIcon message={newEntries === 1
+        ? 'Check the new entry’s ID before saving. It cannot change once saved.'
+        : 'Check the new entries’ IDs before saving. They cannot change once saved.'} /> : null}
+      {body}
+    </Space>
     <SafeDeleteDialog plan={plan} layout={layout} sourceLocale={sourceLocale} onCancel={() => setPlan(undefined)}
       onGoTo={(site) => { setPlan(undefined); goTo(site, selected); }}
       onConfirm={(decisions) => {
@@ -387,6 +389,20 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         setPlan(undefined);
       }} />
   </div></StructuredEditorContext.Provider>;
+}
+
+export function StructuredListSaveStrip(props: {
+  dirty: boolean; saving: boolean; failed: boolean; blocked: boolean; onSave(): void; onDiscard(): void;
+}): ReactElement {
+  const { dirty, saving, failed, blocked, onSave, onDiscard } = props;
+  const status = saving ? 'Saving…' : failed ? 'Save failed' : blocked ? 'Needs attention' : dirty ? 'Unsaved changes' : 'All changes saved';
+  return <div className="structured-list-savebar">
+    <Typography.Text type="secondary" role="status" className="structured-list-savebar-status">{status}</Typography.Text>
+    <div className="structured-list-savebar-actions">
+      <Button type="primary" disabled={saving || blocked || (!dirty && !failed)} onClick={onSave}>{failed ? 'Try again' : 'Save'}</Button>
+      <Button disabled={saving || !dirty} onClick={onDiscard}>Discard changes</Button>
+    </div>
+  </div>;
 }
 
 /** Issues as readable lines, each with where it is and Go to; never raw JSON. */

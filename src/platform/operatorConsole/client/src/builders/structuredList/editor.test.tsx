@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseStructuredListLayout, type StructuredStepBuiltIns } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { ApiError } from '../../api/client';
 import { ValueTemplateBuilder, TemplateSampleContext } from '../../components/ValueTemplateBuilder';
-import { refusedIssues } from './StructuredListEditor';
+import { StructuredListSaveStrip, refusedIssues } from './StructuredListEditor';
 import { capabilityKey, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
@@ -126,6 +126,25 @@ describe('refused saves read as issues', () => {
     const wrapped = JSON.stringify([{ path: [], message: JSON.stringify([{ path: ['list', 0, 'title'], message: '"Travel" is not a choice' }]) }]);
     expect(refusedIssues(new ApiError(wrapped, 400, { error: wrapped }))).toEqual([{ path: ['list', 0, 'title'], message: '"Travel" is not a choice' }]);
     expect(refusedIssues(new Error('Plugin is busy'))).toEqual([]);
+  });
+});
+
+describe('the persistent structured-list save strip', () => {
+  it.each([
+    { dirty: false, saving: false, failed: false, blocked: false, status: 'All changes saved', disabled: [true, true] },
+    { dirty: true, saving: false, failed: false, blocked: false, status: 'Unsaved changes', disabled: [false, false] },
+    { dirty: true, saving: true, failed: false, blocked: false, status: 'Saving…', disabled: [true, true] },
+    { dirty: true, saving: false, failed: true, blocked: false, status: 'Save failed', disabled: [false, false] },
+    { dirty: true, saving: false, failed: false, blocked: true, status: 'Needs attention', disabled: [true, false] }
+  ])('keeps status and both actions mounted for $status', ({ status, disabled, ...state }) => {
+    const markup = renderToStaticMarkup(<StructuredListSaveStrip {...state} onSave={() => undefined} onDiscard={() => undefined} />);
+    const buttons = [...markup.matchAll(/<button\b[^>]*>.*?<\/button>/gu)].map(match => match[0]);
+    expect(markup).toContain('class="structured-list-savebar"');
+    expect(markup).toMatch(new RegExp(`role="status"[^>]*>${status}<`, 'u'));
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]).toContain(state.failed ? 'Try again' : 'Save');
+    expect(buttons[1]).toContain('Discard changes');
+    expect(buttons.map(button => /\bdisabled=""/u.test(button))).toEqual(disabled);
   });
 });
 
