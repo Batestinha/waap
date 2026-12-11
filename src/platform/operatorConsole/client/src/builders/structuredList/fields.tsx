@@ -199,6 +199,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     {children}<FieldIssues issues={issues} /></div>;
   if (field.kind === 'list' && field.item) return wrap(<ListEditor {...props} item={field.item} />);
   if (field.kind === 'template') {
+    // Leaving the editor commits its last value again. Keep existing validation feedback on an unchanged commit.
     const caps = editor.capabilities.get(capabilityKey([...dataPath, '$text']));
     return wrap(<Space direction="vertical" size={4} className="full-width">
       {sharedTag}
@@ -206,7 +207,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
         templateDialect={caps?.dialect ?? 'conditional-values-v2'} {...(caps?.mentions ? { mentions: caps.mentions } : {})}
         {...(caps?.activation ? { templateActivation: caps.activation } : {})} {...(caps?.maxLength ? { maxLength: caps.maxLength } : {})}
         {...(caps?.surface ? { surface: caps.surface } : {})} {...(caps?.integrationSets ? { integrationSets: caps.integrationSets } : {})}
-        onChange={(text: string) => set(text)} onCommit={(text: string) => set(text)} />
+        onChange={(text: string) => set(text)} onCommit={text => { if (text !== stringValue(current)) set(text); }} />
       {help}
     </Space>);
   }
@@ -366,6 +367,7 @@ function OptionValuesEditor(props: FieldProps & { dataPath: Path; label: ReactEl
   const textOf = (option: string) => rows.findIndex((row) => stringValue(row.option) === option);
   const write = (option: string, template: string) => {
     const at = textOf(option);
+    if (template === (at >= 0 ? stringValue(rows[at]!.template) : '')) return;
     set(at >= 0 ? rows.map((row, index) => index === at ? { ...row, template } : row) : [...rows, { option, template }]);
   };
   const stale = rows.map((row, index) => ({ row, index })).filter(({ row }) => !answers.some((answer) => answer.value === stringValue(row.option)));
