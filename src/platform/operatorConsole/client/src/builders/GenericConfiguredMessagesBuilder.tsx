@@ -32,8 +32,15 @@ export function parseTextCapabilities(raw: unknown): PluginTextCapabilitiesRespo
     if (!path.length) return [];
     const variables = asArray(row.variables).map(asRecord).filter((variable) => typeof variable.token === 'string' && typeof variable.label === 'string')
       .map((variable) => variable as unknown as BuilderTemplateVariable);
+    const preview = asRecord(row.choicePreview);
     return [{
       path, variables,
+      ...(typeof row.placeholder === 'string' ? { placeholder: row.placeholder } : {}),
+      ...(row.hideEmptyPicker === true ? { hideEmptyPicker: true } : {}),
+      ...(Array.isArray(preview.labels) ? { choicePreview: {
+        labels: preview.labels.filter((entry): entry is string => typeof entry === 'string').slice(0, 25),
+        more: preview.more === true, ...(typeof preview.scope === 'string' ? { scope: preview.scope } : {})
+      } } : {}),
       ...(row.mentions && typeof row.mentions === 'object' ? { mentions: row.mentions as TemplateMentionCapabilities } : {}),
       ...(typeof row.dialect === 'string' && DIALECTS.has(row.dialect) ? { dialect: row.dialect as TextEditorCapabilities['dialect'] } : {}),
       ...(row.activation === 'always' || row.activation === 'when-used' ? { activation: row.activation as 'always' | 'when-used' } : {}),

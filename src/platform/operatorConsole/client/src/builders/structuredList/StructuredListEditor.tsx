@@ -89,6 +89,16 @@ export function refusedIssues(reason: unknown): ServerIssue[] {
   return [];
 }
 
+const emptyCapabilities: Capabilities = new Map();
+
+function requestStructure(layout: StructuredListLayout, item: Item, sites: FieldSite[]): string {
+  const shape = structureSignature(item, sites);
+  if (!layout.draftSamples) return shape;
+  const rules = sites.filter(site => !site.shared && site.field.kind === 'condition')
+    .map(site => structuredGet(site.owner, site.field.path));
+  return JSON.stringify([shape, rules]);
+}
+
 function StructuredListBody(props: OperatorControlBuilderProps & { layout: StructuredListLayout; endpoints: Record<string, string>; savedCapabilities: Capabilities }): ReactElement {
   const { message } = App.useApp();
   const { layout } = props;
@@ -106,9 +116,11 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const [selection, setSelection] = useState<TimelineSelection>(() => ({ stage: layout.view.kind === 'timeline' ? layout.view.stages[0]?.id ?? '' : '' }));
   const [openSections, setOpenSections] = useState<string[]>(() => layout.sections.flatMap((section, index) => section.collapsed ? [] : [`section-${index}`]));
   const [focus, setFocus] = useState<{ key: string; nonce: number }>();
-  const [sample, setSample] = useState<SampleEvent>({});
+  const [samples, setSamples] = useState<{ owner: string; values: SampleEvent }>({ owner: '', values: {} });
   const [plan, setPlan] = useState<RemovalPlan>();
   const [draftCaps, setDraftCaps] = useState<{ signature: string; index: number; map: Capabilities }>();
+  const [capabilityError, setCapabilityError] = useState('');
+  const [retry, setRetry] = useState(0);
   const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, idPath) ?? ''))), [source, idPath]);
   const allFields = useMemo(() => structuredLayoutFields(layout), [layout]);
   // Core API 0.3.80: shared fields are the same for every item; they live in another control's part of the settings.
@@ -137,6 +149,9 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const newEntries = unsavedEntries(draft, source, { idPath, fields: allFields });
   const item = draft[selected];
   const itemId = item ? String(structuredGet(item, idPath) ?? '') : '';
+  const sampleOwner = JSON.stringify([draftKey, selected, itemId]);
+  const sample = samples.owner === sampleOwner ? samples.values : {};
+  const setSample = (values: SampleEvent) => setSamples({ owner: sampleOwner, values });
   const savedIndex = source.findIndex((row) => String(structuredGet(row, idPath) ?? '') === itemId);
   const savedItem = savedIndex >= 0 ? source[savedIndex] : undefined;
   const storedItem = savedIndex >= 0 ? stored[savedIndex] : undefined;
@@ -144,24 +159,41 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
 
   // Which texts may use what: the plugin's answer for the draft (draftCapabilities), else for the saved settings.
   const sites = useMemo(() => item ? fieldSites(layout, item, selected, configPath, sharedDraft) : [], [layout, item, selected, configPath, sharedDraft]);
-  const signature = useMemo(() => item ? structureSignature(item, sites) : '', [item, sites]);
+  const signature = useMemo(() => item ? requestStructure(layout, item, sites) : '', [layout, item, sites]);
+  // Only the plugin's declared row variables participate. Other sample inputs can contain unrelated text.
+  const sampleAnswers: Record<string, string | null> = {};
+  if (layout.draftSamples && item) {
+    for (const field of allFields) {
+      const provides = field.item?.provides;
+      if (!provides || !('variable' in provides)) continue;
+      for (const row of asArray(structuredGet(item, field.path)).map(asRecord)) {
+        const name = stringValue(structuredGet(row, provides.variable));
+        const answer = sample[name];
+        if (answer?.selectedOption && (!answer.available || typeof answer.value === 'string')) {
+          sampleAnswers[name] = answer.available ? String(answer.value) : null;
+        }
+      }
+    }
+  }
+  const requestSignature = JSON.stringify([draftKey, selected, itemId, signature, sampleAnswers]);
   const draftEndpoint = endpointUrl(props.endpoints.draftCapabilities, props.context);
   useEffect(() => {
-    if (!draftEndpoint || !item || (draftCaps?.signature === signature && draftCaps.index === selected)) return;
+    if (!draftEndpoint || !item || (draftCaps?.signature === requestSignature && draftCaps.index === selected)) return;
     let current = true;
     const timer = window.setTimeout(() => {
-      api<unknown>(draftEndpoint, { method: 'POST', bodyJson: { item: structuredPrune(item, allFields), index: selected } })
-        .then((raw) => { if (current) setDraftCaps({ signature, index: selected, map: capabilityMap(raw) }); })
-        .catch(() => { /* The saved settings' capabilities stay in use. */ });
+      api<unknown>(draftEndpoint, { method: 'POST', bodyJson: { item: structuredPrune(item, allFields), index: selected, ...(layout.draftSamples ? { sample: sampleAnswers } : {}) } })
+        .then((raw) => { if (current) setDraftCaps({ signature: requestSignature, index: selected, map: capabilityMap(raw) }); })
+        .catch(() => { if (current) setCapabilityError(requestSignature); });
     }, DRAFT_CAPABILITIES_DELAY_MS);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [draftEndpoint, signature, selected]);
-  const ownDraftCaps = draftCaps?.index === selected ? draftCaps : undefined;
-  const capabilities = ownDraftCaps?.map ?? props.savedCapabilities;
+  }, [draftEndpoint, requestSignature, selected, retry]);
+  const ownDraftCaps = draftCaps?.signature === requestSignature && draftCaps.index === selected ? draftCaps : undefined;
   // The check holds a save only when it knows the draft's structure: draft capabilities for it, or a structure as saved.
-  const savedSignature = useMemo(() => savedItem && savedIndex === selected ? structureSignature(savedItem, fieldSites(layout, savedItem, savedIndex, configPath)) : undefined,
+  const savedSignature = useMemo(() => savedItem && savedIndex === selected ? requestStructure(layout, savedItem, fieldSites(layout, savedItem, savedIndex, configPath)) : undefined,
     [savedItem, savedIndex, selected, layout, configPath]);
-  const trusted = ownDraftCaps?.signature === signature || (!ownDraftCaps && savedSignature === signature);
+  const sameAsSaved = savedSignature === signature && !Object.keys(sampleAnswers).length;
+  const trusted = Boolean(ownDraftCaps) || sameAsSaved;
+  const capabilities = ownDraftCaps?.map ?? (layout.draftSamples && draftEndpoint && !sameAsSaved ? emptyCapabilities : props.savedCapabilities);
   // Texts may use other plugins' variables (integrationSets): the console's offers of them, as the text editor uses.
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets;
   const editorIssues = useMemo(() => item ? draftIssues(sites, capabilities, selected, variableSets ?? []) : [], [item, sites, capabilities, selected, variableSets]);
@@ -259,6 +291,10 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   };
   const variablesList = layout.item.variables;
   const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities, issues: issueMap, focus,
+    ...(layout.draftSamples && draftEndpoint && !trusted ? {
+      loadingFields: capabilityError !== requestSignature,
+      ...(capabilityError === requestSignature ? { retryFields: () => { setCapabilityError(''); setRetry(n => n + 1); } } : {})
+    } : {}),
     removeRow: (request) => removeRow(request), describeCondition,
     shared: { values: sharedDraft, noun: layout.item.noun, owner: (path) => sharedFieldControlPath(props, path),
       set: (path, value) => { setError(''); setServerIssues([]); setSharedDraft((current) => structuredSet(current, path, value)); } } };

@@ -133,17 +133,18 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   }
   const paletteCount = props.variables.length + offeredVariables.length;
   const foldPalette = paletteCount > PALETTE_FOLD_AT;
-  const wanted = foldText(paletteFilter.trim());
-  const shownInPalette = (list: readonly TemplateConditionVariable[]) => !foldPalette || !wanted ? list
-    : list.filter(field => foldText(`${field.label} ${field.token}`).includes(wanted));
+  const palette = matchPalette(foldPalette ? paletteFilter : '', [
+    { variables: props.variables, source: '' },
+    ...offered.map(({ set, variables }) => ({ variables, source: `${set.providerName} ${set.label}` }))
+  ]);
   const fieldButtons = <>
-      {paletteGroups(shownInPalette(props.variables)).map(([group, groupVariables]) => {
+      {paletteGroups(props.variables.filter(field => palette.has(field.token))).map(([group, groupVariables]) => {
         const buttons = groupVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
           onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>);
         return group ? <div key={group} className="guided-token-source"><Typography.Text type="secondary">{group}</Typography.Text>
           <div className="guided-token-palette">{buttons}</div></div> : <Fragment key="">{buttons}</Fragment>;
       })}
-      {offered.map(item => ({ ...item, variables: shownInPalette(item.variables) })).filter(item => item.variables.length).map(({ set, variables: setVariables }) => <div key={set.id} className="guided-token-source" data-text-variable-set={set.id}>
+      {offered.map(item => ({ ...item, variables: item.variables.filter(field => palette.has(field.token)) })).filter(item => item.variables.length).map(({ set, variables: setVariables }) => <div key={set.id} className="guided-token-source" data-text-variable-set={set.id}>
         <Typography.Text type="secondary">From {set.providerName}: {set.label}{set.available ? '' : ` (${set.providerName} is off here, so these stay empty until it is on)`}</Typography.Text>
         <div className="guided-token-palette">{setVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
           onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>)}</div>
@@ -212,6 +213,20 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
 /** More fields than this wait behind "Insert a field". */
 const PALETTE_FOLD_AT = 8;
 const foldText = (text: string): string => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+/** Human labels and sources win for a word like “gym”. Exact tokens remain searchable even when a label matches. */
+export function matchPalette(query: string, sources: ReadonlyArray<{ source: string;
+  variables: readonly (TemplateConditionVariable & { group?: string | undefined })[] }>): Set<string> {
+  const wanted = foldText(query.trim());
+  const labels = new Set<string>();
+  const tokens = new Set<string>();
+  for (const { source, variables } of sources) for (const field of variables) {
+    const key = foldText(field.token);
+    if (!wanted || key === wanted || foldText(`${field.label} ${field.group ?? source}`).includes(wanted)) labels.add(field.token);
+    else if (key.includes(wanted)) tokens.add(field.token);
+  }
+  return labels.size ? labels : tokens;
+}
+
 function paletteGroups(variables: readonly TemplateConditionVariable[]): Array<[string, TemplateConditionVariable[]]> {
   const groups = new Map<string, TemplateConditionVariable[]>();
   for (const variable of variables) {

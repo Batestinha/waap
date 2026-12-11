@@ -48,6 +48,8 @@ export interface StructuredEditorContextValue {
   builder: OperatorControlBuilderProps;
   endpoints: Record<string, string>;
   capabilities: Capabilities;
+  loadingFields?: boolean;
+  retryFields?: () => void;
   /** Issues by capabilityKey(dataPath). */
   issues: Map<string, DraftIssue[]>;
   /** The field to reveal (Go to): its capabilityKey, and a counter so the same field can be revealed again. */
@@ -151,15 +153,29 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     return wrap(<ConditionField label={field.label} help={field.help} value={stringValue(current)} variables={variables} onChange={set} />);
   }
   if (field.kind === 'variable') {
-    // Core API 0.3.80: one of the variables this field's texts may use, by its label, the name as secondary text.
-    const offered = variableChoices(field, editor.capabilities.get(key)?.variables ?? []);
+    const caps = editor.capabilities.get(key);
+    const offered = variableChoices(field, caps?.variables ?? []);
     const chosen = stringValue(current);
-    const options = [...offered.map((variable) => ({ value: variable.token, label: `${variable.label} {${variable.token}}` })),
-      ...(chosen && !offered.some((variable) => variable.token === chosen) ? [{ value: chosen, label: `{${chosen}}` }] : [])];
-    return wrap(<Space direction="vertical" size={4} className="full-width">{label}
-      <Select aria-label={field.label} style={{ minWidth: 280 }} {...(chosen ? { value: chosen } : {})} allowClear showSearch optionFilterProp="label"
-        placeholder={field.placeholder ?? 'Choose a variable'} disabled={fixed} options={options} onChange={(next?: string) => set(next ?? '')} />
-      {help}</Space>);
+    const options = offered.map(variable => ({ value: variable.token, label: variable.label,
+      title: `${variable.label} {${variable.token}}`, search: `${variable.label} ${variable.group ?? ''} ${variable.token}` }));
+    if (chosen && !options.some(option => option.value === chosen)) options.push({ value: chosen, label: chosen, title: chosen, search: chosen });
+    const picker = !(caps?.hideEmptyPicker && !chosen && options.length === 0);
+    const preview = caps?.choicePreview;
+    if (!picker && !preview) return null;
+    return wrap(<div className="structured-variable-field">
+      {picker ? <>{label}
+        <Select aria-label={field.label} title={options.find(option => option.value === chosen)?.title} value={chosen || undefined} allowClear showSearch
+          filterOption={(query, option) => (option?.search ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())}
+          placeholder={caps?.placeholder ?? field.placeholder ?? 'Choose a variable'} disabled={fixed} options={options}
+          onChange={(next?: string) => set(next ?? '')} />
+        {help}</> : null}
+      {preview ? <details className="structured-choice-preview">
+        <summary>Preview choices{preview.scope ? ` · ${preview.scope}` : ''}</summary>
+        {preview.labels.length ? <ul>{preview.labels.slice(0, 10).map((text, index) => <li key={index}>{text}</li>)}</ul>
+          : <p>No choices for this sample.</p>}
+        {preview.more || preview.labels.length > 10 ? <Typography.Text type="secondary">Showing the first {Math.min(10, preview.labels.length)} choices.</Typography.Text> : null}
+      </details> : null}
+    </div>);
   }
   if (field.kind === 'option-values' && field.variablePath) {
     return wrap(<OptionValuesEditor {...props} dataPath={dataPath} label={label} help={help} />);

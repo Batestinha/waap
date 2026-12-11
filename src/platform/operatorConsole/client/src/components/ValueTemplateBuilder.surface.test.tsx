@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ValueTemplateBuilder } from './ValueTemplateBuilder';
+import { matchPalette, ValueTemplateBuilder } from './ValueTemplateBuilder';
 import { ConfiguredTextContext } from './ConfiguredTextContext';
 import { SchemaValueInput } from './SchemaForm';
 import type { PluginTextVariableSetOffer } from '../../../../pluginRuntime/manager/pluginIntegrationSettings';
@@ -69,4 +69,14 @@ describe('text builders know the WhatsApp surface and other plugins’ variables
       value="Welcome" onChange={() => {}} onCommit={() => {}} />);
     expect(html).toContain('7 / 100');
   });
+});
+
+it('finds the current gym fields by catalog name and keeps earlier fields accessible by exact token', () => {
+  const source = [{ source: '', variables: [
+    { token: 'rockdbName', label: 'Climbing gym name', group: 'This choice · RockDB · Climbing gyms' },
+    { token: 'rockdbAddress', label: 'Address', group: 'This choice · RockDB · Climbing gyms' },
+    { token: 'climbingGym__rockdbSubdivisionName', label: 'Subdivision name', group: 'Earlier answer · Subdivisions' }
+  ] }];
+  expect([...matchPalette('gym', source)]).toEqual(['rockdbName', 'rockdbAddress']);
+  expect([...matchPalette('climbingGym__rockdbSubdivisionName', source)]).toEqual(['climbingGym__rockdbSubdivisionName']);
 });

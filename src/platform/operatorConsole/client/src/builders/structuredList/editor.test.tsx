@@ -9,7 +9,7 @@ import { capabilityKey, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
 import { StructuredEditorContext, type StructuredEditorContextValue } from './fields';
-import { TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
+import { inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
 
 const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: { key: '', prompt: '' }, provides: { variable: 'key' },
   fields: [{ path: 'prompt', label: 'Prompt', kind: 'template' }, { path: 'askWhen', label: 'Ask only when', kind: 'condition' },
@@ -219,6 +219,25 @@ describe('configurable built-in steps and operators\' variables (Core API 0.3.80
 
   it('offers no way to make a variable in a text (USER 12-10: "remove variable creation and edition")', () => {
     expect(draw({ stage: 'type' })).not.toMatch(/New (profile )?variable/u);
+  });
+});
+
+describe('grouped question inspector', () => {
+  it('keeps visible fields reachable, hides choices for text questions and leaves IDs accessible', () => {
+    const list = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: {},
+      fields: [
+        { path: 'prompt', label: 'Prompt', kind: 'template' as const },
+        { path: 'source', label: 'Catalog', kind: 'variable' as const, visibleWhen: { path: 'type', values: ['choice'] } },
+        { path: 'when', label: 'Ask only when', kind: 'condition' as const },
+        { path: 'key', label: 'Answer variable', kind: 'text' as const, advanced: true },
+        { path: 'newField', label: 'New field', kind: 'text' as const }
+      ],
+      editorGroups: [{ label: 'Question', fields: ['prompt'] }, { label: 'Answers', fields: ['source'] },
+        { label: 'Rules', fields: ['when'] }, { label: 'Advanced', fields: ['key'] }]
+    };
+    expect(inspectorGroups(list, { type: 'choice' }).map(g => g.fields.map(f => f.path)))
+      .toEqual([['prompt'], ['source'], ['when'], ['key'], ['newField']]);
+    expect(inspectorGroups(list, { type: 'text' }).map(g => g.label)).toEqual(['Question', 'Rules', 'Advanced', 'More settings']);
   });
 });
 
