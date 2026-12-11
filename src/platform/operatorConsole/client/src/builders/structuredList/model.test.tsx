@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { parseStructuredListLayout, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
+import { parseStructuredListLayout, structuredLayoutFields, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import {
-  applyRemoval, capabilityKey, draftIssues, fieldSites, findUses, followIdFrom, listPermissions, locateIssues, newRow, removalFor,
+  applyRemoval, capabilityKey, draftIssues, fieldSites, findUses, followIdFrom, listPermissions, locateIssues, newRow, prepareListForSave, removalFor,
   roleConditions, rowRoleEligible, rowRoleFields, sampleContext, setRowRole, siteLabel, stepStates, structureSignature, summaryBadges,
   type Capabilities, type Item, type VariableSetOffer
 } from './model';
@@ -65,6 +65,21 @@ function capabilities(options?: string[]): Capabilities {
   }
   return map;
 }
+
+describe('saving one profile in a structured list', () => {
+  it('carries untouched stored profiles through reordering and prunes edited or new profiles', () => {
+    const historical = { key: 'venue', type: 'text', choices: [{ id: 'legacy', label: 'Stored choice' }] };
+    const first = { id: 'old', label: 'Climbing', questions: [historical] };
+    const savedFirst = { ...first, label: { defaultLocale: 'en', $text: { en: 'Climbing', pt: 'Escalada' } } };
+    const second = { id: 'pilot', label: 'Pilot', questions: [{ ...historical, type: 'choice' }] };
+    const edited = { ...second, questions: [{ ...historical, type: 'text' }] };
+    const fresh = { id: 'new', questions: [historical] };
+    const result = prepareListForSave([edited, fresh, structuredClone(first)], [first, second], [savedFirst, second], 'id', structuredLayoutFields(layout));
+    expect(result[0]?.questions).toEqual([{ key: 'venue', type: 'text' }]);
+    expect(result[1]?.questions).toEqual([{ key: 'venue', type: 'text' }]);
+    expect(result[2]).toBe(savedFirst);
+  });
+});
 
 describe('where each field of a draft sits', () => {
   it('gives every field its configuration path, stage and step', () => {

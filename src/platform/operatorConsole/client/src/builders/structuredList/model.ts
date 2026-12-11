@@ -4,7 +4,7 @@
  * No React here, so all of it is tested in node.
  */
 import {
-  structuredGet, structuredLayoutFields, structuredSequence, structuredSequenceRemoveRow, structuredSet, structuredSlug, structuredTemplate,
+  structuredGet, structuredLayoutFields, structuredPrune, structuredSequence, structuredSequenceRemoveRow, structuredSet, structuredSlug, structuredTemplate,
   type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredOption, type StructuredSequenceEntry, type StructuredStage
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import {
@@ -49,6 +49,16 @@ export function rebaseItems(draft: Item[], before: Item[], after: Item[], idPath
     return [merged];
   });
   return [...kept, ...after.filter((row) => !before.some((old) => id(old) === id(row)) && !draft.some((item) => id(item) === id(row)))];
+}
+
+/** An edit saves the whole control. Carry unopened entries through with their original stored fields and translations. */
+export function prepareListForSave(draft: readonly Item[], source: readonly Item[], stored: readonly Item[], idPath: string, fields: readonly StructuredField[]): Item[] {
+  const savedIndices = new Map(source.map((row, index) => [idOf(row, idPath), index]));
+  return draft.map(row => {
+    const index = savedIndices.get(idOf(row, idPath));
+    if (index !== undefined && same(row, source[index])) return stored[index] ?? row;
+    return structuredPrune(row, fields);
+  });
 }
 
 /** Drafts that have not saved yet outlive the editor, so leaving the page and coming back keeps them. */
