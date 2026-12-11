@@ -233,6 +233,12 @@ describe('safe delete', () => {
     const sites = fieldSites(layout, item, 0, 'eventProfiles');
     const signature = structureSignature(item, sites);
     expect(structureSignature({ ...item, poll: { titleTemplate: 'x' } }, sites)).toBe(signature);
+    const renamed = profile();
+    const questionRow = (renamed.questions as Item[])[0]!;
+    const originalKey = questionRow.key;
+    questionRow.prompt = 'Which subdivision?';
+    expect(structureSignature(renamed, fieldSites(layout, renamed, 0, 'eventProfiles'))).not.toBe(signature);
+    expect(questionRow.key).toBe(originalKey);
     const more = profile(); ((more.questions as Item[])[0]!.choices as Item[]).push({ id: 'Run', label: 'Corrida' });
     expect(structureSignature(more, fieldSites(layout, more, 0, 'eventProfiles'))).not.toBe(signature);
   });

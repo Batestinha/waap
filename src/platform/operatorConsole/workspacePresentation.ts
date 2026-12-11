@@ -1,9 +1,9 @@
 import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorConsolePageDescriptor } from './types';
 
 const workspaces = {
-  whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'messages', order: 10 },
+  whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'whatsapp', order: 10 },
   bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
-  accounts: { id: 'accounts', label: 'Accounts & devices', icon: 'whatsapp', order: 30 },
+  accounts: { id: 'accounts', label: 'Accounts & devices', icon: 'devices', order: 30 },
   plugins: { id: 'plugins', label: 'Plugins', icon: 'extension', order: 40 },
   operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 50 },
   settings: { id: 'installation', label: 'Installation', icon: 'settings', order: 60 }

@@ -812,7 +812,7 @@ export interface OperatorConsoleNavSection {
   icon?: OperatorConsoleNavIcon | undefined;
 }
 
-export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings' | 'people' | 'extension' | 'activity' | 'qr-code' | 'sync-alt' | 'whatsapp-qr';
+export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'devices' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings' | 'people' | 'extension' | 'activity' | 'qr-code' | 'sync-alt' | 'whatsapp-qr';
 
 export type OperatorConsolePageRenderer =
   | 'overview'
