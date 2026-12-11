@@ -3,9 +3,9 @@ import { createPortal } from 'react-dom';
 import { Alert, Button, Input, Popover, Space, Typography } from 'antd';
 import { AtSign } from 'lucide-react';
 import {
-  $createParagraphNode, $createTextNode, $createLineBreakNode, $getRoot, $getSelection, $setSelection,
+  $createParagraphNode, $createTextNode, $createLineBreakNode, $createRangeSelection, $getNodeByKey, $getRoot, $getSelection, $setSelection,
   $isRangeSelection, $isElementNode, $isLineBreakNode, TextNode, KEY_ENTER_COMMAND, COMMAND_PRIORITY_HIGH,
-  PASTE_COMMAND, COPY_COMMAND, CUT_COMMAND, type BaseSelection, type EditorConfig, type LexicalNode, type NodeKey, type SerializedTextNode
+  PASTE_COMMAND, COPY_COMMAND, CUT_COMMAND, type BaseSelection, type PointType, type EditorConfig, type LexicalNode, type NodeKey, type SerializedTextNode
 } from 'lexical';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
@@ -145,6 +145,71 @@ export function templateEditorNodes(source: string, chips?: TemplateChipOptions)
   text(source.slice(cursor)); return nodes;
 }
 
+/** Offsets in the stored text survive chip width changes and switching between raw and chip display. */
+function sourceOffset(point: PointType): number {
+  let node = point.getNode();
+  let offset = point.offset;
+  if (point.type === 'element' && $isElementNode(node)) {
+    const children = node.getChildren();
+    offset = children.slice(0, point.offset).reduce((sum, child) => sum + templateEditorSource(child).length, 0);
+    if (node.getType() === 'root') offset += Math.min(point.offset, Math.max(0, children.length - 1));
+  } else if (isChip(node)) {
+    offset = point.offset === 0 ? 0 : templateEditorSource(node).length;
+  }
+  for (let parent = node.getParent(); parent; parent = node.getParent()) {
+    const before = node.getPreviousSiblings();
+    offset += before.reduce((sum, child) => sum + templateEditorSource(child).length, 0);
+    if (parent.getType() === 'root') offset += before.length;
+    node = parent;
+  }
+  return offset;
+}
+
+function restoreOffset(point: PointType, paragraph: ReturnType<typeof $createParagraphNode>, offset: number): void {
+  const children = paragraph.getChildren();
+  for (const [index, node] of children.entries()) {
+    const length = templateEditorSource(node).length;
+    if (offset > length) { offset -= length; continue; }
+    if ($isLineBreakNode(node) || isChip(node)) {
+      point.set(paragraph.getKey(), index + (offset > 0 ? 1 : 0), 'element');
+    } else {
+      point.set(node.getKey(), offset, 'text');
+    }
+    return;
+  }
+  point.set(paragraph.getKey(), children.length, 'element');
+}
+
+/** Refresh metadata in place. Only switching presentation requires rebuilding the document. */
+export function refreshTemplateChips(chips: TemplateChipOptions | undefined, switchMode: boolean, cached: BaseSelection | null): BaseSelection | null {
+  const current = $getSelection();
+  const active = current ?? cached;
+  if (!switchMode) {
+    for (const node of $getRoot().getAllTextNodes()) {
+      const label = node instanceof TemplateVariableNode ? (chips?.label(node.__token) || node.__token)
+        : node instanceof TemplateConditionNode ? (chips?.describe(node.__source) || node.__source) : undefined;
+      if (label === undefined || node.getTextContent() === label) continue;
+      const previousLength = node.getTextContentSize();
+      node.setTextContent(label);
+      if ($isRangeSelection(active)) for (const point of [active.anchor, active.focus]) {
+        if (point.key === node.getKey() && point.offset === previousLength) point.set(node.getKey(), label.length, 'text');
+      }
+    }
+    return active?.clone() ?? null;
+  }
+  const range = $isRangeSelection(active) && $getNodeByKey(active.anchor.key)?.isAttached() && $getNodeByKey(active.focus.key)?.isAttached()
+    ? [sourceOffset(active.anchor), sourceOffset(active.focus)] as const : undefined;
+  const source = templateEditorSource();
+  const paragraph = $createParagraphNode().append(...templateEditorNodes(source, chips));
+  $getRoot().clear().append(paragraph);
+  if (!range) return null;
+  const restored = $createRangeSelection();
+  restoreOffset(restored.anchor, paragraph, range[0]);
+  restoreOffset(restored.focus, paragraph, range[1]);
+  $setSelection(current ? restored : null);
+  return restored.clone();
+}
+
 export interface TemplateMentionEditorProps {
   label: string; value: string; onChange(value: string): void; onCommit?: ((value: string) => void) | undefined;
   mentions?: TemplateMentionCapabilities | undefined; multiline?: boolean | undefined; disabled?: boolean | undefined;
@@ -199,11 +264,15 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
   }, [editor, props.value]);
   // Chips read differently (labels arrived, chips turned on or off): draw the same text again.
   const chipsKey = props.chips ? props.chips.key : '';
-  const drawnChips = useRef(chipsKey);
+  const drawnChips = useRef({ key: chipsKey, enabled: Boolean(props.chips) });
   useEffect(() => {
-    if (drawnChips.current === chipsKey) return;
-    drawnChips.current = chipsKey;
-    editor.update(() => $getRoot().clear().append($createParagraphNode().append(...templateEditorNodes(lastEmitted.current, latest.current.chips))), { tag: 'external-template-value' });
+    const enabled = Boolean(latest.current.chips);
+    if (drawnChips.current.key === chipsKey && drawnChips.current.enabled === enabled) return;
+    const switchMode = enabled !== drawnChips.current.enabled;
+    drawnChips.current = { key: chipsKey, enabled };
+    editor.update(() => {
+      selection.current = refreshTemplateChips(latest.current.chips, switchMode, selection.current);
+    }, { tag: 'history-merge' });
   }, [editor, chipsKey]);
   useEffect(() => {
     const click = (event: MouseEvent) => {
