@@ -50,6 +50,7 @@ export interface StructuredEditorContextValue {
   capabilities: Capabilities;
   loadingFields?: boolean;
   retryFields?: () => void;
+  revealField?(key: string): void;
   /** Issues by capabilityKey(dataPath). */
   issues: Map<string, DraftIssue[]>;
   /** The field to reveal (Go to): its capabilityKey, and a counter so the same field can be revealed again. */
@@ -109,7 +110,7 @@ function useReveal(key: string) {
     if (editor.focus?.key !== key) return;
     const frame = window.requestAnimationFrame(() => {
       element.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      element.current?.querySelector<HTMLElement>('[contenteditable="true"], textarea, input, .ant-select-selection-search-input, button')?.focus({ preventScroll: true });
+      element.current?.querySelector<HTMLElement>('[contenteditable="true"], textarea:not(:disabled), input:not(:disabled):not([readonly]), button:not(:disabled)')?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [editor.focus?.nonce, key]);
@@ -160,7 +161,12 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
       title: `${variable.label} {${variable.token}}`, search: `${variable.label} ${variable.group ?? ''} ${variable.token}` }));
     if (chosen && !options.some(option => option.value === chosen)) options.push({ value: chosen, label: chosen, title: chosen, search: chosen });
     const picker = !(caps?.hideEmptyPicker && !chosen && options.length === 0);
-    const preview = caps?.choicePreview;
+    const sourceOptions = offered.find(variable => variable.token === chosen)?.options;
+    const explicitPreview = props.ownerItem?.fields.some(sibling =>
+      editor.capabilities.get(capabilityKey([...props.textPath, ...sibling.path.split('.')]))?.choicePreview);
+    const preview = caps?.choicePreview ?? (!explicitPreview && sourceOptions ? {
+      labels: sourceOptions.slice(0, 10).map(option => option.label), more: sourceOptions.length > 10, scope: undefined
+    } : undefined);
     if (!picker && !preview) return null;
     return wrap(<div className="structured-variable-field">
       {picker ? <>{label}

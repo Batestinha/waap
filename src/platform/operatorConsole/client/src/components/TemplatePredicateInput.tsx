@@ -52,9 +52,9 @@ export function TemplatePredicateInput(props: {
     {field.description ? <Typography.Text type="secondary">{field.description}</Typography.Text> : null}
   </div>;
 }
-export function TemplateComparisonValue(props: { field: TemplateConditionVariable; value: TemplateScalar | TemplateScalar[]; onChange(value: TemplateScalar | TemplateScalar[]): void }): ReactElement {
+export function TemplateComparisonValue(props: { field: TemplateConditionVariable; disabled?: boolean | undefined; value: TemplateScalar | TemplateScalar[]; onChange(value: TemplateScalar | TemplateScalar[]): void }): ReactElement {
   if (Array.isArray(props.value)) return <StringListInput value={props.value.map(String)} options={props.field.options ?? []} onChange={props.onChange} onCommit={props.onChange} />;
-  if (props.field.valueType === 'enum' || props.field.valueType === 'boolean') return <Select aria-label={`${props.field.label} value`} showSearch optionFilterProp="label" value={String(props.value)}
+  if (props.field.valueType === 'enum' || props.field.valueType === 'boolean') return <Select disabled={props.disabled} aria-label={`${props.field.label} value`} showSearch optionFilterProp="label" value={String(props.value)}
     options={props.field.valueType === 'boolean' ? [{ value: 'true', label: 'True' }, { value: 'false', label: 'False' }] : props.field.options ?? []}
     onChange={value => props.onChange(props.field.valueType === 'boolean' ? value === 'true' : value)} />;
   if (props.field.valueType === 'number') return <InputNumber aria-label={`${props.field.label} value`} value={typeof props.value === 'number' ? props.value : null} addonAfter={props.field.unit}

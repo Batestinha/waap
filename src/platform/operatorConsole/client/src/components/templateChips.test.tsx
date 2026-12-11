@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createEditor, $createParagraphNode, $getRoot, type ElementNode } from 'lexical';
+import { createEditor, $createParagraphNode, $getRoot, $getSelection, $isRangeSelection, type ElementNode } from 'lexical';
 import {
-  TemplateConditionNode, TemplateMentionNode, TemplateVariableNode, templateEditorNodes, templateEditorSelectedSource, templateEditorSource,
+  TemplateConditionNode, TemplateMentionNode, TemplateVariableNode, templateEditorNodes, templateEditorSelectedSource, templateEditorSource, refreshTemplateChips,
   type TemplateChipOptions
 } from './TemplateMentionEditor';
 import { describeConditionChip, templateChipSegments } from './templateChips';
@@ -69,4 +69,34 @@ describe('template chips (12-09)', () => {
       expect(templateEditorSelectedSource()).toBe('Em {place} hoje');
     }, { discrete: true });
   });
+  it('keeps the caret after AX while draft metadata arrives, yielding AXYt the gym', () => {
+    const editor = editorFor('At the gym', chips);
+    editor.update(() => {
+      const node = $getRoot().getFirstChildOrThrow<ElementNode>().getFirstChildOrThrow();
+      const caret = node.selectStart();
+      caret.anchor.set(node.getKey(), 1, 'text'); caret.focus.set(node.getKey(), 1, 'text');
+      caret.insertText('X');
+      refreshTemplateChips(chips, false, null);
+      const refreshed = $getSelection();
+      if (!$isRangeSelection(refreshed)) throw Error('Caret lost');
+      refreshed.insertText('Y');
+      expect(templateEditorSource()).toBe('AXYt the gym');
+    }, { discrete: true });
+  });
+
+  it('keeps a backward range across relabeling and raw/chip presentation', () => {
+    const editor = editorFor('A {place} today', chips);
+    editor.update(() => {
+      const [before,,after] = $getRoot().getFirstChildOrThrow<ElementNode>().getChildren();
+      const range = before!.selectStart();
+      range.anchor.set(after!.getKey(), 3, 'text'); range.focus.set(before!.getKey(), 1, 'text');
+      for (const [options, mode] of [[{ ...chips, label: () => 'A much longer name' }, false], [undefined,true], [chips,true]] as const) {
+        refreshTemplateChips(options, mode, null);
+        const current = $getSelection();
+        expect($isRangeSelection(current) && current.isBackward()).toBe(true);
+        expect(templateEditorSelectedSource()).toBe(' {place} to');
+      }
+    }, { discrete: true });
+  });
+
 });

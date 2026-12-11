@@ -116,9 +116,9 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const [selection, setSelection] = useState<TimelineSelection>(() => ({ stage: layout.view.kind === 'timeline' ? layout.view.stages[0]?.id ?? '' : '' }));
   const [openSections, setOpenSections] = useState<string[]>(() => layout.sections.flatMap((section, index) => section.collapsed ? [] : [`section-${index}`]));
   const [focus, setFocus] = useState<{ key: string; nonce: number }>();
-  const [samples, setSamples] = useState<{ owner: string; values: SampleEvent }>({ owner: '', values: {} });
+  const [samples, setSamples] = useState<{ owner: string; values: SampleEvent; lastEdited?: string | undefined }>({ owner: '', values: {} });
   const [plan, setPlan] = useState<RemovalPlan>();
-  const [draftCaps, setDraftCaps] = useState<{ signature: string; index: number; map: Capabilities }>();
+  const [draftCaps, setDraftCaps] = useState<{ signature: string; owner: string; structure: string; index: number; map: Capabilities }>();
   const [capabilityError, setCapabilityError] = useState('');
   const [retry, setRetry] = useState(0);
   const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, idPath) ?? ''))), [source, idPath]);
@@ -151,7 +151,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const itemId = item ? String(structuredGet(item, idPath) ?? '') : '';
   const sampleOwner = JSON.stringify([draftKey, selected, itemId]);
   const sample = samples.owner === sampleOwner ? samples.values : {};
-  const setSample = (values: SampleEvent) => setSamples({ owner: sampleOwner, values });
+  const setSample = (values: SampleEvent) => setSamples({ owner: sampleOwner, values,
+    lastEdited: Object.keys(values).find(key => sample[key] !== values[key]) });
   const savedIndex = source.findIndex((row) => String(structuredGet(row, idPath) ?? '') === itemId);
   const savedItem = savedIndex >= 0 ? source[savedIndex] : undefined;
   const storedItem = savedIndex >= 0 ? stored[savedIndex] : undefined;
@@ -182,7 +183,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     let current = true;
     const timer = window.setTimeout(() => {
       api<unknown>(draftEndpoint, { method: 'POST', bodyJson: { item: structuredPrune(item, allFields), index: selected, ...(layout.draftSamples ? { sample: sampleAnswers } : {}) } })
-        .then((raw) => { if (current) setDraftCaps({ signature: requestSignature, index: selected, map: capabilityMap(raw) }); })
+        .then((raw) => { if (current) setDraftCaps({ signature: requestSignature, owner: sampleOwner, structure: signature, index: selected, map: capabilityMap(raw) }); })
         .catch(() => { if (current) setCapabilityError(requestSignature); });
     }, DRAFT_CAPABILITIES_DELAY_MS);
     return () => { current = false; window.clearTimeout(timer); };
@@ -210,6 +211,11 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     return map;
   }, [located, editorIssues, selected]);
   const variables = useMemo(() => itemVariables(sites, capabilities), [sites, capabilities]);
+  // The initiating combobox must keep its DOM identity and keyboard focus while its dependent records reload.
+  const priorSampleCaps = draftCaps?.owner === sampleOwner && draftCaps.structure === signature ? draftCaps.map
+    : savedSignature === signature ? props.savedCapabilities : undefined;
+  const sampleVariables = useMemo(() => capabilities === emptyCapabilities && priorSampleCaps
+    ? itemVariables(sites, priorSampleCaps) : variables, [capabilities, priorSampleCaps, sites, variables]);
 
   const save = async (edited = draft, explicit = false, sharedEdited = sharedDraft): Promise<boolean> => {
     const next = edited.map((row) => structuredPrune(row, allFields));
@@ -295,6 +301,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
       loadingFields: capabilityError !== requestSignature,
       ...(capabilityError === requestSignature ? { retryFields: () => { setCapabilityError(''); setRetry(n => n + 1); } } : {})
     } : {}),
+    revealField: key => setFocus(current => ({ key, nonce: (current?.nonce ?? 0) + 1 })),
     removeRow: (request) => removeRow(request), describeCondition,
     shared: { values: sharedDraft, noun: layout.item.noun, owner: (path) => sharedFieldControlPath(props, path),
       set: (path, value) => { setError(''); setServerIssues([]); setSharedDraft((current) => structuredSet(current, path, value)); } } };
@@ -309,7 +316,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   if (!item || !fieldProps) body = <Empty description={`No ${noun} yet.`} />;
   else if (layout.view.kind === 'timeline') {
     body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
-      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sample={sample} onSample={setSample}
+      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sampleVariables={sampleVariables} pendingSample={capabilities === emptyCapabilities ? samples.lastEdited : undefined}
+      sample={sample} onSample={setSample}
       issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection} onSelect={setSelection}
       onChange={update} onBeforeApply={fieldProps.onBeforeApply} removeRow={removeRow} describeCondition={describeCondition} panel={panel} />;
   } else {
