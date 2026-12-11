@@ -326,6 +326,17 @@ draws exactly as before, and v2 words in a v1 layout are refused.
   variable, as a choice's id), which drive branch markers and safe delete;
   `idFrom` (a new row's id is made from that path and follows it until saved);
   `summary` badges; and `display: 'inline'` for small rows.
+- A timeline row can group its fields with `item.editorGroups`, an ordered
+  array of `{ label, fields }` sections. Each path names a field on the row.
+  Field visibility applies within the section. Unassigned fields remain
+  accessible in More settings.
+- A layout with `draftSamples: true` receives the optional `sample` map alongside
+  `item` and `index`. Each entry is a declared row variable and its sampled option
+  ID, or null when unavailable. The field response can include a `placeholder`,
+  `hideEmptyPicker` and a `choicePreview` with `labels`, `more` and an optional
+  human-readable `scope`. The console keeps the selected token when rendering
+  these display labels.
+
 - **Endpoints**: `draftCapabilities` answers POST `{ item, index }` in the
   `capabilities` shape for the unsaved item, so pickers, previews and the
   editor's own check follow the draft. Capability variables may carry `group`.

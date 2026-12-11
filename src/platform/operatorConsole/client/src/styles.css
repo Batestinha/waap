@@ -1299,11 +1299,12 @@ select {
 .structured-inspector-head .structured-inspector-token { height: auto; padding: 0; font-family: monospace; }
 .structured-inspector-tabs { margin-top: .75rem; }
 .structured-inspector-tabs .ant-tabs-nav { margin-bottom: 1rem; }
+.structured-timeline-editor .structured-inspector-tabs > .ant-tabs-nav { position: sticky; top: -12px; z-index: 2; background: var(--m-surface); }
 .structured-inspector-tabs .ant-tabs-tab + .ant-tabs-tab { margin-left: clamp(.6rem, 2vw, 1.5rem); }
 .structured-inspector-fields, .structured-variable-field { display: grid; gap: .45rem; min-width: 0; }
 .structured-inspector-fields { gap: 1rem; }
 .structured-variable-field .ant-select { width: 100%; max-width: 34rem; min-width: 0; }
-.structured-choice-preview { border-block: 1px solid var(--ant-color-border-secondary); padding: .6rem 0; }
+.structured-choice-preview { border-block: 1px solid var(--m-border); padding: .6rem 0; }
 .structured-choice-preview summary { cursor: pointer; font-weight: 600; }
 .structured-choice-preview ul { margin: .6rem 0; padding-inline-start: 1.4rem; overflow-wrap: anywhere; }
 .structured-choice-preview p { margin: .5rem 0 0; }
