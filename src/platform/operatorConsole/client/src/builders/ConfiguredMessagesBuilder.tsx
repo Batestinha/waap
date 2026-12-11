@@ -14,7 +14,12 @@ import type { OperatorControlBuilderProps } from './operatorControlBuilderRegist
 import { MessageAttachmentRail } from './MessageAttachmentRail';
 import { flushTextTranslation } from '../components/TextTranslationNotice';
 
-export interface TextEditorCapabilities { variables: BuilderTemplateVariable[]; mentions?: TemplateMentionCapabilities | undefined; dialect?: 'token-substitution-v1' | 'conditional-values-v2' | undefined; activation?: 'always' | 'when-used' | undefined; maxLength?: number | undefined;
+export interface TextEditorCapabilities {
+  placeholder?: string;
+  choicePreview?: { labels: string[]; more: boolean; scope?: string };
+  /** A catalog with no available parent can still show its scoped preview. */
+  hideEmptyPicker?: boolean;
+  variables: BuilderTemplateVariable[]; mentions?: TemplateMentionCapabilities | undefined; dialect?: 'token-substitution-v1' | 'conditional-values-v2' | undefined; activation?: 'always' | 'when-used' | undefined; maxLength?: number | undefined;
   /** Core API 0.3.73: where the text goes in WhatsApp, and other plugins' text variable sets it offers. */
   surface?: WhatsAppTextSurface | undefined; integrationSets?: string[] | undefined; }
 interface TextEntry { catalogKey?: string; id: string; label: string; topic: string; destination: string; profile: string; path: Array<string | number>; values: Record<string, string>; defaultLocale: string; variables: string[]; dialect: 'token-substitution-v1' | 'conditional-values-v2'; }

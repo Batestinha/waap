@@ -391,7 +391,7 @@ export function siteLabel(site: FieldSite, layout: StructuredListLayout): string
 // ---------------------------------------------------------------------------------------------------------------
 // The sample event: one value per variable the item's texts offer, shared by every preview and branch.
 
-export interface SampleValue { value: TemplateScalar; available: boolean }
+export interface SampleValue { value: TemplateScalar; available: boolean; selectedOption?: boolean }
 export type SampleEvent = Record<string, SampleValue>;
 
 /** Every variable offered to any text or condition of the item, first description wins. */

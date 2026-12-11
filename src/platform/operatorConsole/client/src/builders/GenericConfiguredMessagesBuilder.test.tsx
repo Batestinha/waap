@@ -18,6 +18,14 @@ describe('generic.configured-messages.v1 capabilities (Core API 0.3.51)', () => 
     expect(parseTextCapabilities(null)).toEqual({ texts: [] });
   });
 
+  it('preserves the inferred parent hint, scoped labels and typed provider samples', () => {
+    const entry = { path: ['profiles',0,'questions',1,'parent'], placeholder: 'From Region', hideEmptyPicker: true,
+      choicePreview: { labels: ['Porto fixture'], scope: 'Norte', more: false },
+      variables: [{ token: 'roof', label: 'Roof', valueType: 'boolean', conditionSampleValue: false },
+        { token: 'height', label: 'Height', valueType: 'number', conditionSampleValue: 0 }] };
+    expect(parseTextCapabilities({ texts: [entry] }).texts[0]).toEqual(entry);
+  });
+
   it('matches a text by its path whether indexes arrive as numbers or strings', () => {
     expect(textPathKey(['eventProfiles', 0, 'label', '$text'])).toBe(textPathKey(['eventProfiles', '0', 'label', '$text']));
     expect(textPathKey(['a', 1])).not.toBe(textPathKey(['a', 2]));

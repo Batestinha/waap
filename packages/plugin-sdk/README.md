@@ -5,7 +5,7 @@ plugin contracts, types and pure helpers; runtime services, account ownership
 and persistence stay in WABP and are passed to plugins through their contexts.
 The SDK never imports WABP's source, production configuration or other plugins.
 
-- **Version:** SDK 0.3.95, for **Core API 0.3.84** (`PLUGIN_CORE_API_VERSION`
+- **Version:** SDK 0.3.96, for **Core API 0.3.85** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
 - **Compatibility:** a package declares the Core API range it needs in
   `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).
@@ -206,3 +206,18 @@ A package can publish a task from one or more places in the console with `operat
 The operation receives its configuration profile in the request and a verified target in `context.tool`. The target includes the selected identifier, profile and operational domain. The context also identifies the executing account and runtime. A package can publish ordinary work with `operatorConsole.workQueues`. The declared read operation returns `items` with an id, label, target and targetId for the queue's tool.
 
 A package can describe a former chat relationship with `operatorConsole.historicalRelationships`. The host supplies verified dismantle facts that the enabled profile could see. The read operation returns pairs of `chatId` and `formerParentId` in `relationships`. Its declaration provides the display label.
+
+
+## Structured conversation editors
+
+A `structured-list.v2` timeline row can group its fields with `item.editorGroups`.
+Each group has a `label` and an ordered `fields` array of paths on that row. A field
+belongs to one group. Any remaining fields appear under More settings. Visibility
+rules and row roles still apply.
+
+Set `draftSamples: true` on a layout whose draft-capabilities operation uses sample
+answers to look up dependent records. The request includes `sample`, a map from
+declared row-variable names to selected option IDs. A null value means the sample
+answer is unavailable. The draft response can set a field's `placeholder`,
+`hideEmptyPicker` and `choicePreview` with `labels`, `more` and an optional `scope`.
+These are display values. The chosen catalog and parent stay stored as their tokens.

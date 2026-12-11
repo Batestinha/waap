@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import { Badge, Button, Checkbox, Input, Space, Switch, Tag, Typography } from 'antd';
+import { Badge, Button, Checkbox, Input, Space, Switch, Tabs, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Clock, GitBranch, Lock, Plus, SkipForward, Trash2 } from 'lucide-react';
 import {
   structuredGet, structuredSequence, structuredSequenceEntries, structuredSequenceInsertRow, structuredSequenceMove, structuredSequenceRowSlots, structuredSet,
@@ -10,7 +10,7 @@ import { TemplateComparisonValue } from '../../components/TemplatePredicateInput
 import { TemplateSampleContext } from '../../components/ValueTemplateBuilder';
 import { ConfiguredTextContext } from '../../components/ConfiguredTextContext';
 import {
-  capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, roleConditions, rowRoleFields, sampleContext, sequenceStates, stageVisible,
+  capabilityKey, defaultSampleValue, fieldVisible, followIdFrom, newRow, predicateTokens, renderSample, roleConditions, rowRoleFields, sampleContext, sequenceStates, stageVisible,
   summaryBadges, textDefinition, withVariableSets, type BuiltInStepState, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path,
   type SampleEvent, type VariableSetOffer
 } from './model';
@@ -74,7 +74,7 @@ export function previewSource(owner: Item, base: Path, capabilities: Capabilitie
 
 /** The values previews and branches use: choices and switches first, the rest on demand. */
 export function SampleEventBar(props: { variables: readonly CapabilityVariable[]; sample: SampleEvent; onChange(next: SampleEvent): void;
-  conditionTokens: ReadonlySet<string> }): ReactElement | null {
+  conditionTokens: ReadonlySet<string>; pendingSample?: string | undefined }): ReactElement | null {
   const [more, setMore] = useState(false);
   const [query, setQuery] = useState('');
   if (!props.variables.length) return null;
@@ -84,7 +84,7 @@ export function SampleEventBar(props: { variables: readonly CapabilityVariable[]
   const value = (variable: CapabilityVariable) => props.sample[variable.token]?.value ?? defaultSampleValue(variable);
   const available = (variable: CapabilityVariable) => props.sample[variable.token]?.available ?? true;
   const set = (variable: CapabilityVariable, next: Partial<{ value: string | number | boolean; available: boolean }>) =>
-    props.onChange({ ...props.sample, [variable.token]: { value: value(variable), available: available(variable), ...next } });
+    props.onChange({ ...props.sample, [variable.token]: { value: value(variable), available: available(variable), selectedOption: variable.valueType === 'enum', ...next } });
   return <section className="structured-sample-bar" aria-label="Sample event">
     <Typography.Text strong>Sample event</Typography.Text>
     <Typography.Text type="secondary">Previews and skipped steps follow these answers.</Typography.Text>
@@ -92,7 +92,7 @@ export function SampleEventBar(props: { variables: readonly CapabilityVariable[]
       {shown.map((variable) => <div key={variable.token} className="structured-sample-value">
         <Typography.Text>{variable.label}</Typography.Text>
         {variable.valueType === 'enum' || variable.valueType === 'boolean' || variable.valueType === 'number'
-          ? <TemplateComparisonValue field={variable} value={value(variable)} onChange={(next) => { if (!Array.isArray(next)) set(variable, { value: next }); }} />
+          ? <TemplateComparisonValue field={variable} disabled={Boolean(props.pendingSample && props.pendingSample !== variable.token && variable.valueType === 'enum')} value={value(variable)} onChange={(next) => { if (!Array.isArray(next)) set(variable, { value: next }); }} />
           : <Input size="small" aria-label={`${variable.label} sample`} value={String(value(variable))} onChange={(event) => set(variable, { value: event.target.value })} />}
         {variable.optional || variable.valueType !== 'boolean'
           ? <Checkbox checked={available(variable)} onChange={(event) => set(variable, { available: event.target.checked })}>Given</Checkbox> : null}
@@ -162,7 +162,7 @@ export function selectedStage(layout: TimelineLayout, item: Item, selection: Tim
 interface TimelineProps {
   layout: TimelineLayout;
   item: Item; itemIndex: number; configPath: string; saved: boolean; savedItem?: Item | undefined;
-  capabilities: Capabilities; variables: CapabilityVariable[]; sample: SampleEvent; onSample(next: SampleEvent): void;
+  capabilities: Capabilities; variables: CapabilityVariable[]; sampleVariables?: CapabilityVariable[] | undefined; pendingSample?: string | undefined; sample: SampleEvent; onSample(next: SampleEvent): void;
   issues: readonly DraftIssue[]; selection: TimelineSelection; onSelect(next: TimelineSelection): void;
   onChange(next: Item): void; onBeforeApply(): Promise<boolean>; removeRow(request: RemoveRowRequest): void;
   describeCondition(source: string, variables?: readonly CapabilityVariable[]): string | undefined;
@@ -202,7 +202,7 @@ export function TimelineView(props: TimelineProps): ReactElement {
           {props.panel(section.panel)}
         </div>)}
       </section> : null}
-      <SampleEventBar variables={props.variables} sample={props.sample} onChange={props.onSample} conditionTokens={conditionTokens} />
+      <SampleEventBar variables={props.sampleVariables ?? props.variables} pendingSample={props.pendingSample} sample={props.sample} onChange={props.onSample} conditionTokens={conditionTokens} />
       <div className={`structured-timeline-split${narrow ? ' is-narrow' : ''}`}>
         <div className="structured-timeline-column">
           {timelines.map((timeline) => <section key={timeline.id} className="structured-timeline-group" aria-label={timeline.title || undefined}>
@@ -377,6 +377,59 @@ function InsertHere(props: { onClick(): void; noun: string; last?: boolean }): R
     onClick={(event) => { event.stopPropagation(); props.onClick(); }}>{props.last ? `Add ${props.noun.toLowerCase()}` : `Add ${props.noun.toLowerCase()} here`}</Button>;
 }
 
+/** Show each declared field once, including fields added after the layout was grouped. */
+export function inspectorGroups(list: StructuredItem, row: Item) {
+  const configured = list.editorGroups ?? [];
+  const visible = list.fields.filter(field => fieldVisible(field, row));
+  const groups = configured.map((group, index) => ({ key: `group-${index}`, label: group.label,
+    fields: group.fields.flatMap(path => visible.filter(field => field.path === path)) }));
+  const remaining = visible.filter(field => !configured.some(group => group.fields.includes(field.path)));
+  if (remaining.length) groups.push({ key: 'more-settings', label: 'More settings', fields: remaining });
+  return groups.filter(group => group.fields.length);
+}
+
+function RowInspector(props: { list: StructuredItem; row: Item; index: number; path: Path; label: string;
+  renderFields(fields: StructuredField[]): ReactElement; roles: ReactElement; remove: ReactElement }): ReactElement {
+  const editor = useContext(StructuredEditorContext);
+  const groups = inspectorGroups(props.list, props.row);
+  const [selected, setSelected] = useState(groups[0]?.key);
+  const active = groups.some(group => group.key === selected) ? selected : groups[0]?.key;
+  const variablePath = props.list.provides && 'variable' in props.list.provides ? props.list.provides.variable : undefined;
+  const variable = variablePath ? String(structuredGet(props.row, variablePath) ?? '') : '';
+  const variableGroup = groups.find(group => group.fields.some(field => field.path === variablePath));
+  const focusKey = editor?.focus?.key;
+  useEffect(() => {
+    if (!focusKey) return;
+    const target = groups.find(group => group.fields.some(field => {
+      const fieldKey = capabilityKey([...props.path, ...field.path.split('.')]);
+      return focusKey === fieldKey || focusKey.startsWith(fieldKey.slice(0, -1) + ',');
+    }));
+    if (target) setSelected(target.key);
+  }, [focusKey, editor?.focus?.nonce]);
+  return <section className="structured-row-inspector" aria-label={`${props.list.noun} editor`}>
+    <header className="structured-inspector-head">
+      <div>
+        <Typography.Text type="secondary">{props.list.noun} {props.index + 1}</Typography.Text>
+        <Typography.Title level={5}>{props.label}</Typography.Title>
+        {variable && variableGroup ? <Button type="link" size="small" className="structured-inspector-token"
+          aria-label={`Edit answer variable ${variable}`} onClick={() => {
+            setSelected(variableGroup.key);
+            if (variablePath) editor?.revealField?.(capabilityKey([...props.path, ...variablePath.split('.')]));
+          }}>{`{${variable}}`}</Button> : null}
+      </div>
+      {props.remove}
+    </header>
+    {editor?.loadingFields ? <Typography.Text type="secondary" role="status">Loading fields and choices…</Typography.Text> : null}
+    {editor?.retryFields ? <div role="status">Fields and choices could not be loaded. <Button type="link" onClick={editor.retryFields}>Retry</Button></div> : null}
+    <Tabs activeKey={active} onChange={setSelected} size="small" className="structured-inspector-tabs"
+      items={groups.map(group => ({ key: group.key, label: group.label, children:
+        <div className="structured-inspector-fields">
+          {props.renderFields(group.fields.map(field => ({ ...field, advanced: false })))}
+          {group === groups[0] ? props.roles : null}
+        </div> }))} />
+  </section>;
+}
+
 function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): ReactElement {
   const { stage } = props;
   const list = stepItem(stage);
@@ -403,18 +456,21 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
         const followed = followIdFrom(row, next, list, rows.filter((_row, index) => index !== step), Boolean(savedRow));
         setRows(rows.map((candidate, index) => index === step ? followed : candidate));
       }} />;
+    const remove = <Button size="small" danger icon={<Trash2 size={14} />} aria-label={`Remove ${list.noun.toLowerCase()}`}
+      disabled={rows.length <= (list.minItems ?? 0)}
+      onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>;
+    const rowPath = [...fieldProps.textPath, ...listPath.split('.'), step];
+    const condition = list.fields.find(field => field.kind === 'condition');
+    const roles = <RowRoleSwitches fields={rowRoleFields(stage.fields, listPath, props.item)} item={props.item} row={row}
+      onChange={props.onChange} variables={condition ? props.capabilities.get(capabilityKey([...rowPath, ...condition.path.split('.')]))?.variables : undefined} />;
+    if (list.editorGroups?.length) return <RowInspector key={capabilityKey(rowPath)} list={list} row={row} index={step}
+      path={rowPath} label={label} roles={roles} remove={remove} renderFields={rowFields} />;
     return <Space direction="vertical" size="middle" className="full-width">
       <div className="structured-editor-head">
-        <Typography.Title level={5}>{list.noun} {step + 1}: {label}</Typography.Title>
-        <Space>
-          <Button size="small" danger icon={<Trash2 size={14} />} disabled={rows.length <= (list.minItems ?? 0)}
-            onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>
-        </Space>
+        <Typography.Title level={5}>{list.noun} {step + 1}: {label}</Typography.Title>{remove}
       </div>
       {variableField ? <div className="structured-row-variable">{rowFields([{ ...variableField, advanced: false, label: 'Answer variable' }])}</div> : null}
-      <RowRoleSwitches fields={rowRoleFields(stage.fields, listPath, props.item)} item={props.item} row={row} onChange={props.onChange}
-        variables={(() => { const conditionPath = list.fields.find((field) => field.kind === 'condition')?.path;
-          return conditionPath ? props.capabilities.get(capabilityKey([props.configPath, props.itemIndex, ...listPath.split('.'), step, ...conditionPath.split('.')]))?.variables : undefined; })()} />
+      {roles}
       {rowFields(variableField ? list.fields.filter((field) => field !== variableField) : list.fields)}
     </Space>;
   }
