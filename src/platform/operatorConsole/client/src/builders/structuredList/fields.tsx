@@ -1,9 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { App, Button, Card, Collapse, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
-  structuredGet, structuredSet, structuredTemplate, type StructuredField, type StructuredItem
+  structuredGet, structuredSet, structuredTemplate, type StructuredField, type StructuredFieldGroup, type StructuredItem
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { parseTemplatePredicate, serializeTemplatePredicate, type TemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/templates';
 import { api, errorMessage } from '../../api/client';
@@ -13,7 +13,7 @@ import { TemplatePredicateInput, defaultTemplatePredicate } from '../../componen
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegistry';
 import {
-  capabilityKey, fieldVisible, followIdFrom, newRow, optionsFor, rowRoleEligible, setRowRole, splitAdvanced, summaryBadges, variableAnswers, variableChoices,
+  capabilityKey, fieldVisible, followIdFrom, newRow, optionsFor, rowRoleEligible, rowRoleHeld, setRowRole, splitAdvanced, summaryBadges, variableAnswers, variableChoices,
   type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path
 } from './model';
 import { useRowKeys } from '../../components/rowKeys';
@@ -74,6 +74,61 @@ export interface FieldProps {
   savedItem?: Item | undefined; onBeforeApply: () => Promise<boolean>;
   /** The list item describing `value` when it is a row, and that row's parent (for a choice: its question). */
   ownerItem?: StructuredItem | undefined; parentRow?: Item | undefined; parentItem?: StructuredItem | undefined;
+  roleBindings?: { fields: StructuredField[]; update(next: Item): void } | undefined;
+}
+
+function visibleRowField(field: StructuredField, props: Pick<FieldProps, 'roleBindings' | 'value' | 'root'>): boolean {
+  const role = props.roleBindings?.fields.find(f => f.rowRole?.flagPath === field.path);
+  return fieldVisible(field, props.value) && (!role || (fieldVisible(role, props.root) && rowRoleEligible(role, props.value)));
+}
+
+/** Unlisted fields keep their ordinary positions. Each group occupies one slot in the declared group order. */
+export function rowFieldSections(visible: StructuredField[], declared: StructuredFieldGroup[]) {
+  type Section = { group?: StructuredFieldGroup; fields: StructuredField[] };
+  const sections: Section[] = [];
+  const owners = new Map<string, string>();
+  const groups = declared.flatMap(group => {
+    const fields = group.fieldPaths.flatMap(path => visible.filter(field => field.path === path));
+    for (const field of fields) owners.set(field.path, group.id);
+    return fields.length ? [{ group, fields }] : [];
+  });
+  const used = new Set<string>();
+  for (const field of visible) {
+    const owner = owners.get(field.path);
+    if (owner) {
+      if (!used.has(owner)) sections.push(groups[used.size]!);
+      used.add(owner);
+    } else {
+      const last = sections.at(-1);
+      if (last && !last.group) last.fields.push(field);
+      else sections.push({ fields: [field] });
+    }
+  }
+  return sections;
+}
+
+export function GroupedRowFields(props: Omit<FieldProps, 'field'> & { item: StructuredItem; firstGroupExtra?: ReactNode }): ReactElement {
+  const { item, firstGroupExtra, ...fieldProps } = props;
+  const editor = useEditor();
+  const sections = rowFieldSections(item.fields.filter(f => visibleRowField(f, props)), item.fieldGroups ?? []);
+  const firstGroup = sections.find(s => s.group)?.group;
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const focusKey = editor.focus?.key;
+  const target = focusKey && sections.find(({ fields }) => fields.some(field => {
+    const key = capabilityKey([...props.textPath, ...field.path.split('.')]);
+    return focusKey === key || focusKey.startsWith(key.slice(0, -1) + ',');
+  }))?.group?.id;
+  useEffect(() => { if (target) setExpanded(current => current[target] ? current : { ...current, [target]: true }); }, [target, editor.focus?.nonce]);
+  return <div className="structured-inspector-fields">{sections.map(({ group, fields }) => {
+    if (!group) return <FieldGroup key={'field:' + fields[0]!.path} {...fieldProps} fields={fields} />;
+    const open = expanded[group.id] ?? !group.collapsed;
+    return <Collapse key={'group:' + group.id} size="small" activeKey={open ? [group.id] : []}
+      onChange={keys => setExpanded(current => ({ ...current, [group.id]: keys.includes(group.id) }))}
+      items={[{ key: group.id, label: group.title, children: <div className="structured-inspector-fields">
+        <FieldGroup {...fieldProps} fields={fields.map(field => ({ ...field, advanced: false }))} />
+        {group === firstGroup ? firstGroupExtra : null}
+      </div> }]} />;
+  })}</div>;
 }
 
 /** Everyday fields first; the ones marked `advanced` (and visible now) wait in one closed group, opened for an issue. */
@@ -128,8 +183,14 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
   const element = useReveal(key);
   if (!fieldVisible(field, value)) return null;
   const issues = editor.issues.get(key);
-  const current = structuredGet(value, field.path);
-  const set = (next: unknown) => shared ? shared.set(field.path, next) : props.onChange(structuredSet(value, field.path, next));
+  const role = props.roleBindings?.fields.find(f => f.rowRole?.flagPath === field.path);
+  if (role && !visibleRowField(field, props)) return null;
+  const current = role ? rowRoleHeld(props.root, role, value) : structuredGet(value, field.path);
+  const set = (next: unknown) => {
+    if (role && props.roleBindings) props.roleBindings.update(setRowRole(props.root, role, value, next === true));
+    else if (shared) shared.set(field.path, next);
+    else props.onChange(structuredSet(value, field.path, next));
+  };
   const sharedTag = field.shared ? <Tag className="structured-shared-tag">Shared by all {(editor.shared?.noun ?? 'item').toLowerCase()}s</Tag> : null;
   const label = <Typography.Text strong>{field.label}{sharedTag ? <> {sharedTag}</> : null}</Typography.Text>;
   const help = field.help ? <Typography.Text type="secondary">{field.help}</Typography.Text> : null;
@@ -364,10 +425,13 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
   };
   const rowProps = (row: Item, index: number) => {
     const rowId = String(structuredGet(row, props.item.idPath) ?? '');
-    return { ...props, value: row, saved: savedIds.has(rowId), ownerItem: props.item, parentRow: props.value, parentItem: props.ownerItem,
+    return { ...props, roleBindings: undefined, value: row, saved: savedIds.has(rowId), ownerItem: props.item, parentRow: props.value, parentItem: props.ownerItem,
       savedItem: savedRows.find((saved) => String(structuredGet(saved, props.item.idPath) ?? '') === rowId),
       textPath: [...props.textPath, ...props.field.path.split('.'), index], parentIds: [...props.parentIds, rowId], onChange: rowChange(index) };
   };
+  const rowFields = (row: Item, index: number) => props.item.fieldGroups?.length
+    ? <GroupedRowFields {...rowProps(row, index)} item={props.item} />
+    : <FieldGroup {...rowProps(row, index)} fields={props.item.fields} />;
   const moveButtons = (index: number) => props.item.orderable ? <>
     <Button size="small" aria-label="Move up" icon={<ArrowUp size={14} />} disabled={index === 0} onClick={() => move(index, -1)} />
     <Button size="small" aria-label="Move down" icon={<ArrowDown size={14} />} disabled={index === rows.length - 1} onClick={() => move(index, 1)} /></> : null;
@@ -378,7 +442,7 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
       <Typography.Text strong>{props.field.label}</Typography.Text>
       {props.field.help ? <Typography.Text type="secondary">{props.field.help}</Typography.Text> : null}
       {rows.map((row, index) => <div key={keys[index]} className="structured-inline-row">
-        <div className="structured-inline-fields"><FieldGroup {...rowProps(row, index)} fields={props.item.fields} /></div>
+        <div className="structured-inline-fields">{rowFields(row, index)}</div>
         <Space size={4}>{moveButtons(index)}{removeButton(index)}</Space>
       </div>)}
       {add}
@@ -395,7 +459,7 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
         {badges.map((badge) => <Tag key={badge}>{badge}</Tag>)}</Space>}
         extra={<Space>{moveButtons(index)}{removeButton(index)}</Space>}>
         <Space direction="vertical" size="middle" className="full-width">
-          <FieldGroup {...rowProps(row, index)} fields={props.item.fields} />
+          {rowFields(row, index)}
         </Space>
       </Card>;
     })}

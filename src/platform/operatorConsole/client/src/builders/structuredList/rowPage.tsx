@@ -1,0 +1,100 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { Button } from 'antd';
+import { ArrowLeft } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+
+export type RowSelection = { stage: string; step?: number | undefined };
+interface RowPageEntry { owner: string; stage: string; step: number; rowId: string }
+
+/** The list and the detail share their caller's draft. Only the drill-down gets a history entry. */
+export function RowPage(props: {
+  owner: string; selection: RowSelection; focusNonce?: number | undefined; focusInRow: boolean;
+  rowId(selection: RowSelection): string | undefined;
+  resolve(entry: RowPageEntry): RowSelection | undefined;
+  onSelect(selection: RowSelection): void;
+  list(selection: RowSelection, select: (next: RowSelection) => void, open: (selection: RowSelection, newRowId?: string) => void): ReactNode;
+  detail(selection: RowSelection): ReactNode;
+}): ReactElement {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const marker = location.state?.structuredRow as RowPageEntry | undefined;
+  const selected = marker?.owner === props.owner ? props.resolve(marker) : undefined;
+  const list = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const [listSelection, setListSelection] = useState(props.selection);
+  const origin = useRef<{ target?: HTMLElement | undefined; top?: number | undefined; scroll: Array<[HTMLElement, number]> } | undefined>(undefined);
+  const lastFocus = useRef(props.focusNonce);
+  const navigateToRow = (next: RowSelection, newRowId?: string) => {
+    const rowId = newRowId ?? props.rowId(next);
+    if (rowId === undefined || next.step === undefined) return;
+    if (!selected) {
+      const target = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-step-position]') ?? [])
+        .find(node => node.dataset.stepPosition === JSON.stringify([next.stage, next.step]));
+      const scroll: Array<[HTMLElement, number]> = [];
+      for (let node: HTMLElement | null = target ?? list.current; node; node = node.parentElement) {
+        if (node === document.scrollingElement || node.scrollHeight > node.clientHeight) scroll.push([node, node.scrollTop]);
+      }
+      origin.current = { target, top: target?.getBoundingClientRect().top, scroll };
+    }
+    if (selected?.stage === next.stage && selected.step === next.step) return;
+    const entry: RowPageEntry = { owner: props.owner, stage: next.stage, step: next.step, rowId };
+    void navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, {
+      replace: Boolean(selected), preventScrollReset: true, state: { ...location.state, structuredRow: entry }
+    });
+  };
+  // A validation link can select a row from the save bar, outside this component.
+  useEffect(() => {
+    if (props.focusNonce === lastFocus.current) return;
+    lastFocus.current = props.focusNonce;
+    if (props.focusNonce === undefined) return;
+    if (props.focusInRow) navigateToRow(props.selection);
+    else {
+      setListSelection(props.selection);
+      if (selected) void navigate(-1);
+    }
+  }, [props.focusNonce, props.selection]);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (selected && !wasOpen.current) {
+      back.current?.focus({ preventScroll: true });
+      back.current?.scrollIntoView({ block: 'start' });
+    } else if (!selected && wasOpen.current && origin.current) {
+      const { target, top, scroll } = origin.current;
+      target?.focus({ preventScroll: true });
+      for (const [node, top] of scroll) node.scrollTo({ top, behavior: 'instant' });
+      // Returning from detail can reflow previews above this row as capabilities or fonts settle.
+      // Preserve the row's position in the viewport until the operator resumes interacting.
+      const scroller = scroll[0]?.[0];
+      if (target && top !== undefined && scroller && list.current) {
+        const align = () => {
+          const shift = target.getBoundingClientRect().top - top;
+          if (Math.abs(shift) > 1) scroller.scrollBy({ top: shift, behavior: 'instant' });
+        };
+        align();
+        const observer = new ResizeObserver(align);
+        observer.observe(list.current);
+        const stop = () => { observer.disconnect(); events.abort(); window.clearTimeout(timer); };
+        const events = new AbortController();
+        for (const name of ['pointerdown', 'wheel', 'touchstart', 'keydown']) window.addEventListener(name, stop, { capture: true, signal: events.signal });
+        const timer = window.setTimeout(stop, 800);
+        wasOpen.current = false;
+        return stop;
+      }
+    }
+    wasOpen.current = Boolean(selected);
+  }, [selected?.stage, selected?.step]);
+  return <>
+    <div hidden={Boolean(selected)} ref={list}>{props.list(listSelection, next => {
+      setListSelection(next);
+      props.onSelect(next);
+    }, (next, newRowId) => {
+      if (newRowId === undefined && props.rowId(next) === undefined) setListSelection(next);
+      props.onSelect(next);
+      navigateToRow(next, newRowId);
+    })}</div>
+    {selected ? <section className="structured-phone-row" aria-label="Edit selected row">
+      <Button ref={back} icon={<ArrowLeft size={16} />} onClick={() => void navigate(-1)}>Back</Button>
+      {props.detail(selected)}
+    </section> : null}
+  </>;
+}

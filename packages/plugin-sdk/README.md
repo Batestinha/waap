@@ -5,7 +5,7 @@ plugin contracts, types and pure helpers; runtime services, account ownership
 and persistence stay in WABP and are passed to plugins through their contexts.
 The SDK never imports WABP's source, production configuration or other plugins.
 
-- **Version:** SDK 0.3.96, for **Core API 0.3.85** (`PLUGIN_CORE_API_VERSION`
+- **Version:** SDK 0.3.97, for **Core API 0.3.86** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
 - **Compatibility:** a package declares the Core API range it needs in
   `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).
@@ -210,10 +210,16 @@ A package can describe a former chat relationship with `operatorConsole.historic
 
 ## Structured conversation editors
 
-A `structured-list.v2` timeline row can group its fields with `item.editorGroups`.
-Each group has a `label` and an ordered `fields` array of paths on that row. A field
-belongs to one group. Any remaining fields appear under More settings. Visibility
-rules and row roles still apply.
+A `structured-list.v2` row can group its existing fields with `item.fieldGroups`.
+Each entry has a stable `id`, a display `title`, ordered `fieldPaths` and an optional
+`collapsed` initial state. Groups follow their declaration order. Unlisted fields
+keep their ordinary placement and each visible field is drawn once. A validation
+link opens its group. Previously published `editorGroups` layouts retain their tabs.
+
+A stage select's `rowRole.flagPath` can name a boolean switch on its steps list.
+Each eligible row can then hold the role. The select's existing value identifies
+the holder in profiles that predate the boolean. The first role edit preserves
+that selection while recording the edited row's own membership.
 
 Set `draftSamples: true` on a layout whose draft-capabilities operation uses sample
 answers to look up dependent records. The request includes `sample`, a map from

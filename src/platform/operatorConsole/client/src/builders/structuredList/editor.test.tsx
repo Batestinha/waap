@@ -8,7 +8,7 @@ import { refusedIssues } from './StructuredListEditor';
 import { capabilityKey, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
-import { StructuredEditorContext, type StructuredEditorContextValue } from './fields';
+import { rowFieldSections, StructuredEditorContext, type StructuredEditorContextValue } from './fields';
 import { inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
 
 const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: { key: '', prompt: '' }, provides: { variable: 'key' },
@@ -223,6 +223,16 @@ describe('configurable built-in steps and operators\' variables (Core API 0.3.80
 });
 
 describe('grouped question inspector', () => {
+  it('uses the declared group order, interleaves ordinary fields and drops empty groups', () => {
+    const fields = ['outside', 'key', 'ordinary', 'prompt', 'tail'].map(path => ({ path, label: path, kind: 'text' as const }));
+    const groups = [{ id: 'question', title: 'Question', fieldPaths: ['prompt'] },
+      { id: 'choices', title: 'Choices', fieldPaths: ['choices'] },
+      { id: 'advanced', title: 'Advanced', fieldPaths: ['key'], collapsed: true }];
+    expect(rowFieldSections(fields, groups).map(s => [s.group?.id, s.fields.map(f => f.path)])).toEqual([
+      [undefined, ['outside']], ['question', ['prompt']], [undefined, ['ordinary']], ['advanced', ['key']], [undefined, ['tail']]
+    ]);
+  });
+
   it('keeps visible fields reachable, hides choices for text questions and leaves IDs accessible', () => {
     const list = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: {},
       fields: [

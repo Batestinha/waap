@@ -1293,6 +1293,9 @@ select {
 }
 
 .structured-row-inspector { min-width: 0; }
+.structured-phone-row { min-height: calc(100dvh - var(--operator-header-height, 64px)); min-width: 0; }
+.structured-phone-row > button { margin-bottom: 12px; scroll-margin-top: calc(var(--operator-header-height, 64px) + 8px); }
+.structured-list-frame:has(.structured-phone-row) .structured-list-items { display: none; }
 .structured-inspector-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
 .structured-inspector-head > div { min-width: 0; }
 .structured-inspector-head h5.ant-typography { margin: .15rem 0; overflow-wrap: anywhere; }

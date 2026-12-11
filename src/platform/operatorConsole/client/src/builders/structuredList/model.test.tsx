@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseStructuredListLayout, structuredLayoutFields, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import {
   applyRemoval, capabilityKey, draftIssues, fieldSites, findUses, followIdFrom, listPermissions, locateIssues, newRow, prepareListForSave, removalFor,
-  roleConditions, rowRoleEligible, rowRoleFields, sampleContext, setRowRole, siteLabel, stepStates, structureSignature, summaryBadges,
+  roleConditions, rowRoleEligible, rowRoleFields, rowRoleHeld, sampleContext, setRowRole, siteLabel, stepStates, structureSignature, summaryBadges,
   type Capabilities, type Item, type VariableSetOffer
 } from './model';
 
@@ -176,6 +176,23 @@ describe('the sample event and branches', () => {
 });
 
 describe('ids and roles', () => {
+  it('retains the legacy holder when enabling another eligible row and honors explicit false', () => {
+    const role = { path: 'place.key', label: 'Place', kind: 'select' as const, visibleWhen: { path: 'place.source', values: ['answer'] },
+      optionsFrom: { list: 'questions', value: 'key', where: { path: 'type', values: ['text', 'choice'] } },
+      rowRole: { label: 'Gives the place', flagPath: 'givesPlace' } };
+    const first = { key: 'outdoor', type: 'text' }, second = { key: 'indoor', type: 'choice' }, date = { key: 'date', type: 'date' };
+    const legacy = { place: { key: 'outdoor', source: 'answer' }, questions: [first, second, date] };
+    expect(rowRoleHeld(legacy, role, first)).toBe(true);
+    expect(setRowRole(legacy, role, date, true)).toBe(legacy);
+    const fixed = { ...legacy, place: { ...legacy.place, source: 'fixed' } };
+    expect(setRowRole(fixed, role, second, true)).toBe(fixed);
+    const both = setRowRole(legacy, role, second, true);
+    const rows = both.questions as Item[];
+    expect(rows.map(r => rowRoleHeld(both, role, r))).toEqual([true, true, false]);
+    const one = setRowRole(both, role, rows[0]!, false);
+    expect((one.questions as Item[]).map(r => rowRoleHeld(one, role, r))).toEqual([false, true, false]);
+    expect(legacy.questions).toEqual([first, second, date]);
+  });
   const item = layout.view.kind === 'timeline' ? layout.view.stages[1]!.fields[0]!.item! : undefined!;
   it('makes a new row id from its label and keeps following it until changed by hand or saved', () => {
     const rows = profile().questions as Item[];

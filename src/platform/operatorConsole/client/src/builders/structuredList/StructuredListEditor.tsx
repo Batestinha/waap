@@ -21,7 +21,7 @@ import { controlConfigPath, endpointUrl, sharedFieldControlPath } from './endpoi
 import { FieldGroup, StructuredEditorContext, type RemoveRowRequest, type StructuredEditorContextValue } from './fields';
 import {
   capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, prepareListForSave, rebaseItems,
-  rebaseShared, sharedValues, siteLabel, storedSourceLocale, structureSignature, unsavedEntries,
+  rebaseShared, rowRoleEligible, sharedValues, siteLabel, storedSourceLocale, structureSignature, unsavedEntries,
   type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
 } from './model';
 import { applyPlan, planRemoval, SafeDeleteDialog, type RemovalPlan } from './safeDelete';
@@ -283,10 +283,15 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const goTo = (site: FieldSite | undefined, itemIndex: number | undefined) => {
     if (itemIndex !== undefined) setSelected(itemIndex);
     if (!site) return;
-    // Settings sit above the timelines, always open: focusing the field is enough.
-    if (layout.view.kind === 'timeline') { if (!isSettingsGroup(site.group)) setSelection({ stage: site.group, step: site.step }); }
-    else setOpenSections((open) => open.includes(site.group) ? open : [...open, site.group]);
-    setFocus((current) => ({ key: capabilityKey(site.dataPath), nonce: (current?.nonce ?? 0) + 1 }));
+    // A row-backed role is edited on an eligible row, including errors naming the historical select.
+    const flag = site.field.rowRole?.flagPath;
+    const index = itemIndex ?? selected;
+    const candidates = flag && draft[index] ? fieldSites(layout, draft[index]!, index, configPath) : [];
+    const target = candidates.find(s => s.group === site.group && s.field.path === flag && s.visible &&
+      s.rows[0]?.list === site.field.optionsFrom?.list && rowRoleEligible(site.field, s.owner)) ?? site;
+    if (layout.view.kind === 'timeline') { if (!isSettingsGroup(target.group)) setSelection({ stage: target.group, step: target.step }); }
+    else setOpenSections((open) => open.includes(target.group) ? open : [...open, target.group]);
+    setFocus((current) => ({ key: capabilityKey(target.dataPath), nonce: (current?.nonce ?? 0) + 1 }));
   };
   const describeCondition = (conditionSource: string, own?: readonly CapabilityVariable[]) => {
     try { return describeTemplatePredicate(parseTemplatePredicate(conditionSource), own ?? variables).replace(/^\((.*)\)$/su, '$1'); }
@@ -318,7 +323,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
       configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sampleVariables={sampleVariables} pendingSample={capabilities === emptyCapabilities ? samples.lastEdited : undefined}
       sample={sample} onSample={setSample}
-      issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection} onSelect={setSelection}
+      issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection}
+      onSelect={next => { setFocus(undefined); setSelection(next); }}
       onChange={update} onBeforeApply={fieldProps.onBeforeApply} removeRow={removeRow} describeCondition={describeCondition} panel={panel} />;
   } else {
     body = <Collapse className="structured-list-sections" activeKey={openSections} onChange={(keys) => setOpenSections(keys as string[])}

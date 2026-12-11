@@ -87,7 +87,7 @@ export interface StructuredField {
    * Core API 0.3.76: `condition` is a rule of the plugin's own: the row holding the role is used only while it holds (a
    * condition in the `{{#if …}}` language, as the steps' sample event reads it). Drawn on that row as "only when …".
    */
-  rowRole?: { label: string; condition?: string | undefined } | undefined;
+  rowRole?: { label: string; condition?: string | undefined; /** An existing switch on each eligible row. */ flagPath?: string } | undefined;
   /**
    * Core API 0.3.80: the same value for every item. The path is a dot path from the plugin's configuration root (not the
    * item); its first part is the configuration path of another configurable control of the plugin, which saves it.
@@ -113,9 +113,12 @@ export interface StructuredSummary {
 }
 
 export interface StructuredEditorGroup { label: string; fields: string[] }
+export interface StructuredFieldGroup { id: string; title: string; fieldPaths: string[]; collapsed?: boolean }
 
 export interface StructuredItem {
-  /** Optional sections for the selected timeline row, in display order. */
+  /** Ordered groups of existing row fields. IDs are independent of their displayed titles. */
+  fieldGroups?: StructuredFieldGroup[];
+  /** The tab declaration used by previously published layouts. */
   editorGroups?: StructuredEditorGroup[];
   idPath: string;
   labelPath: string;
@@ -325,6 +328,7 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
     if (kind !== 'select' || !out.optionsFrom) throw new LayoutError(`${where}.rowRole needs a select with optionsFrom`);
     const role = record(f.rowRole, `${where}.rowRole`);
     out.rowRole = { label: text(role.label, `${where}.rowRole.label`) };
+    if (role.flagPath !== undefined) out.rowRole.flagPath = path(role.flagPath, `${where}.rowRole.flagPath`);
     if (role.condition !== undefined) {
       const condition = text(role.condition, `${where}.rowRole.condition`);
       try { parseTemplatePredicate(condition); } catch (error) {
@@ -392,8 +396,27 @@ function item(raw: unknown, where: string, endpoints: ReadonlySet<string>, depth
         ...(v.template !== undefined ? { template: path(v.template, `${where}.variables.template`) } : {}),
         ...(v.description !== undefined ? { description: path(v.description, `${where}.variables.description`) } : {}) };
     })() } : {}) };
-  if (!withFields) return base;
+  if (!withFields) {
+    if (i.fieldGroups !== undefined) throw new LayoutError(`${where}.fieldGroups needs a row with fields`);
+    return base;
+  }
   const fields = list(i.fields, `${where}.fields`, STRUCTURED_LIST_LIMITS.fields).map((f, index) => field(f, `${where}.fields[${index}]`, endpoints, depth, v2));
+  if (i.fieldGroups !== undefined) {
+    if (!v2 || i.editorGroups !== undefined) throw new LayoutError(`${where}.fieldGroups needs a v2 row with one group declaration`);
+    const ids = new Set<string>();
+    const assigned = new Set<string>();
+    const fieldGroups = list(i.fieldGroups, `${where}.fieldGroups`, STRUCTURED_LIST_LIMITS.sections).map((value, index) => {
+      const at = `${where}.fieldGroups[${index}]`;
+      const group = record(value, at);
+      if (typeof group.id !== 'string' || !KEY.test(group.id) || ids.has(group.id)) throw new LayoutError(`${at}.id must be a unique key`);
+      ids.add(group.id);
+      const title = text(group.title, `${at}.title`);
+      if (group.collapsed !== undefined && typeof group.collapsed !== 'boolean') throw new LayoutError(`${at}.collapsed must be a boolean`);
+      const fieldPaths = groupPaths(group.fieldPaths, `${at}.fieldPaths`, fields, assigned);
+      return { id: group.id, title, fieldPaths, ...(group.collapsed !== undefined ? { collapsed: group.collapsed } : {}) };
+    });
+    return { ...base, fields, fieldGroups };
+  }
   if (!v2 || i.editorGroups === undefined) return { ...base, fields };
   const names = new Set<string>();
   const assigned = new Set<string>();
@@ -403,15 +426,18 @@ function item(raw: unknown, where: string, endpoints: ReadonlySet<string>, depth
     const label = text(group.label, `${at}.label`);
     if (names.has(label)) throw new LayoutError(`${at}: duplicate group ${label}`);
     names.add(label);
-    const paths = list(group.fields, `${at}.fields`, STRUCTURED_LIST_LIMITS.fields).map(rawPath => {
-      const fieldPath = path(rawPath, `${at}.fields`);
-      if (assigned.has(fieldPath) || !fields.some(f => f.path === fieldPath)) throw new LayoutError(`${at}: unknown or repeated field ${fieldPath}`);
-      assigned.add(fieldPath);
-      return fieldPath;
-    });
-    return { label, fields: paths };
+    return { label, fields: groupPaths(group.fields, `${at}.fields`, fields, assigned) };
   });
   return { ...base, fields, editorGroups };
+}
+
+function groupPaths(raw: unknown, where: string, fields: StructuredField[], assigned: Set<string>): string[] {
+  return list(raw, where, STRUCTURED_LIST_LIMITS.fields).map(value => {
+    const key = path(value, where);
+    if (assigned.has(key) || !fields.some(field => field.path === key)) throw new LayoutError(`${where}: unknown or repeated field ${key}`);
+    assigned.add(key);
+    return key;
+  });
 }
 
 function panel(raw: unknown, where: string, endpoints: ReadonlySet<string>): StructuredSection['panel'] {
@@ -473,6 +499,15 @@ function stage(raw: unknown, where: string, endpoints: ReadonlySet<string>): Str
     return { list: listPath, ...(st.title !== undefined ? { title: path(st.title, `${where}.steps.title`) } : {}),
       ...(stepPreview ? { preview: stepPreview } : {}), ...(st.insertable === true ? { insertable: true } : {}), ...(builtIns ? { builtIns } : {}) };
   })();
+  const flagPaths = new Set<string>();
+  for (const role of fields) {
+    const flag = role.rowRole?.flagPath;
+    if (!flag) continue;
+    const owner = fields.find(f => f.path === steps?.list && f.path === role.optionsFrom?.list)?.item;
+    if (!owner?.fields.some(f => f.path === flag && f.kind === 'switch') || flagPaths.has(flag))
+      throw new LayoutError(`${where}: rowRole.flagPath must name a distinct switch on the steps list`);
+    flagPaths.add(flag);
+  }
   const stagePanel = panel(s.panel, `${where}.panel`, endpoints);
   const enabledPath = optPath(s.enabledPath, `${where}.enabledPath`);
   const visibleWhen = s.visibleWhen === undefined ? undefined : (() => {

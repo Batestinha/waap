@@ -3,15 +3,43 @@ import { parseStructuredListLayout } from '../packages/plugin-sdk/src/structured
 
 const fields = [{ path: 'prompt', label: 'Prompt', kind: 'template' }, { path: 'key', label: 'Variable', kind: 'text' }];
 const item = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: {} };
-function parse(groups: unknown, samples?: true) {
+function parse(groups: unknown, samples?: true, fieldGroups?: unknown) {
   return parseStructuredListLayout({
     kind: 'structured-list.v2', draftSamples: samples, item,
     view: { kind: 'form', sections: [{ title: 'Flow', fields: [{ kind: 'list', path: 'questions', label: 'Questions',
-      item: { ...item, fields, editorGroups: groups } }] }] }
+      item: { ...item, fields, editorGroups: groups, fieldGroups } }] }] }
   }, []);
 }
 
 describe('plugin-declared row editors', () => {
+  it('round-trips stable group IDs, field order and the initial disclosure state', () => {
+    const groups = [{ id: 'main', title: 'Wording', fieldPaths: ['prompt'] },
+      { id: 'key', title: 'Advanced', fieldPaths: ['key'], collapsed: true }];
+    const result = parse(undefined, true, groups);
+    if (!result.ok) throw Error(result.reason);
+    expect(result.layout.sections[0]!.fields[0]!.item?.fieldGroups).toEqual(groups);
+    for (const invalid of [
+      [groups[0], { ...groups[1], id: 'main' }],
+      [{ ...groups[0], id: 'invalid id' }],
+      [{ ...groups[0], fieldPaths: ['absent'] }],
+      [{ ...groups[0], fieldPaths: ['prompt', 'prompt'] }],
+      [{ ...groups[0], collapsed: 0 }]
+    ]) expect(parse(undefined, true, invalid).ok).toBe(false);
+    expect(parse([{ label: 'Old', fields: ['key'] }], true, groups).ok).toBe(false);
+  });
+
+  it('resolves a row role to an existing boolean switch on its own list', () => {
+    const layout = (flagPath: string) => ({ kind: 'structured-list.v2', item, view: { kind: 'timeline', stages: [{
+      id: 'flow', title: 'Flow', steps: { list: 'rows' }, fields: [
+        { path: 'rows', kind: 'list', label: 'Rows', item: { ...item, fields: [...fields, { path: 'member', label: 'Member', kind: 'switch' }] } },
+        { path: 'selected', kind: 'select', label: 'Member', optionsFrom: { list: 'rows', value: 'key' }, rowRole: { label: 'Member', flagPath } }
+      ]
+    }] } });
+    const result = parseStructuredListLayout(layout('member'), []);
+    expect(result.ok).toBe(true);
+    for (const invalid of ['prompt', 'unknown']) expect(parseStructuredListLayout(layout(invalid), []).ok).toBe(false);
+  });
+
   it('preserves ordered groups and the sample opt-in, including ungrouped fields', () => {
     const groups = [{ label: 'Question', fields: ['prompt'] }];
     const result = parse(groups, true);
