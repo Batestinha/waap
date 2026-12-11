@@ -19,6 +19,35 @@ export function rowScrollPositions(target: HTMLElement): Array<[HTMLElement, num
   return positions;
 }
 
+/** Keep a returned row in place as native history and asynchronous previews settle. User navigation releases it. */
+export function preserveRowAnchor(list: HTMLElement, target: HTMLElement, top: number, positions: Array<[HTMLElement, number]>) {
+  const view = list.ownerDocument.defaultView;
+  if (!view) return;
+  const align = () => {
+    if (!target.isConnected) return;
+    for (const [scroller] of positions) {
+      const shift = target.getBoundingClientRect().top - top;
+      if (Math.abs(shift) <= 1) break;
+      scroller.scrollBy({ top: shift, behavior: 'instant' });
+    }
+  };
+  align();
+  const observer = new view.ResizeObserver(align);
+  observer.observe(list);
+  let frame = view.requestAnimationFrame(align);
+  const events = new view.AbortController();
+  const capture = { capture: true, signal: events.signal };
+  // Native POP can scroll after React commits even when the list keeps its size.
+  view.addEventListener('scroll', () => {
+    view.cancelAnimationFrame(frame);
+    frame = view.requestAnimationFrame(align);
+  }, { ...capture, passive: true });
+  const stop = () => { observer.disconnect(); events.abort(); view.cancelAnimationFrame(frame); };
+  for (const name of ['pointerdown', 'wheel', 'touchstart', 'keydown']) view.addEventListener(name, stop, capture);
+  view.addEventListener('focusin', event => { if (event.target !== target) stop(); }, capture);
+  return stop;
+}
+
 /** The list and the detail share their caller's draft. Only the drill-down gets a history entry. */
 export function RowPage(props: {
   owner: string; selection: RowSelection; focusNonce?: number | undefined; focusInRow: boolean;
@@ -76,28 +105,8 @@ export function RowPage(props: {
       // Returning from detail can reflow previews above this row as capabilities or fonts settle.
       // Preserve the row's position in the viewport until the operator resumes interacting.
       if (target && top !== undefined && scroll.length && list.current) {
-        const align = () => {
-          for (const [scroller] of scroll) {
-            const shift = target.getBoundingClientRect().top - top;
-            if (Math.abs(shift) <= 1) break;
-            scroller.scrollBy({ top: shift, behavior: 'instant' });
-          }
-        };
-        align();
-        const observer = new ResizeObserver(align);
-        observer.observe(list.current);
-        // Native history can restore the document after React commits, without resizing the list.
-        let frame = window.requestAnimationFrame(align);
-        const events = new AbortController();
-        window.addEventListener('scroll', () => {
-          window.cancelAnimationFrame(frame);
-          frame = window.requestAnimationFrame(align);
-        }, { capture: true, passive: true, signal: events.signal });
-        const stop = () => { observer.disconnect(); events.abort(); window.cancelAnimationFrame(frame); window.clearTimeout(timer); };
-        for (const name of ['pointerdown', 'wheel', 'touchstart', 'keydown']) window.addEventListener(name, stop, { capture: true, signal: events.signal });
-        const timer = window.setTimeout(stop, 800);
         wasOpen.current = false;
-        return stop;
+        return preserveRowAnchor(list.current, target, top, scroll);
       }
     }
     wasOpen.current = Boolean(selected);

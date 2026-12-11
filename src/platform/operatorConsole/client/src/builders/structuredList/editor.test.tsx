@@ -9,7 +9,7 @@ import { capabilityKey, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
 import { rowFieldSections, StructuredEditorContext, type StructuredEditorContextValue } from './fields';
-import { rowScrollPositions } from './rowPage';
+import { preserveRowAnchor, rowScrollPositions } from './rowPage';
 import { inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
 
 it('restores a phone question through its scrollable panel and document, skipping overflowing visible wrappers', () => {
@@ -22,6 +22,41 @@ it('restores a phone question through its scrollable panel and document, skippin
   const inner = element(root, 'auto', 83);
   expect(rowScrollPositions(element(root, 'visible', 0))).toEqual([[html, 620]]);
   expect(rowScrollPositions(element(inner, 'visible', 0))).toEqual([[inner, 83], [html, 620]]);
+});
+
+it('keeps the card in place for a late preview, then releases it on user scroll', () => {
+  vi.useFakeTimers();
+  let top = 224;
+  let onResize: (() => void) | undefined;
+  const view = Object.assign(new EventTarget(), {
+    AbortController, setTimeout, clearTimeout,
+    requestAnimationFrame: (callback: () => void) => setTimeout(callback, 16), cancelAnimationFrame: clearTimeout,
+    ResizeObserver: class {
+      constructor(callback: () => void) { onResize = callback; }
+      observe() {}
+      disconnect() { onResize = undefined; }
+    }
+  });
+  const list = { ownerDocument: { defaultView: view } } as unknown as HTMLElement;
+  const card = { isConnected: true, getBoundingClientRect: () => ({ top }) } as unknown as HTMLElement;
+  const scroller = { scrollBy: (options: ScrollToOptions) => { top -= options.top ?? 0; } } as unknown as HTMLElement;
+  const release = preserveRowAnchor(list, card, top, [[scroller, 4397]]);
+  try {
+    vi.advanceTimersByTime(1800);
+    top += 98;
+    onResize?.();
+    expect(top).toBe(224);
+    top -= 320;
+    view.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(20);
+    expect(top).toBe(224);
+    view.dispatchEvent(new Event('wheel'));
+    top -= 180;
+    view.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(20);
+    expect(top).toBe(44);
+    expect(onResize).toBeUndefined();
+  } finally { release?.(); vi.useRealTimers(); }
 });
 
 const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: { key: '', prompt: '' }, provides: { variable: 'key' },
