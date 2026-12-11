@@ -75,6 +75,32 @@ describe.skipIf(!url)('statistics on a migrated PostgreSQL instance',()=>{
     await expect(service.report({view:'all'},false)).rejects.toMatchObject({statusCode:403});
   });
 
+  it('classifies by the own mark and the community root at the time of each observation', async () => {
+    const root = 'stats-root@g.us', child = 'stats-child@g.us';
+    const unit = await db.unit.create({data:{kind:'COMMUNITY',name:'Statistics fixture',rootChatId:root}});
+    await db.unitChat.create({data:{unitId:unit.id, chatId:child, origin:'GOVERNOR_ADOPTED'}});
+    const mark = async (id:string, fixture:boolean) => db.botSetting.upsert({where:{key:'chat.fixture/' + id},
+      create:{key:'chat.fixture/' + id,valueJson:{fixture}}, update:{valueJson:{fixture}}});
+    const category = async (at:Date) => (await db.$queryRaw<{value:string}[]>`SELECT wabp_stats_traffic(${binding('employer')},
+      ${child},NULL,${at}::timestamp) AS value`)[0]!.value;
+    const time = async () => (await db.$queryRaw<{at:Date}[]>`SELECT date_trunc('milliseconds',clock_timestamp()) AT TIME ZONE 'UTC' AS at`)[0]!.at;
+    await mark(root,true);
+    await db.$queryRaw`SELECT 1 FROM pg_sleep(0.005)`;
+    const inherited = await time();
+    expect(await category(inherited)).toBe('fixture');
+    await mark(child,false);
+    await db.$queryRaw`SELECT 1 FROM pg_sleep(0.005)`;
+    expect(await category(await time())).toBe('production');
+    expect(await category(inherited)).toBe('fixture');
+    await db.botSetting.delete({where:{key:'chat.fixture/' + child}});
+    await db.$queryRaw`SELECT 1 FROM pg_sleep(0.005)`;
+    expect(await category(await time())).toBe('fixture');
+    await db.unitChat.delete({where:{chatId:child}});
+    await db.$queryRaw`SELECT 1 FROM pg_sleep(0.005)`;
+    expect(await category(await time())).toBe('production');
+    expect(await category(inherited)).toBe('fixture');
+  });
+
   it('keeps unresolved groups out of production and pins the chosen room across renames', async () => {
     const first = 'fixture-a@g.us', second = 'fixture-b@g.us';
     await group('test', first, 'Ambiguous QA');

@@ -2493,9 +2493,8 @@ describe('ChatArchiveService', () => {
       }
     ]);
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-      chatProfile: {
-        findMany: vi.fn(async () => [{ group: { chatId: 'group@g.us' } }])
-      },
+      unitChat: { findMany: vi.fn(async () => [{ chatId: 'group@g.us' }]) },
+      groupRegistry: { findMany: vi.fn(async ({ where }) => where.chatId?.in && !where.communityMetadata ? [{ chatId: 'group@g.us' }] : []) },
       waMessageSearchDocument: { findMany },
       waMessageReaction: { findMany: vi.fn(async () => []) }
     } as never, undefined, {

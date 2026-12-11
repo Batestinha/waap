@@ -1,7 +1,7 @@
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { CrewPersonProfiles } from './CrewPersonProfiles';
-import { ConversationAvatar, ConversationPreview, ConversationSplitPane, ConversationBranch, type LastMessagePreview } from "@topomare/archive-ui";
+import { ConversationAvatar, ConversationPreview, ConversationSplitPane, type LastMessagePreview } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, App, AutoComplete, Button, Collapse, Dropdown, Empty, Input, List, Select, Space, Spin, Typography } from 'antd';
@@ -17,7 +17,7 @@ import { ContactSettingsPanel } from './ContactsPage';
 import { ConversationSettings } from './ConversationSettings';
 import { MessageComposer } from './MessageComposer';
 import { SyncChatsAndContacts } from './SyncChatsAndContacts';
-import { conversationMatchesFilter, conversationSections, conversationDirectory, groupDeparture, readableChatTitle, type ConversationEntry } from './conversationDirectory';
+import { conversationMatchesFilter, conversationDirectory, groupDeparture, readableChatTitle, type ConversationEntry } from './conversationDirectory';
 
 interface ArchiveChat { id: string; title: string; kind: 'group' | 'personal'; messageCount: number; lastMessage?: LastMessagePreview; avatarDataUrl?: string; community?: { id:string; avatarDataUrl?:string }; lastMessageAt: string | null; retired: boolean }
 interface ArchiveChats { items: ArchiveChat[]; groupSummaries: ArchiveChat[]; pageInfo: { hasNextPage: boolean; nextCursor: string | null } }
@@ -31,8 +31,16 @@ export function ConversationsPage(props: RoutedPageProps) {
   const explicitChat = params.get('chatId');
   const chatId = explicitChat ?? (params.get('inbox') === 'list' ? '' : sessionDrafts.get(lastChatKey));
   useEffect(() => {
-    if (explicitChat && runtimeBindingId) sessionDrafts.set(lastChatKey, explicitChat);
-  }, [explicitChat, runtimeBindingId, lastChatKey]);
+    if (!runtimeBindingId) return;
+    if (explicitChat) {
+      sessionDrafts.set(lastChatKey, explicitChat);
+    } else if (!params.has('inbox')) {
+      const next = new URLSearchParams(params);
+      if (chatId) next.set('chatId', chatId);
+      else next.set('inbox', 'list');
+      setParams(next, { replace: true });
+    }
+  }, [explicitChat, runtimeBindingId, lastChatKey, chatId, params, setParams]);
   const sender = props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === runtimeBindingId);
   const senderName = sender?.whatsAppAccountDisplayName || sender?.label || runtimeBindingId;
   const showList = () => {
@@ -112,7 +120,12 @@ export function ConversationsPage(props: RoutedPageProps) {
       ? { ...entry, dismantled: true, parentId: undefined, parentName: undefined, historical: relationships.get(entry.id) } : entry);
   }, [contacts.data, groups.data, history.data, earlierChats,openedContacts]);
   const selected: ConversationEntry | null = entries.find(entry => entry.id === chatId || entry.aliases?.includes(chatId)) ?? (chatId ? { id: chatId, title: chatId, kind: chatId.endsWith('@g.us') ? 'group' as const : 'personal' as const, messageCount: 0, lastMessageAt: null, searchText: chatId } : null);
-  const visible = entries.filter(entry => conversationMatchesFilter(entry, filter) && (!search || entry.searchText.toLocaleLowerCase().includes(search.toLocaleLowerCase()) || history.data?.items.some(chat => chat.id === entry.id)));
+  const visible = entries.filter(entry => {
+    if (!conversationMatchesFilter(entry, filter)) return false;
+    if (search) return entry.searchText.toLocaleLowerCase().includes(search.toLocaleLowerCase()) || history.data?.items.some(chat => chat.id === entry.id);
+    return Boolean(entry.lastMessageAt || entry.messageCount || entry.id === chatId ||
+      Object.hasOwn(openedContacts, entry.id) || sessionDrafts.get(runtimeBindingId + ':' + entry.id));
+  });
   const select = (id: string, label?:string) => {
     id = entries.find(entry => entry.id === id || entry.aliases?.includes(id))?.id ?? id;
     if(label)setOpenedContacts(current=>({...current,[id]:label}));
@@ -248,16 +261,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       <div className="conversation-filters">{filters.map(item => <Button size="small" type={filter === item.id ? 'primary' : 'text'} key={stringValue(item.id)} onClick={() => setFilter(stringValue(item.id))}>{stringValue(item.label)}</Button>)}</div>
       {[contacts.error, groups.error, history.error].filter(Boolean).map(error => <Alert key={error} type="error" message={error}/>)}
       <div className="conversation-list" role="list">
-        {conversationSections(visible, entries).map(section => {
-          const header = renderConversation(section.entry);
-          const content = <>{section.children.length > 0 && <div className="conversation-community-children" role="group" aria-label={section.title}>{section.children.map(renderConversation)}</div>}
-            {[...section.historical].map(([label, items]) => <ConversationBranch key={label} className="conversation-community-children"
-              storageKey={`wabp-branch:${runtimeBindingId}:${section.id}:${label}`} label={label} forceOpen={Boolean(search)}
-              header={<div className="conversation-section-title">{label}</div>}>{items.map(renderConversation)}</ConversationBranch>)}</>;
-          return section.children.length || section.historical.size ? <ConversationBranch className="conversation-section" key={section.id}
-            storageKey={`wabp-branch:${runtimeBindingId}:${section.id}`} label={section.title} forceOpen={Boolean(search)} header={header}>{content}</ConversationBranch>
-            : <div className="conversation-section" key={section.id}>{header}</div>;
-        })}
+        {visible.map(renderConversation)}
         {!visible.length && !history.loading && !contacts.loading && !groups.loading ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching conversations"/> : null}
         {(!history.data && history.loading) || (!contacts.data && contacts.loading) || (!groups.data && groups.loading) ? <Spin className="conversation-list-loading"/> : null}
         {history.data?.pageInfo.hasNextPage ? <Button block loading={history.loading} onClick={() => { setEarlierChats(current => [...current, ...(history.data?.items ?? [])]); setCursor(history.data?.pageInfo.nextCursor ?? ''); }}>Load more conversations</Button> : null}
@@ -318,7 +322,7 @@ export function ConversationsPage(props: RoutedPageProps) {
           </section> : null}
           {!['chat', 'whatsapp', 'scope'].includes(panel) ? <Button onClick={() => selectPanel('chat')}>Return to chat</Button> : null}
         </div>
-      </> : <div className="conversation-welcome"><MessageCircle size={56}/><Typography.Title level={3}>Your WhatsApp workspace</Typography.Title><Typography.Paragraph type="secondary">Choose a conversation to read, reply and manage its settings.</Typography.Paragraph><Button type="primary" icon={<Plus size={16}/>} onClick={newConversation}>Start a conversation</Button></div>}
+      </> : <div className="conversation-welcome"><MessageCircle size={56}/><Typography.Title level={3}>Choose a conversation</Typography.Title><Button type="primary" icon={<Plus size={16}/>} onClick={newConversation}>Start a conversation</Button></div>}
     </main>
     <CreateGroupDrawer open={dialog === 'group'} runtimeBindingId={runtimeBindingId} scopes={scopeOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityDrawer open={dialog === 'community'} runtimeBindingId={runtimeBindingId} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>

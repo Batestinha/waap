@@ -3,20 +3,8 @@ import { HOST_CONTRACTS, LEGACY_PROVIDERS, type HostContractManifest } from '../
 import { moveScopeArchivePolicy, restoreScopeArchivePolicy, type ArchivePolicyTransferReceipt } from '../../chatArchive/archivePolicyTransfer';
 import { EnrollmentStatus, ManagementMode, Prisma, type PrismaClient } from '@prisma/client';
 
-/**
- * Moves a scope (a community or a standalone group) to another bot account, keeping its ID so every
- * link to it keeps working: platform allowlists, plugin data keyed by scope, calendar feeds.
- *
- * Host rows keyed by the scope follow the new owner on their own. Rows keyed by the account or the
- * runtime binding are re-keyed here; the scope's groups are mapped by WhatsApp chat ID to the target
- * binding's group registry. Archived history stays where it was observed: moving a link makes the
- * archive triggers close the source binding's scope link and open the target's. Plugin databases move
- * through the plugins themselves (`onScopeTransfer`), not here.
- *
- * `plan` only reads. `apply` re-checks the plan, writes in one transaction and records a receipt that
- * `rollback` reverses.
- */
-
+/** Transfer responsibility for one group or community unit. Preserve the reviewed chat list,
+ * independently chosen profiles, Governor provenance and each account's observed archive. */
 export interface ScopeTransferEndpoint {
   accountId: string;
   bindingId: string;
@@ -35,8 +23,9 @@ export interface ScopeTransferGroupPlan {
   derivedByPluginId?: string | undefined;
   /** Latest capability snapshot of the target bot in this group; null when never observed. */
   targetAdmin: boolean | null;
-  /** The source group is linked to another scope of the source account and keeps its mode. */
-  sharedOnSource: boolean;
+  /** Each sender's existing profile assignments, in precedence order. */
+  sourceProfiles: string[];
+  targetProfiles: string[];
 }
 
 export interface ScopeTransferPlan {
@@ -64,12 +53,14 @@ export interface ScopeTransferPlan {
 
 export interface ScopeTransferReceipt {
   transferId: string;
+  unitTransfer?: boolean;
+  succeededSource?: boolean;
   appliedAt: string;
   createdTargetGroupIds: string[];
   /** Source group id → target group id, for steps that follow (plugin jobs). */
   groupMap: Record<string, string>;
-  updatedTargetGroups: Array<{ id: string; enrollmentStatus: string; managementMode: string }>;
-  observedSourceGroups: Array<{ id: string; managementMode: string }>;
+  updatedTargetGroups: Array<{ id: string; enrollmentStatus: string; managementMode: string; standsAside?: boolean }>;
+  observedSourceGroups: Array<{ id: string; managementMode: string; standsAside?: boolean }>;
   scopeGroupMoves: Array<{ id: string; groupId: string; inheritedFromCommunityGroupId: string | null }>;
   createdGrantIds: string[];
   disabledSourceGrantIds: string[];
@@ -89,16 +80,16 @@ export interface ScopeTransferReceipt {
 type Db = PrismaClient;
 
 /** A scope where a workspace-registration owner (declared host contract, else the legacy owners) is enabled. */
-async function isRegistrationScope(db: Db, scopeId: string): Promise<boolean> {
+async function isRegistrationScope(db: Prisma.TransactionClient, profileIds: string[]): Promise<boolean> {
   const installations = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, select: { pluginId: true, packageManifestJson: true } });
   const manifests = installations.map((row) => ({ pluginId: row.pluginId,
     hostContracts: ((row.packageManifestJson as { hostContracts?: unknown } | null)?.hostContracts ?? []) as HostContractManifest['hostContracts'] }));
   const declared = manifests.filter((manifest) => (manifest.hostContracts ?? []).some((entry) => entry.contract === HOST_CONTRACTS.workspaceRegistration));
   const owners = declared.length ? declared.map((manifest) => manifest.pluginId) : LEGACY_PROVIDERS.workspaceRegistration.map((entry) => entry.pluginId);
-  return (await db.pluginInstance.count({ where: { botProfileId: scopeId, pluginId: { in: owners }, enabled: true } })) > 0;
+  return (await db.pluginInstance.count({ where: { botProfileId: { in: profileIds }, pluginId: { in: owners }, enabled: true } })) > 0;
 }
 
-async function endpointFor(db: Db, bindingId: string): Promise<ScopeTransferEndpoint & { desiredRunning: boolean; botIdentityId: string | null }> {
+async function endpointFor(db: Prisma.TransactionClient, bindingId: string): Promise<ScopeTransferEndpoint & { desiredRunning: boolean; botIdentityId: string | null }> {
   const binding = await db.runtimeBinding.findUnique({
     where: { id: bindingId },
     select: { id: true, whatsAppAccountId: true, desiredRunning: true, account: { select: { identityId: true } } }
@@ -119,80 +110,61 @@ export interface ScopeTransferHostRoles {
   registrationSender: boolean;
 }
 
-export async function planScopeAccountTransfer(db: Db, input: {
+export async function planScopeAccountTransfer(db: Prisma.TransactionClient, input: {
   scopeId: string; toBindingId: string;
   /** The console's view of each binding's host roles; absent in tools without access to the env files. */
   hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined;
 }): Promise<ScopeTransferPlan> {
-  const scope = await db.botProfile.findUnique({ where: { id: input.scopeId }, select: { id: true, name: true, whatsAppAccountId: true } });
-  if (!scope) throw new Error(`Bot Profile not found: ${input.scopeId}`);
+  const scope = await db.unit.findFirst({ where: { id: input.scopeId, kind: { not: 'ACCOUNT' } },
+    select: { id: true, name: true, whatsAppAccountId: true, chats: { select: { chatId: true } } } });
+  if (!scope?.whatsAppAccountId) throw new Error('This community or group has no responsible account.');
   const sourceBinding = await db.runtimeBinding.findUnique({ where: { whatsAppAccountId: scope.whatsAppAccountId }, select: { id: true } });
-  if (!sourceBinding) throw new Error(`This Bot Profile belongs to account ${scope.whatsAppAccountId}, which has no runtime binding.`);
+  if (!sourceBinding) throw new Error('The responsible account has no runtime binding.');
   const from = await endpointFor(db, sourceBinding.id);
   const to = await endpointFor(db, input.toBindingId);
   const blockers: string[] = [];
   const notes: string[] = [];
-  if (from.bindingId === to.bindingId) blockers.push('This Bot Profile already belongs to the target account.');
-  if (from.desiredRunning) blockers.push(`Stop the source runtime ${from.bindingId} first: its bot must stop using this Bot Profile while it moves.`);
+  if (from.bindingId === to.bindingId) blockers.push('The target already runs this unit.');
+  if (from.desiredRunning) blockers.push(`Stop the source runtime ${from.bindingId} first: its bot must stop serving this unit while it moves.`);
   if (!to.botIdentityId) blockers.push(`The target account ${to.accountId} has no linked bot identity.`);
+  const chatIds = scope.chats.map(row => row.chatId);
+  if (!chatIds.length) blockers.push('This unit has no chats to transfer.');
+  const registry = await db.groupRegistry.findMany({ where: { runtimeBindingId: { in: [from.bindingId, to.bindingId] }, chatId: { in: chatIds } },
+    select: { id: true, chatId: true, displayName: true, runtimeBindingId: true, enrollmentStatus: true, managementMode: true,
+      chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], select: { botProfileId: true, directlyAttached: true,
+        derivedByPluginId: true, inheritedFromCommunityGroup: { select: { chatId: true } } } },
+      capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsAdmin: true } } }, orderBy: { chatId: 'asc' } });
+  const targets = new Map(registry.filter(row => row.runtimeBindingId === to.bindingId).map(row => [row.chatId, row]));
+  const sourceGroups = registry.filter(row => row.runtimeBindingId === from.bindingId);
+  if (sourceGroups.length !== chatIds.length) blockers.push('Some member chats have no registry entry on the responsible account. Refresh its group directory before transferring this unit.');
+  const profileIds = [...new Set(sourceGroups.flatMap(row => row.chatProfiles.map(link => link.botProfileId)))];
+  const groups: ScopeTransferGroupPlan[] = sourceGroups.map(group => {
+    const target = targets.get(group.chatId);
+    const link = group.chatProfiles[0];
+    return { chatId: group.chatId, displayName: group.displayName, sourceGroupId: group.id,
+      ...(target ? { targetGroupId: target.id } : {}), enrollmentStatus: group.enrollmentStatus, managementMode: group.managementMode,
+      directlyAttached: link?.directlyAttached ?? false,
+      ...(link?.inheritedFromCommunityGroup ? { inheritedFromChatId: link.inheritedFromCommunityGroup.chatId } : {}),
+      ...(link?.derivedByPluginId ? { derivedByPluginId: link.derivedByPluginId } : {}), targetAdmin: target?.capabilitySnapshots[0]?.botIsAdmin ?? null,
+      sourceProfiles: group.chatProfiles.map(row => row.botProfileId), targetProfiles: target?.chatProfiles.map(row => row.botProfileId) ?? [] };
+  });
   if (input.hostRoles && from.bindingId !== to.bindingId) {
     const roles = await input.hostRoles(from.bindingId).catch(() => undefined);
     if (!roles) {
       notes.push(`The source's host roles could not be read; check its archive website and login-code sender settings before applying.`);
     } else {
       if (roles.chatArchiveScopeIds.includes(scope.id)) {
-        blockers.push(`The source bot’s member archive site serves this Bot Profile. Move the website role to the target first so the source bot can start after the move.`);
+        blockers.push(`The source bot’s member archive site serves this unit. Move the website role to the target first so the source bot can start after the move.`);
       }
-      if (roles.registrationSender && await isRegistrationScope(db, scope.id)) {
-        blockers.push(`The source bot handles login codes and registration for this Bot Profile. Move the login-code sender, Workspace connector and registration provisioner roles to the target first to keep both services working.`);
+      if (roles.registrationSender && await isRegistrationScope(db, profileIds)) {
+        blockers.push(`The source bot handles login codes and registration for this unit. Move the login-code sender, Workspace connector and registration provisioner roles to the target first to keep both services working.`);
       }
     }
   }
 
-  const links = await db.chatProfile.findMany({
-    where: { botProfileId: scope.id },
-    select: {
-      id: true, directlyAttached: true, derivedByPluginId: true,
-      inheritedFromCommunityGroup: { select: { chatId: true } },
-      group: { select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, managementMode: true, runtimeBindingId: true } }
-    },
-    orderBy: { id: 'asc' }
-  });
-  const foreign = links.filter((link) => link.group.runtimeBindingId !== from.bindingId);
-  if (foreign.length) blockers.push(`${foreign.length} group links in this Bot Profile are outside the source runtime.`);
-  const chatIds = links.map((link) => link.group.chatId);
-  const targets = await db.groupRegistry.findMany({
-    where: { runtimeBindingId: to.bindingId, chatId: { in: chatIds } },
-    select: { id: true, chatId: true, capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsAdmin: true } } }
-  });
-  const targetByChat = new Map(targets.map((row) => [row.chatId, row]));
-  const shared = await db.chatProfile.findMany({
-    where: { groupId: { in: links.map((link) => link.group.id) }, botProfileId: { not: scope.id } },
-    select: { groupId: true }
-  });
-  const sharedIds = new Set(shared.map((row) => row.groupId));
-  const groups: ScopeTransferGroupPlan[] = links.map((link) => {
-    const target = targetByChat.get(link.group.chatId);
-    return {
-      chatId: link.group.chatId,
-      displayName: link.group.displayName,
-      sourceGroupId: link.group.id,
-      ...(target ? { targetGroupId: target.id } : {}),
-      enrollmentStatus: link.group.enrollmentStatus,
-      managementMode: link.group.managementMode,
-      directlyAttached: link.directlyAttached,
-      ...(link.inheritedFromCommunityGroup ? { inheritedFromChatId: link.inheritedFromCommunityGroup.chatId } : {}),
-      ...(link.derivedByPluginId ? { derivedByPluginId: link.derivedByPluginId } : {}),
-      targetAdmin: target?.capabilitySnapshots[0]?.botIsAdmin ?? null,
-      sharedOnSource: sharedIds.has(link.group.id)
-    };
-  });
   const notAdmin = groups.filter((group) => group.enrollmentStatus === 'ENROLLED' && group.targetAdmin !== true);
   if (notAdmin.length) notes.push(`The target bot is not a known admin of ${notAdmin.length} managed group(s): ${notAdmin.map((group) => group.displayName).join(', ')}. Their links move; the bot acts there once it is admin.`);
-  const targetScopeLinks = await db.chatProfile.count({ where: { botProfileId: scope.id, group: { runtimeBindingId: to.bindingId } } });
-  if (targetScopeLinks) blockers.push(`This Bot Profile already has ${targetScopeLinks} group link(s) on the target binding.`);
-
-  const rootGroupIds = links.filter((link) => link.directlyAttached).map((link) => link.group.id);
+  const rootGroupIds = groups.filter(group => group.directlyAttached).map(group => group.sourceGroupId);
   const grants = await db.topologyCoverageGrant.findMany({
     where: { runtimeBindingId: from.bindingId, rootGroupId: { in: rootGroupIds } },
     select: { pluginId: true, enabled: true, rootGroup: { select: { chatId: true } } }
@@ -214,36 +186,23 @@ export async function planScopeAccountTransfer(db: Db, input: {
 
   // Coverage must be plugin-owned: a link derived without a deciding plugin cannot be re-created on
   // the target by anyone. Convert the source's coverage to its plugin first.
-  const legacyDerived = links.filter((link) => link.inheritedFromCommunityGroup && !link.derivedByPluginId).length;
+  const legacyDerived = sourceGroups.flatMap(group => group.chatProfiles).filter(link => link.inheritedFromCommunityGroup && !link.derivedByPluginId).length;
   if (legacyDerived) blockers.push(`${legacyDerived} inherited link(s) were derived by the host, not a plugin: convert the source's topology coverage to its plugin first.`);
   const outboxInFlight = await db.outboxMessage.count({ where: { runtimeBindingId: from.bindingId, chatId: { in: chatIds }, status: { in: ['PENDING', 'RETRYING'] } } });
-  if (outboxInFlight) blockers.push(`${outboxInFlight} outgoing messages to chats covered by this Bot Profile are pending on the source. Let them finish or cancel them first.`);
-  notes.push('After the move, start the target runtime before opening this Bot Profile in the console. The console sends page and plugin requests through the bot that owns it.');
+  if (outboxInFlight) blockers.push(`${outboxInFlight} outgoing messages to chats in this unit are pending on the source. Let them finish or cancel them first.`);
+  notes.push('Existing target profile choices are kept. Other chats take the source assignment.');
   notes.push("WhatsApp sees the target bot as a new sender. Its private-message guard starts empty: someone who runs a command becomes a requester for a few hours and only waits behind the hourly new-chat budget, but unsolicited private messages (newcomer welcomes, private reminders, nudges) to people who never wrote to the target bot are capped as first contacts per day. Contacts are not copied: that would bypass the guard.");
   notes.push("Plugin jobs and plugin databases move in their own steps (jobs: stop the source first; databases: each plugin's onScopeTransfer).");
 
   const sourceScoped = { runtimeBindingId: from.bindingId, scopeId: scope.id };
-  const [localeSource, localeTarget, packs, identityConfigs, personality, targetPersonality, restrictions, quota, rateLimits, threads, threadMessages,
-    accessRecords, flows, workflows, archiveLinks] = await Promise.all([
-    db.localePreference.count({ where: { whatsAppAccountId: from.accountId, subjectKind: 'SCOPE', subjectId: scope.id } }),
-    db.localePreference.count({ where: { whatsAppAccountId: to.accountId, subjectKind: 'SCOPE', subjectId: scope.id } }),
-    db.languagePackInstallation.count({ where: { whatsAppAccountId: from.accountId, scopeKind: 'SCOPE', scopeId: scope.id } }),
-    db.pluginIdentityConfig.count({ where: { whatsAppAccountId: from.accountId, botProfileId: scope.id } }),
-    db.assistantVoiceAssignment.count({ where: { scopeId: scope.id, botIdentityId: from.botIdentityId ?? '', voiceId: { not: null } } }),
-    db.assistantVoiceAssignment.count({ where: { scopeId: scope.id, botIdentityId: to.botIdentityId ?? '' } }),
+  const [restrictions, rateLimits, accessRecords, flows, workflows, archiveLinks] = await Promise.all([
     db.accessRestriction.count({ where: sourceScoped }),
-    db.pluginQuotaUsage.count({ where: sourceScoped }),
     db.actionRateLimit.count({ where: sourceScoped }),
-    db.assistantThread.count({ where: sourceScoped }),
-    db.assistantThreadMessage.count({ where: sourceScoped }),
     db.identityAccessRecord.count({ where: sourceScoped }),
     db.flowSession.count({ where: { ...sourceScoped, status: 'ACTIVE' } }),
     db.workflowRun.count({ where: { ...sourceScoped, status: { notIn: ['completed', 'failed', 'cancelled'] } } }),
     db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: from.bindingId, scopeId: scope.id, validUntil: null } })
   ]);
-  if (localeSource && localeTarget) blockers.push('Both accounts have a language preference for this Bot Profile.');
-  if (personality && targetPersonality) notes.push("The target bot already has an assistant personality for this Bot Profile. The source personality stays with the source bot.");
-
   const body = {
     schemaVersion: 1 as const,
     scopeId: scope.id,
@@ -252,13 +211,9 @@ export async function planScopeAccountTransfer(db: Db, input: {
     to: { accountId: to.accountId, bindingId: to.bindingId },
     groups,
     coverageGrants,
-    enabledPlugins: (await db.pluginInstance.findMany({ where: { botProfileId: scope.id, enabled: true }, select: { pluginId: true }, orderBy: { pluginId: 'asc' } }))
+    enabledPlugins: (await db.pluginInstance.findMany({ where: { botProfileId: { in: profileIds }, enabled: true }, distinct: ['pluginId'], select: { pluginId: true }, orderBy: { pluginId: 'asc' } }))
       .map((row) => row.pluginId),
-    rekeyed: {
-      localePreference: localeSource, languagePacks: packs, pluginIdentityConfigs: identityConfigs,
-      assistantPersonality: targetPersonality ? 0 : personality, accessRestrictions: restrictions,
-      pluginQuotaUsage: quota, actionRateLimits: rateLimits, assistantThreads: threads, assistantThreadMessages: threadMessages
-    },
+    rekeyed: { accessRestrictions: restrictions, actionRateLimits: rateLimits },
     dropped: { identityAccessRecords: accessRecords },
     leftOnSource: { activeFlowSessions: flows, activeWorkflowRuns: workflows },
     archive: { openSourceLinks: archiveLinks },
@@ -282,12 +237,11 @@ export async function applyScopeAccountTransfer(db: Db, input: {
   /** The same host-role view the plan used (the fingerprint covers its blockers and notes). */
   hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined;
 }): Promise<ScopeTransferReceipt> {
-  const plan = await planScopeAccountTransfer(db, input);
-  if (plan.fingerprint !== input.fingerprint) throw new Error('The Bot Profile changed after this transfer was planned. Generate a new plan and review it.');
-  if (plan.blockers.length) throw new Error(`Refusing to transfer: ${plan.blockers.join(' ')}`);
   const now = input.now ?? new Date();
-  const to = await endpointFor(db, input.toBindingId);
   return db.$transaction(async (tx) => {
+    const plan = await planScopeAccountTransfer(tx, input);
+    if (plan.fingerprint !== input.fingerprint) throw new Error('The unit changed after the plan was reviewed. Review the current plan.');
+    if (plan.blockers.length) throw new Error(plan.blockers.join(' '));
     const record = await tx.scopeAccountTransfer.create({
       data: {
         scopeId: plan.scopeId, fromAccountId: plan.from.accountId, toAccountId: plan.to.accountId,
@@ -296,7 +250,7 @@ export async function applyScopeAccountTransfer(db: Db, input: {
       }
     });
     const receipt: ScopeTransferReceipt = {
-      transferId: record.id, appliedAt: now.toISOString(), createdTargetGroupIds: [], groupMap: {}, updatedTargetGroups: [], observedSourceGroups: [],
+      unitTransfer: true, transferId: record.id, appliedAt: now.toISOString(), createdTargetGroupIds: [], groupMap: {}, updatedTargetGroups: [], observedSourceGroups: [],
       scopeGroupMoves: [], createdGrantIds: [], disabledSourceGrantIds: [], rekeyedIds: {},
       remappedGroupIdFields: [], droppedAccessRecords: 0, enabledPlugins: plan.enabledPlugins
     };
@@ -320,21 +274,21 @@ export async function applyScopeAccountTransfer(db: Db, input: {
             rawJson: rawJson === null ? Prisma.JsonNull : rawJson as Prisma.InputJsonValue } });
         }
       } else {
-        const target = await tx.groupRegistry.findUniqueOrThrow({ where: { id: targetId }, select: { enrollmentStatus: true, managementMode: true } });
-        if (target.enrollmentStatus !== source.enrollmentStatus || target.managementMode !== source.managementMode) {
-          receipt.updatedTargetGroups.push({ id: targetId, enrollmentStatus: target.enrollmentStatus, managementMode: target.managementMode });
-          await tx.groupRegistry.update({ where: { id: targetId }, data: { enrollmentStatus: source.enrollmentStatus, managementMode: source.managementMode } });
+        const target = await tx.groupRegistry.findUniqueOrThrow({ where: { id: targetId }, select: { enrollmentStatus: true, managementMode: true, standsAside: true } });
+        if (target.standsAside || target.enrollmentStatus !== source.enrollmentStatus || target.managementMode !== source.managementMode) {
+          receipt.updatedTargetGroups.push({ id: targetId, enrollmentStatus: target.enrollmentStatus, managementMode: target.managementMode, standsAside: target.standsAside });
+          await tx.groupRegistry.update({ where: { id: targetId }, data: { enrollmentStatus: source.enrollmentStatus, managementMode: source.managementMode, standsAside: false } });
         }
       }
       groupMap.set(source.id, targetId);
       receipt.groupMap[source.id] = targetId;
-      if (!group.sharedOnSource && source.managementMode !== ManagementMode.OBSERVE) {
-        receipt.observedSourceGroups.push({ id: source.id, managementMode: source.managementMode });
-        await tx.groupRegistry.update({ where: { id: source.id }, data: { managementMode: ManagementMode.OBSERVE } });
+      if (!source.standsAside || source.managementMode !== ManagementMode.OBSERVE) {
+        receipt.observedSourceGroups.push({ id: source.id, managementMode: source.managementMode, standsAside: source.standsAside });
+        await tx.groupRegistry.update({ where: { id: source.id }, data: { managementMode: ManagementMode.OBSERVE, standsAside: true } });
       }
     }
     // 2. Scope links move in place, so rows that point at them (assistant rooms) stay valid.
-    const links = await tx.chatProfile.findMany({ where: { botProfileId: plan.scopeId }, select: { id: true, groupId: true, inheritedFromCommunityGroupId: true } });
+    const links = await tx.chatProfile.findMany({ where: { groupId: { in: plan.groups.filter(group => !group.targetProfiles.length).map(group => group.sourceGroupId) } }, select: { id: true, groupId: true, inheritedFromCommunityGroupId: true } });
     for (const link of links) {
       receipt.scopeGroupMoves.push({ id: link.id, groupId: link.groupId, inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId });
       await tx.chatProfile.update({ where: { id: link.id }, data: {
@@ -362,21 +316,9 @@ export async function applyScopeAccountTransfer(db: Db, input: {
       }
     }
     // 4. Ownership and the rows keyed by account or binding.
-    await tx.botProfile.update({ where: { id: plan.scopeId }, data: { whatsAppAccountId: plan.to.accountId } });
-    const ids = async (name: string, rows: Promise<Array<{ id: string }>>) => { receipt.rekeyedIds[name] = (await rows).map((row) => row.id); return receipt.rekeyedIds[name]!; };
-    const accountScoped = { whatsAppAccountId: plan.from.accountId };
-    await tx.localePreference.updateMany({ where: { id: { in: await ids('LocalePreference', tx.localePreference.findMany({ where: { ...accountScoped, subjectKind: 'SCOPE', subjectId: plan.scopeId }, select: { id: true } })) } }, data: { whatsAppAccountId: plan.to.accountId } });
-    await tx.languagePackInstallation.updateMany({ where: { id: { in: await ids('LanguagePackInstallation', tx.languagePackInstallation.findMany({ where: { ...accountScoped, scopeKind: 'SCOPE', scopeId: plan.scopeId }, select: { id: true } })) } }, data: { whatsAppAccountId: plan.to.accountId } });
-    await tx.pluginIdentityConfig.updateMany({ where: { id: { in: await ids('PluginIdentityConfig', tx.pluginIdentityConfig.findMany({ where: { ...accountScoped, botProfileId: plan.scopeId }, select: { id: true } })) } }, data: { whatsAppAccountId: plan.to.accountId } });
-    if (plan.rekeyed.assistantPersonality && to.botIdentityId) {
-      const source = await tx.assistantVoiceAssignment.findFirst({ where: { scopeId: plan.scopeId,
-        bot: { whatsAppAccount: { id: plan.from.accountId } } }, select: { voiceId: true } });
-      if (source?.voiceId) {
-        const assignment = { botIdentityId: to.botIdentityId, scopeId: plan.scopeId, voiceId: source.voiceId };
-        const written = await tx.assistantVoiceAssignment.createMany({ data: [{ ...assignment, assignedAt: now }], skipDuplicates: true });
-        if (written.count) receipt.voiceAssignment = { ...assignment, assignedAt: now.toISOString() };
-      }
-    }
+    await tx.unit.update({ where: { id: plan.scopeId, whatsAppAccountId: plan.from.accountId }, data: { whatsAppAccountId: plan.to.accountId } });
+    receipt.succeededSource = (await tx.unit.count({ where: { whatsAppAccountId: plan.from.accountId, kind: { not: 'ACCOUNT' }, chats: { some: {} } } })) === 0;
+    const ids = async (name: string, rows: Promise<Array<{ id: string }>>) => { receipt.rekeyedIds[name] = (await rows).map(row => row.id); return receipt.rekeyedIds[name]!; };
     const bindingScoped = { runtimeBindingId: plan.from.bindingId, scopeId: plan.scopeId };
     for (const row of await tx.accessRestriction.findMany({ where: bindingScoped, select: { id: true, allowedGroupIds: true } })) {
       receipt.remappedGroupIdFields.push({ table: 'AccessRestriction', id: row.id, previous: row.allowedGroupIds });
@@ -384,23 +326,19 @@ export async function applyScopeAccountTransfer(db: Db, input: {
         allowedGroupIds: remapIds(row.allowedGroupIds, groupMap) as Prisma.InputJsonValue } });
     }
     const rebind = { runtimeBindingId: plan.to.bindingId };
-    await tx.pluginQuotaUsage.updateMany({ where: { id: { in: await ids('PluginQuotaUsage', tx.pluginQuotaUsage.findMany({ where: bindingScoped, select: { id: true } })) } }, data: rebind });
     await tx.actionRateLimit.updateMany({ where: { id: { in: await ids('ActionRateLimit', tx.actionRateLimit.findMany({ where: bindingScoped, select: { id: true } })) } }, data: rebind });
-    await tx.assistantThread.updateMany({ where: { id: { in: await ids('AssistantThread', tx.assistantThread.findMany({ where: bindingScoped, select: { id: true } })) } }, data: rebind });
-    await tx.assistantThreadMessage.updateMany({ where: { id: { in: await ids('AssistantThreadMessage', tx.assistantThreadMessage.findMany({ where: bindingScoped, select: { id: true } })) } }, data: rebind });
     receipt.droppedAccessRecords = (await tx.identityAccessRecord.deleteMany({ where: bindingScoped })).count;
     // The scope's archive settings (bot messages, commands, member access, website notice) go with it.
     receipt.archivePolicy = await moveScopeArchivePolicy(tx, { scopeId: plan.scopeId, fromAccountId: plan.from.accountId, toAccountId: plan.to.accountId });
     // 5. Archive: the ScopeGroup triggers closed the source's archive links and opened the target's
-    // as the links moved (wabp_archive_scope_group_lifecycle); history stays where it was observed.
     await tx.scopeAccountTransfer.update({ where: { id: record.id }, data: {
       status: 'applied', appliedAt: now, receiptJson: receipt as unknown as Prisma.InputJsonValue
     } });
-    await tx.auditLog.create({ data: { action: 'scope.account_transfer.applied', scopeId: plan.scopeId,
-      targetJson: { transferId: record.id, from: plan.from, to: plan.to } as unknown as Prisma.InputJsonValue,
+    await tx.auditLog.create({ data: { action: 'scope.account_transfer.applied',
+      targetJson: { unitId: plan.scopeId, transferId: record.id, from: plan.from, to: plan.to } as unknown as Prisma.InputJsonValue,
       metadataJson: { actor: input.actor, reason: input.reason, fingerprint: plan.fingerprint } } });
     return receipt;
-  }, { timeout: 60_000 });
+  }, { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 /**
@@ -415,21 +353,24 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
     const record = await tx.scopeAccountTransfer.findUniqueOrThrow({ where: { id: input.transferId } });
     if (record.status !== 'applied' || !record.receiptJson) throw new Error(`Transfer ${record.id} is ${record.status}; only an applied transfer can be rolled back.`);
     const receipt = record.receiptJson as unknown as ScopeTransferReceipt;
-    const scope = await tx.botProfile.findUniqueOrThrow({ where: { id: record.scopeId }, select: { whatsAppAccountId: true } });
-    if (scope.whatsAppAccountId !== record.toAccountId) throw new Error('The Bot Profile no longer belongs to the transfer target.');
     const fromBinding = await tx.runtimeBinding.findUniqueOrThrow({ where: { id: record.fromBindingId }, select: { account: { select: { identityId: true } } } });
-
-    await tx.botProfile.update({ where: { id: record.scopeId }, data: { whatsAppAccountId: record.fromAccountId } });
+    const later = await tx.scopeAccountTransfer.findFirst({ where: { scopeId: record.scopeId, status: 'applied', appliedAt: { gt: record.appliedAt! } }, select: { id: true } });
+    if (later) throw new Error('A later transfer must be rolled back first.');
+    await tx.unit.update({ where: { id: record.scopeId, whatsAppAccountId: record.toAccountId }, data: { whatsAppAccountId: record.fromAccountId } });
+    if (!receipt.unitTransfer) {
+      // Old receipts actually moved a profile. Restore exactly that recorded change.
+      await tx.botProfile.update({ where: { id: record.scopeId, whatsAppAccountId: record.toAccountId }, data: { whatsAppAccountId: record.fromAccountId } });
+    }
     for (const move of receipt.scopeGroupMoves) {
       await tx.chatProfile.update({ where: { id: move.id }, data: { groupId: move.groupId, inheritedFromCommunityGroupId: move.inheritedFromCommunityGroupId } });
     }
     for (const group of receipt.observedSourceGroups) {
-      await tx.groupRegistry.update({ where: { id: group.id }, data: { managementMode: group.managementMode as ManagementMode } });
+      await tx.groupRegistry.update({ where: { id: group.id }, data: { managementMode: group.managementMode as ManagementMode, ...(group.standsAside !== undefined ? { standsAside: group.standsAside } : {}) } });
     }
     for (const group of receipt.updatedTargetGroups) {
       await tx.groupRegistry.update({ where: { id: group.id }, data: {
         enrollmentStatus: group.enrollmentStatus as EnrollmentStatus,
-        managementMode: group.managementMode as ManagementMode } });
+        managementMode: group.managementMode as ManagementMode, ...(group.standsAside !== undefined ? { standsAside: group.standsAside } : {}) } });
     }
     if (receipt.createdGrantIds.length) await tx.topologyCoverageGrant.deleteMany({ where: { id: { in: receipt.createdGrantIds } } });
     if (receipt.disabledSourceGrantIds.length) await tx.topologyCoverageGrant.updateMany({ where: { id: { in: receipt.disabledSourceGrantIds } }, data: { enabled: true } });
@@ -461,12 +402,12 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
     // nothing links them any more, the target bot only observes them.
     for (const id of receipt.createdTargetGroupIds) {
       if (!(await tx.chatProfile.count({ where: { groupId: id } }))) {
-        await tx.groupRegistry.update({ where: { id }, data: { managementMode: ManagementMode.OBSERVE } });
+        await tx.groupRegistry.update({ where: { id }, data: { managementMode: ManagementMode.OBSERVE, ...(receipt.unitTransfer ? { standsAside: true } : {}) } });
       }
     }
     await tx.scopeAccountTransfer.update({ where: { id: record.id }, data: { status: 'rolled-back', rolledBackAt: now } });
-    await tx.auditLog.create({ data: { action: 'scope.account_transfer.rolled_back', scopeId: record.scopeId,
-      targetJson: { transferId: record.id } as Prisma.InputJsonValue, metadataJson: { actor: input.actor, reason: input.reason } } });
+    await tx.auditLog.create({ data: { action: 'scope.account_transfer.rolled_back',
+      targetJson: { unitId: record.scopeId, transferId: record.id } as Prisma.InputJsonValue, metadataJson: { actor: input.actor, reason: input.reason } } });
     return { transferId: record.id, rolledBackAt: now.toISOString() };
-  }, { timeout: 60_000 });
+  }, { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }

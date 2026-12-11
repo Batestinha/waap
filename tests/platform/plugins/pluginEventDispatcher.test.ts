@@ -703,8 +703,8 @@ describe('PluginEventDispatcher', () => {
       // v2, an id that names no unit (a private context's direct: id), a job without a scope, and v1: unchanged.
       expect(await run({ v2: true, acting: false, isUnit: false })).toEqual(['unit-1']);
       expect(await run({ v2: true, acting: false, withScope: false })).toEqual(['scope-1']);
-      expect(await run({ v2: false, acting: false })).toEqual(['unit-1']);
-      expect(info.mock.calls.filter(([, message]) => message === 'Plugin job skipped: this bot acts in no chat of the unit')).toHaveLength(1);
+      expect(await run({ v2: false, acting: false })).toEqual([]);
+      expect(info.mock.calls.filter(([, message]) => message === 'Plugin job skipped: this bot acts in no chat of the unit')).toHaveLength(2);
     } finally {
       info.mockRestore();
     }
@@ -1655,6 +1655,7 @@ function dispatcherFor(input: {
     plugins: input.plugins,
     config: {} as never,
     pluginManager: input.manager as never,
+    scopeSettings: input.manager as never,
     actionExecutor: input.actionExecutor as unknown as PluginActionExecutor,
     scopeResolver: (input.scopeResolver ?? scopeResolverMock()) as unknown as PluginScopeResolver,
     logger,
@@ -1755,6 +1756,7 @@ function actionExecutorMock() {
 
 function scopeResolverMock() {
   return {
+    isUnit: vi.fn().mockResolvedValue(false),
     resolveEffectiveScopeIds: vi.fn(async (scopeId: string) => [scopeId]),
     resolveGroupScopes: vi.fn(async (groupWid: string) => groupWid === 'group@g.us'
       ? [{

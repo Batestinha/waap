@@ -1,12 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
 import { readCrews } from '../crews/crewRegistry';
-import { readProfilesMode } from './unitResolver';
 
 type Db = Pick<PrismaClient, 'chatProfile' | 'privateChatProfile' | 'runtimeBinding'> & Partial<Pick<PrismaClient, 'botSetting'>>;
 
 export interface ProfileUsage {
   botProfileId: string;
-  profilesV2: boolean;
+
   /** Every bot that uses the profile, with the groups it uses it in and how many people have it privately. */
   bots: Array<{
     bindingId: string;
@@ -43,7 +42,7 @@ export async function profileUsage(db: Db, botProfileId: string): Promise<Profil
   };
   return {
     botProfileId,
-    profilesV2: settings ? (await readProfilesMode(settings)).v2 : false,
+
     bots: bindingIds.map((bindingId) => ({
       bindingId,
       name: nameOf.get(bindingId) ?? bindingId,

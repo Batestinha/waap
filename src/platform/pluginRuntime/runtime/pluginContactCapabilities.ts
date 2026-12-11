@@ -20,13 +20,13 @@ async function serialized<T>(account: object, run: () => Promise<T>): Promise<T>
 }
 
 export interface ContactHost {
-  db: Pick<PrismaClient, 'botProfile' | 'auditLog'> & Partial<Pick<PrismaClient, 'unit'>>;
+  db: Pick<PrismaClient, 'unit' | 'auditLog'>;
   crewDb?: PrismaClient;
   bindingId?: string;
   sourceEnabled?: (pluginId: string, accountId: string, bindingId: string, scopeId: string, requiredConfig: Record<string, string | boolean>) => Promise<boolean>;
   accountId: string;
   manifest: PluginManifest;
-  scopes: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'> & Partial<Pick<PluginScopeResolver, 'scopesAreUnits'>>;
+  scopes: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'>;
   enabledFor(scopeId: string): Promise<boolean>;
   resolve(wid: string): Promise<StableIdentityAddressResolution>;
   /** The identity service's ranked addresses for passive contact metadata (IdentityAddressService.contactLookupAddresses). */
@@ -106,9 +106,7 @@ export function createPluginContactCapabilities(input: ContactHost): PluginConta
       throw new Error('Plugin has not declared contact.saveToAddressBook.');
     }
     // Bot Profiles v2: the scope is a unit, whichever bot set it up (as operator capabilities read it).
-    const scope = input.db.unit && await input.scopes.scopesAreUnits?.()
-      ? await input.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(input.accountId) }, select: { id: true } })
-      : await input.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
+    const scope = await input.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(input.accountId) }, select: { id: true } });
     if (!scope || !await input.enabledFor(scopeId)) throw new Error('Contact scope is unavailable or disabled.');
   };
   const inspect = async (scopeId: string, wids: string[]) => {

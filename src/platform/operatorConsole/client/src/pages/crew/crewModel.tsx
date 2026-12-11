@@ -22,11 +22,11 @@ export interface PersonContext { source: 'GROUP' | 'COMMUNITY' | 'PRIVATE'; labe
 export interface CrewPerson { savedBy: string[]; privateInboundTo: string[]; identityId: string; chatId: string; name: string; units: string[]; asked: boolean;
   cells: Record<string, { standsAside: boolean; contexts: PersonContext[] }> }
 export type Distribution = 'crewOrder' | 'synergetic';
-export interface CrewChats { crewId: string; profilesV2: boolean; distribution: Distribution; bots: CrewBot[]; communities: CrewUnit[]; groups: CrewChat[];
+export interface CrewChats { crewId: string; distribution: Distribution; bots: CrewBot[]; communities: CrewUnit[]; groups: CrewChat[];
   people: { total: number; rows: CrewPerson[] } }
 export interface UnitDetail {
   unit: { id: string; kind: 'COMMUNITY' | 'GROUP'; name: string; rootChatId: string | null; fixture: boolean };
-  profilesV2: boolean;
+
   bots: CrewBot[];
   chats: CrewChat[];
   layout: Record<string, Array<{ botProfileId: string; name: string; chats: string[] }>>;

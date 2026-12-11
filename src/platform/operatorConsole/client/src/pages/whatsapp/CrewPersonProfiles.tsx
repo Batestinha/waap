@@ -13,7 +13,7 @@ type Context = { key: string; source: 'GROUP' | 'COMMUNITY' | 'PRIVATE'; unitId:
 type Bot = { bindingId: string; name: string; standing: 'employer' | 'worker' | 'solo'; standsAside: boolean;
   privateProfiles: Array<{ id: string; name: string; origin: string }>; contexts: Context[];
   overlaps?: Array<{ pluginId: string; contexts: string[]; choice: { label: string; expiresAt: string } | null }> };
-type Overview = { chatId: string; identityId: string | null; profilesV2: boolean; crewId: string | null; bots: Bot[] };
+type Overview = { chatId: string; identityId: string | null; crewId: string | null; bots: Bot[] };
 
 const ACTION = (id: string) => `/api/v1/operator-console/actions/${id}`;
 async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
@@ -48,8 +48,7 @@ export function CrewPersonProfiles(props: {
   const library = props.profiles.filter(profile => profile.kind !== 'GLOBAL');
 
   return <Space direction="vertical" size="middle" className="full-width crew-person-profiles">
-    {!overview.profilesV2 ? <Alert type="info" showIcon message="Bot Profiles is off"
-      description="Private chats keep today's behaviour until it is switched on (Installation). Private-only profiles set here take effect then." /> : null}
+
     {overview.bots.map(bot => {
       const added = new Set(bot.privateProfiles.map(profile => profile.id));
       const options = library.filter(profile => !added.has(profile.value));
@@ -64,7 +63,7 @@ export function CrewPersonProfiles(props: {
           </Space>
         </Space>
         {bot.standsAside ? <Typography.Text type="secondary">{bot.name} does nothing in this private chat, whatever the person's groups.</Typography.Text>
-          : <List size="small" dataSource={bot.contexts} locale={{ emptyText: overview.profilesV2 ? 'No profile with this person: today\'s behaviour.' : 'Shown once Bot Profiles is on.' }}
+          : <List size="small" dataSource={bot.contexts} locale={{ emptyText: 'No profile with this person: today\'s behaviour.' }}
             renderItem={context => <List.Item actions={context.source === 'PRIVATE' ? [
               <Popconfirm key="remove" title="Take this private-only profile away?" okText="Remove" okButtonProps={{ danger: true }}
                 onConfirm={() => void change(bot, { kind: 'remove', botProfileId: context.botProfileId }, 'Private-only profile removed.')}>
@@ -72,10 +71,7 @@ export function CrewPersonProfiles(props: {
               </Popconfirm>] : []}>
               <Space wrap><Tag>{SOURCE[context.source]}</Tag>{context.label}</Space>
             </List.Item>} />}
-        {!overview.profilesV2 && bot.privateProfiles.length ? <div className="crew-tags">
-          {bot.privateProfiles.map(profile => <Tag key={profile.id} closable onClose={event => { event.preventDefault();
-            void change(bot, { kind: 'remove', botProfileId: profile.id }, 'Private-only profile removed.'); }}>{profile.name}</Tag>)}
-        </div> : null}
+
         {!bot.standsAside && bot.overlaps?.length ? <div className="crew-overlaps">
           <Space wrap className="full-width" style={{ justifyContent: 'space-between' }}>
             <Typography.Text strong>When profiles overlap</Typography.Text>

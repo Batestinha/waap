@@ -51,12 +51,16 @@ function UnitView(props: RoutedPageProps & { crewId: string; bindingId: string; 
   const navigate = useNavigate();
   const { data: detail, error, reload: load } = useDirectoryRead<UnitDetail>('unit.detail',
     { crewId: props.crewId, unitId: props.unitId }, props.refreshKey, props.onAuthLost);
+  const back = <Button type="text" icon={<ArrowLeft size={16} />} onClick={() => navigate(withQueryParams(props.page.path, { runtimeBindingId: props.bindingId }))}>All communities &amp; groups</Button>;
   if (error) return <Space direction="vertical">{back}<Alert type="error" showIcon message={error} /></Space>;
   if (!detail) return <Spin />;
   const community = detail.unit.kind === 'COMMUNITY';
   const chatsPath = pagePath(props, 'crew-chats', '/crew/chats');
   return <div className="crew-page">
-    {back}
+    <Space wrap>{back}
+      <Button onClick={() => navigate(withQueryParams(pagePath(props, 'crews', '/bot/crews'),
+        { tab: 'move', unitId: props.unitId, runtimeBindingId: props.bindingId }))}>Transfer responsibility</Button>
+    </Space>
     <div className="crew-page-head">
       <div>
         <Space><Tag color={community ? 'blue' : 'default'}>{community ? 'Community' : 'Group'}</Tag>

@@ -128,14 +128,14 @@ export async function reconcileTransferredArchivePolicies(
     for (const move of moves) {
       if (seen.has(move.scopeId)) continue;
       seen.add(move.scopeId);
-      const scope = await tx.botProfile.findUnique({ where: { id: move.scopeId }, select: { whatsAppAccountId: true } });
+      const scope = await tx.unit.findUnique({ where: { id: move.scopeId }, select: { whatsAppAccountId: true } });
       if (scope?.whatsAppAccountId !== input.accountId) continue;
       const receipt = await moveScopeArchivePolicy(tx, { scopeId: move.scopeId, fromAccountId: move.fromAccountId,
         toAccountId: input.accountId, overwrite: false });
       if (!receipt.moved) continue;
       copied.push(move.scopeId);
-      await tx.auditLog.create({ data: { action: 'chat_archive.policy.transfer_reconciled', scopeId: move.scopeId,
-        targetJson: { transferId: move.id, fromAccountId: move.fromAccountId, toAccountId: input.accountId },
+      await tx.auditLog.create({ data: { action: 'chat_archive.policy.transfer_reconciled',
+        targetJson: { unitId: move.scopeId, transferId: move.id, fromAccountId: move.fromAccountId, toAccountId: input.accountId },
         metadataJson: { actor: input.actor } } });
     }
     return copied;

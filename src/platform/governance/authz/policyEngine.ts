@@ -30,14 +30,6 @@ export class PolicyEngine {
     this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId, this.units);
   }
 
-  /**
-   * Roles and overrides held in a unit. Until Bot Profiles v2 a unit is one bot's profile, so they are read through
-   * that bot's account; with v2 a unit belongs to no bot and its grants hold for every bot that acts there.
-   */
-  private async unitGrantFilter(): Promise<{ unit?: { whatsAppAccountId: string } }> {
-    return (await this.units.profilesMode()).v2 ? {} : { unit: { whatsAppAccountId: this.whatsAppAccountId } };
-  }
-
   async explain(input: {
     actorWid: string;
     action: string;
@@ -132,7 +124,6 @@ export class PolicyEngine {
       };
     }
     const targetBase = input.targetWid ? await this.identityAddresses.findByWid(input.targetWid) : null;
-    const unitGrants = await this.unitGrantFilter();
     const [pluginInstance, overrides, assignments, target, ownerBinding, currentManagedGroupMembershipOk, suspensions] = await Promise.all([
       input.pluginId
         ? this.findEnabledPluginInstance(input.pluginId, input.scopeId)
@@ -142,7 +133,6 @@ export class PolicyEngine {
             where: {
               identityId: actorIdentityId,
               scopeId: input.scopeId,
-              ...unitGrants,
               permissionId: permission.id,
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             }
@@ -153,7 +143,6 @@ export class PolicyEngine {
             where: {
               identityId: actorIdentityId,
               scopeId: input.scopeId,
-              ...unitGrants,
               revokedAt: null,
               AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
@@ -178,7 +167,6 @@ export class PolicyEngine {
               roleAssignments: {
                 where: {
                   scopeId: input.scopeId,
-                  ...unitGrants,
                   revokedAt: null,
                   AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
@@ -248,20 +236,9 @@ export class PolicyEngine {
   }
 
   private async findEnabledPluginInstance(pluginId: string, scopeId: string) {
-    if ((await this.units.profilesMode()).v2) {
-      // The unit's settings are the profile this bot uses in the chat the check is about.
-      const profile = await this.units.profileInContext(scopeId);
-      return profile ? this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile } }) : null;
-    }
-    const scopeIds = await this.effectiveScopeIds(scopeId);
-    return this.db.pluginInstance.findFirst({
-      where: {
-        pluginId,
-        enabled: true,
-        botProfileId: { in: scopeIds },
-        botProfile: { whatsAppAccountId: this.whatsAppAccountId }
-      }
-    });
+    // The unit's settings are the profile this bot uses in the chat the check is about.
+    const profile = await this.units.profileInContext(scopeId);
+    return profile ? this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile } }) : null;
   }
 
   private async effectiveScopeIds(scopeId: string): Promise<string[]> {

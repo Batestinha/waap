@@ -340,26 +340,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
-    id: 'profiles.v2.set',
-    title: 'Switch Bot Profiles on or off',
-    description: "Bot Profiles v2 for every bot: communities and groups own their data, members and roles; each bot picks a profile per chat; private chats get the person's profiles. Switching on first brings communities and groups up to date with today's links.",
-    domain: 'accounts',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        enabled: { type: 'boolean', required: true },
-        reason: { type: 'string', min: 1, required: true },
-        confirm: { type: 'boolean', required: true }
-      }
-    },
-    confirmation: { required: true }
-  }),
-  action({
     id: 'crew.employer.swap',
     title: 'Make a worker the employer',
     description: "After a worker took over the employer's communities (Move a community), make it the employer; the old employer becomes a standby worker.",
@@ -477,79 +457,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       properties: {
         transferId: { type: 'string', min: 1, required: true },
         drop: { type: 'array', items: { type: 'string' } },
-        confirm: { type: 'boolean', required: true }
-      }
-    },
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'scope.transfer.data.plan',
-    title: 'Check plugin data adoption',
-    description: "Read whether the new bot can adopt the old bot's plugin data: versions, operator migrations and what each holds.",
-    domain: 'scopes',
-    commands: [],
-    mutation: 'none',
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        transferId: { type: 'string', min: 1, required: true }
-      }
-    }
-  }),
-  action({
-    id: 'scope.transfer.data.adopt',
-    title: 'Adopt plugin data',
-    description: "The new bot adopts the old bot's plugin databases whole (replacing a retired bot); its own files are kept as a backup. Both bots must be stopped.",
-    domain: 'scopes',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        transferId: { type: 'string', min: 1, required: true },
-        confirm: { type: 'boolean', required: true }
-      }
-    },
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'scope.transfer.copy.activity',
-    title: 'Inspect an interim copy',
-    description: 'Read what a temporary copy of the community was used for since a time.',
-    domain: 'scopes',
-    commands: [],
-    mutation: 'none',
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        copyScopeId: { type: 'string', min: 1, required: true },
-        since: { type: 'string', min: 1, required: true }
-      }
-    }
-  }),
-  action({
-    id: 'scope.transfer.copy.remove',
-    title: 'Fold an interim copy',
-    description: 'Remove a temporary copy of the community after the real one moved to the same bot.',
-    domain: 'scopes',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        transferId: { type: 'string', min: 1, required: true },
-        copyScopeId: { type: 'string', min: 1, required: true },
-        reason: { type: 'string', min: 1, required: true },
         confirm: { type: 'boolean', required: true }
       }
     },
@@ -943,8 +850,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         copyPlugins: { type: 'boolean', required: true },
         copyLanguage: { type: 'boolean', required: true },
         copyArchivePolicy: { type: 'boolean', required: true },
-        copyGroups: { type: 'boolean', required: true },
-        copyAccess: { type: 'boolean', required: true },
         copyIdentityPluginConfig: { type: 'boolean', required: true },
         confirm: { type: 'boolean', required: true }
       }
@@ -953,8 +858,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       copyPlugins: true,
       copyLanguage: true,
       copyArchivePolicy: true,
-      copyGroups: false,
-      copyAccess: false,
       copyIdentityPluginConfig: false
     },
     confirmation: { required: true }
@@ -1023,27 +926,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         runtimeBindingId: { type: 'string', required: true },
         scopeId: { type: 'string', required: true },
         name: { type: 'string', min: 1, required: true }
-      }
-    }
-  }),
-  action({
-    id: 'scope.member-collection',
-    title: 'Member collection',
-    description: 'Whether people in any group of this collection count as its members (one welcome per person, member preferences, inheritance).',
-    domain: 'scopes',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'group.scope.manage',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        runtimeBindingId: { type: 'string', required: true },
-        scopeId: { type: 'string', required: true },
-        memberCollection: { type: 'boolean', required: true }
       }
     }
   }),

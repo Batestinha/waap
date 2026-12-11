@@ -1,5 +1,6 @@
 import { LocalePreferenceSubjectKind, BotProfileKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
+import { usableProfileWhere } from '../src/platform/governance/units/sharedProfiles';
 import { ScopeManager, ScopeRenameGlobalScopeError } from '../src/platform/governance/scopes/scopeManager';
 
 describe('ScopeManager.deleteScope', () => {
@@ -77,30 +78,19 @@ describe('ScopeManager.deleteScope', () => {
     });
     expect(tx.chatProfile.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: scopeIds } } });
     expect(tx.pluginInstance.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: scopeIds } } });
-    expect(tx.pluginIdentityConfig.deleteMany).toHaveBeenCalledWith({ where: { whatsAppAccountId: 'profile-1', botProfileId: { in: scopeIds } } });
-    expect(tx.pluginDataRecord.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
-    expect(tx.roleAssignment.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
-    expect(tx.permissionOverride.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
-    expect(tx.actionRateLimit.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
+    expect(tx.pluginIdentityConfig.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: scopeIds } } });
+    expect(tx.pluginDataRecord.deleteMany).not.toHaveBeenCalled();
+    expect(tx.roleAssignment.deleteMany).not.toHaveBeenCalled();
+    expect(tx.permissionOverride.deleteMany).not.toHaveBeenCalled();
+    expect(tx.actionRateLimit.deleteMany).not.toHaveBeenCalled();
     expect(tx.languagePackInstallation.deleteMany).toHaveBeenCalledWith({
-      where: { whatsAppAccountId: 'profile-1', scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+      where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
     });
     expect(tx.localePreference.deleteMany).toHaveBeenCalledWith({
-      where: { whatsAppAccountId: 'profile-1', subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+      where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
     });
-    expect(tx.runtimeSetting.update).toHaveBeenCalledWith({
-      where: { id: 'archive-policy' },
-      data: {
-        valueJson: {
-          archiveAllManagedGroups: false,
-          scopeIds: ['unrelated'],
-          scopePolicies: {
-            unrelated: { includeCommands: true }
-          }
-        }
-      }
-    });
-    expect(tx.botProfile.deleteMany).toHaveBeenCalledWith({ where: { id: { in: scopeIds }, whatsAppAccountId: 'profile-1' } });
+    expect(tx.runtimeSetting.update).not.toHaveBeenCalled();
+    expect(tx.botProfile.deleteMany).toHaveBeenCalledWith({ where: { id: { in: scopeIds }, kind: { not: BotProfileKind.GLOBAL } } });
   });
 });
 
@@ -131,7 +121,7 @@ describe('ScopeManager.renameScope', () => {
       name: 'New name'
     });
     expect(db.botProfile.findFirst).toHaveBeenCalledWith({
-      where: { id: 'scope-1', whatsAppAccountId: 'profile-1' },
+      where: { id: 'scope-1', ...usableProfileWhere('profile-1') },
       select: { id: true, kind: true, name: true }
     });
     expect(db.botProfile.update).toHaveBeenCalledWith({

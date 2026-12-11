@@ -2,7 +2,6 @@ import { AI_MODEL_TIERS, type AiModelTier, type PluginAiReasoning } from '../../
 import { conversationTask, modelCandidates, type TierModels, type AppliedProfile, type ModelSelection } from './modelTiers';
 import type { WireEffort } from './modelCatalog';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { readProfilesMode } from '../governance/units/unitResolver';
 import { usableProfileWhere } from '../governance/units/sharedProfiles';
 
 /** Ollama's default endpoint. Kept here so scopes and the console can use the router without the model layer; a test pins it to the model's. */
@@ -185,13 +184,10 @@ export async function resolveAssistantScopeLocality(db: PrismaClient | Prisma.Tr
   let current = scopeId ?? null;
   // Bot Profiles v2: a bot may use any profile of the shared library (not another bot's own defaults). Its ancestors
   // are read whoever owns them: a parent can only keep AI local, never let it out.
-  const shared = Boolean(accountId && current && (await readProfilesMode(db)).v2);
-  const owned = (first: boolean): ReturnType<typeof usableProfileWhere> | Record<string, never> => !accountId ? {}
-    : !shared ? { whatsAppAccountId: accountId } : first ? usableProfileWhere(accountId, true) : {};
   while (current && !seen.has(current) && seen.size < MAX_SCOPE_DEPTH) {
     seen.add(current);
     const scope = await db.botProfile.findUnique({
-      where: { id: current, ...owned(seen.size === 1) },
+      where: { id: current, ...(accountId && seen.size === 1 ? usableProfileWhere(accountId) : {}) },
       select: { parentScopeId: true, assistantAiPolicy: { select: { locality: true } } }
     });
     if (!scope) throw new Error('AI scope is unavailable.');

@@ -47,7 +47,7 @@ describe('profile usage', () => {
       privateChatProfile: { groupBy: vi.fn(async () => [{ runtimeBindingId: 'giz', _count: { _all: 3 } }]) },
       runtimeBinding: { findMany: vi.fn(async () => [{ id: 'mag', displayName: null, account: { displayName: 'MAG' } }, { id: 'giz', displayName: 'GIZ', account: null }]) }
     };
-    expect(await profileUsage(db as never, 'walk')).toEqual({ botProfileId: 'walk', profilesV2: false, bots: [
+    expect(await profileUsage(db as never, 'walk')).toEqual({ botProfileId: 'walk', bots: [
       { bindingId: 'giz', name: 'GIZ', crewId: 'giz', standing: 'solo', privatePeople: 3, chats: [{ chatId: 'g1@g.us', displayName: 'Walkers 1', direct: true, derived: false, acts: false }] },
       { bindingId: 'mag', name: 'MAG', crewId: 'mag', standing: 'solo', privatePeople: 0, chats: [{ chatId: 'g1@g.us', displayName: 'Walkers 1', direct: false, derived: true, acts: true }] }
     ] });
@@ -56,7 +56,7 @@ describe('profile usage', () => {
       ? { valueJson: { version: 1, crews: [{ id: 'crew-mag', employerBindingId: 'mag', workers: [{ bindingId: 'giz', duties: ['standby'], addedAt: '2026-12-01T00:00:00.000Z' }], createdAt: '2026-12-01T00:00:00.000Z' }] } }
       : { valueJson: { enabled: true } }) } };
     const withCrew = await profileUsage({ ...db, ...settings } as never, 'walk');
-    expect(withCrew.profilesV2).toBe(true);
+
     expect(withCrew.bots.map((bot) => [bot.name, bot.crewId, bot.standing])).toEqual([['GIZ', 'crew-mag', 'worker'], ['MAG', 'crew-mag', 'employer']]);
   });
 });

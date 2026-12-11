@@ -1,7 +1,6 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { applyStartingDefaultToNewChats } from '../crews/crewRegistry';
 import { joinCommunityUnit, leaveCommunityUnit } from '../units/unitMembership';
-import { readProfilesMode } from '../units/unitResolver';
 import { usableProfileWhere } from '../units/sharedProfiles';
 import { GROUP_DISMANTLED_ACTION } from '../units/chatDepartures';
 import { EnrollmentStatus, ManagementMode, Prisma, BotProfileKind, type PrismaClient } from '@prisma/client';
@@ -629,10 +628,10 @@ export class GroupManager {
     const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
     const discoverableGroups = groups.filter((group) => !suppressedChatIds.has(group.chatId));
     // Bot Profiles v2 only: which groups this bot finds for the first time (for its crew's starting default).
-    const known = (await readProfilesMode(this.db)).v2 ? new Set((await this.db.groupRegistry.findMany({
+    const known = new Set((await this.db.groupRegistry.findMany({
       where: { runtimeBindingId: this.runtimeBindingId, chatId: { in: discoverableGroups.map((group) => group.chatId) } },
       select: { chatId: true }
-    })).map((group) => group.chatId)) : null;
+    })).map((group) => group.chatId));
     for (const group of discoverableGroups) {
       const record = await this.db.groupRegistry.upsert({
         where: this.groupChatWhere(group.chatId),
@@ -864,11 +863,9 @@ export class GroupManager {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(chatId);
     // Bot Profiles v2: profiles are a shared library any bot may use (except another bot's own defaults).
-    const shared = (await readProfilesMode(this.db)).v2;
+
     const scope = await this.db.botProfile.findFirst({
-      where: shared
-        ? { id: scopeId, OR: [{ whatsAppAccountId: this.whatsAppAccountId }, { kind: { not: BotProfileKind.GLOBAL } }] }
-        : { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
+      where: { id: scopeId, OR: [{ whatsAppAccountId: this.whatsAppAccountId }, { kind: { not: BotProfileKind.GLOBAL } }] },
       select: { id: true }
     });
     if (!scope) {
@@ -1957,7 +1954,7 @@ export class GroupManager {
     owned: boolean,
     derivedByPluginId: string
   ): Promise<void> {
-    if (!(await readProfilesMode(this.db)).v2) return;
+
     const input = { rootChatId: communityGroup.chatId, childChatId: group.chatId, pluginId: derivedByPluginId };
     const change = owned ? await joinCommunityUnit(this.db, input) : await leaveCommunityUnit(this.db, input);
     if (change.kind === 'unchanged') return;
@@ -1975,12 +1972,12 @@ export class GroupManager {
   > {
     // Bot Profiles v2: the profile this bot uses on the root, wherever it comes from (profiles are a shared library;
     // the community is the root's unit, not a member collection).
-    const v2 = (await readProfilesMode(this.db)).v2;
+
     const links = await this.db.chatProfile.findMany({
       where: {
         groupId: communityGroupId,
         directlyAttached: true,
-        ...(v2 ? {} : { botProfile: { whatsAppAccountId: this.whatsAppAccountId, memberCollection: true } })
+        ...({})
       },
       include: {
         botProfile: {
@@ -2096,7 +2093,7 @@ export class GroupManager {
 
     // Bot Profiles v2: this bot's groups may use any profile of the shared library.
     const scope = await this.db.botProfile.findFirst({
-      where: { id: filter, ...usableProfileWhere(this.whatsAppAccountId, (await readProfilesMode(this.db)).v2) },
+      where: { id: filter, ...usableProfileWhere(this.whatsAppAccountId) },
       select: { id: true }
     });
     if (scope) {

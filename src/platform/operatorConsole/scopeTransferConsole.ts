@@ -6,14 +6,7 @@ import {
   planScopeAccountTransfer,
   rollbackScopeAccountTransfer,
   type ScopeTransferReceipt, type ScopeTransferHostRoles } from '../governance/scopes/scopeAccountTransfer';
-import {
-  adoptPluginDatabases,
-  moveScopeJobs,
-  planPluginDataAdoption,
-  planScopeJobs,
-  removeScopeCopy,
-  scopeCopyActivity
-} from '../governance/scopes/accountReplacement';
+import { moveScopeJobs, planScopeJobs } from '../governance/scopes/accountReplacement';
 
 /**
  * The console's "Move community to another bot" workflow (#186 steps behind the operator-console
@@ -33,14 +26,14 @@ const stepsKey = (transferId: string) => `scopeTransfer.steps.${transferId}`;
 export class ScopeTransferConsole {
   constructor(
     private readonly db: PrismaClient,
-    private readonly options: { redisUrl: string; pluginDatabaseDir: string; actor: () => string;
+    private readonly options: { redisUrl: string; actor: () => string;
       /** Each binding's host roles (env + binding row), so a move cannot strand an archive website or the login-code sender. */
       hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined }
   ) {}
 
   /** Everything the page shows for one scope: owner, candidate bots, the plan for a chosen target, and past transfers with their step state. */
   async overview(input: { scopeId: string; toBindingId?: string | undefined }) {
-    const scope = await this.db.botProfile.findUniqueOrThrow({ where: { id: input.scopeId }, select: { id: true, name: true, whatsAppAccountId: true } });
+    const scope = await this.db.unit.findFirstOrThrow({ where: { id: input.scopeId, kind: { not: 'ACCOUNT' } }, select: { id: true, name: true, whatsAppAccountId: true } });
     const bindings = await this.db.runtimeBinding.findMany({
       where: { id: { startsWith: 'bot-' } },
       select: { id: true, displayName: true, whatsAppAccountId: true, desiredRunning: true, autoRecoverEnabled: true,
@@ -85,34 +78,6 @@ export class ScopeTransferConsole {
     })));
     await this.recordStep(transfer.id, { jobs: { at: new Date().toISOString(), ...result } });
     return result;
-  }
-
-  /** Read-only: whether the target account can adopt the source account's plugin databases (whole-account replacement). */
-  async dataPlan(input: { transferId: string }) {
-    const transfer = await this.appliedTransfer(input.transferId);
-    return planPluginDataAdoption(this.db, { rootDir: this.options.pluginDatabaseDir, fromAccountId: transfer.fromAccountId,
-      toAccountId: transfer.toAccountId, watchScopeIds: [transfer.scopeId] });
-  }
-
-  /** The target account adopts the source account's plugin databases whole; the target's files are kept as a backup. Both bots must be stopped. */
-  async adoptData(input: { transferId: string }) {
-    const transfer = await this.appliedTransfer(input.transferId);
-    const result = await adoptPluginDatabases(this.db, { rootDir: this.options.pluginDatabaseDir, fromAccountId: transfer.fromAccountId,
-      toAccountId: transfer.toAccountId, label: `transfer-${transfer.id}` });
-    await this.recordStep(transfer.id, { data: result });
-    return result;
-  }
-
-  copyActivity(input: { copyScopeId: string; since: string }) {
-    return scopeCopyActivity(this.db, input.copyScopeId, new Date(input.since));
-  }
-
-  /** Folds a temporary copy of the scope (made while the real one was stuck on the old bot) into the transferred scope. */
-  async removeCopy(input: { transferId: string; copyScopeId: string; reason: string }) {
-    const transfer = await this.appliedTransfer(input.transferId);
-    await removeScopeCopy(this.db, { copyScopeId: input.copyScopeId, intoScopeId: transfer.scopeId, actor: this.options.actor(), reason: input.reason });
-    await this.recordStep(transfer.id, { copy: { at: new Date().toISOString(), copyScopeId: input.copyScopeId } });
-    return { removed: input.copyScopeId, into: transfer.scopeId };
   }
 
   private async appliedTransfer(transferId: string) {

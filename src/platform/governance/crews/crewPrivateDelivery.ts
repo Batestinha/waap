@@ -10,7 +10,6 @@ import {
   type PrivateMessageSafetyStore
 } from '../../transport/privateMessageSafety';
 import { crewMembers } from './crewWork';
-import { cachedProfilesMode } from '../units/unitResolver';
 import { crewRoleOf, readCrews } from './crewRegistry';
 
 /** Delivery of portable background work by a ready member of the same crew, subject to recipient-wide admission. */
@@ -38,7 +37,6 @@ interface Member { bindingId: string; accountId: string }
 
 export class CrewPrivateDelivery {
   private crewCache: { at: number; workers: Member[] } | undefined;
-  private profilesMode?: ReturnType<typeof cachedProfilesMode>;
   private readonly policies = new Map<string, { at: number; policy: PrivateMessageSafetyPolicy }>();
 
   constructor(private readonly options: {
@@ -164,11 +162,8 @@ export class CrewPrivateDelivery {
     if (this.crewCache && now - this.crewCache.at < CREW_CACHE_MS) return this.crewCache.workers;
     const document = await readCrews(this.options.db);
     const membership = crewRoleOf(document, this.options.employer.bindingId);
-    this.profilesMode ??= cachedProfilesMode(this.options.db);
-    const v2 = (await this.profilesMode()).v2;
-    const ids = v2 && membership ? crewMembers(membership.crew).filter(id => id !== this.options.employer.bindingId) : membership?.role === 'employer'
-      ? membership.crew.workers.filter((worker) => worker.duties.includes('privateMessages')).map((worker) => worker.bindingId)
-      : [];
+
+    const ids = membership ? crewMembers(membership.crew).filter(id => id !== this.options.employer.bindingId) : [];
     const bindings = ids.length ? await this.options.db.runtimeBinding.findMany({
       where: { id: { in: ids }, desiredRunning: true },
       select: { id: true, whatsAppAccountId: true, whatsAppSession: { select: { state: true } } }

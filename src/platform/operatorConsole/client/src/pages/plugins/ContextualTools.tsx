@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Button, Empty, Select, Space, Tabs, Typography } from 'antd';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { withQueryParams } from '../../api/client';
@@ -73,7 +73,7 @@ export function PluginToolsPicker(props: RoutedPageProps & {
     <Select aria-label="Target type" value={target} options={kinds.map(kind => ({ value: kind, label: targetLabels[kind] }))}
       onChange={kind => change('target', kind)} />
     <Select<string> aria-label={targetLabels[target]} placeholder={`Choose a ${targetLabels[target].toLowerCase()}`}
-      showSearch={!single} filterOption={false} onSearch={setSearch} loading={choices.loading} value={option?.id}
+      showSearch={!single} filterOption={false} onSearch={setSearch} loading={choices.loading} value={option?.id ?? null}
       options={choices.data?.map(row => ({ value: row.id, label: targetName(row.label) })) ?? []}
       onChange={id => change('targetId', id)} />
     {choices.error && <Alert showIcon type="error" message={choices.error} />}
@@ -84,7 +84,6 @@ export function PluginToolsPicker(props: RoutedPageProps & {
 
 export function PluginToolPage(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
-  const navigate = useNavigate();
   const scopeId = params.get('scopeId') ?? '';
   const runtimeBindingId = params.get('runtimeBindingId') ?? '';
   const target = params.get('target') ?? '';
@@ -97,10 +96,7 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
   const active = enabled.data?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === pluginId);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(active
     ? withQueryParams('/api/v1/operator-console/controls', { scopeId, runtimeBindingId, pluginId }) : null, props.refreshKey, props.onAuthLost);
-  const back = params.get('returnTo') ?? '';
-  const safeBack = props.manifest.modules.flatMap(module => module.pages).some(page => back.split('?')[0] === page.path);
   return <Space direction="vertical" className="full-width">
-    <Button onClick={() => navigate(safeBack ? back : withQueryParams(`/bot/plugins/${encodeURIComponent(pluginId)}/settings`, { tab: 'tools', scopeId, runtimeBindingId }))}>Back</Button>
     {!valid ? <Alert type="info" message="Open this tool from its account, profile or chat." /> : <AsyncBoundary state={enabled}>{() => active
       ? <AsyncBoundary state={controls}>{data => {
         const panels = asArray(options?.controlIds).flatMap(id => data.controls.filter(control => control.descriptor.id === id));

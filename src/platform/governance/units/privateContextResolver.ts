@@ -37,10 +37,7 @@ export function directUnitId(identityId: string): string {
   return `direct:person:${identityId}`;
 }
 
-/**
- * The private contexts of (this bot, a person), computed from memberships and profile choices; nothing is stored for
- * them. Until Bot Profiles v2 is on, nobody has any (private chats keep today's plugin-claimed routes).
- */
+/** Resolve the selected bot’s private contexts from memberships and profile choices. */
 export class PrivateContextResolver {
   private readonly cache = new Map<string, { at: number; contexts: PrivateContext[] }>();
 
@@ -63,7 +60,7 @@ export class PrivateContextResolver {
   }
 
   async contextsFor(identityId: string): Promise<PrivateContext[]> {
-    if (!(await this.units.profilesMode()).v2) return [];
+
     const cached = this.cache.get(identityId);
     if (cached && this.now() - cached.at < CONTEXT_CACHE_MS) return cached.contexts;
     const contexts = await this.compute(identityId);

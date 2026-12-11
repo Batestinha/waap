@@ -1,7 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { CREWS_SETTING_KEY, crewRoleOf, readCrews } from './crewRegistry';
 import { crewMembers } from './crewWork';
-import { readProfilesMode } from '../units/unitResolver';
 
 export interface ChatSelection {
   bindingId: string;
@@ -20,10 +19,10 @@ export async function assignChatProfile(tx: Prisma.TransactionClient, input: Cha
   const previous = group.chatProfiles[0]?.botProfileId ?? null;
   if (previous !== input.expectedProfileId) throw new Error('The profile changed while you were editing. Refresh the chat.');
   if (await tx.dismantledChat.findUnique({ where: { chatId: input.chatId } })) throw new Error('This group has been dismantled.');
-  const { v2 } = await readProfilesMode(tx);
+
   if (profileId) {
     await tx.botProfile.findFirstOrThrow({ where: { id: profileId, kind: { not: 'GLOBAL' },
-      ...(!v2 ? { whatsAppAccountId: group.binding.whatsAppAccountId } : {}) }, select: { id: true } });
+      ...({}) }, select: { id: true } });
   }
   const oldChoices = { groupId: group.id, directlyAttached: true, ...(profileId ? { botProfileId: { not: profileId } } : {}) };
   await tx.chatProfile.deleteMany({ where: { ...oldChoices, inheritedFromCommunityGroupId: null } });
@@ -31,7 +30,7 @@ export async function assignChatProfile(tx: Prisma.TransactionClient, input: Cha
   if (profileId) await tx.chatProfile.upsert({ where: { botProfileId_groupId: { botProfileId: profileId, groupId: group.id } },
     create: { groupId: group.id, botProfileId: profileId, directlyAttached: true }, update: { directlyAttached: true } });
   const next = profileId ?? group.chatProfiles.find(link => link.inheritedFromCommunityGroupId !== null)?.botProfileId ?? null;
-  if (v2 && next !== previous) {
+  if (next !== previous) {
     const membership = crewRoleOf(await readCrews(tx), input.bindingId);
     const route = membership ? { routeKind: 'crew', routeId: membership.crew.id } : { routeKind: 'solo', routeId: input.bindingId };
     const targetKind = group.communityMetadata?.isCommunity ? 'community' : 'group';

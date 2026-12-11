@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Alert, App, Button, Empty, Input, Select, Space, Spin, Tabs } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { useOptionalPageData } from '../../app/hooks';
+import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { errorMessage, withQueryParams } from '../../api/client';
 import { EntityRow, RowIcon, Section, StatusLabel } from '../../components/modern';
+import { ScopeTransferPage } from '../groups/ScopeTransferPage';
 import { CrewCoverage, type CoverageGap } from '../crew/CrewCoverage';
 import { pagePath, runAction } from '../crew/crewModel';
 
@@ -20,25 +21,25 @@ const nameOf = (binding: Binding) => binding.account?.displayName ?? binding.dis
 const members = (crew: Crew) => [crew.employer, ...crew.workers.map(row => row.binding)].filter((row): row is Binding => Boolean(row));
 
 export function CrewsPage(props: RoutedPageProps) {
+  const [params] = useSearchParams();
+  if (params.get('tab') === 'move') return <ScopeTransferPage key={props.runtimeContext.selectedRuntimeBindingId} {...props}/>;
+  return <CrewRoster {...props}/>;
+}
+
+function CrewRoster(props: RoutedPageProps) {
   const { message, modal } = App.useApp();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [error, setError] = useState('');
+  const { data: overview, error, reload: load } = useDirectoryRead<Overview>('crew.overview', {}, props.refreshKey, props.onAuthLost);
   const [adding, setAdding] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const profiles = useOptionalPageData<Profile[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null,
     props.refreshKey, props.onAuthLost);
-  const load = useCallback(async () => {
-    try { setOverview(await runAction<Overview>('crew.overview', {})); setError(''); }
-    catch (failure) { setError(errorMessage(failure)); }
-  }, []);
-  useEffect(() => { void load(); }, [load, props.refreshKey]);
   const change = async (id: string, body: Record<string, unknown>) => {
     setBusy(true);
-    try { await runAction(id, body); setAdding(''); await load(); await props.runtimeContext.reload(); }
+    try { await runAction(id, body); setAdding(''); load(); await props.runtimeContext.reload(); }
     catch (failure) { message.error(errorMessage(failure)); }
     finally { setBusy(false); }
   };

@@ -861,8 +861,7 @@ model BotProfile {
   parentScopeId           String?
   kind                    BotProfileKind
   name                    String
-  /// People in any group of this collection count as its members (one welcome per person, member preferences,
-  /// community inheritance). Replaced the retired community kind (dropped 12-01 by 20261201120000).
+  /// Preserved for reading historical migrations. Current membership belongs to UnitChat.
   memberCollection        Boolean                     @default(false)
   createdByIdentityId     String?
   createdAt               DateTime                    @default(now())
@@ -1037,8 +1036,7 @@ model Unit {
   id                    String                 @id @default(cuid())
   kind                  UnitKind
   name                  String
-  /// The account whose bot made the unit (for ACCOUNT units: whose bot-wide level it is). Until Bot Profiles v2 is
-  /// on, account-scoped lookups of roles and access go through it.
+  /// The account responsible for this unit. ACCOUNT units hold the named sender’s own defaults and access.
   whatsAppAccountId     String?
   /// The WhatsApp chat id of a community's root group.
   rootChatId            String?

@@ -3,7 +3,7 @@ const values = new Map<string, unknown>();
 const pending = new Map<string, Promise<unknown>>();
 const limit = 80;
 let generation = 0;
-const readActions = new Set(['crew.chats', 'unit.detail', 'profile.usage', 'crew.overview']);
+const readActions = new Set(['crew.chats', 'unit.detail', 'profile.usage', 'crew.overview', 'scope.transfer.overview']);
 export function isDirectoryRead(path: string) {
   return path.startsWith('/api/v1/operator-console/actions/') && readActions.has(path.split('/').pop() ?? '');
 }

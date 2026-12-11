@@ -163,7 +163,7 @@ describe('ChatArchiveAccessService', () => {
     const db = accessDbHarness({
       memberships: [membership('alpha@g.us'), membership('beta@g.us')],
       scopedGroups: [
-        scopedGroup('alpha@g.us', [['scope-b', 'Beta'], ['scope-a', 'Alpha']]),
+        scopedGroup('alpha@g.us', [['scope-a', 'Alpha']]),
         scopedGroup('beta@g.us', [['scope-a', 'Alpha']])
       ]
     });
@@ -171,7 +171,6 @@ describe('ChatArchiveAccessService', () => {
 
     await expect(service.readableScopesForActor('member@c.us')).resolves.toEqual([
       { scopeId: 'scope-a', scopeName: 'Alpha', chatIds: ['alpha@g.us', 'beta@g.us'] },
-      { scopeId: 'scope-b', scopeName: 'Beta', chatIds: ['alpha@g.us'] }
     ]);
   });
 });
@@ -255,7 +254,7 @@ function accessDbHarness(input: {
         if (ids) {
           return (input.registry ?? []).filter((group) => ids.includes(group.id)).map((group) => ({ id: group.id, chatId: group.chatId }));
         }
-        if (args.select?.chatProfiles) {
+        if (args.select?.chatProfiles || args.where?.chatId?.in) {
           const readableChatIds = args.where?.chatId?.in;
           return (input.scopedGroups ?? []).filter((group) =>
             !readableChatIds || readableChatIds.includes(group.chatId));
@@ -275,10 +274,13 @@ function accessDbHarness(input: {
           }));
       })
     },
-    chatProfile: {
-      findMany: vi.fn(async (args: { where: { botProfileId: { in: string[] } } }) => (input.scopeLinks ?? [])
-        .filter((link) => args.where.botProfileId.in.includes(link.scopeId))
-        .map((link) => ({ botProfileId: link.scopeId, groupId: link.groupId, group: { chatId: link.chatId } })))
+    unitChat: {
+      findMany: vi.fn(async (args: { where: { unitId?: { in: string[] }; chatId?: { in: string[] } } }) => {
+        if (args.where.unitId) return (input.scopeLinks ?? []).filter(link => args.where.unitId!.in.includes(link.scopeId))
+          .map(link => ({ unitId: link.scopeId, chatId: link.chatId }));
+        return (input.scopedGroups ?? []).filter(group => args.where.chatId?.in.includes(group.chatId))
+          .flatMap(group => group.chatProfiles.map(link => ({ chatId: group.chatId, unit: link.botProfile })));
+      })
     }
   };
 }

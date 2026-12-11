@@ -97,15 +97,11 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   if (overview) presented.push({ ...overview, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
     path: '/operations/work', routeAliases: [], renderer: 'workQueues', contextPicker: 'account', rendererOptions: {}, order: 40.25 });
   const language=presented.find(page => page.id === 'platform-language');
-  if (language) {
-    const { contextPicker: _picker, ...installation } = language;
-    presented.push({ ...installation, id: 'installation-general', title: 'Installation', navLabel: 'General',
-      description: 'Installation-wide profile settings.', path: '/installation/general', routeAliases: [],
-      workspace: workspaces.settings, navHidden: false, defaultPage: false, renderer: 'installation', order: 1, rendererOptions: {} });
-  }
   if (language) presented.push({ ...language, id: 'language-packs', title: 'Language packs', navLabel: 'Language packs',
     description: 'Generate and validate packs. Select the account for installation or rollout.', path: '/installation/language-packs',
     routeAliases: [{ path: '/operations/language-packs' }, { path: '/accounts/language-packs' }], workspace: workspaces.settings,
     contextPicker: 'account', navHidden: false, defaultPage: false, order: 42, rendererOptions: { mode: 'tools' } });
+  const ai = presented.find(page => page.id === 'ai-routing');
+  if (ai) ai.routeAliases = [...(ai.routeAliases ?? []), { path: '/installation/general' }];
   return {...module,pages:presented};
 }
