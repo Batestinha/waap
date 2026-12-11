@@ -4,49 +4,47 @@ import { archiveLineage, archiveView, hiddenPrivateChats } from '../src/platform
 const T1 = new Date('2026-11-30T15:26:00Z');
 const T2 = new Date('2026-12-01T12:30:00Z');
 
-function db(transfers: Array<{ from: string; to: string; at: Date }>, ownedNow: Record<string, number>) {
+function db(transfers: Array<{ from: string; to: string; at: Date; succeeded?: boolean }>) {
   return {
-    scopeAccountTransfer: { findMany: vi.fn(async () => transfers.map((transfer) => ({
-      fromBindingId: transfer.from, toBindingId: transfer.to, fromAccountId: `acct-${transfer.from}`, appliedAt: transfer.at }))) },
-    botProfile: { groupBy: vi.fn(async ({ where }: { where: { whatsAppAccountId: { in: string[] } } }) =>
-      where.whatsAppAccountId.in.map((account) => ({ whatsAppAccountId: account, _count: { _all: ownedNow[account.replace('acct-', '')] ?? 0 } }))) },
+    scopeAccountTransfer: { findMany: vi.fn(async () => transfers.map(move => ({
+      fromBindingId: move.from, toBindingId: move.to, receiptJson: { succeededSource: move.succeeded === true }, appliedAt: move.at }))) },
     runtimeBinding: { findMany: vi.fn(async () => []) }
   };
 }
 
 describe('archive lineage (takeover = the predecessor\'s archive comes with it)', () => {
   it('is just the bot when nothing was ever moved', async () => {
-    await expect(archiveLineage(db([], {}) as never, 'giz')).resolves.toEqual([{ runtimeBindingId: 'giz' }]);
+    await expect(archiveLineage(db([]) as never, 'giz')).resolves.toEqual([{ runtimeBindingId: 'giz' }]);
   });
 
   it('gives GIZ the history MAG recorded before every community moved to GIZ', async () => {
     const moves = [
       { from: 'mag', to: 'giz', at: new Date('2026-11-30T15:20:00Z') },
-      { from: 'mag', to: 'giz', at: T1 }
+      { from: 'mag', to: 'giz', at: T1, succeeded: true }
     ];
-    await expect(archiveLineage(db(moves, { giz: 2, mag: 0 }) as never, 'giz')).resolves.toEqual([
+    await expect(archiveLineage(db(moves) as never, 'giz')).resolves.toEqual([
       { runtimeBindingId: 'giz', from: T1 },
       { runtimeBindingId: 'mag', until: T1 }
     ]);
   });
 
   it('is not a takeover while the old bot still runs another community', async () => {
-    const moves = [{ from: 'mag', to: 'giz', at: T1 }];
-    await expect(archiveLineage(db(moves, { giz: 1, mag: 1 }) as never, 'giz')).resolves.toEqual([{ runtimeBindingId: 'giz' }]);
+    const moves = [{ from: 'mag', to: 'giz', at: T1, succeeded: false }];
+    await expect(archiveLineage(db(moves) as never, 'giz')).resolves.toEqual([{ runtimeBindingId: 'giz' }]);
   });
 
   it('follows a bot coming back: MAG → GIZ → MAG', async () => {
     const moves = [
-      { from: 'mag', to: 'giz', at: T1 },
-      { from: 'giz', to: 'mag', at: T2 }
+      { from: 'mag', to: 'giz', at: T1, succeeded: true },
+      { from: 'giz', to: 'mag', at: T2, succeeded: true }
     ];
-    await expect(archiveLineage(db(moves, { giz: 0, mag: 1 }) as never, 'mag')).resolves.toEqual([
+    await expect(archiveLineage(db(moves) as never, 'mag')).resolves.toEqual([
       { runtimeBindingId: 'mag', from: T2 },
       { runtimeBindingId: 'giz', from: T1, until: T2 },
       { runtimeBindingId: 'mag', until: T1 }
     ]);
     // GIZ, now a worker, keeps what it inherited when it took over at T1.
-    await expect(archiveLineage(db(moves, { giz: 0, mag: 1 }) as never, 'giz')).resolves.toEqual([
+    await expect(archiveLineage(db(moves) as never, 'giz')).resolves.toEqual([
       { runtimeBindingId: 'giz', from: T1 },
       { runtimeBindingId: 'mag', until: T1 }
     ]);
@@ -81,7 +79,7 @@ describe('archive reads follow the lineage', () => {
 describe('a crew shares one archive', () => {
   function crewDb() {
     return {
-      ...db([{ from: 'mag', to: 'giz', at: T1 }], { giz: 2, mag: 0 }),
+      ...db([{ from: 'mag', to: 'giz', at: T1, succeeded: true }]),
       botSetting: { findUnique: vi.fn(async () => ({ valueJson: { version: 1, crews: [
         { id: 'c1', employerBindingId: 'giz', createdAt: '', createdBy: '', workers: [{ bindingId: 'tb1', duties: ['standby'], addedAt: '', addedBy: '' }] }
       ] } })) },
@@ -113,11 +111,8 @@ describe('a crew shares one archive', () => {
     const hidden = (view: typeof shared, id: string) => view.hiddenPrivateChats?.find(row => row.runtimeBindingId === id)?.chatIds ?? [];
     expect(hidden(shared, 'tb1')).toContain(employer);
     expect(hidden(shared, 'giz')).not.toContain(worker);
-    expect(fromEmployer).toEqual(shared);
-    expect(hidden(fromWorker, 'tb1')).not.toContain(employer);
-    expect(hidden(fromWorker, 'giz')).toContain(worker);
-    expect(fromWorker.segments).toEqual(shared.segments);
-    expect(fromWorker.primaryGroupChatIds).toEqual(shared.primaryGroupChatIds);
+    expect(fromEmployer).toEqual({ segments: [{ runtimeBindingId: 'giz' }], extraBindings: [], primaryGroupChatIds: [] });
+    expect(fromWorker).toEqual({ segments: [{ runtimeBindingId: 'tb1' }], extraBindings: [], primaryGroupChatIds: [] });
   });
 
   it('reads a worker\'s group copies only for groups the employer chain never saw', async () => {
@@ -156,18 +151,12 @@ describe('archive scope segments (a community moved away and back keeps its hist
     const back = new Date('2026-12-01T13:57:45Z');
     const transfers = [
       { scopeId: 'tm', fromBindingId: 'mag', toBindingId: 'giz', fromAccountId: 'acct-mag', appliedAt: away },
-      { scopeId: 'tm', fromBindingId: 'giz', toBindingId: 'mag', fromAccountId: 'acct-giz', appliedAt: back }
+      { scopeId: 'tm', fromBindingId: 'giz', toBindingId: 'mag', fromAccountId: 'acct-giz', appliedAt: back,
+        planJson: { groups: [{ chatId: 'principal@g.us' }, { chatId: 'principal@g.us' }, { chatId: 'x@c.us' }] } }
     ];
     const fake = {
       scopeAccountTransfer: { findMany: vi.fn(async () => transfers) },
-      // GIZ keeps other communities, so it never succeeds as a whole bot.
-      botProfile: {
-        groupBy: vi.fn(async ({ where }: { where: { whatsAppAccountId: { in: string[] } } }) =>
-          where.whatsAppAccountId.in.map((account) => ({ whatsAppAccountId: account, _count: { _all: account === 'acct-giz' ? 4 : 1 } }))),
-        findMany: vi.fn(async () => [{ id: 'tm' }])
-      },
-      runtimeBinding: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => ({ whatsAppAccountId: 'acct-mag' })) },
-      chatProfile: { findMany: vi.fn(async () => [{ group: { chatId: 'principal@g.us' } }, { group: { chatId: 'principal@g.us' } }, { group: { chatId: 'x@c.us' } }]) },
+      runtimeBinding: { findMany: vi.fn(async () => []) },
       botSetting: { findUnique: vi.fn(async () => null) },
       waChat: { findMany: vi.fn(async () => []) }
     };

@@ -1,9 +1,9 @@
 import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorConsolePageDescriptor } from './types';
 
 const workspaces = {
-  whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'messages', order: 10 },
+  whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'whatsapp', order: 10 },
   bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
-  accounts: { id: 'accounts', label: 'Accounts & devices', icon: 'whatsapp', order: 30 },
+  accounts: { id: 'accounts', label: 'Accounts & devices', icon: 'devices', order: 30 },
   plugins: { id: 'plugins', label: 'Plugins', icon: 'extension', order: 40 },
   operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 50 },
   settings: { id: 'installation', label: 'Installation', icon: 'settings', order: 60 }
@@ -13,8 +13,8 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Accounts', order: 1 },
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
   'whatsapp-web': { workspace: 'accounts', label: 'Native UI', order: 3 },
-  'crew-chats': { workspace: 'whatsapp', label: 'Overview', order: 9, home: true },
-  'chat-archive': { workspace: 'whatsapp', label: 'Conversations', order: 10 },
+  'crew-chats': { workspace: 'whatsapp', label: 'Chat details', order: 9 },
+  'chat-archive': { workspace: 'whatsapp', label: 'Inbox', order: 10, home: true },
   units: { workspace: 'whatsapp', label: 'Communities & groups', order: 12 },
   'access-permissions': { workspace: 'whatsapp', label: 'People', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
@@ -56,7 +56,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
       ...(['chat-archive', 'group-control-traffic', 'platform-messages', 'platform-language'].includes(page.id) ? { contextPicker: 'account' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
-      ...(['groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
+      ...(['crew-chats','groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
       ...(page.id === 'scopes' ? { title: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'The settings a bot uses in its chats: plugins, language, timezone, archive policy and AI.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & devices', navLabel: 'Accounts',
         description: 'WhatsApp numbers, their primary phones and linked devices.', navHidden: false, runtimeContext: 'hidden',
@@ -67,7 +67,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         ] }, routeAliases: [...(page.routeAliases ?? []), ...ACCOUNT_TAB_ALIASES] } : {}),
       ...(page.id === 'platform-language' ? { title: 'Fallback language', navLabel: 'Fallback language', navHidden: true,
         description: 'The language this account uses when a conversation has no preference.', rendererOptions: { ...page.rendererOptions, mode: 'settings', accountSetting: true } } : {}),
-      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'Conversations',description:'Read and reply as one bot, and its WhatsApp settings for each chat.',rendererOptions:{...page.rendererOptions,sharedSettingsPath:'/settings/bot-profiles',conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'ignored',label:'Ignored'},{id:'dismantled',label:'Dismantled'},{id:'left',label:'Left'},{id:'removed',label:'Kicked out'},{id:'unknown',label:'Unknown'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Bot Profile',targets:['group','community']}]}} : {}),
+      ...(page.id === 'chat-archive' ? {path:'/chats',routeAliases:[...(page.routeAliases ?? []),{path:page.path}],renderer:'conversations',title:'Inbox',description:'Read and reply from the selected WhatsApp account.',rendererOptions:{...page.rendererOptions,sharedSettingsPath:'/settings/bot-profiles',conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'ignored',label:'Ignored'},{id:'dismantled',label:'Dismantled'},{id:'left',label:'Left'},{id:'removed',label:'Kicked out'},{id:'unknown',label:'Unknown'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Bot Profile',targets:['group','community']}]}} : {}),
       ...(page.id === 'plugin-catalog' ? { title: 'Plugins' } : {})
     } satisfies OperatorConsolePageDescriptor;
   });
@@ -76,7 +76,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     page.renderer='crewChats'; page.title='People'; page.description='Contacts and private conversations across the selected crew.'; page.rendererOptions={directory:'people'};
   }
   if (archive) archive.routeAliases = [...(archive.routeAliases ?? []), { path: '/bot/people/groups' }];
-  if(archive)presented.push({...archive,id:'archive-settings',title:'Archive settings',navLabel:'Archive policy',path:'/settings/archive',routeAliases:[],workspace:workspaces.whatsapp,contextPicker:'account',order:33,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'policy'}});
+  if(archive)presented.push({...archive,id:'archive-settings',title:'Archive settings',navLabel:'Archive policy',path:'/settings/archive',routeAliases:[],workspace:workspaces.accounts,navHidden:true,contextPicker:'account',order:33,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,accountSetting:true,management:true,archiveView:'policy'}});
   if(archive)presented.push({...archive,id:'archive-management',title:'Archive management',navLabel:'Archive management',path:'/operations/archive',routeAliases:[],workspace:workspaces.operations,order:42.5,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'management'}});
   const access=presented.find(page => page.id === 'access-permissions');
   if (access) {
@@ -97,15 +97,11 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   if (overview) presented.push({ ...overview, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
     path: '/operations/work', routeAliases: [], renderer: 'workQueues', contextPicker: 'account', rendererOptions: {}, order: 40.25 });
   const language=presented.find(page => page.id === 'platform-language');
-  if (language) {
-    const { contextPicker: _picker, ...installation } = language;
-    presented.push({ ...installation, id: 'installation-general', title: 'Installation', navLabel: 'General',
-      description: 'Installation-wide profile settings.', path: '/installation/general', routeAliases: [],
-      workspace: workspaces.settings, navHidden: false, defaultPage: false, renderer: 'installation', order: 1, rendererOptions: {} });
-  }
   if (language) presented.push({ ...language, id: 'language-packs', title: 'Language packs', navLabel: 'Language packs',
     description: 'Generate and validate packs. Select the account for installation or rollout.', path: '/installation/language-packs',
     routeAliases: [{ path: '/operations/language-packs' }, { path: '/accounts/language-packs' }], workspace: workspaces.settings,
     contextPicker: 'account', navHidden: false, defaultPage: false, order: 42, rendererOptions: { mode: 'tools' } });
+  const ai = presented.find(page => page.id === 'ai-routing');
+  if (ai) ai.routeAliases = [...(ai.routeAliases ?? []), { path: '/installation/general' }];
   return {...module,pages:presented};
 }

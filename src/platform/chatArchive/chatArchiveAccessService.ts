@@ -155,10 +155,7 @@ export class ChatArchiveAccessService {
     const scopeIds = [...new Set(confinements.flatMap((confinement) => confinement.scopeIds))];
     const allowedGroupIds = [...new Set(confinements.flatMap((confinement) => confinement.allowedGroupIds))];
     const [links, allowed] = await Promise.all([
-      this.db.chatProfile.findMany({
-        where: { botProfileId: { in: scopeIds }, group: { runtimeBindingId: this.runtimeBindingId } },
-        select: { botProfileId: true, group: { select: { chatId: true } } }
-      }),
+      this.db.unitChat.findMany({ where: { unitId: { in: scopeIds } }, select: { unitId: true, chatId: true } }),
       allowedGroupIds.length
         ? this.db.groupRegistry.findMany({
           where: { runtimeBindingId: this.runtimeBindingId, id: { in: allowedGroupIds } },
@@ -167,7 +164,7 @@ export class ChatArchiveAccessService {
         : Promise.resolve([])
     ]);
     const linked = new Map<string, string[]>();
-    for (const link of links) linked.set(link.botProfileId, [...(linked.get(link.botProfileId) ?? []), link.group.chatId]);
+    for (const link of links) linked.set(link.unitId, [...(linked.get(link.unitId) ?? []), link.chatId]);
     applyConfinements(readable, confinements, linked, new Map(allowed.map((group) => [group.id, group.chatId])));
   }
 
@@ -185,41 +182,15 @@ export class ChatArchiveAccessService {
       return [];
     }
 
-    const groups = await this.db.groupRegistry.findMany({
-      where: {
-        runtimeBindingId: this.runtimeBindingId,
-        ...(readable.kind === 'some' ? { chatId: { in: readable.chatIds } } : {})
-      },
-      select: {
-        chatId: true,
-        chatProfiles: {
-          select: {
-            botProfile: {
-              select: {
-                id: true,
-                name: true
-              }
-            }
-          }
-        }
-      },
-      orderBy: { chatId: 'asc' }
-    });
-
+    const observed = await this.db.groupRegistry.findMany({ where: { runtimeBindingId: this.runtimeBindingId,
+      ...(readable.kind === 'some' ? { chatId: { in: readable.chatIds } } : {}) }, select: { chatId: true } });
+    const memberships = await this.db.unitChat.findMany({ where: { chatId: { in: observed.map(group => group.chatId) } },
+      select: { chatId: true, unit: { select: { id: true, name: true } } } });
     const scopes = new Map<string, ChatArchiveReadableScope>();
-    for (const group of groups) {
-      for (const link of group.chatProfiles) {
-        const existing = scopes.get(link.botProfile.id);
-        if (existing) {
-          existing.chatIds.push(group.chatId);
-          continue;
-        }
-        scopes.set(link.botProfile.id, {
-          scopeId: link.botProfile.id,
-          scopeName: link.botProfile.name,
-          chatIds: [group.chatId]
-        });
-      }
+    for (const { chatId, unit } of memberships) {
+      const row = scopes.get(unit.id) ?? { scopeId: unit.id, scopeName: unit.name, chatIds: [] };
+      row.chatIds.push(chatId);
+      scopes.set(unit.id, row);
     }
     return [...scopes.values()]
       .map((scope) => ({ ...scope, chatIds: uniqueStrings(scope.chatIds).sort() }))

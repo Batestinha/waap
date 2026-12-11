@@ -19,8 +19,7 @@ export interface ProfileKeyedPluginSettings {
 /**
  * Plugin settings as plugins ask for them: by the `scopeId` they were given, which is a unit (a community or a group).
  * The unit is mapped to the Bot Profile this bot uses there (in the chat the current event or command is about, else
- * in the unit's root chat), and the PluginManager answers for that profile. Until Bot Profiles v2 is on, the map is the
- * identity. Where this bot uses no profile in the unit, the plugin is off and its config is empty.
+ * in the unit's root chat), and the PluginManager answers for that profile. Where this bot uses no profile in the unit, the plugin is off and its config is empty.
  */
 /** Plugin settings by the unit a plugin names: PluginScopeSettings, or the PluginManager itself where units are profiles. */
 export interface UnitKeyedPluginSettings {
@@ -29,21 +28,6 @@ export interface UnitKeyedPluginSettings {
   setConfig(pluginId: string, scopeId: string, patch: Record<string, unknown>): Promise<void>;
   clockFor(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]>;
-}
-
-/** Callers built before Bot Profiles v2 (tests, tools) pass the PluginManager: there a unit is its own profile. */
-export function unitKeyedSettings(settings: ProfileKeyedPluginSettings | UnitKeyedPluginSettings): UnitKeyedPluginSettings {
-  if ('setConfig' in settings) return settings;
-  return {
-    isEnabled: (pluginId, scopeId) => settings.isEnabled(pluginId, scopeId),
-    resolveConfig: (pluginId, scopeId, actor) => settings.resolveConfig(pluginId, scopeId, actor),
-    setConfig: async (pluginId, scopeId, patch) => {
-      const current = (await settings.resolveConfig(pluginId, scopeId)).config;
-      await settings.configure(pluginId, scopeId, { ...current, ...patch });
-    },
-    clockFor: (scopeId, context) => settings.clockFor(scopeId, context),
-    listEnabledScopes: (pluginId) => settings.listEnabledScopes(pluginId)
-  };
 }
 
 /**
@@ -61,10 +45,6 @@ function asProfile<T>(scopeId: string, profile: string, operation: () => T): T {
 
 export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileKeyedPluginSettings> implements UnitKeyedPluginSettings {
   constructor(private readonly units: UnitResolver, private readonly settings: S) {}
-
-  profilesMode() {
-    return this.units.profilesMode();
-  }
 
   async profileFor(scopeId: string, chatId?: string | undefined): Promise<string | null> {
     return chatId ? this.units.profileForUnit(scopeId, chatId) : this.units.profileInContext(scopeId);
@@ -97,7 +77,7 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
    */
   async listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]> {
     const profiles = await this.settings.listEnabledScopes(pluginId);
-    if (!(await this.units.profilesMode()).v2) return profiles;
+
     const byProfile = new Map(profiles.map((profile) => [profile.scopeId, profile]));
     const units = new Map<string, EnabledPluginScope>();
     // A unit is listed with the details of the profile in its root chat when that one enables the plugin.
@@ -112,9 +92,9 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
 
   /** The event context is looked up by the unit the plugin named, before the profile replaces it. */
   async clockFor(scopeId: string, context: ScopeClockContext = currentScopeClockContext(scopeId)): Promise<ScopeClock> {
-    const profile = context.botProfileId && (await this.units.profilesMode()).v2 ? context.botProfileId : await this.profileFor(scopeId, context.groupWid);
+    const profile = context.botProfileId ? context.botProfileId : await this.profileFor(scopeId, context.groupWid);
     // v2: where this bot uses no profile in the unit, the unit id is no profile id; this bot's own defaults keep time.
-    if (!profile && this.settings.defaultsClockFor && (await this.units.profilesMode()).v2) return this.settings.defaultsClockFor(scopeId);
+    if (!profile && this.settings.defaultsClockFor) return this.settings.defaultsClockFor(scopeId);
     return this.settings.clockFor(profile ?? scopeId, profile && profile !== scopeId && context.scopeId ? { ...context, scopeId: profile } : context);
   }
 }

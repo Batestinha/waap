@@ -1,3 +1,4 @@
+import { clearPageReads, isDirectoryRead } from '../app/pageReadCache';
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, authenticationLocale } from "./browser-auth";
 import { OPERATOR_CONSOLE_FRONTEND_BUILD_ID } from '../buildInfo';
 
@@ -83,6 +84,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     notifyFrontendStale();
   }
 
+  if (response.status === 401 || response.status === 403 || (response.ok && isMutationMethod(requestInit.method) && !isDirectoryRead(path))) clearPageReads();
   if (!response.ok) {
     const payload = await readPayload(response);
     if (response.status === 401) {

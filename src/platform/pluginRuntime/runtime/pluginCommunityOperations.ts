@@ -7,7 +7,6 @@ export type { ManagedCommunitySubgroupProvisioningResult, ManagedCommunitySubgro
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { PrismaClient } from '@prisma/client';
 import { EnrollmentStatus, UnitKind } from '@prisma/client';
-import { readProfilesMode } from '../../governance/units/unitResolver';
 import { createAuditRow } from '../../audit/auditLog';
 import { usableUnitWhere } from '../../governance/units/sharedProfiles';
 import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
@@ -110,9 +109,7 @@ export function createPluginCommunityOperations(
   ): Promise<CommunitySuggestionTarget> => {
     const scopeId = requireExactValue(input.scopeId, 'scopeId');
     // Bot Profiles v2: the scope is a unit, whichever bot set it up; a community unit's community is its root chat.
-    const unit = (await readProfilesMode(deps.db)).v2
-      ? await deps.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(deps.whatsAppAccountId) }, select: { id: true, kind: true, rootChatId: true } })
-      : undefined;
+    const unit = await deps.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(deps.whatsAppAccountId) }, select: { id: true, kind: true, rootChatId: true } });
     const scope = unit !== undefined ? unit : await deps.db.botProfile.findFirst({
       where: {
         id: scopeId,

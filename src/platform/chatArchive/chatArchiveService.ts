@@ -3474,27 +3474,10 @@ export class ChatArchiveService {
       return chatIds.length > 0 ? { kind: 'some', chatIds } : { kind: 'none' };
     }
 
-    const scopeGroups = await this.db.chatProfile.findMany({
-      where: {
-        botProfileId: {
-          in: scopeIds
-        },
-        botProfile: {
-          whatsAppAccountId: this.whatsAppAccountId
-        },
-        group: {
-          runtimeBindingId: this.readBindingFilter()
-        }
-      },
-      select: {
-        group: {
-          select: {
-            chatId: true
-          }
-        }
-      }
-    });
-    const scopedChatIds = uniqueStrings(scopeGroups.map((scopeGroup) => scopeGroup.group.chatId));
+    const members = await this.db.unitChat.findMany({ where: { unitId: { in: scopeIds } }, select: { chatId: true } });
+    const observed = await this.db.groupRegistry.findMany({ where: { runtimeBindingId: this.readBindingFilter(),
+      chatId: { in: members.map(chat => chat.chatId) } }, select: { chatId: true } });
+    const scopedChatIds = uniqueStrings(observed.map(group => group.chatId));
     const chatIds = requestedChatIds.length > 0
       ? scopedChatIds.filter((chatId) => requestedChatIds.includes(chatId))
       : scopedChatIds;

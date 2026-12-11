@@ -1,3 +1,4 @@
+import { readGeneration } from '../../app/pageReadCache';
 import { ApiError, api, withQueryParams } from '../../api/client';
 
 export interface ConversationCapabilities {
@@ -19,9 +20,14 @@ interface Snapshot {
   pending?: Promise<ConversationCapabilities>;
 }
 const cache = new Map<string, Snapshot>();
+let generation = readGeneration();
 
 /** The composer and message menus share the conversation's provider snapshot. */
 export function conversationCapabilities(runtimeBindingId: string, chatId: string, refresh = false): Promise<ConversationCapabilities> {
+  if (generation !== readGeneration()) {
+    cache.clear();
+    generation = readGeneration();
+  }
   const key = `${runtimeBindingId}:${chatId}`;
   let entry = cache.get(key);
   if (entry?.value && !refresh) {

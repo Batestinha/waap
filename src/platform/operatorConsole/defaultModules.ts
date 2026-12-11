@@ -204,7 +204,7 @@ function overviewModule(): OperatorConsoleModule {
           id: 'operator-statistics',
           title: 'Statistics',
           navLabel: 'Statistics',
-          description: 'Community activity and bot reliability over time.',
+          description: 'Recorded messages, delivery and runtime reliability by account, crew or installation.',
           path: '/operations/statistics',
           apiPath: '/api/v1/operator-console/statistics',
           renderer: 'statistics',
@@ -940,6 +940,7 @@ function scopesModule(): OperatorConsoleModule {
       }]
     },
     registerRoutes(server, deps) {
+      server.get('/api/v1/operator-console/transfer-units', async (request) => deps.operations.transferableUnits(request.query ?? {}));
       server.get('/api/v1/scopes/list', async (request) => deps.operations.scopesList(request.query ?? {}));
       server.get('/api/v1/scopes/detail', async (request) => deps.operations.scopeConsoleDetail(request.query ?? {}));
       server.get('/api/v1/scopes', async (request) => deps.operations.scopesDump(request.query ?? {}));

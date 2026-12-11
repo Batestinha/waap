@@ -1,3 +1,4 @@
+import { clearPageReads } from './pageReadCache';
 import { AccountContextProvider } from './AccountContext';
 import { sessionDrafts } from './sessionDrafts';
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt, setAuthProductLabel } from "../api/browser-auth";
@@ -66,6 +67,7 @@ export function App(): ReactElement {
 
 function OperatorConsoleApp(): ReactElement {
   const authEpoch = useRef(0);
+  const principalKey = useRef('');
   const lastManifest = useRef<OperatorConsoleManifest | null>(null);
   const signedOutRef = useRef(false);
   const [signedOut, setSignedOut] = useState(false);
@@ -90,7 +92,7 @@ function OperatorConsoleApp(): ReactElement {
     setSelectedRuntimeBindingIdState(runtimeBindingId.trim());
   }, []);
 
-  useEffect(() => {if(authenticated === false)sessionDrafts.clear();},[authenticated]);
+  useEffect(() => {if(authenticated === false){sessionDrafts.clear();clearPageReads();principalKey.current = '';}},[authenticated]);
   const onAuthLost = useCallback(() => setAuthenticated(false), []);
 
   const reloadRuntimeContext = useCallback(async (background = false) => {
@@ -119,6 +121,10 @@ function OperatorConsoleApp(): ReactElement {
           api<OperatorConsoleSession>('/api/v1/operator-console/session', { authOptional: true, signal: AbortSignal.timeout(10_000) })
         ]);
         if (epoch !== authEpoch.current) return;
+        const identity = JSON.stringify([nextSession.provider, nextSession.operatorId, nextSession.authorizationKind, nextSession.permissions]);
+        if (identity !== principalKey.current) {
+          sessionDrafts.clear(); clearPageReads(); principalKey.current = identity;
+        }
         resetLoginAttempt();
         lastManifest.current = nextManifest;
         setManifest(nextManifest);
@@ -275,7 +281,7 @@ function OperatorConsoleApp(): ReactElement {
       notificationProvider={operatorNotificationProvider}
       options={{ syncWithLocation: true, warnWhenUnsavedChanges: true, disableTelemetry: true }}
     >
-      <AccountContextProvider pages={pages} runtimeContext={runtimeSelection} refreshKey={refreshKey} onAuthLost={onAuthLost}>
+      <AccountContextProvider key={principalKey.current} pages={pages} runtimeContext={runtimeSelection} refreshKey={refreshKey} onAuthLost={onAuthLost}>
         {accountRuntimeSelection => <OperatorLayout
           manifest={manifest}
           pages={pages}
@@ -288,7 +294,7 @@ function OperatorConsoleApp(): ReactElement {
             <Routes>
               <Route path="/" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
               <Route path="/login" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
-              <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={accountRuntimeSelection} onAuthLost={onAuthLost} />} />
+              <Route path="*" element={<PageRouter canAggregate={session?.permissions.full === true} manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={accountRuntimeSelection} onAuthLost={onAuthLost} />} />
             </Routes>
           </WhatsAppWebOverlayProvider>
         </OperatorLayout>}

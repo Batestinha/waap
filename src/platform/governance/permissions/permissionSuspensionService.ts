@@ -102,7 +102,7 @@ export async function activePermissionSuspensions(db: unknown, input: {
  */
 export class PermissionSuspensionService {
   private readonly scopeResolver: Pick<PluginScopeResolver, 'resolveEffectiveScopeIds'>;
-  private readonly units: Pick<UnitResolver, 'profilesMode' | 'profileInContext'>;
+  private readonly units: Pick<UnitResolver, 'profileInContext'>;
 
   constructor(
     private readonly deps: {
@@ -110,7 +110,7 @@ export class PermissionSuspensionService {
       ownerIdentityId: () => Promise<string | null | undefined>;
       scopeResolver?: Pick<PluginScopeResolver, 'resolveEffectiveScopeIds'> | undefined;
       /** Bot Profiles v2: scopes are units, and a unit's plugins are those of the profile this bot uses there. */
-      units?: Pick<UnitResolver, 'profilesMode' | 'profileInContext'> | undefined;
+      units?: Pick<UnitResolver, 'profileInContext'> | undefined;
       now?: (() => Date) | undefined;
     },
     private readonly db: PrismaClient = prisma,
@@ -134,7 +134,7 @@ export class PermissionSuspensionService {
   /** The permissions of plugins enabled in the scope's tree, which a plugin could suspend there. */
   async suspendable(scopeId: string): Promise<PluginSuspendablePermission[]> {
     // Bot Profiles v2: the plugins of the profile this bot uses in the unit (as the policy engine reads them).
-    const profile = (await this.units.profilesMode()).v2 ? await this.units.profileInContext(scopeId) : undefined;
+    const profile = await this.units.profileInContext(scopeId);
     const enabled = new Set((profile === null ? [] : await this.db.pluginInstance.findMany({
       where: profile
         ? { enabled: true, botProfileId: profile }
@@ -302,9 +302,7 @@ export class PermissionSuspensionService {
   private async assertScopeAndIdentity(scopeId: string, identityId: string): Promise<void> {
     const [scope, identity] = await Promise.all([
       // Bot Profiles v2: the scope is a unit, whichever bot set it up.
-      (await this.units.profilesMode()).v2
-        ? this.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true } })
-        : this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true } }),
+      this.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true } }),
       this.db.waIdentity.findUnique({ where: { id: identityId }, select: { id: true } })
     ]);
     if (!scope) throw new Error('Permission suspension scope is not part of this WhatsApp account.');

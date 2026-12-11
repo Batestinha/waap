@@ -36,7 +36,6 @@ import type {
   WhatsappConnectionState,
   WhatsappSessionState
 } from './types';
-import { readProfilesMode } from '../governance/units/unitResolver';
 import { crewRoleOf, readCrews, type CrewDocument } from '../governance/crews/crewRegistry';
 import {
   accountRuntimeNetworkAlias,
@@ -284,9 +283,7 @@ export class OperatorConsoleAccountRuntimeService {
         throw Object.assign(new Error(`Unknown WhatsApp account ${whatsAppAccountId}.`), { statusCode: 404 });
       }
       // Holding the parent prevents a new FK-backed profile or unit from appearing between the guard and the cascade.
-      if ((await readProfilesMode(tx)).v2) {
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM "WhatsAppAccount" WHERE id = ${whatsAppAccountId} FOR UPDATE`);
-      }
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "WhatsAppAccount" WHERE id = ${whatsAppAccountId} FOR UPDATE`);
       await this.assertWhatsAppAccountDeletionAllowed(tx, whatsAppAccountId);
       const sessionIdsForDeletion = uniqueStrings([
         ...stringArrayInput(input.whatsAppSessionIds),
@@ -342,15 +339,13 @@ export class OperatorConsoleAccountRuntimeService {
     db: PrismaClient | Prisma.TransactionClient,
     whatsAppAccountId: string
   ): Promise<void> {
-    if ((await readProfilesMode(db)).v2) {
-      const [profile, unit] = await Promise.all([
-        db.botProfile.findFirst({ where: { whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { name: true }, orderBy: { id: 'asc' } }),
-        db.unit.findFirst({ where: { whatsAppAccountId, kind: { not: 'ACCOUNT' } }, select: { name: true }, orderBy: { id: 'asc' } })
-      ]);
-      if (profile || unit) {
-        const owners = [profile && `Bot Profile “${profile.name}”`, unit && `group or community “${unit.name}”`].filter(Boolean).join(' and ');
-        throw Object.assign(new Error(`This account still owns shared records, including ${owners}. Deleting it would also delete those records.`), { statusCode: 409 });
-      }
+    const [profile, unit] = await Promise.all([
+      db.botProfile.findFirst({ where: { whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { name: true }, orderBy: { id: 'asc' } }),
+      db.unit.findFirst({ where: { whatsAppAccountId, kind: { not: 'ACCOUNT' } }, select: { name: true }, orderBy: { id: 'asc' } })
+    ]);
+    if (profile || unit) {
+      const owners = [profile && `Bot Profile “${profile.name}”`, unit && `group or community “${unit.name}”`].filter(Boolean).join(' and ');
+      throw Object.assign(new Error(`This account still owns shared records, including ${owners}. Deleting it would also delete those records.`), { statusCode: 409 });
     }
     const [mfaReceipt, mfaRateWindow] = await Promise.all([
       db.topomareMfaWhatsappReceipt.findFirst({

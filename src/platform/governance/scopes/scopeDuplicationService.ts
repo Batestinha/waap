@@ -1,15 +1,13 @@
+import { usableProfileWhere } from '../units/sharedProfiles';
 import { copyProfileArchiveSettings } from '../../chatArchive/archivePolicyTransfer';
 import { assignChatProfile, type ChatSelection } from '../crews/chatAssignments';
-import { readProfilesMode } from '../units/unitResolver';
 import {
-  ConfigRestartRequirement,
   LocalePreferenceSubjectKind,
   Prisma,
   BotProfileKind,
   type PrismaClient
 } from '@prisma/client';
 import type { ChatArchivePolicy } from '../../chatArchive/chatArchiveService';
-import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { prisma } from '../../db/prisma';
 import { ActionRateLimiter } from '../../security/actionRateLimiter';
 
@@ -87,7 +85,6 @@ export class ScopeDuplicationRateLimitError extends Error {
 
 export class ScopeDuplicationService {
   private readonly rateLimiter: Pick<ActionRateLimiter, 'attempt'>;
-  private readonly now: () => Date;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -96,12 +93,11 @@ export class ScopeDuplicationService {
     deps: ScopeDuplicationServiceDeps = {}
   ) {
     this.rateLimiter = deps.rateLimiter ?? new ActionRateLimiter(db, 60_000, runtimeBindingId);
-    this.now = deps.now ?? (() => new Date());
   }
 
   async duplicate(input: ScopeDuplicationInput, context: ScopeDuplicationContext): Promise<ScopeDuplicationResult> {
-    const shared = input.assignTo && (await readProfilesMode(this.db)).v2;
-    const ownerFilter = shared ? {} : { whatsAppAccountId: this.whatsAppAccountId };
+    if (input.copyGroups || input.copyAccess) throw new Error('Manage chat assignments and access on the community or group.');
+    const ownerFilter = usableProfileWhere(this.whatsAppAccountId);
     const source = await this.db.botProfile.findFirst({
       where: {
         id: input.sourceScopeId,
@@ -151,8 +147,7 @@ export class ScopeDuplicationService {
           parentScopeId: true,
           whatsAppAccountId: true,
           timezone: true,
-          kind: true,
-          memberCollection: true
+          kind: true
         }
       });
       if (!transactionSource) {
@@ -162,7 +157,6 @@ export class ScopeDuplicationService {
         throw new ScopeDuplicationGlobalSourceError(source.id);
       }
 
-      const now = this.now();
       const transactionActor = await tx.waIdentity.findUnique({
         where: { id: actorIdentityId },
         select: { id: true }
@@ -176,7 +170,6 @@ export class ScopeDuplicationService {
           parentScopeId: transactionSource.parentScopeId,
           timezone: input.copyLanguage ? transactionSource.timezone : null,
           kind: transactionSource.kind,
-          memberCollection: transactionSource.memberCollection,
           name: input.name,
           createdByIdentityId: transactionActor.id
         },
@@ -305,128 +298,9 @@ export class ScopeDuplicationService {
         }
       }
 
-      if (input.copyGroups) {
-        const groupLinks = await tx.chatProfile.findMany({
-          where: {
-            botProfileId: transactionSource.id,
-            directlyAttached: true,
-            inheritedFromCommunityGroupId: null,
-            group: {
-              binding: {
-                whatsAppAccountId: this.whatsAppAccountId
-              }
-            }
-          },
-          select: {
-            groupId: true
-          }
-        });
-        if (groupLinks.length > 0) {
-          const copied = await tx.chatProfile.createMany({
-            data: groupLinks.map((link) => ({
-              botProfileId: destination.id,
-              groupId: link.groupId,
-              directlyAttached: true,
-              inheritedFromCommunityGroupId: null
-            }))
-          });
-          counts.scopeGroups = copied.count;
-        }
-      }
-
-      if (input.copyAccess) {
-        const activeRoleAssignments = await tx.roleAssignment.findMany({
-          where: {
-            scopeId: transactionSource.id,
-            revokedAt: null,
-            OR: [
-              { expiresAt: null },
-              { expiresAt: { gt: now } }
-            ]
-          },
-          select: {
-            identityId: true,
-            roleId: true,
-            grantedByIdentityId: true,
-            expiresAt: true
-          }
-        });
-        if (activeRoleAssignments.length > 0) {
-          const copied = await tx.roleAssignment.createMany({
-            data: activeRoleAssignments.map((assignment) => ({
-              identityId: assignment.identityId,
-              roleId: assignment.roleId,
-              scopeId: destination.id,
-              grantedByIdentityId: assignment.grantedByIdentityId,
-              expiresAt: assignment.expiresAt
-            }))
-          });
-          counts.roleAssignments = copied.count;
-        }
-
-        const activePermissionOverrides = await tx.permissionOverride.findMany({
-          where: {
-            scopeId: transactionSource.id,
-            OR: [
-              { expiresAt: null },
-              { expiresAt: { gt: now } }
-            ]
-          },
-          select: {
-            identityId: true,
-            permissionId: true,
-            effect: true,
-            expiresAt: true
-          }
-        });
-        if (activePermissionOverrides.length > 0) {
-          const copied = await tx.permissionOverride.createMany({
-            data: activePermissionOverrides.map((override) => ({
-              identityId: override.identityId,
-              permissionId: override.permissionId,
-              scopeId: destination.id,
-              effect: override.effect,
-              expiresAt: override.expiresAt
-            }))
-          });
-          counts.permissionOverrides = copied.count;
-        }
-      }
-
-      if (input.copyArchivePolicy && input.assignTo) {
+      if (input.copyArchivePolicy) {
         counts.archiveScopePolicies = Number(await copyProfileArchiveSettings(tx, transactionSource.whatsAppAccountId,
           transactionSource.id, this.whatsAppAccountId, destination.id));
-      } else if (input.copyArchivePolicy) {
-        const archiveCopy = remapArchivePolicy(
-          context.archivePolicy,
-          transactionSource.id,
-          destination.id,
-          !input.assignTo
-        );
-        counts.archiveScopePolicies = archiveCopy.copiedScopePolicy ? 1 : 0;
-        counts.archiveScopeEnrollments = archiveCopy.copiedScopeEnrollment ? 1 : 0;
-        if (archiveCopy.changed) {
-          await tx.runtimeSetting.upsert({
-            where: {
-              whatsAppAccountId_key: {
-                whatsAppAccountId: this.whatsAppAccountId,
-                key: CHAT_ARCHIVE_POLICY_SETTING_KEY
-              }
-            },
-            create: {
-              whatsAppAccountId: this.whatsAppAccountId,
-              key: CHAT_ARCHIVE_POLICY_SETTING_KEY,
-              valueJson: archiveCopy.policy as Prisma.InputJsonValue,
-              restartRequirement: ConfigRestartRequirement.NO_RESTART,
-              description: 'Live chat archive policy for this account.'
-            },
-            update: {
-              valueJson: archiveCopy.policy as Prisma.InputJsonValue,
-              restartRequirement: ConfigRestartRequirement.NO_RESTART,
-              description: 'Live chat archive policy for this account.'
-            }
-          });
-        }
       }
 
       if (input.assignTo) {
@@ -487,36 +361,4 @@ function emptyCounts(): ScopeDuplicationCounts {
 
 function copyJson(value: Prisma.JsonValue): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
-}
-
-function remapArchivePolicy(
-  policy: ChatArchivePolicy,
-  sourceScopeId: string,
-  destinationScopeId: string,
-  includeEnrollment = true
-): {
-  policy: ChatArchivePolicy;
-  changed: boolean;
-  copiedScopePolicy: boolean;
-  copiedScopeEnrollment: boolean;
-} {
-  const sourcePolicy = policy.scopePolicies?.[sourceScopeId];
-  const sourceExplicitlyIncluded = includeEnrollment && (policy.scopeIds ?? []).includes(sourceScopeId);
-  const scopePolicies = { ...(policy.scopePolicies ?? {}) };
-  if (sourcePolicy) {
-    scopePolicies[destinationScopeId] = { ...sourcePolicy };
-  }
-  const scopeIds = sourceExplicitlyIncluded
-    ? [...new Set([...(policy.scopeIds ?? []), destinationScopeId])]
-    : [...(policy.scopeIds ?? [])];
-  return {
-    policy: {
-      ...policy,
-      scopeIds,
-      scopePolicies
-    },
-    changed: Boolean(sourcePolicy || sourceExplicitlyIncluded),
-    copiedScopePolicy: Boolean(sourcePolicy),
-    copiedScopeEnrollment: sourceExplicitlyIncluded
-  };
 }

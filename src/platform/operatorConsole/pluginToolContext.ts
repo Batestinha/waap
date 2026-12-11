@@ -7,12 +7,8 @@ type Db = Pick<PrismaClient, 'pluginInstallation' | 'groupRegistry' | 'unitChat'
 
 function deny(message: string): never { throw Object.assign(new Error(message), { statusCode: 403 }); }
 
-/** Bind a tool invocation to the installed package, its own panel endpoint, and the actual account and target. */
-export async function resolvePluginToolInvocation(db: Db, runtime: Runtime, pluginId: string, operation: string,
-  fields: Record<string, unknown>, enabled: (profileId: string) => Promise<boolean>) {
-  const { consoleTool: toolId, target, targetId, ...payload } = fields;
-  const profileId = payload.scopeId;
-  if (typeof toolId !== 'string' || typeof targetId !== 'string' || !targetId || typeof profileId !== 'string') deny('Incomplete tool target.');
+async function declaredTool(db: Db, pluginId: string, toolId: string, target: unknown, profileId: string,
+  enabled: (profileId: string) => Promise<boolean>) {
   const installation = await db.pluginInstallation.findFirst({ where: { pluginId, status: 'INSTALLED' },
     orderBy: { installedAt: 'desc' }, select: { packageManifestJson: true } });
   const result = pluginPackageManifestSchema.safeParse(installation?.packageManifestJson);
@@ -20,14 +16,68 @@ export async function resolvePluginToolInvocation(db: Db, runtime: Runtime, plug
   const metadata = result.data.operatorConsole;
   const tool = metadata.tools?.find(row => row.id === toolId && row.targets.includes(target as ConsoleToolTarget));
   if (!tool || !await enabled(profileId)) deny('This tool is unavailable for the selected target.');
+  return { metadata, tool };
+}
+
+/** Only an enrolled serving bot's effective profile can open a group tool's unit data. */
+export async function profileToolChats(db: Pick<Db, 'groupRegistry' | 'unitChat'>, runtimeBindingId: string, profileId: string,
+  filter: { chatId?: string; query?: string } = {}) {
+  const match = { contains: filter.query ?? '', mode: 'insensitive' as const };
+  const rows = await db.groupRegistry.findMany({ where: { runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false,
+    ...(filter.chatId ? { chatId: filter.chatId } : filter.query ? { OR: [{ chatId: match }, { displayName: match }] } : {}),
+    chatProfiles: { some: { botProfileId: profileId } } }, select: { chatId: true, displayName: true,
+    communityMetadata: { select: { isCommunity: true } }, chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }],
+      take: 1, select: { botProfileId: true } } }, orderBy: [{ displayName: 'asc' }, { chatId: 'asc' }] });
+  const serving = rows.filter(row => row.chatProfiles[0]?.botProfileId === profileId);
+  if (!serving.length) return [];
+  const units = await db.unitChat.findMany({ where: { chatId: { in: serving.map(row => row.chatId) } }, select: { chatId: true, unitId: true } });
+  const domains = new Map(units.map(unit => [unit.chatId, unit.unitId]));
+  return serving.flatMap(row => {
+    const domainId = domains.get(row.chatId);
+    return domainId ? [{ chatId: row.chatId, name: row.displayName || row.chatId, domainId,
+      kind: row.communityMetadata?.isCommunity ? 'community' as const : 'group' as const }] : [];
+  });
+}
+
+export async function pluginToolTargets(db: Db, runtime: Runtime, pluginId: string, toolId: string, profileId: string,
+  target: ConsoleToolTarget, query: string, enabled: (profileId: string) => Promise<boolean>) {
+  await declaredTool(db, pluginId, toolId, target, profileId, enabled);
+  if (target === 'account' || target === 'profile' || target === 'installation') {
+    const id = target === 'account' ? runtime.whatsAppAccountId : target === 'profile' ? profileId : 'installation';
+    return [{ id, label: id }];
+  }
+  if (target !== 'person') return (await profileToolChats(db, runtime.runtimeBindingId, profileId, { query }))
+    .filter(row => row.kind === target).slice(0, 100).map(row => ({ id: row.chatId, label: row.name }));
+  const match = { contains: query, mode: 'insensitive' as const };
+  const names = { OR: [{ wid: match }, { displayName: match }] };
+  const [chats, contacts, access] = await Promise.all([
+    db.waChat.findMany({ where: { runtimeBindingId: runtime.runtimeBindingId, context: 'PRIVATE', OR: [{ chatId: match }, { displayName: match }] },
+      select: { chatId: true, displayName: true }, orderBy: [{ lastMessageAt: 'desc' }, { chatId: 'asc' }], take: 100 }),
+    db.whatsAppAccountContact.findMany({ where: { whatsAppAccountId: runtime.whatsAppAccountId, active: true, ...names },
+      select: { wid: true, displayName: true }, orderBy: { wid: 'asc' }, take: 100 }),
+    db.waIdentity.findMany({ where: { ...names, accessRecords: { some: { runtimeBindingId: runtime.runtimeBindingId, active: true } } },
+      select: { wid: true, displayName: true }, orderBy: { wid: 'asc' }, take: 100 })
+  ]);
+  const people = new Map<string, string>();
+  for (const row of chats) people.set(row.chatId, row.displayName || row.chatId);
+  for (const row of [...access, ...contacts]) people.set(row.wid, row.displayName || people.get(row.wid) || row.wid);
+  return [...people].map(([id, label]) => ({ id, label })).sort((a,b) => a.label.localeCompare(b.label)).slice(0, 100);
+}
+
+/** Bind a tool invocation to the installed package, its own panel endpoint, and the actual account and target. */
+export async function resolvePluginToolInvocation(db: Db, runtime: Runtime, pluginId: string, operation: string,
+  fields: Record<string, unknown>, enabled: (profileId: string) => Promise<boolean>) {
+  const { consoleTool: toolId, target, targetId, ...payload } = fields;
+  const profileId = payload.scopeId;
+  if (typeof toolId !== 'string' || typeof targetId !== 'string' || !targetId || typeof profileId !== 'string') deny('Incomplete tool target.');
+  const { metadata, tool } = await declaredTool(db, pluginId, toolId, target, profileId, enabled);
   const prefix = `/api/v1/plugins/${pluginId}/:scopeId/operations/${operation}`;
   if (!metadata.panels.some(panel => tool.panelIds.includes(panel.id) && Object.values(panel.builderEndpoints).some(url => url.split('?')[0] === prefix))) deny('Operation unavailable in this tool.');
   let domainId = profileId;
   if (target === 'group' || target === 'community') {
-    const group = await db.groupRegistry.findUnique({ where: { runtimeBindingId_chatId: { runtimeBindingId: runtime.runtimeBindingId, chatId: targetId } },
-      select: { communityMetadata: { select: { isCommunity: true } }, enrollmentStatus: true, standsAside: true, chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true } } } });
-    if (!group || Boolean(group.communityMetadata?.isCommunity) !== (target === 'community') || group.enrollmentStatus !== 'ENROLLED' || group.standsAside || group.chatProfiles[0]?.botProfileId !== profileId) deny('The chat is outside this profile.');
-    domainId = (await db.unitChat.findUnique({ where: { chatId: targetId }, select: { unitId: true } }))?.unitId ?? profileId;
+    const [chat] = await profileToolChats(db, runtime.runtimeBindingId, profileId, { chatId: targetId });
+    if (!chat || chat.kind !== target) deny('The chat is outside this profile or has no unit.');
+    domainId = chat.domainId;
   } else if (target === 'person') {
     const known = await db.waChat.findUnique({ where: { runtimeBindingId_chatId: { runtimeBindingId: runtime.runtimeBindingId, chatId: targetId } }, select: { context: true } });
     const contact = known?.context === 'PRIVATE' || await db.whatsAppAccountContact.findFirst({ where: { whatsAppAccountId: runtime.whatsAppAccountId, wid: targetId, active: true }, select: { id: true } })

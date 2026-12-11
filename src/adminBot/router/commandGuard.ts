@@ -594,16 +594,9 @@ export class CommandGuard {
   private async grantedReachTargets(identityId: string, pluginId: string): Promise<PrivateManagedTarget[]> {
     const reach = await this.reach.reachFor(identityId, pluginId);
     const targets: PrivateManagedTarget[] = [];
-    const v2 = (await this.units.profilesMode()).v2;
+
     for (const row of reach) {
-      const scope = v2 ? await this.reachUnit(row.scopeId) : await this.db.botProfile.findFirst({
-        where: { id: row.scopeId, whatsAppAccountId: this.whatsAppAccountId },
-        select: { id: true, name: true, chats: {
-          where: { group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: 'ENROLLED' } },
-          orderBy: { groupId: 'asc' },
-          select: { group: { select: { id: true, chatId: true } } }
-        } }
-      });
+      const scope = await this.reachUnit(row.scopeId);
       if (!scope || !await this.isPluginEnabled(pluginId, scope.id)) continue;
       const groups = scope.chats.map((link) => link.group);
       const group = row.allowedGroupIds.map((id) => groups.find((candidate) => candidate.id === id)).find(Boolean) ?? groups[0];
@@ -780,21 +773,9 @@ export class CommandGuard {
   }
 
   private async isPluginEnabled(pluginId: string, scopeId: string): Promise<boolean> {
-    if ((await this.units.profilesMode()).v2) {
-      // Bot Profiles v2: the command's unit maps to the one profile this bot uses there; no inherited profiles.
-      const profile = await this.units.profileInContext(scopeId);
-      return Boolean(profile && await this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile }, select: { id: true } }));
-    }
-    const scopeIds = await this.effectiveScopeIds(scopeId);
-    const plugin = await this.db.pluginInstance.findFirst({
-      where: {
-        pluginId,
-        enabled: true,
-        botProfileId: { in: scopeIds },
-        botProfile: { whatsAppAccountId: this.whatsAppAccountId }
-      }
-    });
-    return Boolean(plugin);
+    // Bot Profiles v2: the command's unit maps to the one profile this bot uses there; no inherited profiles.
+    const profile = await this.units.profileInContext(scopeId);
+    return Boolean(profile && await this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile }, select: { id: true } }));
   }
 
   private async effectiveScopeIds(scopeId: string): Promise<string[]> {

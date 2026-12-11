@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useDirectoryRead } from '../../app/hooks';
+import { ContextualTools } from '../plugins/ContextualTools';
+import { type ReactElement } from 'react';
 import { Alert, Button, Card, Descriptions, Empty, List, Space, Spin, Table, Tag, Typography } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { errorMessage, withQueryParams } from '../../api/client';
-import { FixtureTag, ORIGIN_REASON, ProfileCell, pagePath, runAction, useCrew, type CrewChat, type CrewChats, type CrewUnit, type UnitDetail } from './crewModel';
+import { withQueryParams } from '../../api/client';
+import { FixtureTag, ORIGIN_REASON, ProfileCell, pagePath, useCrew, type CrewChat, type CrewChats, type CrewUnit, type UnitDetail } from './crewModel';
 
 /**
  * Bot Profiles console (user 12-10, mockup "Community"): the crew's communities and groups. A community owns its main
@@ -21,14 +23,7 @@ export function UnitsPage(props: RoutedPageProps): ReactElement {
 
 function UnitList(props: RoutedPageProps & { crewId: string; bindingId: string; crewName: string }): ReactElement {
   const navigate = useNavigate();
-  const [data, setData] = useState<CrewChats | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    runAction<CrewChats>('crew.chats', { crewId: props.crewId, peopleLimit: 1 })
-      .then(result => { if (live) setData(result); }).catch((failure: unknown) => { if (live) setError(errorMessage(failure)); });
-    return () => { live = false; };
-  }, [props.crewId, props.refreshKey]);
+  const { data, error } = useDirectoryRead<CrewChats>('crew.chats', { crewId: props.crewId, peopleLimit: 1 }, props.refreshKey, props.onAuthLost);
   if (error) return <Alert type="error" showIcon message={error} />;
   if (!data) return <Spin />;
   const open = (unitId: string) => navigate(withQueryParams(props.page.path, { unitId, runtimeBindingId: props.bindingId }));
@@ -54,20 +49,18 @@ function UnitCard(props: { unit: CrewUnit; onOpen?: (() => void) | undefined }):
 
 function UnitView(props: RoutedPageProps & { crewId: string; bindingId: string; unitId: string }): ReactElement {
   const navigate = useNavigate();
-  const [detail, setDetail] = useState<UnitDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    try { setError(null); setDetail(await runAction<UnitDetail>('unit.detail', { crewId: props.crewId, unitId: props.unitId })); }
-    catch (failure) { setError(errorMessage(failure)); }
-  }, [props.crewId, props.unitId]);
-  useEffect(() => { void load(); }, [load, props.refreshKey]);
+  const { data: detail, error, reload: load } = useDirectoryRead<UnitDetail>('unit.detail',
+    { crewId: props.crewId, unitId: props.unitId }, props.refreshKey, props.onAuthLost);
   const back = <Button type="text" icon={<ArrowLeft size={16} />} onClick={() => navigate(withQueryParams(props.page.path, { runtimeBindingId: props.bindingId }))}>All communities &amp; groups</Button>;
   if (error) return <Space direction="vertical">{back}<Alert type="error" showIcon message={error} /></Space>;
   if (!detail) return <Spin />;
   const community = detail.unit.kind === 'COMMUNITY';
   const chatsPath = pagePath(props, 'crew-chats', '/crew/chats');
   return <div className="crew-page">
-    {back}
+    <Space wrap>{back}
+      <Button onClick={() => navigate(withQueryParams(pagePath(props, 'crews', '/bot/crews'),
+        { tab: 'move', unitId: props.unitId, runtimeBindingId: props.bindingId }))}>Transfer responsibility</Button>
+    </Space>
     <div className="crew-page-head">
       <div>
         <Space><Tag color={community ? 'blue' : 'default'}>{community ? 'Community' : 'Group'}</Tag>
@@ -108,6 +101,13 @@ function UnitView(props: RoutedPageProps & { crewId: string; bindingId: string; 
         </Card> : null}
       </div>
       <div className="crew-unit-side">
+        {detail.bots.map(bot => {
+          const chat = community ? detail.chats.find(row => row.chatId === detail.unit.rootChatId) : detail.chats[0];
+          const serving = chat?.cells[bot.bindingId];
+          return chat && serving?.acts && serving.profile ? <ContextualTools key={bot.bindingId} {...props}
+            target={community ? 'community' : 'group'} targetId={chat.chatId} runtimeBindingId={bot.bindingId}
+            scopeId={serving.profile.id} label={`Tools · ${bot.name}`} /> : null;
+        })}
         <Card size="small" className="crew-section" title="Plugins turned on here">
           {detail.plugins.length ? <List size="small" dataSource={detail.plugins} renderItem={plugin => <List.Item>
             <Space direction="vertical" size={0}><Typography.Text>{pluginName(plugin.pluginId)}</Typography.Text>

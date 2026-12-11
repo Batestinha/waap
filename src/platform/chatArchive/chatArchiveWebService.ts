@@ -1,3 +1,4 @@
+import { archiveServingUnits } from './archiveServingUnits';
 import { federatedAccountWhere, federatedLinkAccountId } from '../identity/federatedSubjectLink';
 import { publicMessageText } from './chatArchiveMessagePreview';
 import { createHash } from 'node:crypto';
@@ -319,10 +320,8 @@ export class ChatArchiveWebService {
         && this.allowedScopeIds.includes(scopeId));
       const visible = (await Promise.all(missing.map(async id => await enabled(id) ? id : undefined))).filter(id => id !== undefined);
       if (visible.length) {
-        scopes = [...scopes, ...await this.options.db.botProfile.findMany({ where: { id: { in: visible },
-          whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
-          pluginInstances: { some: { pluginId: this.options.scopePluginId, enabled: true } } },
-        select: { id: true, name: true } })].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+        scopes = [...scopes, ...await archiveServingUnits(this.options.db, { accountId: this.options.whatsAppAccountId,
+          bindingId: this.options.runtimeBindingId, unitIds: visible, pluginId: this.options.scopePluginId })].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
       }
     }
     return { ...grants, scopes, privateAddresses: scopes.length ? grants.privateAddresses : [], retainedGroupIds: retained };
@@ -346,28 +345,9 @@ export class ChatArchiveWebService {
       return { scopes: [], privateAddresses: [], identityIds: [] };
     }
     const identityIds = [...new Set(links.map(link => link.identityId))];
-    const scopes = await this.options.db.botProfile.findMany({ where: {
-      id: { in: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : [...this.allowedScopeIds] }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
-      pluginInstances: { some: { pluginId: this.options.scopePluginId, enabled: true } },
-      chats: {
-        some: {
-          group: {
-            is: {
-              runtimeBindingId: this.options.runtimeBindingId,
-              enrollmentStatus: 'ENROLLED',
-              ...(!authorization ? { accessRecords: {
-                some: {
-                  runtimeBindingId: this.options.runtimeBindingId,
-                  identityId: { in: identityIds },
-                  active: true,
-                  sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] }
-                }
-              } } : {})
-            }
-          }
-        }
-      }
-    }, select: { id: true, name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+    const scopes = await archiveServingUnits(this.options.db, { accountId: this.options.whatsAppAccountId, bindingId: this.options.runtimeBindingId,
+      pluginId: this.options.scopePluginId, unitIds: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : this.allowedScopeIds,
+      ...(!authorization ? { identityIds } : {}) });
     const privateAddresses = [...new Set((await Promise.all(links.map(link => this.identityAddresses.privateArchiveChatIds(link.identityId)))).flat())];
     if (authorization || !this.options.currentMemberIdentityIdsForScope) return { scopes, privateAddresses, identityIds };
     const identities = new Set(identityIds);

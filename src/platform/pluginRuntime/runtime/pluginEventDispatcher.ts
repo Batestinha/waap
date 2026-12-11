@@ -3,7 +3,7 @@ import { operationalArchiveReference, type OperationalRecovery } from '../../gov
 import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
 import { crewMessageWorkKey, type CrewWorkArbiter } from '../../governance/crews/crewWork';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../governance/units/privateContextResolver';
-import { unitKeyedSettings, type UnitKeyedPluginSettings } from '../../governance/units/pluginScopeSettings';
+import type { UnitKeyedPluginSettings } from '../../governance/units/pluginScopeSettings';
 import { pluginDeploymentConfig } from './pluginDeploymentConfig';
 import { loggableError } from '../../logging/errorDetails';
 import type {
@@ -144,8 +144,8 @@ export interface PluginEventDispatcherDeps {
   plugins: BotPlugin[];
   config: AppConfig;
   pluginManager: PluginManager;
-  /** Settings by the unit a plugin names (Bot Profiles v2). Defaults to the PluginManager, where units are profiles. */
-  scopeSettings?: UnitKeyedPluginSettings | undefined;
+  /** Settings by the unit a plugin names. */
+  scopeSettings: UnitKeyedPluginSettings;
   /** Bot Profiles v2: crew bots acting in one group handle each message's plugins once (crewWork.ts). */
   assignments?: OperationalAssignments | undefined;
   crewWork?: Pick<CrewWorkArbiter, 'decideMany'> | undefined;
@@ -386,7 +386,7 @@ export class PluginEventDispatcher {
   private readonly settings: UnitKeyedPluginSettings;
 
   constructor(private readonly deps: PluginEventDispatcherDeps) {
-    this.settings = deps.scopeSettings ?? unitKeyedSettings(deps.pluginManager);
+    this.settings = deps.scopeSettings;
   }
 
   async initialize(): Promise<void> {
@@ -1455,7 +1455,7 @@ export class PluginEventDispatcher {
       // Bot Profiles v2: a job of a unit runs only on a bot that acts in one of its chats (where it uses a profile, the
       // same answer as UnitResolver.profileForUnit); resolveScope finds that chat. Ids that name no unit (a private
       // context's `direct:` ids) and every job until v2 run as before.
-      if (!resolved && await this.deps.scopeResolver.scopesAreUnits?.() && await this.deps.scopeResolver.isUnit?.(input.scopeId)) return [];
+      if (!resolved && await this.deps.scopeResolver.isUnit(input.scopeId)) return [];
       return [{
         scopeId: input.scopeId,
         ...(resolved?.botProfileId ? { botProfileId: resolved.botProfileId } : {}),

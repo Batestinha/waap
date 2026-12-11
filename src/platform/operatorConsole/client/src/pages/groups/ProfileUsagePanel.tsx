@@ -9,7 +9,7 @@ import { api, errorMessage } from '../../api/client';
  */
 type Bot = { bindingId: string; name: string; crewId: string; standing: 'employer' | 'worker' | 'solo'; privatePeople: number;
   chats: Array<{ chatId: string; displayName: string; direct: boolean; derived: boolean; acts: boolean }> };
-export type ProfileUsage = { botProfileId: string; profilesV2?: boolean; bots: Bot[] };
+export type ProfileUsage = { botProfileId: string; bots: Bot[] };
 
 export function useProfileUsage(botProfileId: string): { usage: ProfileUsage | null; error: string | null } {
   const [usage, setUsage] = useState<ProfileUsage | null>(null);

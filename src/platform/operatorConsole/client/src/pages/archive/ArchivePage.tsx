@@ -168,7 +168,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
     {management && <Space className="full-width" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
       <Button icon={<ChevronLeft size={16} />} onClick={() => {
         if (options.management === true) {
-          navigate(withQueryParams('/whatsapp/archive', { runtimeBindingId }));
+          navigate(withQueryParams('/chats', { runtimeBindingId }));
           return;
         }
         const params = new URLSearchParams(location.search); ['manage', 'tab', 'cursor', 'authorWid', 'pageSize'].forEach(key => params.delete(key)); onNavigate(params);
@@ -740,7 +740,7 @@ function ArchiveChatRow(props: {
       meta={chat.retired === true ? <StatusLabel tone="neutral">Left</StatusLabel> : null}
       trailing={<Space size={2} wrap={false}>
         <Tooltip title="Open in Chats"><Button size="small" type="text" icon={<MessageCircle size={15} />} aria-label={`Open ${displayName} in Chats`}
-          onClick={() => navigate(`/whatsapp/archive?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, chatId })}`)} /></Tooltip>
+          onClick={() => navigate(`/chats?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, chatId })}`)} /></Tooltip>
         {props.exportApiPath ? <ArchiveExportButtons chatId={chatId} filters={DEFAULT_ARCHIVE_FILTERS} runtimeBindingId={props.runtimeBindingId} exportApiPath={props.exportApiPath} /> : null}
         <Tooltip title="Delete archive"><Button aria-label={`Delete the archive of ${displayName}`} danger disabled={!chatId} icon={<Trash2 size={15} />} loading={deleting} size="small" type="text" onClick={deleteArchive} /></Tooltip>
       </Space>}

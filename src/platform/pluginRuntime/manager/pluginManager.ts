@@ -1,5 +1,4 @@
 import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
-import { cachedProfilesMode, type ProfilesMode } from '../../governance/units/unitResolver';
 import { migrateMemberRules } from "./memberRulesMigration";
 import { assertRulesCommandOwner, needsWorkspaceCutover } from './retiredPluginAliases';
 import { workspaceDependency, managerId } from './workspacePluginCutover';
@@ -135,7 +134,6 @@ export type PluginDispatchConfigResolution =
 
 export interface PluginManagerOptions {
   /** Bot Profiles v2 switch; read from BotSetting (cached) when absent. */
-  profilesMode?: (() => Promise<ProfilesMode>) | undefined;
   enqueueScopeConfigurationChange?: (pluginId: string, scopeId: string, jobName?: 'scope.configuration.changed' | 'scope.help.changed') => Promise<void>;
   installDir?: string | undefined;
   registryIndexPaths?: string[] | undefined;
@@ -323,12 +321,12 @@ export class PluginManager {
   setGroupTimezoneResolver(resolver: GroupTimezoneResolver): void { this.groupTimezoneResolver = resolver; }
 
   clockFor(scopeId: string, context: ScopeClockContext = currentScopeClockContext(scopeId)) {
-    return new ScopeClockService(this.db, this.whatsAppAccountId, this.groupTimezoneResolver, this.profilesMode).clockFor(scopeId, context);
+    return new ScopeClockService(this.db, this.whatsAppAccountId, this.groupTimezoneResolver).clockFor(scopeId, context);
   }
 
   /** Bot Profiles v2: a unit's clock where this bot uses no profile there (its own defaults' time, else UTC). */
   defaultsClockFor(scopeId: string) {
-    return new ScopeClockService(this.db, this.whatsAppAccountId, undefined, this.profilesMode).defaultsClockFor(scopeId);
+    return new ScopeClockService(this.db, this.whatsAppAccountId).defaultsClockFor(scopeId);
   }
 
   private async resolvedConfig(manifest: PluginManifest, scopeId: string, merged: Record<string, unknown>, clockContext?: ScopeClockContext, forSave = false, actorIdentityId?: string): Promise<Record<string, unknown>> {
@@ -362,7 +360,6 @@ export class PluginManager {
   private readonly pluginDatabaseDir: string;
   private registryIndexes?: PluginRegistryIndex[] | undefined;
 
-  private readonly profilesMode: () => Promise<ProfilesMode>;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -376,7 +373,6 @@ export class PluginManager {
       (options.runtimePluginSources ?? []).map((source) => [source.plugin.manifest.pluginId, source])
     );
     this.identityAddresses = new IdentityAddressService(db);
-    this.profilesMode = options.profilesMode ?? cachedProfilesMode(db);
     this.policy = {
       allowLocalDev: options.allowLocalDev ?? false,
       allowUnverifiedLoad: options.allowUnverifiedLoad ?? false,
@@ -591,12 +587,10 @@ export class PluginManager {
   async listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]> {
     const runtimeBindingId = this.runtimeBindingId;
     // Bot Profiles v2: the shared profiles this bot uses (in a group it acts in, or privately with someone).
-    const usedByThisBot = (await this.profilesMode()).v2
-      ? { OR: [
+    const usedByThisBot = { OR: [
           { chats: { some: { group: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false } } } },
           { privateChats: { some: { runtimeBindingId } } }
-        ] }
-      : { whatsAppAccountId: this.whatsAppAccountId };
+        ] };
     const instances = await this.db.pluginInstance.findMany({
       where: {
         pluginId,
@@ -2382,37 +2376,8 @@ export class PluginManager {
   }
 
   private async findScopeById(scopeId: string): Promise<Pick<BotProfile, 'id' | 'parentScopeId'> | null> {
-    if ((await this.profilesMode()).v2) {
-      // Bot Profiles v2: profiles are a library every bot may use.
-      return this.db.botProfile.findUnique({ where: { id: scopeId }, select: { id: true, parentScopeId: true } });
-    }
-    const scopeModel = this.db.botProfile as PrismaClient['botProfile'] & {
-      findFirst?: PrismaClient['botProfile']['findFirst'];
-      findUnique?: PrismaClient['botProfile']['findUnique'];
-    };
-    if (scopeModel.findFirst) {
-      const scope = await scopeModel.findFirst({
-        where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
-        select: { id: true, parentScopeId: true, whatsAppAccountId: true }
-      });
-      if (scope) {
-        return scope;
-      }
-    }
-    if (!scopeModel.findUnique) {
-      return null;
-    }
-    const scope = await scopeModel.findUnique({
-      where: { id: scopeId },
-      select: { id: true, parentScopeId: true, whatsAppAccountId: true }
-    });
-    if (!scope) {
-      return null;
-    }
-    const scoped = scope as Pick<BotProfile, 'id' | 'parentScopeId'> & { whatsAppAccountId?: string | null | undefined };
-    return !scoped.whatsAppAccountId || scoped.whatsAppAccountId === this.whatsAppAccountId
-      ? scoped
-      : null;
+    // Bot Profiles v2: profiles are a library every bot may use.
+    return this.db.botProfile.findUnique({ where: { id: scopeId }, select: { id: true, parentScopeId: true } });
   }
 
   private async assertPluginCanEnable(pluginId: string, scopeId: string): Promise<void> {
@@ -2683,18 +2648,7 @@ export class PluginManager {
     const physicalLineage = await this.physicalScopeLineage(scopeId);
     // Bot Profiles v2: a chat uses one profile (and its parents); Community Governor writes that profile per chat
     // instead of the host layering the community's profile under the group's.
-    if ((await this.profilesMode()).v2) return physicalLineage;
-    const inheritedScopeIds = await this.resolveCommunityInheritanceScopes(scopeId);
-    const inheritedLineages: string[] = [];
-    for (const inheritedScopeId of inheritedScopeIds) {
-      if (!physicalLineage.includes(inheritedScopeId)) {
-        inheritedLineages.push(...(await this.physicalScopeLineage(inheritedScopeId)));
-      }
-    }
-    return unique([
-      ...inheritedLineages,
-      ...physicalLineage
-    ]);
+    return physicalLineage;
   }
 
   private async physicalScopeLineage(scopeId: string): Promise<string[]> {

@@ -1,5 +1,4 @@
 import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
-import { readProfilesMode } from '../../governance/units/unitResolver';
 import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from '../../../../packages/plugin-sdk/src/controls';
 import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
@@ -617,7 +616,7 @@ export class ControlCatalogService {
    * shared library, and every bot reads its texts under the account that owns the profile). Until then, the bot's own.
    */
   private async catalogAccount(runtimeAccountId: string, scopeId: string | undefined): Promise<string> {
-    if (!scopeId || !(await readProfilesMode(this.db)).v2) return runtimeAccountId;
+    if (!scopeId) return runtimeAccountId;
     const profile = await this.db.botProfile.findUnique({ where: { id: scopeId }, select: { whatsAppAccountId: true } });
     return profile?.whatsAppAccountId ?? runtimeAccountId;
   }

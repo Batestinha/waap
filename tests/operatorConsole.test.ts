@@ -255,7 +255,7 @@ describe('operator console', () => {
       'chat-archive',
       'archive-settings',
       'archive-management',
-      'installation-general',
+      'profile-replies',
       'language-packs',
       'whatsapp-accounts-providers',
       'group-control-traffic',
@@ -270,6 +270,7 @@ describe('operator console', () => {
       'groups',
       'access-permissions',
       'access-administration',
+      'person-access',
       'plugin-catalog',
     ]);
     const settingsPages = manifest.modules.flatMap(module => module.pages);
@@ -326,7 +327,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('console-auth-token');
 
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
-      title: 'Language',
+      title: 'Fallback language',
       renderer: 'language',
       workspace: { id:'accounts' },
       contextPicker: 'account'
@@ -383,7 +384,7 @@ describe('operator console', () => {
     });
     // Bot Profiles console (user 12-10): the crew's Chats overview is the landing page; communities have their own.
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crew-chats')).toMatchObject({
-      renderer: 'crewChats', navLabel: 'Overview', workspace: { id: 'whatsapp', label: 'Chats' }, path: '/crew/chats', defaultPage: true
+      renderer: 'crewChats', navHidden: true, workspace: { id: 'whatsapp', label: 'Chats' }, path: '/crew/chats', defaultPage: false
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'units')).toMatchObject({
       renderer: 'units', workspace: { id: 'whatsapp' }, path: '/crew/communities'
@@ -391,7 +392,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden)
       .map(page => page.id)).toContain('whatsapp-accounts-providers');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({
-      title: 'Delivery',
+      title: 'Sender delivery',
       renderer: 'controls',
       controlFilter: { domains: ['whatsapp-accounts-providers'] },
       rendererOptions: {
@@ -2254,7 +2255,7 @@ describe('operator console', () => {
     const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
 
     expect(app).toContain('AccessPage');
-    expect(app).toContain("useOptionalPageData<Record<string, unknown>>");
+    expect(app).toContain("useOptionalPageData<JsonRecord>");
     expect(app).not.toContain('Roles in shared settings');
     expect(app).toContain('Exceptions');
     expect(app).toContain('Check access');
@@ -2948,10 +2949,13 @@ describe('operator console', () => {
       botProfile: {
         findFirst: vi.fn(async () => ({ id: 'scope-1' }))
       },
+      unit: { findMany: vi.fn(async () => [{ rootChatId: 'community@g.us', name: 'Community' }]) },
+      unitChat: { findMany: vi.fn(async () => [{ unitId: 'community-unit', chatId: 'community@g.us' }]) },
       groupRegistry: {
         findFirst: vi.fn(async () => ({ chatId: 'community@g.us', displayName: 'Topo & Maré' })),
         findUnique: vi.fn(async () => ({ chatId: 'announce@g.us', displayName: 'Announcements' })),
-        findMany: vi.fn(async () => [
+        findMany: vi.fn(async ({ where }: { where: { chatProfiles?: unknown } }) => where.chatProfiles ?
+          [{ chatId: 'community@g.us', displayName: 'Community', chatProfiles: [{ botProfileId: 'scope-1' }], communityMetadata: { isCommunity: true } }] : [
           {
             chatId: 'event-group@g.us',
             displayName: 'Friday event',
@@ -3993,9 +3997,8 @@ describe('operator console', () => {
     expect(scopesPage).not.toContain("setFieldValue('scopeId'");
     expect(app).toContain('Community member archive access');
     expect(app).not.toContain('Command history fetch');
-    // A Bot Profile's archive tab links to the Archive policy page (12-04), which holds its per-profile policy.
-    expect(scopesPage).toContain("withQueryParams('/settings/archive', {");
-    expect(scopesPage).toContain('Open Archive policy');
+    expect(scopesPage).toContain("withQueryParams('/bots/profile-replies', {");
+    expect(scopesPage).toContain('Edit profile replies and notices');
     expect(app).toContain('function ArchiveEntryPolicy');
     expect(app).toContain('The account policy lets community members read their groups’ archives.');
     expect(app).not.toContain('Global toggle enabled: /history fetch is on for all archived groups.');
@@ -4016,11 +4019,11 @@ describe('operator console', () => {
     expect(scopesPage).toContain('copyPlugins: true');
     expect(scopesPage).toContain('copyLanguage: true');
     expect(scopesPage).toContain('copyArchivePolicy: true');
-    expect(scopesPage).toContain('copyGroups: false');
-    expect(scopesPage).toContain('copyAccess: false');
+    expect(scopesPage).not.toContain('copyGroups: false');
+    expect(scopesPage).not.toContain('copyAccess: false');
     expect(scopesPage).toContain('copyIdentityPluginConfig: false');
-    expect(scopesPage).toContain('Direct group attachments will be shared');
-    expect(scopesPage).toContain('Current access grants will be copied');
+    expect(scopesPage).not.toContain('Direct group attachments will be shared');
+    expect(scopesPage).not.toContain('Current access grants will be copied');
     expect(scopesPage).toContain('Children, plugin data, quotas, flow sessions, assistant threads, rate limits, audits, and history are never copied.');
     expect(scopesPage).not.toContain('JSON.stringify(values');
     expect(app).not.toContain('<Drawer title={scopeLabel');
@@ -4350,19 +4353,21 @@ describe('operator console', () => {
         copyPlugins: true,
         copyLanguage: true,
         copyArchivePolicy: true,
-        copyGroups: false,
-        copyAccess: false,
+
+
         copyIdentityPluginConfig: false
       }
     });
     expect(descriptor?.inputSchema?.properties).toMatchObject({
       sourceScopeId: { type: 'string', required: true },
       name: { type: 'string', required: true },
-      copyGroups: { type: 'boolean', required: true },
-      copyAccess: { type: 'boolean', required: true },
+
+
       confirm: { type: 'boolean', required: true }
     });
 
+    expect(descriptor?.inputSchema?.properties).not.toHaveProperty('copyGroups');
+    expect(descriptor?.inputSchema?.properties).not.toHaveProperty('copyAccess');
     const duplicate = vi.spyOn(ScopeDuplicationService.prototype, 'duplicate').mockResolvedValue({
       scope: {
         id: 'scope-copy',
@@ -6847,13 +6852,15 @@ function historyConsoleHarness(groups: Array<{ chatId: string; displayName: stri
     ...runtimeBindingDb({ runtimeBindingId: 'runtime-1', whatsAppSessionId: 'session-1', whatsAppAccountId: 'account-1', envFile: null }),
     botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
-        ['scope-1', 'scope-child'].includes(where.id) && where.whatsAppAccountId === 'account-1'
+        ['scope-1', 'scope-child'].includes(where.id)
           ? { id: where.id, parentScopeId: where.id === 'scope-child' ? 'scope-1' : null } : null),
       findMany: vi.fn(async ({ where }: { where: { parentScopeId: { in: string[] } } }) =>
         where.parentScopeId.in.includes('scope-1') ? [{ id: 'scope-child' }] : [])
     },
-    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { topologyCoverageGrants?: unknown } }) =>
-      where.topologyCoverageGrants ? [] : groups) }
+    unitChat: { findMany: vi.fn(async () => groups.map(group => ({ chatId: group.chatId, unitId: 'history-unit' }))) },
+    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { chatProfiles?: unknown; chatId?: { in: string[] } } }) =>
+      where.chatProfiles ? groups.map(group => ({ ...group, chatProfiles: [{ botProfileId: 'scope-1' }] })) :
+        groups.filter(group => where.chatId?.in.includes(group.chatId))) }
   } as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'account-1', PLUGIN_DATABASE_DIR: makeTempDir() }));
   vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true, connected: true, migrated: true });
   return operations;

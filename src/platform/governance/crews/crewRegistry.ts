@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { applyStartingDefault, captureStartingDefault, parseStartingDefault, planStartingDefault, type CrewStartingDefault, type StartingDefaultPlan } from './crewStartingDefault';
-import { readProfilesMode } from '../units/unitResolver';
 import { deploymentBindingRoles } from '../../integrations/deploymentIntegrations';
 import { readCrewRoleServing } from './crewRoleServing';
 import { crewRoleDrainKey, parseCrewRoleDrain, readCrewRoleStates, type CrewRoleDrain, type CrewRoleMemberState } from './crewRoleState';
@@ -53,7 +52,7 @@ export interface CrewDocument {
 }
 
 type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'botProfile' | 'outboxMessage' | 'auditLog'
-  | 'pluginRuntimeActivation' | 'chatProfile' | 'privateChatProfile' | '$transaction'>;
+  | 'pluginRuntimeActivation' | 'unit' | 'chatProfile' | 'privateChatProfile' | '$transaction'>;
 
 /** A crew role name as the deployment and the crew relay know it (login-codes). */
 const CREW_ROLE_NAME = /^[a-z][a-z0-9-]{0,40}$/;
@@ -226,8 +225,8 @@ export class CrewRegistry {
     const crews = await Promise.all(document.crews.map(async (crew) => {
       const workerIds = crew.workers.map((worker) => worker.bindingId);
       const [communities, workerScopes, activity, expired] = await Promise.all([
-        this.ownedScopeSummaries(crew.employerBindingId),
-        Promise.all(workerIds.map(async (id) => [id, (await this.ownedScopeSummaries(id)).length] as const)),
+        this.ownedUnits(crew.employerBindingId),
+        Promise.all(workerIds.map(async (id) => [id, (await this.ownedUnits(id)).length] as const)),
         workerIds.length ? this.db.outboxMessage.groupBy({
           by: ['runtimeBindingId', 'status'],
           where: { runtimeBindingId: { in: workerIds }, dedupeKey: { endsWith: ':crew' }, createdAt: { gte: since } },
@@ -261,18 +260,16 @@ export class CrewRegistry {
     return {
       crews,
       available: bindings.filter((binding) => !crewRoleOf(document, binding.id)),
-      duties: CREW_DUTIES,
-      profilesV2: (await readProfilesMode(this.db)).v2
+      duties: CREW_DUTIES
     };
   }
 
-  /** The communities and groups (non-global scopes) a bot account runs. */
-  private async ownedScopeSummaries(bindingId: string): Promise<Array<{ id: string; name: string; kind: string }>> {
+  /** A transfer moves responsibility for a unit with member chats. Profiles can serve many units. */
+  async ownedUnits(bindingId: string): Promise<Array<{ id: string; name: string; kind: string }>> {
     const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { whatsAppAccountId: true } });
     if (!binding) return [];
-    const scopes = await this.db.botProfile.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } },
-      select: { id: true, name: true, kind: true }, orderBy: { name: 'asc' } });
-    return scopes.map((scope) => ({ id: scope.id, name: scope.name, kind: String(scope.kind) }));
+    return this.db.unit.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'ACCOUNT' }, chats: { some: {} } },
+      select: { id: true, name: true, kind: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   }
 
   async create(input: { employerBindingId: string; actor: string }) {
@@ -296,11 +293,8 @@ export class CrewRegistry {
       return { crewId: crew.id, workerBindingId: input.workerBindingId };
     });
     // Bot Profiles v2: a new crew bot starts from the crew's starting default (never changing what it already has).
-    if ((await readProfilesMode(this.db)).v2) {
-      const applied = await this.applyStartingDefault({ crewId: input.crewId, bindingId: input.workerBindingId, actor: input.actor }).catch(() => undefined);
-      return { ...added, ...(applied ? { startingDefault: applied } : {}) };
-    }
-    return added;
+    const applied = await this.applyStartingDefault({ crewId: input.crewId, bindingId: input.workerBindingId, actor: input.actor }).catch(() => undefined);
+    return { ...added, ...(applied ? { startingDefault: applied } : {}) };
   }
 
   /** Bot Profiles v2: makes a crew bot's current setup the crew's starting default. */
@@ -424,7 +418,7 @@ export class CrewRegistry {
     const document = await readCrews(this.db);
     const crew = this.requireCrew(document, input.crewId);
     this.requireWorker(crew, input.workerBindingId);
-    const owned = await this.ownedScopes(crew.employerBindingId);
+    const owned = await this.ownedUnits(crew.employerBindingId);
     if (owned.length) {
       throw new CrewError(`Move the employer's communities to the worker first: ${owned.map((scope) => scope.name).join(', ')}.`);
     }
@@ -549,12 +543,6 @@ export class CrewRegistry {
     if (!binding) throw new CrewError(`Unknown bot account ${bindingId}.`);
   }
 
-  private async ownedScopes(bindingId: string) {
-    const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { whatsAppAccountId: true } });
-    if (!binding) return [];
-    return this.db.botProfile.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { id: true, name: true } });
-  }
-
   private requireFree(document: CrewDocument, bindingId: string) {
     const existing = crewRoleOf(document, bindingId);
     if (existing) throw new CrewError(`That bot is already the ${existing.role} of a crew.`);
@@ -595,7 +583,7 @@ export async function applyStartingDefaultToNewChats(
   bindingId: string,
   chatIds: string[]
 ): Promise<{ crewId: string; chats: number } | null> {
-  if (!chatIds.length || !(await readProfilesMode(db)).v2) return null;
+  if (!chatIds.length) return null;
   const membership = crewRoleOf(await readCrews(db), bindingId);
   const startingDefault = membership?.crew.startingDefault;
   if (!membership || !startingDefault || startingDefault.capturedFrom === bindingId) return null;

@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
  * The WABP fixture flag (user 12-10: "add wabp fixture flag so henceforth test groups are marked"): whether a chat is a
  * test group (fixture) or production, for every bot alike. A chat's own mark wins; else a chat of a community follows its
  * main group's mark; else the WhatsApp Web canary's designated groups are fixtures; everything else is production.
- * Marks are platform settings, one row per chat (no statistics trigger watches these keys).
+ * Marks are platform settings, one row per chat; Statistics records changes at event time.
  */
 export const CHAT_FIXTURE_KEY_PREFIX = 'chat.fixture/';
 export const COMPATIBILITY_TARGETS_KEY = 'whatsappWeb.compatibility.targets.v1';

@@ -1,71 +1,30 @@
+import { profileToolChats } from './pluginToolContext';
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import type { PluginConsoleChoice } from '../../../packages/plugin-sdk/src/console-operations';
-import { readProfilesMode, type ProfilesMode } from '../governance/units/unitResolver';
 import { consoleScopeExists } from './pluginConsoleScopeDirectory';
 
 export class PluginConsoleGroupDirectory {
- constructor(private readonly db: Pick<PrismaClient, 'botProfile' | 'groupRegistry' | 'chatProfile' | 'waMessageSearchDocument'> & Partial<Pick<PrismaClient, 'unit'>>, private readonly context: { runtimeBindingId: string; whatsAppAccountId: string },
-   // A database without the switch (a test double) reads as v1.
-   private readonly profilesMode: () => Promise<ProfilesMode> = () => readProfilesMode(db as unknown as Pick<PrismaClient, 'botSetting'>)) {}
- private async assertScope(scopeId: string): Promise<void> { if (!await consoleScopeExists(this.db, this.context.whatsAppAccountId, scopeId, (await this.profilesMode()).v2)) throw Object.assign(new Error('Bot Profile not found.'), { statusCode: 404 }); }
-async communityForScope(scopeId: string): Promise<PluginConsoleChoice | null> {
+  constructor(private readonly db: Pick<PrismaClient, 'botProfile' | 'unit' | 'unitChat' | 'groupRegistry' | 'waMessageSearchDocument'>,
+    private readonly context: { runtimeBindingId: string; whatsAppAccountId: string },
+    private readonly tool?: { target: string; domainId: string }) {}
+
+  private isToolUnit(id: string) {
+    return this.tool?.domainId === id && (this.tool.target === 'community' || this.tool.target === 'group');
+  }
+  private async assertScope(scopeId: string): Promise<void> { if (!await consoleScopeExists(this.db, this.context.whatsAppAccountId, scopeId, this.isToolUnit(scopeId))) throw Object.assign(new Error('Bot Profile not found.'), { statusCode: 404 }); }
+  async communityForScope(scopeId: string): Promise<PluginConsoleChoice | null> {
     const context = this.context;
     await this.assertScope(scopeId);
-    const policyGroup = await this.db.groupRegistry.findFirst({
-      where: {
-        runtimeBindingId: context.runtimeBindingId,
-        topologyCoverageGrants: { some: { enabled: true } },
-        chatProfiles: {
-          some: {
-            botProfileId: scopeId,
-            directlyAttached: true
-          }
-        }
-      },
-      orderBy: { displayName: 'asc' },
-      select: { chatId: true, displayName: true }
-    });
-    if (policyGroup) {
-      return groupOption(policyGroup.chatId, policyGroup.displayName);
-    }
-
-    const scopeGroups = await this.db.chatProfile.findMany({
-      where: {
-        botProfileId: scopeId,
-        group: { runtimeBindingId: context.runtimeBindingId }
-      },
-      include: {
-        group: {
-          include: { communityMetadata: true }
-        }
-      }
-    });
-    const scopedCommunity = scopeGroups
-      .map((link) => link.group)
-      .find((group) => group.communityMetadata?.isCommunity === true);
-    if (scopedCommunity) {
-      return groupOption(scopedCommunity.chatId, scopedCommunity.displayName);
-    }
-
-    const scopedChatIds = new Set(scopeGroups.map((link) => link.group.chatId));
-    const parentChatIds = uniqueStrings(scopeGroups
-      .map((link) => link.group.communityMetadata?.linkedParentChatId ?? '')
-      .filter((chatId) => chatId && !scopedChatIds.has(chatId)));
-    if (!parentChatIds.length) {
-      return null;
-    }
-    const parent = await this.db.groupRegistry.findFirst({
-      where: {
-        runtimeBindingId: context.runtimeBindingId,
-        chatId: { in: parentChatIds }
-      },
-      orderBy: { displayName: 'asc' },
-      select: { chatId: true, displayName: true }
-    });
-    return parent ? groupOption(parent.chatId, parent.displayName) : null;
+    const unit = this.isToolUnit(scopeId) ? await this.db.unit.findUnique({ where: { id: scopeId }, select: { kind: true, rootChatId: true, name: true } }) : null;
+    if (unit) return unit.kind === 'COMMUNITY' && unit.rootChatId ? this.lookup(unit.rootChatId, unit.name) : null;
+    const chats = await profileToolChats(this.db, context.runtimeBindingId, scopeId);
+    const roots = await this.db.unit.findMany({ where: { id: { in: chats.map(chat => chat.domainId) }, kind: 'COMMUNITY' },
+      select: { rootChatId: true, name: true }, take: 2 });
+    const root = roots.length === 1 ? roots[0] : null;
+    return root?.rootChatId ? this.lookup(root.rootChatId, root.name) : null;
   }
 
-async lookup(chatId: string, fallbackLabel: string): Promise<PluginConsoleChoice | null> {
+  async lookup(chatId: string, fallbackLabel: string): Promise<PluginConsoleChoice | null> {
     const context = this.context;
     const normalizedChatId = chatId.trim().toLowerCase();
     if (!normalizedChatId) {
@@ -83,7 +42,7 @@ async lookup(chatId: string, fallbackLabel: string): Promise<PluginConsoleChoice
     return groupOption(normalizedChatId, group?.displayName || fallbackLabel);
   }
 
-async announcementForCommunity(communityGroup: PluginConsoleChoice | null): Promise<PluginConsoleChoice | null> {
+  async announcementForCommunity(communityGroup: PluginConsoleChoice | null): Promise<PluginConsoleChoice | null> {
     const context = this.context;
     if (!communityGroup) {
       return null;
@@ -107,7 +66,7 @@ async announcementForCommunity(communityGroup: PluginConsoleChoice | null): Prom
       : communityGroup;
   }
 
-async archivedPolls(announcementGroup: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]> {
+  async archivedPolls(announcementGroup: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]> {
     const context = this.context;
     if (!announcementGroup) {
       return [];
@@ -138,7 +97,7 @@ async archivedPolls(announcementGroup: PluginConsoleChoice | null): Promise<Plug
     }));
   }
 
-async nonAnnouncementChildren(communityGroup: PluginConsoleChoice | null, announcementGroup: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]> {
+  async nonAnnouncementChildren(communityGroup: PluginConsoleChoice | null, announcementGroup: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]> {
     const context = this.context;
     if (!communityGroup) {
       return [];
@@ -163,7 +122,7 @@ async nonAnnouncementChildren(communityGroup: PluginConsoleChoice | null, announ
       .map((group) => groupOption(group.chatId, group.displayName));
   }
 
-async children(communityGroup: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]> {
+  async children(communityGroup: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]> {
     const context = this.context;
     if (!communityGroup) {
       return [];
@@ -188,32 +147,14 @@ async children(communityGroup: PluginConsoleChoice | null): Promise<PluginConsol
     const context = this.context;
     if (!scopeIds.length) return [];
     for (const scopeId of scopeIds) await this.assertScope(scopeId);
-    const communityGroups = await this.db.groupRegistry.findMany({
-      where: {
-        runtimeBindingId: context.runtimeBindingId,
-        enrollmentStatus: EnrollmentStatus.ENROLLED,
-        topologyCoverageGrants: { some: { enabled: true } },
-        chatProfiles: {
-          some: {
-            botProfileId: { in: scopeIds },
-            directlyAttached: true
-          }
-        }
-      },
-      select: { chatId: true }
-    });
-    const communityChatIds = communityGroups.map((group) => group.chatId);
+    const unitIds = new Set(scopeIds.filter(id => this.isToolUnit(id)));
+    const [members, profiles] = await Promise.all([
+      this.db.unitChat.findMany({ where: { unitId: { in: [...unitIds] } }, select: { chatId: true } }),
+      Promise.all(scopeIds.filter(id => !unitIds.has(id)).map(id => profileToolChats(this.db, context.runtimeBindingId, id)))
+    ]);
+    const chatIds = [...new Set([...members, ...profiles.flat()].map(chat => chat.chatId))];
     return this.db.groupRegistry.findMany({
-      where: {
-        runtimeBindingId: context.runtimeBindingId,
-        enrollmentStatus: EnrollmentStatus.ENROLLED,
-        OR: [
-          { chatProfiles: { some: { botProfileId: { in: scopeIds } } } },
-          ...(communityChatIds.length > 0
-            ? [{ communityMetadata: { is: { linkedParentChatId: { in: communityChatIds } } } }]
-            : [])
-        ]
-      },
+      where: { runtimeBindingId: context.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false, chatId: { in: chatIds } },
       include: {
         communityMetadata: true,
         chatProfiles: {
@@ -254,10 +195,6 @@ function pollTitleFromArchive(payload: unknown, bodyText: string, fallback: stri
   }
   const display = bodyText.trim().replace(/^\[poll\]\s*/i, '').trim();
   return display || fallback;
-}
-
-function uniqueStrings(values: string[]): string[] {
-  return [...new Set(values)].sort((left, right) => left.localeCompare(right));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

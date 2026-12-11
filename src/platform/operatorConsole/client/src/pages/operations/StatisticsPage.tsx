@@ -40,8 +40,9 @@ function Trend({report, metric, label, hourly}: {
 
 export function StatisticsPage(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
-  const binding = props.runtimeContext.selectedRuntimeBindingId;
-  const view = params.get('statsView') ?? 'account';
+  const bots = props.runtimeContext.state?.bots ?? [];
+  const binding = params.get('statsAccount') || props.runtimeContext.selectedRuntimeBindingId;
+  const view = params.get('statsView') ?? (!binding && props.canAggregate ? 'all' : 'account');
   const traffic = params.get('traffic') ?? 'production';
   const range = params.get('range') ?? '7d';
   const crew = params.get('crew') ?? '';
@@ -58,19 +59,24 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
   if (!path) return <Empty description="Choose a linked account to view statistics." />;
   return <div className="statistics-page">
     <Space wrap>
-      <Select aria-label="Accounts included in statistics" value={view==='crew'?'crew/'+crew:view}
-        options={[{value:'account',label:'Selected account'},...(state.data?.canAggregate ? [
-          ...state.data.crews.map(c=>({value:'crew/'+c.id,label:c.label+' · Crew'})),{value:'all',label:'All accounts'}] : [])]}
-        onChange={v=>filter({statsView:v.startsWith('crew/')?'crew':v,crew:v.startsWith('crew/')?v.slice(5):''})} />
+      <Select aria-label="Statistics scope" value={view === 'crew' ? 'crew/' + crew : view === 'account' ? 'account/' + binding : view}
+        options={[...bots.map(bot => ({ value: 'account/' + bot.runtimeBindingId, label: bot.whatsAppAccountDisplayName || bot.label })),
+          ...(props.canAggregate ? [...(state.data?.crews ?? []).map(c => ({ value: 'crew/' + c.id, label: c.label + ' · Crew' })),
+            { value: 'all', label: 'Installation' }] : [])]}
+        onChange={value => {
+          const slash = value.indexOf('/');
+          const kind = slash < 0 ? value : value.slice(0, slash);
+          const id = value.slice(slash + 1);
+          filter({ statsView: kind, statsAccount: kind === 'account' ? id : '', crew: kind === 'crew' ? id : '' });
+        }} />
       <Segmented aria-label="Traffic" options={classes} value={traffic} onChange={v=>filter({traffic:String(v)})} />
       <Segmented aria-label="Time range" options={ranges} value={range} onChange={v=>filter({range:String(v)})} />
       <Button aria-label="Refresh statistics" icon={<RefreshCw size={16}/>} onClick={state.reload}/>
     </Space>
     <AsyncBoundary state={state}>{report=>{
       const t=report.totals;
-      const community = [['Messages', t.messages ?? 0], ['Active groups', report.activeGroups]] as const;
       const operations = [
-        ['Outbox sends',t.sent ?? 0],
+        ['Recorded messages',t.messages ?? 0], ['Outbox sends',t.sent ?? 0],
         ['Queued to sent',report.averageSendMs===null?'—':(report.averageSendMs/1000).toFixed(1)+' s'],
         ['Delivery retries',t.retries ?? 0],['Failed sends',t.failed ?? 0],['Crew handoffs',t.handoffs ?? 0],
         ['Reclaimed handoffs',t.reclaimed ?? 0],['Completed jobs',t['jobs.completed'] ?? 0],['Job retries',t['jobs.retry'] ?? 0],
@@ -83,18 +89,13 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
         {view==='crew' && selectedCrew && <Typography.Text>{selectedCrew.members.join(' · ')}</Typography.Text>}
         <Typography.Text type="secondary">Message and send history begins at {date(report.historicalFrom)} where records are available. Live outcomes from {date(report.started)}.
           {report.importing && ' Importing retained history.'}</Typography.Text>
-        <section><Typography.Title level={4}>Community activity</Typography.Title><Row gutter={[12,12]}>
-          {community.map(([label,value])=><Col xs={12} sm={8} xl={6} key={label}>
-            <Card size="small"><Statistic title={label} value={value}/></Card></Col>)}</Row></section>
-        <section><Typography.Title level={4}>Runtime operations</Typography.Title><Row gutter={[12,12]}>
+        <section><Typography.Title level={4}>Traffic and reliability</Typography.Title><Row gutter={[12,12]}>
           {operations.map(([label,value])=><Col xs={12} sm={8} xl={6} key={label}>
             <Card size="small"><Statistic title={label} value={value}/></Card></Col>)}</Row></section>
         <Card title="Activity over time"><Row gutter={18}>{(['messages','sent','failed'] as const).map((metric,i)=>
-          <Col key={metric} xs={24} md={8}><Trend report={report} metric={metric} label={['Messages','Outbox sends','Failed sends'][i]!} hourly={range==='24h'}/></Col>)}</Row></Card>
-        <Row gutter={[12,12]}><Col xs={24} lg={12}><Card title="Busiest groups"><List dataSource={report.groups}
-          locale={{emptyText:'No group messages in this period'}} renderItem={g=><List.Item><span>{g.label}</span><strong>{number.format(g.count)}</strong></List.Item>}/></Card></Col>
-          <Col xs={24} lg={12}><Card title="Command usage"><List dataSource={report.commands} locale={{emptyText:'No commands in this period'}}
-            renderItem={c=><List.Item><span>{c.name} · {c.outcome}</span><strong>{number.format(c.count)}</strong></List.Item>}/></Card></Col></Row>
+          <Col key={metric} xs={24} md={8}><Trend report={report} metric={metric} label={['Recorded messages','Outbox sends','Failed sends'][i]!} hourly={range==='24h'}/></Col>)}</Row></Card>
+        <Card title="Command outcomes"><List dataSource={report.commands} locale={{emptyText:'No commands in this period'}}
+            renderItem={c=><List.Item><span>{c.name} · {c.outcome}</span><strong>{number.format(c.count)}</strong></List.Item>}/></Card>
       </>;
     }}</AsyncBoundary>
   </div>;

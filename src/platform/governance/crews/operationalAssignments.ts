@@ -1,7 +1,6 @@
 import { Prisma, type OperationalAssignment, type OperationalWork, type PrismaClient } from '@prisma/client';
 import type { PaceOutlookReader } from '../../transport/paceOutlook';
 import { withScopeClockContext } from '../scopes/scopeClockContext';
-import { cachedProfilesMode, readProfilesMode } from '../units/unitResolver';
 import { CREWS_SETTING_KEY, crewRoleOf, readCrews, type CrewDocument } from './crewRegistry';
 import { crewMembers, rankCrewBots, CREW_CLAIM_STEP_MS } from './crewWork';
 import { operationalRecoverySchema, type OperationalRecovery } from './operationalWorkRecovery';
@@ -38,16 +37,14 @@ export interface OperationalRoute {
 interface Fence { id: string; assignmentId: string; fence: number; revision: number }
 
 export class OperationalAssignments {
-  private readonly mode: ReturnType<typeof cachedProfilesMode>;
   private recovering = false;
   private recoveryAfterId: string | undefined;
   constructor(private readonly db: Db, private readonly actorId: string, private readonly outlook?: PaceOutlookReader) {
-    this.mode = cachedProfilesMode(db);
   }
 
   /** Materialize new chat choices once. Changing the serving pool never changes the identity of the assignment. */
   async routes(chatId: string): Promise<OperationalRoute[] | null> {
-    if (!(await this.mode()).v2) return null;
+
     const [groups, unit, dismantled, document, assignments] = await Promise.all([
       this.db.groupRegistry.findMany({ where: { chatId, enrollmentStatus: 'ENROLLED', whatsAppDeparture: null },
         select: { id: true, runtimeBindingId: true, standsAside: true, managementMode: true,
@@ -93,7 +90,7 @@ export class OperationalAssignments {
   private async current(tx: Prisma.TransactionClient, route: OperationalRoute, ready: boolean, requireVerified = false) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
     const [assignment] = await tx.$queryRaw<OperationalAssignment[]>`SELECT * FROM "OperationalAssignment" WHERE id = ${route.assignment.id} FOR SHARE`;
-    if (!(await readProfilesMode(tx)).v2 || !assignment?.active || assignment.revision !== route.assignment.revision
+    if (!assignment?.active || assignment.revision !== route.assignment.revision
       || !assignmentMembers(assignment, await readCrews(tx)).includes(this.actorId)) return false;
     const [group, unit, dismantled] = await Promise.all([
       tx.groupRegistry.findFirst({ where: { id: route.groupId, runtimeBindingId: this.actorId, chatId: route.groupWid,
@@ -211,7 +208,7 @@ export class OperationalAssignments {
     if (this.recovering) return;
     this.recovering = true;
     try {
-      if (!(await this.mode()).v2) return;
+
       const crew = crewRoleOf(await readCrews(this.db), this.actorId)?.crew;
       const duty: Prisma.OperationalAssignmentWhereInput = { OR: [{ routeKind: 'solo', routeId: this.actorId },
         ...(crew ? [{ routeKind: 'crew', routeId: crew.id }] : [])] };

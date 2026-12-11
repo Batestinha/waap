@@ -164,18 +164,7 @@ export class AccessRestrictionService {
 
   /** The scope and every descendant scope. Bot Profiles v2: the unit alone (units have no parents). */
   async scopeTreeIds(scopeId: string): Promise<string[]> {
-    if (await this.unitsMode()) return [scopeId];
-    const ids = new Set([scopeId]);
-    let frontier = [scopeId];
-    while (frontier.length > 0) {
-      const children = await this.db.botProfile.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, parentScopeId: { in: frontier } },
-        select: { id: true }
-      });
-      frontier = children.map((child) => child.id).filter((id) => !ids.has(id));
-      frontier.forEach((id) => ids.add(id));
-    }
-    return [...ids];
+    return [scopeId];
   }
 
   private async groupIdsInScopeTree(scopeId: string, chatIds: readonly string[]): Promise<string[]> {
@@ -189,7 +178,7 @@ export class AccessRestrictionService {
     }
     // Groups the bot has left stay addressable through their recorded scope links.
     const missing = wanted.filter((chatId) => !covered.has(chatId));
-    if (missing.length > 0 && await this.unitsMode()) {
+    if (missing.length > 0) {
       // Bot Profiles v2: the unit's own chats, as this bot registered them.
       const unitChats = await this.db.unitChat.findMany({ where: { unitId: scopeId, chatId: { in: missing } }, select: { chatId: true } });
       const groups = unitChats.length ? await this.db.groupRegistry.findMany({
@@ -210,9 +199,7 @@ export class AccessRestrictionService {
   private async assertScopeAndIdentity(scopeId: string, identityId: string): Promise<void> {
     const [scope, identity] = await Promise.all([
       // Bot Profiles v2: the scope is a unit, whichever bot set it up.
-      await this.unitsMode()
-        ? this.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true } })
-        : this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true } }),
+      this.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true } }),
       this.db.waIdentity.findUnique({ where: { id: identityId }, select: { id: true } })
     ]);
     if (!scope) throw new Error('Access restriction scope is not part of this WhatsApp account.');
@@ -220,9 +207,6 @@ export class AccessRestrictionService {
   }
 
   /** Bot Profiles v2: scopes are units. Resolvers built without the mode (tests) are v1. */
-  private async unitsMode(): Promise<boolean> {
-    return (await this.scopeResolver.scopesAreUnits?.()) ?? false;
-  }
 }
 
 /**

@@ -10,7 +10,6 @@ import type { AssistantConversationContext } from './context';
 import { configuredReplyStyle, type AssistantReplyAudience } from './replyStyle';
 import { learnedConversationStyle, learnedScopeVoice } from './personalityConversation';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
-import { cachedProfilesMode, type ProfilesMode } from '../governance/units/unitResolver';
 import { usableProfileWhere } from '../governance/units/sharedProfiles';
 import { personalityReflectionJob,
   type LearningMode, type PersonalityAddress, type ScopePersonality, type PersonalityTicket,
@@ -109,12 +108,9 @@ export class AssistantPersonalityStore {
     }
     return undefined;
   }
-  private profilesMode?: () => Promise<ProfilesMode>;
   /** The profiles a personality is kept for: until Bot Profiles v2 this bot's own; with v2 any of the shared library. */
   private async usableProfile(botIdentityId: string): Promise<Prisma.BotProfileWhereInput> {
-    this.profilesMode ??= cachedProfilesMode(this.db);
-    return (await this.profilesMode()).v2 ? usableProfileWhere(this.account, true)
-      : { whatsAppAccountId: this.account, account: { identityId: botIdentityId } };
+    return usableProfileWhere(this.account);
   }
   private async link(a: PersonalityAddress) {
     return { botProfileId: a.scopeId, botProfile: await this.usableProfile(a.botIdentityId),

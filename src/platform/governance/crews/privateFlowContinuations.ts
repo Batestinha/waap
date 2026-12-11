@@ -3,7 +3,6 @@ import { Prisma, type FlowContinuation, type FlowSession, type PrismaClient } fr
 import type { PaceOutlook, PaceOutlookReader } from '../../transport/paceOutlook';
 import { CREWS_SETTING_KEY, crewRoleOf, readCrews } from './crewRegistry';
 import { crewMembers } from './crewWork';
-import { readProfilesMode } from '../units/unitResolver';
 
 const MINUTE = 60_000;
 const OFFLINE_WAIT = 15 * MINUTE;
@@ -124,7 +123,7 @@ export class PrivateFlowContinuations {
     if (this.scanning) return;
     this.scanning = true;
     try {
-      if (!(await readProfilesMode(this.db)).v2) return;
+
       const crew = crewRoleOf(await readCrews(this.db), this.binding);
       if (!crew) return;
       const now = new Date();
@@ -182,7 +181,7 @@ export class PrivateFlowContinuations {
 
   private async current(db: Tx, offer: FlowContinuation, session: Session | null) {
     const now = Date.now();
-    if (!session || !(await readProfilesMode(db)).v2 || offer.status !== 'OFFERED' || offer.expiresAt.getTime() <= now
+    if (!session || offer.status !== 'OFFERED' || offer.expiresAt.getTime() <= now
       || session.runtimeBindingId !== offer.sourceBindingId || session.identityId !== offer.identityId
       || owedPrompt(session, now) !== offer.deliveryKey || !await this.options.portable(session)) return;
     const audience = await this.audience(db, session);
@@ -213,8 +212,7 @@ export class PrivateFlowContinuations {
       || resumed.runtimeBindingId !== this.binding || resumed.identityId !== offer.identityId || resumed.conversationChatId !== offer.targetChatId
       || resumed.ownerPluginId !== offer.session.ownerPluginId || resumed.scopeId !== offer.session.scopeId
       || resumed.conversationContext !== 'PRIVATE' || resumed.expiresAt <= new Date()
-      || (chatId !== undefined && chatId !== offer.targetChatId) || (identityId !== undefined && identityId !== offer.identityId)
-      || !(await readProfilesMode(this.db)).v2 || !await this.options.portable(resumed)) return false;
+      || (chatId !== undefined && chatId !== offer.targetChatId) || (identityId !== undefined && identityId !== offer.identityId) || !await this.options.portable(resumed)) return false;
     const audience = await this.audience(this.db, offer.session);
     if (audience?.crewId !== offer.crewId) return false;
     const peer = audience.candidates.find(row => row.id === this.binding && row.ready && row.chatId === offer.targetChatId);
