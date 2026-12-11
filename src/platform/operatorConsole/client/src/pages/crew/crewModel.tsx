@@ -1,3 +1,4 @@
+import { crewDisplayName } from '../../app/accountSelection';
 import type { ReactElement } from 'react';
 import { Tag, Tooltip, Typography } from 'antd';
 import { api } from '../../api/client';
@@ -47,9 +48,9 @@ export function useCrew(props: Pick<RoutedPageProps, 'runtimeContext'>): { crewI
   const bot = bots.find(candidate => candidate.runtimeBindingId === bindingId);
   const crew = bot?.crew;
   // The employer first, as in the header's selector (USER 12-11).
-  const name = crew ? bots.filter(member => member.crew?.crewId === crew.crewId)
+  const name = crew ? crewDisplayName(bots.filter(member => member.crew?.crewId === crew.crewId)
     .sort((a, b) => Number(b.crew?.role === 'employer') - Number(a.crew?.role === 'employer') || (a.whatsAppAccountDisplayName ?? a.label).localeCompare(b.whatsAppAccountDisplayName ?? b.label))
-    .map(member => member.whatsAppAccountDisplayName ?? member.label).join(' + ')
+    .map(member => member.whatsAppAccountDisplayName ?? member.label))
     : bot?.whatsAppAccountDisplayName ?? bot?.label ?? 'Solo bot';
   return { crewId: crew?.crewId ?? bindingId, bindingId, name };
 

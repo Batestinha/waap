@@ -70,7 +70,7 @@ export function contextCrews(accounts: WhatsAppAccountGroup[], bots: readonly Co
   }
   for (const crew of crews.values()) {
     crew.members.sort((a, b) => Number(b.standing === 'employer') - Number(a.standing === 'employer') || a.name.localeCompare(b.name));
-    crew.name = crew.members.map(member => member.name).join(' + ');
+    crew.name = crewDisplayName(crew.members.map(member => member.name));
   }
   return { crews: [...crews.values()].sort((a, b) => a.name.localeCompare(b.name)), notRunning };
 }
@@ -82,4 +82,9 @@ export function contextCrews(accounts: WhatsAppAccountGroup[], bots: readonly Co
 export function crewAnchor(bots: readonly ContextBot[], bindingId: string): string {
   const bot = bots.find(candidate => candidate.runtimeBindingId === bindingId);
   return bot?.crew?.employerBindingId ?? bindingId;
+}
+
+/** A crew is named by its members, employer first; past three, the employer and a count ("Ria + 5 others"). */
+export function crewDisplayName(names: string[]): string {
+  return names.length > 3 ? `${names[0]} + ${names.length - 1} others` : names.join(' + ');
 }

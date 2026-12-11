@@ -91,14 +91,16 @@ export function ChatList(props: {
       {options.toggle}
       <button type="button" className="chat-row-main" aria-current={selected ? 'true' : undefined} onClick={() => props.onSelect(chat)}>
         <span className="chat-row-avatar">
-          <ConversationAvatar size={kind === 'community' ? 46 : kind === 'child' ? 34 : 42} src={chat.avatarDataUrl}
-            kind={chat.kind === 'community' ? 'community' : chat.kind === 'personal' ? 'personal' : 'group'} label={title} />
+          {kind === 'person' && !chat.avatarDataUrl ? <span className="chat-row-initials" aria-hidden style={{ background: `hsl(${hue(title)} 45% 32%)` }}>{initials(title)}</span>
+            : <ConversationAvatar size={kind === 'community' ? 46 : kind === 'child' ? 34 : 42} src={chat.avatarDataUrl}
+              kind={chat.kind === 'community' ? 'community' : chat.kind === 'personal' ? 'personal' : 'group'} label={title} />}
           {kind !== 'person' ? <span className="chat-row-glyph" aria-hidden>{kind === 'community' ? <Network size={11} /> : <Users size={11} />}</span> : null}
         </span>
         <span className="chat-row-copy">
           <span className="chat-row-heading">
             <strong>{title}</strong>
             {options.depth && ROLE_LABEL[chat.role ?? ''] ? <span className="chat-row-role">{ROLE_LABEL[chat.role ?? '']}</span> : null}
+            {kind === 'group' || kind === 'child' ? <span className="chat-row-size" title={chat.members ? `Group · ${chat.members} members` : 'Group'}><Users size={11} aria-hidden />{chat.members ?? ''}</span> : null}
             {tags(chat)}
             {presence(chat)}
           </span>
@@ -189,4 +191,16 @@ export function ChatList(props: {
       {props.inbox?.nextCursor ? <Button block loading={props.loading} onClick={props.onMore}>Show more</Button> : null}
     </div>
   </aside>;
+}
+
+/** A person without a WhatsApp picture gets initials on a colour taken from the name, so people never look like group tiles. */
+function initials(title: string): string {
+  const words = title.replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  return ((words[0]?.[0] ?? '?') + (words.length > 1 ? words[words.length - 1]![0] : '')).toLocaleUpperCase();
+}
+
+function hue(title: string): number {
+  let value = 0;
+  for (const char of title) value = (value * 31 + char.codePointAt(0)!) % 360;
+  return value;
 }

@@ -3,7 +3,9 @@ import { Alert, App, Button, Collapse, Dropdown, Input, Modal, Select, Space, Ty
 import { api, errorMessage } from '../../api/client';
 import type { ControlSchemaMetadata } from '../../types';
 import { SchemaValueInput, defaultForSchema } from '../../components/SchemaForm';
-import { Paperclip } from 'lucide-react';
+import { Paperclip, Puzzle } from 'lucide-react';
+import type { ChatSurfaceComposerTool } from '../../../../chatSurfacesContract';
+import { ComposerToolIconView } from './PluginComposerTool';
 import { authoredInlineForm, newInlineForm, InlineFormEditor } from './InlineFormEditor';
 import { nativePromptSchema } from '../../../../../whatsappControls/nativePrompts';
 import type { InlineForm } from '../../../../../whatsappControls/nativeContent';
@@ -27,6 +29,8 @@ export function NativeActionsPanel(props: {
   onQueued?: () => void;
   cloudOnly?: boolean;
   attachments?: {items:Array<{key:string;label:string}>;choose:(id:string)=>void;disabled:boolean};
+  /** Plugin composer tools (R2): grouped per plugin under the WhatsApp items, each with the plugin's name. */
+  plugins?: {tools:ChatSurfaceComposerTool[];choose:(tool:ChatSurfaceComposerTool)=>void} | undefined;
   event?: {action:string;messageId:string};
 }) {
   const { modal } = App.useApp();
@@ -254,15 +258,26 @@ export function NativeActionsPanel(props: {
   if (props.event) return editor;
   if (props.attachments) {
     const attachments = props.attachments;
-    return <><Dropdown trigger={['click']} menu={{
-      items: [...attachments.items, ...controls.map(c => ({
+    const native = [...attachments.items, ...controls.map(c => ({
         key: key(c),
         label: c.requirement === 'private-chat' ? label('Form · Private chats only', 'Formulário · Só em conversas privadas')
           : c.id === 'inline-form' ? label('Form', 'Formulário') : c.label,
         disabled: !c.enabled,
         ...(c.unavailableReason ? { title: c.unavailableReason } : {})
-      }))],
-      onClick:({key:id})=>{const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}
+      }))];
+    const pluginTools = props.plugins?.tools ?? [];
+    const pluginNames = [...new Map(pluginTools.map(tool => [tool.pluginId, tool.pluginName])).entries()];
+    const toolKey = (tool: ChatSurfaceComposerTool) => `plugin:${tool.pluginId}:${tool.id}`;
+    return <><Dropdown trigger={['click']} overlayClassName="composer-tools-menu" menu={{
+      items: pluginTools.length ? [
+        { type: 'group' as const, key: 'native', label: <span className="composer-tools-group is-native">WhatsApp</span>, children: native },
+        ...pluginNames.map(([pluginId, name]) => ({ type: 'group' as const, key: `plugin:${pluginId}`,
+          label: <span className="composer-tools-group is-plugin"><Puzzle size={12} aria-hidden /> {name}</span>,
+          children: pluginTools.filter(tool => tool.pluginId === pluginId).map(tool => ({ key: toolKey(tool),
+            icon: <span className="composer-tools-icon"><ComposerToolIconView icon={tool.icon} size={15} /></span>,
+            label: <span className="composer-tools-item"><span>{tool.label}</span>{tool.description ? <small>{tool.description}</small> : null}</span> })) }))
+      ] : native,
+      onClick:({key:id})=>{const tool=pluginTools.find(item=>toolKey(item)===id); if(tool){props.plugins?.choose(tool);return;} const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}
     }}><Button type="text" aria-label={label('Attach','Anexar')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></Dropdown>
     <Modal open={Boolean(control)} title={control?.label} footer={null} onCancel={()=>{if(!busy)setSelected('');}}>{editor}</Modal></>;
   }

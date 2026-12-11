@@ -11,7 +11,7 @@ import { pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
 import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
-import { ContextPicker } from './ContextPicker';
+import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
 import { navIcon } from '../components/NavigationIcon';
 
@@ -176,11 +176,6 @@ export function OperatorLayout(props: {
           <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
         </Space>
         <Space wrap className="operator-header-actions">
-          {!machineRead && activePage?.contextPicker ? <ContextPicker mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
-            bots={bots} selectedBindingId={selectedBindingId}
-            onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
-            onSelectMember={member => accounts.selectAccount(member.account)}
-            onSelectAccount={account => accounts.selectAccount(account)} /> : null}
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
           <Divider type="vertical" className="operator-header-divider" />
           {localSignIn ? <Button type="text" icon={<KeyRound size={18} />} onClick={() => setPasswordOpen(true)} aria-label="Change password">{isMobile ? null : props.session?.displayName}</Button>
@@ -204,6 +199,11 @@ export function OperatorLayout(props: {
           event.preventDefault(); navigate(link.pathname + link.search + link.hash);
         }
       }}>
+        {!machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
+          bots={bots} selectedBindingId={selectedBindingId} senderBindingId={crewPicker ? new URLSearchParams(location.search).get('as') : null}
+          onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
+          onSelectMember={member => accounts.selectAccount(member.account)}
+          onSelectAccount={account => accounts.selectAccount(account)} /> : null}
         {activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' ? <div className="operator-page-scope">All accounts</div> : null}
         {activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden) ? <nav className="operator-local-nav" aria-label={`${activePage.workspace.label} navigation`}>
           {localPages.map(page => <a key={page.id} href={hrefFor(page)} aria-current={page.id === activePageId ? 'page' : undefined}

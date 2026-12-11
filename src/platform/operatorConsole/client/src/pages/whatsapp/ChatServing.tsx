@@ -1,11 +1,12 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Descriptions, Empty, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd';
-import { Bot, FlaskConical, KeyRound, Languages, Network } from 'lucide-react';
+import { Bot, FlaskConical, KeyRound, Languages, Network, Puzzle } from 'lucide-react';
 import { withQueryParams } from '../../api/client';
 import { useDirectoryRead } from '../../app/hooks';
 import type { WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
 import type { ChatServing, ServingCrew, ServingMember, ServingProfile } from '../../../../chatServingContract';
+import type { ChatSurfaceSettingsSection } from '../../../../chatSurfacesContract';
 import { DepartureTag, ORIGIN_REASON, ProfileCell, pluginName, type CrewChat, type UnitDetail } from '../crew/crewModel';
 
 const STANDING: Record<ServingMember['standing'], string> = { employer: 'Employer', worker: 'Worker', solo: 'Solo bot' };
@@ -186,4 +187,20 @@ export function wabpSettingsPages(props: {
     </Space>)
   });
   return pages;
+}
+
+/** Plugin settings sections (R2): read-only rows the plugin reports, in the Plugins block or inside a native page. */
+export function pluginSettingsPages(sections: ChatSurfaceSettingsSection[]): WhatsAppInfoPage[] {
+  return [...sections].sort((a, b) => a.order - b.order || a.pluginName.localeCompare(b.pluginName)).map(section => ({
+    id: `plugin-${section.pluginId}-${section.id}`, title: section.title, icon: Puzzle, origin: 'plugin' as const, pluginName: section.pluginName,
+    ...(section.placement === 'own' ? {} : { joins: section.placement }),
+    detail: section.rows[0] ? section.rows[0].value : undefined,
+    content: <div className="plugin-settings-section">
+      {section.description ? <Typography.Paragraph type="secondary">{section.description}</Typography.Paragraph> : null}
+      <dl className="plugin-settings-rows">{section.rows.map(row => <div key={row.label}>
+        <dt>{row.label}</dt><dd>{row.value}{row.hint ? <small>{row.hint}</small> : null}</dd>
+      </div>)}</dl>
+      {section.links?.length ? <Space wrap>{section.links.map(link => <Link key={link.href} to={link.href}>{link.label}</Link>)}</Space> : null}
+    </div>
+  }));
 }

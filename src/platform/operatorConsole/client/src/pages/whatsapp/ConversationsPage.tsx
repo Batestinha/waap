@@ -18,7 +18,8 @@ import { MessageComposer } from './MessageComposer';
 import { SyncChatsAndContacts } from './SyncChatsAndContacts';
 import { groupDeparture, readableChatTitle, type ConversationEntry } from './conversationDirectory';
 import { ChatList, type ChatListFilters } from './ChatList';
-import { wabpSettingsPages, type ServingPaths } from './ChatServing';
+import { pluginSettingsPages, wabpSettingsPages, type ServingPaths } from './ChatServing';
+import type { ChatSurfaces } from '../../../../chatSurfacesContract';
 import { pagePath, useCrew } from '../crew/crewModel';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxItem, InboxSort } from '../../../../crewInboxContract';
 import type { ChatServing } from '../../../../chatServingContract';
@@ -259,8 +260,12 @@ export function ConversationsPage(props: RoutedPageProps) {
     isDirect={selected.kind === 'personal'} isCommunity={selected.kind === 'community'} /> : null;
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filterChips = asArray(options.conversationFilters).map(asRecord).map(item => ({ id: stringValue(item.id), label: stringValue(item.label) }));
-  const extraPages = selected ? wabpSettingsPages({ chatId, kind: selected.kind, crewId, bindingId: employer, serving, paths,
-    refreshKey: props.refreshKey, onAuthLost: props.onAuthLost }) : [];
+  // Plugin surfaces follow the profile of the bot that sends here (R2).
+  const surfaceBot = sendAs || reader;
+  const surfaces = useOptionalPageData<ChatSurfaces>(surfaceBot && selected && !selected.former
+    ? withQueryParams('/api/v1/operator-console/chat-surfaces', { runtimeBindingId: surfaceBot, chatId }) : null, props.refreshKey, props.onAuthLost);
+  const extraPages = selected ? [...wabpSettingsPages({ chatId, kind: selected.kind, crewId, bindingId: employer, serving, paths,
+    refreshKey: props.refreshKey, onAuthLost: props.onAuthLost }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [])] : [];
   const title = selected ? readableChatTitle(selected.title, selected.id) : '';
   // Acting for the crew: with several bots, the operator picks which one creates or joins.
   const asBot = (key: string, label: string) => bots.length > 1
@@ -311,6 +316,7 @@ export function ConversationsPage(props: RoutedPageProps) {
                 : <><Typography.Text className="conversation-sender" type="secondary">Send as {senderSwitch}</Typography.Text>
                   <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact reply={reply} onReplyConsumed={() => setReply(null)}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
+                    pluginTools={surfaces.data?.composerTools ?? []} senderName={bots.find(bot => bot.bindingId === sendAs)?.name ?? ''}
                     onQueued={() => { page.reload(); arrivals.notify(); }}/></>}
             </>}
           </section>

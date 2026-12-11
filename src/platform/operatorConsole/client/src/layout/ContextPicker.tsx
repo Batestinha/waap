@@ -21,6 +21,8 @@ export function ContextPicker(props: {
   onSelectCrew: (crew: ContextCrew, member?: ContextMember) => void;
   onSelectMember: (member: ContextMember) => void;
   onSelectAccount: (account: WhatsAppAccountGroup) => void;
+  /** The element that opens the list (the crew bar's "All crews"); the default is a header button. */
+  trigger?: ReactElement;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -80,12 +82,12 @@ export function ContextPicker(props: {
   const label = props.mode === 'crew' ? current?.name : currentMember?.name;
   return <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setQuery(''); }} trigger="click" placement="bottomRight"
     content={panel} arrow={false} overlayClassName="context-picker-popover">
-    <Button className="operator-context-picker" aria-label={crewLabel} aria-haspopup="listbox" aria-expanded={open}>
+    {props.trigger ?? <Button className="operator-context-picker" aria-label={crewLabel} aria-haspopup="listbox" aria-expanded={open}>
       {props.mode === 'account' && currentMember ? <AccountAvatar name={currentMember.name} src={currentMember.account.profilePictureUrl} size={22} />
         : <span className="context-crew-glyph is-small"><Users size={14} /></span>}
       <span className="context-picker-label">{label ?? crewLabel}</span>
       {props.mode === 'account' && current && !current.solo ? <Typography.Text type="secondary" className="context-picker-crew">{current.name}</Typography.Text> : null}
       <ChevronDown size={14} />
-    </Button>
+    </Button>}
   </Popover>;
 }
