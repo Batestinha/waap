@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Badge, Button, Checkbox, Input, Space, Switch, Tabs, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Clock, GitBranch, Lock, Plus, SkipForward, Trash2 } from 'lucide-react';
+import { useInRouterContext } from 'react-router-dom';
 import {
   structuredGet, structuredSequence, structuredSequenceEntries, structuredSequenceInsertRow, structuredSequenceMove, structuredSequenceRowSlots, structuredSet,
   type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredSection, type StructuredSequenceEntry, type StructuredStage,
@@ -15,10 +16,11 @@ import {
   type SampleEvent, type VariableSetOffer
 } from './model';
 import { useRowKeys } from '../../components/rowKeys';
-import { FieldGroup, RowRoleSwitches, StructuredEditorContext, type FieldProps, type RemoveRowRequest } from './fields';
+import { FieldGroup, GroupedRowFields, RowRoleSwitches, StructuredEditorContext, type FieldProps, type RemoveRowRequest } from './fields';
 import { PreviewBlocks, StageIcon, type PreviewSource } from './previews';
+import { RowPage, type RowSelection } from './rowPage';
 
-export interface TimelineSelection { stage: string; step?: number | undefined }
+export type TimelineSelection = RowSelection;
 
 const asRows = (value: unknown): Item[] => Array.isArray(value) ? value.map((row) => row && typeof row === 'object' ? row as Item : {}) : [];
 
@@ -164,6 +166,7 @@ interface TimelineProps {
   item: Item; itemIndex: number; configPath: string; saved: boolean; savedItem?: Item | undefined;
   capabilities: Capabilities; variables: CapabilityVariable[]; sampleVariables?: CapabilityVariable[] | undefined; pendingSample?: string | undefined; sample: SampleEvent; onSample(next: SampleEvent): void;
   issues: readonly DraftIssue[]; selection: TimelineSelection; onSelect(next: TimelineSelection): void;
+  openRow?(next: TimelineSelection, newRowId?: string): void;
   onChange(next: Item): void; onBeforeApply(): Promise<boolean>; removeRow(request: RemoveRowRequest): void;
   describeCondition(source: string, variables?: readonly CapabilityVariable[]): string | undefined;
   panel(definition: StructuredStage['panel'] | StructuredSection['panel']): ReactNode;
@@ -175,6 +178,40 @@ interface TimelineProps {
  */
 export function TimelineView(props: TimelineProps): ReactElement {
   const narrow = useNarrow();
+  const routed = useInRouterContext();
+  const editor = useContext(StructuredEditorContext);
+  const stages = props.layout.view.stages;
+  if (!narrow || !routed || !stages.some(s => stepItem(s)?.fieldGroups?.length)) return <TimelineContent {...props} narrow={narrow} />;
+  const rowsFor = (id: string) => {
+    const stage = stages.find(s => s.id === id && stageVisible(s, props.item));
+    const list = stage && stepItem(stage);
+    if (!stage?.steps || !list?.fieldGroups?.length) return undefined;
+    return { stage, list, rows: asRows(structuredGet(props.item, stage.steps.list)) };
+  };
+  const selectedList = rowsFor(props.selection.stage)?.stage.steps?.list;
+  const focusInRow = Boolean(selectedList && props.selection.step !== undefined && editor?.focus?.key.startsWith(
+    capabilityKey([props.configPath, props.itemIndex, ...selectedList.split('.'), props.selection.step]).slice(0, -1) + ','));
+  return <RowPage owner={JSON.stringify([props.configPath, props.itemIndex, structuredGet(props.item, props.layout.item.idPath)])}
+    selection={props.selection} focusNonce={editor?.focus?.nonce} focusInRow={focusInRow} onSelect={props.onSelect}
+    rowId={({ stage, step }) => {
+      const found = rowsFor(stage);
+      const row = step !== undefined && found?.rows[step];
+      return row && found ? String(structuredGet(row, found.list.idPath) ?? '') : undefined;
+    }} resolve={entry => {
+      const found = rowsFor(entry.stage);
+      if (!found) return undefined;
+      const index = found.rows.findIndex(row => String(structuredGet(row, found.list.idPath) ?? '') === entry.rowId);
+      const step = index >= 0 ? index : entry.step;
+      return found.rows[step] ? { stage: entry.stage, step } : undefined;
+    }}
+    list={(selection, onSelect, open) => <TimelineContent {...props} selection={selection} onSelect={onSelect} narrow openRow={open} />}
+    detail={selection => <TemplateSampleContext.Provider value={props.sample}>
+      <TimelineEditor {...props} selection={selection} stage={stages.find(s => s.id === selection.stage)!} />
+    </TemplateSampleContext.Provider>} />;
+}
+
+function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactElement {
+  const { narrow } = props;
   const view = props.layout.view;
   const stages = view.stages;
   const timelines = view.timelines ?? [{ id: 'timeline', title: '', stages }];
@@ -266,7 +303,9 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     let next = structuredSet(props.item, stage.steps!.list, [...rows.slice(0, placedRow.rowIndex), row, ...rows.slice(placedRow.rowIndex)]);
     if (sequence.placed) next = structuredSet(next, sequence.builtIns.orderPath, placedRow.order);
     props.onChange(next);
-    props.onSelect({ stage: stage.id, step: placedRow.rowIndex });
+    const selection = { stage: stage.id, step: placedRow.rowIndex };
+    if (props.openRow && list!.fieldGroups?.length) props.openRow(selection, String(structuredGet(row, list!.idPath) ?? ''));
+    else props.onSelect(selection);
   };
   const slots = structuredSequenceRowSlots(sequence.order, sequence.builtIns);
   const lastRow = sequence.entries.reduce((at, entry, position) => entry.kind === 'row' ? position : at, -1);
@@ -341,9 +380,9 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
         const selected = props.active && props.selection.step === state.index;
         return <li key={stepKeys[state.index]} className="structured-step-entry">
           {insertHere}
-          <div role="button" tabIndex={0} className={`structured-step${selected ? ' is-selected' : ''}${state.skipped ? ' is-skipped' : ''}`}
-            onClick={() => props.onSelect({ stage: stage.id, step: state.index })}
-            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); props.onSelect({ stage: stage.id, step: state.index }); } }}>
+          <div role="button" tabIndex={0} data-step-position={JSON.stringify([stage.id, state.index])} className={`structured-step${selected ? ' is-selected' : ''}${state.skipped ? ' is-skipped' : ''}`}
+            onClick={() => (props.openRow ?? props.onSelect)({ stage: stage.id, step: state.index })}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); (props.openRow ?? props.onSelect)({ stage: stage.id, step: state.index }); } }}>
             <div className="structured-step-head">
               <span className="structured-step-number">{state.index + 1}</span>
               {badges.map((badge) => <Tag key={badge}>{badge}</Tag>)}
@@ -362,7 +401,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             {token ? <div className="structured-provides"><Typography.Text type="secondary">Gives</Typography.Text>
               <Tag className="structured-variable-chip" title={`Later conditions and texts use the answer as {${token}}`}><small>{`{${token}}`}</small></Tag></div> : null}
           </div>
-          {props.narrowEditor && selected ? <div className="structured-timeline-inline-editor">{props.narrowEditor}</div> : null}
+          {props.narrowEditor && selected && !(list.fieldGroups?.length && props.openRow) ? <div className="structured-timeline-inline-editor">{props.narrowEditor}</div> : null}
         </li>;
       })}
       {lastSlot === sequence.entries.length ? <li className="structured-step-entry"><InsertHere onClick={() => insert(lastSlot)} noun={list.noun} last /></li>
@@ -389,7 +428,7 @@ export function inspectorGroups(list: StructuredItem, row: Item) {
 }
 
 function RowInspector(props: { list: StructuredItem; row: Item; index: number; path: Path; label: string;
-  renderFields(fields: StructuredField[]): ReactElement; roles: ReactElement; remove: ReactElement }): ReactElement {
+  renderFields(fields: StructuredField[]): ReactElement; roles: ReactElement; remove: ReactElement; children?: ReactNode }): ReactElement {
   const editor = useContext(StructuredEditorContext);
   const groups = inspectorGroups(props.list, props.row);
   const [selected, setSelected] = useState(groups[0]?.key);
@@ -411,9 +450,9 @@ function RowInspector(props: { list: StructuredItem; row: Item; index: number; p
       <div>
         <Typography.Text type="secondary">{props.list.noun} {props.index + 1}</Typography.Text>
         <Typography.Title level={5}>{props.label}</Typography.Title>
-        {variable && variableGroup ? <Button type="link" size="small" className="structured-inspector-token"
+        {variable && (variableGroup || props.children) ? <Button type="link" size="small" className="structured-inspector-token"
           aria-label={`Edit answer variable ${variable}`} onClick={() => {
-            setSelected(variableGroup.key);
+            if (variableGroup) setSelected(variableGroup.key);
             if (variablePath) editor?.revealField?.(capabilityKey([...props.path, ...variablePath.split('.')]));
           }}>{`{${variable}}`}</Button> : null}
       </div>
@@ -421,12 +460,12 @@ function RowInspector(props: { list: StructuredItem; row: Item; index: number; p
     </header>
     {editor?.loadingFields ? <Typography.Text type="secondary" role="status">Loading fields and choices…</Typography.Text> : null}
     {editor?.retryFields ? <div role="status">Fields and choices could not be loaded. <Button type="link" onClick={editor.retryFields}>Retry</Button></div> : null}
-    <Tabs {...(active ? { activeKey: active } : {})} onChange={setSelected} size="small" className="structured-inspector-tabs"
+    {props.children ?? <Tabs {...(active ? { activeKey: active } : {})} onChange={setSelected} size="small" className="structured-inspector-tabs"
       items={groups.map(group => ({ key: group.key, label: group.label, children:
         <div className="structured-inspector-fields">
           {props.renderFields(group.fields.map(field => ({ ...field, advanced: false })))}
           {group === groups[0] ? props.roles : null}
-        </div> }))} />
+        </div> }))} />}
   </section>;
 }
 
@@ -450,21 +489,25 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
     // 12-10 (USER): a step's answer is a variable; its name sits at the top of the step's editor, not under Advanced.
     const variablePath = list.provides && 'variable' in list.provides ? list.provides.variable : undefined;
     const variableField = variablePath ? list.fields.find((field) => field.path === variablePath && field.kind === 'text') : undefined;
-    const rowFields = (fields: StructuredField[]) => <FieldGroup {...fieldProps} value={row} saved={Boolean(savedRow)} savedItem={savedRow} ownerItem={list} parentRow={props.item}
-      textPath={[props.configPath, props.itemIndex, ...listPath.split('.'), step]} parentIds={[...fieldProps.parentIds, rowId]}
-      fields={fields} onChange={(next) => {
+    const rowPath = [...fieldProps.textPath, ...listPath.split('.'), step];
+    const declaredRoles = rowRoleFields(stage.fields, listPath);
+    const rowProps: Omit<FieldProps, 'field'> = { ...fieldProps, value: row, saved: Boolean(savedRow), savedItem: savedRow, ownerItem:list, parentRow:props.item,
+      roleBindings: { fields: declaredRoles, update: props.onChange }, textPath:rowPath, parentIds:[...fieldProps.parentIds, rowId],
+      onChange(next) {
         const followed = followIdFrom(row, next, list, rows.filter((_row, index) => index !== step), Boolean(savedRow));
         setRows(rows.map((candidate, index) => index === step ? followed : candidate));
-      }} />;
+      } };
+    const rowFields = (fields: StructuredField[]) => <FieldGroup {...rowProps} fields={fields} />;
     const remove = <Button size="small" danger icon={<Trash2 size={14} />} aria-label={`Remove ${list.noun.toLowerCase()}`}
       disabled={rows.length <= (list.minItems ?? 0)}
       onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>;
-    const rowPath = [...fieldProps.textPath, ...listPath.split('.'), step];
     const condition = list.fields.find(field => field.kind === 'condition');
-    const roles = <RowRoleSwitches fields={rowRoleFields(stage.fields, listPath, props.item)} item={props.item} row={row}
+    const roles = <RowRoleSwitches fields={declaredRoles.filter(f => !f.rowRole?.flagPath && fieldVisible(f, props.item))} item={props.item} row={row}
       onChange={props.onChange} variables={condition ? props.capabilities.get(capabilityKey([...rowPath, ...condition.path.split('.')]))?.variables : undefined} />;
-    if (list.editorGroups?.length) return <RowInspector key={capabilityKey(rowPath)} list={list} row={row} index={step}
-      path={rowPath} label={label} roles={roles} remove={remove} renderFields={rowFields} />;
+    if (list.fieldGroups?.length || list.editorGroups?.length) return <RowInspector key={capabilityKey(rowPath)} list={list} row={row} index={step}
+      path={rowPath} label={label} roles={roles} remove={remove} renderFields={rowFields}>
+      {list.fieldGroups?.length ? <GroupedRowFields {...rowProps} item={list} firstGroupExtra={roles} /> : undefined}
+    </RowInspector>;
     return <Space direction="vertical" size="middle" className="full-width">
       <div className="structured-editor-head">
         <Typography.Title level={5}>{list.noun} {step + 1}: {label}</Typography.Title>{remove}
@@ -475,7 +518,7 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
     </Space>;
   }
   const enabledField = stage.enabledPath ? stage.fields.find((field) => field.path === stage.enabledPath) : undefined;
-  const fields: StructuredField[] = stage.fields.filter((field) => field !== enabledField && !(stage.steps && field.path === stage.steps.list));
+  const fields: StructuredField[] = stage.fields.filter((field) => !field.rowRole?.flagPath && field !== enabledField && !(stage.steps && field.path === stage.steps.list));
   return <Space direction="vertical" size="middle" className="full-width">
     <div className="structured-editor-head">
       <Typography.Title level={5}>{stage.title}</Typography.Title>

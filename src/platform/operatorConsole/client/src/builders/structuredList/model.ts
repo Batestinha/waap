@@ -146,9 +146,31 @@ export function rowRoleEligible(field: StructuredField, row: Item): boolean {
   return matches(field.optionsFrom?.where, row) && Boolean(structuredGet(row, field.optionsFrom!.value));
 }
 
-/** Turning a row's role on moves it there (one holder); turning it off leaves the role unset. */
+export function rowRoleHeld(item: Item, field: StructuredField, row: Item): boolean {
+  const from = field.optionsFrom!;
+  const flag = field.rowRole?.flagPath;
+  if (flag && asRows(structuredGet(item, from.list)).some(r => typeof structuredGet(r, flag) === 'boolean')) {
+    return structuredGet(row, flag) === true;
+  }
+  return String(structuredGet(item, field.path) ?? '') === String(structuredGet(row, from.value) ?? '');
+}
+
 export function setRowRole(item: Item, field: StructuredField, row: Item, on: boolean): Item {
-  const value = String(structuredGet(row, field.optionsFrom!.value) ?? '');
+  const from = field.optionsFrom!;
+  const value = String(structuredGet(row, from.value) ?? '');
+  const flag = field.rowRole?.flagPath;
+  if (flag) {
+    const rows = asRows(structuredGet(item, from.list));
+    const index = rows.indexOf(row);
+    if (index < 0 || !rowRoleEligible(field, row) || !fieldVisible(field, item)) return item;
+    const legacy = !rows.some(r => typeof structuredGet(r, flag) === 'boolean');
+    const previous = structuredGet(item, field.path);
+    return structuredSet(item, from.list, rows.map((r, i) => {
+      if (i === index) return structuredSet(r, flag, on);
+      if (legacy && previous && structuredGet(r, from.value) === previous) return structuredSet(r, flag, true);
+      return r;
+    }));
+  }
   if (on) return structuredSet(item, field.path, value);
   return String(structuredGet(item, field.path) ?? '') === value ? structuredSet(item, field.path, '') : item;
 }
@@ -466,7 +488,7 @@ export interface StepState {
 /** The plugin's own conditions on a row, from the roles of the item the row holds (rowRole.condition). */
 export function roleConditions(fields: readonly StructuredField[], list: string, item: Item, row: Item): Array<{ label: string; condition: string }> {
   return rowRoleFields(fields, list, item).filter((field) => field.rowRole!.condition
-    && String(structuredGet(item, field.path) ?? '') === String(structuredGet(row, field.optionsFrom!.value) ?? '') && rowRoleEligible(field, row))
+    && rowRoleHeld(item, field, row) && rowRoleEligible(field, row))
     .map((field) => ({ label: field.rowRole!.label, condition: field.rowRole!.condition! }));
 }
 
