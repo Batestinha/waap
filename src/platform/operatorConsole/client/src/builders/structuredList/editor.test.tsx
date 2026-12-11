@@ -9,7 +9,20 @@ import { capabilityKey, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
 import { rowFieldSections, StructuredEditorContext, type StructuredEditorContextValue } from './fields';
+import { rowScrollPositions } from './rowPage';
 import { inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
+
+it('restores a phone question through its scrollable panel and document, skipping overflowing visible wrappers', () => {
+  const doc = { scrollingElement: null as HTMLElement | null, defaultView: { getComputedStyle: (node: { overflowY: string }) => node } };
+  const element = (parentElement: HTMLElement | null, overflowY: string, scrollTop: number) =>
+    ({ ownerDocument: doc, parentElement, overflowY, scrollTop, scrollHeight: 1400, clientHeight: 800 }) as unknown as HTMLElement;
+  const html = element(null, 'visible', 620);
+  doc.scrollingElement = html;
+  const root = element(element(html, 'visible', 0), 'visible', 0);
+  const inner = element(root, 'auto', 83);
+  expect(rowScrollPositions(element(root, 'visible', 0))).toEqual([[html, 620]]);
+  expect(rowScrollPositions(element(inner, 'visible', 0))).toEqual([[inner, 83], [html, 620]]);
+});
 
 const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: { key: '', prompt: '' }, provides: { variable: 'key' },
   fields: [{ path: 'prompt', label: 'Prompt', kind: 'template' }, { path: 'askWhen', label: 'Ask only when', kind: 'condition' },
