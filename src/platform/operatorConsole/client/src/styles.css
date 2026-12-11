@@ -1202,6 +1202,7 @@ select {
 }
 
 .structured-step {
+  position: relative;
   padding: 8px 10px;
   border: 1px solid var(--m-border);
   border-radius: var(--m-radius);
@@ -1212,6 +1213,17 @@ select {
 .structured-step:hover,
 .structured-stage-header:hover { background: var(--m-hover); }
 .structured-step.is-skipped { opacity: 0.6; border-style: dashed; }
+.structured-step-open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.structured-step-open:focus-visible { outline: 2px solid var(--m-accent); outline-offset: -2px; }
+.structured-step-actions { position: relative; z-index: 2; display: inline-flex; gap: 2px; margin-left: auto; }
 
 /* Core API 0.3.82: a built-in step placed among the steps — a stage card inside the thread, on the plugin's tint. */
 .structured-step-entry.is-built-in > .structured-stage { margin: 0; background: var(--m-surface-2, var(--m-surface)); }
@@ -1234,6 +1246,7 @@ select {
 .structured-stage-top > .structured-stage-header { flex: 1 1 auto; min-width: 0; }
 /* Touch screens: a finger-sized target for each arrow, and for every icon button of the editor (a choice's arrows, Remove). */
 @media (pointer: coarse) {
+  .structured-step-actions { gap: 6px; }
   .structured-move { gap: 6px; }
   .structured-move .ant-btn,
   .structured-list-frame .ant-btn.ant-btn-icon-only { min-width: 40px; height: 40px; }

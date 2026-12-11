@@ -423,7 +423,7 @@ export function siteLabel(site: FieldSite, layout: StructuredListLayout): string
 // ---------------------------------------------------------------------------------------------------------------
 // The sample event: one value per variable the item's texts offer, shared by every preview and branch.
 
-export interface SampleValue { value: TemplateScalar; available: boolean; selectedOption?: boolean }
+export interface SampleValue { value: TemplateScalar; available: boolean; selectedOption?: boolean; literal?: boolean }
 export type SampleEvent = Record<string, SampleValue>;
 
 /** Every variable offered to any text or condition of the item, first description wins. */
@@ -732,6 +732,14 @@ export function removeAtDataPath(target: Item, listPath: Path, index: number): I
   return setAtDataPath(target, listPath, rows);
 }
 
+/** Field order in a JSON object can change when a saved draft is read back. Array order is significant. */
+export function structuredJson(value: unknown): string {
+  return JSON.stringify(value, (_key, entry: unknown) =>
+    entry && typeof entry === 'object' && !Array.isArray(entry)
+      ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : entry);
+}
+
 /** Capability responses include labels from provider rows, even when those labels are editable templates. */
 export function structureSignature(item: Item, sites: readonly FieldSite[], includeProviderLabels = true): string {
   let bare = item;
@@ -741,7 +749,7 @@ export function structureSignature(item: Item, sites: readonly FieldSite[], incl
     if (includeProviderLabels && row?.provides && row.labelPath === site.field.path) continue;
     bare = setAtDataPath(bare, site.dataPath.slice(2), null);
   }
-  return JSON.stringify(bare);
+  return structuredJson(bare);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

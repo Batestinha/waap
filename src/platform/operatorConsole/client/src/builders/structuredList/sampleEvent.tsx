@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { Checkbox, Input, Select, Typography } from 'antd';
+import { AutoComplete, Checkbox, Input, Select, Typography } from 'antd';
 import { TemplateComparisonValue } from '../../components/TemplatePredicateInput';
 import { defaultSampleValue, type CapabilityVariable, type SampleEvent, type SampleValue } from './model';
 
@@ -14,6 +14,7 @@ function SampleField({ variable, question, sample, onChange, refreshing, pending
   variable: CapabilityVariable; question?: boolean;
 }): ReactElement {
   const { token, valueType } = variable;
+  const suggestions = valueType === 'text' ? variable.options : undefined;
   const value = sample[token]?.value ?? defaultSampleValue(variable);
   const available = sample[token]?.available ?? true;
   const change = (patch: Partial<SampleValue>) => onChange({
@@ -21,7 +22,12 @@ function SampleField({ variable, question, sample, onChange, refreshing, pending
   });
   return <div className="structured-sample-value">
     <strong>{variable.label}</strong>
-    {valueType === 'enum' || valueType === 'boolean' || valueType === 'number'
+    {suggestions?.length ? <AutoComplete aria-label={`${variable.label} sample`}
+      value={sample[token]?.literal ? String(value) : suggestions.find(option => option.value === value)?.label ?? String(value)}
+      options={suggestions} filterOption={(query, option) => String(option?.label ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())}
+      onChange={text => change({ value: text, selectedOption: true, literal: true })}
+      onSelect={id => change({ value: id, selectedOption: true, literal: false })} />
+      : valueType === 'enum' || valueType === 'boolean' || valueType === 'number'
       ? <TemplateComparisonValue field={variable} value={value}
         disabled={refreshing && valueType === 'enum' && token !== pendingSample}
         onChange={next => { if (!Array.isArray(next)) change({ value: next }); }} />
