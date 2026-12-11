@@ -3,7 +3,8 @@ import { Button } from 'antd';
 import { ArrowLeft } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
-export type RowSelection = { stage: string; step?: number | undefined };
+/** A stage, one of its steps, or (Core API 0.3.87) one of its branches. */
+export type RowSelection = { stage: string; step?: number | undefined; branch?: string | undefined };
 interface RowPageEntry { owner: string; stage: string; step: number; rowId: string }
 
 /** An overflowing wrapper with visible overflow leaves scrolling to an ancestor. */

@@ -1025,7 +1025,11 @@ select {
   background: var(--m-surface);
 }
 
-.structured-list-savebar-status { flex: 1 1 10rem; }
+/* 12-11: the strip stays mounted in every state (an autosave only changes its words) and keeps one height: a status that
+   becomes a link (Needs attention, Check new ID) is no taller than plain status text. */
+.structured-list-savebar-status { flex: 1 1 10rem; min-block-size: 24px; display: inline-flex; align-items: center; }
+/* A field drawn from its last data while its own refreshes: same place and size, disabled, marked busy. */
+.structured-field.is-held { cursor: progress; }
 .structured-list-savebar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .structured-list-savebar-actions .ant-btn-primary { min-inline-size: 6rem; }
 
@@ -1276,6 +1280,135 @@ select {
 }
 
 .structured-branch.is-skipped { color: var(--m-text-muted); }
+
+/* 12-11 (USER: "make sure the ui visibly conveys branches clearly without becoming hard to read"). A branch is one block:
+   a head saying what it depends on, then its paths stacked (side by side is unreadable on a phone and at depth), each on
+   its own colour rail with its answers as a label, and a last line saying where every path goes next. Colour is never the
+   only cue: each path is labelled ("If Rocha", "Otherwise"). Nesting indents by the rail alone, so depth stays narrow. */
+.structured-step-entry.is-branch { margin: 4px 0; }
+.structured-branch-block {
+  --branch-tone: var(--m-info);
+  border: 1px solid var(--m-border-strong);
+  border-radius: var(--m-radius);
+  background: var(--m-surface-3);
+  overflow: hidden;
+}
+.structured-branch-block.is-selected { border-color: var(--m-accent); box-shadow: 0 0 0 1px var(--m-accent); }
+.structured-branch-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--m-border);
+  background: var(--m-raised);
+  color: var(--m-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.structured-branch-head:hover { background: var(--m-hover); }
+.structured-branch-head:focus-visible { outline: 2px solid var(--m-accent); outline-offset: -2px; }
+.structured-branch-head > svg { flex: 0 0 auto; color: var(--m-accent); }
+.structured-branch-title { min-width: 0; overflow-wrap: anywhere; }
+.structured-branch-block > .structured-timeline-inline-editor { margin: 8px; }
+
+.structured-branch-arm { --branch-tone: #74a9ff; position: relative; padding: 8px 10px 8px 16px; }
+.structured-branch-arm[data-tone="1"] { --branch-tone: #e3b341; }
+.structured-branch-arm[data-tone="2"] { --branch-tone: #b392f0; }
+.structured-branch-arm[data-tone="3"] { --branch-tone: #f08bb4; }
+.structured-branch-arm[data-tone="otherwise"] { --branch-tone: #93ab9f; }
+.structured-branch-arm + .structured-branch-arm { border-top: 1px dashed var(--m-border); }
+.structured-branch-arm::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--branch-tone);
+}
+.structured-branch-arm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.structured-branch-arm-label {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--branch-tone) 16%, transparent);
+  color: var(--branch-tone);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.structured-branch-taken.ant-tag { margin: 0; font-size: 11px; }
+.structured-branch-arm.is-not-taken > .structured-branch-arm-steps { opacity: 0.7; }
+.structured-branch-arm-steps { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.structured-branch-arm-steps:not(:has(> .structured-step-entry:not(:last-child))) { min-height: 0; }
+.structured-branch-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--m-border);
+  background: var(--m-raised);
+  color: var(--m-text-soft);
+  font-size: 13px;
+}
+.structured-branch-end > svg { flex: 0 0 auto; color: var(--m-accent); }
+/* A branch inside a path: its own block, a little tighter, so three levels still fit a phone. */
+.structured-branch-arm .structured-branch-block { background: var(--m-surface); }
+.structured-branch-arm .structured-branch-arm { padding-left: 14px; }
+@media (max-width: 600px) {
+  .structured-branch-arm { padding: 6px 6px 6px 13px; }
+  .structured-branch-arm::before { left: 4px; }
+  .structured-branch-head { padding: 8px 10px; }
+}
+
+/* The branch editor and a question's "Branch path" select. */
+.structured-branch-inspector { display: flex; flex-direction: column; gap: 12px; }
+.structured-branch-help.ant-typography { margin: 0; }
+.structured-branch-field { display: flex; flex-direction: column; gap: 4px; }
+.structured-branch-option small { color: var(--m-text-muted); }
+.structured-branch-paths { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.structured-branch-path { --branch-tone: #74a9ff; padding: 8px 10px 10px 14px; border: 1px solid var(--m-border); border-left: 3px solid var(--branch-tone); border-radius: 8px; }
+.structured-branch-path[data-tone="1"] { --branch-tone: #e3b341; }
+.structured-branch-path[data-tone="2"] { --branch-tone: #b392f0; }
+.structured-branch-path[data-tone="3"] { --branch-tone: #f08bb4; }
+.structured-branch-path[data-tone="otherwise"] { --branch-tone: #93ab9f; }
+.structured-branch-path-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.structured-row-path { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+
+/* 12-11 (USER): several questions chosen at once. A chosen card is outlined; the actions stay in reach at the bottom. */
+.structured-selection-start { align-self: flex-start; }
+.structured-selection-start .ant-btn { color: var(--m-text-soft); }
+.structured-step.is-chosen { border-color: var(--m-accent); background: var(--m-accent-soft); }
+.structured-step-check { pointer-events: none; }
+.structured-selection-bar {
+  position: sticky;
+  bottom: 8px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--m-accent);
+  border-radius: var(--m-radius);
+  background: var(--m-raised);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  list-style: none;
+}
+.structured-selection-count { flex: 1 1 auto; min-width: 0; }
+.structured-selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.structured-selection-path { min-width: 150px; max-width: 100%; }
+.structured-selection-uses { margin: 4px 0 0; padding-left: 18px; }
+@media (pointer: coarse) {
+  .structured-selection-actions .ant-btn { min-height: 40px; }
+  .structured-selection-actions .ant-btn.ant-btn-icon-only { min-width: 40px; }
+}
 
 .structured-insert { align-self: flex-start; color: var(--m-text-muted); }
 .structured-insert:not(.is-last) { height: 20px; padding: 0 4px; font-size: 12px; opacity: 0.7; }

@@ -7,8 +7,10 @@ import {
 import { localizedTextIssuePath, localizedTextIssueTarget } from '../packages/plugin-sdk/src/configured-text';
 import {
   parseStructuredListLayout, structuredLayoutFields, structuredPrune, structuredSequence, structuredSequenceEntries, structuredSequenceInsertRow,
-  structuredSequenceMove, structuredSequenceRemoveRow, structuredSequenceRowSlots, structuredSlug, type StructuredStepBuiltIns
+  structuredSequenceMove, structuredSequenceRemoveRow, structuredSequenceRowSlots, structuredSlug, type StructuredStepBuiltIns,
+  structuredBranches, structuredBranchArmCondition, structuredBranchStep, structuredBranchArmSlot, structuredRowBranchCondition, structuredBranchTree, type StructuredBranch
 } from '../packages/plugin-sdk/src/structured-list';
+import { evaluateTemplatePredicate } from '../packages/plugin-sdk/src/template-predicates';
 
 // 12-09: T&M removed the choice "Viagem" (id Travel) while its poll and group titles still said {{#if style == "Travel"}}.
 const style: TemplateConditionVariable = { token: 'style', label: 'What type of event?', valueType: 'enum',
@@ -374,3 +376,100 @@ describe('built-in steps among the rows (Core API 0.3.82)', () => {
     expect(structuredSequenceRemoveRow(['length', '*', 'end', '*'], 0)).toEqual(['length', 'end', '*']);
   });
 });
+
+// USER 12-11: "can't we get real branches?" — a branch follows one answer; its rows stay together, arm by arm.
+describe('branches among the rows (Core API 0.3.87)', () => {
+  const length: StructuredBranch = { id: 'length', on: 'days', arms: [{ id: 'one', values: ['one'] }, { id: 'many', values: ['many'] }] };
+  const surface: StructuredBranch = { id: 'surface', on: 'place', in: 'one', arms: [{ id: 'rock', values: ['rocha'] }], otherwise: { id: 'gym' } };
+  const branches = [length, surface];
+  const holds = (condition: string | undefined, values: Record<string, string | boolean | undefined>) =>
+    condition === '' || (condition !== undefined && evaluateTemplatePredicate(parseTemplatePredicate(condition), values));
+
+  it('reads stored branches leniently', () => {
+    expect(structuredBranches([{ id: 'b', on: 'x', arms: [{ id: 'a', values: ['v', 3, true, null, {}] }], otherwise: { id: 'o' } }, 'junk', { on: 'no id' }]))
+      .toEqual([{ id: 'b', on: 'x', arms: [{ id: 'a', values: ['v', 3, true] }], otherwise: { id: 'o' } }]);
+  });
+
+  it('gives each arm its condition, nested arms joined, otherwise for every other value or none', () => {
+    expect(structuredBranchArmCondition(length, 'many')).toBe('days == "many"');
+    expect(structuredBranchArmCondition({ ...length, arms: [{ id: 'one', values: ['a', 'b'] }] }, 'one')).toBe('days in ["a","b"]');
+    expect(structuredBranchArmCondition({ ...length, on: '' }, 'one')).toBeUndefined();
+    expect(structuredBranchArmCondition({ ...length, arms: [{ id: 'one', values: [] }] }, 'one')).toBeUndefined();
+    const gym = structuredRowBranchCondition(branches, 'gym');
+    expect(holds(gym, { days: 'one', place: 'plastico' })).toBe(true);
+    expect(holds(gym, { days: 'one' })).toBe(true);
+    expect(holds(gym, { days: 'one', place: 'rocha' })).toBe(false);
+    expect(holds(gym, { days: 'many', place: 'plastico' })).toBe(false);
+    expect(structuredRowBranchCondition(branches, undefined)).toBe('');
+    expect(structuredRowBranchCondition(branches, 'unknown')).toBe('');
+  });
+
+  const rows = (...arms: Array<string | undefined>) => ({ entries: arms.map((_arm, index) => ({ kind: 'row' as const, index })), arm: (index: number) => arms[index] });
+
+  it('draws the rows as nested blocks, arms in the branch order, empty arms kept', () => {
+    const { entries, arm } = rows(undefined, 'one', 'rock', 'gym', 'many', undefined);
+    const { nodes, issues } = structuredBranchTree(entries, arm, branches);
+    expect(issues).toEqual([]);
+    expect(nodes.map(node => node.kind)).toEqual(['entry', 'branch', 'entry']);
+    const block = nodes[1] as Extract<typeof nodes[number], { kind: 'branch' }>;
+    expect(block.arms.map(a => [a.id, a.nodes.map(n => n.kind)])).toEqual([['one', ['entry', 'branch']], ['many', ['entry']]]);
+    const inner = block.arms[0]!.nodes[1] as Extract<typeof nodes[number], { kind: 'branch' }>;
+    expect(inner.arms.map(a => [a.id, a.otherwise, a.nodes.length])).toEqual([['rock', false, 1], ['gym', true, 1]]);
+  });
+
+  it('says what is wrong: rows apart (a built-in between them too), arms out of order, an unknown arm', () => {
+    expect(structuredBranchTree(rows('one', undefined, 'many').entries, rows('one', undefined, 'many').arm, [length]).issues)
+      .toEqual(['The rows of a branch are apart (length).']);
+    expect(structuredBranchTree(rows('many', 'one').entries, rows('many', 'one').arm, [length]).issues)
+      .toEqual(['The paths of a branch are out of order (length).']);
+    const withBuiltIn = [{ kind: 'row' as const, index: 0 }, { kind: 'builtIn' as const, id: 'end', builtIn: { id: 'end', stage: 'end' } }, { kind: 'row' as const, index: 1 }];
+    expect(structuredBranchTree(withBuiltIn, index => ['one', 'one'][index], [length]).issues).toEqual(['The rows of a branch are apart (length).']);
+    // A built-in step right after a branch closes it: nothing is wrong (12-11: the summary after a path was reported).
+    const after = [{ kind: 'row' as const, index: 0 }, { kind: 'builtIn' as const, id: 'summary', builtIn: { id: 'summary', stage: 'summary' } }];
+    const closed = structuredBranchTree(after, () => 'one', [length]);
+    expect(closed.issues).toEqual([]);
+    expect(closed.nodes.map(node => node.kind)).toEqual(['branch', 'entry']);
+    expect(structuredBranchTree(rows('nope').entries, rows('nope').arm, [length]).issues).toEqual(['Row 1 names a path that does not exist.']);
+  });
+
+  it('draws a branch with no rows yet inside its arm', () => {
+    const { nodes } = structuredBranchTree(rows('one').entries, rows('one').arm, branches);
+    const block = nodes[0] as Extract<typeof nodes[number], { kind: 'branch' }>;
+    expect(block.arms[0]!.nodes.map(node => node.kind)).toEqual(['entry', 'branch']);
+  });
+
+  it('reads steps.branches in a layout', () => {
+    const parsed = parseStructuredListLayout({ kind: 'structured-list.v2', item: { idPath: 'id', labelPath: 'label', noun: 'Profile', newItem: {} },
+      view: { kind: 'timeline', stages: [{ id: 'q', title: 'Asks', fields: [{ path: 'questions', label: 'Questions', kind: 'list',
+        item: { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: {}, fields: [{ path: 'prompt', label: 'Prompt', kind: 'text' }] } }],
+        steps: { list: 'questions', branches: { path: 'branches', rowPath: 'branch' } } }] } }, []);
+    expect(parsed.ok && parsed.layout.view.kind === 'timeline' && parsed.layout.view.stages[0]!.steps?.branches).toEqual({ path: 'branches', rowPath: 'branch' });
+  });
+
+  it('moves a row across the edges of its path, into a branch beside it, and a built-in step over a whole branch', () => {
+    // 0 root, 1 one, 2 rock, 3 gym, 4 many, 5 summary (built-in), 6 root
+    const arms = [undefined, 'one', 'rock', 'gym', 'many', undefined];
+    const entries = [{ kind: 'row' as const, index: 0 }, { kind: 'row' as const, index: 1 }, { kind: 'row' as const, index: 2 }, { kind: 'row' as const, index: 3 },
+      { kind: 'row' as const, index: 4 }, { kind: 'builtIn' as const, id: 'summary', builtIn: { id: 'summary', stage: 'summary' } }, { kind: 'row' as const, index: 5 }];
+    const arm = (index: number) => arms[index];
+    expect(structuredBranchStep(entries, arm, branches, 0, 1)).toEqual({ kind: 'arm', arm: 'one' });
+    expect(structuredBranchStep(entries, arm, branches, 1, -1)).toEqual({ kind: 'arm', arm: undefined });
+    expect(structuredBranchStep(entries, arm, branches, 1, 1)).toEqual({ kind: 'arm', arm: 'rock' });
+    expect(structuredBranchStep(entries, arm, branches, 2, 1)).toEqual({ kind: 'arm', arm: 'gym' });
+    expect(structuredBranchStep(entries, arm, branches, 3, 1)).toEqual({ kind: 'arm', arm: 'one' });
+    expect(structuredBranchStep(entries, arm, branches, 4, -1)).toEqual({ kind: 'arm', arm: 'one' });
+    expect(structuredBranchStep(entries, arm, branches, 4, 1)).toEqual({ kind: 'arm', arm: undefined });
+    expect(structuredBranchStep(entries, arm, branches, 5, -1)).toEqual({ kind: 'jump', steps: 4 });
+    expect(structuredBranchStep(entries, arm, branches, 5, 1)).toEqual({ kind: 'swap' });
+    expect(structuredBranchStep(entries, arm, branches, 6, -1)).toEqual({ kind: 'swap' });
+    expect(structuredBranchArmSlot(entries, arm, branches, 'one')).toBe(4);
+    expect(structuredBranchArmSlot(entries, arm, branches, 'many')).toBe(5);
+    expect(structuredBranchArmSlot(entries, arm, branches, 'gym')).toBe(4);
+    expect(structuredBranchArmSlot(entries, arm, branches, undefined, 2)).toBe(5);
+    // An empty path goes after the paths before it; an empty branch where its own path ends.
+    const empty = [length, surface, { id: 'third', on: 'x', in: 'many', arms: [{ id: 'x1', values: ['a'] }] }];
+    expect(structuredBranchArmSlot(entries, arm, empty, 'x1')).toBe(5);
+    expect(structuredBranchArmSlot(entries, (index) => index === 4 ? undefined : arms[index], branches, 'many')).toBe(4);
+  });
+});
+

@@ -91,6 +91,43 @@ export function refusedIssues(reason: unknown): ServerIssue[] {
 
 const emptyCapabilities: Capabilities = new Map();
 
+/**
+ * 12-11: the field data to hold on screen while a refresh is pending: the last answer this item had, for each field that is
+ * still the same field (its rows have the same IDs at the same places), and only where the current answer has nothing.
+ * The editor shows held data disabled, so nothing moves and nothing can be chosen from it.
+ */
+export function heldFieldData(layout: StructuredListLayout, held: { item: Item; map: Capabilities } | undefined, sites: readonly FieldSite[],
+  itemIndex: number, configPath: string, current: Capabilities): Capabilities {
+  const out: Capabilities = new Map();
+  if (!held) return out;
+  const rowId = (ref: FieldSite['rows'][number]) => String(structuredGet(ref.row, ref.item.idPath) ?? '');
+  const previous = new Map(fieldSites(layout, held.item, itemIndex, configPath).map((site) => [capabilityKey(site.dataPath), site]));
+  for (const site of sites) {
+    const before = previous.get(capabilityKey(site.dataPath));
+    if (!before || before.field.kind !== site.field.kind || before.rows.length !== site.rows.length
+      || !site.rows.every((ref, index) => rowId(ref) === rowId(before.rows[index]!))) continue;
+    for (const key of [capabilityKey(site.dataPath), capabilityKey([...site.dataPath, '$text'])]) {
+      const caps = held.map.get(key);
+      if (caps && !current.has(key)) out.set(key, caps);
+    }
+  }
+  return out;
+}
+
+/**
+ * The item to show after Discard changes: the one shown, if it is saved; else the saved item it was made from (Duplicate,
+ * Add); else the nearest one.
+ */
+export function discardSelection(source: readonly Item[], idPath: string, itemId: string, origins: ReadonlyMap<string, string>, selected: number): number {
+  const seen = new Set<string>();
+  for (let id: string | undefined = itemId; id !== undefined && !seen.has(id); id = origins.get(id)) {
+    seen.add(id);
+    const index = source.findIndex((row) => String(structuredGet(row, idPath) ?? '') === id);
+    if (index >= 0) return index;
+  }
+  return Math.min(selected, Math.max(0, source.length - 1));
+}
+
 function requestStructure(layout: StructuredListLayout, item: Item, index: number, configPath: string) {
   const sites = fieldSites(layout, item, index, configPath);
   const shape = structureSignature(item, sites, false);
@@ -205,6 +242,17 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   // A wording edit refreshes labels in place. A different source, rule, sample or profile must supply its own records.
   const sameScopeCaps = draftCaps?.scope === scope ? draftCaps.map : sameSavedScope ? props.savedCapabilities : emptyCapabilities;
   const capabilities = ownDraftCaps?.map ?? (layout.draftSamples && draftEndpoint ? sameScopeCaps : props.savedCapabilities);
+  // 12-11: while a changed rule, sample or structure waits for its own field data, the fields keep this item's last data
+  // in place, disabled (a rule editor that turned into a loading line or raw text moved the page).
+  const lastTrusted = useRef<{ owner: string; item: Item; map: Capabilities } | undefined>(undefined);
+  useEffect(() => {
+    if (trusted && requestItem && capabilities.size) lastTrusted.current = { owner: sampleOwner, item: requestItem, map: capabilities };
+  }, [trusted, requestItem, capabilities, sampleOwner]);
+  const heldSource = Boolean(draftEndpoint) && !trusted && lastTrusted.current?.owner === sampleOwner ? lastTrusted.current : undefined;
+  const heldFields = useMemo(() => heldSource ? heldFieldData(layout, heldSource, sites, selected, configPath, capabilities) : emptyCapabilities,
+    [heldSource, layout, sites, selected, configPath, capabilities]);
+  // The timeline's cards draw held data too, so the column beside the editor stays still; its choices read `capabilities`.
+  const timelineCapabilities = useMemo(() => heldFields.size ? new Map([...heldFields, ...capabilities]) : undefined, [heldFields, capabilities]);
   // Texts may use other plugins' variables (integrationSets): the console's offers of them, as the text editor uses.
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets;
   const editorIssues = useMemo(() => item ? draftIssues(sites, capabilities, selected, variableSets ?? []) : [], [item, sites, capabilities, selected, variableSets]);
@@ -232,7 +280,9 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const prior = draftCaps?.owner === sampleOwner ? draftCaps : undefined;
   const priorItem = prior?.item ?? (savedItem && savedIndex === selected ? savedItem : undefined);
   const priorCaps = prior?.map ?? props.savedCapabilities;
-  const waitingForScope = Boolean(layout.draftSamples && draftEndpoint && !ownDraftCaps && (!sameSavedScope || !props.savedCapabilities.size));
+  // A wording edit (same scope) keeps the answer it has: only a different rule, sample, structure or profile waits.
+  const waitingForScope = Boolean(layout.draftSamples && draftEndpoint && !ownDraftCaps && draftCaps?.scope !== scope
+    && (!sameSavedScope || !props.savedCapabilities.size));
   const pendingAnswers = useMemo(() => {
     if (!waitingForScope || !priorItem || !requestItem) return [];
     const retained = unchangedTimelineAnswers(layout, structuredPrune(priorItem, allFields), requestItem, prior?.samples ?? {}, sampleAnswers);
@@ -330,8 +380,11 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
 
   const edit = (change: (current: Item[]) => Item[]) => { setError(''); setServerIssues([]); setDraft(change); };
   const update = (next: Item) => edit((current) => current.map((row, index) => index === selected ? next : row));
+  // New items remember the item that was open, so Discard changes returns to it.
+  const origins = useRef(new Map<string, string>());
   const add = () => {
     const row = newRow(layout.item, draft, layout.item.noun.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+    origins.current.set(String(structuredGet(row, idPath) ?? ''), itemId);
     edit((current) => [...current, row]); setSelected(draft.length);
   };
   const duplicate = () => {
@@ -340,6 +393,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     const taken = draft.map((row) => String(structuredGet(row, idPath) ?? ''));
     let copy = structuredSet(structuredClone(item), layout.item.labelPath, label ? `${label} (copy)` : label);
     copy = structuredSet(copy, idPath, structuredSlug(`${label || itemId} copy`, taken, structuredSlug(layout.item.noun, [])));
+    origins.current.set(String(structuredGet(copy, idPath) ?? ''), itemId);
     edit((current) => [...current, copy]); setSelected(draft.length);
   };
   const remove = () => {
@@ -370,6 +424,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const variablesList = layout.item.variables;
   const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities, issues: issueMap, focus,
     ...(waitingForScope ? { pendingAnswers, pendingFields } : {}),
+    ...(heldFields.size ? { heldFields } : {}),
     ...(layout.draftSamples && draftEndpoint && !trusted ? {
       loadingFields: capabilityError !== requestSignature,
       ...(capabilityError === requestSignature ? { retryFields: () => { setCapabilityError(''); setRetry(n => n + 1); } } : {})
@@ -389,7 +444,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   if (!item || !fieldProps) body = <Empty description={`No ${noun} yet.`} />;
   else if (layout.view.kind === 'timeline') {
     body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
-      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={presentedVariables} sampleVariables={sampleVariables.length ? sampleVariables : presentedVariables} refreshingSample={Boolean(layout.draftSamples && draftEndpoint && !trusted)}
+      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} displayCapabilities={timelineCapabilities} variables={presentedVariables} sampleVariables={sampleVariables.length ? sampleVariables : presentedVariables} refreshingSample={Boolean(layout.draftSamples && draftEndpoint && !trusted)}
       pendingSample={capabilities === emptyCapabilities && sameSampleStructure && samples.owner === sampleOwner ? samples.lastEdited : undefined}
       sample={sample} onSample={setSample}
       issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection}
@@ -429,7 +484,10 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
           <Button danger icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
       </Space>
       <StructuredListSaveStrip dirty={dirty} saving={saving} failed={Boolean(error)} blocked={blocking.length > 0}
-        onSave={() => void save()} onDiscard={() => { edit(() => source); setSharedDraft(sharedSource); }}
+        onSave={() => void save()} onDiscard={() => {
+          edit(() => source); setSharedDraft(sharedSource);
+          setSelected(discardSelection(source, idPath, itemId, origins.current, selected));
+        }}
         newEntries={newEntries > 0} onReview={showFeedback} />
       {body}
       {error || blocking.length > 0 || newEntries > 0 ? <div ref={feedback} tabIndex={-1} aria-label="Save details">

@@ -30,8 +30,16 @@
  * among the rows like one of them. The order list holds the built-in ids and `'*'` for each row ("the next row"), so rows
  * keep their own order and ids; `structuredSequence*` read and change it. A `fixed` built-in stays where it is and rows
  * never cross it; a `passesFixed` one may.
+ *
+ * Core API 0.3.87 (12-11, USER: "can't we get real branches?"): a steps list may group its rows into branches
+ * (`steps.branches`). The item holds the branches at `branches.path` (`StructuredBranch[]`); each row names the path it
+ * belongs to at `branches.rowPath` (an arm id; none for a row every member gets). A branch follows one variable (`on`):
+ * each arm takes some of its values, and an optional `otherwise` arm takes the rest. A branch sits inside an arm of
+ * another one with `in`. The rows of a branch stay together in the sequence, arm by arm in the branch's order, and the
+ * plugin's built-in steps never sit inside one; `structuredBranch*` read and check this. A row of an arm is asked only
+ * when its arm (and every arm around it) holds: `structuredRowBranchCondition` gives that as one condition.
  */
-import { parseTemplatePredicate } from './template-predicates';
+import { parseTemplatePredicate, type TemplateScalar } from './template-predicates';
 
 export const STRUCTURED_LIST_KIND = 'structured-list.v1' as const;
 export const STRUCTURED_LIST_V2_KIND = 'structured-list.v2' as const;
@@ -186,6 +194,8 @@ export interface StructuredStage {
     list: string; title?: string | undefined; preview?: StructuredPreviewBlock[] | undefined; insertable?: boolean | undefined;
     /** Core API 0.3.82: the plugin's built-in steps placed among the rows. */
     builtIns?: StructuredStepBuiltIns | undefined;
+    /** Core API 0.3.87: the rows may be grouped into branches (see the header). */
+    branches?: StructuredStepBranches | undefined;
   } | undefined;
   panel?: { endpoint: string; params?: Record<string, string> | undefined } | undefined;
   /** Core API 0.3.76: what starts this stage ("When the poll closes"), drawn on the line before it; `{path}` shows an item value. */
@@ -496,8 +506,13 @@ function stage(raw: unknown, where: string, endpoints: ReadonlySet<string>): Str
     if (!fields.some((candidate) => candidate.kind === 'list' && candidate.path === listPath)) throw new LayoutError(`${where}.steps.list must name a list field of the stage`);
     const stepPreview = previews(st.preview, `${where}.steps.preview`);
     const builtIns = st.builtIns === undefined ? undefined : stepBuiltIns(st.builtIns, `${where}.steps.builtIns`);
+    const branches = st.branches === undefined ? undefined : (() => {
+      const b = record(st.branches, `${where}.steps.branches`);
+      return { path: path(b.path, `${where}.steps.branches.path`), rowPath: path(b.rowPath, `${where}.steps.branches.rowPath`) };
+    })();
     return { list: listPath, ...(st.title !== undefined ? { title: path(st.title, `${where}.steps.title`) } : {}),
-      ...(stepPreview ? { preview: stepPreview } : {}), ...(st.insertable === true ? { insertable: true } : {}), ...(builtIns ? { builtIns } : {}) };
+      ...(stepPreview ? { preview: stepPreview } : {}), ...(st.insertable === true ? { insertable: true } : {}), ...(builtIns ? { builtIns } : {}),
+      ...(branches ? { branches } : {}) };
   })();
   const flagPaths = new Set<string>();
   for (const role of fields) {
@@ -812,4 +827,248 @@ export function structuredSequenceRemoveRow(order: readonly string[], rowIndex: 
 /** The stage whose steps list is `listPath` and places built-ins among its rows (a row's list changes reach its order list). */
 export function structuredSequenceStepsStage(layout: StructuredListLayout, listPath: string): StructuredStage | undefined {
   return layout.view.kind === 'timeline' ? layout.view.stages.find((stage) => stage.steps?.list === listPath && stage.steps.builtIns) : undefined;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Core API 0.3.87: branches among a steps list's rows.
+
+/** Where a steps list keeps its branches: the item's list at `path`, and each row's arm id at `rowPath`. */
+export interface StructuredStepBranches { path: string; rowPath: string }
+/** One path of a branch: taken when the branch's variable holds one of `values`. */
+export interface StructuredBranchArm { id: string; values: TemplateScalar[] }
+export interface StructuredBranch {
+  id: string;
+  /** The variable the branch follows; '' while not chosen. */
+  on: string;
+  /** The arm this branch sits in; none at the top of the list. */
+  in?: string | undefined;
+  arms: StructuredBranchArm[];
+  /** The path for every other value (and for no answer). */
+  otherwise?: { id: string } | undefined;
+}
+export const STRUCTURED_BRANCH_LIMITS = { branches: 30, arms: 8, depth: 3, values: 50 } as const;
+
+const scalarValue = (value: unknown): value is TemplateScalar =>
+  typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
+
+/** The item's branches as stored, read leniently: rows that are not branches are dropped. */
+export function structuredBranches(raw: unknown): StructuredBranch[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry): StructuredBranch[] => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
+    const b = entry as Record<string, unknown>;
+    if (typeof b.id !== 'string' || !b.id) return [];
+    const arms = Array.isArray(b.arms) ? b.arms.flatMap((arm): StructuredBranchArm[] => {
+      if (!arm || typeof arm !== 'object' || typeof (arm as Record<string, unknown>).id !== 'string') return [];
+      const a = arm as Record<string, unknown>;
+      return [{ id: String(a.id), values: Array.isArray(a.values) ? a.values.filter(scalarValue) : [] }];
+    }) : [];
+    const otherwise = b.otherwise && typeof b.otherwise === 'object' && typeof (b.otherwise as Record<string, unknown>).id === 'string'
+      ? { id: String((b.otherwise as Record<string, unknown>).id) } : undefined;
+    return [{ id: b.id, on: typeof b.on === 'string' ? b.on : '', ...(typeof b.in === 'string' && b.in ? { in: b.in } : {}), arms,
+      ...(otherwise ? { otherwise } : {}) }];
+  });
+}
+
+/** Every arm id of the branches, with its branch. */
+export function structuredBranchArms(branches: readonly StructuredBranch[]): Map<string, { branch: StructuredBranch; otherwise: boolean; index: number }> {
+  const arms = new Map<string, { branch: StructuredBranch; otherwise: boolean; index: number }>();
+  for (const branch of branches) {
+    branch.arms.forEach((arm, index) => arms.set(arm.id, { branch, otherwise: false, index }));
+    if (branch.otherwise) arms.set(branch.otherwise.id, { branch, otherwise: true, index: branch.arms.length });
+  }
+  return arms;
+}
+
+/** The arms from the outermost to `armId` itself ([] for none, or an arm no branch has). Cycles end the walk. */
+export function structuredBranchPath(branches: readonly StructuredBranch[], armId: string | undefined): string[] {
+  const arms = structuredBranchArms(branches);
+  const path: string[] = [];
+  for (let arm = armId; arm && arms.has(arm) && !path.includes(arm) && path.length <= STRUCTURED_BRANCH_LIMITS.depth; arm = arms.get(arm)!.branch.in) path.unshift(arm);
+  return path;
+}
+
+/** The arms of every branch, in the branch's order (`otherwise` last). */
+export function structuredBranchArmIds(branch: StructuredBranch): string[] {
+  return [...branch.arms.map((arm) => arm.id), ...(branch.otherwise ? [branch.otherwise.id] : [])];
+}
+
+const valuesCondition = (token: string, values: readonly TemplateScalar[], negate: boolean): string => {
+  if (values.length === 1 && !negate) return `${token} == ${JSON.stringify(values[0])}`;
+  if (values.length === 1) return `${token} != ${JSON.stringify(values[0])}`;
+  return `${token} ${negate ? 'notIn' : 'in'} ${JSON.stringify(values)}`;
+};
+
+/**
+ * When one arm is taken, as a condition: its values, or (otherwise) none of the other arms' values. '' when it always
+ * holds (an otherwise arm with no other values); undefined while the branch is incomplete (no variable, an arm with no
+ * values): such an arm is never taken.
+ */
+export function structuredBranchArmCondition(branch: StructuredBranch, armId: string): string | undefined {
+  if (!branch.on) return undefined;
+  const arm = branch.arms.find((candidate) => candidate.id === armId);
+  if (arm) return arm.values.length ? valuesCondition(branch.on, arm.values, false) : undefined;
+  if (branch.otherwise?.id !== armId) return undefined;
+  const taken = [...new Set(branch.arms.flatMap((candidate) => candidate.values))];
+  // A value missing (the question not asked) counts as otherwise: `available` keeps "notIn" from reading it as false.
+  return taken.length ? `(unavailable(${branch.on}) || ${valuesCondition(branch.on, taken, true)})` : '';
+}
+
+/**
+ * The condition a row of `armId` is asked under: every arm around it, joined. '' for none; undefined when an arm on the
+ * way is incomplete (the row is never asked).
+ */
+export function structuredRowBranchCondition(branches: readonly StructuredBranch[], armId: string | undefined): string | undefined {
+  const arms = structuredBranchArms(branches);
+  const parts: string[] = [];
+  for (const id of structuredBranchPath(branches, armId)) {
+    const condition = structuredBranchArmCondition(arms.get(id)!.branch, id);
+    if (condition === undefined) return undefined;
+    if (condition) parts.push(condition);
+  }
+  return parts.length === 0 ? '' : parts.length === 1 ? parts[0]! : parts.map((part) => `(${part})`).join(' && ');
+}
+
+/** A node of a steps list drawn with its branches: an entry of the sequence, or a branch with its arms. */
+export type StructuredBranchNode =
+  | { kind: 'entry'; position: number; entry: StructuredSequenceEntry }
+  | { kind: 'branch'; branch: StructuredBranch; arms: Array<{ id: string; otherwise: boolean; nodes: StructuredBranchNode[] }> };
+
+/**
+ * The sequence as a tree of branches, and what is wrong with it (rows of a branch apart, arms out of order, an unknown
+ * arm, a built-in step inside a branch, a branch inside itself). Rows naming an unknown arm are drawn at the top. A branch
+ * with no rows yet is drawn where `anchors` puts it (the position of the entry it goes before), else at the end.
+ */
+export function structuredBranchTree(entries: readonly StructuredSequenceEntry[], rowArm: (rowIndex: number) => string | undefined,
+  branches: readonly StructuredBranch[]): { nodes: StructuredBranchNode[]; issues: string[] } {
+  const issues: string[] = [];
+  const arms = structuredBranchArms(branches);
+  const known = new Set(branches.map((branch) => branch.id));
+  for (const branch of branches) {
+    if (branch.in && !arms.has(branch.in)) issues.push(`A branch sits in a path that does not exist (${branch.id}).`);
+    if (branch.in && structuredBranchPath(branches, branch.in).some((arm) => arms.get(arm)!.branch.id === branch.id)) issues.push(`A branch sits inside itself (${branch.id}).`);
+  }
+  const root: StructuredBranchNode[] = [];
+  // The open arms, outermost first: each with the node list rows go into.
+  const open: Array<{ arm: string; branch: string; nodes: StructuredBranchNode[] }> = [];
+  const closed = new Set<string>();
+  const block = new Map<string, Extract<StructuredBranchNode, { kind: 'branch' }>>();
+  const target = () => open.at(-1)?.nodes ?? root;
+  entries.forEach((entry, position) => {
+    let path = entry.kind === 'row' ? structuredBranchPath(branches, rowArm(entry.index)) : [];
+    if (entry.kind === 'row' && rowArm(entry.index) && !path.length) issues.push(`Row ${entry.index + 1} names a path that does not exist.`);
+    // A built-in step is in no path: it closes every open branch (one between the rows of a path splits it, which the
+    // check below reports as rows apart).
+    // Close the arms this entry is not in.
+    let keep = 0;
+    while (keep < open.length && keep < path.length && open[keep]!.arm === path[keep]) keep++;
+    while (open.length > keep) {
+      const done = open.pop()!;
+      const stillInBranch = keep < path.length && path.length > open.length && arms.get(path[open.length]!)?.branch.id === done.branch;
+      if (!stillInBranch) closed.add(done.branch);
+      else {
+        // The next arm of the same branch: it must come later in the branch's order.
+        const branch = arms.get(path[open.length]!)!.branch;
+        const order = structuredBranchArmIds(branch);
+        if (order.indexOf(path[open.length]!) < order.indexOf(done.arm)) issues.push(`The paths of a branch are out of order (${branch.id}).`);
+      }
+    }
+    // Open the arms the entry is in.
+    for (let depth = open.length; depth < path.length; depth++) {
+      const arm = path[depth]!;
+      const branch = arms.get(arm)!.branch;
+      let node = block.get(branch.id);
+      if (!node || closed.has(branch.id)) {
+        if (closed.has(branch.id)) { issues.push(`The rows of a branch are apart (${branch.id}).`); closed.delete(branch.id); }
+        node = { kind: 'branch', branch, arms: structuredBranchArmIds(branch).map((id) => ({ id, otherwise: id === branch.otherwise?.id, nodes: [] })) };
+        block.set(branch.id, node);
+        target().push(node);
+      }
+      open.push({ arm, branch: branch.id, nodes: node.arms.find((candidate) => candidate.id === arm)!.nodes });
+    }
+    target().push({ kind: 'entry', position, entry });
+  });
+  // Branches with no rows at all: drawn inside their arm, or at the end.
+  for (const branch of branches) {
+    if (block.has(branch.id) || !known.has(branch.id)) continue;
+    const node: StructuredBranchNode = { kind: 'branch', branch, arms: structuredBranchArmIds(branch).map((id) => ({ id, otherwise: id === branch.otherwise?.id, nodes: [] })) };
+    block.set(branch.id, node);
+    const parent = branch.in ? block.get(arms.get(branch.in)?.branch.id ?? '')?.arms.find((arm) => arm.id === branch.in) : undefined;
+    (parent?.nodes ?? root).push(node);
+  }
+  if (branches.length > STRUCTURED_BRANCH_LIMITS.branches) issues.push(`At most ${STRUCTURED_BRANCH_LIMITS.branches} branches.`);
+  return { nodes: root, issues: [...new Set(issues)] };
+}
+
+/**
+ * One step of an entry at `position` among branches. A row next to a row of the same path swaps with it (`swap`, as
+ * without branches); at the edge of its path it crosses into the neighbouring path or out of the branch, and next to a
+ * branch it enters that branch's nearest path (`arm`: the row's new path, its place unchanged). A built-in step next to
+ * a branch jumps over the whole branch (`jump`: that many single steps). Undefined where nothing moves.
+ */
+export function structuredBranchStep(entries: readonly StructuredSequenceEntry[], rowArm: (rowIndex: number) => string | undefined,
+  branches: readonly StructuredBranch[], position: number, delta: -1 | 1):
+  { kind: 'swap' } | { kind: 'arm'; arm: string | undefined } | { kind: 'jump'; steps: number } | undefined {
+  const entry = entries[position];
+  if (!entry) return undefined;
+  const pathOf = (at: number) => {
+    const found = entries[at];
+    return found?.kind === 'row' ? structuredBranchPath(branches, rowArm(found.index)) : [];
+  };
+  const own = pathOf(position);
+  const neighbour = entries[position + delta];
+  if (entry.kind === 'builtIn') {
+    if (!neighbour) return undefined;
+    if (!pathOf(position + delta).length) return { kind: 'swap' };
+    let steps = 0;
+    while (entries[position + delta * (steps + 1)] && pathOf(position + delta * (steps + 1)).length) steps++;
+    return entries[position + delta * (steps + 1)] || delta === 1 || steps ? { kind: 'jump', steps } : undefined;
+  }
+  const next = neighbour ? pathOf(position + delta) : [];
+  const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((arm, index) => arm === b[index]);
+  if (neighbour && same(own, next)) return { kind: 'swap' };
+  if (neighbour && next.length > own.length && own.every((arm, index) => next[index] === arm)) return { kind: 'arm', arm: next[own.length] };
+  if (!own.length) return undefined;
+  const arms = structuredBranchArms(branches);
+  const last = own.at(-1)!;
+  const order = structuredBranchArmIds(arms.get(last)!.branch);
+  const beside = order[order.indexOf(last) + delta];
+  return { kind: 'arm', arm: beside ?? own.at(-2) };
+}
+
+/**
+ * Where a row goes to join a path at its end (`arm`; undefined: outside every branch, right after the outermost branch
+ * the row `from` is in, else at the end). Positions are in `entries`; the slot is before the entry now at that place.
+ */
+export function structuredBranchArmSlot(entries: readonly StructuredSequenceEntry[], rowArm: (rowIndex: number) => string | undefined,
+  branches: readonly StructuredBranch[], arm: string | undefined, from?: number | undefined): number {
+  const pathOf = (entry: StructuredSequenceEntry) => entry.kind === 'row' ? structuredBranchPath(branches, rowArm(entry.index)) : [];
+  if (!arm) {
+    const outer = from === undefined ? undefined : pathOf(entries[from]!)[0];
+    if (!outer) return entries.length;
+    const branch = structuredBranchArms(branches).get(outer)!.branch;
+    const inBranch = new Set(structuredBranchArmIds(branch));
+    let end = -1;
+    entries.forEach((entry, position) => { if (inBranch.has(pathOf(entry)[0] ?? '')) end = position; });
+    return end + 1;
+  }
+  const target = structuredBranchPath(branches, arm);
+  if (!target.length) return entries.length;
+  const arms = structuredBranchArms(branches);
+  // The end of this path, else the end of the paths before it in its branch, else where the branch starts, else the
+  // end of the path the branch sits in.
+  const at = (path: readonly string[], depth: number) => path.length > depth && arms.get(path[depth]!)!.branch.id === arms.get(target[depth]!)!.branch.id
+    && path.slice(0, depth).every((value, index) => value === target[index]);
+  const order = structuredBranchArmIds(arms.get(arm)!.branch);
+  const depth = target.length - 1;
+  let end = -1; let start = -1;
+  entries.forEach((entry, position) => {
+    const path = pathOf(entry);
+    if (!at(path, depth)) return;
+    if (start < 0) start = position;
+    if (order.indexOf(path[depth]!) <= order.indexOf(arm)) end = position;
+  });
+  if (end >= 0) return end + 1;
+  if (start >= 0) return start;
+  return depth ? structuredBranchArmSlot(entries, rowArm, branches, target[depth - 1]) : structuredBranchArmSlot(entries, rowArm, branches, undefined, undefined);
 }

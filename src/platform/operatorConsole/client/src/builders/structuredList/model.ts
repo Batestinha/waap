@@ -517,7 +517,9 @@ export interface BuiltInStepState {
  */
 export function sequenceStates(rows: Item[], item: StructuredItem | undefined, variables: readonly TemplateConditionVariable[], sample: SampleEvent,
   rules: (row: Item) => Array<{ label: string; condition: string }> = () => [],
-  sequence?: { entries: readonly StructuredSequenceEntry[]; provides(id: string): readonly string[] }): { rows: StepState[]; builtIns: Map<string, BuiltInStepState> } {
+  sequence?: { entries: readonly StructuredSequenceEntry[]; provides(id: string): readonly string[];
+    /** Core API 0.3.87: the condition of the branch paths around a row ('' or undefined: none). */
+    gate?(row: Item): string | undefined }): { rows: StepState[]; builtIns: Map<string, BuiltInStepState> } {
   const conditionField = item?.fields.find((field) => field.kind === 'condition');
   const providedToken = item?.provides && 'variable' in item.provides ? item.provides.variable : undefined;
   const { conditionValues } = sampleContext(variables, sample);
@@ -551,6 +553,8 @@ export function sequenceStates(rows: Item[], item: StructuredItem | undefined, v
       try { return { ...rule, holds: evaluateTemplatePredicate(parseTemplatePredicate(rule.condition), values) }; } catch { return { ...rule, holds: true }; }
     });
     if (builtIn.some((rule) => !rule.holds)) skipped = true;
+    const gate = sequence?.gate?.(row);
+    if (gate) { try { if (!evaluateTemplatePredicate(parseTemplatePredicate(gate), values)) skipped = true; } catch { /* drawn as an issue of the branch */ } }
     if (skipped && providedToken) {
       const token = String(structuredGet(row, providedToken) ?? '');
       if (token) values[token] = undefined;

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { App, Button, Card, Collapse, ConfigProvider, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
@@ -51,6 +51,11 @@ export interface StructuredEditorContextValue {
   loadingFields?: boolean;
   pendingAnswers?: CapabilityVariable[];
   pendingFields?: Capabilities;
+  /**
+   * 12-11: while a refresh is pending, the last data of fields the current answer has nothing for. A field drawn from it
+   * keeps its place and size but is disabled: nothing can be chosen from held data.
+   */
+  heldFields?: Capabilities;
   retryFields?: () => void;
   revealField?(key: string): void;
   /** Issues by capabilityKey(dataPath). */
@@ -174,6 +179,38 @@ function useReveal(key: string) {
   return element;
 }
 
+const FOCUSABLE = '[contenteditable], textarea, input, button, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * 12-11: a field disabled while its data refreshes gives focus back to the same control when it is enabled again (disabling
+ * a focused control drops its focus). Focus the operator moved elsewhere in the meantime stays where it is.
+ */
+export function useHeldFocus(element: RefObject<HTMLElement | null>, held: boolean) {
+  const focused = useRef<number | undefined>(undefined);
+  const holding = useRef(held);
+  holding.current = held;
+  const wasHeld = useRef(held);
+  useLayoutEffect(() => {
+    if (wasHeld.current === held) return;
+    wasHeld.current = held;
+    const index = focused.current;
+    const root = element.current;
+    if (held || index === undefined || !root) return;
+    const active = root.ownerDocument.activeElement;
+    if (active && active !== root.ownerDocument.body && !root.contains(active)) { focused.current = undefined; return; }
+    if (active && root.contains(active)) return;
+    root.querySelectorAll<HTMLElement>(FOCUSABLE)[index]?.focus({ preventScroll: true });
+  }, [held]);
+  return {
+    onFocusCapture: (event: FocusEvent<HTMLElement>) => {
+      const index = element.current ? [...element.current.querySelectorAll(FOCUSABLE)].indexOf(event.target) : -1;
+      focused.current = index >= 0 ? index : undefined;
+    },
+    // A blur to nowhere while held is the disabling itself: remember the control.
+    onBlurCapture: (event: FocusEvent<HTMLElement>) => { if (!holding.current || event.relatedTarget) focused.current = undefined; }
+  };
+}
+
 export function FieldEditor(props: FieldProps): ReactElement | null {
   const editor = useEditor();
   const { field } = props;
@@ -183,6 +220,13 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
   const dataPath: Path = field.shared ? field.path.split('.') : [...props.textPath, ...field.path.split('.')];
   const key = capabilityKey(dataPath);
   const element = useReveal(key);
+  const textKey = capabilityKey([...dataPath, '$text']);
+  // Held data: shown in place, disabled, until the field's own data arrives.
+  const heldKey = field.kind === 'template' ? textKey : key;
+  const held = !editor.capabilities.has(heldKey) && Boolean(editor.heldFields?.has(heldKey))
+    && (field.kind === 'template' || field.kind === 'condition' || field.kind === 'option-values'
+      || (field.kind === 'variable' && !editor.pendingFields?.has(key)));
+  const focusKeeper = useHeldFocus(element, held);
   if (!fieldVisible(field, value)) return null;
   const issues = editor.issues.get(key);
   const role = props.roleBindings?.fields.find(f => f.rowRole?.flagPath === field.path);
@@ -197,16 +241,16 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
   const label = <Typography.Text strong>{field.label}{sharedTag ? <> {sharedTag}</> : null}</Typography.Text>;
   const help = field.help ? <Typography.Text type="secondary">{field.help}</Typography.Text> : null;
   const fixed = Boolean(field.fixedOnceSaved && props.saved) || Boolean(field.shared && !editor.shared?.owner(field.path));
-  const wrap = (children: ReactElement) => <div ref={element} className={`structured-field${issues?.length ? ' has-issue' : ''}`} data-field-path={key}>
+  const wrap = (children: ReactElement) => <div ref={element} className={`structured-field${issues?.length ? ' has-issue' : ''}${held ? ' is-held' : ''}`}
+    data-field-path={key} {...(held ? { 'aria-busy': true } : {})} {...focusKeeper}>
     {children}<FieldIssues issues={issues} /></div>;
   if (field.kind === 'list' && field.item) return wrap(<ListEditor {...props} item={field.item} />);
   if (field.kind === 'template') {
     // Leaving the editor commits its last value again. Keep existing validation feedback on an unchanged commit.
-    const textKey = capabilityKey([...dataPath, '$text']);
-    const caps = editor.capabilities.get(textKey) ?? editor.pendingFields?.get(textKey);
+    const caps = editor.capabilities.get(textKey) ?? (held ? editor.heldFields?.get(textKey) : undefined) ?? editor.pendingFields?.get(textKey);
     return wrap(<Space direction="vertical" size={4} className="full-width">
       {sharedTag}
-      <BuilderTokenTemplateInput label={field.label} value={stringValue(current)} variables={caps?.variables ?? []} multiline disabled={fixed}
+      <BuilderTokenTemplateInput label={field.label} value={stringValue(current)} variables={caps?.variables ?? []} multiline disabled={fixed || held}
         templateDialect={caps?.dialect ?? 'conditional-values-v2'} {...(caps?.mentions ? { mentions: caps.mentions } : {})}
         {...(caps?.activation ? { templateActivation: caps.activation } : {})} {...(caps?.maxLength ? { maxLength: caps.maxLength } : {})}
         {...(caps?.surface ? { surface: caps.surface } : {})} {...(caps?.integrationSets ? { integrationSets: caps.integrationSets } : {})}
@@ -215,12 +259,13 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     </Space>);
   }
   if (field.kind === 'condition') {
-    const variables = editor.capabilities.get(key)?.variables;
-    return wrap(<ConditionField label={field.label} help={field.help} value={stringValue(current)} variables={variables} pendingAnswers={editor.pendingAnswers} onChange={set} />);
+    const variables = editor.capabilities.get(key)?.variables ?? (held ? editor.heldFields?.get(key)?.variables : undefined);
+    return wrap(<ConditionField label={field.label} help={field.help} value={stringValue(current)} variables={variables} held={held}
+      pendingAnswers={editor.pendingAnswers} onChange={set} />);
   }
   if (field.kind === 'variable') {
-    const pending = !editor.capabilities.has(key) && editor.pendingFields?.has(key);
-    const caps = editor.capabilities.get(key) ?? editor.pendingFields?.get(key);
+    const pending = !editor.capabilities.has(key) && (editor.pendingFields?.has(key) || held);
+    const caps = editor.capabilities.get(key) ?? editor.pendingFields?.get(key) ?? (held ? editor.heldFields?.get(key) : undefined);
     const offered = variableChoices(field, caps?.variables ?? []);
     const chosen = stringValue(current);
     const options = offered.map(variable => ({ value: variable.token, label: variable.label,
@@ -239,7 +284,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
       {picker ? <>{label}
         <Select aria-label={field.label} {...(selectedOption ? { title: selectedOption.title, value: selectedOption.value } : {})} allowClear showSearch
           filterOption={(query, option) => (option?.search ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())}
-          placeholder={caps?.placeholder ?? field.placeholder ?? 'Choose a variable'} disabled={fixed || Boolean(pending && offered.every(variable => variable.token === chosen))} options={options}
+          placeholder={caps?.placeholder ?? field.placeholder ?? 'Choose a variable'} disabled={fixed || held || Boolean(pending && offered.every(variable => variable.token === chosen))} options={options}
           onChange={(next?: string) => set(next ?? '')} />
         {help}</> : null}
       {preview ? <details className="structured-choice-preview">
@@ -251,7 +296,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     </div>);
   }
   if (field.kind === 'option-values' && field.variablePath) {
-    return wrap(<OptionValuesEditor {...props} dataPath={dataPath} label={label} help={help} />);
+    return wrap(<OptionValuesEditor {...props} dataPath={dataPath} label={label} help={help} held={held} />);
   }
   if (field.kind === 'permission' && field.action) {
     const action = structuredTemplate(field.action, value);
@@ -303,9 +348,11 @@ export function conditionSource(predicate: TemplatePredicate): string {
 
 /** v2 `condition`: "Always", or a condition over earlier answers built with the console's rule editor; raw text on demand. */
 export function ConditionField(props: { label: string; help?: string | undefined; value: string; variables?: readonly CapabilityVariable[] | undefined;
+  /** 12-11: `variables` are this field's last ones, held while its own refresh: the rules are drawn in place, disabled. */
+  held?: boolean | undefined;
   pendingAnswers?: readonly CapabilityVariable[] | undefined; onChange(value: string): void; alwaysLabel?: string | undefined }): ReactElement {
   const [raw, setRaw] = useState(false);
-  const pending = props.variables === undefined && props.pendingAnswers !== undefined;
+  const pending = Boolean(props.held) || (props.variables === undefined && props.pendingAnswers !== undefined);
   const variables = [...(props.variables ?? props.pendingAnswers ?? [])];
   const parsed = useMemo(() => {
     if (!props.value.trim()) return undefined;
@@ -365,10 +412,12 @@ function RenameValue(props: FieldProps & { from: string }): ReactElement {
  * Core API 0.3.80 `option-values`: a text for each answer of the variable the sibling `variablePath` names (its options
  * from this field's capabilities). Stored as [{ option, template }]; a row whose answer is gone is shown so it can go.
  */
-function OptionValuesEditor(props: FieldProps & { dataPath: Path; label: ReactElement; help: ReactElement | null }): ReactElement {
+function OptionValuesEditor(props: FieldProps & { dataPath: Path; label: ReactElement; help: ReactElement | null; held: boolean }): ReactElement {
   const editor = useEditor();
   const token = stringValue(structuredGet(props.value, props.field.variablePath!));
-  const variable = (editor.capabilities.get(capabilityKey(props.dataPath))?.variables ?? []).find((candidate) => candidate.token === token);
+  // Held (12-11): the last answers stay on screen, disabled, until this field's own data arrives.
+  const lookup = (key: string) => editor.capabilities.get(key) ?? (props.held ? editor.heldFields?.get(key) : undefined);
+  const variable = (lookup(capabilityKey(props.dataPath))?.variables ?? []).find((candidate) => candidate.token === token);
   const answers = variableAnswers(variable);
   const rows = asArray(structuredGet(props.value, props.field.path)).map(asRecord);
   const set = (next: JsonRecord[]) => props.onChange(structuredSet(props.value, props.field.path, next));
@@ -387,18 +436,18 @@ function OptionValuesEditor(props: FieldProps & { dataPath: Path; label: ReactEl
       : !answers.length ? <Typography.Text type="secondary">{variable ? `{${token}} has no fixed answers.` : `{${token}} is not a variable here.`}</Typography.Text>
       : answers.map((answer, index) => {
         const at = textOf(answer.value);
-        const caps = editor.capabilities.get(capabilityKey([...props.dataPath, at >= 0 ? at : rows.length, 'template', '$text']))
-          ?? editor.capabilities.get(capabilityKey([...props.dataPath, '$text']));
+        const caps = lookup(capabilityKey([...props.dataPath, at >= 0 ? at : rows.length, 'template', '$text']))
+          ?? lookup(capabilityKey([...props.dataPath, '$text']));
         return <div key={keys[index]} className="structured-option-value">
           <BuilderTokenTemplateInput label={`When ${variable?.label ?? token} is ${answer.label}`} value={at >= 0 ? stringValue(rows[at]!.template) : ''}
-            variables={caps?.variables ?? []} templateDialect={caps?.dialect ?? 'conditional-values-v2'}
+            variables={caps?.variables ?? []} templateDialect={caps?.dialect ?? 'conditional-values-v2'} disabled={props.held}
             {...(caps?.activation ? { templateActivation: caps.activation } : {})} {...(caps?.maxLength ? { maxLength: caps.maxLength } : {})}
             onChange={(text: string) => write(answer.value, text)} onCommit={(text: string) => write(answer.value, text)} />
         </div>;
       })}
     {stale.map(({ row, index }) => <Space key={`stale-${index}`} wrap className="structured-option-value is-stale">
       <Typography.Text type="warning">"{stringValue(row.template)}" was for {stringValue(row.option)}, no longer an answer.</Typography.Text>
-      <Button size="small" danger icon={<Trash2 size={14} />} onClick={() => set(rows.filter((_row, candidate) => candidate !== index))}>Remove</Button>
+      <Button size="small" danger icon={<Trash2 size={14} />} disabled={props.held} onClick={() => set(rows.filter((_row, candidate) => candidate !== index))}>Remove</Button>
     </Space>)}
   </Space>;
 }
@@ -463,7 +512,9 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
     {props.field.help ? <Typography.Text type="secondary">{props.field.help}</Typography.Text> : null}
     {rows.map((row, index) => {
       const rowId = String(structuredGet(row, props.item.idPath) ?? '');
-      const badges = summaryBadges(props.item, row, (source) => editor.describeCondition(source, editor.capabilities.get(capabilityKey([...props.textPath, ...props.field.path.split('.'), index, ...(props.item.fields.find((f) => f.kind === 'condition')?.path.split('.') ?? [])]))?.variables));
+      const conditionKey = capabilityKey([...props.textPath, ...props.field.path.split('.'), index, ...(props.item.fields.find((f) => f.kind === 'condition')?.path.split('.') ?? [])]);
+      const badges = summaryBadges(props.item, row, (source) => editor.describeCondition(source,
+        (editor.capabilities.get(conditionKey) ?? editor.heldFields?.get(conditionKey))?.variables));
       return <Card key={keys[index]} size="small" title={<Space wrap size={4}>
         <span>{String(structuredGet(row, props.item.labelPath) || rowId || `${props.item.noun} ${index + 1}`)}</span>
         {badges.map((badge) => <Tag key={badge}>{badge}</Tag>)}</Space>}
