@@ -271,6 +271,9 @@ describe('safe delete', () => {
     const signatureOf = (draft: Item) => structureSignature(draft, fieldSites(layout, draft, 0, 'eventProfiles'));
     expect(signatureOf(renamed)).not.toBe(signatureOf(picker));
     expect(renamed.questions[0]?.key).toBe('region');
+    const scopeOf = (draft: Item) => structureSignature(draft, fieldSites(layout, draft, 0, 'eventProfiles'), false);
+    expect(scopeOf(renamed)).toBe(scopeOf(picker));
+    expect(scopeOf({ ...renamed, questions: [{ ...renamed.questions[0], choiceSource: 'parks' }, renamed.questions[1]] })).not.toBe(scopeOf(renamed));
     expect(renamed.questions[1]?.choiceParent).toBe('region');
     expect(signatureOf({ ...renamed, poll: { titleTemplate: 'New poll wording' } })).toBe(signatureOf(renamed));
     const more = profile(); ((more.questions as Item[])[0]!.choices as Item[]).push({ id: 'Run', label: 'Corrida' });

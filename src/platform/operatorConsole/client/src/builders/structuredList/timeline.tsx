@@ -184,20 +184,6 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
   const timelines = view.timelines ?? [{ id: 'timeline', title: '', stages }];
   const base: Path = [props.configPath, props.itemIndex];
   const sampleVariables = props.sampleVariables ?? props.variables;
-  const questionTokens = () => {
-    const tokens = new Set<string>();
-    for (const stage of stages) {
-      const list = stepItem(stage);
-      if (!stage.steps || !list?.provides || !('variable' in list.provides) || !stageVisible(stage, props.item)) continue;
-      if (stage.enabledPath && structuredGet(props.item, stage.enabledPath) !== true) continue;
-      const { states } = evaluatedSteps(stage, list, props.item, stages, sampleVariables, props.sample);
-      for (const { row, skipped } of states?.rows ?? []) {
-        const token = structuredGet(row, list.provides.variable);
-        if (!skipped && typeof token === 'string') tokens.add(token);
-      }
-    }
-    return tokens;
-  };
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets ?? [];
   const source = previewSource(props.item, base, props.capabilities, props.variables, props.sample, undefined, variableSets);
   const selected = selectedStage(props.layout, props.item, props.selection);
@@ -217,7 +203,7 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
         </div>)}
       </section> : null}
       <SampleEventBar key={JSON.stringify([props.itemIndex, structuredGet(props.item, props.layout.item.idPath)])}
-        variables={sampleVariables} questions={questionTokens} sample={props.sample} onChange={props.onSample}
+        variables={sampleVariables} questions={() => sampleQuestions(stages, props.item, sampleVariables, props.sample)} sample={props.sample} onChange={props.onSample}
         refreshing={props.refreshingSample} pendingSample={props.pendingSample} />
       <div className={`structured-timeline-split${narrow ? ' is-narrow' : ''}`}>
         <div className="structured-timeline-column">
@@ -245,6 +231,21 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
 
 function stepItem(stage: StructuredStage): StructuredItem | undefined {
   return stage.steps ? stage.fields.find((field) => field.path === stage.steps!.list && field.kind === 'list')?.item : undefined;
+}
+
+export function sampleQuestions(stages: readonly StructuredStage[], item: Item, variables: readonly CapabilityVariable[], sample: SampleEvent) {
+  const tokens = new Set<string>();
+  for (const stage of stages) {
+    const list = stepItem(stage);
+    if (!stage.steps || !list?.provides || !('variable' in list.provides) || !stageVisible(stage, item)) continue;
+    if (stage.enabledPath && structuredGet(item, stage.enabledPath) !== true) continue;
+    const { states } = evaluatedSteps(stage, list, item, stages, variables, sample);
+    for (const { row, skipped } of states?.rows ?? []) {
+      const token = structuredGet(row, list.provides.variable);
+      if (!skipped && typeof token === 'string') tokens.add(token);
+    }
+  }
+  return tokens;
 }
 
 function evaluatedSteps(stage: StructuredStage, list: StructuredItem | undefined, item: Item, stages: readonly StructuredStage[],

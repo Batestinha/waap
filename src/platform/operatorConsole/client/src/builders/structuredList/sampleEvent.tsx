@@ -55,8 +55,8 @@ export function SampleEventBar(props: SampleProps & {
         return variable ? <SampleField key={token} {...props} variable={variable} question /> : null;
       })}</div>
       {options.length ? <div className="structured-sample-extra">
-        <Select aria-label="Other sample fields" placeholder="Find another sample field" showSearch allowClear
-          optionFilterProp="search" options={options} value={selected?.token ?? null} onChange={setField}
+        <Select<string | null> aria-label="Other sample fields" placeholder="Find another sample field" showSearch allowClear
+          optionFilterProp="search" options={options} value={selected?.token ?? null} onChange={next => setField(next ?? undefined)}
           optionRender={option => <div className="structured-sample-option">{option.label}<small>{option.value}</small></div>} />
         {selected ? <SampleField key={selected.token} {...props} variable={selected} /> : null}
       </div> : null}

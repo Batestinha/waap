@@ -145,7 +145,7 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
         props.onChanged();
       }
     } catch (error) {
-      message.error(errorMessage(error));
+      if (!options.inlineSaveErrors) message.error(errorMessage(error));
       throw error;
     }
     });
@@ -254,11 +254,11 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
           window.setTimeout(() => document.getElementById(`${row.text ? 'text' : 'control'}-${row.value}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);
         }} />
       <PluginRelatedActions actions={relatedActions} scopeId={props.scopeId} runAction={props.runAction} />
-      {translationControlId ? <TextTranslationNotice controlId={translationControlId} runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId}
-        onTranslated={() => { props.reloadControls(); }} /> : null}
       {tabItems.length > 1 ? <Tabs className="plugin-config-tabs" tabPosition={phone ? 'top' : 'left'} items={tabItems} activeKey={activeTab} onChange={key => {
         const next = new URLSearchParams(settingsParams); next.set('section', key); next.delete('text'); setSettingsParams(next, { replace: true });
       }} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
+      {translationControlId ? <TextTranslationNotice controlId={translationControlId} runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId}
+        onTranslated={() => { props.reloadControls(); }} /> : null}
     </Space>
   </ConfiguredTextContext.Provider>;
 }

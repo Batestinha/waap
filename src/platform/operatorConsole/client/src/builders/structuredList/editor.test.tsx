@@ -10,7 +10,7 @@ import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
 import { rowFieldSections, StructuredEditorContext, type StructuredEditorContextValue } from './fields';
 import { preserveRowAnchor, rowScrollPositions } from './rowPage';
-import { inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
+import { sampleQuestions, inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
 
 it('restores a phone question through its scrollable panel and document, skipping overflowing visible wrappers', () => {
   const doc = { scrollingElement: null as HTMLElement | null, defaultView: { getComputedStyle: (node: { overflowY: string }) => node } };
@@ -80,6 +80,17 @@ const questions = (item: Item) => item.questions as Item[];
 
 beforeAll(() => vi.stubGlobal('React', React));
 afterAll(() => vi.unstubAllGlobals());
+
+it('shows only questions reached by the sample, in conversation order', () => {
+  if (layout.view.kind !== 'timeline') throw Error('Expected timeline');
+  const variables = [
+    { token: 'style', label: 'Type', valueType: 'enum' as const, options: [{ value: 'Hike', label: 'Hike' }, { value: 'Travel', label: 'Travel' }] },
+    { token: 'place', label: 'Place' }, { token: 'providerFlag', label: 'Provider flag', valueType: 'boolean' as const }
+  ];
+  const tokens = (style: string) => [...sampleQuestions(layout.view.stages, profile(), variables, { style: { value: style, available: true } })];
+  expect(tokens('Hike')).toEqual(['style', 'date']);
+  expect(tokens('Travel')).toEqual(['style', 'date', 'place', 'bus']);
+});
 
 describe('removing a choice or a question (12-09 safe delete)', () => {
   it('rewrites the texts, then applies the operator\'s choice for a condition that could never hold', () => {

@@ -13,6 +13,7 @@ import { StructuredListEditor } from './StructuredListEditor';
 import { PictureBuilder } from './PictureBuilder';
 
 export interface OperatorControlBuilderSaveOptions {
+  inlineSaveErrors?: boolean;
   fieldEdit?: { controlId: string; fieldPath: Array<string | number>; fieldGuards?: Array<{ path: Array<string | number>; expectedValue: string }>; translateFromSource?: boolean; sourceLocale?: string; expectedValue: unknown; value: unknown } | undefined;
   reloadControls?: boolean | undefined;
   changedConfigPaths?: readonly string[] | undefined;
