@@ -94,7 +94,7 @@ describe('operator WhatsApp boundaries',() => {
     const modules=createDefaultOperatorConsoleModules();
     const original=modules.flatMap(module => module.manifest.pages);
     const pages=modules.map(module => workspacePresentation(module.manifest)).flatMap(module => module.pages);
-    expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','bots','plugins','installation','operations']));
+    expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','native-ui','bots','plugins','installation','operations']));
     expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['chat-archive']);
     // USER 12-11: Chats has no tabs; People and Communities & groups open inside the composer.
     expect(pages.filter(page=>page.workspace?.id === 'whatsapp' && !page.navHidden).map(page=>page.id)).toEqual(['chat-archive']);
