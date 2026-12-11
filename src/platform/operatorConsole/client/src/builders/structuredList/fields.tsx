@@ -57,6 +57,8 @@ export interface StructuredEditorContextValue {
    */
   heldFields?: Capabilities;
   retryFields?: () => void;
+  /** After a server-side action changes a saved item, replace its local draft on the next config refresh. */
+  acceptExternalItemChange?(itemId: string): void;
   revealField?(key: string): void;
   /** Issues by capabilityKey(dataPath). */
   issues: Map<string, DraftIssue[]>;
@@ -399,6 +401,7 @@ function RenameValue(props: FieldProps & { from: string }): ReactElement {
       // ids: the saved item ids from the outer list inwards (e.g. [profileId] for a question key); from/to: the value.
       await api(url, { method: 'POST', bodyJson: { ids: props.parentIds.slice(0, -1).length ? props.parentIds.slice(0, -1) : props.parentIds,
         from: props.from, to: to.trim(), runtimeBindingId: stringValue(editor.builder.context.runtimeBindingId) } });
+      editor.acceptExternalItemChange?.(props.parentIds[0] ?? '');
       message.success(`${props.field.label} renamed.`); setTo(''); editor.builder.onChanged();
     } catch (reason) { message.error(errorMessage(reason)); }
     finally { setBusy(false); }

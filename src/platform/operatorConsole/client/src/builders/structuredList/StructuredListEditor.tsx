@@ -178,12 +178,22 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const baseline = useRef(source);
   // The draft this editor last sent: after its own save, edits made while saving stay and the rest takes the saved value.
   const sent = useRef<Item[] | undefined>(undefined);
+  const pendingExternalItemChange = useRef<string | undefined>(undefined);
   useEffect(() => {
     const before = sent.current ?? baseline.current;
     baseline.current = source;
     sent.current = undefined;
+    const externalItemId = pendingExternalItemChange.current;
+    const externalItemBefore = externalItemId ? before.find((row) => String(structuredGet(row, idPath) ?? '') === externalItemId) : undefined;
+    const externalItemAfter = externalItemId ? source.find((row) => String(structuredGet(row, idPath) ?? '') === externalItemId) : undefined;
+    const adoptedExternalChange = Boolean(externalItemId && externalItemBefore && externalItemAfter
+      && JSON.stringify(externalItemBefore) !== JSON.stringify(externalItemAfter));
+    if (adoptedExternalChange && externalItemId && externalItemAfter) pendingExternalItemChange.current = undefined;
     const next = rebaseItems(draft, before, source, idPath);
-    setDraft(next); setSelected((current) => Math.min(current, Math.max(0, next.length - 1)));
+    const adopted = adoptedExternalChange && externalItemId && externalItemAfter
+      ? next.map((row) => String(structuredGet(row, idPath) ?? '') === externalItemId ? externalItemAfter : row)
+      : next;
+    setDraft(adopted); setSelected((current) => Math.min(current, Math.max(0, adopted.length - 1)));
   }, [source]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(source) || JSON.stringify(sharedDraft) !== JSON.stringify(sharedSource);
   const newEntries = unsavedEntries(draft, source, { idPath, fields: allFields });
@@ -429,6 +439,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
       ...(capabilityError === requestSignature ? { retryFields: () => { setCapabilityError(''); setRetry(n => n + 1); } } : {})
     } : {}),
     revealField: key => setFocus(current => ({ key, nonce: (current?.nonce ?? 0) + 1 })),
+    acceptExternalItemChange: itemId => { if (itemId) pendingExternalItemChange.current = itemId; },
     removeRow: (request) => removeRow(request), describeCondition,
     shared: { values: sharedDraft, noun: layout.item.noun, owner: (path) => sharedFieldControlPath(props, path),
       set: (path, value) => { setError(''); setServerIssues([]); setSharedDraft((current) => structuredSet(current, path, value)); } } };
