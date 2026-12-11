@@ -24,7 +24,7 @@ provenance entry, dependency path, and contract tests.
 ## Shared archive browser
 
 Current: `topomare-archive-ui-0.1.20.0190609af2ce.tgz`, built from Platform
-`cada6ab9` on branch `feat/shared-chat-list-20261211` (the shared chat list: the
+`716fa5a8` (merge of platform #117) (the shared chat list: the
 operator's Chats composer and the members' archive draw the same rows; see
 Archive UI 0.1.20 below).
 
