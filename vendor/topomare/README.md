@@ -29,6 +29,10 @@ operator's Chats composer and the members' archive draw the same rows; see
 Archive UI 0.1.20 below).
 
 SHA-256: `0190609af2ce7a31bb6ee211c38bc971b0ebfccd2b3a5eba99f50048e2e784ed`.
+
+`archive-ui.json` records the same tarball, SHA-256 and full platform commit. WABP's release tools
+(`wabp-maintainers/archive_ui_lockstep.py`) refuse a WABP release whose archive-ui differs from the one the live
+platform serves to the members' archive: release the platform first, then WABP.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 
