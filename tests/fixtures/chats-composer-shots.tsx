@@ -3,6 +3,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App, ConfigProvider } from 'antd';
 import { consoleTheme } from '../../src/platform/operatorConsole/client/src/app/consoleTheme';
+import { WhatsAppWebOverlayProvider } from '../../src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AccountContextProvider } from '../../src/platform/operatorConsole/client/src/app/AccountContext';
 import { OperatorLayout } from '../../src/platform/operatorConsole/client/src/layout/OperatorLayout';
@@ -20,7 +21,8 @@ const raw = [
   { id: 'crews', path: '/bot/crews', title: 'Bot crews', navLabel: 'Bot crews', renderer: 'crews', runtimeContext: 'hidden' },
   { id: 'platform-language', path: '/platform/language', title: 'Language', navLabel: 'Language', renderer: 'language', runtimeContext: 'single-required' },
   { id: 'whatsapp-accounts-providers', path: '/platform/whatsapp-accounts-providers', title: 'Account settings', navLabel: 'Account settings', navHidden: true,
-    accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' }, apiPath: '/api/v1/accounts', runtimeContext: 'hidden' }
+    accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' }, apiPath: '/api/v1/accounts', runtimeContext: 'hidden', renderer: 'whatsAppAccountsProviders' },
+  { id: 'whatsapp-web', path: '/platform/whatsapp-web', title: 'Native UI', navLabel: 'Native UI', renderer: 'whatsAppWeb', runtimeContext: 'single-required' }
 ].map((page, order) => ({ order, description: '', ...page }));
 const pages: any = workspacePresentation({ id: 'fixture', pages: raw } as any).pages;
 const manifest: any = { product: { name: 'WABP', version: 'fixture' }, modules: [{ id: 'fixture', pages, actions: [] }], navigation: {} };
@@ -211,9 +213,22 @@ const accountsData = (() => {
     attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
     chatActions: true, contactActions: true });
   if (path === '/api/v1/whatsapp/native-controls') return ok({ controls: [] });
+  if (path === '/api/v1/whatsapp-web/status') return ok(webStatus);
+  if (path === '/api/v1/whatsapp-web/compatibility-target') return ok({ targets: [] });
+  if (path === '/api/v1/whatsapp-web/compatibility') return ok({ installed: { revision: 'c3a4f1e09b2d7a55', consoleRevision: null } });
+  if (path.startsWith('/api/v1/primary-device/workspace-link')) return ok({ link: null });
   if (path === '/api/v1/whatsapp/chat-actions') return ok({ muted: false, archived: false, pinned: false, disappearingSeconds: 0 });
   return ok({});
 };
+
+const webStatus = { state: 'running', running: true, starting: false, whatsAppSessionId: 'mara', activeWhatsAppSessionId: 'mara', viewerCount: 1, controllerViewerId: null,
+  interactiveSurface: null, lastFrameAt: new Date(Date.now() - 4000).toISOString(), lastError: null, url: 'https://web.whatsapp.com/', title: 'WhatsApp',
+  profilePath: '/app/data/operator-console-whatsapp-web/mara', expectedAccountWid: '351910000101@s.whatsapp.net', expectedAccountPhoneNumber: '+351 910 000 101',
+  observedWid: '351910000101@s.whatsapp.net', identityStatus: 'matched', settings: { overlayEnabled: true, defaultMode: 'view_only' }, display: 'web',
+  choices: { primary: { open: false, view: true, interact: true, recommended: false, notice: null }, linkedDevice: { open: true, view: true, interact: true, recommended: true, notice: null } } };
+// A visit that came from the floating window's "Open in Native UI": the page and window it left.
+if (new URLSearchParams(location.search).get('from') === 'bubble') sessionStorage.setItem('operator-console.native-ui.bubble-return.v1',
+  JSON.stringify({ path: '/chats?runtimeBindingId=mara&chatId=walk-sat%40g.us', label: 'Chats', runtimeBindingId: 'mara', overlay: { x: 980, y: 140, width: 398, height: 760, minimized: false, layout: 'phone' } }));
 
 createRoot(document.getElementById('root')!).render(<ConfigProvider theme={consoleTheme}><App><BrowserRouter>
   <FixtureRuntime /></BrowserRouter></App></ConfigProvider>);
@@ -222,7 +237,7 @@ function FixtureRuntime() {
   const [selected, setSelected] = React.useState(new URLSearchParams(location.search).get('runtimeBindingId') ?? 'mara');
   const runtimeContext: any = { state: { bots, counts: { total: bots.length, running: bots.filter(bot => bot.running).length } }, selectedRuntimeBindingId: selected, setSelectedRuntimeBindingId: setSelected, reload: async () => { }, loading: false };
   return <AccountContextProvider pages={pages} runtimeContext={runtimeContext} refreshKey={0} onAuthLost={() => { }}>{selectedRuntime =>
-    <OperatorLayout manifest={manifest} pages={pages} runtimeContext={selectedRuntime} refresh={() => { }} logout={() => { }}><Routes>
+    <OperatorLayout manifest={manifest} pages={pages} runtimeContext={selectedRuntime} refresh={() => { }} logout={() => { }}><WhatsAppWebOverlayProvider runtimeContext={selectedRuntime} pages={pages}><Routes>
       <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={0} runtimeContext={selectedRuntime} onAuthLost={() => { }} />} />
-    </Routes></OperatorLayout>}</AccountContextProvider>;
+    </Routes></WhatsAppWebOverlayProvider></OperatorLayout>}</AccountContextProvider>;
 }

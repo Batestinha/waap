@@ -4398,3 +4398,6 @@ button.m-row-main { cursor:pointer; }
 .plugin-settings-rows dd { margin:0; display:flex; flex-direction:column; }
 .plugin-settings-rows small { color:var(--m-text-muted); font-size:12px; }
 .crew-bar-all.ant-btn { position:sticky; right:0; box-shadow:-14px 0 12px -4px var(--m-surface); }
+/* Native UI workspace (USER 12-11): the way back to the page the floating window was opened from. */
+.native-ui-back { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; margin-bottom:10px; border:1px solid var(--m-border); border-radius:var(--m-radius); background:var(--m-surface-2); }
+.whatsapp-web-window-control.workspace { color:var(--m-accent); }

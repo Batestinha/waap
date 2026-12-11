@@ -3,6 +3,7 @@ import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorCo
 const workspaces = {
   whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'whatsapp', order: 10 },
   bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
+  nativeUi: { id: 'native-ui', label: 'Native UI', icon: 'whatsapp-qr', order: 25 },
   accounts: { id: 'accounts', label: 'Accounts & devices', icon: 'devices', order: 30 },
   plugins: { id: 'plugins', label: 'Plugins', icon: 'extension', order: 40 },
   operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 50 },
@@ -12,7 +13,7 @@ const workspaces = {
 const pages: Record<string, { workspace: keyof typeof workspaces; label: string; order: number; home?: boolean }> = {
   'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Accounts', order: 1 },
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
-  'whatsapp-web': { workspace: 'accounts', label: 'Native UI', order: 3 },
+  'whatsapp-web': { workspace: 'nativeUi', label: 'Native UI', order: 3, home: false },
   'crew-chats': { workspace: 'whatsapp', label: 'Chat details', order: 9 },
   'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
   units: { workspace: 'whatsapp', label: 'Communities & groups', order: 12 },
@@ -32,10 +33,9 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   dovecote: { workspace: 'accounts', label: 'Number inventory', order: 41.6 }
 };
 
-/** Runtime and WhatsApp Web are tabs of each account; their old pages redirect there. */
+/** Runtime is a tab of each account; its old page redirects there. */
 const ACCOUNT_TAB_ALIASES = [
-  { path: '/runtime/services', search: '?tab=linked' },
-  { path: '/platform/whatsapp-web', search: '?tab=linked&device=web' }
+  { path: '/runtime/services', search: '?tab=linked' }
 ];
 
 /** Owning backend metadata controls both primary and local navigation. */
@@ -56,7 +56,11 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
       ...(['group-control-traffic', 'platform-messages', 'platform-language'].includes(page.id) ? { contextPicker: 'account' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
-      ...(['crew-chats','units','access-permissions','groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
+      ...(['crew-chats','units','access-permissions','groups','container-runtime'].includes(page.id) ? { navHidden: true } : {}),
+      // USER 12-11: Native UI is its own workspace, with both viewers (Primary and Linked device) and the bubble's way back.
+      ...(page.id === 'whatsapp-web' ? { path: '/native-ui', routeAliases: [...(page.routeAliases ?? []), { path: page.path }], navHidden: false,
+        contextPicker: 'account' as const, title: 'Native UI',
+        description: 'The account\'s own WhatsApp screens: Primary, the primary device\'s screen, and Linked device, WhatsApp Web. Messages sent here skip the bot.' } : {}),
       ...(page.id === 'scopes' ? { title: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'The settings a bot uses in its chats: plugins, language, timezone, archive policy and AI.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & devices', navLabel: 'Accounts',
         description: 'WhatsApp numbers, their primary phones and linked devices.', navHidden: false, runtimeContext: 'hidden',

@@ -32,7 +32,11 @@ const shots = [
   ['18-draft-in-message-box', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attach"]', 'text/Forecast', 'text/Prepare message', 'text/Put in message box']],
   ['19-plugin-section-in-native-page', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=profile', 1440, 1000],
   ['20-plugin-own-section', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=plugin-official.event-manager-events', 1440, 1000],
-  ['21-mobile-crew-bar-composer', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 412, 915]
+  ['21-mobile-crew-bar-composer', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 412, 915],
+  ['22-native-ui-workspace-from-bubble', '/native-ui?runtimeBindingId=mara&from=bubble', 1440, 900],
+  ['23-bubble-window-open-in-native-ui', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.whatsapp-web-overlay-button']],
+  ['24-whatsapp-web-tab', '/platform/whatsapp-accounts-providers?account=mara&tab=linked&device=web', 1440, 1100],
+  ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil', 1440, 800]
 ];
 (async () => {
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'], userDataDir: path.join(root, 'profile'),

@@ -267,7 +267,7 @@ function OperatorConsoleApp(): ReactElement {
           session={session}
           runtimeContext={accountRuntimeSelection}
         >
-          <WhatsAppWebOverlayProvider runtimeContext={accountRuntimeSelection}>
+          <WhatsAppWebOverlayProvider runtimeContext={accountRuntimeSelection} pages={pages}>
             <Routes>
               <Route path="/" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
               <Route path="/login" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
