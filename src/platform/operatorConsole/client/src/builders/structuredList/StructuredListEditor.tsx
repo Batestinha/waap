@@ -259,7 +259,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         const editingPicker = structuredGet(previous.owner, site.field.path) !== chosen;
         const offered = editingPicker ? caps.variables : caps.variables.filter(variable => variable.token === chosen);
         texts.set(key, { path: caps.path, variables: offered.map(variable => ({
-          token: variable.token, label: variable.label, ...(variable.group ? { group: variable.group } : {}),
+          token: variable.token, label: variable.label,
           ...(variable.valueType ? { valueType: variable.valueType } : {})
         })),
           ...(caps.placeholder ? { placeholder: caps.placeholder } : {}),
