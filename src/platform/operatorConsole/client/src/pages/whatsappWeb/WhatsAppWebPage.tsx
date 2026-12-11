@@ -110,13 +110,23 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             ? <RemoteWhatsAppWeb handoff={props.handoff} runtimeBindingId={props.runtimeBindingId} surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus}
                 display={props.linkedOnly || openAt === 'auto' && props.handoff ? 'web' : openAt ?? 'auto'} />
             : props.linkedOnly ? <OpenNativeUi linkedOnly status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />
-            : <EmptyState icon={<WhatsAppQrIcon size={26} />} title={running ? 'The native UI is already open' : 'The native UI is closed'}
-                description="Primary shows the primary device's own screen; Linked device shows WhatsApp Web. You can watch first and take control when needed."
+            : <EmptyState icon={<WhatsAppQrIcon size={26} />} title="Choose a screen"
+                description={<>Primary shows the primary device's own screen; Linked device shows WhatsApp Web. You can watch first and take control when needed.
+                  {openElsewhere(status, props.whatsAppSessionId, running) ? <><br />{openElsewhere(status, props.whatsAppSessionId, running)}</> : null}</>}
                 action={<OpenNativeUi status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />} />}
         </section>;
       }}
     </AsyncBoundary>
   );
+}
+
+/** Which of the account's screens already run in another view (the floating window, another tab or operator). */
+function openElsewhere(status: WhatsAppWebStatus, whatsAppSessionId: string, running: boolean): string | null {
+  const windows = (status.windows ?? []).filter(window => window.whatsAppSessionId === whatsAppSessionId);
+  const open = windows.length ? windows : running && status.display ? [{ display: status.display, viewerCount: status.viewerCount }] : [];
+  if (!open.length) return null;
+  return open.map(window => `${NATIVE_UI_PLACES[window.display].label} is already open in another view`
+    + (window.viewerCount ? ` (${window.viewerCount} watching)` : '')).join('; ') + '. Opening it here shows the same screen.';
 }
 
 /**
