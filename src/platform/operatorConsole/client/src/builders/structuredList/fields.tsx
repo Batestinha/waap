@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { App, Button, Card, Collapse, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
+import { App, Button, Card, Collapse, ConfigProvider, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
   structuredGet, structuredSet, structuredTemplate, type StructuredField, type StructuredFieldGroup, type StructuredItem
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
-import { parseTemplatePredicate, serializeTemplatePredicate, type TemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/templates';
+import { parseTemplatePredicate, serializeTemplatePredicate, templatePredicateTokens, type TemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/templates';
 import { api, errorMessage } from '../../api/client';
 import { BuilderTokenTemplateInput } from '../../components/GuidedBuilder';
 import { StringListInput } from '../../components/SchemaForm';
@@ -49,6 +49,8 @@ export interface StructuredEditorContextValue {
   endpoints: Record<string, string>;
   capabilities: Capabilities;
   loadingFields?: boolean;
+  pendingAnswers?: CapabilityVariable[];
+  pendingFields?: Capabilities;
   retryFields?: () => void;
   revealField?(key: string): void;
   /** Issues by capabilityKey(dataPath). */
@@ -200,7 +202,8 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
   if (field.kind === 'list' && field.item) return wrap(<ListEditor {...props} item={field.item} />);
   if (field.kind === 'template') {
     // Leaving the editor commits its last value again. Keep existing validation feedback on an unchanged commit.
-    const caps = editor.capabilities.get(capabilityKey([...dataPath, '$text']));
+    const textKey = capabilityKey([...dataPath, '$text']);
+    const caps = editor.capabilities.get(textKey) ?? editor.pendingFields?.get(textKey);
     return wrap(<Space direction="vertical" size={4} className="full-width">
       {sharedTag}
       <BuilderTokenTemplateInput label={field.label} value={stringValue(current)} variables={caps?.variables ?? []} multiline disabled={fixed}
@@ -213,10 +216,11 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
   }
   if (field.kind === 'condition') {
     const variables = editor.capabilities.get(key)?.variables;
-    return wrap(<ConditionField label={field.label} help={field.help} value={stringValue(current)} variables={variables} onChange={set} />);
+    return wrap(<ConditionField label={field.label} help={field.help} value={stringValue(current)} variables={variables} pendingAnswers={editor.pendingAnswers} onChange={set} />);
   }
   if (field.kind === 'variable') {
-    const caps = editor.capabilities.get(key);
+    const pending = !editor.capabilities.has(key) && editor.pendingFields?.has(key);
+    const caps = editor.capabilities.get(key) ?? editor.pendingFields?.get(key);
     const offered = variableChoices(field, caps?.variables ?? []);
     const chosen = stringValue(current);
     const options = offered.map(variable => ({ value: variable.token, label: variable.label,
@@ -235,12 +239,12 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
       {picker ? <>{label}
         <Select aria-label={field.label} {...(selectedOption ? { title: selectedOption.title, value: selectedOption.value } : {})} allowClear showSearch
           filterOption={(query, option) => (option?.search ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())}
-          placeholder={caps?.placeholder ?? field.placeholder ?? 'Choose a variable'} disabled={fixed} options={options}
+          placeholder={caps?.placeholder ?? field.placeholder ?? 'Choose a variable'} disabled={fixed || Boolean(pending && offered.every(variable => variable.token === chosen))} options={options}
           onChange={(next?: string) => set(next ?? '')} />
         {help}</> : null}
       {preview ? <details className="structured-choice-preview">
         <summary>Preview choices{preview.scope ? ` · ${preview.scope}` : ''}</summary>
-        {preview.labels.length ? <ul>{preview.labels.slice(0, 10).map((text, index) => <li key={index}>{text}</li>)}</ul>
+        {pending ? <Typography.Text type="secondary">Updating choices…</Typography.Text> : preview.labels.length ? <ul>{preview.labels.slice(0, 10).map((text, index) => <li key={index}>{text}</li>)}</ul>
           : <p>No choices for this sample.</p>}
         {preview.more || preview.labels.length > 10 ? <Typography.Text type="secondary">Showing the first {Math.min(10, preview.labels.length)} choices.</Typography.Text> : null}
       </details> : null}
@@ -299,24 +303,28 @@ export function conditionSource(predicate: TemplatePredicate): string {
 
 /** v2 `condition`: "Always", or a condition over earlier answers built with the console's rule editor; raw text on demand. */
 export function ConditionField(props: { label: string; help?: string | undefined; value: string; variables?: readonly CapabilityVariable[] | undefined;
-  onChange(value: string): void; alwaysLabel?: string | undefined }): ReactElement {
+  pendingAnswers?: readonly CapabilityVariable[] | undefined; onChange(value: string): void; alwaysLabel?: string | undefined }): ReactElement {
   const [raw, setRaw] = useState(false);
-  const variables = [...(props.variables ?? [])];
+  const pending = props.variables === undefined && props.pendingAnswers !== undefined;
+  const variables = [...(props.variables ?? props.pendingAnswers ?? [])];
   const parsed = useMemo(() => {
     if (!props.value.trim()) return undefined;
     try { return parseTemplatePredicate(props.value); } catch { return null; }
   }, [props.value]);
-  const textMode = raw || parsed === null || !variables.length;
+  const textMode = raw || parsed === null || (!pending && !variables.length);
   return <Space direction="vertical" size={4} className="full-width structured-condition">
     <Typography.Text strong>{props.label}</Typography.Text>
     {!props.value.trim() && !raw ? <Space wrap>
       <Typography.Text>{props.alwaysLabel ?? 'Always'}</Typography.Text>
-      <Button size="small" icon={<Plus size={14} />} disabled={!variables.length} onClick={() => props.onChange(conditionSource(defaultTemplatePredicate(variables[0]!)))}>Add a condition</Button>
-      {!variables.length ? <Typography.Text type="secondary">Nothing earlier to depend on.</Typography.Text> : null}
+      <Button size="small" icon={<Plus size={14} />} disabled={pending || !variables.length} onClick={() => props.onChange(conditionSource(defaultTemplatePredicate(variables[0]!)))}>Add a condition</Button>
+      {!variables.length ? <Typography.Text type="secondary">{pending ? 'Loading rule fields…' : 'Nothing earlier to depend on.'}</Typography.Text> : null}
     </Space> : textMode
       ? <Input.TextArea aria-label={props.label} autoSize={{ minRows: 1, maxRows: 4 }} value={props.value} placeholder='style == "Hike"'
         onChange={(event) => props.onChange(event.target.value)} />
-      : <TemplatePredicateInput fields={variables} value={parsed!} onChange={(next) => props.onChange(conditionSource(next))} />}
+      : pending && (!parsed || !templatePredicateTokens(parsed).every(token => variables.some(v => v.token === token)))
+        ? <Typography.Text type="secondary" role="status">Loading rule fields…</Typography.Text>
+        : <ConfigProvider componentDisabled={pending}><TemplatePredicateInput fields={variables} value={parsed!}
+            onChange={(next) => { if (!pending) props.onChange(conditionSource(next)); }} /></ConfigProvider>}
     {props.value.trim() || raw ? <Space wrap>
       <Button size="small" onClick={() => { props.onChange(''); setRaw(false); }}>{props.alwaysLabel ?? 'Always'}</Button>
       {variables.length && parsed !== null ? <Button size="small" type="link" onClick={() => setRaw(!raw)}>{raw ? 'Edit with rules' : 'Edit as text'}</Button> : null}

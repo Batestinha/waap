@@ -1,9 +1,11 @@
 import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import DeleteIcon from '@mui/icons-material/Delete';
 import { Badge, Button, Space, Switch, Tabs, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Clock, GitBranch, Lock, Plus, SkipForward, Trash2 } from 'lucide-react';
 import { useInRouterContext } from 'react-router-dom';
 import {
-  structuredGet, structuredSequence, structuredSequenceEntries, structuredSequenceInsertRow, structuredSequenceMove, structuredSequenceRowSlots, structuredSet,
+  structuredGet, structuredLayoutFields, structuredSequence, structuredSequenceEntries, structuredSequenceInsertRow, structuredSequenceMove, structuredSequenceRowSlots, structuredSet, structuredSlug,
   type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredSection, type StructuredSequenceEntry, type StructuredStage,
   type StructuredStepBuiltIn, type StructuredStepBuiltIns, type StructuredTimeline
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
@@ -11,7 +13,7 @@ import { SampleEventBar } from './sampleEvent';
 import { TemplateSampleContext } from '../../components/ValueTemplateBuilder';
 import { ConfiguredTextContext } from '../../components/ConfiguredTextContext';
 import {
-  capabilityKey, fieldVisible, followIdFrom, newRow, renderSample, roleConditions, rowRoleFields, sampleContext, sequenceStates, stageVisible,
+  capabilityKey, fieldVisible, followIdFrom, newRow, structuredJson, renderSample, roleConditions, rowRoleFields, sampleContext, sequenceStates, stageVisible,
   summaryBadges, textDefinition, withVariableSets, type BuiltInStepState, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path,
   type SampleEvent, type VariableSetOffer
 } from './model';
@@ -95,6 +97,39 @@ export function stepsSequence(stage: StructuredStage, item: Item): { builtIns: S
   return { builtIns, order, entries: structuredSequenceEntries(order, builtIns), placed: Boolean(stage.steps?.builtIns) };
 }
 
+/** Answers before an edited step keep their scoped previews while the plugin recomputes later steps. */
+export function unchangedTimelineAnswers(layout: StructuredListLayout, before: Item, after: Item,
+  beforeSamples: Record<string, string | null>, afterSamples: Record<string, string | null>): Set<string> {
+  const tokens = new Set<string>();
+  if (layout.view?.kind !== 'timeline') return tokens;
+  for (const stage of layout.view.stages) {
+    const list = stepItem(stage);
+    if (!stage.steps || !list?.provides || !('variable' in list.provides)) continue;
+    const path = stage.steps.list;
+    const orderPath = stage.steps.builtIns?.orderPath;
+    const outside = (item: Item) => {
+      const root = structuredSet(item, path, null);
+      return structuredJson(orderPath ? structuredSet(root, orderPath, null) : root);
+    };
+    if (outside(before) !== outside(after)) continue;
+    const oldRows = asRows(structuredGet(before, path)), newRows = asRows(structuredGet(after, path));
+    const previous = stepsSequence(stage, before).order;
+    const current = stepsSequence(stage, after).order;
+    let nextRow = 0;
+    for (let position = 0; position < current.length; position++) {
+      if (current[position] !== previous[position]) break;
+      if (current[position] !== '*') continue;
+      const row = newRows[nextRow];
+      if (!row || structuredJson(row) !== structuredJson(oldRows[nextRow++])) break;
+      const name = String(structuredGet(row, list.provides.variable) ?? '');
+      if (name) tokens.add(name);
+      // Changing an answer can change the next question's options, but not its own choices.
+      if (beforeSamples[name] !== afterSamples[name]) break;
+    }
+  }
+  return tokens;
+}
+
 /**
  * One entry of a steps stage moved one place (12-10, USER: "make these arrows exist on the left hand side list itself"):
  * a row crosses the next row (they swap) or a built-in step (Core API 0.3.82: the order list changes). Undefined where it
@@ -111,6 +146,33 @@ export function moveSequenceEntry(stage: StructuredStage, item: Item, position: 
   const next = [...rows]; const [moved] = next.splice(from, 1); next.splice(to, 0, moved!);
   const withRows = structuredSet(item, stage.steps.list, next);
   return { item: sequence.placed ? structuredSet(withRows, sequence.builtIns.orderPath, planned.order) : withRows, rowIndex: to };
+}
+
+function insertTimelineRow(stage: StructuredStage, item: Item, slot: number, row: Item, sequence = stepsSequence(stage, item)) {
+  const path = stage.steps!.list;
+  const rows = asRows(structuredGet(item, path));
+  const { order, rowIndex } = structuredSequenceInsertRow(sequence.order, slot);
+  const next = structuredSet(item, path, [...rows.slice(0, rowIndex), row, ...rows.slice(rowIndex)]);
+  return { item: sequence.placed ? structuredSet(next, sequence.builtIns.orderPath, order) : next, rowIndex };
+}
+
+/** Copy a row's settings while keeping its old identity and every existing reference with the source. */
+export function duplicateTimelineRow(stage: StructuredStage, item: Item, position: number, reservedTokens: readonly string[], savedItem?: Item) {
+  const list = stepItem(stage);
+  const sequence = stepsSequence(stage, item);
+  const entry = sequence.entries[position];
+  if (!stage.steps || !list || entry?.kind !== 'row') return undefined;
+  const rows = asRows(structuredGet(item, stage.steps.list));
+  const row = rows[entry.index]!;
+  const siblings = [...rows, ...asRows(structuredGet(savedItem, stage.steps.list))];
+  const variable = list.provides && 'variable' in list.provides ? list.provides.variable : undefined;
+  const tokens = variable ? [...reservedTokens, ...siblings.map(sibling => String(structuredGet(sibling, variable) ?? ''))] : [];
+  const ids = siblings.map(sibling => String(structuredGet(sibling, list.idPath) ?? ''));
+  const makeCopyKey = (path: string, taken: readonly string[]) => structuredSlug(`${structuredGet(row, path) || list.noun} copy`, taken);
+  const id = makeCopyKey(list.idPath, variable === list.idPath ? [...ids, ...tokens] : ids);
+  const copy = structuredSet(structuredClone(row), list.idPath, id);
+  return insertTimelineRow(stage, item, position + 1,
+    variable && variable !== list.idPath ? structuredSet(copy, variable, makeCopyKey(variable, tokens)) : copy, sequence);
 }
 
 /** The arrows on a card of the steps list. Their own clicks and keys never select the card under them. */
@@ -285,13 +347,25 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
   // Core API 0.3.82: a row added at a place of the sequence (built-in steps may sit between rows).
   const insert = (slot: number) => {
     const row = newRow(list!, rows);
-    const placedRow = sequence.placed ? structuredSequenceInsertRow(sequence.order, slot) : { order: [], rowIndex: slot };
-    let next = structuredSet(props.item, stage.steps!.list, [...rows.slice(0, placedRow.rowIndex), row, ...rows.slice(placedRow.rowIndex)]);
-    if (sequence.placed) next = structuredSet(next, sequence.builtIns.orderPath, placedRow.order);
-    props.onChange(next);
-    const selection = { stage: stage.id, step: placedRow.rowIndex };
+    const inserted = insertTimelineRow(stage, props.item, slot, row, sequence);
+    props.onChange(inserted.item);
+    const selection = { stage: stage.id, step: inserted.rowIndex };
     if (props.openRow && list!.fieldGroups?.length) props.openRow(selection, String(structuredGet(row, list!.idPath) ?? ''));
     else props.onSelect(selection);
+  };
+  const copy = (position: number) => {
+    const reservedTokens = [...props.variables.map(variable => variable.token), ...props.layout.view.stages.flatMap(stage => stage.provides ?? [])];
+    for (const field of structuredLayoutFields(props.layout)) {
+      const provides = field.item?.provides;
+      if (!provides || !('variable' in provides)) continue;
+      for (const item of [props.item, props.savedItem]) {
+        for (const row of asRows(structuredGet(item, field.path))) reservedTokens.push(String(structuredGet(row, provides.variable) ?? ''));
+      }
+    }
+    const duplicated = duplicateTimelineRow(stage, props.item, position, reservedTokens, props.savedItem);
+    if (!duplicated) return;
+    props.onChange(duplicated.item);
+    props.onSelect({ stage: stage.id, step: duplicated.rowIndex });
   };
   const slots = structuredSequenceRowSlots(sequence.order, sequence.builtIns);
   const lastRow = sequence.entries.reduce((at, entry, position) => entry.kind === 'row' ? position : at, -1);
@@ -364,18 +438,28 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
         const conditionVariables = conditionPath ? props.capabilities.get(capabilityKey([...rowBase, ...conditionPath.split('.')]))?.variables : undefined;
         const badges = summaryBadges(list, row, (source) => props.describeCondition(source, conditionVariables)).filter((badge) => !badge.startsWith('Only when'));
         const selected = props.active && props.selection.step === state.index;
+        const label = `${list.noun.toLowerCase()} ${state.index + 1}`;
+        const open = () => (props.openRow ?? props.onSelect)({ stage: stage.id, step: state.index });
+        const listPath = stage.steps!.list;
         return <li key={stepKeys[state.index]} className="structured-step-entry">
           {insertHere}
-          <div role="button" tabIndex={0} data-step-position={JSON.stringify([stage.id, state.index])} className={`structured-step${selected ? ' is-selected' : ''}${state.skipped ? ' is-skipped' : ''}`}
-            onClick={() => (props.openRow ?? props.onSelect)({ stage: stage.id, step: state.index })}
-            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); (props.openRow ?? props.onSelect)({ stage: stage.id, step: state.index }); } }}>
+          <div className={`structured-step${selected ? ' is-selected' : ''}${state.skipped ? ' is-skipped' : ''}`} onClick={open}>
+            <button type="button" className="structured-step-open" aria-label={`Edit ${label}: ${String(structuredGet(row, list.labelPath) || token || label)}`} aria-pressed={selected}
+              data-step-position={JSON.stringify([stage.id, state.index])} />
             <div className="structured-step-head">
               <span className="structured-step-number">{state.index + 1}</span>
               {badges.map((badge) => <Tag key={badge}>{badge}</Tag>)}
               {stepIssues ? <Badge count={stepIssues} /> : null}
-              {list.orderable ? <MoveArrows label={`${list.noun.toLowerCase()} ${state.index + 1}`}
-                up={arrow(position, -1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))}
-                down={arrow(position, 1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))} /> : null}
+              <span className="structured-step-actions" onClick={event => event.stopPropagation()}>
+                {list.orderable ? <MoveArrows label={label}
+                  up={arrow(position, -1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))}
+                  down={arrow(position, 1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))} /> : null}
+                <Button size="small" type="text" icon={<ContentCopyIcon fontSize="small" />} aria-label={`Copy ${label}`} title="Copy"
+                  onClick={() => copy(position)} />
+                <Button size="small" type="text" danger icon={<DeleteIcon fontSize="small" />} aria-label={`Delete ${label}`} title="Delete"
+                  disabled={rows.length <= (list.minItems ?? 0)}
+                  onClick={() => props.removeRow({ listPath: listPath.split('.'), listName: listPath, index: state.index, row, item: list, parentRow: props.item })} />
+              </span>
             </div>
             {state.condition ? <div className="structured-branch"><GitBranch size={14} />
               <span>{state.invalid ? 'Only when … (the condition needs attention)' : `Only when ${props.describeCondition(state.condition, conditionVariables) ?? state.description ?? state.condition}`}</span></div> : null}

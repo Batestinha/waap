@@ -8,9 +8,9 @@ import { StructuredListSaveStrip, refusedIssues } from './StructuredListEditor';
 import { capabilityKey, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
-import { rowFieldSections, StructuredEditorContext, type StructuredEditorContextValue } from './fields';
+import { ConditionField, rowFieldSections, StructuredEditorContext, type StructuredEditorContextValue } from './fields';
 import { preserveRowAnchor, rowScrollPositions } from './rowPage';
-import { sampleQuestions, inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
+import { duplicateTimelineRow, unchangedTimelineAnswers, sampleQuestions, inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
 
 it('restores a phone question through its scrollable panel and document, skipping overflowing visible wrappers', () => {
   const doc = { scrollingElement: null as HTMLElement | null, defaultView: { getComputedStyle: (node: { overflowY: string }) => node } };
@@ -354,6 +354,40 @@ describe('built-in steps among the questions (Core API 0.3.82)', async () => {
       removeRow={() => undefined} describeCondition={() => undefined} panel={() => null} />
   </StructuredEditorContext.Provider>);
   const titles = (html: string) => [...html.matchAll(/structured-stage-title">([^<]*)<|structured-step-number">(\d+)</gu)].map((match) => match[1] ?? `#${match[2]}`);
+
+  it('copies a question immediately before the next built-in with its own key and independent choices', () => {
+    const original = item();
+    const stage = placedLayout.view.stages[0]!;
+    const duplicate = duplicateTimelineRow(stage, original, 0, ['style-copy'])!;
+    const [source, copy] = questions(duplicate.item);
+    expect(duplicate.rowIndex).toBe(1);
+    expect(copy).toEqual({ ...source, key: 'style-copy-2' });
+    expect(copy!.choices).not.toBe(source!.choices);
+    expect(duplicate.item.order).toEqual(['*', '*', 'length', '*', '*', 'end', '*', 'summary', 'publication']);
+    expect(duplicateTimelineRow(stage, original, 1, [])).toBeUndefined();
+    const cards = draw(original, { stage: 'asks' });
+    expect(cards.match(/aria-label="Copy question \d+"/gu)).toHaveLength(4);
+    expect(cards.match(/aria-label="Delete question \d+"/gu)).toHaveLength(4);
+    expect(cards).not.toContain('Delete Summary to confirm');
+  });
+
+  it('keeps earlier choices during a draft refresh and drops records downstream of a changed answer', () => {
+    const original = item();
+    const edited = structuredClone(original);
+    questions(edited)[3]!.askWhen = 'available(place)';
+    const expected = questions(original).slice(0, 3).map(row => row.key);
+    // Removing a later row changes its order slot, never the scope of the earlier questions.
+    const shortened = removeItemRow(edited, placedLayout, ['questions'], 3);
+    expect([...unchangedTimelineAnswers(placedLayout, original, shortened, {}, {})]).toEqual(expected);
+    expect([...unchangedTimelineAnswers(placedLayout, original, original, { style:'rock' }, { style:'gym' })]).toEqual(['style']);
+    const rule = renderToStaticMarkup(<ConditionField label="Ask only when" value={'region == "nuts:PT11"'}
+      pendingAnswers={[{ token:'region', label:'Which subdivision?', valueType:'enum', options:[{value:'nuts:PT11',label:'Norte'}] }]} onChange={() => {}} />);
+    expect(rule).toContain('Norte');
+    expect(rule).toContain('Condition field');
+    expect(rule).not.toContain('<textarea');
+    expect(renderToStaticMarkup(<ConditionField label="Ask only when" value={'region == "nuts:PT11"'} pendingAnswers={[]} onChange={() => {}} />))
+      .toContain('Loading rule fields');
+  });
 
   it('draws each built-in step where the order puts it, once, among the questions', () => {
     const html = draw(item(), { stage: 'asks' });

@@ -25,7 +25,7 @@ import {
   type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
 } from './model';
 import { applyPlan, planRemoval, SafeDeleteDialog, type RemovalPlan } from './safeDelete';
-import { TimelineView, type TimelineSelection } from './timeline';
+import { TimelineView, unchangedTimelineAnswers, type TimelineSelection } from './timeline';
 
 /**
  * generic.structured-list.v1 (Core API 0.3.52): edits a plugin configuration value that is a list of objects with a
@@ -122,7 +122,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const [focus, setFocus] = useState<{ key: string; nonce: number }>();
   const [samples, setSamples] = useState<{ owner: string; values: SampleEvent; lastEdited?: string | undefined }>({ owner: '', values: {} });
   const [plan, setPlan] = useState<RemovalPlan>();
-  const [draftCaps, setDraftCaps] = useState<{ signature: string; owner: string; scope: string; structure: string; index: number; map: Capabilities }>();
+  const [draftCaps, setDraftCaps] = useState<{ signature: string; owner: string; scope: string; structure: string; index: number; map: Capabilities; item: Item; samples: Record<string, string | null> }>();
   const [capabilityError, setCapabilityError] = useState('');
   const [retry, setRetry] = useState(0);
   const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, idPath) ?? ''))), [source, idPath]);
@@ -176,7 +176,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         const name = stringValue(structuredGet(row, provides.variable));
         const answer = sample[name];
         if (answer?.selectedOption && (!answer.available || typeof answer.value === 'string')) {
-          sampleAnswers[name] = answer.available ? String(answer.value) : null;
+          sampleAnswers[name] = answer.available && !answer.literal ? String(answer.value) : null;
         }
       }
     }
@@ -184,23 +184,24 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const scope = JSON.stringify([sampleOwner, structure?.scope, sampleAnswers]);
   const requestSignature = JSON.stringify([scope, structure?.labels]);
   const draftEndpoint = endpointUrl(props.endpoints.draftCapabilities, props.context);
-  useEffect(() => {
-    if (!draftEndpoint || !requestItem || (draftCaps?.signature === requestSignature && draftCaps.index === selected)) return;
-    let current = true;
-    const timer = window.setTimeout(() => {
-      api<unknown>(draftEndpoint, { method: 'POST', bodyJson: { item: requestItem, index: selected, ...(layout.draftSamples ? { sample: sampleAnswers } : {}) } })
-        .then((raw) => { if (current) setDraftCaps({ signature: requestSignature, owner: sampleOwner, scope, structure: structure?.scope ?? '', index: selected, map: capabilityMap(raw) }); })
-        .catch(() => { if (current) setCapabilityError(requestSignature); });
-    }, DRAFT_CAPABILITIES_DELAY_MS);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [draftEndpoint, requestSignature, selected, retry]);
   const ownDraftCaps = draftCaps?.signature === requestSignature && draftCaps.index === selected ? draftCaps : undefined;
   // The check holds a save only when it knows the draft's structure: draft capabilities for it, or a structure as saved.
   const savedStructure = useMemo(() => savedItem && savedIndex === selected ? requestStructure(layout, structuredPrune(savedItem, allFields), savedIndex, configPath) : undefined,
     [savedItem, savedIndex, selected, layout, configPath, allFields]);
   const sameSavedScope = Boolean(savedStructure && savedStructure.scope === structure?.scope) && !Object.keys(sampleAnswers).length;
   const sameAsSaved = sameSavedScope && savedStructure?.labels === structure?.labels;
-  const trusted = Boolean(ownDraftCaps) || sameAsSaved;
+  useEffect(() => {
+    if (!draftEndpoint || !requestItem || (sameAsSaved && props.savedCapabilities.size > 0) || (draftCaps?.signature === requestSignature && draftCaps.index === selected)) return;
+    let current = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      api<unknown>(draftEndpoint, { method: 'POST', signal: controller.signal, bodyJson: { item: requestItem, index: selected, ...(layout.draftSamples ? { sample: sampleAnswers } : {}) } })
+        .then((raw) => { if (current) setDraftCaps({ signature: requestSignature, owner: sampleOwner, scope, structure: structure?.scope ?? '', index: selected, map: capabilityMap(raw), item: requestItem, samples: sampleAnswers }); })
+        .catch(() => { if (current) setCapabilityError(requestSignature); });
+    }, DRAFT_CAPABILITIES_DELAY_MS);
+    return () => { current = false; window.clearTimeout(timer); controller.abort(); };
+  }, [draftEndpoint, requestSignature, selected, retry, sameAsSaved, props.savedCapabilities.size]);
+  const trusted = Boolean(ownDraftCaps) || (sameAsSaved && props.savedCapabilities.size > 0);
   // A wording edit refreshes labels in place. A different source, rule, sample or profile must supply its own records.
   const sameScopeCaps = draftCaps?.scope === scope ? draftCaps.map : sameSavedScope ? props.savedCapabilities : emptyCapabilities;
   const capabilities = ownDraftCaps?.map ?? (layout.draftSamples && draftEndpoint ? sameScopeCaps : props.savedCapabilities);
@@ -225,6 +226,55 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const priorSampleCaps = sameSampleStructure ? (draftCaps?.owner === sampleOwner ? draftCaps.map : props.savedCapabilities) : undefined;
   const sampleVariables = useMemo(() => capabilities === emptyCapabilities && priorSampleCaps
     ? itemVariables(sites, priorSampleCaps) : variables, [capabilities, priorSampleCaps, sites, variables]);
+
+  // The pending answer belongs to this profile only. Keep earlier previews for the same
+  // sequence and input values, without offering records from a different parent or source.
+  const prior = draftCaps?.owner === sampleOwner ? draftCaps : undefined;
+  const priorItem = prior?.item ?? (savedItem && savedIndex === selected ? savedItem : undefined);
+  const priorCaps = prior?.map ?? props.savedCapabilities;
+  const waitingForScope = Boolean(layout.draftSamples && draftEndpoint && !ownDraftCaps && (!sameSavedScope || !props.savedCapabilities.size));
+  const pendingAnswers = useMemo(() => {
+    if (!waitingForScope || !priorItem || !requestItem) return [];
+    const retained = unchangedTimelineAnswers(layout, structuredPrune(priorItem, allFields), requestItem, prior?.samples ?? {}, sampleAnswers);
+    return itemVariables(fieldSites(layout, priorItem, selected, configPath), priorCaps).filter(variable => retained.has(variable.token));
+  }, [waitingForScope, priorItem, requestItem, requestSignature, layout, allFields, prior, selected, configPath, priorCaps]);
+  // Keep the prompt toolbar and its earlier-answer chips on the same row while its rule refreshes.
+  // Picker options and record-specific fields still come from the matching response.
+  const pendingFields = useMemo((): Capabilities => {
+    const texts: Capabilities = new Map();
+    if (!waitingForScope || !priorItem) return texts;
+    const tokens = new Set(pendingAnswers.map(variable => variable.token));
+    const previousSites = new Map(fieldSites(layout, priorItem, selected, configPath).map(site => [capabilityKey(site.dataPath), site]));
+    for (const site of sites) {
+      if (!site.visible || !['template', 'variable'].includes(site.field.kind) || site.shared) continue;
+      const previous = previousSites.get(capabilityKey(site.dataPath));
+      if (!previous?.visible || !site.rows.length || !site.rows.every((ref, i) =>
+        previous.rows[i] && structuredGet(ref.row, ref.item.idPath) === structuredGet(previous.rows[i]!.row, ref.item.idPath))) continue;
+      if (site.field.kind === 'variable') {
+        const key = capabilityKey(site.dataPath);
+        const caps = priorCaps.get(key);
+        if (!caps) continue;
+        // Hold the wording and disclosure on screen. Only a fresh response can offer records.
+        const chosen = structuredGet(site.owner, site.field.path);
+        const editingPicker = structuredGet(previous.owner, site.field.path) !== chosen;
+        const offered = editingPicker ? caps.variables : caps.variables.filter(variable => variable.token === chosen);
+        texts.set(key, { path: caps.path, variables: offered.map(variable => ({
+          token: variable.token, label: variable.label, ...(variable.group ? { group: variable.group } : {}),
+          ...(variable.valueType ? { valueType: variable.valueType } : {})
+        })),
+          ...(caps.placeholder ? { placeholder: caps.placeholder } : {}),
+          ...(caps.hideEmptyPicker && !caps.variables.length ? { hideEmptyPicker: true } : {}),
+          ...(caps.choicePreview ? { choicePreview: { labels: [], more: false } } : {}) });
+        continue;
+      }
+      const key = capabilityKey([...site.dataPath, '$text']);
+      const caps = priorCaps.get(key);
+      if (caps) texts.set(key, { path: caps.path, variables: caps.variables.filter(variable => tokens.has(variable.token)),
+        mentions: caps.mentions, dialect: caps.dialect, activation: caps.activation, maxLength: caps.maxLength, surface: caps.surface });
+    }
+    return texts;
+  }, [waitingForScope, priorItem, pendingAnswers, layout, selected, configPath, sites, priorCaps]);
+  const presentedVariables = waitingForScope ? pendingAnswers : variables;
 
   const savingRequest = useRef<{ draft: Item[]; shared: Item; result: Promise<boolean> } | undefined>(undefined);
   const save = (): Promise<boolean> => {
@@ -311,7 +361,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     setFocus((current) => ({ key: capabilityKey(target.dataPath), nonce: (current?.nonce ?? 0) + 1 }));
   };
   const describeCondition = (conditionSource: string, own?: readonly CapabilityVariable[]) => {
-    try { return describeTemplatePredicate(parseTemplatePredicate(conditionSource), own ?? variables).replace(/^\((.*)\)$/su, '$1'); }
+    try { return describeTemplatePredicate(parseTemplatePredicate(conditionSource), own ?? presentedVariables).replace(/^\((.*)\)$/su, '$1'); }
     catch { return undefined; }
   };
   const removeRow = (request: RemoveRowRequest) => {
@@ -319,6 +369,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   };
   const variablesList = layout.item.variables;
   const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities, issues: issueMap, focus,
+    ...(waitingForScope ? { pendingAnswers, pendingFields } : {}),
     ...(layout.draftSamples && draftEndpoint && !trusted ? {
       loadingFields: capabilityError !== requestSignature,
       ...(capabilityError === requestSignature ? { retryFields: () => { setCapabilityError(''); setRetry(n => n + 1); } } : {})
@@ -338,7 +389,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   if (!item || !fieldProps) body = <Empty description={`No ${noun} yet.`} />;
   else if (layout.view.kind === 'timeline') {
     body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
-      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sampleVariables={sampleVariables} refreshingSample={Boolean(layout.draftSamples && draftEndpoint && !trusted)}
+      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={presentedVariables} sampleVariables={sampleVariables.length ? sampleVariables : presentedVariables} refreshingSample={Boolean(layout.draftSamples && draftEndpoint && !trusted)}
       pendingSample={capabilities === emptyCapabilities && sameSampleStructure && samples.owner === sampleOwner ? samples.lastEdited : undefined}
       sample={sample} onSample={setSample}
       issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection}
