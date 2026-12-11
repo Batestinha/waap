@@ -160,6 +160,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     const options = offered.map(variable => ({ value: variable.token, label: variable.label,
       title: `${variable.label} {${variable.token}}`, search: `${variable.label} ${variable.group ?? ''} ${variable.token}` }));
     if (chosen && !options.some(option => option.value === chosen)) options.push({ value: chosen, label: chosen, title: chosen, search: chosen });
+    const selectedOption = options.find(option => option.value === chosen);
     const picker = !(caps?.hideEmptyPicker && !chosen && options.length === 0);
     const sourceOptions = offered.find(variable => variable.token === chosen)?.options;
     const explicitPreview = props.ownerItem?.fields.some(sibling =>
@@ -170,7 +171,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     if (!picker && !preview) return null;
     return wrap(<div className="structured-variable-field">
       {picker ? <>{label}
-        <Select aria-label={field.label} title={options.find(option => option.value === chosen)?.title} value={chosen || undefined} allowClear showSearch
+        <Select aria-label={field.label} {...(selectedOption ? { title: selectedOption.title, value: selectedOption.value } : {})} allowClear showSearch
           filterOption={(query, option) => (option?.search ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())}
           placeholder={caps?.placeholder ?? field.placeholder ?? 'Choose a variable'} disabled={fixed} options={options}
           onChange={(next?: string) => set(next ?? '')} />

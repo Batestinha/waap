@@ -421,7 +421,7 @@ function RowInspector(props: { list: StructuredItem; row: Item; index: number; p
     </header>
     {editor?.loadingFields ? <Typography.Text type="secondary" role="status">Loading fields and choices…</Typography.Text> : null}
     {editor?.retryFields ? <div role="status">Fields and choices could not be loaded. <Button type="link" onClick={editor.retryFields}>Retry</Button></div> : null}
-    <Tabs activeKey={active} onChange={setSelected} size="small" className="structured-inspector-tabs"
+    <Tabs {...(active ? { activeKey: active } : {})} onChange={setSelected} size="small" className="structured-inspector-tabs"
       items={groups.map(group => ({ key: group.key, label: group.label, children:
         <div className="structured-inspector-fields">
           {props.renderFields(group.fields.map(field => ({ ...field, advanced: false })))}
