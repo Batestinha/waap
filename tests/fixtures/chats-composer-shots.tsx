@@ -1,7 +1,8 @@
 // Offline screenshots of the Chats composer (USER 12-11). Sample data only (invented names); no server, no WhatsApp.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { App, ConfigProvider, theme } from 'antd';
+import { App, ConfigProvider } from 'antd';
+import { consoleTheme } from '../../src/platform/operatorConsole/client/src/app/consoleTheme';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AccountContextProvider } from '../../src/platform/operatorConsole/client/src/app/AccountContext';
 import { OperatorLayout } from '../../src/platform/operatorConsole/client/src/layout/OperatorLayout';
@@ -214,7 +215,7 @@ const accountsData = (() => {
   return ok({});
 };
 
-createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}><App><BrowserRouter>
+createRoot(document.getElementById('root')!).render(<ConfigProvider theme={consoleTheme}><App><BrowserRouter>
   <FixtureRuntime /></BrowserRouter></App></ConfigProvider>);
 
 function FixtureRuntime() {

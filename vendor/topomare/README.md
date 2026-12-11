@@ -23,11 +23,12 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.19.605ea6c81982.tgz`, built from Platform
-`c0f3cf090265d39f2ac2c34556c12205341786d1` (an open chat checks at once when
-the host says a message is on its way; see Archive UI 0.1.19 below).
+Current: `topomare-archive-ui-0.1.20.0190609af2ce.tgz`, built from Platform
+`cada6ab9` on branch `feat/shared-chat-list-20261211` (the shared chat list: the
+operator's Chats composer and the members' archive draw the same rows; see
+Archive UI 0.1.20 below).
 
-SHA-256: `605ea6c81982710023ea6157e3804fa07a3f8e4744aab4e08c77d6f8a11d9b7f`.
+SHA-256: `0190609af2ce7a31bb6ee211c38bc971b0ebfccd2b3a5eba99f50048e2e784ed`.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 
@@ -87,3 +88,15 @@ SHA-256: `cb2d5c2280dfa4efb9335e8db77a55fd2e38daf2510fb81e8f4a7cf622b4f84f`.
 - Upstream: `Batestinha/topomare-platform` at `c0f3cf090265d39f2ac2c34556c12205341786d1`
 - `features.arrivalSignal` lets the host say a message is on its way. The open chat then checks at once and after 0.5, 1, 2, 4 and 8 s, instead of at its idle cadence of up to a minute. The console's composers signal each queued send.
 - Same build recipe as above. Rebuilding 9046de54 with it reproduces `c5c2ff42e175` byte for byte.
+
+## Archive UI 0.1.20
+
+`ChatList` and its model (`chat-list-model`) are the one conversation list of both
+workspaces. People, standalone groups and communities differ in shape, glyph and
+accent together; a community's groups are nested under it; former or retired groups
+fold at the end; category chips and a sort menu (recent, A–Z, Z–A, most messages,
+most members, oldest) are built in. The host owns the data, its header and its
+filters, and adds host-only marks with `rowAside`. `ArchiveBrowser` uses it too, so
+an archive-ui update moves both lists together. Rebuild with `npm run build` in
+`packages/archive-ui` and `npm pack`; the 0.1.19 build reproduced its vendored
+tarball byte for byte the same way.

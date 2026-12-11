@@ -6,7 +6,8 @@ import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Refine } from '@refinedev/core';
 import routerProvider from '@refinedev/react-router';
-import { App as AntApp, Button, ConfigProvider, Result, Spin, theme } from 'antd';
+import { App as AntApp, Button, ConfigProvider, Result, Spin } from 'antd';
+import { consoleTheme } from './consoleTheme';
 import { RefreshCw } from 'lucide-react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection, RuntimeContextState } from '../types';
@@ -29,31 +30,7 @@ const FRONTEND_STALE_CHECK_INTERVAL_MS = 60000;
 
 export function App(): ReactElement {
   return (
-    <ConfigProvider
-      theme={{
-        algorithm: theme.darkAlgorithm,
-        token: {
-          colorPrimary: '#58c59d',
-          colorBgBase: '#0d1512',
-          colorBgContainer: '#16231e',
-          colorBorder: '#30493f',
-          borderRadius: 10,
-          fontSize: 14
-        },
-        components: {
-          Button: { primaryColor:'#0d1512' },
-          Menu: {darkItemSelectedBg:'#203e32',darkItemSelectedColor:'#8be0bc'},
-          Layout: {
-            bodyBg: '#101b17',
-            headerBg: '#16231e',
-            siderBg: '#101b17'
-          },
-          Card: {
-            borderRadiusLG: 8
-          }
-        }
-      }}
-    >
+    <ConfigProvider theme={consoleTheme}>
       <AntApp>
         <OperatorEditActivityProvider>
           <BrowserRouter>
