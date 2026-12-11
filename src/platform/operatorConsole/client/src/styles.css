@@ -1400,6 +1400,7 @@ select {
 
 .structured-inline-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
   padding: 6px 8px;
@@ -1409,13 +1410,13 @@ select {
 
 .structured-inline-fields {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 16rem;
   flex-wrap: wrap;
   gap: 8px 12px;
   min-width: 0;
 }
 
-.structured-inline-fields > .structured-field { flex: 1 1 200px; }
+.structured-inline-fields > .structured-field { flex: 1 1 200px; min-width: 0; }
 .structured-inline-fields > .ant-collapse { flex: 1 1 100%; }
 
 .structured-issue-list .ant-list-item { padding: 4px 0; }
@@ -2310,6 +2311,7 @@ dt {
   display: inline-grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
+  max-width: 100%;
   height: auto;
   min-height: 34px;
   padding: 5px 8px;
@@ -2320,8 +2322,8 @@ dt {
 .guided-token-button span,
 .guided-token-button small {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .guided-token-button small {
