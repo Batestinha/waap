@@ -28,7 +28,7 @@ if (out)
         page.on('request', r => { const url = new URL(r.url()); const asset = ['/client.js', '/client-fixture.js', '/client.css'].includes(url.pathname); const file = path.join(root, asset ? url.pathname : 'index.html'); void r.respond({ status: 200, contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(file) }); });
         for (const [width, height] of [[1440, 1000], [412, 915], [320, 600], [412, 480], [740, 360]]) {
             await page.setViewport({ width, height, deviceScaleFactor: 2, ...(!firefox ? { isMobile: width < 768, hasTouch: width < 768 } : {}) });
-            await page.goto('http://127.0.0.1:18764/platform/whatsapp-accounts-providers?account=fixture&tab=linked&device=web', { waitUntil: 'networkidle0' });
+            await page.goto('http://127.0.0.1:18764/platform/whatsapp-web?runtimeBindingId=fixture', { waitUntil: 'networkidle0' });
             await page.waitForSelector('.whatsapp-web-section');
             if (!firefox && width < 768) {
                 // Touch navigation must not leave a tooltip floating over the
@@ -36,7 +36,7 @@ if (out)
                 await page.tap('[aria-label="Toggle navigation"]');
                 await page.waitForSelector('.operator-mobile-nav [role="menuitem"]', { visible: true });
                 const menus = await page.$$eval('.operator-mobile-nav [role="menuitem"]', items => items.map(item => item.textContent.trim()));
-                assert.deepEqual(menus, ['Chats', 'Accounts & devices', 'Operations']);
+                assert.deepEqual(menus, ['Chats', 'Native UI', 'Accounts & devices', 'Operations']);
                 await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(node => node.getBoundingClientRect().x >= -0.1));
                 await page.tap('.operator-mobile-nav .ant-drawer-close');
                 await page.waitForSelector('.ant-drawer-mask', { hidden: true });
@@ -64,7 +64,7 @@ if (out)
             await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open native UI').click());
             await page.waitForSelector('.whatsapp-web-frame');
             await page.waitForFunction(() => { const n = document.querySelector('.whatsapp-web-frame-shell'); return Math.abs(n.getBoundingClientRect().bottom - innerHeight) < 2; }, { timeout: 5000 }).catch(() => { });
-            const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), headerHeight: document.querySelector('.account-settings-workspace .m-detail-header').getBoundingClientRect().height, headerContentOverlap: Math.max(0, document.querySelector('.operator-header-main .top-context').getBoundingClientRect().right - document.querySelector('.operator-header-actions').getBoundingClientRect().left), toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
+            const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), headerHeight: document.querySelector('.operator-header-main').getBoundingClientRect().height, headerContentOverlap: Math.max(0, document.querySelector('.operator-header-main .top-context').getBoundingClientRect().right - document.querySelector('.operator-header-actions').getBoundingClientRect().left), toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
             measurements.push(m);
             console.log(JSON.stringify(m));
             assert.deepEqual(m.documentOverflow, [0, 0], 'workspace has no page scrolling');
@@ -182,7 +182,7 @@ if (out)
         assert.equal(after.height,before.height+dy,'both resize axes reach the pointer');
         await page.$eval('#resize-iframe-fixture',n=>n.remove());
         await page.click('[aria-label="Close native UI overlay"]');
-        await page.click('a[href*="device=web"]');
+        await page.click('a[href*="/platform/whatsapp-web"]');
         await page.waitForSelector('.whatsapp-web-workspace');
         assert.equal(await page.$('.whatsapp-web-overlay-button'), null);
         await page.evaluate(() => window.fixtureNavigate('/whatsapp/archive'));
