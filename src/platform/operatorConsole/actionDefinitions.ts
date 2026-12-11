@@ -254,6 +254,47 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'crew.inbox',
+    title: "A crew's Chats list",
+    description: "The Chats composer's list: a crew's communities with their groups nested under the root, its standalone groups and every person it knows, with or without messages. Filtered, sorted and paged.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        query: { type: 'string', max: 120 },
+        filter: { type: 'enum', enum: [{ value: 'all', label: 'All' }, { value: 'people', label: 'People' }, { value: 'community', label: 'Communities' }, { value: 'standalone', label: 'Groups' }] },
+        sort: { type: 'enum', enum: [{ value: 'recent', label: 'Recent activity' }, { value: 'az', label: 'Name A–Z' }, { value: 'za', label: 'Name Z–A' },
+          { value: 'messages', label: 'Most messages' }, { value: 'size', label: 'Most members' }, { value: 'oldest', label: 'Oldest activity' }] },
+        cursor: { type: 'string', max: 40 },
+        pageSize: { type: 'number', min: 1, max: 500 },
+        chatId: { type: 'string', max: 200 },
+        unitId: { type: 'string', max: 200 }
+      }
+    }
+  }),
+  action({
+    id: 'chat.serving',
+    title: 'Who serves a chat',
+    description: 'Every crew and solo bot with a member in a chat, its members, and the Bot Profiles each uses there. Read only.',
+    domain: 'groups',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        chatId: { type: 'string', min: 1, required: true },
+        bindingId: { type: 'string', min: 1 }
+      }
+    }
+  }),
+  action({
     id: 'chat.fixture.set',
     title: 'Mark a chat as a test group or production',
     description: "The WABP fixture flag, for every bot alike: a test group (fixture) or production. Inherit drops the chat's own mark: it follows its community's main group, else the WhatsApp Web canary's groups, else production.",

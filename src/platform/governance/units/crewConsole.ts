@@ -62,6 +62,8 @@ export interface ConsolePerson {
   privateInboundTo: string[];
   /** The private chat to open (their WhatsApp id). */
   chatId: string;
+  /** Their other WhatsApp ids (a phone number and an @lid), so archived chats under either match them. */
+  aliases: string[];
   name: string;
   /** The communities and groups they are in, by name. */
   units: string[];
@@ -312,14 +314,14 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
     if (contact.displayName && !names.has(id)) names.set(id, contact.displayName);
   }
   for (const row of inbound) add(privateInboundTo, byAddress(row.chatId), row.runtimeBindingId);
-  const all = [...identities, ...addresses.filter(wid => !canonical.has(wid)).map(wid => ({ id: byAddress(wid), wid, displayName: null }))];
+  const all = [...identities, ...addresses.filter(wid => !canonical.has(wid)).map(wid => ({ id: byAddress(wid), wid, displayName: null, aliases: [] as Array<{ wid: string }> }))];
   const needle = input.query?.trim().toLocaleLowerCase() ?? '';
   const named = all.map(identity => ({ ...identity, name: names.get(identity.id) ?? (identity.displayName?.trim() || maskedWid(identity.wid)) }))
     .filter(identity => (!input.savedBy || savedBy.get(identity.id)?.has(input.savedBy))
       && (!input.inboundTo || privateInboundTo.get(identity.id)?.has(input.inboundTo))
       && (!needle || identity.name.toLocaleLowerCase().includes(needle) || identity.wid.includes(needle)))
     .sort((a, b) => a.name.localeCompare(b.name) || a.wid.localeCompare(b.wid));
-  const limit = Math.max(1, Math.min(input.peopleLimit ?? 200, 1000));
+  const limit = Math.max(1, Math.min(input.peopleLimit ?? 200, 20000));
   const acting = new Map(ids.map((bindingId) => [bindingId, enrolled.filter((group) => group.runtimeBindingId === bindingId && !group.standsAside)
     .flatMap((group) => {
       const link = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0];
@@ -339,6 +341,7 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
       savedBy: [...(savedBy.get(identity.id) ?? [])],
       privateInboundTo: [...(privateInboundTo.get(identity.id) ?? [])],
       chatId: identity.wid,
+      aliases: (identity.aliases ?? []).map(alias => alias.wid).filter(wid => wid !== identity.wid),
       name: identity.name,
       units: unitNames,
       asked: asked.has(identity.id),
