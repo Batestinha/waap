@@ -20,7 +20,7 @@ import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegis
 import { controlConfigPath, endpointUrl, sharedFieldControlPath } from './endpoints';
 import { FieldGroup, StructuredEditorContext, type RemoveRowRequest, type StructuredEditorContextValue } from './fields';
 import {
-  capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, rebaseItems,
+  capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, prepareListForSave, rebaseItems,
   rebaseShared, sharedValues, siteLabel, storedSourceLocale, structureSignature, unsavedEntries,
   type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
 } from './model';
@@ -218,7 +218,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     ? itemVariables(sites, priorSampleCaps) : variables, [capabilities, priorSampleCaps, sites, variables]);
 
   const save = async (edited = draft, explicit = false, sharedEdited = sharedDraft): Promise<boolean> => {
-    const next = edited.map((row) => structuredPrune(row, allFields));
+    const next = prepareListForSave(edited, source, stored, idPath, allFields);
     let nextConfig: Item = { ...props.config, [configPath]: next };
     const paths = new Set([configPath]);
     // Shared values go to the control that owns them, in the same save.
