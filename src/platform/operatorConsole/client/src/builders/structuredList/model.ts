@@ -733,12 +733,12 @@ export function removeAtDataPath(target: Item, listPath: Path, index: number): I
 }
 
 /** Capability responses include labels from provider rows, even when those labels are editable templates. */
-export function structureSignature(item: Item, sites: readonly FieldSite[]): string {
+export function structureSignature(item: Item, sites: readonly FieldSite[], includeProviderLabels = true): string {
   let bare = item;
   for (const site of sites) {
     if (site.shared || (site.field.kind !== 'template' && site.field.kind !== 'condition')) continue;
     const row = site.rows.at(-1)?.item;
-    if (row?.provides && row.labelPath === site.field.path) continue;
+    if (includeProviderLabels && row?.provides && row.labelPath === site.field.path) continue;
     bare = setAtDataPath(bare, site.dataPath.slice(2), null);
   }
   return JSON.stringify(bare);

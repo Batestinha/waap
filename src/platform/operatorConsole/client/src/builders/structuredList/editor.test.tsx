@@ -4,13 +4,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseStructuredListLayout, type StructuredStepBuiltIns } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { ApiError } from '../../api/client';
 import { ValueTemplateBuilder, TemplateSampleContext } from '../../components/ValueTemplateBuilder';
-import { refusedIssues } from './StructuredListEditor';
+import { StructuredListSaveStrip, refusedIssues } from './StructuredListEditor';
 import { capabilityKey, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
 import { rowFieldSections, StructuredEditorContext, type StructuredEditorContextValue } from './fields';
 import { preserveRowAnchor, rowScrollPositions } from './rowPage';
-import { inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
+import { sampleQuestions, inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
 
 it('restores a phone question through its scrollable panel and document, skipping overflowing visible wrappers', () => {
   const doc = { scrollingElement: null as HTMLElement | null, defaultView: { getComputedStyle: (node: { overflowY: string }) => node } };
@@ -81,6 +81,17 @@ const questions = (item: Item) => item.questions as Item[];
 beforeAll(() => vi.stubGlobal('React', React));
 afterAll(() => vi.unstubAllGlobals());
 
+it('shows only questions reached by the sample, in conversation order', () => {
+  if (layout.view.kind !== 'timeline') throw Error('Expected timeline');
+  const variables = [
+    { token: 'style', label: 'Type', valueType: 'enum' as const, options: [{ value: 'Hike', label: 'Hike' }, { value: 'Travel', label: 'Travel' }] },
+    { token: 'place', label: 'Place' }, { token: 'providerFlag', label: 'Provider flag', valueType: 'boolean' as const }
+  ];
+  const tokens = (style: string) => [...sampleQuestions(layout.view.stages, profile(), variables, { style: { value: style, available: true } })];
+  expect(tokens('Hike')).toEqual(['style', 'date']);
+  expect(tokens('Travel')).toEqual(['style', 'date', 'place', 'bus']);
+});
+
 describe('removing a choice or a question (12-09 safe delete)', () => {
   it('rewrites the texts, then applies the operator\'s choice for a condition that could never hold', () => {
     const item = profile();
@@ -126,6 +137,25 @@ describe('refused saves read as issues', () => {
     const wrapped = JSON.stringify([{ path: [], message: JSON.stringify([{ path: ['list', 0, 'title'], message: '"Travel" is not a choice' }]) }]);
     expect(refusedIssues(new ApiError(wrapped, 400, { error: wrapped }))).toEqual([{ path: ['list', 0, 'title'], message: '"Travel" is not a choice' }]);
     expect(refusedIssues(new Error('Plugin is busy'))).toEqual([]);
+  });
+});
+
+describe('the persistent structured-list save strip', () => {
+  it.each([
+    { dirty: false, saving: false, failed: false, blocked: false, status: 'All changes saved', disabled: [true, true] },
+    { dirty: true, saving: false, failed: false, blocked: false, status: 'Unsaved changes', disabled: [false, false] },
+    { dirty: true, saving: true, failed: false, blocked: false, status: 'Saving…', disabled: [true, true] },
+    { dirty: true, saving: false, failed: true, blocked: false, status: 'Save failed', disabled: [false, false] },
+    { dirty: true, saving: false, failed: false, blocked: true, status: 'Needs attention', disabled: [true, false] }
+  ])('keeps status and both actions mounted for $status', ({ status, disabled, ...state }) => {
+    const markup = renderToStaticMarkup(<StructuredListSaveStrip {...state} onSave={() => undefined} onDiscard={() => undefined} />);
+    const buttons = [...markup.matchAll(/<button\b[^>]*>.*?<\/button>/gu)].map(match => match[0]);
+    expect(markup).toContain('class="structured-list-savebar"');
+    expect(markup).toMatch(new RegExp(`role="status"[^>]*>${status}<`, 'u'));
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]).toContain(state.failed ? 'Try again' : 'Save');
+    expect(buttons[1]).toContain('Discard changes');
+    expect(buttons.map(button => /\bdisabled=""/u.test(button))).toEqual(disabled);
   });
 });
 

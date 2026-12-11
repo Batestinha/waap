@@ -91,12 +91,16 @@ export function refusedIssues(reason: unknown): ServerIssue[] {
 
 const emptyCapabilities: Capabilities = new Map();
 
-function requestStructure(layout: StructuredListLayout, item: Item, sites: FieldSite[]): string {
-  const shape = structureSignature(item, sites);
-  if (!layout.draftSamples) return shape;
-  const rules = sites.filter(site => !site.shared && site.field.kind === 'condition')
-    .map(site => structuredGet(site.owner, site.field.path));
-  return JSON.stringify([shape, rules]);
+function requestStructure(layout: StructuredListLayout, item: Item, index: number, configPath: string) {
+  const sites = fieldSites(layout, item, index, configPath);
+  const shape = structureSignature(item, sites, false);
+  const labels = sites.filter(site => {
+    const row = site.rows.at(-1)?.item;
+    return !site.shared && row?.provides && row.labelPath === site.field.path && (site.field.kind === 'template' || site.field.kind === 'condition');
+  }).map(site => structuredGet(site.owner, site.field.path));
+  const rules = layout.draftSamples ? sites.filter(site => !site.shared && site.field.kind === 'condition')
+    .map(site => structuredGet(site.owner, site.field.path)) : [];
+  return { scope: JSON.stringify([shape, rules]), labels: JSON.stringify(labels) };
 }
 
 function StructuredListBody(props: OperatorControlBuilderProps & { layout: StructuredListLayout; endpoints: Record<string, string>; savedCapabilities: Capabilities }): ReactElement {
@@ -118,7 +122,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const [focus, setFocus] = useState<{ key: string; nonce: number }>();
   const [samples, setSamples] = useState<{ owner: string; values: SampleEvent; lastEdited?: string | undefined }>({ owner: '', values: {} });
   const [plan, setPlan] = useState<RemovalPlan>();
-  const [draftCaps, setDraftCaps] = useState<{ signature: string; owner: string; structure: string; index: number; map: Capabilities }>();
+  const [draftCaps, setDraftCaps] = useState<{ signature: string; owner: string; scope: string; structure: string; index: number; map: Capabilities }>();
   const [capabilityError, setCapabilityError] = useState('');
   const [retry, setRetry] = useState(0);
   const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, idPath) ?? ''))), [source, idPath]);
@@ -160,7 +164,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
 
   // Which texts may use what: the plugin's answer for the draft (draftCapabilities), else for the saved settings.
   const sites = useMemo(() => item ? fieldSites(layout, item, selected, configPath, sharedDraft) : [], [layout, item, selected, configPath, sharedDraft]);
-  const signature = useMemo(() => item ? requestStructure(layout, item, sites) : '', [layout, item, sites]);
+  const requestItem = useMemo(() => item && structuredPrune(item, allFields), [item, allFields]);
+  const structure = useMemo(() => requestItem && requestStructure(layout, requestItem, selected, configPath), [layout, requestItem, selected, configPath]);
   // Only the plugin's declared row variables participate. Other sample inputs can contain unrelated text.
   const sampleAnswers: Record<string, string | null> = {};
   if (layout.draftSamples && item) {
@@ -176,25 +181,29 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
       }
     }
   }
-  const requestSignature = JSON.stringify([draftKey, selected, itemId, signature, sampleAnswers]);
+  const scope = JSON.stringify([sampleOwner, structure?.scope, sampleAnswers]);
+  const requestSignature = JSON.stringify([scope, structure?.labels]);
   const draftEndpoint = endpointUrl(props.endpoints.draftCapabilities, props.context);
   useEffect(() => {
-    if (!draftEndpoint || !item || (draftCaps?.signature === requestSignature && draftCaps.index === selected)) return;
+    if (!draftEndpoint || !requestItem || (draftCaps?.signature === requestSignature && draftCaps.index === selected)) return;
     let current = true;
     const timer = window.setTimeout(() => {
-      api<unknown>(draftEndpoint, { method: 'POST', bodyJson: { item: structuredPrune(item, allFields), index: selected, ...(layout.draftSamples ? { sample: sampleAnswers } : {}) } })
-        .then((raw) => { if (current) setDraftCaps({ signature: requestSignature, owner: sampleOwner, structure: signature, index: selected, map: capabilityMap(raw) }); })
+      api<unknown>(draftEndpoint, { method: 'POST', bodyJson: { item: requestItem, index: selected, ...(layout.draftSamples ? { sample: sampleAnswers } : {}) } })
+        .then((raw) => { if (current) setDraftCaps({ signature: requestSignature, owner: sampleOwner, scope, structure: structure?.scope ?? '', index: selected, map: capabilityMap(raw) }); })
         .catch(() => { if (current) setCapabilityError(requestSignature); });
     }, DRAFT_CAPABILITIES_DELAY_MS);
     return () => { current = false; window.clearTimeout(timer); };
   }, [draftEndpoint, requestSignature, selected, retry]);
   const ownDraftCaps = draftCaps?.signature === requestSignature && draftCaps.index === selected ? draftCaps : undefined;
   // The check holds a save only when it knows the draft's structure: draft capabilities for it, or a structure as saved.
-  const savedSignature = useMemo(() => savedItem && savedIndex === selected ? requestStructure(layout, savedItem, fieldSites(layout, savedItem, savedIndex, configPath)) : undefined,
-    [savedItem, savedIndex, selected, layout, configPath]);
-  const sameAsSaved = savedSignature === signature && !Object.keys(sampleAnswers).length;
+  const savedStructure = useMemo(() => savedItem && savedIndex === selected ? requestStructure(layout, structuredPrune(savedItem, allFields), savedIndex, configPath) : undefined,
+    [savedItem, savedIndex, selected, layout, configPath, allFields]);
+  const sameSavedScope = Boolean(savedStructure && savedStructure.scope === structure?.scope) && !Object.keys(sampleAnswers).length;
+  const sameAsSaved = sameSavedScope && savedStructure?.labels === structure?.labels;
   const trusted = Boolean(ownDraftCaps) || sameAsSaved;
-  const capabilities = ownDraftCaps?.map ?? (layout.draftSamples && draftEndpoint && !sameAsSaved ? emptyCapabilities : props.savedCapabilities);
+  // A wording edit refreshes labels in place. A different source, rule, sample or profile must supply its own records.
+  const sameScopeCaps = draftCaps?.scope === scope ? draftCaps.map : sameSavedScope ? props.savedCapabilities : emptyCapabilities;
+  const capabilities = ownDraftCaps?.map ?? (layout.draftSamples && draftEndpoint ? sameScopeCaps : props.savedCapabilities);
   // Texts may use other plugins' variables (integrationSets): the console's offers of them, as the text editor uses.
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets;
   const editorIssues = useMemo(() => item ? draftIssues(sites, capabilities, selected, variableSets ?? []) : [], [item, sites, capabilities, selected, variableSets]);
@@ -212,34 +221,42 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   }, [located, editorIssues, selected]);
   const variables = useMemo(() => itemVariables(sites, capabilities), [sites, capabilities]);
   // The initiating combobox must keep its DOM identity and keyboard focus while its dependent records reload.
-  const priorSampleCaps = draftCaps?.owner === sampleOwner && draftCaps.structure === signature ? draftCaps.map
-    : savedSignature === signature ? props.savedCapabilities : undefined;
+  const sameSampleStructure = draftCaps?.owner === sampleOwner ? draftCaps.structure === structure?.scope : savedStructure?.scope === structure?.scope;
+  const priorSampleCaps = sameSampleStructure ? (draftCaps?.owner === sampleOwner ? draftCaps.map : props.savedCapabilities) : undefined;
   const sampleVariables = useMemo(() => capabilities === emptyCapabilities && priorSampleCaps
     ? itemVariables(sites, priorSampleCaps) : variables, [capabilities, priorSampleCaps, sites, variables]);
 
-  const save = async (edited = draft, explicit = false, sharedEdited = sharedDraft): Promise<boolean> => {
-    const next = prepareListForSave(edited, source, stored, idPath, allFields);
+  const savingRequest = useRef<{ draft: Item[]; shared: Item; result: Promise<boolean> } | undefined>(undefined);
+  const save = (): Promise<boolean> => {
+    const pending = savingRequest.current;
+    if (pending) return pending.draft === draft && pending.shared === sharedDraft ? pending.result : Promise.resolve(false);
+    const next = prepareListForSave(draft, source, stored, idPath, allFields);
     let nextConfig: Item = { ...props.config, [configPath]: next };
     const paths = new Set([configPath]);
     // Shared values go to the control that owns them, in the same save.
     for (const field of sharedFields) {
       const owner = sharedFieldControlPath(props, field.path);
       if (!owner) continue;
-      nextConfig = structuredSet(nextConfig, field.path, structuredGet(sharedEdited, field.path));
+      nextConfig = structuredSet(nextConfig, field.path, structuredGet(sharedDraft, field.path));
       paths.add(owner);
     }
-    setSaving(true); sent.current = edited; sharedSent.current = sharedEdited;
-    try {
-      await props.onConfigSaved(asRecord(preserveLocalizedTextTree(nextConfig, props.config)),
-        explicit ? `${layout.item.noun} saved.` : '', { reloadControls: false, changedConfigPaths: [...paths] });
-      setError(''); setServerIssues([]); return true;
-    } catch (reason) {
+    setSaving(true); sent.current = draft; sharedSent.current = sharedDraft;
+    const result = Promise.resolve().then(() => props.onConfigSaved(asRecord(preserveLocalizedTextTree(nextConfig, props.config)),
+      '', { reloadControls: false, inlineSaveErrors: true, changedConfigPaths: [...paths] })).then(() => {
+      setError(''); setServerIssues([]);
+      return true;
+    }, (reason: unknown) => {
       sent.current = undefined; sharedSent.current = undefined;
       const issues = refusedIssues(reason);
       setServerIssues(issues);
       setError(issues.length ? issues[0]!.message : errorMessage(reason));
       return false;
-    } finally { setSaving(false); }
+    }).finally(() => {
+      savingRequest.current = undefined;
+      setSaving(false);
+    });
+    savingRequest.current = { draft, shared: sharedDraft, result };
+    return result;
   };
   // Field edits save on their own once typing pauses; new entries, refused drafts and drafts the check holds wait.
   const ready = dirty && !saving && !error && !newEntries && !blocking.length;
@@ -321,7 +338,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   if (!item || !fieldProps) body = <Empty description={`No ${noun} yet.`} />;
   else if (layout.view.kind === 'timeline') {
     body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
-      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sampleVariables={sampleVariables} pendingSample={capabilities === emptyCapabilities ? samples.lastEdited : undefined}
+      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sampleVariables={sampleVariables} refreshingSample={Boolean(layout.draftSamples && draftEndpoint && !trusted)}
+      pendingSample={capabilities === emptyCapabilities && sameSampleStructure && samples.owner === sampleOwner ? samples.lastEdited : undefined}
       sample={sample} onSample={setSample}
       issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection}
       onSelect={next => { setFocus(undefined); setSelection(next); }}
@@ -336,7 +354,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         </Space> }))} />;
   }
   const statusIssues: DraftIssue[] = error ? located : blocking;
-  // The bar sits beside the list, not inside it, so it can stay at the bottom of the screen while the list scrolls.
+  const feedback = useRef<HTMLDivElement>(null);
+  const showFeedback = () => feedback.current?.focus();
   return <StructuredEditorContext.Provider value={context}><div className="structured-list-frame">
     <Space direction="vertical" size="middle" className="full-width structured-list-editor">
       <Space wrap className="structured-list-items">
@@ -358,23 +377,21 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         {item ? <Popconfirm title={`Remove this ${noun}?`} description="Its settings are removed with it." onConfirm={remove}>
           <Button danger icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
       </Space>
+      <StructuredListSaveStrip dirty={dirty} saving={saving} failed={Boolean(error)} blocked={blocking.length > 0}
+        onSave={() => void save()} onDiscard={() => { edit(() => source); setSharedDraft(sharedSource); }}
+        newEntries={newEntries > 0} onReview={showFeedback} />
       {body}
+      {error || blocking.length > 0 || newEntries > 0 ? <div ref={feedback} tabIndex={-1} aria-label="Save details">
+        {error ? <Alert type="error" showIcon message="Not saved. Your changes are kept."
+          description={statusIssues.length ? <IssueList issues={statusIssues} layout={layout} draft={draft} onGoTo={goTo} /> : error} /> : null}
+        {!error && blocking.length ? <Alert type="warning" showIcon
+          message={blocking.length === 1 ? 'One field needs attention before this saves.' : `${blocking.length} fields need attention before this saves.`}
+          description={<IssueList issues={blocking} layout={layout} draft={draft} onGoTo={goTo} />} /> : null}
+        {newEntries > 0 ? <Alert type="info" showIcon message={newEntries === 1
+          ? 'Check the new entry’s ID before saving. It cannot change once saved.'
+          : 'Check the new entries’ IDs before saving. They cannot change once saved.'} /> : null}
+      </div> : null}
     </Space>
-    {dirty || saving || error || blocking.length ? <div className="structured-list-savebar">
-      {error ? <Alert type="error" showIcon message="Not saved. Your changes are kept."
-        description={statusIssues.length ? <IssueList issues={statusIssues} layout={layout} draft={draft} onGoTo={goTo} /> : error} /> : null}
-      {!error && blocking.length ? <Alert type="warning" showIcon
-        message={blocking.length === 1 ? 'One field needs attention before this saves.' : `${blocking.length} fields need attention before this saves.`}
-        description={<IssueList issues={blocking} layout={layout} draft={draft} onGoTo={goTo} />} /> : null}
-      <Space wrap>
-        {saving || newEntries || (!error && !blocking.length) ? <Typography.Text role="status">{saving ? 'Saving…' : newEntries === 1
-          ? 'A new entry is not saved yet. Check its ID first: it cannot change once saved.'
-          : newEntries ? `${newEntries} new entries are not saved yet. Check their IDs first: they cannot change once saved.`
-          : 'Unsaved changes, saving…'}</Typography.Text> : null}
-        {newEntries || error ? <Button type="primary" loading={saving} disabled={blocking.length > 0} onClick={() => void save(draft, true)}>{error ? 'Try again' : 'Save'}</Button> : null}
-        {dirty ? <Button disabled={saving} onClick={() => { edit(() => source); setSharedDraft(sharedSource); }}>Discard changes</Button> : null}
-      </Space>
-    </div> : null}
     <SafeDeleteDialog plan={plan} layout={layout} sourceLocale={sourceLocale} onCancel={() => setPlan(undefined)}
       onGoTo={(site) => { setPlan(undefined); goTo(site, selected); }}
       onConfirm={(decisions) => {
@@ -386,6 +403,22 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         setPlan(undefined);
       }} />
   </div></StructuredEditorContext.Provider>;
+}
+
+export function StructuredListSaveStrip(props: {
+  dirty: boolean; saving: boolean; failed: boolean; blocked: boolean; newEntries?: boolean; onReview?(): void; onSave(): void; onDiscard(): void;
+}): ReactElement {
+  const { dirty, saving, failed, blocked, onSave, onDiscard } = props;
+  const status = saving ? 'Saving…' : failed ? 'Save failed' : blocked ? 'Needs attention' : props.newEntries ? 'Check new ID' : dirty ? 'Unsaved changes' : 'All changes saved';
+  return <div className="structured-list-savebar">
+    <Typography.Text type="secondary" role="status" className="structured-list-savebar-status">
+      {props.onReview && (failed || blocked || props.newEntries)
+        ? <Button type="link" size="small" onClick={props.onReview}>{status}</Button> : status}</Typography.Text>
+    <div className="structured-list-savebar-actions">
+      <Button type="primary" disabled={saving || blocked || (!dirty && !failed)} onClick={onSave}>{failed ? 'Try again' : 'Save'}</Button>
+      <Button disabled={saving || !dirty} onClick={onDiscard}>Discard changes</Button>
+    </div>
+  </div>;
 }
 
 /** Issues as readable lines, each with where it is and Go to; never raw JSON. */
