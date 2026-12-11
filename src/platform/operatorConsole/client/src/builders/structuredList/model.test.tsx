@@ -3,7 +3,7 @@ import { parseStructuredListLayout, structuredLayoutFields, type StructuredListL
 import {
   applyRemoval, capabilityKey, draftIssues, fieldSites, findUses, followIdFrom, listPermissions, locateIssues, newRow, prepareListForSave, removalFor,
   roleConditions, rowRoleEligible, rowRoleFields, rowRoleHeld, sampleContext, setRowRole, siteLabel, stepStates, structureSignature, summaryBadges,
-  type Capabilities, type Item, type VariableSetOffer
+  type Capabilities, type Item, type VariableSetOffer, preserveSourceTextTree
 } from './model';
 
 const choice = { idPath: 'id', labelPath: 'label', noun: 'Choice', newItem: { id: '', label: '' }, provides: { option: 'id' }, idFrom: 'label', display: 'inline',
@@ -337,5 +337,24 @@ describe('shared fields, a text for each answer and operators\' variables (Core 
     const after = { eventTypeQuestion: { prompt: 'B' }, other: { flag: true } };
     expect(rebaseShared({ eventTypeQuestion: { prompt: 'Mine' }, other: { flag: false } }, before, after, fields))
       .toEqual({ eventTypeQuestion: { prompt: 'Mine' }, other: { flag: true } });
+  });
+});
+
+describe('typed wording reaches its original (USER 12-11: "the text is deleted")', () => {
+  const prompt = { $text: { en: 'Is this a day trip?', 'pt-PT': 'É uma saída de um dia?' }, defaultLocale: 'en' };
+  const stored = { profiles: [{ id: 'p', questions: [{ key: 'length', prompt }] }] };
+  it('saves wording that equals a stored translation as the new original', () => {
+    const next = preserveSourceTextTree({ profiles: [{ id: 'p', questions: [{ key: 'length', prompt: 'É uma saída de um dia?' }] }] }, stored) as typeof stored;
+    expect(next.profiles[0]!.questions[0]!.prompt).toEqual({ $text: { en: 'É uma saída de um dia?', 'pt-PT': 'É uma saída de um dia?' }, defaultLocale: 'en' });
+  });
+  it('keeps the stored text, translations included, when the original is unchanged', () => {
+    const next = preserveSourceTextTree({ profiles: [{ id: 'p', questions: [{ key: 'length', prompt: 'Is this a day trip?' }] }] }, stored) as typeof stored;
+    expect(next.profiles[0]!.questions[0]!.prompt).toBe(prompt);
+  });
+  it('follows rows by key through reorders', () => {
+    const other = { $text: { en: 'When?', 'pt-PT': 'Quando?' }, defaultLocale: 'pt-PT' };
+    const both = { questions: [{ key: 'length', prompt }, { key: 'when', prompt: other }] };
+    const next = preserveSourceTextTree({ questions: [{ key: 'when', prompt: 'Em que dia?' }, { key: 'length', prompt: 'Is this a day trip?' }] }, both) as typeof both;
+    expect(next.questions).toEqual([{ key: 'when', prompt: { ...other, $text: { ...other.$text, 'pt-PT': 'Em que dia?' } } }, { key: 'length', prompt }]);
   });
 });

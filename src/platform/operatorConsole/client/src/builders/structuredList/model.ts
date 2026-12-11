@@ -631,6 +631,31 @@ function localizedValues(stored: unknown, site: FieldSite): { values: Record<str
 }
 
 /** The source language of the first saved text in an item (the language the editor shows), if any. */
+/**
+ * Puts the editor's source wording back into the stored texts. The editor shows each text's original
+ * (resolveSourceTextTree), so only that original decides "unchanged": typing a wording that happens to equal a
+ * stored translation is still an edit (USER 12-11: "what i type isn't being honored. the text is deleted").
+ * Stable ids and keys keep each row's texts through reorders.
+ */
+export function preserveSourceTextTree(next: unknown, previous: unknown): unknown {
+  if (isLocalizedText(next)) return next;
+  if (isLocalizedText(previous) && typeof next === 'string') {
+    if (previous.$text[previous.defaultLocale] === next) return previous;
+    return { ...previous, $text: { ...previous.$text, [previous.defaultLocale]: next } };
+  }
+  if (Array.isArray(next)) return next.map((item, index) => {
+    const prior = Array.isArray(previous) ? previous : [];
+    const identity = item && typeof item === 'object' ? (item.id ?? item.key) : undefined;
+    return preserveSourceTextTree(item, identity === undefined ? prior[index]
+      : prior.find(row => row && typeof row === 'object' && (row.id ?? row.key) === identity));
+  });
+  if (next && typeof next === 'object') {
+    const prior = previous && typeof previous === 'object' && !Array.isArray(previous) ? previous as Record<string, unknown> : {};
+    return Object.fromEntries(Object.entries(next).map(([key, item]) => [key, preserveSourceTextTree(item, prior[key])]));
+  }
+  return next;
+}
+
 export function storedSourceLocale(stored: unknown): string | undefined {
   if (isLocalizedText(stored)) return (stored as { defaultLocale: string }).defaultLocale;
   if (Array.isArray(stored)) { for (const entry of stored) { const found = storedSourceLocale(entry); if (found) return found; } return undefined; }

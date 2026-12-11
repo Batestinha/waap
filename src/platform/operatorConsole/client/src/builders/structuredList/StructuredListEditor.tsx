@@ -5,7 +5,6 @@ import {
   parseStructuredListLayout, structuredGet, structuredLayoutFields, structuredPrune, structuredSet, structuredSlug, structuredTemplate,
   type StructuredListLayout, type StructuredSection, type StructuredStage
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
-import { preserveLocalizedTextTree } from '../../../../../../../packages/plugin-sdk/src/configured-text';
 import { describeTemplatePredicate, parseTemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/templates';
 import { api, ApiError, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
@@ -22,7 +21,7 @@ import { FieldGroup, StructuredEditorContext, type RemoveRowRequest, type Struct
 import {
   capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, prepareListForSave, rebaseItems,
   rebaseShared, rowRoleEligible, sharedValues, siteLabel, storedSourceLocale, structureSignature, unsavedEntries,
-  type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
+  preserveSourceTextTree, type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
 } from './model';
 import { applyPlan, planRemoval, SafeDeleteDialog, type RemovalPlan } from './safeDelete';
 import { TimelineView, unchangedTimelineAnswers, type TimelineSelection } from './timeline';
@@ -341,7 +340,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
       paths.add(owner);
     }
     setSaving(true); sent.current = draft; sharedSent.current = sharedDraft;
-    const result = Promise.resolve().then(() => props.onConfigSaved(asRecord(preserveLocalizedTextTree(nextConfig, props.config)),
+    const result = Promise.resolve().then(() => props.onConfigSaved(asRecord(preserveSourceTextTree(nextConfig, props.config)),
       '', { reloadControls: false, inlineSaveErrors: true, changedConfigPaths: [...paths] })).then(() => {
       setError(''); setServerIssues([]);
       return true;
