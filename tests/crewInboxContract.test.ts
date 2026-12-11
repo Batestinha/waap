@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { filterInbox, pageInbox, sortInbox, type InboxChat, type InboxItem } from '../src/platform/operatorConsole/crewInboxContract';
+
+const chat = (id: string, extra: Partial<InboxChat> = {}): InboxChat => ({ id, kind: 'personal', title: id, lastMessageAt: null, messageCount: 0,
+  bots: [], fixture: false, former: false, dismantled: false, ignored: false, ...extra });
+const one = (value: InboxChat): InboxItem => ({ type: 'chat', chat: value });
+const community: InboxItem = { type: 'community', community: {
+  root: chat('root@g.us', { kind: 'community', title: 'Walking club', members: 80, role: 'root' }),
+  children: [
+    chat('b@g.us', { kind: 'group', title: 'Bravo', lastMessageAt: '2026-12-10T10:00:00Z', messageCount: 5 }),
+    chat('a@g.us', { kind: 'group', title: 'Alpha', lastMessageAt: '2026-12-01T10:00:00Z', messageCount: 50 }),
+    chat('n@g.us', { kind: 'group', title: 'News', role: 'announcement' })
+  ],
+  former: [{ label: 'Retired', pluginId: 'governor', chats: [chat('old@g.us', { kind: 'group', title: 'Old', former: true, dismantled: true })] }]
+} };
+const items: InboxItem[] = [
+  one(chat('ana', { title: 'Ana', lastMessageAt: '2026-12-11T09:00:00Z', messageCount: 3 })),
+  one(chat('zé', { title: 'Zé' })),
+  one(chat('bia', { title: 'Bia' })),
+  one(chat('g@g.us', { kind: 'group', title: 'Climbers', members: 12, lastMessageAt: '2026-11-01T00:00:00Z', messageCount: 900 })),
+  community
+];
+const ids = (rows: InboxItem[]) => rows.map(row => row.type === 'chat' ? row.chat.id : row.community.root.id);
+
+describe('crew inbox ordering', () => {
+  it('puts the newest activity first and people without records last, by name', () => {
+    expect(ids(sortInbox(items, 'recent'))).toEqual(['ana', 'root@g.us', 'g@g.us', 'bia', 'zé']);
+  });
+  it('sorts by name both ways, communities by their main group', () => {
+    expect(ids(sortInbox(items, 'az'))).toEqual(['ana', 'bia', 'g@g.us', 'root@g.us', 'zé']);
+    expect(ids(sortInbox(items, 'za'))).toEqual(['zé', 'root@g.us', 'g@g.us', 'bia', 'ana']);
+  });
+  it('sorts by messages, members and oldest activity', () => {
+    expect(ids(sortInbox(items, 'messages')).slice(0, 3)).toEqual(['g@g.us', 'root@g.us', 'ana']);
+    expect(ids(sortInbox(items, 'size')).slice(0, 2)).toEqual(['root@g.us', 'g@g.us']);
+    expect(ids(sortInbox(items, 'oldest')).slice(0, 3)).toEqual(['g@g.us', 'root@g.us', 'ana']);
+  });
+  it('sorts a community\'s groups by the same key, announcements first', () => {
+    const block = sortInbox([community], 'recent')[0]!;
+    expect(block.type === 'community' && block.community.children.map(row => row.title)).toEqual(['News', 'Bravo', 'Alpha']);
+    const byName = sortInbox([community], 'za')[0]!;
+    expect(byName.type === 'community' && byName.community.children.map(row => row.title)).toEqual(['News', 'Bravo', 'Alpha']);
+  });
+});
+
+describe('crew inbox filters and pages', () => {
+  it('keeps a community whose groups match and shows only those', () => {
+    const rows = filterInbox(items, { crewId: 'c', query: 'alp' });
+    expect(ids(rows)).toEqual(['root@g.us']);
+    expect(rows[0]!.type === 'community' && rows[0]!.community.children.map(row => row.id)).toEqual(['a@g.us']);
+  });
+  it('filters by kind, current/former and state', () => {
+    expect(ids(filterInbox(items, { crewId: 'c', filter: 'people' }))).toEqual(['ana', 'zé', 'bia']);
+    expect(ids(filterInbox(items, { crewId: 'c', filter: 'standalone' }))).toEqual(['g@g.us']);
+    const current = filterInbox([community], { crewId: 'c', when: 'current' })[0]!;
+    expect(current.type === 'community' && current.community.former).toEqual([]);
+    const dismantled = filterInbox(items, { crewId: 'c', state: 'dismantled' });
+    expect(ids(dismantled)).toEqual(['root@g.us']);
+  });
+  it('hides ignored chats unless asked for', () => {
+    const hidden = [one(chat('x', { ignored: true }))];
+    expect(filterInbox(hidden, { crewId: 'c' })).toEqual([]);
+    expect(ids(filterInbox(hidden, { crewId: 'c', state: 'ignored' }))).toEqual(['x']);
+  });
+  it('pages with an opaque offset cursor', () => {
+    const first = pageInbox(items, { pageSize: 2 });
+    expect(first.items).toHaveLength(2);
+    const second = pageInbox(items, { pageSize: 2, cursor: first.nextCursor! });
+    expect(ids(second.items)).toEqual(ids(items.slice(2, 4)));
+    expect(pageInbox(items, { pageSize: 2, cursor: 'o4' }).nextCursor).toBeNull();
+    expect(pageInbox(items, { pageSize: 2, cursor: 'garbage' }).items).toEqual(items.slice(0, 2));
+  });
+});

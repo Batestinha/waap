@@ -46,7 +46,10 @@ export function useCrew(props: Pick<RoutedPageProps, 'runtimeContext'>): { crewI
   const bots = props.runtimeContext.state?.bots ?? [];
   const bot = bots.find(candidate => candidate.runtimeBindingId === bindingId);
   const crew = bot?.crew;
-  const name = crew ? bots.filter(member => member.crew?.crewId === crew.crewId).map(member => member.whatsAppAccountDisplayName ?? member.label).sort().join(' + ')
+  // The employer first, as in the header's selector (USER 12-11).
+  const name = crew ? bots.filter(member => member.crew?.crewId === crew.crewId)
+    .sort((a, b) => Number(b.crew?.role === 'employer') - Number(a.crew?.role === 'employer') || (a.whatsAppAccountDisplayName ?? a.label).localeCompare(b.whatsAppAccountDisplayName ?? b.label))
+    .map(member => member.whatsAppAccountDisplayName ?? member.label).join(' + ')
     : bot?.whatsAppAccountDisplayName ?? bot?.label ?? 'Solo bot';
   return { crewId: crew?.crewId ?? bindingId, bindingId, name };
 
