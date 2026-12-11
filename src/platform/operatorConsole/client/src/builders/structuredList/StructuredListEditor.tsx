@@ -212,8 +212,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   }, [located, editorIssues, selected]);
   const variables = useMemo(() => itemVariables(sites, capabilities), [sites, capabilities]);
   // The initiating combobox must keep its DOM identity and keyboard focus while its dependent records reload.
-  const priorSampleCaps = draftCaps?.owner === sampleOwner && draftCaps.structure === signature ? draftCaps.map
-    : savedSignature === signature ? props.savedCapabilities : undefined;
+  const sameSampleStructure = draftCaps?.owner === sampleOwner ? draftCaps.structure === signature : savedSignature === signature;
+  const priorSampleCaps = draftCaps?.owner === sampleOwner ? draftCaps.map : savedIndex === selected ? props.savedCapabilities : undefined;
   const sampleVariables = useMemo(() => capabilities === emptyCapabilities && priorSampleCaps
     ? itemVariables(sites, priorSampleCaps) : variables, [capabilities, priorSampleCaps, sites, variables]);
 
@@ -321,7 +321,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   if (!item || !fieldProps) body = <Empty description={`No ${noun} yet.`} />;
   else if (layout.view.kind === 'timeline') {
     body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
-      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sampleVariables={sampleVariables} pendingSample={capabilities === emptyCapabilities ? samples.lastEdited : undefined}
+      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sampleVariables={sampleVariables} refreshingSample={capabilities === emptyCapabilities}
+      pendingSample={capabilities === emptyCapabilities && sameSampleStructure && samples.owner === sampleOwner ? samples.lastEdited : undefined}
       sample={sample} onSample={setSample}
       issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection}
       onSelect={next => { setFocus(undefined); setSelection(next); }}
