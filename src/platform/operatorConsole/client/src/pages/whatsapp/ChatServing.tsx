@@ -20,7 +20,7 @@ export interface ServingPaths { roster: string; profiles: string; chats: string;
 
 /** Where to change what Settings shows: the Roster's editor for this chat (USER 12-11: Settings only shows it). */
 function rosterLink(paths: ServingPaths, crew: ServingCrew, chatId: string, person: boolean, label = 'Change in Roster'): ReactElement {
-  return <Link to={withQueryParams(paths.roster, { crewId: crew.key, tab: person ? 'people' : 'coverage', chatId })}>{label}</Link>;
+  return <Link to={withQueryParams(paths.roster, { crewId: crew.key, tab: person ? 'people' : 'chats', chatId })}>{label}</Link>;
 }
 
 function ProfilePill(props: { profile: ServingProfile; bindingId: string; paths: ServingPaths }): ReactElement {
@@ -126,7 +126,7 @@ export function CommunitySummary(props: { crewId: string; bindingId: string; uni
     </div>
     <Space wrap>
       <Link to={withQueryParams(props.paths.roster, { tab: 'move', unitId: props.unitId, runtimeBindingId: props.bindingId })}>Transfer responsibility</Link>
-      <Link to={withQueryParams(props.paths.roster, { crewId: props.crewId, tab: 'coverage' })}>Change profiles in Roster</Link>
+      <Link to={withQueryParams(props.paths.roster, { crewId: props.crewId, tab: 'chats' })}>Change profiles in Roster</Link>
     </Space>
   </Space>;
 }

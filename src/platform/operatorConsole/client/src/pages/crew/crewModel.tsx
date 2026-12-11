@@ -41,8 +41,9 @@ export async function runAction<T>(id: string, body: Record<string, unknown>): P
 }
 
 /** The crew of the selected bot: its id for the crew actions, and the bot to act through when one is needed. */
-export function useCrew(props: Pick<RoutedPageProps, 'runtimeContext'>): { crewId: string; bindingId: string; name: string } | null {
-  const bindingId = props.runtimeContext.selectedRuntimeBindingId;
+export function useCrew(props: Pick<RoutedPageProps, 'runtimeContext'>, override?: string): { crewId: string; bindingId: string; name: string } | null {
+  // The Roster opens one crew by its own id, whatever the header has selected.
+  const bindingId = override ?? props.runtimeContext.selectedRuntimeBindingId;
   if (!bindingId) return null;
   const bots = props.runtimeContext.state?.bots ?? [];
   const bot = bots.find(candidate => candidate.runtimeBindingId === bindingId);

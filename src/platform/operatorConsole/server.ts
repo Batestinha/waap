@@ -9,6 +9,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import type { ChatSurfaces } from './chatSurfacesContract';
 import type { OperatorConsoleConfig, OperatorConsoleFrontendStatus } from './types';
 import {
   OperatorConsoleAuthenticationError,
@@ -261,6 +262,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/operator-console/message-attachments', request => deps.operations.messageAttachments(request.query));
   server.put('/api/v1/operator-console/message-attachments', request => deps.operations.saveMessageAttachments(request.body));
   server.get('/api/v1/operator-console/template-mentions', async request => deps.operations.templateMentions(request.query));
+  // Chats composer (USER 12-11): what plugins add to one chat. Plugins declare these with the SDK's chat surfaces in a
+  // later release; until then every chat has none, so the composer shows WhatsApp's tools and WABP's Settings only.
+  server.get('/api/v1/operator-console/chat-surfaces', async request => {
+    const query = z.object({ runtimeBindingId: z.string().trim().min(1).max(200), chatId: z.string().trim().min(3).max(200) }).parse(request.query);
+    return { chatId: query.chatId, runtimeBindingId: query.runtimeBindingId, profileId: null, composerTools: [], settingsSections: [] } satisfies ChatSurfaces;
+  });
 
   server.addHook('onSend', async (request, reply, payload) => {
     if (request.url.startsWith('/api/')) {
