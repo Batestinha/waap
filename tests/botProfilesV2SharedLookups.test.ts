@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import { EnrollmentStatus } from '@prisma/client';
-import { PROFILES_V2_SETTING_KEY, UnitResolver } from '../src/platform/governance/units/unitResolver';
+import { UnitResolver } from '../src/platform/governance/units/unitResolver';
 import { PluginScopeSettings } from '../src/platform/governance/units/pluginScopeSettings';
 import { withScopeClockContext } from '../src/platform/governance/scopes/scopeClockContext';
 import { ScopeClockService } from '../src/platform/governance/scopes/scopeClock';
@@ -90,7 +90,7 @@ function fakeDb(input: { v2: boolean; withoutProfiles?: string[] }) {
   const db = {
     world,
     botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
-      where.key === PROFILES_V2_SETTING_KEY ? { valueJson: { enabled: input.v2 } } : null) },
+      where.key === 'platform.profiles.v2' ? { valueJson: { enabled: input.v2 } } : null) },
     botProfile: model(() => world.profiles),
     unit: {
       ...model(() => world.units),
@@ -183,7 +183,7 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
     // A's defaults keep A's legacy child profile local, for every bot that uses it.
     await expect(resolveAssistantScopeLocality(db as never, 'walking-child', 'acct-b')).resolves.toBe('local-only');
     await expect(resolveAssistantScopeLocality(db as never, 'global-a', 'acct-b')).rejects.toThrow('AI scope is unavailable.');
-    await expect(resolveAssistantScopeLocality(fakeDb({ v2: false }) as never, 'walking', 'acct-b')).rejects.toThrow('AI scope is unavailable.');
+    await expect(resolveAssistantScopeLocality(fakeDb({ v2: false }) as never, 'walking', 'acct-b')).resolves.toBe('any');
   });
 
   it('finds the unit for role and permission grants, whichever bot set it up', async () => {
@@ -287,36 +287,10 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
   });
 });
 
-describe('Bot Profiles v1: lookups stay with this bot\'s own profiles', () => {
-  it("refuses another bot's profile everywhere it did before", async () => {
+describe('a database with the retired switch disabled', () => {
+  it('uses the shared profile library and keeps sender defaults account-local', async () => {
     const db = fakeDb({ v2: false });
-    await expect(new ScopeClockService(db as never, 'acct-b').clockFor('walking')).rejects.toThrow('Unknown scope: walking');
-    expect((await new ScopeClockService(db as never, 'acct-a').clockFor('walking')).timezone).toBe('Europe/Lisbon');
-    await expect(new PermissionManager(db as never, { record: async () => undefined }, 'acct-b', 'bind-b')
-      .reconcileAllows({ actorWid: 'operator@c.us', action: 'acme.moderation.post', scopeId: 'walking', identityIds: [] }))
-      .resolves.toEqual({ ok: false, reason: 'scope-not-found', scopeId: 'walking' });
-    await expect(new AccessRestrictionService(db as never, 'acct-b', 'bind-b').restrict({ pluginId: 'acme.moderation', scopeId: 'walking',
-      capability: 'chat-archive.read', identityId: 'member', ref: 'case', allowedChatIds: [], reason: 'spam' }))
-      .rejects.toThrow('not part of this WhatsApp account');
-    await expect(new PermissionSuspensionService({ manifests: () => [], ownerIdentityId: async () => 'owner' }, db as never, 'acct-b', 'bind-b')
-      .suspend({ pluginId: 'acme.moderation', scopeId: 'walking', identityId: 'member', ref: 'case', permissions: ['acme.moderation.post'], reason: 'spam' }))
-      .rejects.toThrow('not part of this WhatsApp account');
-    await expect(chatArchiveScopeName(db as never, 'acct-b', 'walking')).resolves.toBeUndefined();
-    await expect(chatArchiveScopeName(db as never, 'acct-a', 'walking')).resolves.toBe('Walking club');
-    await expect(communityOperations(db, 'acct-b').operations.resolveCommunitySuggestionTarget({ scopeId: 'walking' }))
-      .rejects.toThrow('does not belong to this WhatsApp account');
-    const own = communityOperations(db, 'acct-a');
-    await expect(own.operations.resolveCommunitySuggestionTarget({ scopeId: 'walking' })).resolves.toMatchObject({ communityJid: 'root@g.us' });
-    expect(own.registry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
-      chatProfiles: { some: { botProfileId: 'walking', directlyAttached: true } } }) }));
-    expect(db.unit.findFirst).not.toHaveBeenCalled();
-  });
-
-  it('keeps the unit resolver identity, so the clock and jobs are unchanged', async () => {
-    const db = fakeDb({ v2: false });
-    const { units, plugins, scopes } = botB(db);
-    // v1: a unit is this bot's own profile; another bot's profile is unknown as before.
-    await expect(new PluginScopeSettings(units, plugins).clockFor('walking')).rejects.toThrow('Unknown scope: walking');
-    expect(await scopes.scopesAreUnits()).toBe(false);
+    expect((await new ScopeClockService(db as never, 'acct-b').resolve('walking-child')).effectiveTimezone).toBe(
+      (await new ScopeClockService(fakeDb({ v2: true }) as never, 'acct-b').resolve('walking-child')).effectiveTimezone);
   });
 });

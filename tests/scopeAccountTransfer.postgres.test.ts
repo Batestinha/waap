@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { removeScopeCopy, scopeCopyActivity } from '../src/platform/governance/scopes/accountReplacement';
+import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
 import {
   applyScopeAccountTransfer,
   planScopeAccountTransfer,
@@ -41,6 +41,9 @@ database('scope account transfer with PostgreSQL', () => {
       enrollmentStatus: 'ENROLLED', managementMode: 'MANAGE', communityMetadata: { create: { isCommunity: true, metadataSource: 'test', metadataKeysJson: [] } } } });
     const child = await db.groupRegistry.create({ data: { runtimeBindingId: source.bindingId, chatId: `${tag}-child@g.us`, displayName: 'Child',
       enrollmentStatus: 'ENROLLED', managementMode: 'MANAGE', communityMetadata: { create: { linkedParentChatId: root.chatId, metadataSource: 'test', metadataKeysJson: [] } } } });
+    // A migrated profile and its independent unit may retain the same identifier.
+    await db.unit.create({ data: { id: scope.id, kind: 'COMMUNITY', name: 'Community', whatsAppAccountId: source.accountId, rootChatId: root.chatId,
+      chats: { create: [{ chatId: root.chatId, origin: 'ROOT' }, { chatId: child.chatId, origin: 'GOVERNOR_DERIVED', derivedByPluginId: COVERAGE_PLUGIN }] } } });
     await db.chatProfile.create({ data: { botProfileId: scope.id, groupId: root.id, directlyAttached: true } });
     await db.chatProfile.create({ data: { botProfileId: scope.id, groupId: child.id, directlyAttached: false, inheritedFromCommunityGroupId: root.id,
       derivedByPluginId: COVERAGE_PLUGIN, derivedAt: new Date() } });
@@ -65,14 +68,16 @@ database('scope account transfer with PostgreSQL', () => {
 
     const plan = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
     expect(plan.blockers).toEqual([]);
-    expect(plan.groups.map((group) => [group.displayName, Boolean(group.targetGroupId)])).toEqual([['Root', true], ['Child', false]]);
-    expect(plan.rekeyed).toMatchObject({ localePreference: 1, accessRestrictions: 1, assistantPersonality: 1 });
+    expect(plan.groups.map((group) => [group.displayName, Boolean(group.targetGroupId)])).toEqual([['Child', false], ['Root', true]]);
+    expect(plan.rekeyed).toEqual({ accessRestrictions: 1, actionRateLimits: 0 });
     expect(plan.dropped.identityAccessRecords).toBe(1);
 
     const receipt = await applyScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint,
       actor: 'agent:test', reason: 'test' });
 
-    expect((await db.botProfile.findUniqueOrThrow({ where: { id: scope.id } })).whatsAppAccountId).toBe(target.accountId);
+    expect(receipt.succeededSource).toBe(true);
+    expect((await db.unit.findUniqueOrThrow({ where: { id: scope.id } })).whatsAppAccountId).toBe(target.accountId);
+    expect((await db.botProfile.findUniqueOrThrow({ where: { id: scope.id } })).whatsAppAccountId).toBe(source.accountId);
     const links = await db.chatProfile.findMany({ where: { botProfileId: scope.id }, include: { group: true } });
     expect(links.every((link) => link.group.runtimeBindingId === target.bindingId)).toBe(true);
     const targetChild = links.find((link) => link.group.chatId === child.chatId)!;
@@ -86,14 +91,14 @@ database('scope account transfer with PostgreSQL', () => {
         expect.objectContaining({ rootGroupId: root.id, enabled: false }),
         expect.objectContaining({ rootGroupId: knownRoot.id, enabled: true, pluginId: COVERAGE_PLUGIN })
       ]));
-    expect(await db.localePreference.findFirst({ where: { subjectId: scope.id } })).toMatchObject({ whatsAppAccountId: target.accountId });
+    expect(await db.localePreference.findFirst({ where: { subjectId: scope.id } })).toMatchObject({ whatsAppAccountId: source.accountId });
     expect(await db.accessRestriction.findFirst({ where: { scopeId: scope.id } })).toMatchObject({ runtimeBindingId: target.bindingId,
       allowedGroupIds: [targetChild.groupId] });
     expect(await db.identityAccessRecord.count({ where: { scopeId: scope.id } })).toBe(0);
     const originalVoice = await db.assistantScopePersonality.findFirstOrThrow({ where: { scopeId: scope.id } });
     expect(originalVoice.botIdentityId).toBe(source.botIdentityId);
     expect(await db.assistantVoiceAssignment.findUnique({ where: { botIdentityId_scopeId: {
-      botIdentityId: target.botIdentityId, scopeId: scope.id } } })).toMatchObject({ voiceId: originalVoice.id });
+      botIdentityId: target.botIdentityId, scopeId: scope.id } } })).toBeNull();
     expect(await db.pluginInstance.findFirst({ where: { botProfileId: scope.id } })).toMatchObject({ enabled: true, configJson: { kept: true } });
     // The archive triggers closed the source's links and opened the target's as the links moved.
     const archive = await db.waChatArchiveScopeLink.findMany({ where: { scopeId: scope.id, chatId: child.chatId } });
@@ -127,10 +132,11 @@ database('scope account transfer with PostgreSQL', () => {
     await db.runtimeBinding.update({ where: { id: source.bindingId }, data: { desiredRunning: false } });
     const plan = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
     expect(plan.blockers).toEqual([]);
-    await db.groupRegistry.create({ data: { runtimeBindingId: source.bindingId, chatId: `${randomUUID()}@g.us`, displayName: 'Late',
+    const extra = await db.groupRegistry.create({ data: { runtimeBindingId: source.bindingId, chatId: `${randomUUID()}@g.us`, displayName: 'Late',
       enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scope.id } } } });
+    await db.unitChat.update({ where: { chatId: extra.chatId }, data: { unitId: scope.id } });
     await expect(applyScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint,
-      actor: 'agent:test', reason: 'test' })).rejects.toThrow('The Bot Profile changed after this transfer was planned.');
+      actor: 'agent:test', reason: 'test' })).rejects.toThrow('The unit changed after the plan was reviewed.');
   });
 
   it('refuses links the host derived without a plugin', async () => {
@@ -142,23 +148,23 @@ database('scope account transfer with PostgreSQL', () => {
     expect(plan.blockers.join(' ')).toContain('convert the source');
   });
 
-  it('removes a copy of a scope once its groups belong to the real scope', async () => {
-    const source = await account('copy-source');
-    const target = await account('copy-target');
-    const { scope, root } = await community(source);
-    const copy = await db.botProfile.create({ data: { whatsAppAccountId: target.accountId, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Community',
-      pluginInstances: { create: { pluginId: 'test.events', enabled: true } } } });
-    const targetRoot = await db.groupRegistry.create({ data: { runtimeBindingId: target.bindingId, chatId: root.chatId, displayName: 'Root',
-      enrollmentStatus: 'ENROLLED', managementMode: 'MANAGE', chatProfiles: { create: { botProfileId: copy.id, directlyAttached: true } } } });
-    await db.localePreference.create({ data: { whatsAppAccountId: target.accountId, subjectKind: 'SCOPE', subjectId: copy.id, locale: 'pt-PT' } });
-    await expect(removeScopeCopy(db, { copyScopeId: copy.id, intoScopeId: scope.id, actor: 'agent:test', reason: 'test' })).rejects.toThrow('account first');
-    await db.topologyCoverageGrant.create({ data: { runtimeBindingId: target.bindingId, rootGroupId: targetRoot.id, pluginId: COVERAGE_PLUGIN, enabled: true, source: 'operator' } });
+  it('preserves the target account’s own profile and the unit when a profile is later deleted', async () => {
+    const source = await account('keep-source');
+    const target = await account('keep-target');
+    const { scope, root, child, member } = await community(source);
+    const targetProfile = await db.botProfile.create({ data: { whatsAppAccountId: target.accountId, kind: 'SINGLE_GROUP', name: 'Target profile' } });
+    const targetRoot = await db.groupRegistry.create({ data: { runtimeBindingId: target.bindingId, chatId: root.chatId, displayName: 'Root', standsAside: true,
+      chatProfiles: { create: { botProfileId: targetProfile.id } } } });
     const plan = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
-    await applyScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint, actor: 'agent:test', reason: 'test' });
-    expect(await scopeCopyActivity(db, copy.id, new Date(0))).toMatchObject({ flows: 0, workflows: 0, pluginRecords: 0 });
-    await removeScopeCopy(db, { copyScopeId: copy.id, intoScopeId: scope.id, actor: 'agent:test', reason: 'test' });
-    expect(await db.botProfile.findUnique({ where: { id: copy.id } })).toBeNull();
-    expect(await db.localePreference.count({ where: { subjectId: copy.id } })).toBe(0);
-    expect(await db.chatProfile.findMany({ where: { groupId: targetRoot.id } })).toEqual([expect.objectContaining({ botProfileId: scope.id })]);
+    const receipt = await applyScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint, actor: 'test', reason: 'test' });
+    expect(await db.chatProfile.findMany({ where: { groupId: targetRoot.id }, select: { botProfileId: true } })).toEqual([{ botProfileId: targetProfile.id }]);
+    await rollbackScopeAccountTransfer(db, { transferId: receipt.transferId, actor: 'test', reason: 'undo' });
+    expect(await db.groupRegistry.findUniqueOrThrow({ where: { id: targetRoot.id } })).toMatchObject({ standsAside: true });
+    const role = await db.role.create({ data: { name: randomUUID(), description: 'fixture' } });
+    const grant = await db.roleAssignment.create({ data: { scopeId: scope.id, identityId: member.id, roleId: role.id } });
+    await new ScopeManager(db, target.accountId).deleteScope(scope.id, { confirm: true });
+    expect(await db.botProfile.findUnique({ where: { id: scope.id } })).toBeNull();
+    expect(await db.unitChat.findUnique({ where: { chatId: child.chatId } })).toMatchObject({ unitId: scope.id, derivedByPluginId: COVERAGE_PLUGIN });
+    expect(await db.roleAssignment.findUnique({ where: { id: grant.id } })).toMatchObject({ scopeId: scope.id });
   });
 });

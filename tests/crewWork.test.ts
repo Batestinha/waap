@@ -32,7 +32,7 @@ function setup(input: { acting: Acting[]; v2?: boolean; document?: unknown; outl
   const sleep = vi.fn(async () => undefined);
   const outlook = vi.fn(async (accountId: string) => ({ startAt: 1_000_000 + (input.outlook?.[accountId] ?? 0), doneAt: 0, queued: 0 }));
   const arbiter = (bindingId: string) => new CrewWorkArbiter(db as never, bindingId, {
-    now: () => 1_000_000, sleep, paceOutlook: outlook, profilesMode: async () => ({ v2: input.v2 ?? true })
+    now: () => 1_000_000, sleep, paceOutlook: outlook
   });
   return { db, claims, sleep, arbiter };
 }
@@ -61,8 +61,8 @@ describe('crew work distribution', () => {
     expect(crewMessageWorkKey('command', { chatId: 'g@g.us', id: 'plain-id' })).toBe('command:g@g.us:plain-id');
   });
 
-  it('changes nothing while v2 is off, outside a crew, or when the bot acts alone', async () => {
-    expect(await setup({ acting: both(), v2: false }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('solo');
+  it('leaves a bot acting alone or outside a crew in control', async () => {
+    expect(await setup({ acting: both(), v2: false }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('mine');
     expect(await setup({ acting: both(), document: { version: 1, crews: [] } }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('solo');
     expect(await setup({ acting: [both()[0]!] }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('solo');
   });

@@ -49,12 +49,13 @@ describe('ScopeDuplicationService', () => {
       localePreferences: [{ id: 'locale-1', locale: 'pt-PT', createdAt: new Date('2020-01-01') }]
     });
 
-    const result = await harness.service.duplicate(defaultInput(), defaultContext({
+    harness.tx.runtimeSetting.findUnique.mockResolvedValue({ valueJson: {
       scopeIds: [SOURCE_ID],
       scopePolicies: {
         [SOURCE_ID]: { includeBotMessages: true }
       }
-    }));
+    } });
+    const result = await harness.service.duplicate(defaultInput(), defaultContext());
 
     expect(result).toMatchObject({
       scope: {
@@ -74,7 +75,7 @@ describe('ScopeDuplicationService', () => {
         roleAssignments: 0,
         permissionOverrides: 0,
         archiveScopePolicies: 1,
-        archiveScopeEnrollments: 1
+        archiveScopeEnrollments: 0
       }
     });
     expect(harness.committedScopes).toHaveLength(1);
@@ -111,7 +112,7 @@ describe('ScopeDuplicationService', () => {
     expect(harness.tx.chatProfile.createMany).not.toHaveBeenCalled();
   });
 
-  it('rejects missing, cross-account, and GLOBAL source scopes', async () => {
+  it('duplicates shared profiles from another account and rejects missing profiles and sender defaults', async () => {
     const missing = createHarness({ source: null });
     await expect(missing.service.duplicate(defaultInput(), defaultContext()))
       .rejects.toBeInstanceOf(ScopeDuplicationSourceNotFoundError);
@@ -126,11 +127,9 @@ describe('ScopeDuplicationService', () => {
         name: 'Other account'
       }
     });
-    await expect(crossAccount.service.duplicate(defaultInput(), defaultContext()))
-      .rejects.toBeInstanceOf(ScopeDuplicationSourceNotFoundError);
-    expect(crossAccount.db.botProfile.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID }
-    }));
+    await expect(crossAccount.service.duplicate(defaultInput(), defaultContext())).resolves.toMatchObject({
+      scope: { whatsAppAccountId: ACCOUNT_ID }
+    });
 
     const global = createHarness({
       source: {
@@ -146,79 +145,10 @@ describe('ScopeDuplicationService', () => {
     expect(global.db.$transaction).not.toHaveBeenCalled();
   });
 
-  it('copies only direct, account-owned group links when explicitly requested', async () => {
-    const harness = createHarness({
-      scopeGroups: [{ groupId: 'group-direct' }]
-    });
-
-    const result = await harness.service.duplicate({
-      ...defaultInput(),
-      copyGroups: true
-    }, defaultContext());
-
-    expect(harness.tx.chatProfile.findMany).toHaveBeenCalledWith({
-      where: {
-        botProfileId: SOURCE_ID,
-        directlyAttached: true,
-        inheritedFromCommunityGroupId: null,
-        group: {
-          binding: {
-            whatsAppAccountId: ACCOUNT_ID
-          }
-        }
-      },
-      select: { groupId: true }
-    });
-    expect(harness.tx.chatProfile.createMany).toHaveBeenCalledWith({
-      data: [{
-        botProfileId: DESTINATION_ID,
-        groupId: 'group-direct',
-        directlyAttached: true,
-        inheritedFromCommunityGroupId: null
-      }]
-    });
-    expect(result.counts.scopeGroups).toBe(1);
-  });
-
-  it('copies only active, unexpired role assignments and permission overrides', async () => {
-    const future = new Date('2026-08-01T00:00:00.000Z');
-    const harness = createHarness({
-      roleAssignments: [{
-        identityId: 'identity-1',
-        roleId: 'role-1',
-        grantedByIdentityId: 'owner-1',
-        expiresAt: future
-      }],
-      permissionOverrides: [{
-        identityId: 'identity-1',
-        permissionId: 'permission-1',
-        effect: PermissionEffect.ALLOW,
-        expiresAt: null
-      }]
-    });
-
-    const result = await harness.service.duplicate({
-      ...defaultInput(),
-      copyAccess: true
-    }, defaultContext());
-
-    expect(harness.tx.roleAssignment.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        scopeId: SOURCE_ID,
-        revokedAt: null,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: NOW } }]
-      }
-    }));
-    expect(harness.tx.permissionOverride.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        scopeId: SOURCE_ID,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: NOW } }]
-      }
-    }));
-    expect(result.counts).toMatchObject({
-      roleAssignments: 1,
-      permissionOverrides: 1
-    });
+  it.each(['copyGroups', 'copyAccess'] as const)('rejects retired %s mutations before writing', async option => {
+    const harness = createHarness();
+    await expect(harness.service.duplicate({ ...defaultInput(), [option]: true }, defaultContext())).rejects.toThrow('community or group');
+    expect(harness.db.$transaction).not.toHaveBeenCalled();
   });
 
   it('copies scoped identity plugin configuration only when explicitly requested', async () => {
@@ -244,7 +174,7 @@ describe('ScopeDuplicationService', () => {
     expect(result.counts.pluginIdentityConfigs).toBe(1);
   });
 
-  it('remaps only the source archive entry and explicit scope enrollment', async () => {
+  it('copies only profile archive settings and preserves unit enrollment', async () => {
     const harness = createHarness();
     const policy = {
       archiveAllManagedGroups: false,
@@ -261,12 +191,13 @@ describe('ScopeDuplicationService', () => {
       }
     } satisfies ChatArchivePolicy;
 
-    await harness.service.duplicate(defaultInput(), defaultContext(policy));
+    harness.tx.runtimeSetting.findUnique.mockResolvedValue({ valueJson: policy });
+    await harness.service.duplicate(defaultInput(), defaultContext());
 
-    const archivePolicy = harness.tx.runtimeSetting.upsert.mock.calls[0]?.[0].create.valueJson;
+    const archivePolicy = harness.tx.runtimeSetting.update.mock.calls[0]?.[0].data.valueJson;
     expect(archivePolicy).toEqual({
       ...policy,
-      scopeIds: ['unrelated', SOURCE_ID, DESTINATION_ID],
+      scopeIds: ['unrelated', SOURCE_ID],
       scopePolicies: {
         ...policy.scopePolicies,
         [DESTINATION_ID]: {
@@ -286,14 +217,15 @@ describe('ScopeDuplicationService', () => {
   it('does not enroll the destination when the source is absent from scopeIds', async () => {
     const harness = createHarness();
 
-    const result = await harness.service.duplicate(defaultInput(), defaultContext({
+    harness.tx.runtimeSetting.findUnique.mockResolvedValue({ valueJson: {
       scopeIds: ['unrelated'],
       scopePolicies: {
         [SOURCE_ID]: { includeCommands: true }
       }
-    }));
+    } });
+    const result = await harness.service.duplicate(defaultInput(), defaultContext());
 
-    const archivePolicy = harness.tx.runtimeSetting.upsert.mock.calls[0]?.[0].create.valueJson;
+    const archivePolicy = harness.tx.runtimeSetting.update.mock.calls[0]?.[0].data.valueJson;
     expect(archivePolicy?.scopeIds).toEqual(['unrelated']);
     expect(result.counts.archiveScopeEnrollments).toBe(0);
     expect(result.counts.archiveScopePolicies).toBe(1);
@@ -400,7 +332,7 @@ function createHarness(options: HarnessOptions = {}) {
   const tx = {
     botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
-        source?.id === where.id && source.whatsAppAccountId === where.whatsAppAccountId ? source : null),
+        source?.id === where.id && (source.kind !== BotProfileKind.GLOBAL || source.whatsAppAccountId === ACCOUNT_ID) ? source : null),
       create: vi.fn(async ({ data }: { data: Omit<ScopeFixture, 'id' | 'name'> & { name: string } }) => {
         transactionDestination = {
           id: DESTINATION_ID,
@@ -423,7 +355,11 @@ function createHarness(options: HarnessOptions = {}) {
     chatProfile: createMany(options.scopeGroups),
     roleAssignment: createMany(options.roleAssignments),
     permissionOverride: createMany(options.permissionOverrides),
+    $executeRaw: vi.fn(async () => 1),
+    $queryRaw: vi.fn(async () => []),
     runtimeSetting: {
+      findUnique: vi.fn(async (): Promise<{ valueJson: ChatArchivePolicy } | null> => null),
+      update: vi.fn(async ({ data }: { data: { valueJson: ChatArchivePolicy } }) => data),
       upsert: vi.fn(async ({ create }: { create: { valueJson: ChatArchivePolicy } }) => create)
     },
     auditLog: {
@@ -439,7 +375,7 @@ function createHarness(options: HarnessOptions = {}) {
   const db = {
     botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
-        source?.id === where.id && source.whatsAppAccountId === where.whatsAppAccountId ? source : null)
+        source?.id === where.id && (source.kind !== BotProfileKind.GLOBAL || source.whatsAppAccountId === ACCOUNT_ID) ? source : null)
     },
     waIdentity: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>

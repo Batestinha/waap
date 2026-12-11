@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { createChatArchiveGroupUrlResolver } from '../src/platform/chatArchive/chatArchiveGroupUrl';
 
 function harness(chat: { id: string; groupId: string | null } | null = { id: 'archive-chat', groupId: 'group' }, scope: { id: string } | null = { id: 'workspace' }) {
-  const db = { waChat: { findFirst: vi.fn(async () => chat) }, botProfile: { findMany: vi.fn(async () => scope ? [scope] : []) } };
+  const db = { waChat: { findFirst: vi.fn(async () => chat) }, unit: { findMany: vi.fn(async (args: { select: { chats: { where: { chatId: string } } } }) => scope ? [{ ...scope, name: 'Unit', chats: [args.select.chats.where] }] : []) },
+    groupRegistry: { findMany: vi.fn(async (args: { where: { chatId: { in: string[] } } }) => args.where.chatId.in.map(chatId => ({ chatId, chatProfiles: [{ botProfile: { pluginInstances: [{ id: 'enabled' }] } }] }))) } };
   const resolve = createChatArchiveGroupUrlResolver({ db: db as never,
     runtimeBindingId: 'runtime', whatsAppAccountId: 'account', publicUrl: 'https://archive.example.test', allowedScopeIds: ['workspace'], scopePluginId: () => 'official.chat-archive' });
   return { db, resolve };
@@ -15,11 +16,7 @@ describe('group archive links', () => {
     expect(db.waChat.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { runtimeBindingId: 'runtime', chatId: 'source@g.us', context: 'GROUP' }
     }));
-    expect(db.botProfile.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
-      id: { in: ['workspace'] }, whatsAppAccountId: 'account', kind: { not: 'GLOBAL' },
-      pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } },
-      chats: { some: { groupId: 'group' } }
-    } }));
+    expect(db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['workspace'] }, whatsAppAccountId: 'account', kind: { not: 'ACCOUNT' } } }));
   });
   it('does not invent a link for missing chats, unlinked groups or unavailable workspaces', async () => {
     expect(await harness(null).resolve('missing@g.us')).toBeUndefined();

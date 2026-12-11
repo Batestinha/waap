@@ -1,5 +1,4 @@
 import { PermissionEffect, Prisma, BotProfileKind, UnitKind, type PrismaClient } from '@prisma/client';
-import { cachedProfilesMode, type ProfilesMode } from '../units/unitResolver';
 import { usableUnitWhere } from '../units/sharedProfiles';
 import { prisma } from '../../db/prisma';
 import { DEFAULT_PERMISSION_ACTIONS } from '../authz/permissions';
@@ -151,7 +150,6 @@ export class PermissionManager {
   private readonly identityAddresses: IdentityAddressService;
   private readonly policy: PolicyEngine;
   private readonly access: IdentityAccessService;
-  private readonly profilesMode: () => Promise<ProfilesMode>;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -162,7 +160,6 @@ export class PermissionManager {
     this.identityAddresses = new IdentityAddressService(db);
     this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
-    this.profilesMode = cachedProfilesMode(db);
   }
 
   async setOverride(input: PermissionOverrideMutationInput): Promise<PermissionOverrideMutationResult> {
@@ -613,13 +610,11 @@ export class PermissionManager {
 
     const now = new Date();
     // As the policy engine reads grants: until Bot Profiles v2 through this bot's account, with v2 held by the unit.
-    const unitGrants = (await this.profilesMode()).v2 ? {} : { unit: { whatsAppAccountId: this.whatsAppAccountId } };
     const [assignments, overrides, ownerBinding, suspensions] = await Promise.all([
       this.db.roleAssignment.findMany({
         where: {
           identityId: identity.id,
           scopeId: scope.id,
-          ...unitGrants,
           revokedAt: null,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
@@ -637,7 +632,6 @@ export class PermissionManager {
         where: {
           identityId: identity.id,
           scopeId: scope.id,
-          ...unitGrants,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
         include: { permission: true }
@@ -1008,31 +1002,14 @@ export class PermissionManager {
 
   private async delegationScope(scopeId?: string): Promise<string> {
     // Bot Profiles v2: roles are held in a unit (a community or group), whichever bot set it up.
-    const scope = scopeId && ((await this.profilesMode()).v2
-      ? await this.db.unit.findFirst({ where: { id: scopeId, kind: { not: UnitKind.ACCOUNT } }, select: { id: true } })
-      : await this.db.botProfile.findFirst({
-        where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId, kind: { not: BotProfileKind.GLOBAL } },
-        select: { id: true }
-      }));
+    const scope = scopeId && (await this.db.unit.findFirst({ where: { id: scopeId, kind: { not: UnitKind.ACCOUNT } }, select: { id: true } }));
     if (!scope) throw new Error('Choose a Bot Profile for a group or community on this bot.');
     return scope.id;
   }
 
   private async findOwnedScopeById(scopeId: string): Promise<{ id: string; name: string } | null> {
-    if ((await this.profilesMode()).v2) {
-      // Bot Profiles v2: grants belong to a unit, whichever bot set it up (never another bot's own bot-wide level).
-      return this.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true, name: true } });
-    }
-    const scope = await this.db.botProfile.findUnique({
-      where: { id: scopeId },
-      select: { id: true, name: true, whatsAppAccountId: true }
-    });
-    if (!scope) {
-      return null;
-    }
-    return !scope.whatsAppAccountId || scope.whatsAppAccountId === this.whatsAppAccountId
-      ? { id: scope.id, name: scope.name }
-      : null;
+    // Bot Profiles v2: grants belong to a unit, whichever bot set it up (never another bot's own bot-wide level).
+    return this.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true, name: true } });
   }
 }
 

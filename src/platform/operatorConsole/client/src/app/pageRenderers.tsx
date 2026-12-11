@@ -1,4 +1,3 @@
-import { InstallationPage } from '../pages/runtime/InstallationPage';
 import { PluginToolPage, WorkQueuesPage } from '../pages/plugins/ContextualTools';
 import { ConversationsPage } from '../pages/whatsapp/ConversationsPage';
 import { StatisticsPage } from '../pages/operations/StatisticsPage';
@@ -39,7 +38,6 @@ const PAGE_RENDERERS = {
   controls: (props) => <ControlsPage {...props} />,
   resource: (props) => <ResourcePage {...props} />,
   pluginTool: props => <PluginToolPage {...props} />,
-  installation: props => <InstallationPage {...props} />,
   workQueues: props => <WorkQueuesPage {...props} />,
   pluginSettings: (props) => <PluginSettingsWorkspace {...props} />,
   workbench: (props) => <WorkbenchPage {...props} />,
@@ -64,7 +62,7 @@ const PAGE_RENDERERS = {
 function GroupsMovedToChats(props: RoutedPageProps): ReactElement {
   const location = useLocation();
   const chats = props.manifest.modules.flatMap(module => module.pages).find(page => page.id === 'chat-archive');
-  return <Navigate replace to={`${chats?.path ?? '/whatsapp/archive'}${location.search}`} />;
+  return <Navigate replace to={`${chats?.path ?? '/chats'}${location.search}`} />;
 }
 
 export function renderOperatorConsolePage(props: RoutedPageProps): ReactElement {

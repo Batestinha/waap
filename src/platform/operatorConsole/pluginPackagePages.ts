@@ -26,12 +26,13 @@ export function pluginPackageModuleManifest(input: {
   }));
   if (input.messageNamespace && !input.configuredMessages) controls.push(messageCatalogControl(input.messageNamespace, input.pluginId));
   const legacy = metadata.pages.filter(page => Array.isArray(page.rendererOptions?.settingsSections));
-  const sections = pluginSettingsSections(controls, metadata.settings?.sections ?? legacy.flatMap(page =>
+  const toolControls = new Set((metadata.tools ?? []).flatMap(tool => tool.panelIds.map(id => `plugin.${input.pluginId}.${id}`)));
+  const sections = pluginSettingsSections(controls.filter(control => !toolControls.has(control.id)), metadata.settings?.sections ?? legacy.flatMap(page =>
     (page.rendererOptions!.settingsSections as Array<{ title: string; controlIds: string[] }>).map(section => ({
       ...section, id: slug(section.title)
-    }))));
+    })))).map(section => ({ ...section, controlIds: section.controlIds.filter(id => !toolControls.has(id)) })).filter(section => section.controlIds.length);
   const pages = metadata.pages.filter(page => !legacy.includes(page)).map(page => pluginPackagePageDescriptor(input.pluginId, page));
-  if (controls.length) pages.unshift({
+  if (controls.length || metadata.tools?.length) pages.unshift({
     id: `plugin.${input.pluginId}.settings`, title: input.pluginName, navLabel: input.pluginName,
     description: `Configure ${input.pluginName} for a Bot Profile.`,
     path: pluginSettingsPath(input.pluginId),

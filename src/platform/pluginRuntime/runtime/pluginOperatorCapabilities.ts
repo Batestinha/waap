@@ -11,7 +11,7 @@ export function createPluginOperatorCapabilities(input: {
   db: Pick<PrismaClient, 'botProfile' | 'auditLog' | 'unit'>;
   accountId: string;
   manifest: PluginManifest;
-  scopeResolver: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'> & Partial<Pick<PluginScopeResolver, 'scopesAreUnits'>>;
+  scopeResolver: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'>;
   archive: Pick<ChatArchiveExportService, 'exportChat' | 'exportChatSet'>;
   archivePolicy?: (() => Promise<import('../../chatArchive/chatArchiveService').ChatArchivePolicy>) | undefined;
   canReadArchive?: ((recipientWid: string, chatId: string) => Promise<boolean>) | undefined;
@@ -23,9 +23,7 @@ export function createPluginOperatorCapabilities(input: {
   crewWorkers?: (() => Promise<import('../../../../packages/plugin-sdk/src/operator-actions').PluginCrewWorker[]>) | undefined;
 }): PluginOperatorCapabilities {
   const assertScope = async (scopeId: string) => {
-    const scope = await input.scopeResolver.scopesAreUnits?.()
-      ? await input.db.unit.findUnique({ where: { id: scopeId }, select: { id: true } })
-      : await input.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
+    const scope = await input.db.unit.findUnique({ where: { id: scopeId }, select: { id: true } });
     if (!scope) throw Object.assign(new Error('Unknown operator plugin scope.'), { statusCode: 404 });
   };
   const resolveCoveredGroup = async (scopeId: string, groupWid: string): Promise<PluginCoveredGroup | undefined> => {

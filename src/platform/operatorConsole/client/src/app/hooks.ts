@@ -1,3 +1,4 @@
+import { cacheableRead, isDirectoryRead, loadPageRead, previousRead, readGeneration } from './pageReadCache';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AsyncState } from '../components/AsyncState';
 import { ApiError, api, errorMessage } from '../api/client';
@@ -7,7 +8,10 @@ export function usePageData<T>(path: string, refreshKey: number, onAuthLost: () 
   return useOptionalPageData<T>(path, refreshKey, onAuthLost);
 }
 
-export function useOptionalPageData<T>(path: string | null, refreshKey: number, onAuthLost: () => void): AsyncState<T> {
+export function useOptionalPageData<T>(path: string | null, refreshKey: number, onAuthLost: () => void, readBody?: string): AsyncState<T> {
+  if (readBody !== undefined && (!path || !isDirectoryRead(path))) throw new Error('Unsupported directory read.');
+  const key = path && (readBody === undefined ? path : path + ' ' + readBody);
+  const cached = path && key && cacheableRead(path) ? previousRead<T>(key) : null;
   const [state, setState] = useState<{ path: string | null; data: T | null; loading: boolean; error: string }>({
     path: null, data: null, loading: false, error: ''
   });
@@ -18,20 +22,32 @@ export function useOptionalPageData<T>(path: string | null, refreshKey: number, 
   const reload = useCallback(() => setLocalRefresh((value) => value + 1), []);
 
   useEffect(() => {
-    if (active.current?.path !== path) {
+    if (active.current?.path !== key) {
       active.current?.loader.dispose();
       active.current = null;
-      setState({ path, data: null, loading: Boolean(path), error: '' });
+      setState({ path: key, data: cached || null, loading: Boolean(path), error: '' });
     }
-    if (!path) return;
+    if (!path || !key) return;
     if (!active.current) {
       active.current = {
-        path,
+        path: key,
         loader: createPageDataLoader<T>({
-          load: (signal) => api<T>(path, { signal }),
+          load: (signal) => {
+            const read = (requestSignal?: AbortSignal) => api<T>(path, {
+              ...(requestSignal ? { signal: requestSignal } : {}), ...(readBody === undefined ? {} : { method: 'POST', bodyJson: JSON.parse(readBody) })
+            });
+            if (!cacheableRead(path)) return read(signal);
+            const epoch = readGeneration();
+            return loadPageRead(key, () => read()).then(data => {
+              if (epoch !== readGeneration()) throw new DOMException('Superseded read', 'AbortError');
+              return data;
+            });
+          },
           loading: () => setState((current) => ({ ...current, loading: true, error: '' })),
           loaded: (data) => setState((current) => ({ ...current, data })),
           failed: (error) => {
+            if (error instanceof DOMException && error.name === 'AbortError') { active.current?.loader.refresh(); return; }
+            if (error instanceof ApiError && [401,403].includes(error.status)) setState(current => ({ ...current, data: null }));
             if (error instanceof ApiError && error.status === 401) {
               active.current?.loader.dispose();
               authLost.current();
@@ -44,7 +60,7 @@ export function useOptionalPageData<T>(path: string | null, refreshKey: number, 
       };
     }
     active.current.loader.refresh();
-  }, [path, refreshKey, localRefresh]);
+  }, [key, refreshKey, localRefresh]);
 
   useEffect(() => () => {
     active.current?.loader.dispose();
@@ -52,8 +68,14 @@ export function useOptionalPageData<T>(path: string | null, refreshKey: number, 
   }, []);
 
   // Never display a previous scope's data, including the render before effects run.
-  if (!path || state.path !== path) {
-    return { data: null, loading: Boolean(path), error: '', reload };
+  if (!path || state.path !== key) {
+    return { data: cached || null, loading: Boolean(path), error: '', reload };
   }
   return { data: state.data, loading: state.loading, error: state.error, reload };
+}
+
+export function useDirectoryRead<T>(action: string, input: Record<string, unknown> | null, refreshKey: number, onAuthLost: () => void) {
+  const state = useOptionalPageData<{ result: T }>(input ? '/api/v1/operator-console/actions/' + action : null,
+    refreshKey, onAuthLost, input ? JSON.stringify(input) : undefined);
+  return { ...state, data: state.data?.result ?? null };
 }

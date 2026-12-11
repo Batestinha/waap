@@ -405,7 +405,7 @@ async function main(): Promise<void> {
     // WABP's own archive site covers every scope of this account; each reader still requires the archive owner
     // plugin to be enabled in the scope. The list is shared by reference and refreshed as scopes come and go.
     const refreshNativeArchiveScopes = async () => {
-      const scopes = await prisma.botProfile.findMany({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'GLOBAL' } },
+      const scopes = await prisma.unit.findMany({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'ACCOUNT' }, chats: { some: {} } },
         select: { id: true }, orderBy: { id: 'asc' } });
       chatArchiveWebConfig.allowedScopeIds.splice(0, chatArchiveWebConfig.allowedScopeIds.length, ...scopes.map((scope) => scope.id));
     };
@@ -978,7 +978,6 @@ async function main(): Promise<void> {
     ownerIdentityId: () => ownerManager.getOwnerIdentityId(),
     listEnabledScopes: (pluginId) => scopeSettings.listEnabledScopes(pluginId),
     suspendedIdentityIds: ({ scopeId, permission }) => permissionSuspensions.suspendedIdentityIds(scopeId, permission),
-    profilesV2: async () => (await scopeSettings.profilesMode()).v2
   });
   const newcomerGuideFor = createNewcomerGuideFor({
     enabledFor: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
@@ -1169,8 +1168,8 @@ async function main(): Promise<void> {
   };
   chatArchiveWeb?.service.setArchivedStickerHost(archivedStickerSend);
   if (chatArchiveWebConfig) {
-    const scopes = await prisma.botProfile.findMany({ where: { id: { in: chatArchiveWebConfig.allowedScopeIds },
-      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'GLOBAL' } }, select: { id: true } });
+    const scopes = await prisma.unit.findMany({ where: { id: { in: chatArchiveWebConfig.allowedScopeIds },
+      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'ACCOUNT' } }, select: { id: true } });
     if (scopes.length !== chatArchiveWebConfig.allowedScopeIds.length) throw new Error('Chat Archive contains an unavailable account scope.');
     const backfill = await backfillChatArchiveScopeHistory({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID });
     logger.info(backfill, 'Chat archive scope history backfill completed');
@@ -2731,13 +2730,11 @@ async function main(): Promise<void> {
         question: selection.question
       };
     }
-    if ((await scopeSettings.profilesMode()).v2) {
-      // Bot Profiles v2: ask once; the person's remembered answer (shared with commands) settles it.
-      const contexts = await privateContexts.contextsFor(actorAddress.identityId);
-      const remembered = rememberedAssistantTarget(selection.targets,
-        await privateContexts.rememberedChoice(actorAddress.identityId, undefined, contexts));
-      if (remembered) return { kind: 'target', target: remembered, question: text };
-    }
+    // Bot Profiles v2: ask once; the person's remembered answer (shared with commands) settles it.
+    const contexts = await privateContexts.contextsFor(actorAddress.identityId);
+    const remembered = rememberedAssistantTarget(selection.targets,
+      await privateContexts.rememberedChoice(actorAddress.identityId, undefined, contexts));
+    if (remembered) return { kind: 'target', target: remembered, question: text };
     return {
       kind: 'ambiguous',
       targets: selection.targets
@@ -2769,8 +2766,8 @@ async function main(): Promise<void> {
     actorIdentityId: string
   ): Promise<ManagedPrivateAssistantTarget[]> => {
     const actorAddress = { identityId: actorIdentityId };
-    const v2 = (await scopeSettings.profilesMode()).v2;
-    const contexts = v2 ? await privateContexts.contextsFor(actorAddress.identityId) : [];
+
+    const contexts = await privateContexts.contextsFor(actorAddress.identityId);
     // Bot Profiles v2: a unit the person holds profiles in is checked per profile below.
     const inContexts = (scopeId: string) => contexts.some((context) => context.source !== 'PRIVATE' && context.unitId === scopeId);
     const usableHere = async (target: { scopeId: string; groupId?: string | undefined; groupWid?: string | undefined }) => {
@@ -2798,7 +2795,7 @@ async function main(): Promise<void> {
       available: async (target) => inContexts(target.scopeId) || usableHere(target)
     });
     const managed = targets.map((target) => ({ ...target, plane: 'managed_group' as const }));
-    if (!v2) return managed;
+
     return expandAssistantTargetsByProfile({
       targets: managed,
       contexts,

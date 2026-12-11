@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from '../crews/crewRegistry';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { PrivateContextResolver, type PrivateContext } from './privateContextResolver';
-import { UnitResolver, readProfilesMode } from './unitResolver';
+import { UnitResolver } from './unitResolver';
 
 type Db = PrismaClient;
 
@@ -26,7 +26,7 @@ export interface CrewPersonBot {
 export interface CrewPersonOverview {
   chatId: string;
   identityId: string | null;
-  profilesV2: boolean;
+
   crewId: string | null;
   bots: CrewPersonBot[];
 }
@@ -54,7 +54,7 @@ async function membersOf(db: Pick<Db, 'botSetting'>, bindingId: string) {
 export async function crewPersonOverview(db: Db, input: { bindingId: string; chatId: string }): Promise<CrewPersonOverview> {
   const identityId = await identityForChat(db, input.chatId);
   const { crewId, members } = await membersOf(db, input.bindingId);
-  const profilesV2 = (await readProfilesMode(db)).v2;
+
   const bindings = await db.runtimeBinding.findMany({ where: { id: { in: members.map((member) => member.bindingId) } },
     select: { id: true, displayName: true, account: { select: { displayName: true } } } });
   const nameOf = new Map(bindings.map((binding) => [binding.id, binding.account?.displayName ?? binding.displayName ?? binding.id]));
@@ -70,7 +70,7 @@ export async function crewPersonOverview(db: Db, input: { bindingId: string; cha
   const bots: CrewPersonBot[] = [];
   for (const member of members) {
     const own = rows.filter((row) => row.runtimeBindingId === member.bindingId);
-    const contexts = identityId && profilesV2
+    const contexts = identityId
       ? await new PrivateContextResolver(db, member.bindingId, new UnitResolver(db, member.bindingId)).contextsFor(identityId)
       : [];
     const instances = contexts.length ? await db.pluginInstance.findMany({
@@ -95,7 +95,7 @@ export async function crewPersonOverview(db: Db, input: { bindingId: string; cha
       overlaps
     });
   }
-  return { chatId: input.chatId, identityId, profilesV2, crewId, bots };
+  return { chatId: input.chatId, identityId, crewId, bots };
 }
 
 export type PersonProfileChange =

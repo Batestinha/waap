@@ -1,3 +1,4 @@
+import { ContextualTools } from '../plugins/ContextualTools';
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
 import { ProfileUsagePanel, useProfileUsage } from './ProfileUsagePanel';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -20,8 +21,6 @@ import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
 import type { OperatorConsoleActionDescriptor } from '../../types';
 
-// The community kind is retired (12-01): a community is a GROUP_BUNDLE marked as a member collection.
-const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'STANDALONE_GROUP', 'GLOBAL'];
 type ScopeActionDrawer = 'create' | 'duplicate' | 'rename' | 'delete';
 type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'ai' | 'usage' | 'archive' | 'replies';
 
@@ -111,6 +110,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
             <DetailBody>
               <AsyncBoundary state={scopeDetail}>
                 {(data) => (
+                  <>
                   <ScopeDetail
                     scope={asRecord(data)}
                     actions={props.actions}
@@ -120,10 +120,12 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                     onAuthLost={props.onAuthLost}
                     onChanged={reloadAll}
                   />
+                  <ContextualTools {...props} target="profile" targetId={stringValue(data.id)} runtimeBindingId={runtimeBindingId} scopeId={stringValue(data.id)} />
+                  </>
                 )}
               </AsyncBoundary>
               {selectedScopeIsDeletable ? <DangerZone>
-                <DangerRow title="Delete this Bot Profile" description="Removes its plugin settings, roles, language and archive rules. Its groups stay in WhatsApp."
+                <DangerRow title="Delete this Bot Profile" description="Deletes this profile and its settings. Review the chats using it before deleting."
                   action={<Button danger icon={<Trash2 size={15} />} onClick={() => setScopeActionDrawer('delete')}>Delete</Button>} />
               </DangerZone> : null}
             </DetailBody>
@@ -221,7 +223,7 @@ function CreateScopeDrawer(props: {
     <Drawer title="Create Bot Profile" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction<{ scopeId?: unknown }>({
         actionId: 'group.newScope',
-        body: values,
+        body: { name: values.name, kind: 'SINGLE_GROUP' },
         confirm: true,
         confirmTitle: 'Create Bot Profile',
         confirmContent: `Create a Bot Profile named “${values.name}”?`,
@@ -235,7 +237,6 @@ function CreateScopeDrawer(props: {
           props.onClose();
         }
       })}>
-        <Form.Item name="kind" label="Kind" rules={[{ required: true }]}><Select options={SCOPE_KINDS.map((value) => ({ value, label: scopeKindLabel(value) }))} /></Form.Item>
         <Form.Item name="name" label="Name" rules={[{ required: true }]}><Input /></Form.Item>
         <Button type="primary" htmlType="submit" icon={<Plus size={16} />}>Create Bot Profile</Button>
       </Form>
@@ -248,8 +249,6 @@ interface DuplicateScopeFormValues {
   copyPlugins: boolean;
   copyLanguage: boolean;
   copyArchivePolicy: boolean;
-  copyGroups: boolean;
-  copyAccess: boolean;
   copyIdentityPluginConfig: boolean;
 }
 
@@ -257,8 +256,6 @@ const DEFAULT_DUPLICATE_SCOPE_OPTIONS: Omit<DuplicateScopeFormValues, 'name'> = 
   copyPlugins: true,
   copyLanguage: true,
   copyArchivePolicy: true,
-  copyGroups: false,
-  copyAccess: false,
   copyIdentityPluginConfig: false
 };
 
@@ -386,8 +383,6 @@ function DuplicateScopeDrawer(props: {
           copyPlugins: values.copyPlugins === true,
           copyLanguage: values.copyLanguage === true,
           copyArchivePolicy: values.copyArchivePolicy === true,
-          copyGroups: values.copyGroups === true,
-          copyAccess: values.copyAccess === true,
           copyIdentityPluginConfig: values.copyIdentityPluginConfig === true
         })}
         onFinish={submit}
@@ -406,18 +401,11 @@ function DuplicateScopeDrawer(props: {
           <Checkbox>Language-pack installations, locale and timezone</Checkbox>
         </Form.Item>
         <Form.Item name="copyArchivePolicy" valuePropName="checked">
-          <Checkbox>Archive policy and explicit enrollment</Checkbox>
+          <Checkbox>Archive settings</Checkbox>
         </Form.Item>
         <Form.Item name="copyIdentityPluginConfig" valuePropName="checked">
           <Checkbox>Identity-specific plugin configuration</Checkbox>
         </Form.Item>
-        <Form.Item name="copyGroups" valuePropName="checked">
-          <Checkbox>Direct group attachments</Checkbox>
-        </Form.Item>
-        <Form.Item name="copyAccess" valuePropName="checked">
-          <Checkbox>Active role assignments and permission overrides</Checkbox>
-        </Form.Item>
-
         {options.copyIdentityPluginConfig ? (
           <Alert
             type="info"
@@ -426,23 +414,6 @@ function DuplicateScopeDrawer(props: {
             description="Copies the original entry’s own configuration."
           />
         ) : null}
-        {options.copyGroups ? (
-          <Alert
-            type="warning"
-            showIcon
-            message="Direct group attachments will be shared"
-            description="The new entry links to the same directly linked groups."
-          />
-        ) : null}
-        {options.copyAccess ? (
-          <Alert
-            type="warning"
-            showIcon
-            message="Current access grants will be copied"
-            description="Only non-revoked, unexpired role assignments and permission overrides are copied."
-          />
-        ) : null}
-
         <Card title="Copy summary" size="small">
           <List
             size="small"
@@ -476,38 +447,18 @@ function duplicateScopeSummary(
   archivePolicy: JsonRecord,
   options: Omit<DuplicateScopeFormValues, 'name'>
 ): Array<{ key: string; label: string; count: number; selected: boolean }> {
-  const now = Date.now();
   const scopeId = stringValue(scope.id);
-  const activeAssignments = asArray(scope.roleAssignments).map(asRecord).filter((assignment) =>
-    !stringValue(assignment.revokedAt) && unexpiredAt(assignment.expiresAt, now));
-  const activeOverrides = asArray(scope.permissionOverrides).map(asRecord).filter((override) =>
-    unexpiredAt(override.expiresAt, now));
-  const directGroups = asArray(scope.groups).map(asRecord).filter((group) =>
-    group.directlyAttached === true && !stringValue(group.inheritedFromCommunityGroupId));
   const sourceArchivePolicy = asRecord(asRecord(archivePolicy.scopePolicies)[scopeId]);
   const archivePolicyCount = Object.keys(sourceArchivePolicy).length > 0 ? 1 : 0;
-  const archiveEnrollmentCount = asArray(archivePolicy.scopeIds).map(String).includes(scopeId) ? 1 : 0;
   return [
     { key: 'plugins', label: 'Plugin instances', count: asArray(scope.pluginInstances).length, selected: options.copyPlugins },
     { key: 'identity-plugin-config', label: 'Identity plugin configurations', count: asArray(scope.pluginIdentityConfigs).length, selected: options.copyIdentityPluginConfig },
     { key: 'language-packs', label: 'Language-pack installations', count: asArray(scope.languagePacks).length, selected: options.copyLanguage },
     { key: 'locale-preferences', label: 'Locale preferences', count: asArray(scope.localePreferences).length, selected: options.copyLanguage },
     { key: 'archive-policy', label: 'Archive policy entries', count: archivePolicyCount, selected: options.copyArchivePolicy },
-    { key: 'archive-enrollment', label: 'Explicit archive enrollments', count: archiveEnrollmentCount, selected: options.copyArchivePolicy },
-    { key: 'groups', label: 'Direct group attachments', count: directGroups.length, selected: options.copyGroups },
-    { key: 'roles', label: 'Active role assignments', count: activeAssignments.length, selected: options.copyAccess },
-    { key: 'overrides', label: 'Active permission overrides', count: activeOverrides.length, selected: options.copyAccess }
   ];
 }
 
-function unexpiredAt(value: unknown, now: number): boolean {
-  const raw = stringValue(value);
-  if (!raw) {
-    return true;
-  }
-  const timestamp = new Date(raw).getTime();
-  return Number.isFinite(timestamp) && timestamp > now;
-}
 
 interface DeleteScopeFormValues {
   confirmationText: string;
@@ -552,7 +503,7 @@ function DeleteScopeDrawer(props: {
             type="warning"
             showIcon
             message={`Delete ${scopeName}?`}
-            description="Its plugin settings, roles, language and archive rules are deleted. Its groups stay in WhatsApp and lose these settings."
+            description="Deleting this profile removes its settings and detaches it from the chats that use it."
           />
           <Form.Item
             name="confirmationText"
@@ -619,7 +570,7 @@ export function ScopeDetail(props: {
   const [params] = useSearchParams();
   const scopeId = stringValue(props.scope.id);
   const requestedTab = params.get('scopeTab');
-  const linkedTab = params.get('scopeId') === scopeId && (requestedTab === 'ai' || requestedTab === 'language' || requestedTab === 'archive' || requestedTab === 'replies')
+  const linkedTab = params.get('scopeId') === scopeId && (requestedTab === 'ai' || requestedTab === 'language' || requestedTab === 'replies')
     ? requestedTab : 'plugins';
   const [activeDrawer, setActiveDrawer] = useState<ScopeConfigDrawer>(linkedTab);
   const pluginStore = useOptionalPageData<JsonRecord>(activeDrawer === 'plugins'
@@ -632,26 +583,14 @@ export function ScopeDetail(props: {
     setActiveDrawer(linkedTab);
   }, [scopeId, linkedTab]);
 
-  const memberCollection = props.scope.memberCollection === true;
   const isGlobal = stringValue(props.scope.kind) === 'GLOBAL';
-  // Bot Profiles on: a profile is settings only; members, archive and roles belong to communities and groups.
-  const { usage } = useProfileUsage(scopeId);
-  const library = usage?.profilesV2 === true;
+
   return <Space direction="vertical" size="large" className="full-width">
     <ScopeSummaryPanel scope={props.scope} />
-    {library && !isGlobal ? <Typography.Text type="secondary">Settings only: any bot of any crew can use it in any chat. Members, archive access and roles
+    {!isGlobal ? <Typography.Text type="secondary">Settings only: any bot of any crew can use it in any chat. Members, archive access and roles
       belong to communities and groups (Communities &amp; groups).</Typography.Text> : null}
     {isGlobal ? <Typography.Text type="secondary">Bot defaults: this bot's own replies and settings wherever no profile applies.</Typography.Text>
-      : library ? null : <Space align="start">
-      <Switch size="small" checked={memberCollection} aria-label="Member collection"
-        onChange={next => void props.runAction({ actionId: 'scope.member-collection', body: { scopeId, memberCollection: next }, confirm: true,
-          confirmTitle: next ? 'Make this a member collection?' : 'Stop treating this as a member collection?',
-          confirmContent: next ? 'People in any of its groups will count as its members, for example for one welcome per person.'
-            : 'Its groups\' people will count per group again: a newcomer to a second group may be welcomed again.',
-          successMessage: next ? 'People in its groups now count as its members.' : 'Its groups\' people no longer count as its members.' }).then(props.onChanged)} />
-      <span><Typography.Text>Member collection</Typography.Text><br />
-        <Typography.Text type="secondary">People in any of its groups count as its members: one welcome per person, member preferences, and groups added under it join it.</Typography.Text></span>
-    </Space>}
+      : null}
     <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={[
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
       ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<Button href={withQueryParams('/bots/profile-replies', {
@@ -660,19 +599,12 @@ export function ScopeDetail(props: {
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
       ...(isGlobal ? [] : [{ key:'usage', label:'Used in', children:<ProfileUsagePanel botProfileId={scopeId} /> }]),
-      { key:'archive', label:'Archive', children:<Button href={withQueryParams('/settings/archive', {
-        runtimeBindingId: props.runtimeBindingId, scopeId
-      })}>Open Archive policy</Button> }
     ]} />
   </Space>;
 }
 
 function scopeKindLabel(kind: unknown): string {
-  const value = stringValue(kind);
-  if (value === 'GLOBAL') return 'Everything';
-  if (value === 'GROUP_LIKE') return 'Group';
-  const text = value.replace(/_LIKE$/, '').replace(/_/g, ' ').toLowerCase();
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Bot Profile';
+  return kind === 'GLOBAL' ? 'Account defaults' : 'Bot Profile';
 }
 
 function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
@@ -680,10 +612,9 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
   return (
     <div className="scope-summary-panel">
       <FactList facts={[
-        { label: 'Kind', value: `${scopeKindLabel(props.scope.kind)}${props.scope.memberCollection === true ? ' · member collection' : ''}` },
         { label: 'Groups', value: String(asArray(props.scope.groups).length) },
         { label: 'Plugins on', value: `${instances.filter(instance => instance.enabled === true).length} of ${instances.length}` },
-        { label: 'People with a role', value: String(asArray(props.scope.roleAssignments).length) },
+
         { label: 'Language packs', value: String(asArray(props.scope.languagePacks).length) },
         { label: 'Bot Profile ID', value: null, copy: stringValue(props.scope.id), technical: true }
       ]} />
@@ -985,11 +916,9 @@ function ScopeHierarchyTitle(props: { scope: JsonRecord; selected: boolean }): R
   const scopeId = stringValue(props.scope.id);
   const groupCount = scopeGroupCount(props.scope);
   const pluginCount = numberValue(props.scope.pluginCount, asArray(props.scope.pluginInstances).length);
-  const roleCount = numberValue(props.scope.roleAssignmentCount, asArray(props.scope.roleAssignments).length);
   const meta = [
     countLabel(groupCount, 'group'),
     pluginCount ? countLabel(pluginCount, 'plugin') : '',
-    roleCount ? countLabel(roleCount, 'role') : ''
   ].filter(Boolean);
   return (
     <div className={['scope-hierarchy-row', props.selected ? 'selected' : ''].filter(Boolean).join(' ')}>

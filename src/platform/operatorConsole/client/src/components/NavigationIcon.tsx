@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import DevicesIcon from '@mui/icons-material/Devices';
 import PeopleIcon from '@mui/icons-material/People';
 import ExtensionIcon from '@mui/icons-material/Extension';
 import { Activity, Bot, Code2, Database, Home, Package, Server, MessageCircle, Settings } from 'lucide-react';
@@ -11,6 +12,7 @@ export function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
     case 'qr-code': return <AccountQrIcon size={20} />;
     case 'sync-alt': return <TransportProvidersIcon size={20} />;
     case 'whatsapp-qr': return <WhatsAppQrIcon size={22} />;
+    case 'devices': return <DevicesIcon sx={{fontSize:20}}/>;
     case 'people': return <PeopleIcon sx={{fontSize:20}}/>;
     case 'extension': return <ExtensionIcon sx={{fontSize:19}}/>;
     case 'activity': return <Activity size={18}/>;

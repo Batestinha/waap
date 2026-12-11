@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EnrollmentStatus } from '@prisma/client';
-import { PROFILES_V2_SETTING_KEY, UnitResolver, readProfilesMode } from '../src/platform/governance/units/unitResolver';
+import { UnitResolver } from '../src/platform/governance/units/unitResolver';
 import { PluginScopeSettings } from '../src/platform/governance/units/pluginScopeSettings';
 import { PluginScopeResolver } from '../src/platform/pluginRuntime/runtime/pluginScopeResolver';
 import { withScopeClockContext } from '../src/platform/governance/scopes/scopeClockContext';
@@ -12,7 +12,7 @@ function fakeDb(input: { v2?: boolean; groups: Group[]; units?: Array<{ id: stri
   const unitChats = (input.units ?? []).flatMap((unit) => unit.chats.map((chatId, index) => ({ unitId: unit.id, chatId, createdAt: new Date(index * 1000) })));
   return {
     botSetting: {
-      findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === PROFILES_V2_SETTING_KEY && input.v2 !== undefined
+      findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === 'platform.profiles.v2' && input.v2 !== undefined
         ? { valueJson: { enabled: input.v2 } } : null)
     },
     groupRegistry: {
@@ -56,19 +56,14 @@ const enrolled = EnrollmentStatus.ENROLLED;
 const link = (id: string, botProfileId: string, directlyAttached = true) => ({ id, botProfileId, directlyAttached });
 
 describe('unit resolver', () => {
-  it('reads Bot Profiles v2 as off unless the switch says enabled', async () => {
-    expect(await readProfilesMode(fakeDb({ groups: [] }) as never)).toEqual({ v2: false });
-    expect(await readProfilesMode(fakeDb({ groups: [], v2: false }) as never)).toEqual({ v2: false });
-    expect(await readProfilesMode(fakeDb({ groups: [], v2: true }) as never)).toEqual({ v2: true });
-  });
-
-  it('is the identity over today\'s links while v2 is off', async () => {
-    const db = fakeDb({ groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled, chatProfiles: [link('a', 'tm')] }] });
+  it.each([undefined, false, true])('uses unit membership regardless of the previous switch (%s)', async mode => {
+    const db = fakeDb({ ...(mode === undefined ? {} : { v2: mode }),
+      groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled, chatProfiles: [link('a','settings')] }],
+      units: [{ id: 'community', rootChatId: 'g1@g.us', chats: ['g1@g.us'] }] });
     const resolver = new UnitResolver(db as never, 'mag');
-    expect(await resolver.unitForChat('g1@g.us')).toBe('tm');
-    expect(await resolver.profileForUnit('tm', 'g1@g.us')).toBe('tm');
-    expect(await resolver.chatsBotActsIn('tm')).toEqual(['g1@g.us']);
-    expect(db.unitChat.findUnique).not.toHaveBeenCalled();
+    expect(await resolver.unitForChat('g1@g.us')).toBe('community');
+    expect(await resolver.profileForUnit('community', 'g1@g.us')).toBe('settings');
+    expect(db.botSetting.findUnique).not.toHaveBeenCalled();
   });
 
   it('gives each crew bot its own profile in one unit when v2 is on', async () => {
@@ -111,14 +106,7 @@ describe('unit resolver', () => {
     expect(await resolver.profileForChat('aside@g.us')).toBeNull();
   });
 
-  it('caches the switch for half a minute', async () => {
-    let now = 0;
-    const db = fakeDb({ groups: [], v2: false });
-    const resolver = new UnitResolver(db as never, 'mag', { now: () => now });
-    await resolver.profilesMode(); await resolver.profilesMode();
-    now = 31_000; await resolver.profilesMode();
-    expect(db.botSetting.findUnique).toHaveBeenCalledTimes(2);
-  });
+
 });
 
 describe('plugin scope settings', () => {
@@ -181,11 +169,11 @@ describe('plugin scope settings', () => {
     await expect(scoped.setConfig('p', 'u', {})).rejects.toThrow('uses no Bot Profile');
   });
 
-  it('passes the scope id straight through while v2 is off', async () => {
+  it('requires a serving profile even when an unrelated profile has the same ID', async () => {
     const profiles = settings();
     const scoped = new PluginScopeSettings(new UnitResolver(fakeDb({ groups: [] }) as never, 'mag'), profiles);
-    expect(await scoped.isEnabled('p', 'tm')).toBe(true);
-    expect(profiles.isEnabled).toHaveBeenCalledWith('p', 'tm');
+    expect(await scoped.isEnabled('p', 'tm')).toBe(false);
+    expect(profiles.isEnabled).not.toHaveBeenCalled();
   });
 });
 

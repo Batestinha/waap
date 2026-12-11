@@ -19,7 +19,6 @@ import { conversationSetting, readConversationSetting } from '../nlAssistant/per
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import type { AiRoutingPreview, PreviewAccount, TaskRoutePreview } from './aiRoutingContract';
 import { pluginSettingsPath } from './pluginSettingsLayout';
-import { readProfilesMode } from '../governance/units/unitResolver';
 import { usableProfileWhere } from '../governance/units/sharedProfiles';
 
 const id = z.string().trim().min(1).max(240);
@@ -34,10 +33,10 @@ const assistantId = ASSISTANT_CONVERSATION_TASK.pluginId;
 
 async function readScope(db: PrismaClient, runtimeBindingId: string, scopeId: string) {
   // Bot Profiles v2: the selected bot may use any profile of the shared library; the bot is still the selected one.
-  const bot = (await readProfilesMode(db)).v2 ? await db.runtimeBinding.findUnique({ where: { id: runtimeBindingId },
-    select: { whatsAppAccountId: true, account: { select: { identityId: true } } } }) : null;
+  const bot = await db.runtimeBinding.findUnique({ where: { id: runtimeBindingId },
+    select: { whatsAppAccountId: true, account: { select: { identityId: true } } } });
   const profile = await db.botProfile.findFirst({
-    where: { id: scopeId, ...(bot ? usableProfileWhere(bot.whatsAppAccountId, true) : { account: { runtimeBinding: { id: runtimeBindingId } } }) },
+    where: { id: scopeId, ...(bot ? usableProfileWhere(bot.whatsAppAccountId) : { account: { runtimeBinding: { id: runtimeBindingId } } }) },
     select: { name: true, whatsAppAccountId: true, account: { select: { identityId: true } } } });
   const scope = profile && bot ? { ...profile, whatsAppAccountId: bot.whatsAppAccountId, account: bot.account } : profile;
   if (!scope) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });

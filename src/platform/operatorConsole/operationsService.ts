@@ -1,6 +1,7 @@
 import { assignChatProfile, moveOperationalRoute } from '../governance/crews/chatAssignments';
 import { pluginHistoricalRelationships } from './pluginHistoricalRelationships';
-import { resolvePluginToolInvocation } from './pluginToolContext';
+import { consoleToolTargetSchema } from '../../../packages/plugin-sdk/src/operator-console-tools';
+import { pluginToolTargets, resolvePluginToolInvocation } from './pluginToolContext';
 import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { createJobQueue as createLanguageJobQueue } from '../jobs/queue';
 import { StatisticsService } from '../statistics/service';
@@ -77,7 +78,6 @@ import {
   permissionSuspensionsAllowed,
   setPermissionSuspensionsAllowed
 } from '../governance/permissions/permissionSuspensionService';
-import { readProfilesMode } from '../governance/units/unitResolver';
 import { usableUnitWhere } from '../governance/units/sharedProfiles';
 import { scopePermissionInventory } from '../governance/permissions/scopePermissionInventory';
 import { registerPermissionCommands } from '../../adminBot/commands/permissionCommands';
@@ -161,7 +161,6 @@ import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { ScopeTransferConsole } from './scopeTransferConsole';
 import { CrewRegistry, CREW_DUTIES, type CrewDuty } from '../governance/crews/crewRegistry';
-import { setProfilesV2 } from '../governance/units/unitSync';
 import { crewChatOverview, setChatStandsAside } from '../governance/units/crewChatProfiles';
 import { changePersonProfiles, crewPersonOverview } from '../governance/units/crewPersonProfiles';
 import { profileUsage } from '../governance/units/profileUsage';
@@ -413,7 +412,6 @@ const actionSchemas = {
     chatId: groupChatIdSchema.optional() }),
   crewDefaultCapture: z.object({ crewId: z.string().trim().min(1), fromBindingId: z.string().trim().min(1) }),
   crewDefaultBot: z.object({ crewId: z.string().trim().min(1), bindingId: z.string().trim().min(1) }),
-  profilesV2: z.object({ enabled: z.boolean(), reason: z.string().trim().min(1) }),
   crewChat: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema }),
   chatProfile: z.object({ bindingId: z.string().min(1), chatId: groupChatIdSchema, expectedProfileId: z.string().min(1).nullable(),
     profileId: z.string().min(1).nullable(), copyName: z.string().trim().min(1).max(120).optional() }),
@@ -438,9 +436,6 @@ const actionSchemas = {
   scopeTransferOverview: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1).optional() }),
   scopeTransferApply: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   scopeTransferJobs: z.object({ transferId: z.string().trim().min(1), drop: z.array(z.string().trim().min(1)).max(50).default([]) }),
-  scopeTransferId: z.object({ transferId: z.string().trim().min(1) }),
-  scopeTransferCopyActivity: z.object({ copyScopeId: z.string().trim().min(1), since: z.string().datetime() }),
-  scopeTransferCopyRemove: z.object({ transferId: z.string().trim().min(1), copyScopeId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   scopeTransferRollback: z.object({ transferId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   subownerTargets: z.object({
     targetWids: z.array(z.string().trim().min(1)).min(1)
@@ -601,12 +596,6 @@ const actionSchemas = {
     name: z.string().trim().min(1),
     runtimeBindingId: z.string().trim().min(1).optional()
   }).strict(),
-  scopeMemberCollection: z.object({
-    scopeId: z.string().trim().min(1),
-    memberCollection: z.boolean(),
-    confirm: z.literal(true).optional(),
-    runtimeBindingId: z.string().trim().min(1).optional()
-  }).strict(),
   scopeAiLocality: z.object({
     scopeId: z.string().trim().min(1),
     locality: z.enum(ASSISTANT_SCOPE_LOCALITIES),
@@ -618,8 +607,8 @@ const actionSchemas = {
     copyPlugins: z.boolean(),
     copyLanguage: z.boolean(),
     copyArchivePolicy: z.boolean(),
-    copyGroups: z.boolean(),
-    copyAccess: z.boolean(),
+    copyGroups: z.literal(false).default(false),
+    copyAccess: z.literal(false).default(false),
     copyIdentityPluginConfig: z.boolean(),
     confirm: z.boolean(),
     runtimeBindingId: z.string().trim().min(1).optional()
@@ -1790,6 +1779,11 @@ export class OperatorConsoleOperationsService {
     };
   }
 
+  async transferableUnits(input: unknown) {
+    const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
+    return this.crews.ownedUnits(context.runtimeBindingId);
+  }
+
   async scopesList(input: unknown = {}) {
     const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     const database = await this.databaseStatus();
@@ -2128,7 +2122,6 @@ export class OperatorConsoleOperationsService {
   private get scopeTransfer(): ScopeTransferConsole {
     this.scopeTransferConsoleInstance ??= new ScopeTransferConsole(this.db, {
       redisUrl: this.config.REDIS_URL,
-      pluginDatabaseDir: this.config.PLUGIN_DATABASE_DIR,
       actor: () => `operator-console:${this.operatorConsoleActorWid}`,
       hostRoles: (bindingId) => this.bindingHostRoles(bindingId)
     });
@@ -2218,27 +2211,12 @@ export class OperatorConsoleOperationsService {
         return crewPersonOverview(this.db, actionSchemas.crewPerson.parse(body));
       case 'person.crew.profiles':
         return changePersonProfiles(this.db, { ...actionSchemas.crewPersonChange.parse(body), actor: this.crewActor });
-      case 'profiles.v2.set': {
-        const input = actionSchemas.profilesV2.parse(body);
-        const synced = await setProfilesV2(this.db, { enabled: input.enabled, actor: this.crewActor });
-        await new PrismaAuditLogger(this.db).record({ action: input.enabled ? 'profiles.v2.enabled' : 'profiles.v2.disabled',
-          targetJson: { ...synced }, metadataJson: { actor: this.crewActor, reason: input.reason } }).catch(() => undefined);
-        return { enabled: input.enabled, ...synced };
-      }
       case 'scope.transfer.overview':
         return this.scopeTransfer.overview(actionSchemas.scopeTransferOverview.parse(body));
       case 'scope.transfer.apply':
         return this.scopeTransfer.apply(actionSchemas.scopeTransferApply.parse(body));
       case 'scope.transfer.jobs.move':
         return this.scopeTransfer.moveJobs(actionSchemas.scopeTransferJobs.parse(body));
-      case 'scope.transfer.data.plan':
-        return this.scopeTransfer.dataPlan(actionSchemas.scopeTransferId.parse(body));
-      case 'scope.transfer.data.adopt':
-        return this.scopeTransfer.adoptData(actionSchemas.scopeTransferId.parse(body));
-      case 'scope.transfer.copy.activity':
-        return this.scopeTransfer.copyActivity(actionSchemas.scopeTransferCopyActivity.parse(body));
-      case 'scope.transfer.copy.remove':
-        return this.scopeTransfer.removeCopy(actionSchemas.scopeTransferCopyRemove.parse(body));
       case 'scope.transfer.rollback':
         return this.scopeTransfer.rollback(actionSchemas.scopeTransferRollback.parse(body));
       case 'group.list': {
@@ -2445,18 +2423,6 @@ export class OperatorConsoleOperationsService {
           if (error instanceof ScopeRenameGlobalScopeError) {
             throw httpError(400, error.message);
           }
-          throw error;
-        }
-      }
-      case 'scope.member-collection': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.scopeMemberCollection.parse(body);
-        try {
-          const result = await this.scopeManagerForRuntime(context).setMemberCollection(input.scopeId, input.memberCollection);
-          if (!result) throw httpError(404, `Bot Profile not found: ${input.scopeId}`);
-          return result;
-        } catch (error) {
-          if (error instanceof ScopeRenameGlobalScopeError) throw httpError(400, 'Bot-wide settings do not have a contact list.');
           throw error;
         }
       }
@@ -3239,9 +3205,7 @@ export class OperatorConsoleOperationsService {
       whatsAppAccountId: context.whatsAppAccountId,
       runtimeBindingId: context.runtimeBindingId
     }) : undefined;
-    const domains = parsed.domains ? ((await readProfilesMode(this.db)).v2
-      ? await this.db.unit.findMany({ where: usableUnitWhere(context.whatsAppAccountId), select: { id: true, name: true }, orderBy: { name: 'asc' } })
-      : await this.db.botProfile.findMany({ where: { whatsAppAccountId: context.whatsAppAccountId }, select: { id: true, name: true }, orderBy: { name: 'asc' } })) : undefined;
+    const domains = parsed.domains ? (await this.db.unit.findMany({ where: usableUnitWhere(context.whatsAppAccountId), select: { id: true, name: true }, orderBy: { name: 'asc' } })) : undefined;
     return { roles, assignments, overrides, permissionCatalog, suspensions, suspensionsAllowed, ...(domains ? { domains } : {}), ...(scopeAccess ? { scopeAccess } : {}) };
   }
 
@@ -3745,6 +3709,16 @@ export class OperatorConsoleOperationsService {
    * The shared console route for plugin operations: any installed plugin's declared operator operation, by name,
    * with no plugin-specific host code. The plugin validates the payload; GET reaches read operations only.
    */
+  async availablePluginToolTargets(pluginId: string, toolId: string, input: unknown) {
+    const query = selectedRuntimeSchema.extend({ scopeId: z.string().min(1).max(160), target: consoleToolTargetSchema,
+      search: z.string().trim().max(160).default('') }).parse(input);
+    const runtime = await this.resolveRuntimeContext(query);
+    const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
+    if (!loaded) throw httpError(404, 'Plugin unavailable.');
+    return pluginToolTargets(this.db, runtime, pluginId, toolId, query.scopeId, query.target, query.search,
+      profileId => loaded.manager.isEnabled(pluginId, profileId));
+  }
+
   async pluginOperation(input: { pluginId: string; operation: string; access?: 'read'; payload: unknown }, runtime: { runtimeBindingId: string }) {
     return this.invokePluginConsoleOperation(input.pluginId, input.operation, input.payload, runtime, 'operator', input.access);
   }

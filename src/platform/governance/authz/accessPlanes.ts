@@ -317,9 +317,7 @@ export class IdentityAccessService {
             enrollmentStatus: EnrollmentStatus.ENROLLED,
             chatProfiles: {
               // Bot Profiles v2: a group this bot acts in with any profile of the shared library.
-              some: (await this.scopeResolver.scopesAreUnits?.())
-                ? {}
-                : { botProfile: { whatsAppAccountId: this.whatsAppAccountId } }
+              some: {}
             }
           }
         }

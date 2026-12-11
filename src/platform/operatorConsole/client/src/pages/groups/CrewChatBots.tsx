@@ -8,7 +8,7 @@ import { api, errorMessage } from '../../api/client';
  */
 type Bot = { bindingId: string; name: string; standing: 'employer' | 'worker' | 'solo'; enrollmentStatus: string | null; standsAside: boolean;
   profile: { id: string; name: string; direct: boolean; derived: boolean } | null; acts: boolean; enabledPluginIds: string[] };
-type Overview = { chatId: string; profilesV2: boolean; crewId: string | null; unit: { id: string; kind: string; name: string; origin: string } | null;
+type Overview = { chatId: string; crewId: string | null; unit: { id: string; kind: string; name: string; origin: string } | null;
   assignments: Array<{ id: string; profileId: string; name: string; routeKind: string; routeId: string; revision: number }>;
   routeOptions: Array<{ kind: string; id: string; name: string }>;
   distribution: 'crewOrder' | 'synergetic'; chatDistribution: 'crewOrder' | 'synergetic' | null; bots: Bot[]; sharedPluginIds: string[] };
@@ -40,7 +40,7 @@ export function CrewChatBots(props: {
     } catch (failure) { if (request.current === version) void message.error(errorMessage(failure)); }
   }, [message, props.chatId, props.runtimeBindingId]);
   useEffect(() => { setOverview(null); setCopyBot(null); void load(); return () => { request.current++; }; }, [load]);
-  if (!overview || overview.bots.length < 2 && !overview.profilesV2) return null;
+  if (!overview) return null;
 
   const act = async (key: string, work: () => Promise<unknown>, done: string) => {
     setBusy(key);
@@ -59,7 +59,7 @@ export function CrewChatBots(props: {
 
   return <Space direction="vertical" size="small" className="full-width crew-chat-bots">
     <Typography.Text strong>{overview.crewId ? 'Crew bots in this group' : 'This bot in this group'}</Typography.Text>
-    {!overview.profilesV2 ? <Typography.Text type="secondary">These choices take effect when Bot Profiles is enabled in Installation.</Typography.Text> : null}
+
     {overview.unit ? <Typography.Text type="secondary">
       {overview.unit.kind === 'COMMUNITY'
         ? `Part of the community ${overview.unit.name}${overview.unit.origin === 'ROOT' ? ' (its main group)' : ''}: its data, members and roles are the community's.`
@@ -91,7 +91,7 @@ export function CrewChatBots(props: {
           </>}
       </div>)}
     </div>
-    {overview.profilesV2 && overview.assignments.map(assignment => <div key={assignment.id}>
+    {overview.assignments.map(assignment => <div key={assignment.id}>
       <Typography.Text strong>{assignment.name}</Typography.Text>
       <Select className="full-width" aria-label={`Serving crew or bot for ${assignment.name}`}
         value={assignment.routeKind + '/' + assignment.routeId} loading={busy === assignment.id}

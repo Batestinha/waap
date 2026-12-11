@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { parseSerializedWhatsAppMessageId } from '../../../../packages/plugin-sdk/src/message-ids';
 import type { PaceOutlookReader } from '../../transport/paceOutlook';
-import { cachedProfilesMode } from '../units/unitResolver';
 import { crewRoleOf, readCrews, type Crew, type CrewDistribution, type CrewDocument } from './crewRegistry';
 
 export { CREW_DISTRIBUTIONS, type CrewDistribution } from './crewRegistry';
@@ -81,7 +80,6 @@ export type CrewWorkDecision = 'solo' | 'mine' | 'theirs';
 export class CrewWorkArbiter {
   private crews: { at: number; document: CrewDocument } | undefined;
   private lastCleanup = 0;
-  private readonly profilesMode: () => Promise<{ v2: boolean }>;
 
   constructor(
     private readonly db: CrewWorkDb,
@@ -90,11 +88,9 @@ export class CrewWorkArbiter {
       paceOutlook?: PaceOutlookReader | undefined;
       now?: (() => number) | undefined;
       sleep?: ((ms: number) => Promise<void>) | undefined;
-      profilesMode?: (() => Promise<{ v2: boolean }>) | undefined;
       stepMs?: number | undefined;
     } = {}
   ) {
-    this.profilesMode = deps.profilesMode ?? cachedProfilesMode(db);
   }
 
   private now(): number {
@@ -121,7 +117,7 @@ export class CrewWorkArbiter {
     items: ReadonlyArray<{ workKey: string; pluginId?: string | undefined }>;
   }): Promise<CrewWorkDecision[]> {
     const solo = input.items.map((): CrewWorkDecision => 'solo');
-    if (!input.items.length || !(await this.profilesMode()).v2) return solo;
+    if (!input.items.length) return solo;
     const role = crewRoleOf(await this.crewDocument(), this.runtimeBindingId);
     if (!role) return solo;
     const members = crewMembers(role.crew);

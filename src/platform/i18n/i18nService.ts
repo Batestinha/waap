@@ -1,5 +1,4 @@
 import type { PluginScopedI18n } from '../../../packages/plugin-sdk/src/durable-plugin';
-import { cachedProfilesMode, type ProfilesMode } from '../governance/units/unitResolver';
 import { currentInvocationScopeId } from '../governance/scopes/scopeClockContext';
 import type { PluginTextTranslationInput, PluginTextTranslationResult } from '../../../packages/plugin-sdk/src/i18n';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -89,7 +88,6 @@ interface I18nServiceOptions {
    * packs and saved texts belong to profiles, so a unit is resolved to its profile before any lookup.
    */
   profileForScope?: ((scopeId: string, chatId?: string | undefined) => Promise<string | null>) | undefined;
-  profilesMode?: (() => Promise<ProfilesMode>) | undefined;
 }
 
 interface LocalePreferenceRecord {
@@ -160,12 +158,11 @@ export class I18nService {
   private readonly whatsAppAccountId: string;
   private readonly catalogSources: LanguageCatalogSourceProvider | undefined;
 
-  private readonly profilesMode: () => Promise<ProfilesMode>;
   private readonly profileOwners = new Map<string, { account: string; at: number }>();
 
   /** Bot Profiles v2: the profile behind a unit a caller named; until then a scope is its own profile. */
   private async profileScope(scopeId: string | undefined, chatId?: string | undefined): Promise<string | undefined> {
-    if (!scopeId || !this.options.profileForScope || !(await this.profilesMode()).v2) return scopeId;
+    if (!scopeId || !this.options.profileForScope) return scopeId;
     return (await this.options.profileForScope(scopeId, chatId)) ?? scopeId;
   }
 
@@ -180,7 +177,7 @@ export class I18nService {
    * shared, and their settings stay with the account that owns the profile.
    */
   private async profileSettingsAccount(profileId: string): Promise<string> {
-    if (!this.options.db?.botProfile?.findUnique || !(await this.profilesMode()).v2) return this.whatsAppAccountId;
+    if (!this.options.db?.botProfile?.findUnique) return this.whatsAppAccountId;
     const cached = this.profileOwners.get(profileId);
     if (cached && Date.now() - cached.at < 60_000) return cached.account;
     const row = await this.options.db.botProfile.findUnique({ where: { id: profileId }, select: { whatsAppAccountId: true } });
@@ -191,13 +188,10 @@ export class I18nService {
 
   /** Packs this bot loads: its own, and with v2 every profile's packs (profile ids are unique across accounts). */
   private async packOwnersWhere(): Promise<Prisma.LanguagePackInstallationWhereInput> {
-    return (await this.profilesMode()).v2
-      ? { OR: [{ whatsAppAccountId: this.whatsAppAccountId }, { scopeKind: 'SCOPE' }] }
-      : { whatsAppAccountId: this.whatsAppAccountId };
+    return { OR: [{ whatsAppAccountId: this.whatsAppAccountId }, { scopeKind: 'SCOPE' }] };
   }
 
   constructor(private readonly options: I18nServiceOptions = {}) {
-    this.profilesMode = options.profilesMode ?? (options.db ? cachedProfilesMode(options.db) : async () => ({ v2: false }));
     this.defaultLocale = normalizeLocale(options.defaultLocale ?? 'en');
     this.catalogSources = options.catalogSources ?? (options.db ? installedPluginLanguageCatalogs(options.db) : undefined);
     this.whatsAppAccountId = resolveWhatsAppAccountId(options.whatsAppAccountId);
@@ -1137,7 +1131,7 @@ export class I18nService {
     await this.loadSavedCatalogs(scopeIds);
     if (scopeIds.length && this.options.db?.pluginInstance?.findMany) {
       const rows = await this.options.db.pluginInstance.findMany({
-        where: { botProfileId: { in: scopeIds }, ...(await this.profilesMode()).v2 ? {} : { botProfile: { whatsAppAccountId: this.whatsAppAccountId } } },
+        where: { botProfileId: { in: scopeIds } },
         select: { botProfileId: true, pluginId: true, configJson: true }
       });
       for (const scopeId of scopeIds) this.configuredCatalogs.set(scopeId, new Map());

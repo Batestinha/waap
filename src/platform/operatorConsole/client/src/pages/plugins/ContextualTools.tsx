@@ -1,6 +1,6 @@
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Button, Empty, Select, Space, Tabs, Typography } from 'antd';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { withQueryParams } from '../../api/client';
@@ -30,9 +30,60 @@ export function ContextualTools(props: Pick<RoutedPageProps, 'manifest' | 'refre
   )}</Space></section>;
 }
 
+const targetLabels: Record<ConsoleToolTarget, string> = {
+  account: 'Account', person: 'Person', group: 'Group', community: 'Community', profile: 'Bot Profile', installation: 'Installation'
+};
+
+export function PluginToolsPicker(props: RoutedPageProps & {
+  pages: OperatorConsolePageDescriptor[]; pluginId: string; scopeId: string; runtimeBindingId: string; profileName: string;
+}) {
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const [search, setSearch] = useState(params.get('targetSearch') ?? '');
+  const [query, setQuery] = useState(search);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 200);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const page = props.pages.find(item => item.id === params.get('tool')) ?? props.pages[0]!;
+  const kinds = asArray(page.rendererOptions?.targets).filter((value): value is ConsoleToolTarget =>
+    typeof value === 'string' && Object.hasOwn(targetLabels, value));
+  const target = kinds.find(kind => kind === params.get('target')) ?? kinds[0]!;
+  const toolId = stringValue(page.rendererOptions?.toolId);
+  const choices = useOptionalPageData<Array<{ id: string; label: string }>>(withQueryParams(
+    `/api/v1/operator-console/plugins/${encodeURIComponent(props.pluginId)}/tools/${encodeURIComponent(toolId)}/targets`,
+    { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, target, search: query }), props.refreshKey, props.onAuthLost);
+  const single = ['account','installation','profile'].includes(target);
+  const option = choices.data?.find(row => row.id === params.get('targetId')) ?? (single ? choices.data?.[0] : undefined);
+  const bot = props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === props.runtimeBindingId);
+  const targetName = (label: string) => target === 'profile' ? props.profileName : target === 'account'
+    ? bot?.whatsAppAccountDisplayName || bot?.label || label : target === 'installation' ? 'Installation' : label;
+  function change(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (key === 'tool') next.delete('target');
+    next.delete('targetId');
+    next.set(key, value);
+    if (key === 'targetId') next.set('targetSearch', query);
+    else { next.delete('targetSearch'); setSearch(''); setQuery(''); }
+    setParams(next, { replace: true });
+  }
+  return <Space direction="vertical" className="full-width">
+    <Select aria-label="Plugin tool" value={page.id} options={props.pages.map(tool => ({ value: tool.id, label: tool.title }))}
+      onChange={id => change('tool', id)} />
+    <Select aria-label="Target type" value={target} options={kinds.map(kind => ({ value: kind, label: targetLabels[kind] }))}
+      onChange={kind => change('target', kind)} />
+    <Select<string> aria-label={targetLabels[target]} placeholder={`Choose a ${targetLabels[target].toLowerCase()}`}
+      showSearch={!single} filterOption={false} onSearch={setSearch} loading={choices.loading} value={option?.id ?? null}
+      options={choices.data?.map(row => ({ value: row.id, label: targetName(row.label) })) ?? []}
+      onChange={id => change('targetId', id)} />
+    {choices.error && <Alert showIcon type="error" message={choices.error} />}
+    {option && <Link to={withQueryParams(page.path, { scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId,
+      target, targetId: option.id, returnTo: location.pathname + location.search })}>Open {page.title}</Link>}
+  </Space>;
+}
+
 export function PluginToolPage(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
-  const navigate = useNavigate();
   const scopeId = params.get('scopeId') ?? '';
   const runtimeBindingId = params.get('runtimeBindingId') ?? '';
   const target = params.get('target') ?? '';
@@ -45,10 +96,7 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
   const active = enabled.data?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === pluginId);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(active
     ? withQueryParams('/api/v1/operator-console/controls', { scopeId, runtimeBindingId, pluginId }) : null, props.refreshKey, props.onAuthLost);
-  const back = params.get('returnTo') ?? '';
-  const safeBack = props.manifest.modules.flatMap(module => module.pages).some(page => back.split('?')[0] === page.path);
   return <Space direction="vertical" className="full-width">
-    <Button onClick={() => navigate(safeBack ? back : '/plugins/wabs')}>Back</Button>
     {!valid ? <Alert type="info" message="Open this tool from its account, profile or chat." /> : <AsyncBoundary state={enabled}>{() => active
       ? <AsyncBoundary state={controls}>{data => {
         const panels = asArray(options?.controlIds).flatMap(id => data.controls.filter(control => control.descriptor.id === id));

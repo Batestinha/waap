@@ -1,6 +1,5 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews, type CrewDistribution } from '../crews/crewRegistry';
-import { readProfilesMode } from './unitResolver';
 
 type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'pluginInstance' | 'botProfile' | 'auditLog' | 'operationalAssignment'>;
 
@@ -20,7 +19,7 @@ export interface CrewChatBot {
 
 export interface CrewChatOverview {
   chatId: string;
-  profilesV2: boolean;
+
   crewId: string | null;
   unit: { id: string; kind: string; name: string; origin: string } | null;
   assignments: Array<{ id: string; profileId: string; name: string; routeKind: string; routeId: string; revision: number }>;
@@ -45,7 +44,7 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
     ? [{ bindingId: crew.employerBindingId, standing: 'employer' }, ...crew.workers.map((worker) => ({ bindingId: worker.bindingId, standing: 'worker' as const }))]
     : [{ bindingId: input.bindingId, standing: 'solo' }];
   const ids = members.map((member) => member.bindingId);
-  const [bindings, groups, unitChat, assignments, profilesMode] = await Promise.all([
+  const [bindings, groups, unitChat, assignments] = await Promise.all([
     db.runtimeBinding.findMany({ select: { id: true, displayName: true, account: { select: { displayName: true } } } }),
     db.groupRegistry.findMany({
       where: { runtimeBindingId: { in: ids }, chatId: input.chatId },
@@ -53,8 +52,7 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
         chatProfiles: { select: { botProfileId: true, directlyAttached: true, inheritedFromCommunityGroupId: true, botProfile: { select: { name: true } } }, orderBy: { id: 'asc' } } }
     }),
     db.unitChat.findUnique({ where: { chatId: input.chatId }, select: { origin: true, unit: { select: { id: true, kind: true, name: true } } } }),
-    db.operationalAssignment.findMany({ where: { targetId: input.chatId, targetKind: { in: ['group', 'community'] }, active: true }, orderBy: { profileId: 'asc' } }),
-    readProfilesMode(db)
+    db.operationalAssignment.findMany({ where: { targetId: input.chatId, targetKind: { in: ['group', 'community'] }, active: true }, orderBy: { profileId: 'asc' } })
   ]);
   const bindingName = new Map(bindings.map((binding) => [binding.id, binding.account?.displayName ?? binding.displayName ?? binding.id]));
   const roster = document.crews.map(crew => ({ kind: 'crew' as const, id: crew.id, name: [crew.employerBindingId, ...crew.workers.map(w => w.bindingId)]
@@ -85,7 +83,7 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
   const chatDistribution = crew?.chatDistribution?.[input.chatId] ?? null;
   return {
     chatId: input.chatId,
-    profilesV2: profilesMode.v2,
+
     assignments: assignments.map(({ id, profileId, routeKind, routeId, revision }) => ({ id, profileId, routeKind, routeId, revision,
       name: assignedProfiles.find(row => row.id === profileId)?.name ?? profileId })),
     routeOptions: [...roster, ...solo],

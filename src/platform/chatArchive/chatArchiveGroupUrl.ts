@@ -1,8 +1,9 @@
+import { archiveServingUnits } from './archiveServingUnits';
 import type { PrismaClient } from '@prisma/client';
 
 /** A navigation link only: the archive still checks the viewer's current access. */
 export function createChatArchiveGroupUrlResolver(input: {
-  db: Pick<PrismaClient, 'waChat' | 'botProfile'>;
+  db: Pick<PrismaClient, 'waChat' | 'unit' | 'groupRegistry'>;
   runtimeBindingId: string;
   whatsAppAccountId: string;
   publicUrl: string;
@@ -25,17 +26,8 @@ export function createChatArchiveGroupUrlResolver(input: {
       select: { id: true, groupId: true }
     });
     if (!chat?.groupId) return undefined;
-    const scopes = await input.db.botProfile.findMany({
-      where: {
-        id: { in: scopeId ? [scopeId] : [...input.allowedScopeIds] },
-        whatsAppAccountId: input.whatsAppAccountId,
-        kind: { not: 'GLOBAL' },
-        pluginInstances: { some: { pluginId: input.scopePluginId(), enabled: true } },
-        chats: { some: { groupId: chat.groupId } }
-      },
-      orderBy: { id: 'asc' },
-      select: { id: true }
-    });
+    const scopes = await archiveServingUnits(input.db, { accountId: input.whatsAppAccountId, bindingId: input.runtimeBindingId,
+      unitIds: scopeId ? [scopeId] : input.allowedScopeIds, chatId, pluginId: input.scopePluginId() });
     const scope = (await Promise.all(scopes.map(async item => !input.browserLinksEnabled ||
       await input.browserLinksEnabled(item.id, feature) ? item : undefined))).find(Boolean);
     if (!scope) return undefined;

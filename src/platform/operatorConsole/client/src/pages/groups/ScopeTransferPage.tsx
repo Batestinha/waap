@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import { Alert, App, Button, Card, Checkbox, Collapse, Descriptions, Empty, Input, List, Select, Space, Steps, Tag, Typography } from 'antd';
 import { ArrowRightLeft, Eye, RefreshCw, Undo2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage, withQueryParams } from '../../api/client';
-import { useOptionalPageData } from '../../app/hooks';
+import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 
 /**
  * "Move community to another bot": the scope account transfer (#186) as one resumable page.
@@ -14,7 +14,7 @@ type Binding = { id: string; displayName: string | null; account?: { displayName
   desiredRunning?: boolean; autoRecoverEnabled?: boolean };
 type Plan = {
   fingerprint: string; blockers: string[]; notes: string[]; enabledPlugins: string[];
-  groups: Array<{ chatId: string; displayName?: string | null; status?: string | null; targetExists?: boolean }>;
+  groups: Array<{ chatId: string; displayName?: string | null; status?: string | null; targetGroupId?: string }>;
   rekeyed: Record<string, number>; dropped: Record<string, number>; leftOnSource: Record<string, number>;
 };
 type Transfer = { id: string; status: string; fromBindingId: string; toBindingId: string; actor: string; reason: string; createdAt: string;
@@ -49,27 +49,15 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
   const { modal, message } = App.useApp();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const scopes = useOptionalPageData<Array<{ id: string; name: string }>>(
-    runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const [scopeId, setScopeId] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('scopeId') ?? undefined);
+    runtimeBindingId ? withQueryParams('/api/v1/operator-console/transfer-units', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const [scopeId, setScopeId] = useState<string | undefined>(() => (new URLSearchParams(window.location.search).get('unitId') || new URLSearchParams(window.location.search).get('scopeId')) ?? undefined);
   // Bot crews → Take over links here with the community and the worker already chosen.
   const [toBindingId, setToBindingId] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('toBindingId') ?? undefined);
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { data: overview, error, reload: load } = useDirectoryRead<Overview>('scope.transfer.overview',
+    scopeId ? { scopeId, ...(toBindingId ? { toBindingId } : {}) } : null, props.refreshKey, props.onAuthLost);
   const [busy, setBusy] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [drop, setDrop] = useState<string[]>([]);
-  const [copyScopeId, setCopyScopeId] = useState('');
-  const [dataPlan, setDataPlan] = useState<{ blockers: string[]; pendingOnAdoptedFiles: unknown[] } | null>(null);
-
-  const load = useCallback(async () => {
-    if (!scopeId) return;
-    setError(null);
-    try {
-      setOverview(await run<Overview>('scope.transfer.overview', { scopeId, ...(toBindingId ? { toBindingId } : {}) }));
-    } catch (failure) { setError(errorMessage(failure)); }
-  }, [scopeId, toBindingId]);
-  useEffect(() => { void load(); }, [load, props.refreshKey]);
-
   const step = async (id: string, body: Record<string, unknown>, confirm?: { title: string; content: string }) => {
     const go = async () => {
       setBusy(id);
@@ -90,13 +78,13 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
 
   return (
     <Space direction="vertical" size="large" className="full-width">
-      <Card title="Move a community to another bot">
+      <Card title="Transfer a community or group">
         <Space direction="vertical" className="full-width">
           <Typography.Paragraph type="secondary">
-            The community keeps its ID, settings, links and archive history; its groups, plugin settings, queued jobs and (for a retired bot) plugin data move to the new bot.
+            Choose the account that will serve these chats. Review group assignments and any queued jobs before applying.
           </Typography.Paragraph>
           <Space wrap>
-            <Select style={{ width: '100%', maxWidth: 340 }} placeholder="Community" options={scopeOptions} {...(scopeId ? { value: scopeId } : {})}
+            <Select style={{ width: '100%', maxWidth: 340 }} aria-label="Community or group" placeholder="Community or group" options={scopeOptions} {...(scopeId ? { value: scopeId } : {})}
               onChange={value => { setScopeId(value); setToBindingId(undefined); }} showSearch optionFilterProp="label" />
             <Select style={{ width: '100%', maxWidth: 340 }} placeholder="Move to bot" {...(toBindingId ? { value: toBindingId } : {})} disabled={!overview}
               options={(overview?.candidates ?? []).map(binding => ({ value: binding.id, label: label(binding) }))} onChange={setToBindingId} />
@@ -114,8 +102,8 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
               ? <Alert type="error" showIcon message="Blocked" description={<List size="small" dataSource={plan.blockers} renderItem={item => <List.Item>{item}</List.Item>} />} />
               : <Alert type="success" showIcon message="Ready to move" />}
             <Descriptions size="small" column={{ xs: 1, md: 2 }} items={[
-              { key: 'groups', label: 'Groups', children: `${plan.groups.length} (${plan.groups.filter(group => !group.targetExists).length} new on the target bot)` },
-              { key: 'plugins', label: 'Plugins that follow', children: <Space wrap>{plan.enabledPlugins.map(id => <Tag key={id}>{id}</Tag>)}</Space> },
+              { key: 'groups', label: 'Groups', children: `${plan.groups.length} (${plan.groups.filter(group => !group.targetGroupId).length} new on the target bot)` },
+              { key: 'plugins', label: 'Enabled on source profiles', children: <Space wrap>{plan.enabledPlugins.map(id => <Tag key={id}>{id}</Tag>)}</Space> },
               { key: 'rekeyed', label: 'Moved records', children: Object.entries(plan.rekeyed).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(' · ') || '—' },
               { key: 'left', label: 'Stays on the old bot', children: Object.entries(plan.leftOnSource).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(' · ') || '—' },
               { key: 'jobs', label: 'Queued jobs on the old bot', children: overview?.queuedJobs ? `${overview.queuedJobs.movable} (${overview.queuedJobs.active} running)` : '—' }
@@ -125,8 +113,8 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
             <Button type="primary" danger icon={<ArrowRightLeft size={16} />} loading={busy === 'scope.transfer.apply'}
               disabled={Boolean(plan.blockers.length) || !reason.trim()}
               onClick={() => void step('scope.transfer.apply', { scopeId, toBindingId, fingerprint: plan.fingerprint, reason: reason.trim() },
-                { title: `Move ${overview?.scope.name} to ${label(bindingById(toBindingId ?? ''))}?`, content: 'The community and its groups move now. Queued jobs and plugin data follow in the next steps.' })}>
-              Move community
+                { title: `Move ${overview?.scope.name} to ${label(bindingById(toBindingId ?? ''))}?`, content: 'The selected account takes responsibility for these chats. You can review queued jobs after the transfer.' })}>
+              Transfer responsibility
             </Button>
           </Space>
         </Card>
@@ -162,29 +150,6 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
                     { title: 'Move the queued jobs?', content: drop.length ? `Dropped instead: ${drop.map(jobLabel).join(', ')}` : 'All of them move, keeping their timing.' })}>Move queued jobs</Button>
                 </Space>
               ) },
-            { title: 'Plugin data (only when the old bot is retired)', status: latest.steps.data ? 'finish' : 'wait', description: latest.steps.data
-              ? `${latest.steps.data.copied} files adopted; backup at ${latest.steps.data.backupDir}`
-              : (
-                <Space direction="vertical">
-                  <Button icon={<Eye size={16} />} onClick={() => void run<{ blockers: string[]; pendingOnAdoptedFiles: unknown[] }>('scope.transfer.data.plan', { transferId: latest.id })
-                    .then(setDataPlan, failure => message.error(errorMessage(failure)))}>Check</Button>
-                  {dataPlan ? (dataPlan.blockers.length
-                    ? <Alert type="warning" showIcon message={dataPlan.blockers.join(' ')} />
-                    : <Button danger loading={busy === 'scope.transfer.data.adopt'} onClick={() => void step('scope.transfer.data.adopt', { transferId: latest.id },
-                      { title: 'Adopt the old bot\'s plugin data?', content: 'The new bot\'s current plugin files are kept as a backup. Both bots must stay stopped until you start the new one again.' })}>Adopt plugin data</Button>) : null}
-                </Space>
-              ) },
-            { title: 'Interim copy (if one was made)', status: latest.steps.copy ? 'finish' : 'wait', description: latest.steps.copy
-              ? `Folded ${latest.steps.copy.copyScopeId}`
-              : (
-                <Space wrap>
-                  <Select style={{ width: '100%', maxWidth: 340 }} placeholder="Copy of the community" {...(copyScopeId ? { value: copyScopeId } : {})} onChange={setCopyScopeId}
-                    options={scopeOptions.filter(option => option.value !== overview?.scope.id)} showSearch optionFilterProp="label" />
-                  <Button danger disabled={!copyScopeId} loading={busy === 'scope.transfer.copy.remove'}
-                    onClick={() => void step('scope.transfer.copy.remove', { transferId: latest.id, copyScopeId, reason: 'interim copy folded into the moved community' },
-                      { title: 'Fold the interim copy?', content: 'The copy is removed; the moved community keeps its own settings.' })}>Fold copy</Button>
-                </Space>
-              ) }
           ]} />
           <Button icon={<Undo2 size={16} />} danger style={{ marginTop: 16 }} loading={busy === 'scope.transfer.rollback'}
             onClick={() => void step('scope.transfer.rollback', { transferId: latest.id, reason: reason.trim() || 'operator undo' },

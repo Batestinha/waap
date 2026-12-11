@@ -1,7 +1,6 @@
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import type { PluginDataHome } from '../../pluginRuntime/runtime/pluginDatabase';
-import { readProfilesMode } from '../units/unitResolver';
 import { crewRoleOf, readCrews } from './crewRegistry';
 
 /** Crews' shared plugin data lives under `<plugin database dir>/crews/<crew id>/<plugin>/`. */
@@ -16,7 +15,7 @@ export async function crewPluginDataHome(
   db: Pick<PrismaClient, 'botSetting'>,
   input: { runtimeBindingId: string; pluginDatabaseDir: string }
 ): Promise<PluginDataHome | undefined> {
-  if (!(await readProfilesMode(db)).v2) return undefined;
+
   const role = crewRoleOf(await readCrews(db), input.runtimeBindingId);
   if (!role?.crew.sharedData) return undefined;
   return { rootDir: path.join(input.pluginDatabaseDir, CREW_PLUGIN_DATA_DIR), owner: role.crew.id };

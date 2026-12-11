@@ -3,7 +3,6 @@ import { readCrews, type CrewDistribution } from '../crews/crewRegistry';
 import { dismantledChats, type ChatDismantle } from './chatDepartures';
 import { canaryFixtureChats, chatFixtureStatus, readChatFixtureMarks, type ChatFixtureStatus } from './chatFixtures';
 import type { PrivateContextSource } from './privateContextResolver';
-import { readProfilesMode } from './unitResolver';
 
 type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'unit' | 'identityAccessRecord'
   | 'privateChatProfile' | 'privateContextChoice' | 'botProfile' | 'waIdentity' | 'pluginInstance' | 'roleAssignment'
@@ -73,7 +72,7 @@ export interface ConsolePerson {
 
 export interface CrewChats {
   crewId: string;
-  profilesV2: boolean;
+
   distribution: CrewDistribution;
   bots: ConsoleCrewBot[];
   communities: ConsoleUnit[];
@@ -217,7 +216,7 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
   directory?: boolean | undefined; savedBy?: string | undefined; inboundTo?: string | undefined; profileId?: string | undefined; profileSource?: 'direct' | 'inherited' | undefined }): Promise<CrewChats> {
   const { crew, bots, bindings } = await crewMembers(db, input.crewId);
   const ids = bots.map((bot) => bot.bindingId);
-  const profilesV2 = (await readProfilesMode(db)).v2;
+
   // 12-10: the chats a crew bot is in, and those it was in and left (or dismantled first).
   const groups: GroupRow[] = await db.groupRegistry.findMany({
     where: { runtimeBindingId: { in: ids }, enrollmentStatus: { in: [EnrollmentStatus.ENROLLED, EnrollmentStatus.LEFT] } },
@@ -344,28 +343,28 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
       units: unitNames,
       asked: asked.has(identity.id),
       cells: Object.fromEntries(ids.map((bindingId) => {
-        const contexts = profilesV2 ? contextsFromRows({
+        const contexts = contextsFromRows({
           identityId: identity.id,
           privateRows: privateRows.filter((row) => row.runtimeBindingId === bindingId && row.identityId === identity.id),
           // As the bots count it: groups of this bot the person is in through this bot's own records.
           memberChats: new Map(mine.filter((row) => row.runtimeBindingId === bindingId && row.group?.runtimeBindingId === bindingId)
             .map((row) => [row.group!.chatId, row.group!.displayName])),
           acting: acting.get(bindingId) ?? [], units, profileNames
-        }) : [];
+        });
         return [bindingId, { standsAside: contexts === null, contexts: contexts ?? [] }];
       }))
     };
   });
   const filtered = input.profileId || input.profileSource ? rows.filter(row => Object.values(row.cells).some(cell => cell.contexts.some(context =>
     (!input.profileId || context.botProfileId === input.profileId) && (!input.profileSource || (context.source === 'PRIVATE') === (input.profileSource === 'direct'))))) : rows;
-  return { crewId: input.crewId, profilesV2, distribution, bots, communities, groups: [...standalone, ...loose.sort(byName)],
+  return { crewId: input.crewId, distribution, bots, communities, groups: [...standalone, ...loose.sort(byName)],
     people: { total: filtered.length, rows: filtered.slice(0, limit) } };
 }
 
 export interface UnitDetail {
   /** fixture (12-10): the main group's WABP fixture flag. */
   unit: { id: string; kind: 'COMMUNITY' | 'GROUP'; name: string; rootChatId: string | null; fixture: boolean };
-  profilesV2: boolean;
+
   bots: ConsoleCrewBot[];
   chats: ConsoleChat[];
   /** Per crew bot, its profiles here and the chats using each (Community Governor's layout, as it stands). */
@@ -439,7 +438,7 @@ export async function unitDetail(db: Db, input: { crewId: string; unitId: string
   return {
     unit: { id: unit.id, kind: String(unit.kind) as UnitDetail['unit']['kind'], name: unit.name, rootChatId: unit.rootChatId,
       fixture: facts.fixtureOf(unit.rootChatId ?? chatIds[0] ?? unit.id).fixture },
-    profilesV2: (await readProfilesMode(db)).v2,
+
     bots,
     chats,
     layout,

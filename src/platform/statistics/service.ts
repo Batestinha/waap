@@ -82,12 +82,8 @@ export class StatisticsService {
     const [fixture] = q.view === 'account' ? await this.db.$queryRaw<{dedicated:boolean}[]>`SELECT
       wabp_stats_traffic(${q.runtimeBindingId!},'',NULL,${now}::timestamp)='fixture' AS dedicated` : [];
     const base = { scope,traffic:q.traffic,hour:{gte:from,lt:end} };
-    const [counts, groupRows, activeGroups, commandRows, trend] = await Promise.all([
+    const [counts, commandRows, trend] = await Promise.all([
       this.db.statisticHour.groupBy({by:['metric'],where:base,_sum:{count:true,millis:true}}),
-      this.db.statisticHour.groupBy({by:['room'],where:{...base,metric:'messages',room:{not:''}},_sum:{count:true},
-        orderBy:[{_sum:{count:'desc'}},{room:'asc'}],take:10}),
-      this.db.$queryRaw<{n:number}[]>`SELECT count(DISTINCT room)::integer AS n FROM "StatisticHour"
-        WHERE scope=${scope} AND traffic=${q.traffic} AND hour>=${from} AND hour<${end} AND metric='messages' AND room<>''`,
       this.db.statisticHour.groupBy({by:['detail','metric'],where:{...base,metric:{startsWith:'command.'}},_sum:{count:true},
         orderBy:[{_sum:{count:'desc'}},{detail:'asc'}],take:50}),
       this.db.$queryRaw<{at:Date;messages:bigint;sent:bigint;failed:bigint}[]>`SELECT date_trunc(${q.range==='24h'?'hour':'day'},hour) at,
@@ -97,15 +93,11 @@ export class StatisticsService {
         FROM "StatisticHour" WHERE scope=${scope} AND traffic=${q.traffic} AND hour>=${from} AND hour<${end}
         GROUP BY 1 ORDER BY 1`
     ]);
-    const labels = await this.db.groupRegistry.findMany({where:{chatId:{in:groupRows.map(g=>g.room)},
-      ...(q.view==='account'?{runtimeBindingId:q.runtimeBindingId!}:{})},select:{chatId:true,displayName:true},orderBy:{id:'asc'}});
-    const groupNames = new Map(labels.map(g=>[g.chatId,g.displayName]));
     const sent = counts.find(c=>c.metric==='sent')?._sum;
     return { scope,traffic:q.traffic,from:from.toISOString(),started:coverage.started.toISOString(),
       historicalFrom:new Date(coverage.started.getTime()-720*HOUR).toISOString(),importing:importCount>0,
       dedicated:fixture?.dedicated ?? false,canAggregate,crews,averageSendMs:sent?.count?Number(sent.millis)/Number(sent.count):null,
-      totals:Object.fromEntries(counts.map(c=>[c.metric,Number(c._sum.count)])),activeGroups:activeGroups[0]?.n ?? 0,
-      groups:groupRows.map(g=>({id:g.room,label:groupNames.get(g.room) || g.room,count:Number(g._sum.count)})),
+      totals:Object.fromEntries(counts.map(c=>[c.metric,Number(c._sum.count)])),
       commands:commandRows.map(c=>({name:c.detail,outcome:c.metric.slice(8),count:Number(c._sum.count)})),
       series:trend.map(t=>({at:t.at.toISOString(),messages:Number(t.messages),sent:Number(t.sent),failed:Number(t.failed)})) };
   }

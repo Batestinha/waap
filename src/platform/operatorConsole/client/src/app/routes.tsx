@@ -12,6 +12,7 @@ export interface RoutedPageProps {
   actions: OperatorConsoleActionDescriptor[];
   refreshKey: number;
   runtimeContext: RuntimeContextSelection;
+  canAggregate?: boolean;
   onAuthLost: () => void;
 }
 
@@ -20,12 +21,16 @@ export function PageRouter(props: {
   pages: OperatorConsolePageDescriptor[];
   refreshKey: number;
   runtimeContext: RuntimeContextSelection;
+  canAggregate?: boolean;
   onAuthLost: () => void;
 }): ReactElement {
   const location = useLocation();
   const accounts = useAccountContext();
   const requested = new URLSearchParams(location.search);
-  if (accounts.settingsPage && !accounts.state.data) return accounts.state.error
+  const requestedPage = props.pages.find(page => page.id === pageIdForPath(location.pathname, props.pages));
+  const needsAccount = requested.has('account') || requested.has('session') || requested.has('runtimeBindingId') ||
+    requestedPage?.runtimeContext === 'single-required' || Boolean(requestedPage?.accountNavigation);
+  if (needsAccount && accounts.settingsPage && !accounts.state.data) return accounts.state.error
     ? <Result status="error" title="Unable to load accounts" subTitle={accounts.state.error} extra={<Button onClick={accounts.refresh}>Retry</Button>} />
     : <Result status="info" title="Loading accounts" />;
   if ((requested.has('account') || requested.has('session')) && accounts.state.data && !accounts.selectedAccount) {
@@ -49,6 +54,7 @@ export function PageRouter(props: {
   if (!page) {
     return <Result status="404" title="No pages registered" />;
   }
+  if (page.id === 'crew-chats' && !requested.has('chatId')) return <Navigate replace to={'/chats' + location.search} />;
   if (page.id === 'platform-messages' && requested.get('scopeId')) {
     const profileReplies = props.pages.find(candidate => candidate.id === 'profile-replies');
     if (profileReplies) return <Navigate replace to={profileReplies.path + location.search} />;
@@ -64,6 +70,7 @@ export function PageRouter(props: {
     actions: actionsForPage(props.manifest, page),
     refreshKey: props.refreshKey,
     runtimeContext: props.runtimeContext,
+    canAggregate: props.canAggregate === true,
     onAuthLost: props.onAuthLost
   };
 

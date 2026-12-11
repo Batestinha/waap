@@ -47,7 +47,6 @@ function setup(input: Fixture) {
     }
   };
   const units = {
-    profilesMode: async () => ({ v2: input.v2 ?? true }),
     actingChats: async (binding?: string) => (binding === 'mag' ? input.employer?.acting ?? [] : input.acting)
       .map((chat) => ({ ...chat, unitName: null, isUnitRoot: false }))
   } as unknown as UnitResolver;
@@ -94,8 +93,8 @@ describe('private contexts', () => {
     ]);
   });
 
-  it('gives none while v2 is off, or when the bot does not act in the person\'s private chat', async () => {
-    expect(await setup({ ...walkingClub, v2: false }).resolver.contextsFor('id-ana')).toEqual([]);
+  it('honors contexts regardless of the old flag and gives none when the bot does not act in the person\'s private chat', async () => {
+    expect(await setup({ ...walkingClub, v2: false }).resolver.contextsFor('id-ana')).toEqual(await setup(walkingClub).resolver.contextsFor('id-ana'));
     expect(await setup({ ...walkingClub, privateProfiles: ['helpdesk', null] }).resolver.contextsFor('id-ana')).toEqual([]);
   });
 
