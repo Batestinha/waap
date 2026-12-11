@@ -16,6 +16,17 @@ const page = (operatorConsole = metadata()) => pluginPackageModuleManifest({
 })!;
 
 describe('platform plugin settings workspaces', () => {
+  it('gives a tools-only installation a configuration page and keeps its target-bound panels out of settings', () => {
+    const tools = [{ id: 'events', label: 'Events', panelIds: ['first'], targets: ['group' as const] }];
+    const settings = { sections: [{ id: 'tasks', title: 'Tasks', controlIds: ['plugin.example.test.first'] }] };
+    for (const controls of [[], [control('first')]]) {
+      const result = page({ ...metadata({ controls, configPaths: controls.map(row => row.path) }), settings, tools });
+      expect(result.pages.map(row => row.renderer)).toEqual(['pluginSettings', 'pluginTool']);
+      expect(result.pages[0]?.rendererOptions?.settingsSections).toEqual([]);
+      expect(result.pages[1]?.rendererOptions?.targets).toEqual(['group']);
+    }
+  });
+
   it('declares the scoped personality panel in the bundled AI Assistant settings page', async () => {
     const modules = await new OperatorConsolePluginPageService({} as never).moduleManifests();
     const page = modules.flatMap(module => module.pages).find(row => row.path === '/bot/plugins/official.nl-assistant/settings');

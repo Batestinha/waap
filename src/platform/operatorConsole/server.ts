@@ -178,6 +178,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       throw error;
     }
   });
+  server.get('/api/v1/operator-console/plugins/:pluginId/tools/:toolId/targets', request => {
+    const { pluginId, toolId } = z.object({ pluginId: z.string().min(1).max(160), toolId: z.string().min(1).max(80) }).parse(request.params);
+    return deps.operations.availablePluginToolTargets(pluginId, toolId, request.query);
+  });
   server.get('/api/v1/operator-console/statistics', request => {
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
     return deps.operations.statistics.report(request.query, principal.permissions.full);

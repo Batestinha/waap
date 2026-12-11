@@ -48,10 +48,10 @@ const STATUS_COPY: Record<WhatsAppWebStatus['state'], { label: string; tone: 'ok
 const WHATSAPP_WEB_PAGE_ALIAS = '/platform/whatsapp-web';
 const ACCOUNTS_PAGE_PATH = '/platform/whatsapp-accounts-providers';
 /** Chats has its own composer in the bottom-right corner, so the launcher sits above it there. */
-const CHATS_PAGE_PATH = '/whatsapp/archive';
+const CHATS_PAGE_PATH = '/chats';
 
 export function whatsAppWebLauncherPlacement(pathname: string): 'chats' | 'default' {
-  return pathname.replace(/\/+$/, '') === CHATS_PAGE_PATH ? 'chats' : 'default';
+  return [CHATS_PAGE_PATH, '/whatsapp/archive'].includes(pathname.replace(/\/+$/, '')) ? 'chats' : 'default';
 }
 
 /**

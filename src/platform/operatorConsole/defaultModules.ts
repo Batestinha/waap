@@ -204,7 +204,7 @@ function overviewModule(): OperatorConsoleModule {
           id: 'operator-statistics',
           title: 'Statistics',
           navLabel: 'Statistics',
-          description: 'Community activity and bot reliability over time.',
+          description: 'Recorded messages, delivery and runtime reliability by account, crew or installation.',
           path: '/operations/statistics',
           apiPath: '/api/v1/operator-console/statistics',
           renderer: 'statistics',

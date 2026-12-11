@@ -1,3 +1,4 @@
+import { profileToolChats } from './pluginToolContext';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import type { PluginManifest } from '../pluginRuntime/manifest';
 import type { PluginManager } from '../pluginRuntime/manager/pluginManager';
@@ -77,15 +78,7 @@ export function createPluginConsoleContext(input: {
       assertOperator();
       await assertScope(profileId);
       if (!await input.manager.isEnabled(input.manifest.pluginId, profileId)) return [];
-      const rows = await input.db.groupRegistry.findMany({ where: { runtimeBindingId: input.runtime.runtimeBindingId, enrollmentStatus: 'ENROLLED',
-        standsAside: false, chatProfiles: { some: { botProfileId: profileId } } }, select: { chatId: true, displayName: true,
-        communityMetadata: { select: { isCommunity: true } }, chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true } } } });
-      const visible = rows.filter(row => row.chatProfiles[0]?.botProfileId === profileId);
-      const units = (await profilesMode()).v2 && visible.length ? await input.db.unitChat.findMany({ where: { chatId: { in: visible.map(row => row.chatId) } },
-        select: { chatId: true, unitId: true } }) : [];
-      const domain = new Map(units.map(row => [row.chatId, row.unitId]));
-      return visible.map(row => ({ chatId: row.chatId, name: row.displayName ?? row.chatId,
-        domainId: domain.get(row.chatId) ?? profileId, kind: row.communityMetadata?.isCommunity ? 'community' : 'group' }));
+      return profileToolChats(input.db, input.runtime.runtimeBindingId, profileId);
     },
     localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(settingsId(scopeId)); },
     clockFor: async scopeId => { await assertScope(scopeId); return clockFor(settingsId(scopeId)); },

@@ -1,10 +1,10 @@
 import { authCopy } from '../api/browser-auth';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Divider, Drawer, Grid, Layout, Menu, Select, Space, Typography } from 'antd';
-import { Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { pageIdForPath, routeForPage } from '../app/paths';
@@ -49,6 +49,37 @@ export function OperatorLayout(props: {
   const activePageId = pageIdForPath(location.pathname, props.pages) || props.pages[0]?.id || '';
   const activePage = props.pages.find(page => page.id === activePageId);
   const machineRead = props.pages.length > 0 && props.pages.every(page => page.rendererOptions?.machineRead === true);
+  const navigationType = useNavigationType();
+  const trail = useRef<Array<{ key: string; url: string }>>([]);
+  const url = location.pathname + location.search;
+  const [origin, setOrigin] = useState('');
+  useLayoutEffect(() => {
+    const index = trail.current.findIndex(entry => entry.key === location.key);
+    if (index >= 0) trail.current.splice(index + 1);
+    else {
+      if (navigationType === 'REPLACE') trail.current.pop();
+      if (navigationType === 'POP') trail.current.length = 0;
+      trail.current.push({ key: location.key, url });
+      if (trail.current.length > 100) trail.current.shift();
+    }
+    setOrigin(trail.current.at(-2)?.url ?? '');
+  }, [location.key, navigationType, url]);
+  const params = new URLSearchParams(location.search);
+  const target = params.get('returnTo') ?? '';
+  const fallback = new URLSearchParams();
+  for (const key of ['account','runtimeBindingId']) if (params.get(key)) fallback.set(key, params.get(key)!);
+  let parent = '';
+  if (props.pages.some(page => page.path === target.split('?')[0])) parent = target;
+  else if (activePage?.renderer === 'conversations' && params.has('chatId')) {
+    fallback.set('inbox', 'list'); parent = activePage.path + '?' + fallback;
+  } else if (activePage?.renderer === 'pluginTool') {
+    const settings = props.pages.find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === activePage.rendererOptions?.pluginId);
+    if (settings) { fallback.set('tab', 'tools'); if (params.has('scopeId')) fallback.set('scopeId', params.get('scopeId')!); parent = settings.path + '?' + fallback; }
+  } else if (activePage?.rendererOptions?.accountSetting && accounts.settingsPage) parent = accounts.settingsPage.path + '?' + fallback;
+  else if (activePage && ['unitId','scopeId','chatId','person'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
+  const back = origin || parent;
+  const backLabel = props.pages.find(page => page.path === back.split('?')[0])?.navLabel ?? 'previous page';
+  const focus = useRef(new Map<string, string>());
   const positions = useRef(new Map<string, number>());
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -57,6 +88,8 @@ export function OperatorLayout(props: {
     if (!element) return;
     const previous = positions.current.get(key) ?? 0;
     element.scrollTop = previous;
+    const focusSelector = focus.current.get(key);
+    if (focusSelector) element.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true });
     const child = element.lastElementChild;
     const observer: ResizeObserver | undefined = previous > 0 && child && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
       element.scrollTop = previous;
@@ -86,7 +119,7 @@ export function OperatorLayout(props: {
     const query = new URLSearchParams();
     if (page.contextPicker && selected) query.set('account', selected.id);
     if (page.contextPicker && props.runtimeContext.selectedRuntimeBindingId) query.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
-    return reopen && saved ? saved : routeForPage(page) + (query.size ? `?${query}` : '');
+    return reopen && page.workspace?.id !== 'whatsapp' && saved ? saved : routeForPage(page) + (query.size ? `?${query}` : '');
   };
   const navigateToPage = (page: OperatorConsolePageDescriptor, reopen = false) => {
     navigate(hrefFor(page, reopen));
@@ -124,6 +157,8 @@ export function OperatorLayout(props: {
       <Header ref={headerRef} className="operator-header">
         <Space className="operator-header-main">
           <Button type="text" icon={<MenuIcon size={18} />} onClick={() => isMobile ? setMobileNav(true) : setSectionsCollapsed(value => !value)} aria-label="Toggle navigation" />
+          {back && <Button type="text" aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} icon={<ArrowLeft size={18}/>}
+            onClick={() => origin ? navigate(-1) : navigate(parent, { replace: true })} />}
           <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
         </Space>
         <Space wrap className="operator-header-actions">
@@ -143,8 +178,21 @@ export function OperatorLayout(props: {
         </Space>
       </Header>
       {localSignIn ? <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} /> : null}
-      <Content ref={content} className="operator-content">
-        {activePage?.runtimeContext === 'internal-multi' ? <div className="operator-page-scope">All accounts</div> : null}
+      <Content ref={content} className="operator-content" onFocusCapture={event => {
+        const node = event.target as HTMLElement;
+        for (const attr of ['id','href','aria-label','name']) {
+          const value = node.getAttribute(attr);
+          if (value) { focus.current.set(url, '[' + attr + '="' + CSS.escape(value) + '"]'); break; }
+        }
+      }} onClick={event => {
+        if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]');
+        if (!link || link.target || link.hasAttribute('download') || link.origin !== window.location.origin) return;
+        if (props.pages.some(page => page.path === link.pathname || page.routeAliases?.some(alias => alias.path === link.pathname))) {
+          event.preventDefault(); navigate(link.pathname + link.search + link.hash);
+        }
+      }}>
+        {activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' ? <div className="operator-page-scope">All accounts</div> : null}
         {activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden) ? <nav className="operator-local-nav" aria-label={`${activePage.workspace.label} navigation`}>
           {localPages.map(page => <a key={page.id} href={hrefFor(page)} aria-current={page.id === activePageId ? 'page' : undefined}
             onClick={event => {

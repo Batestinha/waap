@@ -1,3 +1,4 @@
+import { ContextualTools } from '../plugins/ContextualTools';
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
 import { ProfileUsagePanel, useProfileUsage } from './ProfileUsagePanel';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -111,6 +112,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
             <DetailBody>
               <AsyncBoundary state={scopeDetail}>
                 {(data) => (
+                  <>
                   <ScopeDetail
                     scope={asRecord(data)}
                     actions={props.actions}
@@ -120,6 +122,8 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                     onAuthLost={props.onAuthLost}
                     onChanged={reloadAll}
                   />
+                  <ContextualTools {...props} target="profile" targetId={stringValue(data.id)} runtimeBindingId={runtimeBindingId} scopeId={stringValue(data.id)} />
+                  </>
                 )}
               </AsyncBoundary>
               {selectedScopeIsDeletable ? <DangerZone>

@@ -1,3 +1,4 @@
+import { PluginToolsPicker } from '../plugins/ContextualTools';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { Alert, Button, Descriptions, Select, Space, Switch, Tabs, Typography } from 'antd';
 import { ChevronLeft, Package } from 'lucide-react';
@@ -46,8 +47,11 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const [params, setParams] = useSearchParams();
   const requestedRuntime = params.get('runtimeBindingId') || '';
   // "info" is the earlier name of the Package tab.
+  const packagePages = props.manifest.modules.find(module => module.id === `plugin:${props.page.rendererOptions?.pluginId}`)?.pages ?? [];
+  const tools = packagePages.filter(page => page.renderer === 'pluginTool');
+  const toolControls = new Set(tools.flatMap(page => asArray(page.rendererOptions?.controlIds)));
   const requestedTab = params.get('tab');
-  const tab = requestedTab === 'health' ? 'health' : requestedTab === 'package' || requestedTab === 'info' ? 'package' : 'settings';
+  const tab = requestedTab === 'tools' && tools.length ? 'tools' : requestedTab === 'health' ? 'health' : requestedTab === 'package' || requestedTab === 'info' ? 'package' : 'settings';
   // Choosing a bot or shared setting keeps the open tab.
   const choose = (values: Record<string, string>, options?: { replace: boolean }) =>
     setParams({ ...values, ...(tab === 'settings' ? {} : { tab }) }, options);
@@ -93,15 +97,16 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const scopeOptions = [...(allowAccountDefault ? [{ value: '', label: 'Bot defaults · all chats' }] : []),
     ...scopeRows.map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Bot Profile') }))];
   const pluginNames = new Map(asArray(asRecord(store.data).plugins).map(asRecord).map(row => [stringValue(row.pluginId), stringValue(row.name, stringValue(row.pluginId))]));
-  const settings = <div className="m-page">
-    {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
-      {options.accountSetting !== true && <div className="plugin-config-scope m-setting-rows">
-        <SettingRow label="Settings for" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Bot Profile overrides them.' : 'Each Bot Profile keeps its own plugin settings.'}>
+  const profilePicker = <div className="plugin-config-scope m-setting-rows">
+        <SettingRow label="Bot Profile" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Bot Profile overrides them.' : 'Each Bot Profile keeps its own plugin settings.'}>
           <Select aria-label="Bot Profile" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
             placeholder="Choose a Bot Profile" options={scopeOptions}
             onChange={value => choose({ runtimeBindingId, scopeId: value ?? '' })} />
         </SettingRow>
-      </div>}
+      </div>;
+  const settings = <div className="m-page">
+    {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
+      {options.accountSetting !== true && profilePicker}
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
       {selectedSettings.data && scopeId ? <SettingRow label="Plugin enabled">
         <Switch aria-label="Plugin enabled" checked={instance?.enabled === true}
@@ -115,8 +120,8 @@ function EditablePluginSettings(props: RoutedPageProps) {
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
         pluginId={pluginId} pluginName={props.page.title} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
-        onChanged={() => {}} controls={data.controls} reloadControls={controls.reload} />}</AsyncBoundary>
-        : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each Bot Profile, so each community can work its own way." /> : null}
+        onChanged={() => {}} controls={data.controls.filter(control => !toolControls.has(control.descriptor.id))} reloadControls={controls.reload} />}</AsyncBoundary>
+        : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each Bot Profile, and apply to chats using that profile." /> : null}
     </>}
   </div>;
   return <div className="m-page plugin-config-page">
@@ -132,6 +137,15 @@ function EditablePluginSettings(props: RoutedPageProps) {
       const next = new URLSearchParams(params); key === 'settings' ? next.delete('tab') : next.set('tab', key); setParams(next, { replace: true });
     }} items={[
       { key: 'settings', label: 'Bot Profile', children: settings },
+      ...(tools.length ? [{ key: 'tools', label: 'Tools', children: <Space direction="vertical" className="full-width">
+        {profilePicker}
+        {!scopeId ? <Alert type="info" message="Choose a Bot Profile to open its tools." /> :
+          !validScope ? <Alert type="warning" message="Choose an available Bot Profile." /> :
+          <AsyncBoundary state={selectedSettings}>{() => instance?.enabled === true
+            ? <PluginToolsPicker key={runtimeBindingId + ':' + scopeId} {...props} pages={tools} pluginId={pluginId}
+                runtimeBindingId={runtimeBindingId} scopeId={scopeId} profileName={scopeOptions.find(row => row.value === scopeId)?.label ?? scopeId} />
+            : <Alert type="info" message="This plugin is disabled in this profile." />}</AsyncBoundary>}
+      </Space> }] : []),
       // Reopening a tab reads the package again, so an update or verification shows in both.
       ...(['package', 'health'] as const).map(view => ({ key: view, label: view === 'package' ? 'Package' : 'Safety & Health', destroyInactiveTabPane: true,
         children: <AsyncBoundary state={store}>{data => <PluginDetailPage view={view} pluginId={pluginId} pluginNames={pluginNames} store={data}

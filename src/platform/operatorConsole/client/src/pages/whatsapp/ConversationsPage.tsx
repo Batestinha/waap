@@ -1,9 +1,10 @@
+import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { CrewPersonProfiles } from './CrewPersonProfiles';
 import { ConversationAvatar, ConversationPreview, ConversationSplitPane, ConversationBranch, type LastMessagePreview } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Alert, App, Button, Collapse, Dropdown, Empty, Input, List, Select, Space, Spin, Typography } from 'antd';
+import { Alert, App, AutoComplete, Button, Collapse, Dropdown, Empty, Input, List, Select, Space, Spin, Typography } from 'antd';
 import { ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Smartphone, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -26,9 +27,22 @@ export function ConversationsPage(props: RoutedPageProps) {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const chatId = params.get('chatId') ?? '';
+  const lastChatKey = 'inbox/' + runtimeBindingId;
+  const explicitChat = params.get('chatId');
+  const chatId = explicitChat ?? (params.get('inbox') === 'list' ? '' : sessionDrafts.get(lastChatKey));
+  useEffect(() => {
+    if (explicitChat && runtimeBindingId) sessionDrafts.set(lastChatKey, explicitChat);
+  }, [explicitChat, runtimeBindingId, lastChatKey]);
+  const sender = props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === runtimeBindingId);
+  const senderName = sender?.whatsAppAccountDisplayName || sender?.label || runtimeBindingId;
+  const showList = () => {
+    const next = new URLSearchParams(params);
+    for (const key of ['chatId','panel','focusMessage','messageId','messageSnapshot','mediaSnapshot','info']) next.delete(key);
+    next.set('inbox', 'list'); setParams(next);
+  };
   const panel = params.get('panel') ?? 'chat';
-  const [query, setQuery] = useState('');
+  const query = params.get('query') ?? '';
+  const setQuery = (text: string) => { const next = new URLSearchParams(params); if (text) next.set('query', text); else next.delete('query'); setParams(next, { replace: true }); };
   const [openedContacts,setOpenedContacts]=useState<Record<string,string>>({});
   const [search, setSearch] = useState('');
   const filter = params.get('filter') ?? 'all';
@@ -64,7 +78,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   useEffect(() => {
     if (previousRuntime.current === runtimeBindingId) return;
     previousRuntime.current = runtimeBindingId;
-    setEarlierChats([]); setCursor(''); setQuery(''); setSearch(''); setDialog(null);
+    setEarlierChats([]); setCursor(''); setSearch(''); setDialog(null);
     setOpenedContacts({}); setSharedContact(undefined); setReply(null);
   }, [runtimeBindingId, setParams]);
   useEffect(() => {
@@ -102,7 +116,9 @@ export function ConversationsPage(props: RoutedPageProps) {
   const select = (id: string, label?:string) => {
     id = entries.find(entry => entry.id === id || entry.aliases?.includes(id))?.id ?? id;
     if(label)setOpenedContacts(current=>({...current,[id]:label}));
-    const next = new URLSearchParams(params); next.set('runtimeBindingId', runtimeBindingId); next.set('chatId', id);
+    const next = new URLSearchParams(params);
+    for (const key of ['inbox','panel','focusMessage','messageId','messageSnapshot','mediaSnapshot','info']) next.delete(key);
+    next.set('runtimeBindingId', runtimeBindingId); next.set('chatId', id);
     setParams(next);
   };
   const selectPanel = (value: string) => {
@@ -110,9 +126,16 @@ export function ConversationsPage(props: RoutedPageProps) {
   };
   const newConversation = () => {
     let value = '';
-    modal.confirm({ title: 'Start a conversation', content: <Input autoFocus aria-label="Number or WhatsApp ID" placeholder="WhatsApp number with country code" onChange={event => { value = event.target.value; }}/>, okText: 'Open chat', onOk: () => {
-      const id = value.includes('@') ? value.trim() : `${value.replace(/\D/g, '')}@s.whatsapp.net`;
-      if (!/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid)$/.test(id)) throw new Error('Enter a WhatsApp number with country code or a WhatsApp ID.');
+    const options = entries.filter(entry => entry.kind !== 'community' && !entry.departure && !entry.dismantled)
+      .map(entry => ({ value: entry.id, label: readableChatTitle(entry.title, entry.id) }));
+    modal.confirm({ title: 'New conversation', content: <AutoComplete autoFocus className="full-width"
+      aria-label="Contact, group or phone number" placeholder="Search contacts, groups or enter a phone number"
+      options={options} filterOption={(text, option) => [option?.value, option?.label].some(part => part?.toLowerCase().includes(text.toLowerCase()))}
+      onChange={text => { value = text.trim(); }} />, okText: 'Open chat', onOk: () => {
+      const known = options.find(option => option.value === value);
+      if (known) { select(known.value, known.label); return; }
+      const id = value.includes('@') ? value : /^[+()0-9 .-]+$/.test(value) ? `${value.replace(/\D/g, '')}@s.whatsapp.net` : '';
+      if (!/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid)$/.test(id)) throw new Error('Choose a contact or group, or enter a phone number with country code.');
       select(id);
     }});
   };
@@ -217,7 +240,7 @@ export function ConversationsPage(props: RoutedPageProps) {
 
   return <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={310} storageKey="wabp-conversation-list-width">
     <aside className="conversation-rail" aria-label="Conversations">
-      <header className="conversation-rail-header"><Typography.Title level={4}>Chats</Typography.Title><Space size={4}>
+      <header className="conversation-rail-header"><Typography.Title level={4}>{senderName}</Typography.Title><Space size={4}>
         <SyncChatsAndContacts compact runtimeBindingId={runtimeBindingId} onSynced={() => { groups.reload(); contacts.reload(); history.reload(); }} />
         <Dropdown trigger={['click']} menu={{ items: [{ key: 'private', label: 'New conversation' }, { key: 'group', label: 'Create group' }, { key: 'community', label: 'Create community' }, { key: 'join', label: 'Join by invite' }], onClick: ({ key }) => key === 'private' ? newConversation() : key === 'join' ? join() : setDialog(key) }}><Button type="text" aria-label="New conversation or group" icon={<Plus size={20}/>}/></Dropdown>
       </Space></header>
@@ -236,14 +259,14 @@ export function ConversationsPage(props: RoutedPageProps) {
             : <div className="conversation-section" key={section.id}>{header}</div>;
         })}
         {!visible.length && !history.loading && !contacts.loading && !groups.loading ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching conversations"/> : null}
-        {history.loading || contacts.loading || groups.loading ? <Spin className="conversation-list-loading"/> : null}
+        {(!history.data && history.loading) || (!contacts.data && contacts.loading) || (!groups.data && groups.loading) ? <Spin className="conversation-list-loading"/> : null}
         {history.data?.pageInfo.hasNextPage ? <Button block loading={history.loading} onClick={() => { setEarlierChats(current => [...current, ...(history.data?.items ?? [])]); setCursor(history.data?.pageInfo.nextCursor ?? ''); }}>Load more conversations</Button> : null}
       </div>
     </aside>
     <main className="conversation-main" aria-label={selected ? `Conversation with ${readableChatTitle(selected.title, selected.id)}` : 'Conversation'}>
       {selected ? <>
         <header className="conversation-header">
-          <Button className="conversation-back" type="text" aria-label="Back to conversations" icon={<ArrowLeft size={20}/>} onClick={() => setParams({ runtimeBindingId })}/>
+          <Button className="conversation-back" type="text" aria-label="Back to conversations" icon={<ArrowLeft size={20}/>} onClick={showList}/>
           <ConversationAvatar size={40} src={selected.avatarDataUrl} kind={selected.kind} label={readableChatTitle(selected.title, selected.id)}/>
           <div className="conversation-title"><Typography.Text strong ellipsis title={readableChatTitle(selected.title, selected.id)}>{readableChatTitle(selected.title, selected.id)}</Typography.Text><Space className="conversation-title-context" size={4} wrap>
             {selected.parentId ? <Button type="link" size="small" onClick={() => select(selected.parentId!)}>{selected.parentName ?? 'Community'} <ChevronRight size={12}/></Button> : <Typography.Text type="secondary">{selected.kind === 'personal' ? 'Private conversation' : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
@@ -261,7 +284,9 @@ export function ConversationsPage(props: RoutedPageProps) {
               {renderGroupDirectory(liveChildren, false)}
             </div> : null) : <>
               <div ref={archiveHost} className="conversation-history"><ArchivePage {...props} key={`${runtimeBindingId}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={selected} arrivalSignal={arrivals}/></div>
-              <MessageComposer key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)} compact reply={reply} onReplyConsumed={()=>setReply(null)} sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)} onQueued={() => { history.reload(); arrivals.notify(); }}/>
+              {selected.dismantled || selected.departure || selectedGroup?.group.latestCapability?.botIsMember === false
+                ? <Typography.Text type="secondary">This account can read the retained conversation history.</Typography.Text>
+                : <><Typography.Text className="conversation-sender" type="secondary">Send as {senderName}</Typography.Text><MessageComposer key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)} compact reply={reply} onReplyConsumed={()=>setReply(null)} sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)} onQueued={() => { history.reload(); arrivals.notify(); }}/></>}
             </>}
           </section>
           {panel === 'whatsapp' ? <section className="conversation-settings" key={`${runtimeBindingId}:${chatId}:whatsapp`}>

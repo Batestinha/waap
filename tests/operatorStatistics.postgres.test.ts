@@ -56,7 +56,7 @@ describe.skipIf(!url)('statistics on a migrated PostgreSQL instance',()=>{
     const views=['account','crew','all'];
     const baseline=await Promise.all(views.map(v=>report(v)));
     expect(baseline[2]?.totals).toMatchObject({messages:1,handoffs:1,sent:1});
-    expect(baseline[0]?.activeGroups).toBe(1);
+    expect(baseline[0]?.totals.messages).toBe(1);
 
     await db.groupRegistry.updateMany({where:{chatId:fixtureRoom},data:{displayName:'Renamed QA'}});
     await message('employer',fixtureRoom,'fixture-chat');
@@ -69,7 +69,7 @@ describe.skipIf(!url)('statistics on a migrated PostgreSQL instance',()=>{
     for (const [i,v] of views.entries()) {
       const after=await report(v);
       expect(after.totals).toEqual(baseline[i]!.totals);
-      expect(after.groups).toEqual(baseline[i]!.groups);
+      expect(after.commands).toEqual(baseline[i]!.commands);
     }
     expect((await report('crew','fixture')).totals).toMatchObject({messages:3,failed:1,'jobs.retry':1});
     await expect(service.report({view:'all'},false)).rejects.toMatchObject({statusCode:403});

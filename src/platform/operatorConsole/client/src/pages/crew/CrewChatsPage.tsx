@@ -1,12 +1,12 @@
 import { ConversationLanguage } from '../runtime/LanguagePage';
 import { ContextualTools } from '../plugins/ContextualTools';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Alert, Button, Card, Collapse, Empty, Grid, Input, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { X } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { useOptionalPageData } from '../../app/hooks';
-import { errorMessage, withQueryParams } from '../../api/client';
+import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
+import { withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { CrewChatBots } from '../groups/CrewChatBots';
 import { CrewPersonProfiles } from '../whatsapp/CrewPersonProfiles';
@@ -29,11 +29,8 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const screens = Grid.useBreakpoint();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [data, setData] = useState<CrewChats | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const search = params.get('q') ?? '';
   const [query, setQuery] = useState(search);
-  const request = useRef(0);
   const peopleOnly = props.page.rendererOptions?.directory === 'people';
   const filter = peopleOnly ? 'people' : (params.get('kind') ?? 'all') as Filter;
   const updateQuery = (key: string, value: string) => { const next = new URLSearchParams(params); next.set(key, value); setParams(next, { replace: true }); };
@@ -49,14 +46,9 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const inboundTo = params.get('inboundTo') ?? '';
   const profileSource = params.get('profileSource') ?? '';
   const profileId = params.get('profileId') ?? '';
-  const load = useCallback(async () => {
-    const generation = ++request.current;
-    if (!crewId) return;
-    try { setError(null); const result = await runAction<CrewChats>('crew.chats', { crewId, ...(peopleOnly ? { directory: true, savedBy, inboundTo, profileId, ...(profileSource ? { profileSource } : {}) } : {}), ...(search ? { query: search } : {}) });
-      if (generation === request.current) setData(result);
-    } catch (failure) { if (generation === request.current) setError(errorMessage(failure)); }
-  }, [crewId, search, peopleOnly, savedBy, inboundTo, profileId, profileSource]);
-  useEffect(() => { setData(null); void load(); return () => { request.current++; }; }, [load, props.refreshKey]);
+  const { data, error, reload: load } = useDirectoryRead<CrewChats>('crew.chats', crewId ? { crewId,
+    ...(peopleOnly ? { directory: true, savedBy, inboundTo, profileId, ...(profileSource ? { profileSource } : {}) } : {}),
+    ...(search ? { query: search } : {}) } : null, props.refreshKey, props.onAuthLost);
   useEffect(() => { setQuery(search); }, [search]);
   useEffect(() => {
     if (query.trim() === search) return;
@@ -204,7 +196,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
         {forAccount && <Button onClick={() => navigate(withQueryParams('/chats/person-access', { runtimeBindingId: forAccount.bindingId, person: selectedId }))}>
           Open access for {selectedPerson.name} on {forAccount.name}</Button>}</Space> }] : []),
       { key: 'conversation', label: 'Conversation', children: <OpenAs bots={data.bots} chat={selectedChat?.chat}
-        onOpen={(bindingId, panelName) => navigate(withQueryParams(pagePath(props, 'chat-archive', '/whatsapp/archive'),
+        onOpen={(bindingId, panelName) => navigate(withQueryParams(pagePath(props, 'chat-archive', '/chats'),
           { runtimeBindingId: bindingId, chatId: selectedId, ...(panelName ? { panel: panelName } : {}) }))} /> }
     ]} />
     {(() => {

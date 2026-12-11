@@ -1,6 +1,7 @@
 import { assignChatProfile, moveOperationalRoute } from '../governance/crews/chatAssignments';
 import { pluginHistoricalRelationships } from './pluginHistoricalRelationships';
-import { resolvePluginToolInvocation } from './pluginToolContext';
+import { consoleToolTargetSchema } from '../../../packages/plugin-sdk/src/operator-console-tools';
+import { pluginToolTargets, resolvePluginToolInvocation } from './pluginToolContext';
 import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { createJobQueue as createLanguageJobQueue } from '../jobs/queue';
 import { StatisticsService } from '../statistics/service';
@@ -3745,6 +3746,16 @@ export class OperatorConsoleOperationsService {
    * The shared console route for plugin operations: any installed plugin's declared operator operation, by name,
    * with no plugin-specific host code. The plugin validates the payload; GET reaches read operations only.
    */
+  async availablePluginToolTargets(pluginId: string, toolId: string, input: unknown) {
+    const query = selectedRuntimeSchema.extend({ scopeId: z.string().min(1).max(160), target: consoleToolTargetSchema,
+      search: z.string().trim().max(160).default('') }).parse(input);
+    const runtime = await this.resolveRuntimeContext(query);
+    const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
+    if (!loaded) throw httpError(404, 'Plugin unavailable.');
+    return pluginToolTargets(this.db, runtime, pluginId, toolId, query.scopeId, query.target, query.search,
+      profileId => loaded.manager.isEnabled(pluginId, profileId));
+  }
+
   async pluginOperation(input: { pluginId: string; operation: string; access?: 'read'; payload: unknown }, runtime: { runtimeBindingId: string }) {
     return this.invokePluginConsoleOperation(input.pluginId, input.operation, input.payload, runtime, 'operator', input.access);
   }

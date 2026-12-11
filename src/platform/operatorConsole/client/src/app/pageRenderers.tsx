@@ -64,7 +64,7 @@ const PAGE_RENDERERS = {
 function GroupsMovedToChats(props: RoutedPageProps): ReactElement {
   const location = useLocation();
   const chats = props.manifest.modules.flatMap(module => module.pages).find(page => page.id === 'chat-archive');
-  return <Navigate replace to={`${chats?.path ?? '/whatsapp/archive'}${location.search}`} />;
+  return <Navigate replace to={`${chats?.path ?? '/chats'}${location.search}`} />;
 }
 
 export function renderOperatorConsolePage(props: RoutedPageProps): ReactElement {
