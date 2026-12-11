@@ -24,7 +24,7 @@ import {
   StatusLabel, formatWhen, type Tone
 } from '../../components/modern';
 import { AccountRuntimePanel } from '../runtime/ContainerRuntimePage';
-import { WhatsAppWebPanel } from '../whatsappWeb/WhatsAppWebPage';
+import { WhatsAppWebConnectionPanel } from '../whatsappWeb/WhatsAppWebConnectionPanel';
 import type {
   WhatsAppSessionSummary,
   AccountRuntimeState,
@@ -84,7 +84,7 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const account = scoped ? context.selectedAccount : null;
   const back = () => setParams({});
   return <AsyncBoundary state={context.state}>
-    {() => account ? <div className={usesWebViewer(tab, params) ? 'account-settings-workspace whatsapp-web-workspace' : 'account-settings-workspace'}>
+    {() => account ? <div className="account-settings-workspace">
       <AccountDetail key={account.id} account={account} tab={tab} tabs={tabs} onBack={back}
         onTab={nextTab => { const next = new URLSearchParams(params); next.set('tab', nextTab); next.delete('device'); setParams(next); }}
         runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'} routed={{ ...props, page: accountPage }}
@@ -110,7 +110,6 @@ function AccountDetail(props: {
   onChanged: () => void;
   onDeleted: () => void;
 }): ReactElement {
-  const [webToolbarTarget, setWebToolbarTarget] = useState<HTMLDivElement | null>(null);
   const [params, setParams] = useSearchParams();
   const web = usesWebViewer(props.tab, params);
   const runtime = selectAccountRuntime(props.account.runtimes);
@@ -132,7 +131,6 @@ function AccountDetail(props: {
       tabs={props.tabs}
       activeTab={props.tab}
       onTab={(id) => props.onTab(id as AccountTab)}
-      actions={web ? <div className="account-viewer-tools" ref={setWebToolbarTarget} /> : undefined}
     />
     <DetailBody>
       {accountHome ? <AccountLifecycle {...props.routed} named accounts={[props.account]} /> :
@@ -155,8 +153,8 @@ function AccountDetail(props: {
           onAuthLost={props.routed.onAuthLost}
         />
       </> : null}
-      {web ? <WhatsAppWebPanel linkedOnly runtimeBindingId={runtime?.runtimeBindingId} whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
-        refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} toolbarHost={webToolbarTarget} /> : null}
+      {web ? <WhatsAppWebConnectionPanel runtimeBindingId={runtime?.runtimeBindingId} whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
+        refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
       {accountHome && runtime && <Section title="Sender settings"><div className="account-settings-links">{settings.map(page =>
         <Link key={page.id} to={lifecycleDestination(page.path, props.account)}>{page.navLabel}</Link>)}</div></Section>}
       {accountHome && runtime && props.account.whatsAppAccountId ? <>

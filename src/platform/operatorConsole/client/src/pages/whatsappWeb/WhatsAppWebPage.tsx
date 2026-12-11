@@ -1,9 +1,9 @@
 import type { ReactElement } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { Alert, Button, Input, Popover, Select, Switch, Tooltip, Typography } from 'antd';
-import { Info, RefreshCw, Square } from 'lucide-react';
+import { ArrowLeft, Info, RefreshCw, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
@@ -14,20 +14,37 @@ import { RemoteWhatsAppWeb, type NativeChatPanel } from './RemoteWhatsAppWeb';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
 import { PrimaryDeviceWorkspaceLink } from './PrimaryDeviceWorkspaceLink';
 import { NATIVE_UI_PLACE_ORDER, NATIVE_UI_PLACES, interactLocked, nativeUiChoice } from './NativeUiPlacePicker';
+import { readBubbleReturn, useNativeUiOverlay } from './WhatsAppWebOverlay';
 
+/**
+ * The Native UI workspace (USER 12-11): both viewers of the selected account, Primary and Linked device, in the big
+ * page. Entered from the floating window's "Open in Native UI", it opens the same viewer and offers the way back:
+ * the page the operator was on, with the floating window reopened where and as it was.
+ */
 export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
   const selectedBot = selectedRuntimeBot(props.runtimeContext);
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const overlay = useNativeUiOverlay();
   const chatId = params.get('chatId');
   const panel = params.get('nativePanel');
+  const fromBubble = params.get('from') === 'bubble';
+  const back = useMemo(() => fromBubble ? readBubbleReturn() : null, [fromBubble]);
+  const place = params.get('place');
+  const openAt = place === 'web' || place === 'primary-device' ? place : undefined;
   if (!selectedBot) {
     return <Alert type="warning" showIcon message="Choose a WhatsApp account at the top of the page to open its native UI." />;
   }
+  const backBar = back && overlay && back.runtimeBindingId === selectedBot.runtimeBindingId
+    ? <div className="native-ui-back"><Button icon={<ArrowLeft size={15} />} onClick={() => overlay.returnToBubble(back)}>Back to {back.label}</Button>
+        <Typography.Text type="secondary">Reopens the floating window where it was.</Typography.Text>
+        <Button type="text" size="small" onClick={() => { const next = new URLSearchParams(params); next.delete('from'); setParams(next, { replace: true }); }}>Stay here</Button></div>
+    : null;
   const handoff = chatId && panel && params.get('runtimeBindingId') === selectedBot.runtimeBindingId &&
     /^[A-Za-z0-9_-]+@(g\.us|s\.whatsapp\.net|c\.us|lid)$/.test(chatId) &&
     ['chat', 'info', 'search', 'media', 'starred', 'privacy', 'security', 'report', 'lock', 'call'].includes(panel)
     ? { chatId, panel: panel as NativeChatPanel } : undefined;
-  return <div className="m-page whatsapp-web-workspace"><WhatsAppWebPanel handoff={handoff} whatsAppSessionId={selectedBot.whatsAppSessionId} runtimeBindingId={selectedBot.runtimeBindingId} label={selectedBot.label} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} /></div>;
+  return <div className="m-page whatsapp-web-workspace">{backBar}<WhatsAppWebPanel handoff={handoff} openAt={openAt} whatsAppSessionId={selectedBot.whatsAppSessionId}
+    runtimeBindingId={selectedBot.runtimeBindingId} label={selectedBot.label} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} /></div>;
 }
 
 /**
@@ -36,13 +53,14 @@ export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
  * the operator asks, not when the tab is shown. A panel handoff needs WhatsApp Web's tools, so it
  * opens Linked device.
  */
-export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; linkedOnly?: boolean; handoff?: { chatId: string; panel: NativeChatPanel } | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
+export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; openAt?: NativeUiPlace | undefined; linkedOnly?: boolean; handoff?: { chatId: string; panel: NativeChatPanel } | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
   /** Where the operator opened the window: a place, `auto` for the recommended one, or null while closed. */
-  const [openAt, setOpenAt] = useState<'auto' | NativeUiPlace | null>(props.autoOpen ? 'auto' : null);
+  const initial = props.openAt ?? (props.autoOpen ? 'auto' : null);
+  const [openAt, setOpenAt] = useState<'auto' | NativeUiPlace | null>(initial);
   const open = openAt !== null;
   const [streamStatus, setStreamStatus] = useState<WhatsAppWebStatus | null>(null);
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
-  useEffect(() => { setOpenAt(props.autoOpen ? 'auto' : null); setStreamStatus(null); }, [props.whatsAppSessionId, props.autoOpen]);
+  useEffect(() => { setOpenAt(initial); setStreamStatus(null); }, [props.whatsAppSessionId, initial]);
   useEffect(() => {
     // Mobile keyboards resize the visual viewport before the layout viewport.
     const root = document.documentElement;
@@ -92,13 +110,23 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             ? <RemoteWhatsAppWeb handoff={props.handoff} runtimeBindingId={props.runtimeBindingId} surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus}
                 display={props.linkedOnly || openAt === 'auto' && props.handoff ? 'web' : openAt ?? 'auto'} />
             : props.linkedOnly ? <OpenNativeUi linkedOnly status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />
-            : <EmptyState icon={<WhatsAppQrIcon size={26} />} title={running ? 'The native UI is already open' : 'The native UI is closed'}
-                description="Primary shows the primary device's own screen; Linked device shows WhatsApp Web. You can watch first and take control when needed."
+            : <EmptyState icon={<WhatsAppQrIcon size={26} />} title="Choose a screen"
+                description={<>Primary shows the primary device's own screen; Linked device shows WhatsApp Web. You can watch first and take control when needed.
+                  {openElsewhere(status, props.whatsAppSessionId, running) ? <><br />{openElsewhere(status, props.whatsAppSessionId, running)}</> : null}</>}
                 action={<OpenNativeUi status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />} />}
         </section>;
       }}
     </AsyncBoundary>
   );
+}
+
+/** Which of the account's screens already run in another view (the floating window, another tab or operator). */
+function openElsewhere(status: WhatsAppWebStatus, whatsAppSessionId: string, running: boolean): string | null {
+  const windows = (status.windows ?? []).filter(window => window.whatsAppSessionId === whatsAppSessionId);
+  const open = windows.length ? windows : running && status.display ? [{ display: status.display, viewerCount: status.viewerCount }] : [];
+  if (!open.length) return null;
+  return open.map(window => `${NATIVE_UI_PLACES[window.display].label} is already open in another view`
+    + (window.viewerCount ? ` (${window.viewerCount} watching)` : '')).join('; ') + '. Opening it here shows the same screen.';
 }
 
 /**
@@ -132,7 +160,7 @@ function OpenNativeUi(props: { linkedOnly?: boolean; status: WhatsAppWebStatus; 
   </div>;
 }
 
-function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () => void }): ReactElement {
+export function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () => void }): ReactElement {
   const path = '/api/v1/whatsapp-web/compatibility-target';
   type Targets = { targets: { sessionId: string; designated?: boolean; groupName?: string; groupChatId?: string; matches?: { displayName: string | null; chatId: string }[] }[] };
   const target = useOptionalPageData<Targets>(path, 0, props.onAuthLost);

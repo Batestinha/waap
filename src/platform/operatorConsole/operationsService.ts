@@ -160,12 +160,14 @@ import { logger } from '../logging/logger';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { ScopeTransferConsole } from './scopeTransferConsole';
-import { CrewRegistry, CREW_DUTIES, type CrewDuty } from '../governance/crews/crewRegistry';
+import { CrewRegistry, CREW_DUTIES, readCrews, type CrewDuty } from '../governance/crews/crewRegistry';
 import { crewChatOverview, setChatStandsAside } from '../governance/units/crewChatProfiles';
 import { changePersonProfiles, crewPersonOverview } from '../governance/units/crewPersonProfiles';
 import { profileUsage } from '../governance/units/profileUsage';
 import { crewUnits } from '../governance/units/crewUnits';
 import { crewChats, unitDetail } from '../governance/units/crewConsole';
+import { crewInbox, type InboxArchive } from '../governance/units/crewInbox';
+import { chatServing } from '../governance/units/chatServing';
 import { createdChatId, setChatFixture } from '../governance/units/chatFixtures';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { topomareOperatorConsoleOwner } from './auth';
@@ -423,6 +425,14 @@ const actionSchemas = {
   crewChats: z.object({ directory: z.boolean().optional(), savedBy: z.string().max(200).optional(), inboundTo: z.string().max(200).optional(),
     profileId: z.string().max(200).optional(), profileSource: z.enum(['direct', 'inherited']).optional(), crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(), peopleLimit: z.coerce.number().int().min(1).max(1000).optional() }),
   unitDetail: z.object({ crewId: z.string().trim().min(1), unitId: z.string().trim().min(1) }),
+  crewInbox: z.object({ crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(),
+    filter: z.enum(['all', 'people', 'community', 'standalone']).optional(), sort: z.enum(['recent', 'az', 'za', 'messages', 'size', 'oldest']).optional(),
+    fixtures: z.enum(['production', 'fixture', 'both']).optional(), when: z.enum(['current', 'former', 'both']).optional(),
+    state: z.enum(['left', 'removed', 'dismantled', 'unknown', 'ignored']).optional(),
+    savedBy: z.string().max(200).optional(), inboundTo: z.string().max(200).optional(), profileId: z.string().max(200).optional(),
+    profileSource: z.enum(['direct', 'inherited']).optional(), cursor: z.string().regex(/^o\d+$/).optional(),
+    pageSize: z.coerce.number().int().min(1).max(500).optional(), chatId: z.string().trim().max(200).optional(), unitId: z.string().trim().max(200).optional() }),
+  chatServing: z.object({ chatId: z.string().trim().min(3).max(200), bindingId: z.string().trim().min(1).optional() }),
   chatFixture: z.object({ chatId: groupChatIdSchema, mark: z.enum(['fixture', 'production', 'inherit']) }),
   crewPerson: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200) }),
   crewPersonChange: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200),
@@ -2195,6 +2205,10 @@ export class OperatorConsoleOperationsService {
         return crewUnits(this.db, actionSchemas.crewUnits.parse(body));
       case 'crew.chats':
         return crewChats(this.db, actionSchemas.crewChats.parse(body));
+      case 'crew.inbox':
+        return this.crewInbox(actionSchemas.crewInbox.parse(body));
+      case 'chat.serving':
+        return chatServing(this.db, actionSchemas.chatServing.parse(body));
       case 'unit.detail':
         return unitDetail(this.db, actionSchemas.unitDetail.parse(body));
       case 'chat.fixture.set': {
@@ -3494,6 +3508,31 @@ export class OperatorConsoleOperationsService {
     });
     return { schemaVersion: 1, items: enriched, ...(parsed.includeGroupSummaries ? { groupSummaries: groups } : {}), pageInfo: { hasNextPage,
       nextCursor: hasNextPage && last ? Buffer.from(JSON.stringify({ hash: fingerprint, id: last.id, t: last.lastMessageAt ?? '' })).toString('base64url') : null } };
+  }
+
+  /** `crew.inbox`: the crew's list, its archive read from the employer's crew perspective (gaps filled from members). */
+  private async crewInbox(input: z.infer<typeof actionSchemas.crewInbox>) {
+    const database = await this.databaseStatus();
+    if (!database.ok) throw httpError(503, 'Chat archive storage is unavailable.');
+    const crew = (await readCrews(this.db)).crews.find(candidate => candidate.id === input.crewId);
+    const employer = crew?.employerBindingId ?? input.crewId;
+    const context = await this.runtimeContextFromBody({ runtimeBindingId: employer });
+    const service = this.chatArchiveForRuntime(context);
+    const archive: InboxArchive = {
+      chats: async () => {
+        const [chats, counts] = await Promise.all([service.listChats({ includeExpired: false }), service.messageCountsByChat({})]);
+        const countOf = new Map(counts.map(row => [row.chatId, row.count]));
+        return chats.flatMap(chat => (countOf.get(chat.chatId) ?? 0) > 0 ? [{ chatId: chat.chatId, private: chat.context === 'private',
+          title: chat.chatDisplayName || chat.groupDisplayName || null, retired: chat.retired,
+          lastMessageAt: chat.lastMessageAt?.toISOString() ?? null, messageCount: countOf.get(chat.chatId) ?? 0 }] : []);
+      },
+      previews: async chatIds => new Map((await service.latestMessagePreviews({ chatIds, includeExpired: false }))
+        .map(({ searchDocumentId: _id, chatId, ...preview }) => [chatId, preview as never])),
+      avatars: chatIds => service.conversationAvatarDataUrls(chatIds)
+    };
+    return crewInbox(this.db, input, { archive, relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
+      (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: employer },
+        { runtimeBindingId: employer }, 'operator', 'read')) });
   }
 
   async chatArchiveView(input: unknown = {}) {

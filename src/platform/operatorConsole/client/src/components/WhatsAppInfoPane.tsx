@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Button, Dropdown, Typography } from 'antd';
-import { ArrowLeft, ChevronRight, Ellipsis, Info, RefreshCw, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Ellipsis, Info, Puzzle, RefreshCw, Smartphone, type LucideIcon } from 'lucide-react';
+import { WabpMark } from './WabpMark';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 export interface WhatsAppInfoPage {
@@ -9,7 +10,21 @@ export interface WhatsAppInfoPage {
   icon: LucideIcon;
   detail?: ReactNode;
   content: ReactNode;
+  /** USER 12-11: Settings tells WhatsApp's own settings apart from WABP's and from plugins'. Default: native. */
+  origin?: 'native' | 'wabp' | 'plugin' | undefined;
+  /** Plugin pages: the plugin's name, shown as a badge. */
+  pluginName?: string | undefined;
+  /** A plugin section shown inside this native page instead of in the Plugins block (R2 settingsSections placement). */
+  joins?: string | undefined;
 }
+
+const BLOCKS: Array<{ origin: NonNullable<WhatsAppInfoPage['origin']>; label: string; note: string }> = [
+  { origin: 'native', label: 'WhatsApp', note: 'Settings WhatsApp itself keeps for this chat' },
+  { origin: 'wabp', label: 'WABP', note: 'Who serves this chat and how. Read only.' },
+  { origin: 'plugin', label: 'Plugins', note: 'Added by the plugins turned on here' }
+];
+const blockIcon = (origin: NonNullable<WhatsAppInfoPage['origin']>) => origin === 'wabp' ? <WabpMark size={16} />
+  : origin === 'plugin' ? <Puzzle size={16} aria-hidden /> : <Smartphone size={16} aria-hidden />;
 
 export function WhatsAppInfoPane(props: {
   title: string;
@@ -30,7 +45,11 @@ export function WhatsAppInfoPane(props: {
   const technical: WhatsAppInfoPage = {
     id: 'technical', title: 'Technical details', icon: Info, content: props.technical
   };
-  const pages = [...props.pages, technical];
+  // Plugin sections that join a native page are drawn inside it, marked with the plugin's name; unknown pages fall back.
+  const joined = props.pages.filter(page => page.joins && props.pages.some(other => other.id === page.joins && !other.joins));
+  const ownPages = props.pages.filter(page => !joined.includes(page));
+  const addons = (id: string) => joined.filter(page => page.joins === id);
+  const pages = [...ownPages, technical];
   const active = pages.find(page => page.id === requested);
   const [visited, setVisited] = useState<string[]>([]);
   const root = useRef<HTMLDivElement>(null);
@@ -85,26 +104,42 @@ export function WhatsAppInfoPane(props: {
           ],
           onClick: ({ key }) => key === 'refresh' ? props.refresh() : open(key)
         }}>
-          <Button type="text" data-info-page="technical" aria-label="WhatsApp info options" icon={<Ellipsis size={22} />} />
+          <Button type="text" data-info-page="technical" aria-label="Settings options" icon={<Ellipsis size={22} />} />
         </Dropdown>
       </header>
-      <div className="whatsapp-info-list">
-        {props.pages.map(({ id, title, icon: Icon, detail }) => <button
-          type="button" className="whatsapp-info-row" key={id} data-info-page={id} onClick={() => open(id)}>
-          <Icon size={20} aria-hidden />
-          <strong>{title}</strong>
-          {detail ? <span className="whatsapp-info-value">{detail}</span> : null}
-          <ChevronRight className="whatsapp-info-chevron" size={17} aria-hidden />
-        </button>)}
-      </div>
+      {BLOCKS.map(block => {
+        const rows = ownPages.filter(page => (page.origin ?? 'native') === block.origin);
+        if (!rows.length) return null;
+        return <section key={block.origin} className={`whatsapp-info-block is-${block.origin}`} aria-label={`${block.label} settings`}>
+          <header className="whatsapp-info-block-head">{blockIcon(block.origin)}<strong>{block.label}</strong><span>{block.note}</span></header>
+          <div className="whatsapp-info-list">
+            {rows.map(({ id, title, icon: Icon, detail, pluginName }) => <button
+              type="button" className="whatsapp-info-row" key={id} data-info-page={id} onClick={() => open(id)}>
+              <Icon size={20} aria-hidden />
+              <strong>{title}{pluginName ? <span className="whatsapp-info-plugin">{pluginName}</span> : null}
+                {[...new Set(addons(id).map(page => page.pluginName ?? 'Plugin'))].map(name =>
+                  <span key={name} className="whatsapp-info-plugin is-addon" title={`${name} adds to this page`}><Puzzle size={10} aria-hidden /> {name}</span>)}</strong>
+              {detail ? <span className="whatsapp-info-value">{detail}</span> : null}
+              <ChevronRight className="whatsapp-info-chevron" size={17} aria-hidden />
+            </button>)}
+          </div>
+        </section>;
+      })}
       {props.footer ? <div className="whatsapp-info-footer">{props.footer}</div> : null}
     </div>
     {active ? <div className="whatsapp-info-detail-header">
-      <Button type="text" aria-label="Back to WhatsApp info" onClick={() => open()} icon={<ArrowLeft size={20} />} />
+      <Button type="text" aria-label="Back to Settings" onClick={() => open()} icon={<ArrowLeft size={20} />} />
       <h2 tabIndex={-1} ref={heading}>{active.title}</h2>
+      {active.origin && active.origin !== 'native' ? <span className={`whatsapp-info-origin is-${active.origin}`}>{blockIcon(active.origin)}
+        {active.origin === 'wabp' ? 'WABP · read only' : active.pluginName ?? 'Plugin'}</span> : null}
     </div> : null}
     {pages.filter(page => page.id === active?.id || visited.includes(page.id)).map(page =>
-      <section key={page.id} hidden={page.id !== active?.id}>{page.content}</section>
+      <section key={page.id} hidden={page.id !== active?.id}>{page.content}
+        {addons(page.id).map(addon => <section key={addon.id} className="whatsapp-info-addon" aria-label={`${addon.pluginName ?? 'Plugin'}: ${addon.title}`}>
+          <header><Puzzle size={14} aria-hidden /><strong>{addon.title}</strong><span>Added by {addon.pluginName ?? 'a plugin'}</span></header>
+          {addon.content}
+        </section>)}
+      </section>
     )}
   </div>;
 }

@@ -1,3 +1,4 @@
+import { crewDisplayName } from '../../app/accountSelection';
 import type { ReactElement } from 'react';
 import { Tag, Tooltip, Typography } from 'antd';
 import { api } from '../../api/client';
@@ -40,13 +41,17 @@ export async function runAction<T>(id: string, body: Record<string, unknown>): P
 }
 
 /** The crew of the selected bot: its id for the crew actions, and the bot to act through when one is needed. */
-export function useCrew(props: Pick<RoutedPageProps, 'runtimeContext'>): { crewId: string; bindingId: string; name: string } | null {
-  const bindingId = props.runtimeContext.selectedRuntimeBindingId;
+export function useCrew(props: Pick<RoutedPageProps, 'runtimeContext'>, override?: string): { crewId: string; bindingId: string; name: string } | null {
+  // The Roster opens one crew by its own id, whatever the header has selected.
+  const bindingId = override ?? props.runtimeContext.selectedRuntimeBindingId;
   if (!bindingId) return null;
   const bots = props.runtimeContext.state?.bots ?? [];
   const bot = bots.find(candidate => candidate.runtimeBindingId === bindingId);
   const crew = bot?.crew;
-  const name = crew ? bots.filter(member => member.crew?.crewId === crew.crewId).map(member => member.whatsAppAccountDisplayName ?? member.label).sort().join(' + ')
+  // The employer first, as in the header's selector (USER 12-11).
+  const name = crew ? crewDisplayName(bots.filter(member => member.crew?.crewId === crew.crewId)
+    .sort((a, b) => Number(b.crew?.role === 'employer') - Number(a.crew?.role === 'employer') || (a.whatsAppAccountDisplayName ?? a.label).localeCompare(b.whatsAppAccountDisplayName ?? b.label))
+    .map(member => member.whatsAppAccountDisplayName ?? member.label))
     : bot?.whatsAppAccountDisplayName ?? bot?.label ?? 'Solo bot';
   return { crewId: crew?.crewId ?? bindingId, bindingId, name };
 

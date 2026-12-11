@@ -24,14 +24,14 @@ type When = 'current' | 'former' | 'both';
  * standalone groups, then people; one column per crew bot with the profile it uses there. A chat opens a side panel
  * with each bot's profile choice and links to read or reply as one bot.
  */
-export function CrewChatsPage(props: RoutedPageProps): ReactElement {
-  const crew = useCrew(props);
+export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string; peopleOnly?: boolean }): ReactElement {
+  const crew = useCrew(props, props.crewBindingId);
   const screens = Grid.useBreakpoint();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const search = params.get('q') ?? '';
   const [query, setQuery] = useState(search);
-  const peopleOnly = props.page.rendererOptions?.directory === 'people';
+  const peopleOnly = props.peopleOnly ?? props.page.rendererOptions?.directory === 'people';
   const filter = peopleOnly ? 'people' : (params.get('kind') ?? 'all') as Filter;
   const updateQuery = (key: string, value: string) => { const next = new URLSearchParams(params); next.set(key, value); setParams(next, { replace: true }); };
   const setFilter = (value: Filter) => updateQuery('kind', value);
@@ -92,7 +92,9 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
   const allChats = [...data.communities.flatMap(unit => unit.chats.map(chat => ({ chat, unit }))), ...data.groups.map(chat => ({ chat, unit: null as CrewUnit | null }))];
   const selectedChat = allChats.find(entry => entry.chat.chatId === selectedId);
   const selectedPerson = data.people.rows.find(person => person.chatId === selectedId);
-  const unitsPath = pagePath(props, 'units', '/crew/communities');
+  // USER 12-11: a community's page is its main group's Settings in Chats.
+  const chatsPath = pagePath(props, 'chat-archive', '/chats');
+  const communityLink = (unitId: string) => withQueryParams(chatsPath, { unit: unitId, panel: 'settings', info: 'community', runtimeBindingId: crew.bindingId });
 
   const answers = (chat: CrewChat): ReactElement => {
     const acting = data.bots.filter(bot => chat.cells[bot.bindingId]?.acts);
@@ -192,8 +194,8 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
         {forAccount && <Button onClick={() => navigate(withQueryParams('/chats/person-access', { runtimeBindingId: forAccount.bindingId, person: selectedId }))}>
           Open access for {selectedPerson.name} on {forAccount.name}</Button>}</Space> }] : []),
       { key: 'conversation', label: 'Conversation', children: <OpenAs bots={data.bots} chat={selectedChat?.chat}
-        onOpen={(bindingId, panelName) => navigate(withQueryParams(pagePath(props, 'chat-archive', '/chats'),
-          { runtimeBindingId: bindingId, chatId: selectedId, ...(panelName ? { panel: panelName } : {}) }))} /> }
+        onOpen={(bindingId, panelName) => navigate(withQueryParams(chatsPath,
+          { runtimeBindingId: crew.bindingId, as: bindingId, chatId: selectedId, ...(panelName ? { panel: panelName } : {}) }))} /> }
     ]} />
     {(() => {
       const current = data.bots.flatMap(bot => {
@@ -210,8 +212,8 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
         label={`Tools · ${row.bot.name} · ${row.name}`} targetId={selectedId} runtimeBindingId={row.bot.bindingId} scopeId={row.profile!} />);
 
     })()}
-    {selectedChat?.unit?.id ? <Button type="link" onClick={() => navigate(withQueryParams(unitsPath, { unitId: selectedChat.unit!.id!, runtimeBindingId: crew.bindingId }))}>
-      Open {selectedChat.unit.kind === 'COMMUNITY' ? 'community' : 'group'} page</Button> : null}
+    {selectedChat?.unit?.id && selectedChat.unit.kind === 'COMMUNITY' ? <Button type="link" onClick={() => navigate(communityLink(selectedChat.unit!.id!))}>
+      Open the community in Chats</Button> : null}
   </aside> : null;
 
   return <div className="crew-page">
@@ -242,7 +244,7 @@ export function CrewChatsPage(props: RoutedPageProps): ReactElement {
         {show('communities') ? communities.map(unit => <Card key={unit.id ?? unit.name} size="small" className="crew-section"
           title={<Space wrap><Tag color="blue">Community</Tag><span>{unit.name}</span>{kind === 'both' ? <FixtureTag status={unit.fixture} /> : null}
             <Typography.Text type="secondary">{unit.chats.length} chats · {unit.members} members · {profilesSummary(unit, data.bots)}</Typography.Text></Space>}
-          extra={unit.id ? <Button type="link" onClick={() => navigate(withQueryParams(unitsPath, { unitId: unit.id!, runtimeBindingId: crew.bindingId }))}>Open community</Button> : null}>
+          extra={unit.id ? <Button type="link" onClick={() => navigate(communityLink(unit.id!))}>Open community</Button> : null}>
           {chatList(unit.chats, unit)}
         </Card>) : null}
         {show('groups') && groups.length ? <Card size="small" className="crew-section" title={<Space><span>Groups</span><Typography.Text type="secondary">not in a community</Typography.Text></Space>}>
@@ -283,8 +285,8 @@ function OpenAs(props: { bots: CrewBot[]; chat: CrewChat | undefined; onOpen: (b
   return <Space direction="vertical" className="full-width">
     <Typography.Text type="secondary">{props.chat?.former ? 'No crew bot is in this chat any more: its archive is read as one bot.' : 'Messages are read and sent as one bot.'}</Typography.Text>
     {bots.map(bot => <Space key={bot.bindingId} wrap>
-      <Button type="primary" onClick={() => props.onOpen(bot.bindingId)}>Open as {bot.name}</Button>
-      <Button onClick={() => props.onOpen(bot.bindingId, 'whatsapp')}>WhatsApp settings ({bot.name})</Button>
+      <Button type="primary" onClick={() => props.onOpen(bot.bindingId)}>Open in Chats as {bot.name}</Button>
+      <Button onClick={() => props.onOpen(bot.bindingId, 'settings')}>Settings</Button>
     </Space>)}
   </Space>;
 }

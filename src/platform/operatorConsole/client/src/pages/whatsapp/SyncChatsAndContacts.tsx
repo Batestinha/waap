@@ -3,16 +3,19 @@ import { App, Button } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import { api, errorMessage, runOperatorAction } from '../../api/client';
 
-export function SyncChatsAndContacts(props: { runtimeBindingId: string; compact?: boolean; onSynced: () => void }) {
+/** `runtimeBindingIds`: a crew's bots, each synced (USER 12-11: Chats is crew-wide). */
+export function SyncChatsAndContacts(props: { runtimeBindingId: string; runtimeBindingIds?: string[] | undefined; compact?: boolean; onSynced: () => void }) {
   const { message } = App.useApp();
   const [syncing, setSyncing] = useState(false);
   async function sync() {
     setSyncing(true);
     try {
-      const results = await Promise.allSettled([
-        api('/api/v1/groups/discover', { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),
-        runOperatorAction('account.refreshKnownAccounts', { runtimeBindingId: props.runtimeBindingId })
-      ]);
+      const bindings = props.runtimeBindingIds?.length ? props.runtimeBindingIds : [props.runtimeBindingId];
+      const settled = await Promise.all(bindings.map(runtimeBindingId => Promise.allSettled([
+        api('/api/v1/groups/discover', { method: 'POST', bodyJson: { runtimeBindingId } }),
+        runOperatorAction('account.refreshKnownAccounts', { runtimeBindingId })
+      ])));
+      const results = [0, 1].map(index => settled.map(row => row[index]!).find(result => result.status === 'rejected') ?? settled[0]![index]!);
       props.onSynced();
       const labels = ['Chats', 'Contacts'];
       results.forEach((result, index) => {

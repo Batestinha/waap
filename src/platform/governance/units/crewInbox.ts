@@ -1,0 +1,214 @@
+import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
+import { crewChats, type ConsoleChat, type ConsoleUnit } from './crewConsole';
+import {
+  decodeInboxCursor, filterInbox, pageInbox, sortInbox, type CrewInbox, type CrewInboxQuery, type InboxAnnotation, type InboxBotPresence,
+  type InboxChat, type InboxCommunity, type InboxItem, type InboxMessagePreview
+} from '../../operatorConsole/crewInboxContract';
+
+type Db = PrismaClient;
+
+/** What the crew's archive knows about one chat (the crew perspective: the employer's archive, gaps filled from members). */
+export interface InboxArchiveChat {
+  chatId: string;
+  private: boolean;
+  title: string | null;
+  retired: boolean;
+  lastMessageAt: string | null;
+  messageCount: number;
+}
+
+/** The archive reads `crew.inbox` needs; the operations service binds them to the crew's employer. */
+export interface InboxArchive {
+  chats(): Promise<InboxArchiveChat[]>;
+  /** At most 100 chats per call. */
+  previews(chatIds: string[]): Promise<Map<string, InboxMessagePreview>>;
+  /** At most 200 chats per call. */
+  avatars(chatIds: string[]): Promise<Map<string, string>>;
+}
+
+/** A plugin's reading of a dismantled chat: it still belongs to its former community, under the plugin's label. */
+export interface InboxRelation { pluginId: string; label: string; chatId: string; formerParentId: string }
+export type InboxRelations = (facts: Array<{ chatId: string; formerParentChatId: string | null; formerUnitId: string | null;
+  formerRelationOwner: string | null; dismantledAt: Date }>, groups: Array<{ chatId: string; scopes: Array<{ id: string }> }>) => Promise<InboxRelation[]>;
+
+const FORMER_LABEL = 'Former groups';
+
+function phoneOf(wid: string): string | undefined {
+  const digits = wid.split('@')[0] ?? '';
+  return (wid.endsWith('@s.whatsapp.net') || wid.endsWith('@c.us')) && /^\d{6,}$/.test(digits) ? `+${digits}` : undefined;
+}
+
+function departureOf(chat: ConsoleChat): InboxChat['departure'] {
+  if (chat.dismantled) return 'dismantled';
+  if (!chat.former) return undefined;
+  const cells = Object.values(chat.cells);
+  return cells.some(cell => cell.departure === 'removed') ? 'removed' : cells.some(cell => cell.departure === 'left') ? 'left' : 'unknown';
+}
+
+/**
+ * `crew.inbox` (USER 12-11): the Chats composer's list for one crew. Communities with their groups nested under the
+ * root, standalone groups and every person the crew knows, with or without messages; filtered, sorted and paged here.
+ */
+export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: InboxArchive; relations?: InboxRelations | undefined }): Promise<CrewInbox> {
+  const base = await crewChats(db, { crewId: input.crewId, directory: true, peopleLimit: 20000, savedBy: input.savedBy, inboundTo: input.inboundTo,
+    profileId: input.profileId, profileSource: input.profileSource });
+  const ids = base.bots.map(bot => bot.bindingId);
+  const crewOrder = (bindingId: string) => ids.indexOf(bindingId);
+  const allChats = [...base.communities.flatMap(unit => unit.chats), ...base.groups];
+  const groupIds = allChats.map(chat => chat.chatId);
+  const [archived, privateChats, announce, dismantles, ignoredRows] = await Promise.all([
+    deps.archive.chats(),
+    ids.length ? db.waChat.findMany({ where: { runtimeBindingId: { in: ids }, context: 'PRIVATE' }, select: { runtimeBindingId: true, chatId: true } }) : [],
+    groupIds.length ? db.groupCommunityMetadata.findMany({ where: { isCommunityAnnounce: true, group: { chatId: { in: groupIds }, runtimeBindingId: { in: ids } } },
+      select: { group: { select: { chatId: true } } } }) : [],
+    groupIds.length ? db.dismantledChat.findMany({ where: { chatId: { in: groupIds } },
+      select: { chatId: true, formerParentChatId: true, formerUnitId: true, formerRelationOwner: true, dismantledAt: true } }) : [],
+    ids.length ? db.groupRegistry.findMany({ where: { runtimeBindingId: { in: ids }, enrollmentStatus: EnrollmentStatus.IGNORED },
+      select: { chatId: true, displayName: true, runtimeBindingId: true } }) : []
+  ]);
+  const archive = new Map(archived.map(chat => [chat.chatId, chat]));
+  const used = new Set<string>();
+  const announcements = new Set(announce.map(row => row.group.chatId));
+  const privateWith = new Map<string, Set<string>>();
+  for (const row of privateChats) privateWith.set(row.chatId, (privateWith.get(row.chatId) ?? new Set<string>()).add(row.runtimeBindingId));
+
+  const activity = (chatIds: string[]) => {
+    const rows = chatIds.flatMap(id => archive.get(id) ? [archive.get(id)!] : []);
+    for (const id of chatIds) used.add(id);
+    const latest = rows.map(row => row.lastMessageAt).filter((at): at is string => Boolean(at)).sort().at(-1) ?? null;
+    return { lastMessageAt: latest, messageCount: rows.reduce((sum, row) => sum + row.messageCount, 0) };
+  };
+  const groupEntry = (chat: ConsoleChat, extra: Partial<InboxChat> = {}): InboxChat => {
+    const bots: InboxBotPresence[] = ids.map(bindingId => {
+      const cell = chat.cells[bindingId];
+      return { bindingId, present: Boolean(cell?.present), acts: Boolean(cell?.acts), ...(cell?.departure ? { departure: cell.departure } : {}) };
+    });
+    const sender = [...bots].filter(bot => bot.present).sort((a, b) => Number(b.acts) - Number(a.acts) || crewOrder(a.bindingId) - crewOrder(b.bindingId))[0];
+    const departure = departureOf(chat);
+    return {
+      id: chat.chatId, kind: 'group', title: chat.displayName, members: chat.members, ...activity([chat.chatId]), bots,
+      ...(sender ? { defaultSender: sender.bindingId } : {}), fixture: chat.fixture.fixture, former: chat.former, dismantled: Boolean(chat.dismantled),
+      ...(departure ? { departure } : {}), ignored: false, ...extra
+    };
+  };
+
+  // Former children: dismantled with a recorded parent, or still in the unit after every crew bot left. A plugin may
+  // read a dismantled one as still belonging, under its own label (Community Governor's "Retired").
+  const dismantleOf = new Map(dismantles.map(row => [row.chatId, row]));
+  const rootUnit = new Map(base.communities.flatMap(unit => unit.rootChatId ? [[unit.rootChatId, unit] as const] : []));
+  const relations = deps.relations && dismantles.length ? await deps.relations(dismantles, base.communities.flatMap(unit => {
+    const root = unit.chats.find(chat => chat.chatId === unit.rootChatId);
+    const scopes = root ? Object.values(root.cells).flatMap(cell => cell.profile ? [{ id: cell.profile.id }] : []) : [];
+    return unit.rootChatId ? [{ chatId: unit.rootChatId, scopes }] : [];
+  })).catch(() => []) : [];
+  const relationOf = new Map(relations.map(relation => [relation.chatId, relation]));
+  const parentOf = (chatId: string): ConsoleUnit | undefined => {
+    const fact = dismantleOf.get(chatId);
+    const relation = relationOf.get(chatId);
+    if (relation) return rootUnit.get(relation.formerParentId);
+    if (!fact) return undefined;
+    return (fact.formerParentChatId ? rootUnit.get(fact.formerParentChatId) : undefined)
+      ?? base.communities.find(unit => unit.id === fact.formerUnitId);
+  };
+
+  const communities: InboxCommunity[] = base.communities.map(unit => {
+    const root = unit.chats.find(chat => chat.chatId === unit.rootChatId);
+    const rootEntry: InboxChat = root ? groupEntry(root, { kind: 'community', role: 'root', unitId: unit.id ?? undefined })
+      : { id: unit.rootChatId ?? `unit:${unit.id}`, kind: 'community', title: unit.name, members: unit.members, ...activity(unit.rootChatId ? [unit.rootChatId] : []),
+        bots: ids.map(bindingId => ({ bindingId, present: false, acts: false })), fixture: unit.fixture, former: false, dismantled: false, ignored: false,
+        role: 'root', ...(unit.id ? { unitId: unit.id } : {}) };
+    rootEntry.members = unit.members;
+    const child = (chat: ConsoleChat) => groupEntry(chat, { parentId: rootEntry.id, parentName: unit.name, ...(unit.id ? { unitId: unit.id } : {}),
+      role: announcements.has(chat.chatId) ? 'announcement' : chat.origin === 'GOVERNOR_ADOPTED' ? 'adopted' : 'linked' });
+    const others = unit.chats.filter(chat => chat.chatId !== unit.rootChatId);
+    const former: InboxCommunity['former'] = [];
+    const addFormer = (label: string, pluginId: string | undefined, entry: InboxChat) => {
+      const group = former.find(row => row.label === label && row.pluginId === pluginId) ?? (former.push({ label, ...(pluginId ? { pluginId } : {}), chats: [] }), former.at(-1)!);
+      group.chats.push(entry);
+    };
+    for (const chat of others.filter(chat => chat.former)) addFormer(FORMER_LABEL, undefined, child(chat));
+    for (const chat of base.groups.filter(chat => parentOf(chat.chatId) === unit)) {
+      const relation = relationOf.get(chat.chatId);
+      const entry = child(chat);
+      if (relation) entry.annotations = [{ pluginId: relation.pluginId, label: relation.label, state: 'retired' } satisfies InboxAnnotation];
+      addFormer(relation?.label ?? FORMER_LABEL, relation?.pluginId, entry);
+    }
+    return { root: rootEntry, ...(unit.id ? { unitId: unit.id } : {}), children: others.filter(chat => !chat.former).map(child), former };
+  });
+  const nested = new Set(communities.flatMap(block => [block.root.id, ...block.children.map(chat => chat.id), ...block.former.flatMap(row => row.chats.map(chat => chat.id))]));
+  const groups: InboxChat[] = base.groups.filter(chat => !nested.has(chat.chatId)).map(chat => groupEntry(chat));
+  const known = new Set([...nested, ...groups.map(chat => chat.id)]);
+  for (const row of ignoredRows) if (!known.has(row.chatId)) {
+    known.add(row.chatId);
+    groups.push({ id: row.chatId, kind: 'group', title: row.displayName || row.chatId, ...activity([row.chatId]),
+      bots: ids.map(bindingId => ({ bindingId, present: bindingId === row.runtimeBindingId, acts: false })),
+      fixture: false, former: false, dismantled: false, ignored: true });
+  }
+
+  const people: InboxChat[] = base.people.rows.map(person => {
+    const addresses = [person.chatId, ...person.aliases];
+    const bots = ids.map(bindingId => {
+      const cell = person.cells[bindingId];
+      const present = addresses.some(address => privateWith.get(address)?.has(bindingId));
+      return { bindingId, present, acts: Boolean(cell && !cell.standsAside && cell.contexts.length) };
+    });
+    const sender = [...bots].filter(bot => bot.present).sort((a, b) => Number(b.acts) - Number(a.acts) || crewOrder(a.bindingId) - crewOrder(b.bindingId))[0];
+    const phone = addresses.map(phoneOf).find(Boolean);
+    return { id: person.chatId, kind: 'personal', title: person.name, ...(phone ? { phone } : {}), ...activity(addresses), bots,
+      ...(sender ? { defaultSender: sender.bindingId } : {}), fixture: false, former: false, dismantled: false, ignored: false,
+      ...(person.aliases.length ? { aliases: person.aliases } : {}) };
+  });
+  // Archived chats nobody above claims: a private chat with a stranger, a group the crew no longer tracks.
+  for (const chat of archived) if (!used.has(chat.chatId) && !known.has(chat.chatId)) {
+    const entry: InboxChat = { id: chat.chatId, kind: chat.private ? 'personal' : 'group', title: chat.title || chat.chatId,
+      ...(chat.private && phoneOf(chat.chatId) ? { phone: phoneOf(chat.chatId) } : {}), lastMessageAt: chat.lastMessageAt, messageCount: chat.messageCount,
+      bots: ids.map(bindingId => ({ bindingId, present: chat.private && Boolean(privateWith.get(chat.chatId)?.has(bindingId)), acts: false })),
+      fixture: false, former: !chat.private && chat.retired, dismantled: false, ...(!chat.private && chat.retired ? { departure: 'unknown' as const } : {}), ignored: false };
+    (chat.private ? people : groups).push(entry);
+  }
+
+  const items: InboxItem[] = [
+    ...communities.map(community => ({ type: 'community' as const, community })),
+    ...groups.map(chat => ({ type: 'chat' as const, chat })),
+    ...people.map(chat => ({ type: 'chat' as const, chat }))
+  ];
+  decodeInboxCursor(input.cursor);
+  const filtered = sortInbox(filterInbox(items, input), input.sort ?? 'recent');
+  const page = pageInbox(filtered, input);
+
+  // Previews and pictures only for what is shown.
+  const shownChats = page.items.flatMap(item => item.type === 'chat' ? [item.chat]
+    : [item.community.root, ...item.community.children, ...item.community.former.flatMap(row => row.chats)]);
+  const all = [...communities.flatMap(block => [block.root, ...block.children, ...block.former.flatMap(row => row.chats)]), ...groups, ...people];
+  const focusChat = input.chatId ? all.find(chat => chat.id === input.chatId || chat.aliases?.includes(input.chatId!))
+    : input.unitId ? communities.find(block => block.unitId === input.unitId)?.root : undefined;
+  const focusCommunity = focusChat ? communities.find(block => [block.root, ...block.children, ...block.former.flatMap(row => row.chats)].includes(focusChat)) : undefined;
+  const enrich = [...new Set([...shownChats, ...(focusChat ? [focusChat] : [])])];
+  const archiveIdOf = (chat: InboxChat) => [chat.id, ...(chat.aliases ?? [])].find(id => archive.has(id)) ?? chat.id;
+  const previewIds = enrich.filter(chat => chat.messageCount > 0).map(archiveIdOf);
+  const previews = new Map<string, InboxMessagePreview>();
+  for (let start = 0; start < previewIds.length; start += 100) for (const [id, preview] of await deps.archive.previews(previewIds.slice(start, start + 100))) previews.set(id, preview);
+  const avatarIds = enrich.map(archiveIdOf);
+  const avatars = new Map<string, string>();
+  for (let start = 0; start < avatarIds.length; start += 200) for (const [id, url] of await deps.archive.avatars(avatarIds.slice(start, start + 200))) avatars.set(id, url);
+  for (const chat of enrich) {
+    const id = archiveIdOf(chat);
+    const preview = previews.get(id);
+    const avatar = avatars.get(id) ?? avatars.get(chat.id);
+    if (preview) chat.lastMessage = preview;
+    if (avatar) chat.avatarDataUrl = avatar;
+  }
+
+  return {
+    crewId: input.crewId,
+    bots: base.bots.map(bot => ({ bindingId: bot.bindingId, name: bot.name, standing: bot.standing })),
+    items: page.items,
+    total: filtered.length,
+    nextCursor: page.nextCursor,
+    counts: {
+      people: people.length, communities: communities.length, groups: groups.length,
+      fixtures: all.filter(chat => chat.fixture).length, former: all.filter(chat => chat.former).length
+    },
+    ...(focusChat ? { focus: { chat: focusChat, ...(focusCommunity ? { community: focusCommunity } : {}) } } : {})
+  };
+}

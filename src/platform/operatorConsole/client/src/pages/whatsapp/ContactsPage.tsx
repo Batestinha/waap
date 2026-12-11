@@ -8,7 +8,7 @@ import { FactList } from '../../components/modern';
 import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
 
 /** Contact management stays with the selected conversation: one page of sections, like the group panel. */
-export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void; chatSettings: ReactNode }) {
+export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void; chatSettings: ReactNode; extraPages?: WhatsAppInfoPage[] | undefined }) {
   const { modal, message } = App.useApp();
   const [profile, setProfile] = useState<Record<string, unknown>>();
   const [profileError, setProfileError] = useState('');
@@ -98,7 +98,7 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
       </Space> : <Typography.Text type="secondary">
         {Array.isArray(profile?.commonGroups) ? 'No groups in common' : 'Common groups unavailable'}
       </Typography.Text> },
-    { id: 'chat-settings', title: 'Notifications, privacy and media', icon: Bell, content: props.chatSettings }
+    { id: 'chat-settings', title: 'Notifications, privacy and media', icon: Bell, content: props.chatSettings }, ...(props.extraPages ?? [])
   ];
   if (Object.keys(business).length) pages.push({ id: 'business', title: 'Business profile', icon: Building2,
     content: <>

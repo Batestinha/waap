@@ -28,8 +28,10 @@ const FORMATS:Array<{format:ComposerFormat;label:string;icon:ReactElement}> = [
 const LABELS:Record<string,string> = {text:'Text',media:'Photo, video or audio',document:'Document',sticker:'Sticker', 'sticker-pack':'Sticker pack',poll:'Poll',event:'Event',location:'Location',contacts:'Contact cards'};
 
 import { NativeActionsPanel } from './NativeActionsPanel';
+import { PluginComposerTool } from './PluginComposerTool';
+import type { ChatSurfaceComposerTool, ComposerDraft } from '../../../../chatSurfacesContract';
 
-export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void}):ReactElement {
+export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string}):ReactElement {
   const {message} = App.useApp();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
@@ -99,6 +101,20 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setReplyTo(props.reply.messageId);setReplyContext(props.reply);setKind('text');props.onReplyConsumed?.();
   },[props.reply?.messageId,key]);
   const updateText = (value:string) => {setText(value);sessionDrafts.set(key,value);};
+  const [pluginTool,setPluginTool]=useState<ChatSurfaceComposerTool|null>(null);
+  useEffect(()=>setPluginTool(null),[key]);
+  // A plugin tool's draft goes into the message box as one of its own kinds; the operator still reviews and sends it.
+  const useDraft = (draft:ComposerDraft) => {
+    const local = (iso:string) => {const date=new Date(iso);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);};
+    setAttachment(null);setPackAttachments([]);
+    if(draft.kind==='poll'){setKind('poll');updateText(draft.question);setOptions(draft.options);setMultipleAnswers(Boolean(draft.multipleAnswers));}
+    else if(draft.kind==='event'){setKind('event');updateText(draft.title);setEventStarts(local(draft.startsAt));setEventEnds(draft.endsAt?local(draft.endsAt):'');setEventDescription(draft.description??'');}
+    else if(draft.kind==='location'){setKind('location');updateText(draft.name??'');setLatitude(draft.latitude);setLongitude(draft.longitude);}
+    else {setKind('text');updateText(draft.text);}
+    setPluginTool(null);textArea.current?.focus();
+  };
+  const pluginPanel = pluginTool ? <PluginComposerTool tool={pluginTool} runtimeBindingId={props.runtimeBindingId} chatId={props.chatId}
+    {...(props.senderName ? {senderName:props.senderName} : {})} onClose={()=>setPluginTool(null)} onUse={useDraft}/> : null;
   // WhatsApp formats text and captions itself; the composer only edits the markers.
   const formattable = kind === 'text' || kind === 'media' || kind === 'document';
   const format = (choice:ComposerFormat) => {
@@ -184,8 +200,10 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {kind==='contacts'&&<Space wrap><Input aria-label="Contact name" placeholder="Contact name" value={cardName} onChange={event=>setCardName(event.target.value)}/><Input aria-label="Contact number" placeholder="Number" value={cardPhone} onChange={event=>setCardPhone(event.target.value)}/><Button disabled={!cardName.trim()||!cardPhone.replace(/\D/g,'')} onClick={()=>{setOptions(old=>[...old,`BEGIN:VCARD\nVERSION:3.0\nFN:${cardName.replace(/[\r\n;:\\]/g,' ')}\nTEL;TYPE=CELL:+${cardPhone.replace(/\D/g,'')}\nEND:VCARD`]);setCardName('');setCardPhone('');}}>Add contact</Button>{options.map((card,index)=><Tag closable key={index} onClose={()=>setOptions(old=>old.filter((_,i)=>i!==index))}>{card.split('\n').find(line=>line.startsWith('FN:'))?.slice(3)??'Contact'}</Tag>)}</Space>}
     </div>}
     <input hidden ref={fileInput} type="file" multiple={kind==='sticker-pack'} accept={fileAccept} capture={camera?'environment':undefined} onChange={event=>{const files=Array.from(event.target.files??[]);void (async()=>{for(const file of files.slice(0,kind==='sticker-pack'?Math.max(0,60-packAttachments.length):1))await upload(file);})();event.target.value='';}}/>
+    {pluginPanel}
     <div className="whatsapp-composer-bar">
-      <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()} attachments={{items:capability?.attachmentControls??[],choose:chooseAttachment,disabled:busy}}/>
+      <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()} attachments={{items:capability?.attachmentControls??[],choose:chooseAttachment,disabled:busy}}
+        plugins={props.pluginTools?.length ? {tools:props.pluginTools,choose:setPluginTool} : undefined}/>
       <Popover open={picker} onOpenChange={setPicker} trigger="click" placement="topLeft" content={<div className="composer-picker"><Segmented value={pickerTab} onChange={setPickerTab} options={[{value:'emoji',label:'Emoji'},{value:'gif',label:'GIF'},{value:'stickers',label:'Stickers'}]}/>{pickerTab==='stickers'?<FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={favorite}/>:pickerTab==='gif'?<div className="composer-gif-upload"><p>Choose a GIF or short video.</p><Button onClick={()=>{chooseAttachment('media');setGif(true);setPicker(false);}}>Upload GIF or video</Button></div>:<div className="composer-emoji-grid">{['😀','😃','😄','😁','😂','🤣','😊','😍','🥰','😘','😎','🤔','😮','😢','😭','😡','👍','👎','👏','🙏','💪','❤️','🔥','🎉','✅','🤝','👀','🙌','🧗','🏔️','☀️','🌧️'].map(emoji=><button type="button" aria-label={`Insert ${emoji}`} key={emoji} onClick={()=>updateText(text+emoji)}>{emoji}</button>)}</div>}</div>}><Button type="text" aria-label="Emoji, GIFs and stickers" icon={<Smile size={22}/>}/></Popover>
       <Input.TextArea ref={textArea} aria-label={kind==='poll'?'Poll question':kind==='sticker-pack'?'Sticker pack name':'Message'} placeholder={recording?'Recording…':kind==='poll'?'Ask a question':kind==='sticker'?'Sticker selected':kind==='sticker-pack'?'Sticker pack name':kind==='event'?'Event title':'Type a message'} autoSize={{minRows:1,maxRows:6}} disabled={recording||kind==='sticker'||kind==='contacts'} value={text} onChange={event=>updateText(event.target.value)} onKeyDown={event=>{if(formatShortcut(event))return;if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&kind==='text'&&text.trim()){event.preventDefault();if(!busy&&capability?.canSend)void submit();}}}/>
       <Popover trigger="click" placement="topRight" content={<Space direction="vertical" style={{maxWidth:320}}>{formattable&&!recording?formatBar:null}{capability?.mentionOptions?.length?<><StringListInput value={mentions} options={capability.mentionOptions} mode="multiple" placeholder="Mention group members" onChange={setMentions}/><Checkbox checked={mentionAll} onChange={event=>setMentionAll(event.target.checked)}>Mention all</Checkbox></>:null}{kind==='media'&&attachment?.mimeType.startsWith('video/')?<Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox>:null}{kind==='media'&&/^(image|video)\//.test(attachment?.mimeType??'')?<Checkbox checked={viewOnce} onChange={event=>setViewOnce(event.target.checked)}>View once</Checkbox>:null}{delivery.slice(0,5).map(row=><span key={row.id}>{row.status}{row.lastError?` · ${row.lastError}`:''}</span>)}</Space>}><Button type="text" aria-label="Message options" icon={<MoreHorizontal size={20}/>}/></Popover>

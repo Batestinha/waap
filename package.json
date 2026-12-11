@@ -89,7 +89,7 @@
     "@refinedev/antd": "^6.0.3",
     "@refinedev/core": "^5.0.12",
     "@refinedev/react-router": "^2.0.4",
-    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.19.605ea6c81982.tgz",
+    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.20.0190609af2ce.tgz",
     "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
     "@wabp/plugin-module-loader": "file:packages/plugin-module-loader",
     "@wppconnect/wa-js": "4.8.6",

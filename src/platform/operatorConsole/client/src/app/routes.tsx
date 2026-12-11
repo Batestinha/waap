@@ -54,7 +54,20 @@ export function PageRouter(props: {
   if (!page) {
     return <Result status="404" title="No pages registered" />;
   }
-  if (page.id === 'crew-chats' && !requested.has('chatId')) return <Navigate replace to={'/chats' + location.search} />;
+  // USER 12-11: Chats is one composer; the crew's chat overview, its People and its Communities & groups pages open there.
+  if (page.id === 'crew-chats') return <Navigate replace to={'/chats' + location.search} />;
+  if (page.id === 'units') {
+    const next = new URLSearchParams(location.search);
+    const unitId = next.get('unitId');
+    next.delete('unitId');
+    if (unitId) { next.set('unit', unitId); next.set('panel', 'settings'); next.set('info', 'community'); } else next.set('filter', 'community');
+    return <Navigate replace to={'/chats?' + next} />;
+  }
+  if (page.rendererOptions?.directory === 'people') {
+    const next = new URLSearchParams(location.search);
+    next.set('filter', 'people');
+    return <Navigate replace to={'/chats?' + next} />;
+  }
   if (page.id === 'platform-messages' && requested.get('scopeId')) {
     const profileReplies = props.pages.find(candidate => candidate.id === 'profile-replies');
     if (profileReplies) return <Navigate replace to={profileReplies.path + location.search} />;

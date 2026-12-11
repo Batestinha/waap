@@ -50,7 +50,7 @@ export function WhatsAppWebConnectedEvents({ viewerId, runtimeBindingId, control
       } else {
         const alert = new Notification('WhatsApp', options);
         visible.current.set(tag, alert);
-        alert.onclick = () => { alert.close(); window.focus(); location.assign('/platform/whatsapp-web?' + new URLSearchParams({ runtimeBindingId })); };
+        alert.onclick = () => { alert.close(); window.focus(); location.assign('/native-ui?' + new URLSearchParams({ runtimeBindingId })); };
         alert.onclose = () => visible.current.delete(tag);
       }
     };

@@ -13,7 +13,7 @@ interface AccountContextValue {
   selectedAccount: WhatsAppAccountGroup | null;
   settingsPage: OperatorConsolePageDescriptor | undefined;
   runtimeContext: RuntimeContextSelection;
-  selectAccount: (account: WhatsAppAccountGroup, settings?: boolean) => void;
+  selectAccount: (account: WhatsAppAccountGroup, settings?: boolean, extra?: Record<string, string>) => void;
   selectLinkSession: (sessionId: string, device?: 'bot' | 'web') => void;
   refresh: () => void;
 }
@@ -62,8 +62,9 @@ export function AccountContextProvider(props: {
     loading: !state.data && state.loading,
     reload: async () => { state.reload(); await props.runtimeContext.reload(); }
   };
-  const selectAccount = (account: WhatsAppAccountGroup, settings = false) => {
+  const selectAccount = (account: WhatsAppAccountGroup, settings = false, extra?: Record<string, string>) => {
     const next = accountNavigationParams(params, account, selectedAccount?.id !== account.id);
+    for (const [key, value] of Object.entries(extra ?? {})) next.set(key, value);
     const needsSetup = account.runtimeCount === 0;
     const pathname = (settings || needsSetup) && settingsPage ? settingsPage.path : location.pathname;
     if (needsSetup) next.set('tab', 'linked');

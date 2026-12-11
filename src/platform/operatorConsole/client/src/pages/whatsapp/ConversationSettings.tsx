@@ -85,7 +85,7 @@ export function ConversationSettings(props: {
     ? detail.mutedUntil ? 'Muted until ' + new Date(detail.mutedUntil).toLocaleString() : 'Muted'
     : detail?.muted === false ? 'Notifications on' : 'Mute status unknown';
 
-  const nativeLink = (panel: string) => withQueryParams('/platform/whatsapp-web', { runtimeBindingId, chatId, nativePanel: panel });
+  const nativeLink = (panel: string) => withQueryParams('/native-ui', { runtimeBindingId, chatId, nativePanel: panel });
   const panels = props.isCommunity ? [
     ['info', 'Community info'], ['report', 'Report to WhatsApp']
   ] : [

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { normalizeOverlayState, resizeOverlayFromCorner, whatsAppWebLauncherPlacement, whatsAppWebLauncherVisible, whatsAppWebPagePath, type OverlayState } from './WhatsAppWebOverlay';
+import { normalizeOverlayState, readBubbleReturn, resizeOverlayFromCorner, whatsAppWebLauncherPlacement, whatsAppWebLauncherVisible, whatsAppWebPagePath, type OverlayState } from './WhatsAppWebOverlay';
 
 const visible = (pathname: string, overlayEnabled: boolean, search = '', open = false) => whatsAppWebLauncherVisible({ pathname, search, overlayEnabled, open });
 
@@ -17,26 +17,45 @@ describe('WhatsApp Web floating launcher', () => {
     expect(whatsAppWebLauncherPlacement('/settings/archive')).toBe('default');
   });
 
-  it('omits the launcher only on the dedicated viewer when enabled', () => {
-    expect(visible('/platform/whatsapp-accounts-providers', true, '?account=a&tab=web')).toBe(false);
-    expect(visible('/platform/whatsapp-accounts-providers/', true, '?tab=web')).toBe(false);
-    expect(visible('/platform/whatsapp-accounts-providers', true, '?account=a&tab=linked&device=web')).toBe(false);
-    expect(visible('/platform/whatsapp-accounts-providers', true, '?account=a&tab=primary&device=web')).toBe(true);
+  it('omits the launcher only on the Native UI workspace, which has the viewers', () => {
+    expect(visible('/native-ui', true)).toBe(false);
+    expect(visible('/native-ui/', true, '?runtimeBindingId=b&from=bubble')).toBe(false);
     expect(visible('/platform/whatsapp-web', true)).toBe(false);
+    // The account's WhatsApp Web tab shows health and controls now, not a viewer.
+    expect(visible('/platform/whatsapp-accounts-providers', true, '?account=a&tab=linked&device=web')).toBe(true);
     expect(visible('/platform/whatsapp-accounts-providers', true, '?tab=connection')).toBe(true);
-    expect(visible('/platform/whatsapp-accounts-providers', true, '?tab=runtime')).toBe(true);
   });
 
   it('honors the overlay setting and preserves an existing floating window', () => {
     expect(visible('/operator-console/overview', false)).toBe(false);
     expect(visible('/platform/whatsapp-accounts-providers', false, '?tab=connection')).toBe(false);
-    expect(visible('/platform/whatsapp-accounts-providers', false, '?account=a&tab=web')).toBe(false);
-    expect(visible('/platform/whatsapp-web', false)).toBe(false);
+    expect(visible('/native-ui', false)).toBe(false);
     expect(visible('/operator-console/overview', false, '', true)).toBe(true);
+    expect(visible('/native-ui', true, '', true)).toBe(true);
   });
 
-  it('opens the full page through the route alias for the current bot', () => {
-    expect(whatsAppWebPagePath('bot-wa-1')).toBe('/platform/whatsapp-web?runtimeBindingId=bot-wa-1');
+  it('opens the Native UI workspace for the current bot, at a place and with the way back', () => {
+    expect(whatsAppWebPagePath('bot-wa-1')).toBe('/native-ui?runtimeBindingId=bot-wa-1');
+    expect(whatsAppWebPagePath('bot-wa-1', { place: 'web', fromBubble: true })).toBe('/native-ui?runtimeBindingId=bot-wa-1&place=web&from=bubble');
+  });
+});
+
+describe('the way back from the Native UI workspace', () => {
+  const store = new Map<string, string>();
+  const globalWindow = globalThis as unknown as { window?: unknown };
+  beforeEach(() => { store.clear(); globalWindow.window = { sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) } }; });
+  afterEach(() => { delete globalWindow.window; });
+
+  it('reads the saved page and window, and refuses anything that is not a console path', () => {
+    const overlay: OverlayState = { x: 900, y: 120, width: 420, height: 700, minimized: true, layout: 'phone' };
+    store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b' }));
+    expect(readBubbleReturn()).toEqual({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b' });
+    store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: 'https://elsewhere.example/', label: 'x', overlay, runtimeBindingId: 'b' }));
+    expect(readBubbleReturn()).toBeNull();
+    store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '//elsewhere.example/', label: 'x', overlay, runtimeBindingId: 'b' }));
+    expect(readBubbleReturn()).toBeNull();
+    store.set('operator-console.native-ui.bubble-return.v1', 'not json');
+    expect(readBubbleReturn()).toBeNull();
   });
 });
 

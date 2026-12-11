@@ -2,7 +2,7 @@ import { authCopy } from '../api/browser-auth';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Divider, Drawer, Grid, Layout, Menu, Select, Space, Typography } from 'antd';
+import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
 import { ArrowLeft, Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
@@ -11,6 +11,8 @@ import { pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
 import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
+import { CrewBar } from './CrewBar';
+import { crewAnchor } from '../app/accountSelection';
 import { navIcon } from '../components/NavigationIcon';
 
 const { Header, Sider, Content } = Layout;
@@ -137,18 +139,30 @@ export function OperatorLayout(props: {
         .map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) })) : menuItems} />
   </>;
   const crewPicker = activePage?.contextPicker === 'crew';
-  const contextOptions = new Map<string, { value: string; label: string }>();
-  const contextKey = (account: typeof accounts.accounts[number]) => {
-    const bot = props.runtimeContext.state?.bots.find(bot => account.runtimes.some(runtime => runtime.runtimeBindingId === bot.runtimeBindingId));
-    return { key: crewPicker && bot?.crew ? bot.crew.crewId : account.id, bot };
+  const bots = props.runtimeContext.state?.bots ?? [];
+  const selectedBindingId = props.runtimeContext.selectedRuntimeBindingId;
+  // USER 12-11: a crew page works as the crew's employer. A worker named in the URL (an old "open as" link) becomes the
+  // page's sender instead, so going back to a one-bot page lands on the employer.
+  const anchor = crewPicker && selectedBindingId ? crewAnchor(bots, selectedBindingId) : selectedBindingId;
+  useEffect(() => {
+    if (!crewPicker || !anchor || anchor === selectedBindingId) return;
+    const employer = accounts.accounts.find(account => account.runtimes.some(runtime => runtime.runtimeBindingId === anchor));
+    if (!employer) return;
+    const next = new URLSearchParams(location.search);
+    if (!next.has('as')) next.set('as', selectedBindingId);
+    next.set('runtimeBindingId', anchor);
+    if (employer.whatsAppAccountId) { next.delete('session'); next.set('account', employer.id); }
+    navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
+  }, [crewPicker, anchor, selectedBindingId, accounts.accounts, location.pathname, location.search, navigate]);
+  const selectCrew = (employerBindingId: string, sender?: string) => {
+    const employer = accounts.accounts.find(account => account.runtimes.some(runtime => runtime.runtimeBindingId === employerBindingId));
+    if (!employer) return;
+    if (employer.id === selected?.id) {
+      const next = new URLSearchParams(location.search);
+      if (sender) next.set('as', sender); else next.delete('as');
+      navigate({ pathname: location.pathname, search: next.toString() });
+    } else accounts.selectAccount(employer, false, sender ? { as: sender } : undefined);
   };
-  if (activePage?.contextPicker) for (const account of accounts.accounts) {
-    if (crewPicker && !account.runtimes.length) continue;
-    const { key, bot } = contextKey(account);
-    if (!contextOptions.has(key)) contextOptions.set(key, { value: key, label: crewPicker && bot?.crew
-      ? props.runtimeContext.state!.bots.filter(member => member.crew?.crewId === bot.crew!.crewId).map(member => member.whatsAppAccountDisplayName ?? member.label).sort().join(' + ')
-      : account.displayLabel });
-  }
   return <Layout className="operator-shell">
     {!isMobile ? <Sider width={224} collapsedWidth={64} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider> : null}
     <Drawer className="operator-mobile-nav" placement="left" title="Workspaces" open={mobileNav}
@@ -162,13 +176,6 @@ export function OperatorLayout(props: {
           <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
         </Space>
         <Space wrap className="operator-header-actions">
-          {!machineRead && activePage?.contextPicker ? <Select className="operator-context-picker" aria-label={crewPicker ? 'Choose crew or solo bot' : 'Choose account'}
-            showSearch optionFilterProp="label" placeholder={crewPicker ? 'Choose crew or solo bot' : 'Choose account'}
-            value={selected ? contextKey(selected).key : undefined} options={[...contextOptions.values()]}
-            onChange={value => {
-              const account = accounts.accounts.find(candidate => contextKey(candidate).key === value);
-              if (account) accounts.selectAccount(account);
-            }} /> : null}
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
           <Divider type="vertical" className="operator-header-divider" />
           {localSignIn ? <Button type="text" icon={<KeyRound size={18} />} onClick={() => setPasswordOpen(true)} aria-label="Change password">{isMobile ? null : props.session?.displayName}</Button>
@@ -192,6 +199,11 @@ export function OperatorLayout(props: {
           event.preventDefault(); navigate(link.pathname + link.search + link.hash);
         }
       }}>
+        {!machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
+          bots={bots} selectedBindingId={selectedBindingId} senderBindingId={crewPicker ? new URLSearchParams(location.search).get('as') : null}
+          onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
+          onSelectMember={member => accounts.selectAccount(member.account)}
+          onSelectAccount={account => accounts.selectAccount(account)} /> : null}
         {activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' ? <div className="operator-page-scope">All accounts</div> : null}
         {activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden) ? <nav className="operator-local-nav" aria-label={`${activePage.workspace.label} navigation`}>
           {localPages.map(page => <a key={page.id} href={hrefFor(page)} aria-current={page.id === activePageId ? 'page' : undefined}

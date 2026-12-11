@@ -1,11 +1,12 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, ConfigProvider, Dropdown, Tooltip } from 'antd';
-import { ChevronUp, ExternalLink, Maximize2, MessageCircle, Minimize2, Minus, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
+import { ChevronUp, ExternalLink, Expand, Maximize2, MessageCircle, Minimize2, Minus, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
-import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
+import type { OperatorConsolePageDescriptor, RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
+import { pageIdForPath } from '../../app/paths';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
@@ -44,9 +45,12 @@ const STATUS_COPY: Record<WhatsAppWebStatus['state'], { label: string; tone: 'ok
   failed: { label: 'Failed', tone: 'error' }
 };
 
-/** Account workspace tab that hosts the native UI; the old page path redirects there. */
+/** The Native UI workspace (USER 12-11): both viewers, Primary and Linked device, in the big page. */
+export const NATIVE_UI_PAGE_PATH = '/native-ui';
+/** Its old path, still an alias of the workspace. */
 const WHATSAPP_WEB_PAGE_ALIAS = '/platform/whatsapp-web';
-const ACCOUNTS_PAGE_PATH = '/platform/whatsapp-accounts-providers';
+/** Where the bubble's "Open in Native UI" remembers the way back: the page and the window's place and size. */
+const BUBBLE_RETURN_KEY = 'operator-console.native-ui.bubble-return.v1';
 /** Chats has its own composer in the bottom-right corner, so the launcher sits above it there. */
 const CHATS_PAGE_PATH = '/chats';
 
@@ -55,27 +59,58 @@ export function whatsAppWebLauncherPlacement(pathname: string): 'chats' | 'defau
 }
 
 /**
- * Where the floating launcher shows: on every page when the overlay setting is
- * on, except the dedicated Native UI tab, which already has a viewer.
- * Keep an existing floating window mounted while navigating.
+ * Where the floating launcher shows: on every page when the overlay setting is on, except the Native UI workspace,
+ * which already has the viewers. Keep an existing floating window mounted while navigating.
  */
 export function whatsAppWebLauncherVisible(input: { pathname: string; search: string; overlayEnabled: boolean; open: boolean }): boolean {
   if (input.open) return true;
   const path = input.pathname.replace(/\/+$/, '');
-  const params = new URLSearchParams(input.search);
-  const linkedWeb = params.get('tab') === 'linked' && params.get('device') === 'web';
-  const onWhatsAppWebTab = path === WHATSAPP_WEB_PAGE_ALIAS || (path === ACCOUNTS_PAGE_PATH && (linkedWeb || params.get('tab') === 'web'));
-  return input.overlayEnabled && !onWhatsAppWebTab;
+  return input.overlayEnabled && path !== NATIVE_UI_PAGE_PATH && path !== WHATSAPP_WEB_PAGE_ALIAS;
 }
 
-export function whatsAppWebPagePath(runtimeBindingId: string): string {
-  return `${WHATSAPP_WEB_PAGE_ALIAS}?${new URLSearchParams({ runtimeBindingId })}`;
+/** The Native UI workspace for one bot; `place` opens that viewer at once, `fromBubble` shows the way back. */
+export function whatsAppWebPagePath(runtimeBindingId: string, options: { place?: string | undefined; fromBubble?: boolean } = {}): string {
+  const params = new URLSearchParams({ runtimeBindingId });
+  if (options.place) params.set('place', options.place);
+  if (options.fromBubble) params.set('from', 'bubble');
+  return `${NATIVE_UI_PAGE_PATH}?${params}`;
 }
 
-export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtimeContext: RuntimeContextSelection }): ReactElement {
+/** The page the operator left through the bubble, and the floating window as it was. */
+export interface BubbleReturn { path: string; label: string; overlay: OverlayState; runtimeBindingId: string }
+
+export function readBubbleReturn(): BubbleReturn | null {
+  try {
+    const parsed = JSON.parse(window.sessionStorage.getItem(BUBBLE_RETURN_KEY) ?? 'null') as Partial<BubbleReturn> | null;
+    if (!parsed || typeof parsed.path !== 'string' || !parsed.path.startsWith('/') || parsed.path.startsWith('//') || typeof parsed.runtimeBindingId !== 'string' || !parsed.overlay) return null;
+    return { path: parsed.path, label: typeof parsed.label === 'string' && parsed.label ? parsed.label : 'previous page', runtimeBindingId: parsed.runtimeBindingId,
+      overlay: { ...DEFAULT_OVERLAY, ...parsed.overlay } };
+  } catch { return null; }
+}
+
+function writeBubbleReturn(value: BubbleReturn | null): void {
+  try {
+    if (value) window.sessionStorage.setItem(BUBBLE_RETURN_KEY, JSON.stringify(value));
+    else window.sessionStorage.removeItem(BUBBLE_RETURN_KEY);
+  } catch { /* Session storage may be unavailable. */ }
+}
+
+interface NativeUiOverlayControls {
+  /** Goes back to the page the bubble was opened from and reopens the floating window where and as it was. */
+  returnToBubble: (back: BubbleReturn) => void;
+}
+
+const OverlayContext = createContext<NativeUiOverlayControls | null>(null);
+
+export function useNativeUiOverlay(): NativeUiOverlayControls | null {
+  return useContext(OverlayContext);
+}
+
+export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtimeContext: RuntimeContextSelection; pages?: OperatorConsolePageDescriptor[] | undefined }): ReactElement {
   const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
   const [open, setOpen] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
   const selectedBot = selectedRuntimeBot(props.runtimeContext);
   const whatsAppSessionId = selectedBot?.whatsAppSessionId ?? '';
   const launcherVisible = Boolean(status && selectedBot && whatsAppWebLauncherVisible({
@@ -112,9 +147,29 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     setOpen(false);
   }, [whatsAppSessionId]);
 
+  /** The bubble's "Open in Native UI": remember the page and the window, then open the same viewer in the workspace. */
+  const openInWorkspace = useCallback((overlay: OverlayState, place: string | undefined) => {
+    if (!selectedBot) return;
+    const pageId = props.pages ? pageIdForPath(location.pathname, props.pages) : '';
+    const page = props.pages?.find(item => item.id === pageId);
+    writeBubbleReturn({ path: location.pathname + location.search, label: page?.navLabel ?? page?.title ?? 'previous page', overlay,
+      runtimeBindingId: selectedBot.runtimeBindingId });
+    setOpen(false);
+    navigate(whatsAppWebPagePath(selectedBot.runtimeBindingId, { place, fromBubble: true }));
+  }, [location.pathname, location.search, navigate, props.pages, selectedBot]);
+
+  const controls = useMemo<NativeUiOverlayControls>(() => ({
+    returnToBubble: (back) => {
+      writeOverlayState(back.overlay);
+      writeBubbleReturn(null);
+      navigate(back.path);
+      setOpen(true);
+    }
+  }), [navigate]);
+
   const tone = status ? STATUS_COPY[status.state]?.tone ?? 'off' : 'off';
   return (
-    <WhatsAppWebBackNavigation>
+    <OverlayContext.Provider value={controls}><WhatsAppWebBackNavigation>
       {props.children}
       {launcherVisible && status && selectedBot ? createPortal(
         <div className={`whatsapp-web-overlay-root placement-${whatsAppWebLauncherPlacement(location.pathname)}`}>
@@ -139,12 +194,13 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
               selectedBot={selectedBot}
               onClose={() => setOpen(false)}
               onStatus={setStatus}
+              onOpenInWorkspace={openInWorkspace}
             />
           )}
         </div>,
         document.body
       ) : null}
-    </WhatsAppWebBackNavigation>
+    </WhatsAppWebBackNavigation></OverlayContext.Provider>
   );
 }
 
@@ -153,8 +209,8 @@ function WhatsAppWebFloatingWindow(props: {
   selectedBot: RuntimeContextBot;
   onClose: () => void;
   onStatus: (status: WhatsAppWebStatus) => void;
+  onOpenInWorkspace: (overlay: OverlayState, place: string | undefined) => void;
 }): ReactElement {
-  const navigate = useNavigate();
   const [overlay, setOverlay] = useState<OverlayState>(() => readOverlayState());
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   const [moving, setMoving] = useState(false);
@@ -277,10 +333,12 @@ function WhatsAppWebFloatingWindow(props: {
               label: overlay.layout === 'phone' ? 'Switch to desktop layout' : 'Switch to mobile layout',
               onClick: () => { setRestore(null); setOverlay(normalizeOverlayState({ ...overlay, layout: overlay.layout === 'phone' ? 'desktop' : 'phone', width: overlay.layout === 'phone' ? 982 : 398, height: overlay.layout === 'phone' ? 640 : 850 })); } },
             { key: 'fit', icon: restore ? <Minimize2 size={16} /> : <Maximize2 size={16} />, label: restore ? 'Restore size' : 'Fit to screen', onClick: toggleFit },
-            { key: 'page', icon: <ExternalLink size={16} />, label: 'Open full page', onClick: () => { props.onClose(); navigate(whatsAppWebPagePath(props.selectedBot.runtimeBindingId)); } }
+            { key: 'page', icon: <ExternalLink size={16} />, label: 'Open in Native UI', onClick: () => props.onOpenInWorkspace(restore ?? overlay, props.status.display) }
           ] }}>
             <Button type="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="Native UI window options" />
           </Dropdown> : null}
+          {!overlay.minimized ? control('Open in Native UI', <Expand size={16} />, () => props.onOpenInWorkspace(restore ?? overlay, props.status.display), 'workspace',
+            'Open in the Native UI workspace (a shortcut there brings you back here)') : null}
           {control(overlay.minimized ? 'Restore native UI overlay' : 'Minimize native UI overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (the native UI keeps running)')}
           {control('Close native UI overlay', <X size={16} />, props.onClose, 'close', 'Close (the window closes when no other view is open)')}
         </div>

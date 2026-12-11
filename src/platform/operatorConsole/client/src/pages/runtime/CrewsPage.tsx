@@ -8,6 +8,7 @@ import { errorMessage, withQueryParams } from '../../api/client';
 import { EntityRow, RowIcon, Section, StatusLabel } from '../../components/modern';
 import { ScopeTransferPage } from '../groups/ScopeTransferPage';
 import { CrewCoverage, type CoverageGap } from '../crew/CrewCoverage';
+import { CrewChatsPage } from '../crew/CrewChatsPage';
 import { pagePath, runAction } from '../crew/crewModel';
 
 type Binding = { id: string; displayName: string | null; desiredRunning?: boolean; linked?: boolean;
@@ -66,8 +67,8 @@ function CrewRoster(props: RoutedPageProps) {
     const roster = crew ? members(crew) : [solo!];
     const bindingId = roster[0]?.id;
     return <Space direction="vertical" className="full-width"><Button onClick={() => select()}>Back to bots</Button>
-      <Tabs activeKey={params.get('tab') === 'coverage' ? 'coverage' : 'members'}
-        onChange={tab => setParams({ crewId: crewId!, tab })} items={[
+      <Tabs activeKey={['coverage', 'chats', 'people'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'members'}
+        onChange={tab => setParams({ crewId: crewId!, tab })} destroyInactiveTabPane items={[
           { key: 'members', label: 'Members', children: <Section title={crew ? roster.map(nameOf).sort().join(' + ') : nameOf(solo!)}>
             {roster.map(binding => <EntityRow key={binding.id} title={nameOf(binding)} subtitle={binding.account?.phoneNumber}
               meta={<StatusLabel tone={binding.desiredRunning && binding.linked ? 'ok' : 'warning'}>{binding.desiredRunning ? binding.linked ? 'Available' : 'Link required' : 'Stopped'}</StatusLabel>}
@@ -79,7 +80,13 @@ function CrewRoster(props: RoutedPageProps) {
           </Section> },
           { key: 'coverage', label: 'Coverage', children: <CrewCoverage crewId={crewId!} refreshKey={props.refreshKey}
             gaps={Object.fromEntries((crew?.workers ?? []).map(member => [member.bindingId, member.readiness.groups.gaps]))}
-            onOpen={chatId => navigate(withQueryParams(pagePath(props, 'crew-chats', '/crew/chats'), { runtimeBindingId: bindingId, chatId }))} /> }
+            onOpen={chatId => setParams({ crewId: crewId!, tab: 'chats', chatId })} /> },
+          // USER 12-11: Chats only shows who serves a chat; the editors live here. Each bot's profile, "Doesn't act",
+          // test or production and language per chat; a person's private profiles, language and access.
+          ...(bindingId ? [
+            { key: 'chats', label: 'Chats', children: <CrewChatsPage {...props} crewBindingId={bindingId} peopleOnly={false} /> },
+            { key: 'people', label: 'People', children: <CrewChatsPage {...props} crewBindingId={bindingId} peopleOnly /> }
+          ] : [])
         ]} /></Space>;
   }
   const rows = (profiles.data ?? []).filter(row => row.kind !== 'GLOBAL' && row.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));

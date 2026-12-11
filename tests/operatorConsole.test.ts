@@ -335,11 +335,13 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
       title: 'Native UI',
       renderer: 'whatsAppWeb',
-      workspace: { id:'accounts' }
+      path: '/native-ui',
+      workspace: { id:'native-ui', label: 'Native UI' },
+      contextPicker: 'account'
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([]);
     const workspaces = [...new Set(manifest.modules.flatMap(module => module.pages).map(page => page.workspace?.label))];
-    expect(workspaces.sort()).toEqual(['Accounts & devices','Bots','Chats','Installation','Operations','Plugins']);
+    expect(workspaces.sort()).toEqual(['Accounts & devices','Bots','Chats','Installation','Native UI','Operations','Plugins']);
     expect(manifest.modules.flatMap(module => module.pages).filter(page => page.navParentId)).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([

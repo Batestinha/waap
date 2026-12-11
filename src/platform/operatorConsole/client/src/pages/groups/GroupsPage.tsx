@@ -465,6 +465,8 @@ export function GroupDetailWorkspace(props: {
   createChild?: (() => void) | undefined;
   groupDirectory?: ((linked: LiveDetail['linkedGroups']) => ReactNode) | undefined;
   chatSettings?: ReactNode;
+  /** USER 12-11: WABP's and plugins' pages in the chat's Settings, after WhatsApp's own. */
+  extraPages?: WhatsAppInfoPage[] | undefined;
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
@@ -559,7 +561,7 @@ export function GroupDetailWorkspace(props: {
     loading={loading} loadLive={loadLive} run={run} runtimeBindingId={props.runtimeBindingId}
     nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} parentName={props.parentName}
     openGroupInfo={props.openGroupInfo} createChild={props.createChild} groupDirectory={props.groupDirectory}
-    chatSettings={props.chatSettings} />;
+    chatSettings={props.chatSettings} extraPages={props.extraPages} />;
 }
 
 function unavailableGroupDetail(previous: LiveDetail | null, failure: LiveDetail): LiveDetail {
@@ -593,6 +595,7 @@ function EmbeddedGroupSettings(props: {
   createChild?: (() => void) | undefined;
   groupDirectory?: ((linked: LiveDetail['linkedGroups']) => ReactNode) | undefined;
   chatSettings?: ReactNode;
+  extraPages?: WhatsAppInfoPage[] | undefined;
   runtimeBindingId?: string | undefined;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
@@ -650,7 +653,8 @@ function EmbeddedGroupSettings(props: {
         {!isCommunity ? <NativeControlsPanel {...controlProps} sections={['Retention & Privacy']} /> : null}
       </Space> },
     ...(props.kind === 'announcement' ? [{ id: 'announcements', title: 'Announcements', icon: MessageSquare,
-      content: <NativeControlsPanel {...controlProps} sections={['Announcements']} /> }] : [])
+      content: <NativeControlsPanel {...controlProps} sections={['Announcements']} /> }] : []),
+    ...(props.extraPages ?? [])
   ];
   return <WhatsAppInfoPane title={title} avatarUrl={props.avatarUrl}
     subtitle={<>{groupType}{parent ? <> in <button type="button" className="whatsapp-info-parent"
