@@ -112,7 +112,11 @@ export interface StructuredSummary {
   when?: StructuredValue[] | undefined;
 }
 
+export interface StructuredEditorGroup { label: string; fields: string[] }
+
 export interface StructuredItem {
+  /** Optional sections for the selected timeline row, in display order. */
+  editorGroups?: StructuredEditorGroup[];
   idPath: string;
   labelPath: string;
   noun: string;
@@ -224,6 +228,8 @@ export type StructuredView = { kind: 'form'; sections: StructuredSection[] }
   | { kind: 'timeline'; stages: StructuredStage[]; settings?: StructuredSection[] | undefined; timelines?: StructuredTimeline[] | undefined };
 
 export interface StructuredListLayout {
+  /** Allow the draft endpoint to scope provider previews to sampled row answers. */
+  draftSamples?: true;
   kind: typeof STRUCTURED_LIST_KIND | typeof STRUCTURED_LIST_V2_KIND;
   item: Omit<StructuredItem, 'fields'>;
   /** The form view's sections ([] for a timeline). */
@@ -387,7 +393,25 @@ function item(raw: unknown, where: string, endpoints: ReadonlySet<string>, depth
         ...(v.description !== undefined ? { description: path(v.description, `${where}.variables.description`) } : {}) };
     })() } : {}) };
   if (!withFields) return base;
-  return { ...base, fields: list(i.fields, `${where}.fields`, STRUCTURED_LIST_LIMITS.fields).map((f, index) => field(f, `${where}.fields[${index}]`, endpoints, depth, v2)) };
+  const fields = list(i.fields, `${where}.fields`, STRUCTURED_LIST_LIMITS.fields).map((f, index) => field(f, `${where}.fields[${index}]`, endpoints, depth, v2));
+  if (!v2 || i.editorGroups === undefined) return { ...base, fields };
+  const names = new Set<string>();
+  const assigned = new Set<string>();
+  const editorGroups = list(i.editorGroups, `${where}.editorGroups`, STRUCTURED_LIST_LIMITS.sections).map((rawGroup, index) => {
+    const at = `${where}.editorGroups[${index}]`;
+    const group = record(rawGroup, at);
+    const label = text(group.label, `${at}.label`);
+    if (names.has(label)) throw new LayoutError(`${at}: duplicate group ${label}`);
+    names.add(label);
+    const paths = list(group.fields, `${at}.fields`, STRUCTURED_LIST_LIMITS.fields).map(rawPath => {
+      const fieldPath = path(rawPath, `${at}.fields`);
+      if (assigned.has(fieldPath) || !fields.some(f => f.path === fieldPath)) throw new LayoutError(`${at}: unknown or repeated field ${fieldPath}`);
+      assigned.add(fieldPath);
+      return fieldPath;
+    });
+    return { label, fields: paths };
+  });
+  return { ...base, fields, editorGroups };
 }
 
 function panel(raw: unknown, where: string, endpoints: ReadonlySet<string>): StructuredSection['panel'] {
@@ -542,7 +566,7 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
     const layoutItem = item(value.item, 'layout.item', endpoints, 0, false, true);
     if (view.kind === 'form') {
       const sections = list(view.sections, 'layout.view.sections', STRUCTURED_LIST_LIMITS.sections).map((s, index) => section(s, `layout.view.sections[${index}]`, endpoints, true));
-      const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections, view: { kind: 'form', sections } };
+      const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, ...(value.draftSamples === true ? { draftSamples: true } : {}), item: layoutItem, sections, view: { kind: 'form', sections } };
       checkVariablesList(layout);
       return { ok: true, layout };
     }
@@ -561,7 +585,7 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
       ids.add(entry.id);
     }
     checkStepBuiltIns(timelines);
-    const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections: [], view: { kind: 'timeline', stages, settings, timelines } };
+    const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, ...(value.draftSamples === true ? { draftSamples: true } : {}), item: layoutItem, sections: [], view: { kind: 'timeline', stages, settings, timelines } };
     checkVariablesList(layout);
     return { ok: true, layout };
   } catch (error) {
