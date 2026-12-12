@@ -1142,9 +1142,10 @@ async function main(): Promise<void> {
   };
   const memberArchive = chatArchiveWebConfig
     ? createMemberArchive(chatArchiveWebConfig, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, scopeSettings) : undefined;
+  const externalArchiveConfig = chatArchiveWebConfig?.mode === 'native' ? undefined : chatArchiveWebConfig;
   let standbyArchive: { bindingId: string; service: ChatArchiveWebService } | undefined;
   const crewArchiveService = async () => {
-    if (chatArchiveWebConfig?.mode !== 'topomare' || !archiveOwnerId || !config.WORKSPACE_CONNECTOR_INSTALLATION_ID
+    if (!externalArchiveConfig || !archiveOwnerId || !config.WORKSPACE_CONNECTOR_INSTALLATION_ID
       || (await crewRoleDrain()).includes(CHAT_ARCHIVE_CREW_ROLE)) return undefined;
     const standing = await crewStanding();
     if (standing.kind === 'worker') return undefined;
@@ -1166,12 +1167,12 @@ async function main(): Promise<void> {
         return profile ? profiles.resolveConfig(pluginId, profile, actorIdentityId) : { config: {}, sources: [] };
       }
     };
-    const service = createMemberArchive(chatArchiveWebConfig, employer.whatsAppAccountId, employer.bindingId, settings);
+    const service = createMemberArchive(externalArchiveConfig, employer.whatsAppAccountId, employer.bindingId, settings);
     service.setArchivedStickerHost(archivedStickerSend);
     standbyArchive = { bindingId: employer.bindingId, service };
     return service;
   };
-  if (chatArchiveWebConfig?.mode === 'topomare') {
+  if (externalArchiveConfig) {
     crewRoleChecks[CHAT_ARCHIVE_CREW_ROLE] = async () => Boolean(await crewArchiveService());
   }
   const crewRoleReadiness = new CrewRoleReadinessPublisher({
@@ -1182,8 +1183,8 @@ async function main(): Promise<void> {
   const chatArchiveWeb = chatArchiveWebConfig && memberArchive ? {
     service: memberArchive,
     allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
-    ...(chatArchiveWebConfig.mode === 'topomare' ? { crewService: crewArchiveService } : {}),
-    // Topomare calls with a machine token. WABP's own site calls with the internal bot token.
+    ...(externalArchiveConfig ? { crewService: crewArchiveService } : {}),
+    // The external site calls with a machine token. WABP's own site uses the internal bot token.
     verifier: chatArchiveWebConfig.mode === 'native'
       ? internalTokenVerifier(config.BOT_INTERNAL_ADMIN_TOKEN)
       : createChatArchiveWebTokenVerifier({ issuer: chatArchiveWebConfig.issuer,
@@ -1220,7 +1221,7 @@ async function main(): Promise<void> {
   };
   chatArchiveWeb?.service.setArchivedStickerHost(archivedStickerSend);
   if (chatArchiveWebConfig) {
-    const served = chatArchiveWebConfig.mode === 'topomare' ? await crewServedAccounts(prisma, await crewStanding()) : [];
+    const served = externalArchiveConfig ? await crewServedAccounts(prisma, await crewStanding()) : [];
     const scopeAccounts = [config.WHATSAPP_ACCOUNT_ID, ...served.map(account => account.whatsAppAccountId)];
     const scopes = await prisma.unit.findMany({ where: { id: { in: chatArchiveWebConfig.allowedScopeIds },
       whatsAppAccountId: { in: scopeAccounts }, kind: { not: 'ACCOUNT' } }, select: { id: true } });

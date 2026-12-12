@@ -72,7 +72,7 @@ export function registerChatArchiveWebRoute(server: FastifyInstance, input: {
         ? z.union([chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema]).parse(request.body)
         : chatArchiveBackendRequestSchema.parse(request.body);
       const role = request.headers[CREW_RELAY_HEADER];
-      // The Topomare gateway also carries this path over the shared login-codes relay.
+      // The gateway can also carry this path over the shared login-codes relay.
       const relayed = role === CHAT_ARCHIVE_CREW_ROLE || role === 'login-codes';
       const service = relayed ? await input.crewService?.().catch(() => undefined) : input.service;
       if (!service) return reply.header(CREW_RETRY_HEADER, CREW_RETRY_UNCLAIMED).code(503)
