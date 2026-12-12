@@ -1435,11 +1435,7 @@ export class FlowPromptManager {
       const help = this.flowChoiceHelpInput({ ...input.message, flowPrompt: input.flowPrompt }, input.voterIdentityId, { ...input, t });
       const recovery = help ? await this.choiceHelp?.invalid(help, input.error).catch(() => undefined) : undefined;
       if (recovery === 'answered') return { handled: true, locked: false, reason: 'help_handled' };
-      const feedback = [
-        renderChoiceReplyError(input.error, t),
-        renderFlowPromptChoiceInstruction(input.flowPrompt, input.message, t),
-        recovery === 'offer' ? t('core.flow.choice.helpOffer') : ''
-      ].filter(Boolean).join('\n\n');
+      const feedback = renderChoiceReplyError(input.error, t);
       const sent = await input.transport.sendText(input.message.chatId, feedback, {
         quotedMessageId: input.message.pollWaMsgId,
         requiredRemoteChatId: input.message.chatId
@@ -1462,9 +1458,8 @@ export class FlowPromptManager {
   }
 
   /**
-   * A typed reply that a native form or tap confirmation does not take. It is often not an answer at all (the person
-   * is talking to someone in the chat), so the control stays open and nothing about the flow changes: the reply only
-   * points to the control. A typed reply never submits a form; a confirmation still takes a typed CONFIRM.
+   * Invalid replies to a native form or tap confirmation do not change the flow. A typed reply never submits a form;
+   * a confirmation still takes a typed CONFIRM.
    */
   private async pointToNativeControl(input: {
     flowPrompt: FlowPrompt;
@@ -1477,8 +1472,7 @@ export class FlowPromptManager {
     const part = parseFlowPromptDeliveryPlan(input.flowPrompt.deliveryPlanJson)?.primaryParts.find(p => p.messageKind === 'native');
     if (part?.messageKind !== 'native' || (!part.content.fields && !part.content.confirmation)) return false;
     const t = await this.replyFeedbackTranslator(input.flowPrompt, input);
-    const hint = part.content.fields ? t('core.flow.native.formHelp') : t('core.flow.native.confirmHelp');
-    await input.transport.sendText(input.message.chatId, [renderChoiceReplyError(input.error, t), hint].join('\n\n'), {
+    await input.transport.sendText(input.message.chatId, renderChoiceReplyError(input.error, t), {
       quotedMessageId: input.message.pollWaMsgId,
       requiredRemoteChatId: input.message.chatId
     });
@@ -2254,19 +2248,6 @@ async function buildFlowPromptDeliveryPlan(
       ...(input.combineTextEntries && requestedDecision.mode !== 'poll' ? { mode: 'text' as const } : {})
     };
     presentationDecisions.push(decision);
-    const instruction = decision.mode === 'text'
-      ? renderChoiceInstruction({
-          purpose: input.purpose,
-          chatId: targetChatId,
-          messageKind: 'text',
-          splitPoll: false,
-          visibleOptions: input.visibleOptions,
-          hasFreeText,
-          selectionRule: input.selectionRule,
-          minSelections: input.minSelections,
-          maxSelections: input.maxSelections
-        }, input.t)
-      : pollCompanionText(input, targetChatId, hasFreeText, optionChunks.length > 1);
     const partPrefix = input.recipientWids.length === 1 ? '' : `recipient:${recipientIndex}:`;
     const primaryTextOptions = persistedTextSendOptions(input.questionSendOptions, {
       targetChatId,
@@ -2298,7 +2279,7 @@ async function buildFlowPromptDeliveryPlan(
         .every(([key, value]) => value === undefined || ['idempotencyKey', 'requiredRemoteChatId'].includes(key));
     const built = nativeEligible ? nativeFlowPrompt({
       binding: input.binding, spec: input.nativeSpec, options: input.visibleOptions, t: input.t,
-      question: hasFreeText ? [input.question, input.t('core.flow.native.typeOwn')].join('\n\n') : input.question
+      question: input.question
     }) : undefined;
     // An operator can turn a control type off for the account: the question is then planned as if it were not native.
     // The engine has already applied the setting to the forms and confirmations it passes in.
@@ -2329,7 +2310,7 @@ async function buildFlowPromptDeliveryPlan(
         recipientIndex,
         targetChatId,
         part: `${partPrefix}combined`,
-        text: renderCombinedTextPrompt(input.question, input.visibleOptions, instruction),
+        text: renderCombinedTextPrompt(input.question, input.visibleOptions),
         options: primaryTextOptions,
         preserveBaseKey: input.recipientWids.length === 1 && !input.prefaceText,
         questionAnchor: true
@@ -2346,9 +2327,7 @@ async function buildFlowPromptDeliveryPlan(
         recipientIndex,
         targetChatId,
         part: `${partPrefix}question`,
-        text: useTextEntries && input.visibleOptions.length === 0
-          ? [input.question, instruction].join('\n\n')
-          : input.question,
+        text: input.question,
         options: primaryTextOptions,
         preserveBaseKey: input.recipientWids.length === 1 && !input.prefaceText,
         questionAnchor: true
@@ -2362,7 +2341,7 @@ async function buildFlowPromptDeliveryPlan(
           recipientIndex,
           targetChatId,
           part: `${partPrefix}entries`,
-          text: renderTextEntriesWithInstruction(input.visibleOptions, instruction),
+          text: renderNumberedEntries(input.visibleOptions),
           options: { requiredRemoteChatId: targetChatId },
           questionAnchor: false
         }));
@@ -2431,21 +2410,7 @@ async function buildFlowPromptDeliveryPlan(
           targetChatId: fallback.chatId,
           part: 'combined',
           text: formatPrivateDeliveryFallbackText(
-            renderCombinedTextPrompt(
-              input.question,
-              input.visibleOptions,
-              renderChoiceInstruction({
-                purpose: input.purpose,
-                chatId: fallback.chatId,
-                messageKind: 'text',
-                splitPoll: false,
-                visibleOptions: input.visibleOptions,
-                hasFreeText,
-                selectionRule: input.selectionRule,
-                minSelections: input.minSelections,
-                maxSelections: input.maxSelections
-              }, input.t)
-            ),
+            renderCombinedTextPrompt(input.question, input.visibleOptions),
             fallback.mentionedWids
           ),
           options: {
@@ -2666,140 +2631,8 @@ function renderNumberedEntries(options: FlowPromptOption[]): string {
   return options.map((option) => `*${option.number}*) ${option.label}`).join('\n');
 }
 
-function renderCombinedTextPrompt(
-  question: string,
-  options: FlowPromptOption[],
-  instruction: string
-): string {
-  return [question, renderNumberedEntries(options), instruction].filter(Boolean).join('\n\n');
-}
-
-function renderTextEntriesWithInstruction(
-  options: FlowPromptOption[],
-  instruction: string
-): string {
-  return [renderNumberedEntries(options), instruction].filter(Boolean).join('\n\n');
-}
-
-function pollCompanionText(
-  input: NormalizedFlowPromptPromptInput,
-  chatId: string,
-  hasFreeText: boolean,
-  splitPoll: boolean
-): string {
-  const inGroup = chatId.endsWith('@g.us');
-  if (input.purpose === ASSISTANT_PROPOSAL_PURPOSE && hasFreeText) {
-    const audience = inGroup ? 'group' : 'private';
-    return input.t(`core.flow.choice.instruction.assistantProposal.poll.${audience}`);
-  }
-  const hints: string[] = [];
-  if (hasFreeText) hints.push(input.t('core.flow.poll.hint.freeText'));
-  if (splitPoll) hints.push(input.t('core.flow.poll.hint.split'));
-  if (inGroup && input.eligibleVoterIdentityIds.length > 1) hints.push(input.t('core.flow.poll.hint.firstVoteDecides'));
-  return hints.join(' ');
-}
-
-function renderFlowPromptChoiceInstruction(
-  flowPrompt: Pick<FlowPrompt, 'purpose' | 'deliveryPlanJson' | 'deliveryRoute' | 'selectionRule' | 'minSelections' | 'maxSelections' | 'optionsJson'>,
-  message: Pick<FlowPromptMessage, 'chatId' | 'messageKind'>,
-  t: TranslateFn
-): string {
-  const options = readOptions(flowPrompt);
-  return renderChoiceInstruction({
-    purpose: flowPrompt.purpose,
-    chatId: message.chatId,
-    messageKind: message.messageKind === FLOW_PROMPT_MESSAGE_KIND_POLL ? 'poll' : 'text',
-    splitPoll: hasSplitPollDelivery(flowPrompt, message.chatId),
-    visibleOptions: options.filter((option) => !option.isFreeText),
-    hasFreeText: options.some((option) => option.isFreeText),
-    selectionRule: flowPrompt.selectionRule,
-    minSelections: flowPrompt.minSelections,
-    maxSelections: flowPrompt.maxSelections ?? options.length
-  }, t);
-}
-
-function renderChoiceInstruction(input: {
-  purpose?: string | undefined;
-  chatId: string;
-  messageKind: 'poll' | 'text';
-  splitPoll: boolean;
-  visibleOptions: FlowPromptOption[];
-  hasFreeText: boolean;
-  selectionRule: PollSelectionRule;
-  minSelections: number;
-  maxSelections: number;
-}, t: TranslateFn): string {
-  const instruction = renderBaseChoiceInstruction(input, t);
-  const backControl = input.visibleOptions.find((option) => option.control === 'back');
-  if (!backControl) {
-    return instruction;
-  }
-  const backInstructionKey = input.selectionRule === PollSelectionRule.MULTIPLE
-    ? 'core.flow.choice.instruction.backAlone'
-    : 'core.flow.choice.instruction.back';
-  return [instruction, t(backInstructionKey, { choice: backControl.label })].join('\n\n');
-}
-
-function renderBaseChoiceInstruction(input: {
-  purpose?: string | undefined;
-  chatId: string;
-  messageKind: 'poll' | 'text';
-  splitPoll: boolean;
-  visibleOptions: FlowPromptOption[];
-  hasFreeText: boolean;
-  selectionRule: PollSelectionRule;
-  minSelections: number;
-  maxSelections: number;
-}, t: TranslateFn): string {
-  if (input.purpose === ASSISTANT_PROPOSAL_PURPOSE && input.hasFreeText) {
-    // A proposal is confirmed, cancelled or corrected; it is not a ballot.
-    const context = input.chatId.endsWith('@g.us') ? 'group' : 'private';
-    return t(`core.flow.choice.instruction.assistantProposal.${input.messageKind}.${context}`);
-  }
-  if (input.messageKind === 'poll') {
-    if (input.hasFreeText) {
-      return t(input.splitPoll
-        ? 'core.flow.choice.instruction.splitPollFreeText'
-        : 'core.flow.choice.instruction.pollFreeText');
-    }
-    return t(input.splitPoll
-      ? 'core.flow.choice.instruction.splitPoll'
-      : 'core.flow.choice.instruction.poll');
-  }
-
-  const context = input.chatId.endsWith('@g.us') ? 'group' : 'private';
-  if (input.visibleOptions.length === 0 && input.hasFreeText) {
-    return t(`core.flow.choice.instruction.freeTextOnly.${context}`);
-  }
-  if (input.hasFreeText) {
-    return t(`core.flow.choice.instruction.freeText.${context}`);
-  }
-  if (input.selectionRule === PollSelectionRule.SINGLE) {
-    return t(`core.flow.choice.instruction.single.${context}`, {
-      example: String(Math.min(2, Math.max(1, input.visibleOptions.length)))
-    });
-  }
-
-  const exampleCount = Math.min(input.maxSelections, Math.max(input.minSelections, 2));
-  const businessOptions = input.visibleOptions.filter((option) => option.exclusive !== true);
-  return t(`core.flow.choice.instruction.multiple.${context}`, {
-    min: String(input.minSelections),
-    max: String(input.maxSelections),
-    example: businessOptions.slice(0, exampleCount).map((option) => String(option.number)).join(' ')
-  });
-}
-
-function hasSplitPollDelivery(
-  flowPrompt: Pick<FlowPrompt, 'deliveryPlanJson' | 'deliveryRoute'>,
-  chatId: string
-): boolean {
-  const plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
-  if (!plan) {
-    return false;
-  }
-  return activeFlowPromptDeliveryParts(plan, flowPromptDeliveryRoute(flowPrompt.deliveryRoute))
-    .filter((part) => part.chatId === chatId && part.messageKind === FLOW_PROMPT_MESSAGE_KIND_POLL)
-    .length > 1;
+function renderCombinedTextPrompt(question: string, options: FlowPromptOption[]): string {
+  return [question, renderNumberedEntries(options)].filter(Boolean).join('\n\n');
 }
 
 function stripPollOptionNumber(name: string): string {

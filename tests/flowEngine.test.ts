@@ -522,17 +522,12 @@ describe('flow step resolution', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: 'To leave this guided setup before it finishes, send /cancel.' }
-      },
-      {
-        chatId: 'owner@c.us',
-        kind: 'text',
         payload: { text: 'Choose:' }
       },
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: '*1. A*\nFirst choice.\n\n*2. B*\n\n*3. C*\n\nSend between 1 and 2 numbers in one message, for example 1 2.' }
+        payload: { text: '*1. A*\nFirst choice.\n\n*2. B*\n\n*3. C*' }
       }
     ]);
     expect(fixture.transport.sentMessages.some((sent) => sent.kind === 'poll')).toBe(false);
@@ -555,17 +550,12 @@ describe('flow step resolution', () => {
       {
         chatId: 'group@g.us',
         kind: 'text',
-        payload: { text: 'To leave this guided setup before it finishes, send /cancel.' }
-      },
-      {
-        chatId: 'group@g.us',
-        kind: 'text',
         payload: { text: 'Choose:' }
       },
       {
         chatId: 'group@g.us',
         kind: 'text',
-        payload: { text: '*1*) A\n*2*) B\n\nReply to this message with one number, for example 2.' }
+        payload: { text: '*1*) A\n*2*) B' }
       }
     ]);
     expect(fixture.transport.sentMessages.some((sent) => sent.kind === 'poll')).toBe(false);
@@ -605,7 +595,7 @@ describe('flow step resolution', () => {
     ]);
   });
 
-  it('uses the requested initial translator without replacing the registered definition', async () => {
+  it('does not append generic start guidance to a choice flow', async () => {
     const fixture = createChoiceFlowEngineFixture();
     const initialT = (key: string) => key === 'core.flow.startHelp'
       ? 'Para sair deste fluxo, envia /cancel.'
@@ -618,11 +608,8 @@ describe('flow step resolution', () => {
       scopeId: 'scope-pt'
     });
 
-    expect(fixture.transport.sentMessages[0]).toMatchObject({
-      chatId: 'owner@c.us',
-      kind: 'text',
-      payload: { text: 'Para sair deste fluxo, envia /cancel.' }
-    });
+    expect(fixture.transport.sentMessages.some((sent) => sent.kind === 'text'
+      && (sent.payload as { text: string }).text.includes('/cancel'))).toBe(false);
     expect(fixture.transport.sentMessages).toContainEqual(expect.objectContaining({
       kind: 'poll',
       payload: expect.objectContaining({ question: 'Choose:' })
@@ -667,14 +654,11 @@ describe('flow step resolution', () => {
       .filter((sent) => sent.kind === 'text')
       .map((sent) => (sent.payload as { text: string }).text);
     expect(sentTexts.filter((text) => text.includes('guided setup'))).toHaveLength(0);
-    expect(sentTexts.filter((text) => text.includes('/cancel'))).toHaveLength(1);
+    expect(sentTexts.filter((text) => text.includes('/cancel'))).toHaveLength(0);
   });
 
-  it('keeps cancellation guidance exactly once on text and confirmation starts', async () => {
-    for (const [kind, expectedHelp] of [
-      ['text', 'Reply with your answer, /cancel, or /stop.'],
-      ['confirmation', 'Reply CONFIRM, /cancel, or /stop.']
-    ] as const) {
+  it('sends the configured text and confirmation prompts without generic help suffixes', async () => {
+    for (const kind of ['text', 'confirmation'] as const) {
       const fixture = createChoiceFlowEngineFixture();
       await fixture.engine.startFlow({
         definition: {
@@ -691,8 +675,8 @@ describe('flow step resolution', () => {
       const sentTexts = fixture.transport.sentMessages
         .filter((sent) => sent.kind === 'text')
         .map((sent) => (sent.payload as { text: string }).text);
-      expect(sentTexts).toEqual([`Answer:\n\n${expectedHelp}`]);
-      expect(sentTexts[0]?.match(/\/cancel/g)).toHaveLength(1);
+      expect(sentTexts).toEqual(['Answer:']);
+      expect(sentTexts[0]).not.toMatch(/\/cancel|\/stop/);
     }
   });
 
@@ -715,10 +699,10 @@ describe('flow step resolution', () => {
       initialData: { first: 'original first', second: 'original second' }
     });
     expect((fixture.session.stateJson as FlowState).navigationStack).toEqual([]);
-    expect(lastSentText(fixture.transport)).toContain('Reply with your answer, /cancel, or /stop.');
+    expect(lastSentText(fixture.transport)).toBe('First?');
 
     await fixture.engine.handleFlowInput(message('new first'), 'new first');
-    expect(lastSentText(fixture.transport)).toContain('/back');
+    expect(lastSentText(fixture.transport)).toBe('Second?');
     await fixture.engine.handleFlowInput(message('new second'), 'new second');
     const historyBeforeBack = [...(fixture.session.stateJson as FlowState).history];
 

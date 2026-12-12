@@ -86,13 +86,6 @@ describe('PrivateManagedTargetFlow', () => {
     expect(transport.sentMessages).toMatchObject([
       {
         chatId: 'owner@c.us',
-        kind: 'text',
-        payload: {
-          text: 'To leave this guided setup before it finishes, send /cancel.'
-        }
-      },
-      {
-        chatId: 'owner@c.us',
         kind: 'poll',
         payload: {
           question: 'Which target for /help status?',

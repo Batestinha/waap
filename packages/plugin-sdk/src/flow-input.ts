@@ -40,12 +40,8 @@ export function flowNavigationInput(definition: FlowDefinition, step: FlowStep, 
   return claimed ? undefined : 'skip';
 }
 
-export function flowNavigationHelp(step: FlowStep, state: FlowState, t: TranslateFn): string {
-  const saved = flowSavedAnswer(step, state);
-  return [
-    saved ? t('core.flow.keepHelp', { current: saved.label }) : '',
-    step.navigation?.skip ? t('core.flow.skipHelp') : ''
-  ].filter(Boolean).join('\n');
+export function flowNavigationHelp(_step: FlowStep, _state: FlowState, _t: TranslateFn): string {
+  return '';
 }
 
 function resolveNavigationInput(

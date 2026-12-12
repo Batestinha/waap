@@ -261,7 +261,7 @@ describe('FlowPromptManager', () => {
         payload: {
           text: numberedOptions(12)
             .map((option, index) => `*${index + 1}*) ${option.label}`)
-            .join('\n') + '\n\nSend between 2 and 3 numbers in one message, for example 1 2.'
+            .join('\n')
         }
       }
     ]);
@@ -712,7 +712,7 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages.at(-1)).toMatchObject({
       kind: 'text',
       payload: {
-        text: 'Select at least 2 option(s).\n\nSend between 2 and 3 numbers in one message, for example 1 2.'
+        text: 'Select at least 2 option(s).'
       }
     });
 
@@ -759,7 +759,7 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages[1]).toMatchObject({
       kind: 'text',
       payload: {
-        text: '*1*) Go back\n*2*) Option 1\n*3*) Option 2\n*4*) Option 3\n\nSend between 2 and 2 numbers in one message, for example 2 3.\n\nChoose “Go back” by itself to return to the previous step.'
+        text: '*1*) Go back\n*2*) Option 1\n*3*) Option 2\n*4*) Option 3'
       }
     });
 
@@ -774,7 +774,7 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages.at(-1)).toMatchObject({
       kind: 'text',
       payload: {
-        text: 'Select navigation option 1 by itself.\n\nSend between 2 and 2 numbers in one message, for example 2 3.\n\nChoose “Go back” by itself to return to the previous step.'
+        text: 'Select navigation option 1 by itself.'
       }
     });
 
@@ -1436,7 +1436,7 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages.at(-1)).toMatchObject({
       kind: 'text',
       payload: {
-        text: 'I did not recognize that choice.\n\nVote for one option in the poll above. Your first valid choice is final. You can also reply with the option number.',
+        text: 'I did not recognize that choice.',
         options: { quotedMessageId: mockMessageId('owner@c.us', 'mock-poll-1') }
       }
     });
@@ -1979,7 +1979,7 @@ describe('FlowPromptManager', () => {
       {
         chatId: 'group@g.us',
         kind: 'text',
-        payload: { text: '*1*) Option 1\n*2*) Option 2\n\nReply to this message with one number, for example 2.' }
+        payload: { text: '*1*) Option 1\n*2*) Option 2' }
       }
     ]);
     expect(fixture.messages).toMatchObject([
@@ -2122,7 +2122,7 @@ describe('FlowPromptManager', () => {
       chatId: 'group@g.us',
       kind: 'text',
       payload: {
-        text: '@owner Choose one\n\n*1*) Option 1\n*2*) Option 2\n\nReply to this message with one number, for example 2.',
+        text: '@owner Choose one\n\n*1*) Option 1\n*2*) Option 2',
         options: {
           mentionedWids: ['owner@c.us'],
           requiredRemoteChatId: 'group@g.us',
