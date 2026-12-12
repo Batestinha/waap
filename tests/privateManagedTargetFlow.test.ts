@@ -94,8 +94,7 @@ describe('PrivateManagedTargetFlow', () => {
         }
       }
     ]);
-    // A private single-answer poll needs no companion hint (pollCompanionText adds hints only for free text, split polls and group votes).
-    expect(transport.sentMessages).toHaveLength(2);
+    expect(transport.sentMessages).toHaveLength(1);
   });
 
   it('persists the command and resumes it from a selected target after restart', async () => {

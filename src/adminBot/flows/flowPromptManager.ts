@@ -1433,7 +1433,7 @@ export class FlowPromptManager {
     if (input.transport) {
       const t = await this.replyFeedbackTranslator(input.flowPrompt, input);
       const help = this.flowChoiceHelpInput({ ...input.message, flowPrompt: input.flowPrompt }, input.voterIdentityId, { ...input, t });
-      const recovery = help ? await this.choiceHelp?.invalid(help, input.error).catch(() => undefined) : undefined;
+      const recovery = help ? await this.choiceHelp?.invalid(help).catch(() => undefined) : undefined;
       if (recovery === 'answered') return { handled: true, locked: false, reason: 'help_handled' };
       const feedback = renderChoiceReplyError(input.error, t);
       const sent = await input.transport.sendText(input.message.chatId, feedback, {
@@ -1446,12 +1446,11 @@ export class FlowPromptManager {
             flowPromptId: input.flowPrompt.id,
             chatId: input.message.chatId,
             pollWaMsgId: sent.messageId,
-            messageKind: recovery === 'offer' ? FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER : FLOW_PROMPT_MESSAGE_KIND_TEXT
+            messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT
           }
         }).catch((error) => {
           logger.warn({ error, flowPromptId: input.flowPrompt.id }, 'Unable to persist FlowPrompt retry reply anchor');
         });
-        if (help && recovery === 'offer') await this.choiceHelp?.offered(help, sent.messageId).catch(() => undefined);
       }
     }
     return { handled: true, locked: false, reason: 'invalid_selection' };
@@ -2360,18 +2359,6 @@ async function buildFlowPromptDeliveryPlan(
         allowMultipleAnswers: false,
         questionAnchor: index === 0 && !promptRequiresText
       });
-    }
-    if (instruction) {
-      primaryParts.push(...plannedTextParts({
-        deliveryKey,
-        route: 'primary',
-        recipientIndex,
-        targetChatId,
-        part: `${partPrefix}instruction`,
-        text: instruction,
-        options: { requiredRemoteChatId: targetChatId },
-        questionAnchor: false
-      }));
     }
   }
 
