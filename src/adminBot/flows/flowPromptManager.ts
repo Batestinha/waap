@@ -2361,18 +2361,6 @@ async function buildFlowPromptDeliveryPlan(
         questionAnchor: index === 0 && !promptRequiresText
       });
     }
-    if (instruction) {
-      primaryParts.push(...plannedTextParts({
-        deliveryKey,
-        route: 'primary',
-        recipientIndex,
-        targetChatId,
-        part: `${partPrefix}instruction`,
-        text: instruction,
-        options: { requiredRemoteChatId: targetChatId },
-        questionAnchor: false
-      }));
-    }
   }
 
   if (

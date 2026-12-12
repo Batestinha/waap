@@ -1952,8 +1952,8 @@ export class FlowEngine {
     if (!rawStep) {
       throw new Error(`Flow ${input.definition.flowType} has no start step ${startStepId}`);
     }
-    const callerPromptPreface = nonBlankExactText(input.initialPromptPreface);
-    const initialPromptPreface = callerPromptPreface;
+    const initialPromptT = input.initialPromptTranslator ?? input.definition.t;
+    const initialPromptPreface = nonBlankExactText(input.initialPromptPreface);
     if (
       initialPromptPreface
       && rawStep.kind !== 'choice'
@@ -2048,9 +2048,7 @@ export class FlowEngine {
       this.preparingPromptSessions.delete(session.id);
       const delivered = await this.deliverStepPrompt(
         session,
-        initialPromptT === input.definition.t
-          ? input.definition
-          : { ...input.definition, t: initialPromptT },
+        initialPromptT === input.definition.t ? input.definition : { ...input.definition, t: initialPromptT },
         step,
         promptState,
         this.transport,
