@@ -127,7 +127,7 @@ interface DispatchScope {
 
 export interface ArchivedStickerSource {
   list(input: { chatId: string; afterMediaId?: string | undefined; limit: number }): Promise<PluginArchivedSticker[]>;
-  download(chatId: string, mediaId: string): Promise<{ messageId: string; filename?: string | undefined; mimeType: string; buffer: Buffer } | null>;
+  download(chatId: string, mediaId: string, scopeId: string): Promise<{ messageId: string; filename?: string | undefined; mimeType: string; buffer: Buffer } | null>;
 }
 
 /** 12-09: the actions for one group of a scope, run from a hook with their outcomes (executeGroupActions). */
@@ -1527,7 +1527,7 @@ export class PluginEventDispatcher {
         await assertScope(input.scopeId, input.chatId);
         const store = this.deps.mediaStoreFactory?.(pluginId);
         if (!store?.stageBuffer) throw new Error('Plugin media staging is unavailable.');
-        const download = await source.download(input.chatId, input.mediaId);
+        const download = await source.download(input.chatId, input.mediaId, input.scopeId);
         if (!download) return { ok: false, reason: 'not-found', message: 'Archived sticker is no longer available.' };
         return store.stageBuffer(download, {
           fallbackFilename: 'sticker.webp',

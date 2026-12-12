@@ -5,9 +5,11 @@ import { PiwigoGalleryCallbackAuthenticationError, PiwigoGalleryCallbackTokenVer
 import { parseCanonicalHttpsIssuer } from '../identity/clientCredentialsTokenProvider';
 import { ChatArchiveWebError, type ChatArchiveWebService } from './chatArchiveWebService';
 import { isChatArchiveExportMessageLimitError, isChatArchiveExportRenderLimitError, isChatArchiveExportTooLargeError, isChatArchiveExportPartLimitError } from './chatArchiveExportService';
+import { CREW_RELAY_HEADER, CREW_RETRY_HEADER, CREW_RETRY_UNCLAIMED } from '../governance/crews/crewRoles';
 import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema } from './chatArchiveWebContracts';
 
 export const CHAT_ARCHIVE_WEB_PATH = '/v1/internal/topomare-chatarchive/read';
+export const CHAT_ARCHIVE_CREW_ROLE = 'chat-archive';
 export const CHAT_ARCHIVE_WEB_AUDIENCE = 'wabp-chatarchive';
 export interface ChatArchiveWebOidcConfig { issuer: string; audience: string; clientId: string }
 export function createChatArchiveWebTokenVerifier(config: ChatArchiveWebOidcConfig): PiwigoGalleryCallbackTokenVerifier {
@@ -38,6 +40,7 @@ export function registerChatArchiveWebRoute(server: FastifyInstance, input: {
   service: Pick<ChatArchiveWebService, 'read'>;
   verifier: Pick<PiwigoGalleryCallbackTokenVerifier, 'authenticateAuthorizationHeader'>;
   allowLegacyV1?: boolean | undefined;
+  crewService?: (() => Promise<Pick<ChatArchiveWebService, 'read'> | undefined>) | undefined;
 }): void {
   void server.register(async routes => {
     routes.addHook('onSend', async (_request, reply, payload) => {
@@ -68,7 +71,13 @@ export function registerChatArchiveWebRoute(server: FastifyInstance, input: {
       const payload = input.allowLegacyV1
         ? z.union([chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema]).parse(request.body)
         : chatArchiveBackendRequestSchema.parse(request.body);
-      const result = await input.service.read(payload);
+      const role = request.headers[CREW_RELAY_HEADER];
+      // The Topomare gateway also carries this path over the shared login-codes relay.
+      const relayed = role === CHAT_ARCHIVE_CREW_ROLE || role === 'login-codes';
+      const service = relayed ? await input.crewService?.().catch(() => undefined) : input.service;
+      if (!service) return reply.header(CREW_RETRY_HEADER, CREW_RETRY_UNCLAIMED).code(503)
+        .send({ error: { code: 'service_unavailable', message: 'The archive is temporarily unavailable.' } });
+      const result = await service.read(payload);
       if (result.kind === 'json') return reply.send(result.body);
       const filename = result.filename.replace(/[\r\n"\\\x00-\x1f\x7f]/gu, '_').slice(0, 180);
       return reply.header('content-type', result.mimeType).header('content-disposition', `attachment; filename="${filename.replace(/[^\x20-\x7e]/gu, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`).header('content-length', result.buffer.length).header('content-security-policy', "default-src 'none'; sandbox").send(result.buffer);

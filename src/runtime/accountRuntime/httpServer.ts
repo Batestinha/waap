@@ -1,5 +1,5 @@
 import type { DeploymentIntegration } from '../../platform/integrations/deploymentIntegration';
-import { registerChatArchiveWebRoute } from '../../platform/chatArchive/chatArchiveWebHttp';
+import { CHAT_ARCHIVE_CREW_ROLE, CHAT_ARCHIVE_WEB_PATH, registerChatArchiveWebRoute } from '../../platform/chatArchive/chatArchiveWebHttp';
 import cors from '@fastify/cors';
 import fastify, {
   type FastifyError,
@@ -105,10 +105,11 @@ export function createServer(input: {
   /** A deployment's own integrations (deploymentIntegrations.ts); they add their routes here. */
   deploymentIntegrations?: readonly DeploymentIntegration[] | undefined;
   crew?: RuntimeCrewInput | undefined;
+  crewRoles?: Readonly<Record<string, () => Promise<boolean>>> | undefined;
 }) {
   const server = fastify({ logger: false });
   void server.register(cors);
-  registerCrewRoleRoutes(server, input.crew, input.deploymentIntegrations ?? []);
+  registerCrewRoleRoutes(server, input.crew, input.deploymentIntegrations ?? [], input.crewRoles ?? {});
 
   server.get('/health', async () => ({
     ok: true,
@@ -200,9 +201,10 @@ export function createServer(input: {
 function registerCrewRoleRoutes(
   server: FastifyInstance,
   crew: RuntimeCrewInput | undefined,
-  integrations: readonly DeploymentIntegration[]
+  integrations: readonly DeploymentIntegration[],
+  builtInRoles: Readonly<Record<string, () => Promise<boolean>>>
 ): void {
-  const roles = new Map<string, () => Promise<boolean>>();
+  const roles = new Map(Object.entries(builtInRoles));
   for (const integration of integrations) {
     for (const [role, ready] of Object.entries(integration.crewRoles ?? {})) roles.set(role, ready);
   }
@@ -219,7 +221,8 @@ function registerCrewRoleRoutes(
   if (!crew || (!crew.serving && !crew.contact)) return;
   const { serving, contact, standing } = crew;
   server.addHook('onRequest', async (request) => {
-    const role = request.headers[CREW_RELAY_HEADER];
+    const relayedRole = request.headers[CREW_RELAY_HEADER];
+    const role = relayedRole === 'login-codes' && request.url === CHAT_ARCHIVE_WEB_PATH ? CHAT_ARCHIVE_CREW_ROLE : relayedRole;
     if (typeof role !== 'string' || !roles.has(role)) return;
     contact?.relayed();
     if (serving) void standing().then((current) => serving.served(role, current)).catch(() => undefined);

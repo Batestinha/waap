@@ -2869,7 +2869,7 @@ export class ChatArchiveService {
       select: { message: { select: { waMsgId: true } } }
     });
     if (!owner) return null;
-    const download = await this.getMediaDownload(mediaId, now);
+    const download = await this.getMediaDownload(mediaId, now, this.readBindings);
     return download && download.chatId === chatId ? { ...download, messageId: owner.message.waMsgId } : null;
   }
 

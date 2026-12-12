@@ -1222,7 +1222,7 @@ describe('PluginEventDispatcher', () => {
 
     expect(checks).toHaveBeenCalledTimes(1);
     expect(archivedStickers.list).toHaveBeenCalledExactlyOnceWith({ chatId: 'group@g.us', afterMediaId: 'm0', limit: 200 });
-    expect(archivedStickers.download).toHaveBeenCalledWith('group@g.us', 'm1');
+    expect(archivedStickers.download).toHaveBeenCalledWith('group@g.us', 'm1', 'scope-1');
     expect(stageBuffer).toHaveBeenCalledExactlyOnceWith(
       { messageId: sticker.messageId, mimeType: 'image/webp', buffer: Buffer.from('RIFF') },
       { fallbackFilename: 'sticker.webp', maxBytes: 99 }
