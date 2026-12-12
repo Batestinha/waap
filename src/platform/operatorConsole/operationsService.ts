@@ -157,6 +157,7 @@ import { aiRoutingPreview } from './aiRoutingPreview';
 import { AssistantAccountsService } from './assistantAccountsService';
 import { ASSISTANT_SCOPE_LOCALITIES } from '../nlAssistant/aiRouting';
 import { logger } from '../logging/logger';
+import { requireReviewedUpdates } from './pluginUpdates';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { ScopeTransferConsole } from './scopeTransferConsole';
@@ -1943,11 +1944,16 @@ export class OperatorConsoleOperationsService {
     return policy;
   }
 
-  async updateAllPlugins() {
+  previewPluginUpdates() {
+    return this.pluginStore.previewUpdates();
+  }
+
+  async updateAllPlugins(body: unknown) {
+    const expected = requireReviewedUpdates(body);
     const actor = await this.ensureOperatorConsoleActorIdentityId();
     // Let the batch finish independently of the browser or its HTTP timeout.
     return new Promise<{ started: true }>((resolve, reject) => {
-      void this.pluginStore.updateAll('manual', actor, () => resolve({ started: true })).catch(error => {
+      void this.pluginStore.updateAll('manual', actor, () => resolve({ started: true }), expected).catch(error => {
         logger.warn({ error }, 'Manual plugin update batch failed');
         reject(error);
       });
@@ -2168,8 +2174,11 @@ export class OperatorConsoleOperationsService {
       }
       case 'crew.worker.duties':
         return this.crews.setDuties({ ...actionSchemas.crewWorkerDuties.parse(body), actor: this.crewActor });
-      case 'crew.worker.remove':
-        return this.crews.removeWorker({ ...actionSchemas.crewWorkerReason.parse(body), actor: this.crewActor });
+      case 'crew.worker.remove': {
+        const reviewed = z.object({ expectedRoster: z.array(z.string().trim().min(1)).min(1) }).safeParse(body);
+        if (!reviewed.success) throw httpError(428, 'Refresh the console and review this crew before removing a member.');
+        return this.crews.removeWorker({ ...actionSchemas.crewWorkerReason.parse(body), ...reviewed.data, actor: this.crewActor });
+      }
       case 'crew.employer.swap':
         return this.crews.swapEmployer({ ...actionSchemas.crewWorkerReason.parse(body), actor: this.crewActor });
       case 'crew.remove':

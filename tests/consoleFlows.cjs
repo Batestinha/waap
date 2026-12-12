@@ -66,10 +66,29 @@ async function run(browser,width,lang){
     if(/^(index.html|(?:assets\/index-[\w-]+|main)\.(js|css)|manifest.json|icons\/[\w.-]+)$/.test(f)&&fs.existsSync(dir+'/'+f))
       return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
+    let status=200;
+    if(key==='crew.worker.remove'){
+      const input=JSON.parse(req.postData());
+      if(input.expectedRoster?.join(',')==='b0,b1,b2'){
+        status=409;
+        payload={error:'The roster changed again.'};
+      }
+    }
+    if(key==='update-all'){
+      const plugin=fixtures['plugin-store'].plugins[2];
+      payload=[{pluginId:plugin.pluginId,name:plugin.name,from:plugin.installedVersion,to:plugin.latestCompatibleVersion,exempt:true}];
+      if(req.method()==='POST'){
+        const request=JSON.parse(req.postData());
+        if(JSON.stringify(request.expectedUpdates)!==JSON.stringify(payload)){
+          status=409;
+          payload={error:'Available updates changed. Review the new list before continuing.'};
+        }else payload={started:true};
+      }
+    }
     if(key==='operator-notifications'&&url.searchParams.get('q'))payload={...payload,notifications:[]};
-    if(req.method()!=='GET')writes.push({key,data:req.postData()});
+    if(req.method()!=='GET')writes.push({key,status,data:req.postData()});
     if(!payload)missing.add(f);
-    return req.respond({status:payload?200:404,contentType:'application/json',body:JSON.stringify(payload||{error:'Fixture omitted'})});
+    return req.respond({status:payload?status:404,contentType:'application/json',body:JSON.stringify(payload||{error:'Fixture omitted'})});
   });
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message.slice(0,200))});
   const wait=(ms=300)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -110,6 +129,10 @@ async function run(browser,width,lang){
   }
   if(process.env.EXTENDED){
     if(!baseline && width < 760){
+      assert(await page.$eval('.archive-order',select=>{
+        const text=select.querySelector('.ant-select-selection-item,.ant-select-content-value');
+        return text && text.clientWidth>0 && text.scrollWidth<=text.clientWidth+1;
+      }),'Selected order is clipped');
       await page.click('.history-toggle'); await wait();
       assert(await page.evaluate(()=>document.querySelector('.history-pagination form').offsetWidth));
       await shot('history');
@@ -147,6 +170,8 @@ async function run(browser,width,lang){
     await button('Remove and promote');
     assert.match(await shot('changed'),/roster changed/);
     assert.equal(await page.$eval('.ant-modal textarea',x=>x.value),'Membership review');
+    await button('Remove and promote');
+    assert.match(await page.evaluate(()=>document.body.innerText),/roster changed again/);
     workers.pop();
     await cancel();
   }
@@ -180,7 +205,7 @@ async function run(browser,width,lang){
     assert.match(empty,/No matching alerts/);
     await button('Clear filters');
     assert.equal(await page.$eval('.m-filter-search input',el=>el.value),'');
-    assert(!writes.some(x=>['crew.worker.remove','archive-policy','update-all'].includes(x.key)));
+    assert(!writes.some(x=>['crew.worker.remove','archive-policy','update-all'].includes(x.key)&&x.status===200));
   }
   }
   if(process.env.EXTENDED){

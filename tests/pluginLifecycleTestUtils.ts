@@ -43,6 +43,8 @@ export function createPluginDb(): TestPluginDb {
     permissions: [], roles: [], rolePermissions: [], roleAssignments: []
   };
   const db = {
+    // The store resolves the account context against crew settings. Fixtures start with no crews.
+    botSetting: { findUnique: vi.fn(async () => null) },
     whatsAppAccount: {
       findMany: vi.fn(async () => state.whatsAppAccounts)
     },

@@ -82,7 +82,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'crew.worker.remove',
-    title: 'Remove a worker',
+    title: 'Remove a crew member',
     description: "Take a bot out of its crew. Its own communities and settings are unchanged.",
     domain: 'accounts',
     commands: [],
@@ -95,6 +95,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       properties: {
         crewId: { type: 'string', min: 1, required: true },
         workerBindingId: { type: 'string', min: 1, required: true },
+        expectedRoster: { type: 'array', items: { type: 'string' }, required: true },
         reason: { type: 'string', min: 1, required: true },
         confirm: { type: 'boolean', required: true }
       }

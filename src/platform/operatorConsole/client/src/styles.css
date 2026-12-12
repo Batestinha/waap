@@ -4463,3 +4463,13 @@ a.m-row-main:hover strong, a.m-metric:hover .m-metric-label { color:var(--m-acce
   .whatsapp-web-floating-tools .native-ui-place-button.ant-btn { gap:2px; padding-inline:3px; }
   .whatsapp-web-floating-tools .whatsapp-web-mode-group { gap:2px; }
 }
+/* Give translated sort options a full line. Keep the pager behind History on small screens. */
+@media (max-width: 460px) {
+  .conversation-history .topomare-archive .archive-reading .history-toolbar { flex-wrap:wrap; }
+  .conversation-history .topomare-archive .archive-reading .history-actions { flex-basis:100%; }
+  .conversation-history:has(.history-pagination) .history-toggle.ant-btn {
+    right:8px; top:6px; height:32px; transform:none;
+  }
+  .conversation-history:not(.history-expanded) .topomare-archive .archive-reading .history-pagination { display:none; }
+  .conversation-history.history-expanded .topomare-archive .archive-reading .history-pagination { margin-top:0; }
+}

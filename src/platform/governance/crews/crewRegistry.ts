@@ -361,9 +361,14 @@ export class CrewRegistry {
     });
   }
 
-  removeWorker(input: { crewId: string; workerBindingId: string; reason: string; actor: string }) {
+  removeWorker(input: { crewId: string; workerBindingId: string; expectedRoster: string[]; reason: string; actor: string }) {
     return this.change('runtime.crew.worker_removed', input.actor, (document) => {
-      const crew = this.requireCrew(document, input.crewId);
+      const crew = document.crews.find(row => row.id === input.crewId);
+      const roster = crew && [crew.employerBindingId, ...crew.workers.map(worker => worker.bindingId)];
+      if (!crew || !roster || roster.length !== input.expectedRoster.length ||
+          roster.some((id, index) => id !== input.expectedRoster[index])) {
+        throw new CrewError('The roster changed. Review the current members before removing a bot.');
+      }
       if (crew.employerBindingId === input.workerBindingId) {
         const next = crew.workers.shift();
         if (next) crew.employerBindingId = next.bindingId;

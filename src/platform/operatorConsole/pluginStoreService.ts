@@ -1,5 +1,5 @@
 import { crewPluginDataHome } from '../governance/crews/crewPluginData';
-import type { PluginUpdateResult } from './types';
+import type { PluginUpdateResult, ReviewedPluginUpdate } from './types';
 import { PluginUpdates, withPluginUpdateLock } from './pluginUpdates';
 import { loadConsolePluginSource } from './consolePluginSource';
 import {
@@ -444,21 +444,28 @@ export class PluginStoreService {
     });
   }
 
-  async updateAll(mode: PluginUpdateResult['mode'], actorIdentityId: string, started?: () => void): Promise<PluginUpdateResult> {
+  private async updateCandidates() {
+    const store = await this.getStore();
+    if (store.registries.some(r => r.enabled) && !store.registries.some(r => r.enabled && r.ok)) {
+      throw new Error('Neither WABS nor another enabled plugin source could be reached. Check Sources and retry.');
+    }
+    return store.plugins;
+  }
+
+  previewUpdates() {
+    return this.updates.preview(() => this.updateCandidates());
+  }
+
+  async updateAll(mode: PluginUpdateResult['mode'], actorIdentityId: string, started?: () => void,
+    expected?: ReviewedPluginUpdate[]): Promise<PluginUpdateResult> {
     let manager: PluginManager | undefined;
-    return this.updates.run(mode, async () => {
-      const store = await this.getStore();
-      if (store.registries.some(r => r.enabled) && !store.registries.some(r => r.enabled && r.ok)) {
-        throw new Error('Neither WABS nor another enabled plugin source could be reached. Check Sources and retry.');
-      }
-      return store.plugins;
-    }, async (pluginId, version, check) => {
+    return this.updates.run(mode, () => this.updateCandidates(), async (pluginId, version, check) => {
       // A trailing grace period coalesces successive inventory revisions, even if the batch exits early.
       manager ??= await this.createPluginManager(undefined, 30_000);
       const result = await manager.update(pluginId, version, actorIdentityId, check);
       await this.auditOperatorConsole('plugin.updated', { pluginId, version, mode, result }, undefined, actorIdentityId,
         mode === 'automatic' ? 'operator-console-machine' : 'operator-console');
-    }, started);
+    }, started, expected);
   }
 
   async remove(pluginId: string, actorIdentityId: string, force?: boolean | undefined, purgeData?: boolean | undefined) {

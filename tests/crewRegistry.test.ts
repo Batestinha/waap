@@ -53,6 +53,28 @@ function fakeDb(input: {
 const actor = 'operator-console:test';
 
 describe('CrewRegistry', () => {
+  it('compares the ordered roster inside the removal transaction before promotion or dissolution', async () => {
+    const { db, settings } = fakeDb();
+    const audit = { record: vi.fn(async () => undefined) };
+    const crews = new CrewRegistry(db as never, audit);
+    const { crewId } = await crews.create({ employerBindingId: MAG, actor });
+    await crews.addWorker({ crewId, workerBindingId: GIZ, actor });
+    await crews.addWorker({ crewId, workerBindingId: TB1, actor });
+    const remove = (workerBindingId: string, expectedRoster: string[]) =>
+      crews.removeWorker({ crewId, workerBindingId, expectedRoster, reason: 'Reviewed change', actor });
+    const before = JSON.stringify(settings.get(CREWS_SETTING_KEY));
+    for (const stale of [[MAG, TB1, GIZ], [MAG, GIZ], [TB1, MAG, GIZ], [MAG]]) {
+      await expect(remove(MAG, stale)).rejects.toMatchObject({statusCode:409});
+    }
+    expect(JSON.stringify(settings.get(CREWS_SETTING_KEY))).toEqual(before);
+    expect(audit.record).toHaveBeenCalledTimes(3);
+    await remove(MAG, [MAG, GIZ, TB1]);
+    expect(parseCrewDocument(settings.get(CREWS_SETTING_KEY)).crews[0]?.employerBindingId).toBe(GIZ);
+    await remove(TB1, [GIZ, TB1]);
+    await remove(GIZ, [GIZ]);
+    expect(parseCrewDocument(settings.get(CREWS_SETTING_KEY)).crews).toEqual([]);
+  });
+
   it('creates a crew, adds a standby worker and audits each change', async () => {
     const { db, settings } = fakeDb();
     const audit = { record: vi.fn(async (_input: { action: string }) => undefined) };
