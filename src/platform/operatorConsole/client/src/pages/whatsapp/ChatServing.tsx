@@ -1,9 +1,9 @@
-import type { ReactElement } from 'react';
-import { Link } from 'react-router-dom';
-import { Alert, Descriptions, Empty, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd';
+import { useState, type ReactElement } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { Alert, Descriptions, Empty, Select, Button, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd';
 import { Bot, FlaskConical, KeyRound, Languages, Network, Puzzle } from 'lucide-react';
 import { withQueryParams } from '../../api/client';
-import { useDirectoryRead } from '../../app/hooks';
+import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import type { WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
 import type { ChatServing, ServingCrew, ServingMember, ServingProfile } from '../../../../chatServingContract';
 import type { ChatSurfaceSettingsSection } from '../../../../chatSurfacesContract';
@@ -190,17 +190,43 @@ export function wabpSettingsPages(props: {
 }
 
 /** Plugin settings sections (R2): read-only rows the plugin reports, in the Plugins block or inside a native page. */
-export function pluginSettingsPages(sections: ChatSurfaceSettingsSection[]): WhatsAppInfoPage[] {
+type SurfaceSettingsContext = { runtimeBindingId: string; chatId: string; returnTo: string; refreshKey: number; onAuthLost: () => void };
+
+export function pluginSettingsPages(sections: ChatSurfaceSettingsSection[], context: SurfaceSettingsContext): WhatsAppInfoPage[] {
   return [...sections].sort((a, b) => a.order - b.order || a.pluginName.localeCompare(b.pluginName)).map(section => ({
     id: `plugin-${section.pluginId}-${section.id}`, title: section.title, icon: Puzzle, origin: 'plugin' as const, pluginName: section.pluginName,
     ...(section.placement === 'own' ? {} : { joins: section.placement }),
-    detail: section.rows[0] ? section.rows[0].value : undefined,
-    content: <div className="plugin-settings-section">
+    detail: section.summary ?? section.rows[0]?.value,
+    ...(section.href ? { href: withQueryParams(section.href, { returnTo: context.returnTo }) } : {}),
+    content: <PluginSettingsContent key={`${context.runtimeBindingId}:${context.chatId}:${section.pluginId}:${section.id}:${section.detail?.contextKey}`}
+      section={section} context={context} />
+  }));
+}
+
+function PluginSettingsContent({ section, context }: { section: ChatSurfaceSettingsSection; context: SurfaceSettingsContext }) {
+  const location = useLocation();
+  const [picked, setPicked] = useState('');
+  const choices = section.contextChoices ?? [];
+  const selected = choices.find(choice => choice.key === picked) ?? choices.find(choice => choice.key === section.detail?.contextKey) ?? (choices.length === 1 ? choices[0] : undefined);
+  const state = useOptionalPageData<{ summary?: string; rows: ChatSurfaceSettingsSection['rows'] }>(section.detail && selected
+    ? withQueryParams('/api/v1/operator-console/chat-surfaces/detail', {
+      ...section.detail, contextKey: selected.key, runtimeBindingId: context.runtimeBindingId, chatId: context.chatId
+    }) : null, context.refreshKey, context.onAuthLost);
+  const links = selected?.links ?? section.links ?? [];
+  const rows = state.data?.rows ?? section.rows;
+  return <div className="plugin-settings-section">
+      {choices.length > 1 ? <Select aria-label="Community or Bot Profile" placeholder="Choose a community or Bot Profile"
+        className="full-width" optionFilterProp="label" showSearch value={selected?.key ?? null}
+        options={choices.map(choice => ({ value: choice.key, label: choice.label }))} onChange={setPicked} /> : null}
+      {state.loading ? <Spin /> : null}
+      {state.error ? <Alert showIcon type="error" message="Plugin details are unavailable" description={state.error}
+        action={<Button onClick={state.reload}>Retry</Button>} /> : null}
+      {state.data?.summary ? <Typography.Paragraph>{state.data.summary}</Typography.Paragraph> : null}
       {section.description ? <Typography.Paragraph type="secondary">{section.description}</Typography.Paragraph> : null}
-      <dl className="plugin-settings-rows">{section.rows.map(row => <div key={row.label}>
+      <dl className="plugin-settings-rows">{rows.map((row, index) => <div key={row.label + index}>
         <dt>{row.label}</dt><dd>{row.value}{row.hint ? <small>{row.hint}</small> : null}</dd>
       </div>)}</dl>
-      {section.links?.length ? <Space wrap>{section.links.map(link => <Link key={link.href} to={link.href}>{link.label}</Link>)}</Space> : null}
-    </div>
-  }));
+      {links.length ? <Space wrap>{links.map(link => <Link key={link.href} data-chat-return={section.id + link.href}
+        to={withQueryParams(link.href, { returnTo: location.pathname + location.search })}>{link.label}</Link>)}</Space> : null}
+    </div>;
 }

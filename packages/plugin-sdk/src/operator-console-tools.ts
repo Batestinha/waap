@@ -38,4 +38,60 @@ export interface ConsoleToolContext {
   targetId: string;
   profileId: string;
   domainId: string;
+  /** Stable member identity resolved by the host for contextual person reads. */
+  identityId?: string;
 }
+
+const chatTarget = z.enum(['community', 'group', 'person']);
+export const chatSettingsPlacementSchema = z.enum(['profile', 'members', 'permissions', 'invite', 'chat-settings', 'contact', 'own']);
+export const chatComposerIconSchema = z.enum(['calendar', 'cloud-sun', 'newspaper', 'list-checks', 'map-pin', 'sparkles', 'file-text', 'bell', 'puzzle']);
+
+export const chatSettingsSectionSchema = z.object({
+  id: contributionId, title: label, targets: z.array(chatTarget).min(1).refine(unique),
+  placement: chatSettingsPlacementSchema, order: z.number().int().default(100),
+  stateOperation: readOperation, toolId: contributionId.optional(), profileLink: z.boolean().optional()
+}).strict();
+
+const draftFieldSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('string'), label, required: z.boolean().optional(), max: z.number().int().positive().max(8000).optional() }).strict(),
+  z.object({ type: z.literal('enum'), label, required: z.boolean().optional(),
+    enum: z.array(z.object({ value: z.string().min(1).max(160), label }).strict()).min(1).max(100)
+      .refine(options => unique(options.map(option => option.value)))}).strict()
+]);
+export const chatComposerToolSchema = z.object({
+  id: contributionId, label, description: z.string().max(300).optional(), icon: chatComposerIconSchema,
+  targets: z.array(chatTarget).min(1).refine(unique), draftKind: z.enum(['text', 'event', 'poll', 'location']),
+  fields: z.record(contributionId, draftFieldSchema).refine(fields => Object.keys(fields).length <= 16),
+  prepareOperation: readOperation,
+  optionsOperation: readOperation.optional()
+}).strict();
+
+export const chatComposerOptionsSchema = z.object({
+  choices: z.record(contributionId, z.array(z.object({ value: z.string().min(1).max(160), label }).strict()).max(100)
+    .refine(options => unique(options.map(option => option.value)))),
+  defaults: z.record(contributionId, z.string().max(8000)).optional()
+}).strict();
+
+export const chatSettingsSummarySchema = z.object({
+  summary: z.string().trim().min(1).max(200).optional(),
+  rows: z.array(z.object({ label, value: z.string().trim().min(1).max(1000), hint: z.string().max(500).optional() }).strict()).max(32)
+}).strict();
+
+export const chatComposerDraftResultSchema = z.object({
+  draft: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('text'), text: z.string().min(1).max(8000) }).strict(),
+    z.object({ kind: z.literal('poll'), question: z.string().trim().min(1).max(1000),
+      options: z.array(z.string().trim().min(1).max(100)).min(2).max(12).refine(unique), multipleAnswers: z.boolean().optional() }).strict(),
+    z.object({ kind: z.literal('event'), title: z.string().trim().min(1).max(1000), startsAt: z.string().datetime({ offset: true }),
+      endsAt: z.string().datetime({ offset: true }).optional(), description: z.string().max(5000).optional(), location: z.string().max(1000).optional() }).strict(),
+    z.object({ kind: z.literal('location'), latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), name: z.string().max(200).optional() }).strict()
+  ]),
+  note: z.string().max(500).optional()
+}).strict().refine(({draft}) => draft.kind !== 'event' || !draft.endsAt || Date.parse(draft.endsAt) > Date.parse(draft.startsAt),
+  'An event must end after it starts.');
+
+export type ChatSettingsSection = z.input<typeof chatSettingsSectionSchema>;
+export type ChatSettingsSummary = z.infer<typeof chatSettingsSummarySchema>;
+export type ChatComposerTool = z.input<typeof chatComposerToolSchema>;
+export type ChatComposerOptions = z.infer<typeof chatComposerOptionsSchema>;
+export type ChatComposerDraftResult = z.infer<typeof chatComposerDraftResultSchema>;

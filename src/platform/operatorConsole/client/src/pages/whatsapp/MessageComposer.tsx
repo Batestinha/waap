@@ -3,7 +3,7 @@ import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Checkbox, Collapse, Dropdown, Form, Input, InputNumber, Popover, Segmented, Select, Space, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Modal, Checkbox, Collapse, Dropdown, Form, Input, InputNumber, Popover, Segmented, Select, Space, Tag, Typography } from 'antd';
 import { Mic, Square, Send, Upload, Paperclip, Smile, MoreHorizontal, X, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from 'lucide-react';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { WhatsAppText, whatsAppPlainText } from '@topomare/archive-ui';
@@ -31,11 +31,12 @@ import { NativeActionsPanel } from './NativeActionsPanel';
 import { PluginComposerTool } from './PluginComposerTool';
 import type { ChatSurfaceComposerTool, ComposerDraft } from '../../../../chatSurfacesContract';
 
-export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string}):ReactElement {
+export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;onAuthLost?:()=>void}):ReactElement {
   const {message} = App.useApp();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
   const [eventEnds,setEventEnds]=useState('');
+  const [eventLocation,setEventLocation]=useState('');
   const [eventDescription,setEventDescription]=useState('');
   const [kind,setKind] = useState('text');
   const [replyContext,setReplyContext]=useState<ReplySelection|null>(null);
@@ -73,14 +74,14 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const request = useRef<{body:string;id:string}|null>(null);
   const activeKey = useRef(key);activeKey.current = key;
 
-  const draftSnapshot=useRef({kind,eventStarts,eventEnds,eventDescription,replyTo,replyContext,text,mentions,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment});
-  draftSnapshot.current={kind,eventStarts,eventEnds,eventDescription,replyTo,replyContext,text,mentions,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment};
+  const draftSnapshot=useRef({kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment});
+  draftSnapshot.current={kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment};
   useEffect(()=>{const generation=sessionDrafts.generation();return ()=>sessionDrafts.save(key,draftSnapshot.current,generation);},[key]);
   useOperatorDraftActivity({focused:false,dirty:Boolean(text || attachment),saving:busy});
   useEffect(() => {
-    setRecording(false);if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track=>track.stop());setEventStarts('');setEventEnds('');setEventDescription('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setText(sessionDrafts.get(key));setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
+    setRecording(false);if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track=>track.stop());setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setText(sessionDrafts.get(key));setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
     const saved=sessionDrafts.read<typeof draftSnapshot.current>(key);
-    if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setText(saved.text);setMentions(saved.mentions);setMentionAll(saved.mentionAll);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
+    if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setEventLocation(saved.eventLocation??'');setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setText(saved.text);setMentions(saved.mentions);setMentionAll(saved.mentionAll);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
     activeKey.current = key;
     setRetrySend(false);
     const controller = new AbortController();
@@ -113,20 +114,59 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setReplyTo(props.reply.messageId);setReplyContext(props.reply);setKind('text');props.onReplyConsumed?.();
   },[props.reply?.messageId,key]);
   const updateText = (value:string) => {setRetrySend(false);setText(value);sessionDrafts.set(key,value);};
-  const [pluginTool,setPluginTool]=useState<ChatSurfaceComposerTool|null>(null);
-  useEffect(()=>setPluginTool(null),[key]);
-  // A plugin tool's draft goes into the message box as one of its own kinds; the operator still reviews and sends it.
-  const useDraft = (draft:ComposerDraft) => {
-    const local = (iso:string) => {const date=new Date(iso);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);};
-    setAttachment(null);setPackAttachments([]);
-    if(draft.kind==='poll'){setKind('poll');updateText(draft.question);setOptions(draft.options);setMultipleAnswers(Boolean(draft.multipleAnswers));}
-    else if(draft.kind==='event'){setKind('event');updateText(draft.title);setEventStarts(local(draft.startsAt));setEventEnds(draft.endsAt?local(draft.endsAt):'');setEventDescription(draft.description??'');}
-    else if(draft.kind==='location'){setKind('location');updateText(draft.name??'');setLatitude(draft.latitude);setLongitude(draft.longitude);}
-    else {setKind('text');updateText(draft.text);}
-    setPluginTool(null);textArea.current?.focus();
+  const availableTools = capability?.canSend ? (props.pluginTools ?? []).filter(tool =>
+    capability.messageKinds.includes(tool.draftKind ?? 'text')) : [];
+  const identifyTool = (tool: ChatSurfaceComposerTool) => JSON.stringify([tool.pluginId, tool.id, tool.contextKey, tool.contextChoices, tool.input]);
+  const [pluginToolKey, setPluginToolKey] = useState('');
+  const [replacement, setReplacement] = useState<{ draft: ComposerDraft; toolKey: string } | null>(null);
+  const pluginTool = availableTools.find(tool => identifyTool(tool) === pluginToolKey);
+  useEffect(() => {
+    if (!pluginTool) {
+      setPluginToolKey('');
+      setReplacement(null);
+    }
+  }, [pluginTool]);
+  const useDraft = (draft: ComposerDraft) => {
+    const local = (iso: string) => {
+      const date = new Date(iso);
+      return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    };
+    setAttachment(null);
+    setPackAttachments([]);
+    setOptions([]);
+    setReplyTo(undefined);
+    setReplyContext(null);
+    setMentions([]);
+    setMentionAll(false);
+    setVoice(false);
+    setViewOnce(false);
+    setGif(false);
+    setKind(draft.kind);
+    if (draft.kind === 'poll') {
+      updateText(draft.question);
+      setOptions(draft.options);
+      setMultipleAnswers(Boolean(draft.multipleAnswers));
+    } else if (draft.kind === 'event') {
+      updateText(draft.title);
+      setEventStarts(local(draft.startsAt));
+      setEventEnds(draft.endsAt ? local(draft.endsAt) : '');
+      setEventDescription(draft.description ?? '');
+      setEventLocation(draft.location ?? '');
+    } else if (draft.kind === 'location') {
+      updateText(draft.name ?? '');
+      setLatitude(draft.latitude);
+      setLongitude(draft.longitude);
+    } else updateText(draft.text);
+    setPluginToolKey('');
+    setReplacement(null);
+    requestAnimationFrame(() => textArea.current?.focus());
   };
-  const pluginPanel = pluginTool ? <PluginComposerTool tool={pluginTool} runtimeBindingId={props.runtimeBindingId} chatId={props.chatId}
-    {...(props.senderName ? {senderName:props.senderName} : {})} onClose={()=>setPluginTool(null)} onUse={useDraft}/> : null;
+  const pluginPanel = pluginTool ? <PluginComposerTool key={pluginToolKey} tool={pluginTool} runtimeBindingId={props.runtimeBindingId} chatId={props.chatId}
+    {...(props.senderName ? { senderName: props.senderName } : {})} onAuthLost={props.onAuthLost ?? (() => {})} onClose={() => setPluginToolKey('')}
+    onUse={draft => {
+      if (text.trim() || kind !== 'text' || attachment || packAttachments.length || replyTo) setReplacement({ draft, toolKey: pluginToolKey });
+      else useDraft(draft);
+    }} /> : null;
   // WhatsApp formats text and captions itself; the composer only edits the markers.
   const formattable = kind === 'text' || kind === 'media' || kind === 'document';
   const format = (choice:ComposerFormat) => {
@@ -176,13 +216,13 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setRetrySend(false);
     if(kind==='event'&&(!Number.isFinite(Date.parse(eventStarts))||Boolean(eventEnds&&(!Number.isFinite(Date.parse(eventEnds))||Date.parse(eventEnds)<=Date.parse(eventStarts))))){setFailure('Choose valid event start and end times.');return;}
     const content = kind === 'text' ? {kind,text,mentionedWids:mentions,mentionAll,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {})} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {}),...(kind !== 'sticker' && text ? {caption:text} : {})}
-      : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:options};
+      : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,location:eventLocation,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:options};
     const fingerprint=JSON.stringify({key,content});
     if(request.current?.body !== fingerprint)request.current={body:fingerprint,id:crypto.randomUUID()};
     setBusy(true);setFailure('');
     try {
       await api('/api/v1/whatsapp/messages',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,requestId:request.current.id,content}});
-      if(activeKey.current === startedKey){updateText('');setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);request.current=null;props.onQueued?.();message.success('Message queued. Delivery status appears below.');}
+      if(activeKey.current === startedKey){updateText('');setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);request.current=null;props.onQueued?.();message.success('Message queued. Delivery status appears below.');}
     } catch(error) {if(activeKey.current === startedKey){setFailure(errorMessage(error));setRetrySend(true);}} finally {setBusy(false);}
   };
   const capabilityAlert = capabilityError && <Alert showIcon type="warning"
@@ -211,15 +251,20 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}
       {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={()=>fileInput.current?.click()}>Choose file</Button>)}
       {kind==='poll'&&<><StringListInput value={options} onChange={setOptions} placeholder="Poll option"/><Checkbox checked={multipleAnswers} onChange={event=>setMultipleAnswers(event.target.checked)}>Allow multiple answers</Checkbox></>}
-      {kind==='event'&&<Space direction="vertical" className="full-width"><label>Starts ({Intl.DateTimeFormat().resolvedOptions().timeZone})<Input type="datetime-local" aria-label="Event start" value={eventStarts} onChange={event=>setEventStarts(event.target.value)}/></label><label>Ends (optional)<Input type="datetime-local" aria-label="Event end" value={eventEnds} onChange={event=>setEventEnds(event.target.value)}/></label><Input.TextArea aria-label="Event description" placeholder="Description (optional)" value={eventDescription} onChange={event=>setEventDescription(event.target.value)}/></Space>}
+      {kind==='event'&&<Space direction="vertical" className="full-width"><label>Starts ({Intl.DateTimeFormat().resolvedOptions().timeZone})<Input type="datetime-local" aria-label="Event start" value={eventStarts} onChange={event=>setEventStarts(event.target.value)}/></label><label>Ends (optional)<Input type="datetime-local" aria-label="Event end" value={eventEnds} onChange={event=>setEventEnds(event.target.value)}/></label><Input aria-label="Event location" placeholder="Location (optional)" value={eventLocation} onChange={event=>setEventLocation(event.target.value)}/><Input.TextArea aria-label="Event description" placeholder="Description (optional)" value={eventDescription} onChange={event=>setEventDescription(event.target.value)}/></Space>}
       {kind==='location'&&<Space wrap><InputNumber aria-label="Latitude" placeholder="Latitude" min={-90} max={90} value={latitude} onChange={setLatitude}/><InputNumber aria-label="Longitude" placeholder="Longitude" min={-180} max={180} value={longitude} onChange={setLongitude}/></Space>}
       {kind==='contacts'&&<Space wrap><Input aria-label="Contact name" placeholder="Contact name" value={cardName} onChange={event=>setCardName(event.target.value)}/><Input aria-label="Contact number" placeholder="Number" value={cardPhone} onChange={event=>setCardPhone(event.target.value)}/><Button disabled={!cardName.trim()||!cardPhone.replace(/\D/g,'')} onClick={()=>{setOptions(old=>[...old,`BEGIN:VCARD\nVERSION:3.0\nFN:${cardName.replace(/[\r\n;:\\]/g,' ')}\nTEL;TYPE=CELL:+${cardPhone.replace(/\D/g,'')}\nEND:VCARD`]);setCardName('');setCardPhone('');}}>Add contact</Button>{options.map((card,index)=><Tag closable key={index} onClose={()=>setOptions(old=>old.filter((_,i)=>i!==index))}>{card.split('\n').find(line=>line.startsWith('FN:'))?.slice(3)??'Contact'}</Tag>)}</Space>}
     </div>}
     <input hidden ref={fileInput} type="file" multiple={kind==='sticker-pack'} accept={fileAccept} capture={camera?'environment':undefined} onChange={event=>{const files=Array.from(event.target.files??[]);void (async()=>{for(const file of files.slice(0,kind==='sticker-pack'?Math.max(0,60-packAttachments.length):1))await upload(file);})();event.target.value='';}}/>
     {pluginPanel}
+    <Modal title="Replace the current draft?" open={Boolean(pluginTool && replacement?.toolKey === pluginToolKey)}
+      okText="Replace draft" onCancel={() => setReplacement(null)}
+      onOk={() => { if (pluginTool && replacement?.toolKey === pluginToolKey) useDraft(replacement.draft); }}>
+      <p>The prepared draft will replace the text, reply and attachments in the message box.</p>
+    </Modal>
     <div className="whatsapp-composer-bar">
       <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()} attachments={{items:capability?.attachmentControls??[],choose:chooseAttachment,disabled:busy}}
-        plugins={props.pluginTools?.length ? {tools:props.pluginTools,choose:setPluginTool} : undefined}/>
+        plugins={availableTools.length ? {tools:availableTools,choose:tool => setPluginToolKey(identifyTool(tool))} : undefined}/>
       <Popover open={picker} onOpenChange={setPicker} trigger="click" placement="topLeft" content={<div className="composer-picker"><Segmented value={pickerTab} onChange={setPickerTab} options={[{value:'emoji',label:'Emoji'},{value:'gif',label:'GIF'},{value:'stickers',label:'Stickers'}]}/>{pickerTab==='stickers'?<FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={favorite}/>:pickerTab==='gif'?<div className="composer-gif-upload"><p>Choose a GIF or short video.</p><Button onClick={()=>{chooseAttachment('media');setGif(true);setPicker(false);}}>Upload GIF or video</Button></div>:<div className="composer-emoji-grid">{['😀','😃','😄','😁','😂','🤣','😊','😍','🥰','😘','😎','🤔','😮','😢','😭','😡','👍','👎','👏','🙏','💪','❤️','🔥','🎉','✅','🤝','👀','🙌','🧗','🏔️','☀️','🌧️'].map(emoji=><button type="button" aria-label={`Insert ${emoji}`} key={emoji} onClick={()=>updateText(text+emoji)}>{emoji}</button>)}</div>}</div>}><Button type="text" aria-label="Emoji, GIFs and stickers" icon={<Smile size={22}/>}/></Popover>
       <Input.TextArea ref={textArea} aria-label={kind==='poll'?'Poll question':kind==='sticker-pack'?'Sticker pack name':'Message'} placeholder={recording?'Recording…':kind==='poll'?'Ask a question':kind==='sticker'?'Sticker selected':kind==='sticker-pack'?'Sticker pack name':kind==='event'?'Event title':'Type a message'} autoSize={{minRows:1,maxRows:6}} disabled={busy||recording||kind==='sticker'||kind==='contacts'} value={text} onChange={event=>updateText(event.target.value)} onKeyDown={event=>{if(formatShortcut(event))return;if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&kind==='text'&&text.trim()){event.preventDefault();if(!busy&&capability?.canSend)void submit();}}}/>
       <Popover trigger="click" placement="topRight" content={<Space direction="vertical" style={{maxWidth:320}}>{formattable&&!recording?formatBar:null}{capability?.mentionOptions?.length?<><StringListInput value={mentions} options={capability.mentionOptions} mode="multiple" placeholder="Mention group members" onChange={setMentions}/><Checkbox checked={mentionAll} onChange={event=>setMentionAll(event.target.checked)}>Mention all</Checkbox></>:null}{kind==='media'&&attachment?.mimeType.startsWith('video/')?<Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox>:null}{kind==='media'&&/^(image|video)\//.test(attachment?.mimeType??'')?<Checkbox checked={viewOnce} onChange={event=>setViewOnce(event.target.checked)}>View once</Checkbox>:null}{delivery.slice(0,5).map(row=><span key={row.id}>{row.status}{row.lastError?` · ${row.lastError}`:''}</span>)}</Space>}><Button type="text" aria-label="Message options" icon={<MoreHorizontal size={20}/>}/></Popover>

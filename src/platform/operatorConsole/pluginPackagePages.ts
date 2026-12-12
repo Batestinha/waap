@@ -10,6 +10,10 @@ import type {
 const PLUGIN_NAV_GROUP = { id: 'bot', label: 'Bot', order: 30, icon: 'bot' as const };
 const PLUGIN_NAV_SECTION = { id: 'plugins', label: 'Plugins', order: 50, icon: 'plugins' as const };
 
+export function pluginToolPath(pluginId: string, toolId: string): string {
+  return `/plugins/${encodeURIComponent(pluginId)}/tools/${encodeURIComponent(toolId)}`;
+}
+
 export function pluginPackageModuleManifest(input: {
   pluginId: string;
   pluginName: string;
@@ -47,7 +51,7 @@ export function pluginPackageModuleManifest(input: {
     const controlIds = tool.panelIds.map(id => `plugin.${input.pluginId}.${id}`);
     pages.push({
       id: `plugin.${input.pluginId}.tool.${tool.id}`, title: tool.label, navLabel: tool.label,
-      description: input.pluginName, path: `/plugins/${input.pluginId}/tools/${tool.id}`, navHidden: true,
+      description: input.pluginName, path: pluginToolPath(input.pluginId, tool.id), navHidden: true,
       apiPath: '/api/v1/operator-console/controls', renderer: 'pluginTool', order: 110,
       rendererOptions: { pluginId: input.pluginId, toolId: tool.id, targets: tool.targets, controlIds,
         queues: metadata.workQueues?.filter(queue => queue.toolId === tool.id) ?? [] },

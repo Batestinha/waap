@@ -475,6 +475,15 @@ export const pluginPackageManifestSchema = z.object({
       }
     }
   }
+  for (const contribution of [
+    ...(manifest.operatorConsole.chatSettings ?? []).map(section => section.stateOperation),
+    ...(manifest.operatorConsole.chatComposer ?? []).flatMap(tool => [tool.prepareOperation, ...(tool.optionsOperation ? [tool.optionsOperation] : [])])
+  ]) {
+    if (!manifest.consoleOperations.some(op => op.operationId === `${manifest.pluginId}.${contribution}`
+      && op.access === 'read' && op.authorization === 'operator')) {
+      ctx.addIssue({ code: 'custom', message: 'A chat contribution must reference its own operator read operation.', path: ['operatorConsole'] });
+    }
+  }
   for (const [index, panel] of manifest.operatorConsole.panels.entries()) {
     for (const problem of pluginPanelProblems(manifest, panel)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem, path: ['operatorConsole', 'panels', index] });

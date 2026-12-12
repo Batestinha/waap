@@ -103,9 +103,9 @@ function capabilityFixture(access: 'read' | 'mutation' = 'mutation', authorizati
   };
   const updatedAt = new Date('2026-09-12T12:00:00Z');
   const db = {
-    botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
-      where.id === 'owned-scope' && where.whatsAppAccountId === 'account-fixture'
-        ? { id: where.id, whatsAppAccountId: where.whatsAppAccountId, parentScopeId: null, timezone: 'Europe/Lisbon' } : null) },
+    botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; OR: Array<{ whatsAppAccountId?: string }> } }) =>
+      where.id === 'owned-scope' && where.OR.some(filter => filter.whatsAppAccountId === 'account-fixture')
+        ? { id: where.id, whatsAppAccountId: 'account-fixture', parentScopeId: null, timezone: 'Europe/Lisbon' } : null) },
     pluginInstance: {
       findUnique: vi.fn(async () => ({ id: 'instance-fixture', updatedAt,
         configJson: { title: 'Previous', timezone: 'Asia/Tokyo' } })),
@@ -153,7 +153,7 @@ it('binds configuration CAS to its account, plugin and unchanged revision while 
       { title: 'Changed', timezone: 'invalid-legacy-input' })).resolves.toEqual({ count: 1 });
     expect(f.db.pluginInstance.updateMany).toHaveBeenCalledWith({
       where: { id: 'instance-fixture', pluginId: 'fixture.garden', botProfileId: 'owned-scope', updatedAt: f.updatedAt,
-        botProfile: { whatsAppAccountId: 'account-fixture' } },
+        botProfile: { OR: [{ whatsAppAccountId: 'account-fixture' }, { kind: { not: 'GLOBAL' } }] } },
       data: { configJson: { title: 'Changed', timezone: 'Asia/Tokyo' } }
     });
     await expect(f.context.clockFor('owned-scope')).resolves.toMatchObject({ timezone: 'Europe/Lisbon' });

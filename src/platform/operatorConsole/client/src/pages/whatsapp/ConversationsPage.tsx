@@ -5,7 +5,7 @@ import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Alert, App, AutoComplete, Button, Dropdown, Input, List, Select, Space, Typography } from 'antd';
 import { ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -229,6 +229,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     return () => { active = false; window.removeEventListener('message', openForm); };
   }, [chatId, reader, loadMessageMenu, message]);
 
+  const location = useLocation();
   // Plugin surfaces follow the profile of the bot that sends here (R2).
   const surfaceBot = sendAs || reader;
   const surfaces = useOptionalPageData<ChatSurfaces>(surfaceBot && selected && !selected.former
@@ -267,7 +268,10 @@ export function ConversationsPage(props: RoutedPageProps) {
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filterChips = asArray(options.conversationFilters).map(asRecord).map(item => ({ id: stringValue(item.id), label: stringValue(item.label) }));
   const extraPages = selected ? [...wabpSettingsPages({ chatId, kind: selected.kind, crewId, bindingId: employer, serving, paths,
-    refreshKey: props.refreshKey, onAuthLost: props.onAuthLost }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [])] : [];
+    refreshKey: props.refreshKey, onAuthLost: props.onAuthLost }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [], {
+      runtimeBindingId: surfaceBot, chatId, returnTo: location.pathname + location.search,
+      refreshKey: props.refreshKey, onAuthLost: props.onAuthLost
+    })] : [];
   const title = selected ? readableChatTitle(selected.title, selected.id) : '';
   // Acting for the crew: with several bots, the operator picks which one creates or joins.
   const asBot = (key: string, label: string) => bots.length > 1
@@ -325,11 +329,13 @@ export function ConversationsPage(props: RoutedPageProps) {
                     {reason && <span className="sender-reason">{reason}</span>}</div>
                   <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact reply={reply} onReplyConsumed={() => setReply(null)}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
-                    pluginTools={surfaces.data?.composerTools ?? []} senderName={bots.find(bot => bot.bindingId === sendAs)?.name ?? ''}
+                    pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={bots.find(bot => bot.bindingId === sendAs)?.name ?? ''}
                     onQueued={() => { page.reload(); arrivals.notify(); }}/></>}
             </>}
           </section>
           <section hidden={!settingsOpen} role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
+            {surfaces.error ? <Alert showIcon type="warning" message="Chat plugin tools are unavailable"
+              action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
             {senders.length > 1 ? <Typography.Text type="secondary" className="conversation-settings-as">WhatsApp settings as {senderSwitch}</Typography.Text> : null}
             {selected.kind === 'personal'
               ? <ContactSettingsPanel runtimeBindingId={reader} chatId={chatId} label={title}
