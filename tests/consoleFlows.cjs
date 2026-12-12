@@ -129,6 +129,10 @@ async function run(browser,width,lang){
   }
   if(process.env.EXTENDED){
     if(!baseline && width < 760){
+      assert(await page.$eval('.archive-order',select=>{
+        const text=select.querySelector('.ant-select-selection-item,.ant-select-content-value');
+        return text && text.clientWidth>0 && text.scrollWidth<=text.clientWidth+1;
+      }),'Selected order is clipped');
       await page.click('.history-toggle'); await wait();
       assert(await page.evaluate(()=>document.querySelector('.history-pagination form').offsetWidth));
       await shot('history');
