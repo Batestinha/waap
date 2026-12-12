@@ -344,7 +344,7 @@ export class FlowPromptManager {
       delivery = await this.dispatchDeliveryPlan(flowPrompt, plan, transport);
     } catch (error) {
       // A refused form or tap confirmation changes the step's own mode, which only the flow engine owns.
-      if (!isNativePresentationRefusedError(error) || (normalized.nativeSpec && normalized.nativeSpec.kind !== 'carousel')) throw error;
+      if (!isNativePresentationRefusedError(error) || requiresNativeMode(normalized.nativeSpec)) throw error;
       ({ flowPrompt, plan } = await this.replaceRefusedNativePlan(flowPrompt, normalized, deliveryKey, transport, error));
       delivery = await this.dispatchDeliveryPlan(flowPrompt, plan, transport);
     }
@@ -697,7 +697,8 @@ export class FlowPromptManager {
     }, select: { nativeStanzaId: true, deliveryPlanJson: true }, orderBy: { createdAt: 'desc' }, take: 10 });
     const matches = open.flatMap((prompt) => {
       const part = parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.primaryParts.find((p) => p.messageKind === 'native');
-      const fields = part?.messageKind === 'native' ? part.content.fields : undefined;
+      const fields = part?.messageKind === 'native' && part.content.prompt.kind === 'inline-form'
+        ? part.content.prompt.fields : undefined;
       return part && fields && prompt.nativeStanzaId && keys.every((key) => fields.some((field) => field.id === key))
         ? [{ fromMe: true, remoteChatId: part.chatId, stanzaId: prompt.nativeStanzaId }] : [];
     });
@@ -739,7 +740,7 @@ export class FlowPromptManager {
         (await this.identityAddresses.resolveStableIdentity(quoted.remoteChatId)).identityId !== chat.identityId) return invalid;
     }
     const selection = nativeReplySelection(part.content, incoming);
-    if (!selection) return invalid;
+    if (!selection || !isSelectionValid(parent, nativeSelectedOptions(parent, selection))) return invalid;
     const saved = await this.db.flowPrompt.updateMany({ where: {
       id: parent.id, status: { in: ['PENDING_DELIVERY','OPEN'] }, nativeReplyJson: { equals: Prisma.DbNull }
     }, data: { nativeReplyPending: true, nativeReplyJson: { ...selection, voterWid: voter.canonicalWid, voterIdentityId: voter.identityId } } });
@@ -756,10 +757,11 @@ export class FlowPromptManager {
     const prompt = await this.db.flowPrompt.findUnique({ where: { id } });
     if (!prompt?.nativeReplyPending || prompt.status !== 'OPEN') return { handled: true, locked: false, reason: 'already_closed' };
     const saved = savedFlowReply.parse(prompt.nativeReplyJson);
-    const option = readOptions(prompt).find(o => o.id === saved.optionId);
-    if (!option) throw new Error('Saved native reply has no matching prompt option.');
+    const selectedOptions = nativeSelectedOptions(prompt, saved);
+    if (!selectedOptions.length) throw new Error('Saved native reply has no matching prompt option.');
     return this.consumeSelection({ flowPrompt: prompt, voterIdentityId: saved.voterIdentityId, voterWid: saved.voterWid,
-      selectedOptions: [option], rawSelection: { ids: [option.id], names: [option.label], numbers: [option.number] },
+      selectedOptions, rawSelection: { ids: selectedOptions.map(option => option.id),
+        names: selectedOptions.map(option => option.label), numbers: selectedOptions.map(option => option.number) },
       source: 'native', transport });
   }
 
@@ -1190,6 +1192,7 @@ export class FlowPromptManager {
       return { handled: true, locked: false, reason: 'help_handled' };
     }
     const options = readOptions(message.flowPrompt);
+    if (isBackOnly(options)) return { handled: false };
     if (isSlashPrefixedReply(input.body) && hasFreeTextOption(options)) {
       return { handled: false };
     }
@@ -1300,6 +1303,7 @@ export class FlowPromptManager {
         continue;
       }
       const options = readOptions(message.flowPrompt);
+      if (isBackOnly(options)) continue;
       // A typed command is not an answer to a free-text prompt, nor to a menu that
       // opted in (help navigation): the command router gets it and the menu stays
       // open. Strict decisions such as confirmations keep owning their replies.
@@ -1973,6 +1977,21 @@ function isSelectionValid(flowPrompt: FlowPrompt, selectedOptions: FlowPromptOpt
   return selectionCount >= flowPrompt.minSelections && selectionCount <= (flowPrompt.maxSelections ?? selectionCount);
 }
 
+function nativeSelectedOptions(prompt: FlowPrompt, selection: { optionId: string; additionalOptionIds?: string[] | undefined }): FlowPromptOption[] {
+  const options = readOptions(prompt);
+  const selected = [selection.optionId, ...(selection.additionalOptionIds ?? [])]
+    .map(id => options.find(option => option.id === id));
+  return selected.every(option => option !== undefined) ? selected : [];
+}
+
+function isBackOnly(options: FlowPromptOption[]): boolean {
+  return options.length === 1 && options[0]?.control === 'back';
+}
+
+function requiresNativeMode(spec: HostFlowPromptInput['nativeSpec']): boolean {
+  return spec?.kind === 'confirm' || spec?.kind === 'form';
+}
+
 function isEligibleVoterIdentity(flowPrompt: FlowPrompt, voterIdentityId: string): boolean {
   const eligible = flowPrompt.eligibleVoterIdentityIdsJson;
   return Array.isArray(eligible) && eligible.some((identityId) => identityId === voterIdentityId);
@@ -2226,13 +2245,14 @@ async function buildFlowPromptDeliveryPlan(
     ? { titleFits: false, optionsFit: false }
     : validatePollContent(input.question, renderedOptions);
   const optionChunks = chunkOptions(input.visibleOptions, input.maxOptionsPerPoll);
-  const hasFreeText = input.options.some((option) => option.isFreeText);
+  const backOnly = isBackOnly(input.options);
+  const multiple = input.selectionRule === PollSelectionRule.MULTIPLE;
   const primaryParts: FlowPromptDeliveryPart[] = [];
   const presentationDecisions: FlowPromptPresentationDecision[] = [];
 
   for (const [recipientIndex, recipientWid] of input.recipientWids.entries()) {
     const targetChatId = (await identityAddresses.resolve(recipientWid)).deliveryChatId;
-    const requestedDecision: FlowPromptPresentationDecision = input.presentation === 'text'
+    const requestedDecision: FlowPromptPresentationDecision = input.presentation === 'text' || backOnly
       ? { recipientWid, mode: 'text', reason: 'requested_text' }
       : resolveFlowPromptPresentation({
           recipientWid: targetChatId,
@@ -2267,27 +2287,28 @@ async function buildFlowPromptDeliveryPlan(
       }));
     }
 
+    const privateTarget = /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(targetChatId);
     const carousel = input.nativeSpec?.kind === 'carousel';
-    const supportedTarget = /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(targetChatId) || (carousel && targetChatId.endsWith('@g.us'));
-    const nativeEligible = !input.nativeRefused && (carousel ? transport.sendNativeWebMessage : transport.sendNativePrompt) && input.presentation === 'auto' &&
-      supportedTarget && input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 &&
-      // An open choice goes native only as buttons, which every WhatsApp client shows. A list WhatsApp Web cannot
-      // show would hide the question, and the person's typed reply would be taken as their own answer.
-      (!hasFreeText || input.visibleOptions.length <= 3) && !input.resultPrompt && input.selectionRule === PollSelectionRule.SINGLE &&
+    const canSendNativePrompt = privateTarget && Boolean(transport.sendNativePrompt);
+    const canSendPictureMenu = carousel && !multiple && nativeControls.carousel &&
+      (privateTarget || targetChatId.endsWith('@g.us')) && Boolean(transport.sendNativeWebMessage);
+    const nativeEligible = !input.nativeRefused && input.presentation === 'auto' && (canSendNativePrompt || canSendPictureMenu) &&
+      input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 && !input.resultPrompt &&
       !input.mentionedWids.length && Object.entries(input.questionSendOptions ?? {})
         .every(([key, value]) => value === undefined || ['idempotencyKey', 'requiredRemoteChatId'].includes(key));
-    const built = nativeEligible ? nativeFlowPrompt({
-      binding: input.binding, spec: input.nativeSpec, options: input.visibleOptions, t: input.t,
-      question: input.question
-    }) : undefined;
+    const nativeInput = { binding: input.binding, options: input.visibleOptions, t: input.t, question: input.question, multiple, deliveryKey };
+    const pictureMenu = nativeEligible && canSendPictureMenu
+      ? nativeFlowPrompt({ ...nativeInput, spec: input.nativeSpec }) : undefined;
+    const renderablePicture = pictureMenu?.prompt.kind === 'carousel' &&
+      await transport.canRenderNativeCarousel?.(targetChatId, pictureMenu.prompt.cards.map(card => card.imageId)).catch(() => false);
+    const built = renderablePicture ? pictureMenu : nativeEligible && canSendNativePrompt
+      ? nativeFlowPrompt({ ...nativeInput, spec: carousel ? undefined : input.nativeSpec }) : undefined;
     // An operator can turn a control type off for the account: the question is then planned as if it were not native.
     // The engine has already applied the setting to the forms and confirmations it passes in.
-    const builtType = built && (!input.nativeSpec || carousel) ? nativeControlType(built) : undefined;
+    const builtType = built && !requiresNativeMode(input.nativeSpec) ? nativeControlType(built) : undefined;
     const turnedOff = builtType !== undefined && !nativeControls[builtType];
     const content = turnedOff ? undefined : built;
-    const renderable = content && (content.prompt.kind !== 'carousel' ||
-      await transport.canRenderNativeCarousel?.(targetChatId, content.prompt.cards.map(card => card.imageId)).catch(() => false));
-    if (content && renderable) {
+    if (content) {
       const mode = content.prompt.kind;
       if (mode === 'published-form') throw new Error('Unsupported flow presentation.');
       presentationDecisions[presentationDecisions.length - 1] = { recipientWid, mode, reason: 'qualified_native' };
@@ -2301,8 +2322,8 @@ async function buildFlowPromptDeliveryPlan(
       const reason = carousel ? 'carousel_unavailable' : input.binding ? 'native_content_limits' : 'native_unqualified';
       presentationDecisions[presentationDecisions.length - 1] = { ...decision, reason };
     }
-    if (input.nativeSpec && !carousel) throw new Error('The saved native flow presentation is unavailable.');
-    if (input.combineTextEntries && decision.mode === 'text') {
+    if (requiresNativeMode(input.nativeSpec)) throw new Error('The saved native flow presentation is unavailable.');
+    if (input.combineTextEntries && decision.mode === 'text' && !backOnly) {
       primaryParts.push(...plannedTextParts({
         deliveryKey,
         route: 'primary',
@@ -2333,7 +2354,7 @@ async function buildFlowPromptDeliveryPlan(
       }));
     }
     if (useTextEntries) {
-      if (input.visibleOptions.length > 0) {
+      if (input.visibleOptions.length > 0 && !backOnly) {
         primaryParts.push(...plannedTextParts({
           deliveryKey,
           route: 'primary',
@@ -2397,7 +2418,7 @@ async function buildFlowPromptDeliveryPlan(
           targetChatId: fallback.chatId,
           part: 'combined',
           text: formatPrivateDeliveryFallbackText(
-            renderCombinedTextPrompt(input.question, input.visibleOptions),
+            backOnly ? input.question : renderCombinedTextPrompt(input.question, input.visibleOptions),
             fallback.mentionedWids
           ),
           options: {
