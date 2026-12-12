@@ -117,6 +117,6 @@
     "deployment-topomare": 3
   },
   "src/runtime/accountRuntime/main.ts": {
-    "deployment-topomare": 8
+    "deployment-topomare": 6
   }
 }
