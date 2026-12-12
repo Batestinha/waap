@@ -32,7 +32,7 @@ export function createPluginConsoleContext(input: {
 }): { context: PluginConsoleContext; close(): void } {
   const home = input.databaseHome ?? { rootDir: input.databaseRoot, owner: input.runtime.whatsAppAccountId };
   const registries: PluginDatabaseRegistry[] = [];
-  const unitId = input.tool?.target === 'group' || input.tool?.target === 'community' ? input.tool.domainId : undefined;
+  const unitId = input.tool && (input.tool.target === 'group' || input.tool.target === 'community' || input.tool.domainId !== input.tool.profileId) ? input.tool.domainId : undefined;
   const scopes = new PluginConsoleScopeDirectory(input.db, input.runtime.whatsAppAccountId, unitId);
   const groups = new PluginConsoleGroupDirectory(input.db, input.runtime, input.tool);
   const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId);

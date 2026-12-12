@@ -50,6 +50,20 @@ describe('plugin package manifest', () => {
       .toThrow();
   });
 
+  it('accepts chat contributions only for operator reads owned by the package', () => {
+    const operationId = 'vendor.plugin.prepare';
+    const chatComposer = [{ id: 'draft', label: 'Draft', targets: ['group'], icon: 'calendar',
+      draftKind: 'event', fields: { title: { type: 'string', label: 'Title', required: true } }, prepareOperation: 'prepare' }];
+    const operatorConsole = { chatComposer };
+    const consoleOperation = { operationId, access: 'read', authorization: 'operator', description: 'Prepare a draft' };
+    const read = (op: Record<string, unknown> = {}) => pluginPackageManifestSchema.safeParse(
+      packageManifest({ operatorConsole, consoleOperations: [{ ...consoleOperation, ...op }] }));
+    expect(read().success).toBe(true);
+    expect(read({ access: 'mutation' }).success).toBe(false);
+    expect(read({ authorization: 'resource-token' }).success).toBe(false);
+    expect(read({ operationId: 'other.plugin.prepare' }).success).toBe(false);
+  });
+
   it('validates role ownership and unique role keys', () => {
     const role = { key: 'group-admin', labelKey: 'role.group.label', descriptionKey: 'role.group.description', permissions: ['vendor.plugin.manage'] };
     expect(() => pluginPackageManifestSchema.parse(packageManifest({ requiredPermissions: ['vendor.plugin.manage'], roles: [role] }))).not.toThrow();

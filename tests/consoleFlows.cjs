@@ -40,6 +40,8 @@ fixtures.tree={orphanChildGroups:[],standaloneGroups:[],communities:[],groups:[]
 fixtures.detail={...fixtures.list[0],pluginInstances:[{pluginId:'sample0',enabled:true}]};
 Object.assign(fixtures,{
   provider:{provider:'local',productLabel:'WABP'},
+  detail: { name: 'Club profile', pluginInstances: [{ pluginId: 'sample0', enabled: true }],
+    summary: '2 upcoming', rows: [{ label: 'Next event', value: 'Riverside walk · 20 Dec · 10:00' }] },
   'chat.crew.overview':{result:{crewId:'demo',assignments:[],routeOptions:[],sharedPluginIds:[],distribution:'crewOrder',
     bots:fixtures['crew.inbox'].result.bots.map(bot=>({...bot,enrollmentStatus:'ACTIVE',profile:{id:'club',name:'Club profile',direct:true},acts:true,enabledPluginIds:[]}))}},
   'crew.chats':{result:{bots:fixtures['crew.inbox'].result.bots,communities:[],groups:[],people:{rows:[],total:0}}},
@@ -49,10 +51,27 @@ Object.assign(fixtures,{
   'operator-overview':{overallStatus:'ok',generatedAt:now,summary:{totalAccounts:2,totalRuntimes:2,whatsappReadyRuntimes:2,runningRuntimes:2,installedPlugins:3,actionRequired:1,pluginUpdates:1},
     health:{database:{ok:true},runtimeBridge:{unavailable:0}},incidents:[],runtimes:[],plugins:{rows:[],installed:3,updatesAvailable:1}},
   status:{available:false,connected:false,settings:{overlayEnabled:false},state:"idle",providers:[],slots:[],capacity:[]},'primary-device':{available:true,slots:[],activity:{kind:'idle',text:'Ready'},capacity:[]},
-  'chat.serving':{result:{bots:[],profiles:[],contexts:[]}},'native-controls':{controls:[]}
+  'chat.serving':{result:{crews:[],kind:'group',chatId:'club@g.us',fixture:{fixture:false,reason:null,source:null}}},'native-controls':{controls:[]}
 });
 fixtures.capabilities.attachmentControls=[{key:'media',label:'Photo or video'},{key:'poll',label:'Poll'},{key:'event',label:'Event'}];
 async function run(browser,width,lang){
+  if (process.env.CONTEXTUAL) {
+    fixtures.capabilities.messageKinds = ['text', 'event', 'poll'];
+    fixtures['chat-surfaces'] = {
+      chatId: 'club@g.us', runtimeBindingId: 'b1', profileId: 'club',
+      settingsSections: [{ pluginId: 'sample0', pluginName: 'Event Manager', id: 'events', title: 'Events', placement: 'own', order: 10,
+        rows: [], detail: { pluginId: 'sample0', sectionId: 'events', contextKey: 'club' },
+        contextChoices: [{ key: 'club', label: 'Club profile',
+          links: [{ label: 'Open Events', href: '/sample-tool?scopeId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us' }] }] }],
+      composerTools: [
+        ['event', 'Event from this profile', 'event', 'calendar', 'Event Manager'],
+        ['rsvp', 'Who is coming?', 'poll', 'list-checks', 'Event Manager'],
+        ['weather', 'Forecast', 'text', 'cloud-sun', 'Weather'],
+        ['news', 'Member news digest', 'text', 'newspaper', 'Bot News']
+      ].map(([id,label,draftKind,icon,pluginName]) => ({ id, label, draftKind, icon, pluginId: pluginName, pluginName,
+        contextKey: 'club', input: {type: 'object', properties: id === 'event' ? { title: { type: 'string', label: 'Title' } } : {} } }))
+    };
+  }
   const page=await browser.newPage();
   const errors=[],writes=[],missing=new Set();
   await page.setViewport({width,height:width<600?800:940});
@@ -67,6 +86,16 @@ async function run(browser,width,lang){
       return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
     let status=200;
+    if(process.env.CONTEXTUAL && f === 'api/v1/operator-console/chat-surfaces/draft') {
+      const provided = JSON.parse(req.postData());
+      assert.equal(provided.runtimeBindingId, 'b1');
+      assert.equal(provided.chatId, 'club@g.us');
+      assert.equal(provided.contextKey, 'club');
+      const draft = provided.toolId === 'event' ? {kind:'event',title:provided.input.title,startsAt:'2026-12-20T10:00:00Z',location:'Riverside park'}
+        : provided.toolId === 'rsvp' ? {kind:'poll',question:'Riverside walk RSVP',options:['Yes','No']}
+        : {kind:'text',text: provided.toolId === 'weather' ? 'Riverside forecast · 16 °C' : 'Member news · New walking routes'};
+      payload = { draft };
+    }
     if(key==='crew.worker.remove'){
       const input=JSON.parse(req.postData());
       if(input.expectedRoster?.join(',')==='b0,b1,b2'){
@@ -126,6 +155,47 @@ async function run(browser,width,lang){
     await shot('context');
     await cancel();
     assert(await page.evaluate(()=>document.activeElement.classList.contains('crew-bar-all')));
+  }
+  if(process.env.CONTEXTUAL){
+    const attach = async label => {
+      await page.click('.whatsapp-composer button[aria-label*="ttach"], .whatsapp-composer button[aria-label^="Anex"]');
+      await page.waitForSelector('.ant-dropdown-menu-item', { visible: true });
+      await page.evaluate(label => [...document.querySelectorAll('.ant-dropdown-menu-item')].find(item => item.innerText === label).click(), label);
+      await page.waitForSelector('.plugin-tool-panel');
+    };
+    await attach('Event from this profile');
+    await page.type('.plugin-tool-field input', 'Riverside walk');
+    await button('Prepare message');
+    assert.match(await shot('plugin-event-preview'), /Riverside park/);
+    await button('Change answers');
+    assert.equal(await page.$eval('.plugin-tool-field input', node => node.value), 'Riverside walk');
+    await button('Prepare message'); await button('Put in message box');
+    await page.waitForSelector('input[aria-label="Event location"]');
+    assert.equal(await page.$eval('input[aria-label="Event location"]', node => node.value), 'Riverside park');
+    await attach('Who is coming?');
+    await button('Prepare message');
+    assert.match(await shot('plugin-rsvp-preview'), /Riverside walk RSVP/);
+    await button('Put in message box');
+    await button('Replace draft');
+    assert.equal(await page.$eval('textarea[aria-label="Poll question"]', node => node.value), 'Riverside walk RSVP');
+    for (const [label, capture, expected] of [['Forecast','plugin-forecast-preview',/16 °C/], ['Member news digest','plugin-digest-preview',/New walking routes/]]) {
+      await attach(label);
+      await button('Prepare message');
+      assert.match(await shot(capture), expected);
+      await page.click('button[aria-label="Close tool"]');
+    }
+    await page.click('#tab-settings'); await wait(500);
+    await button('Events');
+    assert.match(await shot('plugin-events-settings'), /Riverside walk/);
+    await page.click('a[data-chat-return][href*="sample-tool"]');
+    await page.waitForFunction(() => location.pathname === '/sample-tool');
+    assert.equal(new URL(page.url()).searchParams.get('runtimeBindingId'), 'b1');
+    await page.goBack();
+    await page.waitForSelector('a[data-chat-return][href*="sample-tool"]', { visible: true });
+    assert.match(new URL(page.url()).searchParams.get('info'), /events/);
+    await page.waitForFunction(() => document.activeElement.matches('a[data-chat-return]'), { timeout: 3500 });
+    assert.equal(writes.filter(request => request.key === 'messages').length, 0);
+    await page.click('#tab-chat'); await wait();
   }
   if(process.env.EXTENDED){
     if(!baseline && width < 760){

@@ -31,13 +31,13 @@ const ReadPanel = createContext<(params: Record<string, string>) => void>(() => 
 export function GenericConsoleView(props: OperatorControlBuilderProps): ReactElement {
   const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
   const context = useMemo(() => ({
-    ...(typeof props.context.target === 'string' && typeof props.context.targetId === 'string' ? { target: props.context.target, targetId: props.context.targetId, consoleTool: stringValue(props.context.consoleTool) } : {}),
+    ...(typeof props.context.target === 'string' && typeof props.context.targetId === 'string' ? { target: props.context.target, targetId: props.context.targetId, consoleTool: stringValue(props.context.consoleTool), contextKey: stringValue(props.context.contextKey) } : {}),
     scopeId: stringValue(props.context.scopeId),
     runtimeBindingId: stringValue(props.context.runtimeBindingId)
-  }), [props.context.scopeId, props.context.runtimeBindingId, props.context.target, props.context.targetId, props.context.consoleTool]);
+  }), [props.context.scopeId, props.context.runtimeBindingId, props.context.target, props.context.targetId, props.context.consoleTool, props.context.contextKey]);
   const [query, setQuery] = useState<Record<string, string>>({});
   const statePath = endpoints.state && context.scopeId
-    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...(context.target && context.targetId ? { target: context.target, targetId: context.targetId, consoleTool: context.consoleTool } : {}), runtimeBindingId: context.runtimeBindingId })
+    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...(context.target && context.targetId ? { target: context.target, targetId: context.targetId, consoleTool: context.consoleTool, contextKey: context.contextKey } : {}), runtimeBindingId: context.runtimeBindingId })
     : null;
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
   return <ReadPanel.Provider value={setQuery}><Card size="small" title={props.control.descriptor.label}
@@ -188,7 +188,7 @@ function ViewLookupSelect({ field, endpoints, context, value, onChange }: { fiel
   const waitingForParent = (lookup.dependsOn ?? []).some(key => !answers?.[key]);
   const path = open && template && !waitingForParent ? withQueryParams(consoleViewActionUrl(template, context, lookup.params),
     { ...lookup.params, runtimeBindingId: context.runtimeBindingId, ...(context.consoleTool ? {
-      target: context.target, targetId: context.targetId, consoleTool: context.consoleTool
+      target: context.target, targetId: context.targetId, consoleTool: context.consoleTool, contextKey: context.contextKey
     } : {}), q: search.trim(), answers: dependency, cursor }) : undefined;
   useEffect(() => {
     if (!path) {
@@ -291,7 +291,7 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
       }
       const template = props.endpoints[action.endpoint];
       if (!template) throw new Error('This action is not one of the panel\'s endpoints.');
-      const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId, ...(template.startsWith('/api/v1/plugins/') && props.context.consoleTool ? { target: props.context.target, targetId: props.context.targetId, consoleTool: props.context.consoleTool } : {}) });
+      const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId, ...(template.startsWith('/api/v1/plugins/') && props.context.consoleTool ? { target: props.context.target, targetId: props.context.targetId, consoleTool: props.context.consoleTool, contextKey: props.context.contextKey } : {}) });
       // The runtime binding travels in the body too: host actions (Core API 0.3.50) read it there.
       const response = await api<unknown>(url, { method: 'POST', bodyJson: { ...(action.body ?? {}), ...values, runtimeBindingId: props.context.runtimeBindingId } });
       const notice = consoleViewActionNotice(response);

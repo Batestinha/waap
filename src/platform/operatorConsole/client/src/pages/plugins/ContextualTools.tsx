@@ -15,15 +15,19 @@ function toolPages(props: Pick<RoutedPageProps, 'manifest'>): OperatorConsolePag
   return props.manifest.modules.flatMap(module => module.pages).filter(page => page.renderer === 'pluginTool');
 }
 
+type ToolProfile = { pluginInstances?: Array<{ pluginId: string; enabled: boolean }>; enabledToolPlugins?: string[] };
+const enabledTool = (profile: ToolProfile | null, pluginId: string) => profile?.enabledToolPlugins?.includes(pluginId)
+  ?? profile?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === pluginId);
+
 export function ContextualTools(props: Pick<RoutedPageProps, 'manifest' | 'refreshKey' | 'onAuthLost'> & {
   label?: string; target: ConsoleToolTarget; targetId: string; runtimeBindingId: string; scopeId: string;
 }): ReactElement | null {
   const location = useLocation();
   const candidates = toolPages(props).filter(page => asArray(page.rendererOptions?.targets).includes(props.target));
-  const scope = useOptionalPageData<{ pluginInstances?: Array<{ pluginId: string; enabled: boolean }> }>(
+  const scope = useOptionalPageData<ToolProfile>(
     candidates.length && props.scopeId && props.runtimeBindingId ? withQueryParams('/api/v1/scopes/detail', { scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId }) : null,
     props.refreshKey, props.onAuthLost);
-  const links = candidates.filter(page => scope.data?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === page.rendererOptions?.pluginId));
+  const links = candidates.filter(page => enabledTool(scope.data, stringValue(page.rendererOptions?.pluginId)));
   if (!links.length) return null;
   return <section aria-label={props.label ?? 'Tools'}><Typography.Title level={5}>{props.label ?? 'Tools'}</Typography.Title><Space wrap>{links.map(page =>
     <Link key={page.id} to={withQueryParams(page.path, { target: props.target, targetId: props.targetId, scopeId: props.scopeId,
@@ -54,8 +58,15 @@ export function PluginToolsPicker(props: RoutedPageProps & {
   const choices = useOptionalPageData<Array<{ id: string; label: string }>>(withQueryParams(
     `/api/v1/operator-console/plugins/${encodeURIComponent(props.pluginId)}/tools/${encodeURIComponent(toolId)}/targets`,
     { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, target, search: query }), props.refreshKey, props.onAuthLost);
+  const [pickedContext, setPickedContext] = useState<{ person: string; id: string }>();
   const single = ['account','installation','profile'].includes(target);
   const option = choices.data?.find(row => row.id === params.get('targetId')) ?? (single ? choices.data?.[0] : undefined);
+  const person = target === 'person' ? option?.id : undefined;
+  const personContexts = useOptionalPageData<Array<{ id: string; label: string }>>(person ? withQueryParams(
+    `/api/v1/operator-console/plugins/${encodeURIComponent(props.pluginId)}/tools/${encodeURIComponent(toolId)}/targets`,
+    { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, target, person }) : null, props.refreshKey, props.onAuthLost);
+  const selectedContext = personContexts.data?.find(row => pickedContext?.person === person && row.id === pickedContext?.id)
+    ?? (personContexts.data?.length === 1 ? personContexts.data[0] : undefined);
   const bot = props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === props.runtimeBindingId);
   const targetName = (label: string) => target === 'profile' ? props.profileName : target === 'account'
     ? bot?.whatsAppAccountDisplayName || bot?.label || label : target === 'installation' ? 'Installation' : label;
@@ -80,8 +91,13 @@ export function PluginToolsPicker(props: RoutedPageProps & {
       options={choices.data?.map(row => ({ value: row.id, label: targetName(row.label) })) ?? []}
       onChange={id => change('targetId', id)} />}
     {choices.error && <Alert showIcon type="error" message={choices.error} />}
-    {option && <Link to={withQueryParams(page.path, { scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId,
-      target, targetId: option.id, targetLabel: targetName(option.label), returnTo: location.pathname + location.search })}>Open {page.title}</Link>}
+    {personContexts.error ? <Alert showIcon type="error" message={personContexts.error} /> : null}
+    {personContexts.data?.length === 0 && person ? <Typography.Text type="secondary">This person has no context in this Bot Profile.</Typography.Text> : null}
+    {person && (personContexts.data?.length ?? 0) > 1 ? <Select aria-label="Community context" placeholder="Choose a community context"
+      value={selectedContext?.id ?? null} showSearch optionFilterProp="label" options={personContexts.data?.map(row => ({ value: row.id, label: row.label })) ?? []}
+      onChange={id => setPickedContext({ person, id })} /> : null}
+    {option && (!person || selectedContext) && <Link to={withQueryParams(page.path, { scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId,
+      target, targetId: option.id, contextKey: selectedContext?.id, targetLabel: targetName(option.label), returnTo: location.pathname + location.search })}>Open {page.title}</Link>}
   </Space>;
 }
 
@@ -91,12 +107,13 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = params.get('runtimeBindingId') ?? '';
   const target = params.get('target') ?? '';
   const targetId = params.get('targetId') ?? '';
+  const contextKey = params.get('contextKey') ?? '';
   const options = props.page.rendererOptions;
   const pluginId = stringValue(options?.pluginId);
   const valid = Boolean(scopeId && runtimeBindingId && targetId && asArray(options?.targets).includes(target));
-  const enabled = useOptionalPageData<{ pluginInstances?: Array<{ pluginId: string; enabled: boolean }> }>(valid
+  const enabled = useOptionalPageData<ToolProfile>(valid
     ? withQueryParams('/api/v1/scopes/detail', { scopeId, runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const active = enabled.data?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === pluginId);
+  const active = enabledTool(enabled.data, pluginId);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(active
     ? withQueryParams('/api/v1/operator-console/controls', { scopeId, runtimeBindingId, pluginId }) : null, props.refreshKey, props.onAuthLost);
   return <Space direction="vertical" className="full-width">
@@ -112,7 +129,7 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
         return <Tabs activeKey={panels.find(panel => panel.descriptor.id === tab)?.descriptor.id ?? panels[0]!.descriptor.id}
           onChange={id => { const next = new URLSearchParams(params); next.set('panel', id); setParams(next); }}
           items={panels.map(panel => ({ key: panel.descriptor.id, label: panel.descriptor.label,
-            children: <OperatorControlBuilderHost context={{ pluginId, scopeId, runtimeBindingId, target, targetId, consoleTool: options?.toolId }}
+            children: <OperatorControlBuilderHost context={{ pluginId, scopeId, runtimeBindingId, target, targetId, contextKey, consoleTool: options?.toolId }}
               config={{}} controls={data.controls} builderControls={[panel]} refreshKey={props.refreshKey}
               onAuthLost={props.onAuthLost} onChanged={controls.reload} onConfigSaved={() => { throw new Error('Use plugin settings to edit configuration.'); }} />
           }))} />;
@@ -128,9 +145,9 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   const choices = asArray(scopes.data).map(asRecord).filter(row => row.kind !== 'GLOBAL');
   const requestedScope = params.get('scopeId');
   const scopeId = requestedScope && choices.some(row => row.id === requestedScope) ? requestedScope : stringValue(choices[0]?.id);
-  const profile = useOptionalPageData<{ pluginInstances?: Array<{ pluginId: string; enabled: boolean }> }>(
+  const profile = useOptionalPageData<ToolProfile>(
     scopeId && runtimeBindingId ? withQueryParams('/api/v1/scopes/detail', { scopeId, runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const queues = toolPages(props).filter(page => profile.data?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === page.rendererOptions?.pluginId))
+  const queues = toolPages(props).filter(page => enabledTool(profile.data, stringValue(page.rendererOptions?.pluginId)))
     .flatMap(page => asArray(page.rendererOptions?.queues).map(asRecord).map(queue => ({ page, queue })));
   if (!runtimeBindingId) return <Empty description="Choose an account with a linked runtime to view its queues." />;
   if (scopes.error) return <Alert type="error" showIcon message="Unable to load Bot Profiles" description={scopes.error} />;

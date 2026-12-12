@@ -1,4 +1,4 @@
-import { operatorConsoleToolSchema, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/operator-console-tools';
+import { chatComposerToolSchema, chatSettingsSectionSchema, operatorConsoleToolSchema, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/operator-console-tools';
 import { z } from 'zod';
 import { WHATSAPP_TEXT_SURFACE_IDS } from '../../../../packages/plugin-sdk/src/text-surfaces';
 import { INTEGRATION_TEXT_SET_ID_PATTERN } from '../../../../packages/plugin-sdk/src/integration-text';
@@ -307,14 +307,22 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   tools: z.array(operatorConsoleToolSchema).optional(),
   workQueues: z.array(operatorConsoleQueueSchema).optional(),
   historicalRelationships: z.array(operatorConsoleRelationshipSchema).optional(),
+  chatSettings: z.array(chatSettingsSectionSchema).max(24).optional(),
+  chatComposer: z.array(chatComposerToolSchema).max(24).optional(),
   internalConfigPaths: z.array(operatorConsoleInternalConfigPathSchema).default([])
 }).strict().superRefine((metadata, ctx) => {
   addDuplicateIssues('configPaths', metadata.configPaths, ctx);
   addDuplicateIssues('controls', metadata.controls.map((control) => control.path), ctx);
   addDuplicateIssues('pages', metadata.pages.map((page) => page.id ?? page.path ?? page.title), ctx);
   addDuplicateIssues('panels', metadata.panels.map((panel) => panel.id), ctx);
-  for (const name of ['tools', 'workQueues', 'historicalRelationships'] as const) {
+  for (const name of ['tools', 'workQueues', 'historicalRelationships', 'chatSettings', 'chatComposer'] as const) {
     addDuplicateIssues(name, (metadata[name] ?? []).map(item => item.id), ctx);
+  }
+  for (const section of metadata.chatSettings ?? []) {
+    if (section.toolId && !metadata.tools?.some(tool => tool.id === section.toolId
+      && section.targets.some(target => tool.targets.includes(target)))) {
+      ctx.addIssue({ code: 'custom', message: `Unknown or incompatible Settings tool ${section.toolId}.` });
+    }
   }
   const panels = new Set(metadata.panels.map(panel => panel.id));
   for (const tool of metadata.tools ?? []) for (const id of tool.panelIds) {

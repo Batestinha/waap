@@ -1,6 +1,11 @@
+import { chatSurfaceTarget, chatSurfaceDetailQuery, chatSurfaceDraftRequest, chatSurfaceDraftTarget, chatToolContexts, discoverChatSurfaces, enabledByProfile, validateChatDraftInput, type SurfaceContext } from './chatSurfaceDiscovery';
+import { pluginToolPath } from './pluginPackagePages';
+import { pluginSettingsPath } from './pluginSettingsLayout';
+import type { ChatSurfaces, ChatSurfaceSettingsSection } from './chatSurfacesContract';
+import type { ChatComposerOptions, ConsoleToolContext } from '../../../packages/plugin-sdk/src/operator-console-tools';
 import { assignChatProfile, moveOperationalRoute } from '../governance/crews/chatAssignments';
 import { pluginHistoricalRelationships } from './pluginHistoricalRelationships';
-import { consoleToolTargetSchema } from '../../../packages/plugin-sdk/src/operator-console-tools';
+import { chatComposerDraftResultSchema, chatComposerOptionsSchema, chatSettingsSummarySchema, consoleToolTargetSchema } from '../../../packages/plugin-sdk/src/operator-console-tools';
 import { pluginToolTargets, resolvePluginToolInvocation } from './pluginToolContext';
 import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { createJobQueue as createLanguageJobQueue } from '../jobs/queue';
@@ -1825,7 +1830,10 @@ export class OperatorConsoleOperationsService {
       return null;
     }
     await this.migrateOfficialPluginIdsForRuntime(context);
-    return this.scopeManagerForRuntime(context).getConsoleScope(parsed.scopeId);
+    const scope = await this.scopeManagerForRuntime(context).getConsoleScope(parsed.scopeId);
+    if (!scope) return null;
+    const enabled = await enabledByProfile(this.db, context, [parsed.scopeId]);
+    return { ...scope, enabledToolPlugins: [...(enabled.get(parsed.scopeId) ?? [])] };
   }
 
   async scopeTree(input: unknown = {}) {
@@ -3757,12 +3765,148 @@ export class OperatorConsoleOperationsService {
    * The shared console route for plugin operations: any installed plugin's declared operator operation, by name,
    * with no plugin-specific host code. The plugin validates the payload; GET reaches read operations only.
    */
+  async chatSurfaces(input: unknown): Promise<ChatSurfaces> {
+    const query = chatSurfaceTarget.parse(input);
+    const runtime = await this.resolveRuntimeContext(query);
+    const { contexts, plugins } = await discoverChatSurfaces(this.db, runtime, query.chatId);
+    const settingsSections: ChatSurfaceSettingsSection[] = [];
+    const composerTools: ChatSurfaces['composerTools'] = [];
+    const url = (path: string, context: SurfaceContext, extra?: Record<string, string>) =>
+      path + '?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId, scopeId: context.profileId, ...extra });
+    for (const { manifest, contexts: available, preferred } of plugins) {
+      const { pluginId, name: pluginName, operatorConsole: metadata } = manifest;
+      const toolLinks = (toolId: string, context: SurfaceContext) => url(pluginToolPath(pluginId, toolId), context, {
+        target: context.target, targetId: query.chatId, targetLabel: context.chatLabel ?? (context.target === 'person' ? query.chatId : context.label),
+        ...(context.target === 'person' ? { contextKey: context.key } : {})
+      });
+      const usedTools = new Set<string>();
+      for (const section of metadata.chatSettings ?? []) {
+        const choices = available.filter(ctx => section.targets.includes(ctx.target));
+        if (!choices.length) continue;
+        const chosen = preferred && choices.includes(preferred) ? preferred : undefined;
+        const makeChoice = (context: SurfaceContext) => {
+          const links = [];
+          if (section.toolId && metadata.tools?.some(tool => tool.id === section.toolId && tool.targets.includes(context.target))) {
+            usedTools.add(section.toolId);
+            links.push({ label: `Open ${metadata.tools.find(tool => tool.id === section.toolId)!.label}`, href: toolLinks(section.toolId, context) });
+          }
+          if (section.profileLink) links.push({ label: 'Configure in Bot Profiles', href: url(pluginSettingsPath(pluginId), context) });
+          return { key: context.key, label: context.label, links };
+        };
+        settingsSections.push({ pluginId, pluginName, id: section.id, title: section.title, order: section.order,
+          placement: section.placement, rows: [], detail: { pluginId, sectionId: section.id, contextKey: chosen?.key ?? '' },
+          contextChoices: choices.map(makeChoice) });
+      }
+      for (const tool of metadata.tools ?? []) {
+        const choices = available.filter(ctx => tool.targets.includes(ctx.target));
+        if (usedTools.has(tool.id) || !choices.length) continue;
+        const chosen = choices.length === 1 ? choices[0] : preferred && choices.includes(preferred) ? preferred : undefined;
+        settingsSections.push({ pluginId, pluginName, id: tool.id, title: tool.label, order: 100, placement: 'own', rows: [],
+          ...(chosen ? { href: toolLinks(tool.id, chosen) } : {
+            contextChoices: choices.map(context => ({ key: context.key, label: context.label,
+              links: [{ label: `Open ${tool.label}`, href: toolLinks(tool.id, context) }] }))
+          }) });
+      }
+      for (const tool of metadata.chatComposer ?? []) {
+        const choices = available.filter(ctx => tool.targets.includes(ctx.target));
+        if (!choices.length) continue;
+        const chosen = choices.length === 1 ? choices[0] : preferred && choices.includes(preferred) ? preferred : undefined;
+        composerTools.push({ pluginId, pluginName, id: tool.id, label: tool.label, icon: tool.icon, draftKind: tool.draftKind,
+          ...(tool.description ? { description: tool.description } : {}),
+          input: { type: 'object', properties: tool.fields },
+          ...(tool.optionsOperation ? { hasOptions: true } : {}),
+          ...(chosen ? { contextKey: chosen.key } : {}),
+          ...(choices.length > 1 ? { contextChoices: choices.map(({ key, label }) => ({ key, label })) } : {}) });
+      }
+    }
+    return { ...query, profileId: contexts.length === 1 ? contexts[0]!.profileId : null, composerTools, settingsSections };
+  }
+
+  async chatSurfaceDetail(input: unknown) {
+    const query = chatSurfaceDetailQuery.parse(input);
+    const runtime = await this.resolveRuntimeContext(query);
+    const { plugins } = await discoverChatSurfaces(this.db, runtime, query.chatId, query.pluginId);
+    const plugin = plugins[0];
+    const section = plugin?.manifest.operatorConsole.chatSettings?.find(row => row.id === query.sectionId);
+    const context = plugin?.contexts.find(ctx => ctx.key === query.contextKey);
+    if (!section || !context || !section.targets.includes(context.target)) throw httpError(404, 'This plugin summary is unavailable for the selected chat.');
+    const result = await this.readChatContribution(query.pluginId, section.stateOperation, runtime, context, {});
+    const parsed = chatSettingsSummarySchema.safeParse(result);
+    if (!parsed.success) throw httpError(502, 'The plugin did not return a readable summary.');
+    return parsed.data;
+  }
+
+  private async resolveChatDraft(query: z.infer<typeof chatSurfaceDraftTarget>) {
+    const runtime = await this.resolveRuntimeContext(query);
+    const { plugins } = await discoverChatSurfaces(this.db, runtime, query.chatId, query.pluginId);
+    const plugin = plugins[0];
+    const tool = plugin?.manifest.operatorConsole.chatComposer?.find(row => row.id === query.toolId);
+    const context = plugin?.contexts.find(ctx => ctx.key === query.contextKey);
+    if (!tool || !context || !tool.targets.includes(context.target)) throw httpError(404, 'This draft tool is unavailable for the selected chat.');
+    return { runtime, tool, context };
+  }
+
+  async chatDraftOptions(input: unknown) {
+    const query = chatSurfaceDraftTarget.parse(input);
+    return this.readChatDraftOptions(query.pluginId, await this.resolveChatDraft(query));
+  }
+
+  private async readChatDraftOptions(pluginId: string, { runtime, tool, context }: Awaited<ReturnType<OperatorConsoleOperationsService['resolveChatDraft']>>): Promise<ChatComposerOptions> {
+    if (!tool.optionsOperation) return { choices: {} };
+    const result = await this.readChatContribution(pluginId, tool.optionsOperation, runtime, context, {});
+    const parsed = chatComposerOptionsSchema.safeParse(result);
+    if (!parsed.success || Object.keys(parsed.data.choices).some(name => tool.fields[name]?.type !== 'string')
+      || Object.keys(parsed.data.defaults ?? {}).some(name => !tool.fields[name])) {
+      throw httpError(502, 'The plugin did not return valid draft choices.');
+    }
+    return parsed.data;
+  }
+
+  async prepareChatDraft(input: unknown) {
+    const query = chatSurfaceDraftRequest.parse(input);
+    const selection = await this.resolveChatDraft(query);
+    const { runtime, tool, context } = selection;
+    const values = validateChatDraftInput(tool.fields, query.input);
+    if (tool.optionsOperation) {
+      const { choices } = await this.readChatDraftOptions(query.pluginId, selection);
+      for (const [name, options] of Object.entries(choices)) {
+        if (values[name] !== undefined && !options.some(option => option.value === values[name])) {
+          throw httpError(409, 'Draft choices changed. Reopen the tool and choose a current option.');
+        }
+      }
+    }
+    const capabilities = await this.operatorCapabilities(query) as { canSend: boolean; messageKinds?: string[] };
+    if (!capabilities.canSend || !capabilities.messageKinds?.includes(tool.draftKind)) {
+      throw httpError(409, 'The selected account cannot send that type of message in this chat.');
+    }
+    const result = await this.readChatContribution(query.pluginId, tool.prepareOperation, runtime, context, values);
+    const parsed = chatComposerDraftResultSchema.safeParse(result);
+    if (!parsed.success || parsed.data.draft.kind !== tool.draftKind) throw httpError(502, 'The plugin did not return an editable draft of the requested type.');
+    return parsed.data;
+  }
+
+  private async readChatContribution(pluginId: string, operation: string, runtime: SelectedRuntimeContext,
+    context: SurfaceContext, input: Record<string, unknown>) {
+    const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
+    if (!loaded || !await loaded.manager.isEnabled(pluginId, context.profileId)) throw httpError(404, 'This plugin is unavailable in the selected Bot Profile.');
+    return this.invokeLoadedPluginConsoleOperation(loaded, runtime, `${pluginId}.${operation}`,
+      { scopeId: context.domainId, runtimeBindingId: runtime.runtimeBindingId, input }, 'operator', 'read', context);
+  }
+
   async availablePluginToolTargets(pluginId: string, toolId: string, input: unknown) {
     const query = selectedRuntimeSchema.extend({ scopeId: z.string().min(1).max(160), target: consoleToolTargetSchema,
-      search: z.string().trim().max(160).default('') }).parse(input);
+      search: z.string().trim().max(160).default(''), person: operatorChatIdSchema.max(200).optional() }).parse(input);
     const runtime = await this.resolveRuntimeContext(query);
     const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
     if (!loaded) throw httpError(404, 'Plugin unavailable.');
+    if (query.target === 'person' && query.person) {
+      // The exact person comes from the same directory lookup as the search, then is narrowed to their serving contexts.
+      const people = await pluginToolTargets(this.db, runtime, pluginId, toolId, query.scopeId, 'person', query.person,
+        profileId => loaded.manager.isEnabled(pluginId, profileId));
+      if (!people.some(person => person.id === query.person)) return [];
+      const contexts = await chatToolContexts(this.db, runtime, query.person);
+      return contexts.filter(ctx => ctx.profileId === query.scopeId).map(ctx => ({ id: ctx.key, label: ctx.label }));
+    }
     return pluginToolTargets(this.db, runtime, pluginId, toolId, query.scopeId, query.target, query.search,
       profileId => loaded.manager.isEnabled(pluginId, profileId));
   }
@@ -3773,18 +3917,18 @@ export class OperatorConsoleOperationsService {
 
   private async invokeLoadedPluginConsoleOperation(
     loaded: NonNullable<Awaited<ReturnType<PluginStoreService['consolePlugin']>>>, runtime: SelectedRuntimeContext,
-    operationId: string, payload: unknown, authorization: PluginConsoleOperationDeclaration['authorization'], access?: 'read'
+    operationId: string, payload: unknown, authorization: PluginConsoleOperationDeclaration['authorization'], access?: 'read', toolContext?: ConsoleToolContext
   ): Promise<unknown> {
     const config = this.configForRuntime(runtime);
     const fields = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : null;
     const pluginId = loaded.source.plugin.manifest.pluginId;
-    const invocation = fields && 'consoleTool' in fields && authorization === 'operator'
+    const invocation = !toolContext && fields && 'consoleTool' in fields && authorization === 'operator'
       ? await resolvePluginToolInvocation(this.db, runtime, pluginId, operationId.slice(pluginId.length + 1), fields, profileId => loaded.manager.isEnabled(pluginId, profileId))
       : null;
     return executePluginConsoleOperation({ plugin: loaded.source.plugin,
       operationId, authorization, access, payload: invocation?.payload ?? payload,
       createContext: async declaration => createPluginConsoleContext({
-        tool: invocation?.toolContext,
+        tool: toolContext ?? invocation?.toolContext,
         db: this.db, manifest: loaded.source.plugin.manifest, declaration, runtime,
         databaseHome: loaded.manager.dataHomeFor(loaded.source.plugin),
         databaseRoot: config.PLUGIN_DATABASE_DIR, publicOrigin: this.operatorConsolePublicOrigin(), manager: loaded.manager,

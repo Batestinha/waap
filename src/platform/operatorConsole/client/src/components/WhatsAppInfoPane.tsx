@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Button, Dropdown, Typography } from 'antd';
 import { ArrowLeft, ChevronRight, Ellipsis, Info, Puzzle, RefreshCw, Smartphone, type LucideIcon } from 'lucide-react';
 import { WabpMark } from './WabpMark';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 export interface WhatsAppInfoPage {
   id: string;
@@ -10,6 +10,7 @@ export interface WhatsAppInfoPage {
   icon: LucideIcon;
   detail?: ReactNode;
   content: ReactNode;
+  href?: string;
   /** USER 12-11: Settings tells WhatsApp's own settings apart from WABP's and from plugins'. Default: native. */
   origin?: 'native' | 'wabp' | 'plugin' | undefined;
   /** Plugin pages: the plugin's name, shown as a badge. */
@@ -41,6 +42,11 @@ export function WhatsAppInfoPane(props: {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const landmark = new URLSearchParams(location.search);
+  // The app can append these defaults on a direct return. The link still carries its resolved account.
+  for (const key of ['as', 'runtimeBindingId', 'account']) landmark.delete(key);
+  landmark.sort();
+  const returnKey = 'chat-settings-return:' + location.pathname + '?' + landmark.toString();
   const requested = params.get('info');
   const technical: WhatsAppInfoPage = {
     id: 'technical', title: 'Technical details', icon: Info, content: props.technical
@@ -85,7 +91,33 @@ export function WhatsAppInfoPane(props: {
     previous.current = active;
   }, [active?.id]);
 
-  return <div ref={root} className="whatsapp-info">
+  useLayoutEffect(() => {
+    const saved = sessionStorage.getItem(returnKey);
+    if (!saved) return;
+    let position: { id: string; scroll: number };
+    try { position = JSON.parse(saved) as typeof position; }
+    catch { sessionStorage.removeItem(returnKey); return; }
+    if (!position || typeof position.id !== 'string' || typeof position.scroll !== 'number') return;
+    const source = [...(root.current?.querySelectorAll<HTMLElement>('[data-chat-return]') ?? [])]
+      .find(node => node.dataset.chatReturn === position.id && !node.closest('[hidden]'));
+    if (!source) return;
+    const pane = root.current?.closest('.conversation-settings');
+    const frame = requestAnimationFrame(() => {
+      if (!source.isConnected) return;
+      if (pane) pane.scrollTop = position.scroll;
+      source.focus({ preventScroll: true });
+      sessionStorage.removeItem(returnKey);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [returnKey, active?.id, props.pages]);
+
+  return <div ref={root} className="whatsapp-info" onClickCapture={event => {
+    const link = (event.target as Element).closest<HTMLElement>('a[data-chat-return]');
+    if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    sessionStorage.setItem(returnKey, JSON.stringify({
+      id: link.dataset.chatReturn, scroll: root.current?.closest('.conversation-settings')?.scrollTop ?? 0
+    }));
+  }}>
     {props.feedback}
     <div hidden={Boolean(active)}>
       <header className="whatsapp-info-profile">
@@ -113,15 +145,18 @@ export function WhatsAppInfoPane(props: {
         return <section key={block.origin} className={`whatsapp-info-block is-${block.origin}`} aria-label={`${block.label} settings`}>
           <header className="whatsapp-info-block-head">{blockIcon(block.origin)}<strong>{block.label}</strong><span>{block.note}</span></header>
           <div className="whatsapp-info-list">
-            {rows.map(({ id, title, icon: Icon, detail, pluginName }) => <button
-              type="button" className="whatsapp-info-row" key={id} data-info-page={id} onClick={() => open(id)}>
-              <Icon size={20} aria-hidden />
-              <strong>{title}{pluginName ? <span className="whatsapp-info-plugin">{pluginName}</span> : null}
-                {[...new Set(addons(id).map(page => page.pluginName ?? 'Plugin'))].map(name =>
-                  <span key={name} className="whatsapp-info-plugin is-addon" title={`${name} adds to this page`}><Puzzle size={10} aria-hidden /> {name}</span>)}</strong>
-              {detail ? <span className="whatsapp-info-value">{detail}</span> : null}
-              <ChevronRight className="whatsapp-info-chevron" size={17} aria-hidden />
-            </button>)}
+            {rows.map(({ id, title, icon: Icon, detail, pluginName, href }) => {
+              const contents = <>
+                <Icon size={20} aria-hidden />
+                <strong>{title}{pluginName ? <span className="whatsapp-info-plugin">{pluginName}</span> : null}
+                  {[...new Set(addons(id).map(page => page.pluginName ?? 'Plugin'))].map(name =>
+                    <span key={name} className="whatsapp-info-plugin is-addon" title={`${name} adds to this page`}><Puzzle size={10} aria-hidden /> {name}</span>)}</strong>
+                {detail ? <span className="whatsapp-info-value">{detail}</span> : null}
+                <ChevronRight className="whatsapp-info-chevron" size={17} aria-hidden />
+              </>;
+              return href ? <Link className="whatsapp-info-row" key={id} to={href} data-chat-return={id}>{contents}</Link>
+                : <button type="button" className="whatsapp-info-row" key={id} data-info-page={id} onClick={() => open(id)}>{contents}</button>;
+            })}
           </div>
         </section>;
       })}

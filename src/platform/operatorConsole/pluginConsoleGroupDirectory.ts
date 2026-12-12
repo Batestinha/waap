@@ -6,10 +6,10 @@ import { consoleScopeExists } from './pluginConsoleScopeDirectory';
 export class PluginConsoleGroupDirectory {
   constructor(private readonly db: Pick<PrismaClient, 'botProfile' | 'unit' | 'unitChat' | 'groupRegistry' | 'waMessageSearchDocument' | 'outboxMessage' | 'waMessage'>,
     private readonly context: { runtimeBindingId: string; whatsAppAccountId: string },
-    private readonly tool?: { target: string; domainId: string }) {}
+    private readonly tool?: { target: string; domainId: string; profileId: string }) {}
 
   private isToolUnit(id: string) {
-    return this.tool?.domainId === id && (this.tool.target === 'community' || this.tool.target === 'group');
+    return this.tool?.domainId === id && (this.tool.target === 'community' || this.tool.target === 'group' || this.tool.domainId !== this.tool.profileId);
   }
   private async assertScope(scopeId: string): Promise<void> { if (!await consoleScopeExists(this.db, this.context.whatsAppAccountId, scopeId, this.isToolUnit(scopeId))) throw Object.assign(new Error('Bot Profile not found.'), { statusCode: 404 }); }
   async communityForScope(scopeId: string): Promise<PluginConsoleChoice | null> {

@@ -14,7 +14,7 @@ export type ComposerToolIcon = typeof COMPOSER_TOOL_ICONS[number];
 export type ComposerDraft =
   | { kind: 'text'; text: string }
   | { kind: 'poll'; question: string; options: string[]; multipleAnswers?: boolean }
-  | { kind: 'event'; title: string; startsAt: string; endsAt?: string; description?: string }
+  | { kind: 'event'; title: string; startsAt: string; endsAt?: string; description?: string; location?: string }
   | { kind: 'location'; latitude: number; longitude: number; name?: string };
 
 export interface ChatSurfacePlugin { pluginId: string; pluginName: string }
@@ -26,6 +26,10 @@ export interface ChatSurfaceComposerTool extends ChatSurfacePlugin {
   icon: ComposerToolIcon;
   /** The form the host draws, as plugin settings controls are drawn. An empty object means no questions. */
   input: ControlSchemaMetadata;
+  contextKey?: string;
+  contextChoices?: Array<{ key: string; label: string }>;
+  draftKind?: ComposerDraft['kind'];
+  hasOptions?: boolean;
   defaults?: Record<string, unknown>;
 }
 
@@ -39,7 +43,11 @@ export interface ChatSurfaceSettingsSection extends ChatSurfacePlugin {
   description?: string;
   placement: SettingsPlacement;
   order: number;
-  rows: Array<{ label: string; value: string; hint?: string }>;
+  rows: Array<{ label: string; value: string; hint?: string | undefined }>;
+  href?: string;
+  summary?: string;
+  detail?: { pluginId: string; sectionId: string; contextKey: string };
+  contextChoices?: Array<{ key: string; label: string; links: Array<{ label: string; href: string }> }>;
   /** Links to the plugin's own console tool or the Bot Profile where its settings are changed. */
   links?: Array<{ label: string; href: string }>;
 }
@@ -54,5 +62,5 @@ export interface ChatSurfaces {
 }
 
 /** POST /api/v1/operator-console/chat-surfaces/draft */
-export interface ComposerDraftRequest { runtimeBindingId: string; chatId: string; pluginId: string; toolId: string; input: Record<string, unknown> }
+export interface ComposerDraftRequest { runtimeBindingId: string; chatId: string; pluginId: string; toolId: string; contextKey?: string; input: Record<string, unknown> }
 export interface ComposerDraftResult { draft: ComposerDraft; note?: string }
