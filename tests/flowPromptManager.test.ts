@@ -30,7 +30,7 @@ describe('FlowPromptManager', () => {
     vi.useRealTimers();
   });
 
-  it('answers clear questions and handles opt-in help without consuming the choice', async () => {
+  it('answers explicit help questions and keeps invalid replies usable as choice anchors', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
     const deliver = vi.fn(async () => undefined);
@@ -58,16 +58,17 @@ describe('FlowPromptManager', () => {
     expect(JSON.stringify(deliver.mock.calls)).toContain('Publish the item');
     expect(fixture.flowPrompts[0].status).toBe(FlowPromptStatus.OPEN);
     await reply('9', 'error-1');
-    expect(JSON.stringify(transport.sentMessages.at(-1)?.payload)).not.toContain('Want help');
     await reply('9', 'error-2');
-    expect(JSON.stringify(transport.sentMessages.at(-1)?.payload)).toContain('Want help');
-    const offer = fixture.messages.at(-1)!.pollWaMsgId;
-    await reply('Yes', 'other', offer, 'other@c.us');
+    expect(transport.sentMessages.at(-1)?.payload).toMatchObject({
+      text: expect.stringMatching(/^Out-of-range choice\(s\): 9\.[^\n]*$/u)
+    });
+    const retry = fixture.messages.at(-1)!;
+    expect(retry.messageKind).toBe('text');
+    await reply('Yes', 'other', retry.pollWaMsgId, 'other@c.us');
     expect(deliver).toHaveBeenCalledOnce();
-    await reply('Yes', 'help-accepted', offer);
-    expect(deliver).toHaveBeenCalledTimes(2);
     expect(fixture.flowPrompts[0].status).toBe(FlowPromptStatus.OPEN);
-    await expect(reply('Yes', 'actual-choice')).resolves.toMatchObject({ handled: true, locked: true });
+    await expect(reply('Yes', 'actual-choice', retry.pollWaMsgId)).resolves.toMatchObject({ handled: true, locked: true });
+    expect(deliver).toHaveBeenCalledOnce();
   });
 
   it('retains private reply ownership while a recoverable human choice is awaiting acknowledgement', async () => {
@@ -1333,7 +1334,7 @@ describe('FlowPromptManager', () => {
     expect(transport.sentMessages).toHaveLength(1);
   });
 
-  it('explains how to confirm, cancel or correct an assistant proposal and takes typed corrections silently', async () => {
+  it('keeps assistant proposal options and takes typed corrections silently', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
 
@@ -1351,9 +1352,10 @@ describe('FlowPromptManager', () => {
       eligibleVoterIdentityIds: ['identity:owner@c.us'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
-    const delivered = transport.sentMessages.map((message) => JSON.stringify(message.payload)).join('\n');
-    expect(delivered).toContain('To change something, just write what should change.');
-    expect(delivered).not.toContain('Your first valid choice is final');
+    expect(transport.sentMessages).toMatchObject([{
+      kind: 'poll',
+      payload: { options: ['1) Confirm and proceed', '2) Cancel'] }
+    }]);
 
     const sentBefore = transport.sentMessages.length;
     const correction = await fixture.manager.observePlainReply({
@@ -1478,8 +1480,7 @@ describe('FlowPromptManager', () => {
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
-    expect(transport.sentMessages.map(message => message.kind)).toEqual(['poll', 'text']);
-    expect(transport.sentMessages[1]?.payload).toMatchObject({ text: 'You can also type another answer.' });
+    expect(transport.sentMessages.map(message => message.kind)).toEqual(['poll']);
 
     const result = await fixture.manager.observePlainReply({
       chatId: 'owner@c.us',
@@ -1645,7 +1646,7 @@ describe('FlowPromptManager', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: `*1*) ${longLabel}\n*2*) Short option\n\nSend one number, for example 2.` }
+        payload: { text: `*1*) ${longLabel}\n*2*) Short option` }
       }
     ]);
     expect(fixture.messages).toMatchObject([
@@ -1718,7 +1719,7 @@ describe('FlowPromptManager', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: '*1*) Sintra, Lisbon, Portugal\n\nSend one number, or type another answer.' }
+        payload: { text: '*1*) Sintra, Lisbon, Portugal' }
       }
     ]);
     expect(fixture.auditRecords.at(-1)?.metadataJson).toMatchObject({
@@ -1760,8 +1761,7 @@ describe('FlowPromptManager', () => {
           'Help\nFeatures available here:',
           '*1. Assistant*\nAsk a question.',
           '*2. Community events*\nPlan an event.',
-          ...Array.from({ length: 8 }, (_, i) => `*${i + 3}. Feature ${i + 3}*`),
-          'Send one number, for example 2.'
+          ...Array.from({ length: 8 }, (_, i) => `*${i + 3}. Feature ${i + 3}*`)
         ].join('\n\n')
       }
     }]);
@@ -1854,7 +1854,7 @@ describe('FlowPromptManager', () => {
       {
         chatId: 'owner@c.us',
         kind: 'text',
-        payload: { text: 'Nothing found. Try another location.\n\nType your answer.' }
+        payload: { text: 'Nothing found. Try another location.' }
       }
     ]);
 
@@ -2235,8 +2235,7 @@ describe('FlowPromptManager', () => {
       messageIds: [
         mockMessageId('owner@c.us', 'mock-poll-1'),
         mockMessageId('owner@c.us', 'mock-poll-2'),
-        mockMessageId('owner@c.us', 'mock-poll-3'),
-        mockMessageId('owner@c.us', 'mock-text-4')
+        mockMessageId('owner@c.us', 'mock-poll-3')
       ],
       hasPollMessages: true,
       deliveryCompletedNow: true
@@ -2252,8 +2251,7 @@ describe('FlowPromptManager', () => {
     expect(fixture.messages.map((message) => message.deliveryPartKey)).toEqual([
       'partial-primary-delivery|primary|0|poll:0',
       'partial-primary-delivery|primary|0|poll:1',
-      'partial-primary-delivery|primary|0|poll:2',
-      'partial-primary-delivery|primary|0|instruction'
+      'partial-primary-delivery|primary|0|poll:2'
     ]);
     expect(transport.sentMessages).toMatchObject([
       {
@@ -2278,12 +2276,6 @@ describe('FlowPromptManager', () => {
           question: '⬇️',
           options: ['11) Option 11', '12) Option 12'],
           config: { allowMultipleAnswers: false }
-        }
-      },
-      {
-        kind: 'text',
-        payload: {
-          text: 'There are more options in the other polls.'
         }
       }
     ]);

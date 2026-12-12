@@ -90,19 +90,12 @@ export function createAssistantFlowChoiceHelp(deps: {
       }
       return true;
     },
-    async invalid(input, error) {
+    async invalid(input) {
       const body = input.message.body.trim();
-      if (!body || body.startsWith('/') || (input.message.fromMe && input.message.context === 'group')) return undefined;
-      const direct = choiceReplyRequestsHelp(body);
-      if (!direct && error.code !== 'unrecognized'
-        && await deps.store.increment(`${prefix}:errors:${owner(input)}`, HELP_OFFER_SECONDS) < 2) return undefined;
+      if (!choiceReplyRequestsHelp(body) || body.startsWith('/') || (input.message.fromMe && input.message.context === 'group')) return undefined;
       const scope = await deps.authorize(input);
-      if (!scope || !await input.isCurrent()) return undefined;
-      if (direct) return await answer(input, scope, body) ? 'answered' : undefined;
-      return await deps.store.setIfAbsent(`${prefix}:offered:${owner(input)}`, true, HELP_OFFER_MILLISECONDS) ? 'offer' : undefined;
-    },
-    async offered(input, messageId) {
-      await deps.store.set(offerKey(messageId), { owner: owner(input), body: input.message.body.slice(0, 4000) }, HELP_OFFER_SECONDS);
+      if (scope && await answer(input, scope, body)) return 'answered';
+      return undefined;
     }
   };
 }

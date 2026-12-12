@@ -1,6 +1,5 @@
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
 import type { TranslateFn } from '../../platform/i18n/types';
-import type { ChoiceReplyError } from './choiceParser';
 
 export interface FlowChoiceHelpInput {
   promptId: string;
@@ -20,8 +19,7 @@ export interface FlowChoiceHelpInput {
 export interface FlowChoiceHelp {
   accept(input: FlowChoiceHelpInput): Promise<boolean>;
   explicit(input: FlowChoiceHelpInput): Promise<boolean>;
-  invalid(input: FlowChoiceHelpInput, error: ChoiceReplyError): Promise<'answered' | 'offer' | undefined>;
-  offered(input: FlowChoiceHelpInput, messageId: string): Promise<void>;
+  invalid(input: FlowChoiceHelpInput): Promise<'answered' | undefined>;
 }
 
 export function choiceReplyRequestsHelp(body: string): boolean {
