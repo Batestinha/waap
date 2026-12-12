@@ -259,7 +259,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
   });
   afterAll(async () => {
     if (!db) return;
-    await db.flowPrompt.deleteMany({ where: { nativeBindingId: binding } });
+    await db.flowPrompt.deleteMany({ where: { OR: [{ nativeBindingId: binding }, { purpose: binding }] } });
     await db.jobRecord.deleteMany({
       where: { type: 'whatsapp.native.intent.v1', payloadJson: { path: ['binding'], equals: binding } }
     });
@@ -704,6 +704,32 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(first.sent[1]!.prompt).toMatchObject({ kind: 'buttons', choices: [{ title: 'Serra de Sintra' }] });
     await first.answer(incoming(peer, first.sent[1]!.parent, 'w1'));
     expect(await first.state()).toMatchObject({ currentStepId: 'done', data: { region: { location: labels[2] } } });
+  });
+  it('resolves a searchable choice from the fallback poll when native forms are off', async () => {
+    const choices = ['Cabo da Roca', 'Costa de Cascais', 'Serra de Sintra', 'Peninha'];
+    engine.useNativeControlPolicy(async () => ({ ...DEFAULT_NATIVE_CONTROL_POLICY, form: false }));
+    try {
+      const run = await startCapturing({
+        t, flowType: binding + '-searchable-poll', initialStepId: 'region', context: 'private', timeoutMinutes: 10,
+        steps: {
+          region: { id: 'region', kind: 'text', prompt: 'Onde?', nextStepId: 'done',
+            promptMessageForState: () => ({ text: 'Onde?', replyChoices: choices.map((label, index) => ({ label, input: `place:${index}` })) }),
+            resolveInput: ({ input }) => ({ status: 'use-value', value: choices[Number(input.slice(6))] }) },
+          done: { id: 'done', kind: 'text', prompt: 'Done' }
+        }
+      });
+      expect(run.sent).toEqual([]);
+      const poll = await db.flowPromptMessage.findFirstOrThrow({ where: { messageKind: 'poll', flowPrompt: { flowSessionId: run.flowSessionId } } });
+      const optionName = '2) Costa de Cascais';
+      expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'poll', payload: { options: expect.arrayContaining([optionName]) } });
+      const response = await manager.observeVote({ pollWaMsgId: poll.pollWaMsgId, voterWid: peer,
+        selectedOptions: [], selectedOptionIds: [], selectedOptionNames: [optionName], selectedOptionNumbers: [] }, transport);
+      expect(response).toMatchObject({ handled: true, locked: true });
+      if (response.handled && response.locked) expect(await engine.dispatchPromptLock(response.lock, transport)).toBe(true);
+      expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { region: choices[1] } });
+    } finally {
+      engine.useNativeControlPolicy(async () => DEFAULT_NATIVE_CONTROL_POLICY);
+    }
   });
   const bundled = (flowType: string): FlowDefinition => ({
     t, flowType: binding + flowType, initialStepId: 'span', context: 'private', timeoutMinutes: 10,
