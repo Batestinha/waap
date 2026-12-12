@@ -27,6 +27,7 @@ export interface OperatorControlBuilderProps {
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
+  onControlReadback?: ((control: ControlValueResponse) => void) | undefined;
   onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }
 
