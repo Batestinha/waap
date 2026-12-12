@@ -28,6 +28,12 @@ export interface ConsoleViewAction {
   fields?: ConsoleViewField[] | undefined;
 }
 
+export interface ConsoleViewLookup {
+  endpoint: string;
+  params?: Record<string, string> | undefined;
+  dependsOn?: string[] | undefined;
+}
+
 export interface ConsoleViewField {
   key: string;
   label: string;
@@ -42,6 +48,8 @@ export interface ConsoleViewField {
   options?: Array<{ value: string; label: string }> | undefined;
   help?: string | undefined;
   required?: boolean | undefined;
+  /** A declared read endpoint for a searchable select. */
+  lookup?: ConsoleViewLookup | undefined;
   /** `workflow` only: a key of the panel's builderEndpoints that returns `{ actions }` (Core API 0.3.49). */
   catalog?: string | undefined;
   /** Shows the field only while another field of the same form holds one of these values (Core API 0.3.49). */
@@ -145,7 +153,18 @@ function formFields(raw: unknown, where: string, endpoints: ReadonlySet<string>)
       const opt = record(o, `${where}.fields[${index}].options[${i}]`);
       return { value: text(opt.value, `${where}.fields[${index}].options[${i}].value`)!, label: text(opt.label, `${where}.fields[${index}].options[${i}].label`)! };
     });
-    if ((kind === 'select' || kind === 'multiselect') && !options?.length) throw new ViewError(`${where}.fields[${index}] needs options`);
+    const lookup = f.lookup === undefined ? undefined : (() => {
+      const field = `${where}.fields[${index}].lookup`;
+      const source = record(f.lookup, field);
+      const endpoint = key(source.endpoint, field + '.endpoint');
+      if (kind !== 'select' || !endpoints.has(endpoint)) throw new ViewError(field + ' must name one of the panel’s endpoints for a select');
+      const params = source.params === undefined ? undefined : Object.fromEntries(
+        Object.entries(record(source.params, field + '.params')).map(([name, value]) => [key(name, field + '.params'), text(value, field + '.params')!]));
+      const dependsOn = source.dependsOn === undefined ? undefined :
+        list(source.dependsOn, field + '.dependsOn', CONSOLE_VIEW_LIMITS.fields).map(value => key(value, field + '.dependsOn'));
+      return { endpoint, ...(params ? { params } : {}), ...(dependsOn ? { dependsOn } : {}) };
+    })();
+    if ((kind === 'select' || kind === 'multiselect') && !options?.length && !lookup) throw new ViewError(`${where}.fields[${index}] needs options`);
     const v = f.value;
     if (kind === 'workflow') {
       if (v !== undefined && v !== null) record(v, `${where}.fields[${index}].value`);
@@ -165,13 +184,18 @@ function formFields(raw: unknown, where: string, endpoints: ReadonlySet<string>)
     return { key: key(f.key, `${where}.fields[${index}].key`), label: text(f.label, `${where}.fields[${index}].label`)!, kind: kind as ConsoleViewField['kind'],
       ...(v !== undefined ? { value: v as ConsoleViewField['value'] } : {}), ...(options ? { options } : {}),
       ...(f.help !== undefined ? { help: text(f.help, `${where}.fields[${index}].help`)! } : {}), ...(f.required === true ? { required: true } : {}),
-      ...(catalog ? { catalog } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
+      ...(catalog ? { catalog } : {}), ...(lookup ? { lookup } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
   });
   const fieldKeys = new Set(fields.map((field) => field.key));
+  const earlier = new Set<string>();
   for (const [index, field] of fields.entries()) {
     if (field.visibleWhen && (field.visibleWhen.field === field.key || !fieldKeys.has(field.visibleWhen.field))) {
       throw new ViewError(`${where}.fields[${index}].visibleWhen.field must be another field of this form`);
     }
+    if (field.lookup?.dependsOn?.some(parent => !earlier.has(parent))) {
+      throw new ViewError(`${where}.fields[${index}].lookup.dependsOn must name earlier fields`);
+    }
+    earlier.add(field.key);
   }
   return fields;
 }

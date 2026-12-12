@@ -155,8 +155,74 @@ function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string
     ]}>
     {field.kind === 'workflow'
       ? <WorkflowFieldInput catalog={field.catalog ? props.endpoints[field.catalog] : undefined} context={props.context} />
-      : fieldInput(field)}
+      : field.lookup ? <ViewLookupSelect field={field} endpoints={props.endpoints} context={props.context} /> : fieldInput(field)}
   </Form.Item>;
+}
+
+type LookupPage = { options: Array<{ value: string; label: string }>; next?: string | undefined };
+
+function ViewLookupSelect({ field, endpoints, context, value, onChange }: { field: ConsoleViewField; endpoints: Record<string, string>;
+  context: Record<string, string>; value?: string; onChange?: (value: string | undefined) => void }): ReactElement {
+  const lookup = field.lookup!;
+  const form = Form.useFormInstance();
+  const answers = Form.useWatch((values: Record<string, unknown>) => Object.fromEntries(
+    (lookup.dependsOn ?? []).flatMap(key => typeof values[key] === 'string' ? [[key, values[key]]] : [])), form);
+  const dependency = JSON.stringify(answers ?? {});
+  const previous = useRef(dependency);
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [cursor, setCursor] = useState<string>();
+  const [page, setPage] = useState<LookupPage>({ options: [] });
+  const [activeQuery, setActiveQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (previous.current === dependency) return;
+    previous.current = dependency;
+    form.setFieldValue(field.key, undefined);
+    setCursor(undefined);
+  }, [dependency, field.key, form]);
+
+  const query = JSON.stringify([dependency, search]);
+  const template = endpoints[lookup.endpoint];
+  const waitingForParent = (lookup.dependsOn ?? []).some(key => !answers?.[key]);
+  const path = open && template && !waitingForParent ? withQueryParams(consoleViewActionUrl(template, context, lookup.params),
+    { ...lookup.params, runtimeBindingId: context.runtimeBindingId, ...(context.consoleTool ? {
+      target: context.target, targetId: context.targetId, consoleTool: context.consoleTool
+    } : {}), q: search.trim(), answers: dependency, cursor }) : undefined;
+  useEffect(() => {
+    if (!path) {
+      setBusy(false);
+      return;
+    }
+    const controller = new AbortController();
+    setBusy(true);
+    setError('');
+    const timer = window.setTimeout(() => {
+      void api<LookupPage>(path, { signal: controller.signal }).then(result => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(result?.options) || result.options.some(option => typeof option?.value !== 'string' || typeof option?.label !== 'string')) {
+          setError('The choices endpoint returned invalid options.');
+          return;
+        }
+        setPage(prior => ({ ...result, options: cursor ?
+          [...new Map([...prior.options, ...result.options].map(option => [option.value, option])).values()] : result.options }));
+        setActiveQuery(query);
+      }, reason => {
+        if (!controller.signal.aborted) setError(errorMessage(reason));
+      }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    }, search && !cursor ? 250 : 0);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [path, query, search, cursor]);
+
+  const options = activeQuery === query ? page.options : field.options ?? [];
+  const more = activeQuery === query ? page.next : undefined;
+  return <Select aria-label={field.label} showSearch filterOption={false} allowClear value={value ?? null}
+    disabled={waitingForParent} loading={busy} options={options} onChange={next => onChange?.(next ?? undefined)}
+    onOpenChange={setOpen} onSearch={next => { setSearch(next); setCursor(undefined); }}
+    notFoundContent={error || (busy ? 'Loading…' : 'No choices')}
+    popupRender={menu => <>{menu}{more && !error ? <Button type="link" loading={busy}
+      onMouseDown={event => event.preventDefault()} onClick={() => setCursor(more)}>Load more</Button> : null}</>} />;
 }
 
 /** A `workflow` field: the host's workflow editor over the actions its catalog endpoint lists (Core API 0.3.49). */

@@ -5,7 +5,7 @@ plugin contracts, types and pure helpers; runtime services, account ownership
 and persistence stay in WABP and are passed to plugins through their contexts.
 The SDK never imports WABP's source, production configuration or other plugins.
 
-- **Version:** SDK 0.3.98, for **Core API 0.3.87** (`PLUGIN_CORE_API_VERSION`
+- **Version:** SDK 0.3.99, for **Core API 0.3.88** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
 - **Compatibility:** a package declares the Core API range it needs in
   `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).
@@ -17,6 +17,8 @@ The SDK never imports WABP's source, production configuration or other plugins.
 
 Import from the module subpaths, for example
 `import type { ConsoleView } from '@wabs/plugin-sdk/console-view'`:
+
+A console view select can declare a `lookup` for a read endpoint. The console sends its search text, page cursor and selected dependency values. The endpoint returns labelled options and a cursor when more results are available.
 
 - **Plugin shapes:** `command-plugin`, `hook-plugin`, `service-plugin`, `durable-plugin`, `stateful-plugin`, `managed-group-plugin`, `integration-plugin`, `archive-hook-plugin`, `plugin-lifecycle`, `manifest`, `version`, `semver`.
 - **Commands and conversations:** `commands`, `command-parser`, `command-metadata`, `command-interaction`, `command-targets`, `reserved-commands`, `flow-engine`, `flow-types`, `flow-prompts`, `flow-input`, `flow-preview`, `durable-flow`, `choice-parser`, `assistant-flow`, `assistant-tools`, `user-text`.
