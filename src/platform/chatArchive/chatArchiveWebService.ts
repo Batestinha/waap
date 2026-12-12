@@ -53,10 +53,10 @@ function preferServingBinding<T extends { chatId: string; runtimeBindingId: stri
   return [...byChat.values()];
 }
 
-interface Grants { scopes: Array<{ id: string; name: string }>; privateAddresses: string[]; identityIds: string[];
+interface Grants { scopes: Array<{ id: string; name: string }>; privateAddresses: Map<string, string[]>; identityIds: string[];
   /** Per scope: groups a suspended viewer belonged to when the suspension started (read as exact membership). */
   retainedGroupIds?: Map<string, Set<string>> | undefined }
-interface SelectedChat { id: string; chatId: string; context: string; displayName: string | null; group: { displayName: string; enrollmentStatus: string } | null }
+interface SelectedChat { id: string; chatId: string; runtimeBindingId: string; binding?: { displayName: string | null; account: { displayName: string | null } }; context: string; displayName: string | null; group: { displayName: string; enrollmentStatus: string } | null }
 export type ChatArchiveWebResult = { kind: 'json'; body: ChatArchiveWebJsonResponse } | { kind: 'binary'; buffer: Buffer; mimeType: string; filename: string };
 export class ChatArchiveWebError extends Error {
   constructor(readonly statusCode: number, readonly publicCode: string, message: string) { super(message); }
@@ -147,13 +147,20 @@ export class ChatArchiveWebService {
     const now = this.options.now?.() ?? new Date();
     trace.stage = 'authorization';
     const grants = await this.grants(request.actor, now, authorization);
-    if (request.op === 'catalog') return { kind: 'json', body: { schemaVersion: 1, scopes: grants.scopes, personal: { available: grants.privateAddresses.length > 0 && grants.scopes.length > 0 } } };
+    if (request.op === 'catalog') return { kind: 'json', body: { schemaVersion: 1, scopes: grants.scopes, personal: { available: grants.privateAddresses.size > 0 && grants.scopes.length > 0 } } };
     trace.stage = 'archive';
-    const windows = await this.windows(request.selection, grants, now);
+    const authorized = await this.windows(request.selection, grants, now);
+    if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, authorized, await this.predicate(authorized, now), now, authorization) };
+    const personal = 'personal' in request.selection;
+    const chat = await this.options.db.waChat.findFirst({ where: { id: request.chatId, runtimeBindingId: { in: windowBindings(authorized) },
+      ...(personal ? { context: 'PRIVATE', OR: this.chatKeys(authorized) } : {}) },
+      select: { id: true, chatId: true, runtimeBindingId: true, context: true, displayName: true,
+        binding: { select: { displayName: true, account: { select: { displayName: true } } } },
+        group: { select: { displayName: true, enrollmentStatus: true } } } });
+    if (!chat || !authorized.some(window => window.chatId === chat.chatId) || personal !== (chat.context === 'PRIVATE')) throw notFound();
+    const windows = personal ? authorized.filter(window => window.chatId === chat.chatId && window.runtimeBindingId === chat.runtimeBindingId) : authorized;
+    if (!windows.length) throw notFound();
     const base = await this.predicate(windows, now);
-    if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, windows, base, now, authorization) };
-    const chat = await this.options.db.waChat.findFirst({ where: { id: request.chatId, runtimeBindingId: { in: windowBindings(windows) } }, select: { id: true, chatId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true } } } });
-    if (!chat || !windows.some(window => window.chatId === chat.chatId) || (('scopeId' in request.selection) !== (chat.context === 'GROUP'))) throw notFound();
     const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: chat.chatId }, ...filterPredicates(request)] };
     if (request.op === 'locate-page') {
       const snapshot = request.snapshot ? new Date(request.snapshot) : now;
@@ -240,6 +247,10 @@ export class ChatArchiveWebService {
         }
       });
       if (!row) throw notFound();
+      if ((request.op === 'send-sticker' && row.messageType !== 'sticker')
+        || (request.op === 'send-sticker-pack' && row.messageType !== 'sticker_pack')) {
+        return { kind: 'json', body: { schemaVersion: 1, result: 'refused' } };
+      }
       // Stickers and packs only need type, hash, and retained bytes. The full
       // detail loads replies, reactions, and object-state rows the menu never shows.
       if ((row.messageType === 'sticker' || row.messageType === 'sticker_pack') && row.message) {
@@ -325,7 +336,7 @@ export class ChatArchiveWebService {
           bindingId: this.options.runtimeBindingId, unitIds: visible, pluginId: this.options.scopePluginId })].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
       }
     }
-    return { ...grants, scopes, privateAddresses: scopes.length ? grants.privateAddresses : [], retainedGroupIds: retained };
+    return { ...grants, scopes, privateAddresses: scopes.length ? grants.privateAddresses : new Map(), retainedGroupIds: retained };
   }
 
   private async membershipGrants(actor: ChatArchiveWebActor, now: Date,
@@ -334,7 +345,7 @@ export class ChatArchiveWebService {
       || new Date(authorization.expiresAt).getTime() < now.getTime())) {
       throw new ChatArchiveWebError(503, 'authorization_unavailable', 'Archive membership evidence is unavailable.');
     }
-    if (actor.issuer !== this.issuer) return { scopes: [], privateAddresses: [], identityIds: [] };
+    if (actor.issuer !== this.issuer) return { scopes: [], privateAddresses: new Map(), identityIds: [] };
     const links = await this.options.db.federatedSubjectLink.findMany({ where: { issuer: actor.issuer, subject: actor.subject,
       ...federatedAccountWhere((actor.accountId ?? actor.topomareUserId)!), revokedAt: null, verifiedAt: { lte: now },
       ...(authorization ? { identityId: { in: authorization.identityIds } } : {}) }, select: { identityId: true } });
@@ -343,13 +354,14 @@ export class ChatArchiveWebService {
     // authorizations still require every centrally asserted identity to have a
     // live local link so that revocation remains effective.
     if (!links.length && (!authorization || authorization.identityIds.length > 0)) {
-      return { scopes: [], privateAddresses: [], identityIds: [] };
+      return { scopes: [], privateAddresses: new Map(), identityIds: [] };
     }
     const identityIds = [...new Set(links.map(link => link.identityId))];
     const scopes = await archiveServingUnits(this.options.db, { accountId: this.options.whatsAppAccountId, bindingId: this.options.runtimeBindingId,
       pluginId: this.options.scopePluginId, unitIds: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : this.allowedScopeIds,
       ...(!authorization ? { identityIds } : {}) });
-    const privateAddresses = [...new Set((await Promise.all(links.map(link => this.identityAddresses.privateArchiveChatIds(link.identityId)))).flat())];
+    const privateAddresses = new Map((await Promise.all(identityIds.map(async id => [id, await this.identityAddresses.privateArchiveChatIds(id)] as const)))
+      .filter(([, addresses]) => addresses.length));
     if (authorization || !this.options.currentMemberIdentityIdsForScope) return { scopes, privateAddresses, identityIds };
     const identities = new Set(identityIds);
     const current = await Promise.all(scopes.map(async scope => ({ scope, members: await this.options.currentMemberIdentityIdsForScope!(scope.id) })));
@@ -364,8 +376,8 @@ export class ChatArchiveWebService {
   private async windows(selection: ChatArchiveWebSelection, grants: Grants, now: Date): Promise<Window[]> {
     if (!grants.scopes.length) throw notFound();
     if ('personal' in selection) {
-      if (!grants.privateAddresses.length) throw notFound();
-      return grants.privateAddresses.map(chatId => ({ chatId, runtimeBindingId: this.options.runtimeBindingId, validFrom: null, validUntil: null }));
+      if (!grants.privateAddresses.size) throw notFound();
+      return this.personalWindows(grants);
     }
     if (!grants.scopes.some(scope => scope.id === selection.scopeId)) throw notFound();
     const windows = await this.options.db.waChatArchiveScopeLink.findMany({
@@ -412,17 +424,72 @@ export class ChatArchiveWebService {
     });
   }
 
+  private async personalWindows(grants: Grants): Promise<Window[]> {
+    const ownBinding = this.options.runtimeBindingId;
+    const privateWindows = new Map<string, Window>();
+    const add = (identityId: string, runtimeBindingId: string) => {
+      for (const chatId of grants.privateAddresses.get(identityId) ?? []) {
+        privateWindows.set(`${runtimeBindingId}:${chatId}`, { chatId, runtimeBindingId, validFrom: null, validUntil: null });
+      }
+    };
+    for (const identityId of grants.privateAddresses.keys()) add(identityId, ownBinding);
+    const scopeIds = grants.scopes.filter(scope => !grants.retainedGroupIds?.has(scope.id)).map(scope => scope.id);
+    if (!scopeIds.length) return [...privateWindows.values()];
+
+    // A bot shares a setting with this identity when it uses a profile in a group
+    // they both belong to in an authorized unit. The identity and bot must agree
+    // on the same recorded membership before its private aliases can be used there.
+    const chatIds = (await this.options.db.unitChat.findMany({ where: { unitId: { in: scopeIds } }, select: { chatId: true } }))
+      .map(chat => chat.chatId);
+    if (!chatIds.length) return [...privateWindows.values()];
+    const memberships = await this.options.db.identityAccessRecord.findMany({
+      where: {
+        identityId: { in: [...grants.privateAddresses.keys()] }, runtimeBindingId: { not: ownBinding }, active: true,
+        sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] },
+        group: { is: { chatId: { in: chatIds }, enrollmentStatus: 'ENROLLED', standsAside: false, chatProfiles: { some: {} } } }
+      },
+      select: { identityId: true, runtimeBindingId: true, group: { select: { runtimeBindingId: true } } },
+      distinct: ['identityId', 'runtimeBindingId', 'groupId']
+    });
+    for (const membership of memberships) {
+      if (membership.group?.runtimeBindingId === membership.runtimeBindingId) add(membership.identityId, membership.runtimeBindingId);
+    }
+    return [...privateWindows.values()];
+  }
+
+  private chatKeys(windows: Window[]) {
+    return windows.map(({ chatId, runtimeBindingId }) => ({ chatId, runtimeBindingId }));
+  }
+
   private async predicate(windows: Window[], now: Date): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
-    const sensitive = await this.sensitiveMessages.archiveExclusion();
-    return { redactedAt: null, AND: [
-      { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-      { OR: windows.map(window => ({ runtimeBindingId: window.runtimeBindingId, chatId: window.chatId, timestamp: { ...(window.validFrom ? { gte: window.validFrom } : {}), ...(window.validUntil ? { lt: window.validUntil } : {}) } })) },
-      { message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] }, ...sensitive } } }
-    ] };
+    const branches = await Promise.all(windowBindings(windows).map(async runtimeBindingId => {
+      const suppression = runtimeBindingId === this.options.runtimeBindingId ? this.sensitiveMessages
+        : new SensitiveMessageSuppressionService(this.options.db, runtimeBindingId);
+      return {
+        OR: windows.filter(window => window.runtimeBindingId === runtimeBindingId).map(window => ({
+          runtimeBindingId, chatId: window.chatId,
+          timestamp: { ...(window.validFrom ? { gte: window.validFrom } : {}), ...(window.validUntil ? { lt: window.validUntil } : {}) }
+        })),
+        message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] }, ...await suppression.archiveExclusion() } }
+      } satisfies Prisma.WaMessageSearchDocumentWhereInput;
+    }));
+    return { redactedAt: null, AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, { OR: branches }] };
   }
 
   private async chats(request: Extract<ChatArchiveWebRequest, { op: 'chats' }>, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, authorization?: ChatArchiveBackendAuthorization) {
-    const records = preferServingBinding(await this.options.db.waChat.findMany({ where: { runtimeBindingId: { in: windowBindings(windows) }, chatId: { in: [...new Set(windows.map(window => window.chatId))] }, context: 'scopeId' in request.selection ? 'GROUP' : 'PRIVATE' }, select: { id: true, chatId: true, runtimeBindingId: true, context: true, displayName: true, group: { select: { displayName: true, enrollmentStatus: true, communityMetadata: { select: { linkedParentChatId: true, isCommunity: true } } } } } }), this.options.runtimeBindingId);
+    const personal = 'personal' in request.selection;
+    const rows = await this.options.db.waChat.findMany({
+      where: { context: personal ? 'PRIVATE' : 'GROUP', ...(personal ? { OR: this.chatKeys(windows) }
+        : { runtimeBindingId: { in: windowBindings(windows) }, chatId: { in: [...new Set(windows.map(window => window.chatId))] } }) },
+      select: { id: true, chatId: true, runtimeBindingId: true, context: true, displayName: true,
+        binding: { select: { displayName: true, account: { select: { displayName: true } } } },
+        group: { select: { displayName: true, enrollmentStatus: true, communityMetadata: { select: { linkedParentChatId: true, isCommunity: true } } } } }
+    });
+    const records = personal ? rows : preferServingBinding(rows, this.options.runtimeBindingId);
+    const predicateFor = ({ chatId, runtimeBindingId }: { chatId: string; runtimeBindingId?: string }) =>
+      personal ? { chatId, runtimeBindingId: runtimeBindingId! } : { chatId };
+    const keyOf = ({ chatId, runtimeBindingId }: { chatId: string; runtimeBindingId?: string }) =>
+      personal ? `${runtimeBindingId}:${chatId}` : chatId;
     const candidates = records.filter(chat => !request.chatId || chat.id === request.chatId).map(chat => ({ chat, ...chatMetadata(chat, windows) })).filter(item => !request.status || request.status === 'all' || item.retired === (request.status === 'retired'));
     // Only communities referenced by already-authorized chats contribute labels.
     // Structural IDs cannot be used as archive chat IDs or authorize siblings.
@@ -435,12 +502,17 @@ export class ChatArchiveWebService {
       select: { chatId: true, displayName: true }
     }) : [];
     const parentNames = new Map(parents.map(parent => [parent.chatId, parent.displayName]));
-    const titleMatches = request.query ? candidates.filter(item => item.title.toLocaleLowerCase().includes(request.query!.toLocaleLowerCase())).map(item => item.chat.chatId) : [];
-    const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: { in: candidates.map(item => item.chat.chatId) } }, ...filterPredicates({ ...request, query: undefined }), ...(request.query ? [{ OR: [{ searchText: { contains: request.query, mode: 'insensitive' as const } }, { chatId: { in: titleMatches } }] }] : [])] };
-    const grouped = await this.options.db.waMessageSearchDocument.groupBy({ by: ['chatId'], where, _count: { _all: true }, _min: { timestamp: true }, _max: { timestamp: true } });
-    const byChat = new Map(grouped.map(group => [group.chatId, group]));
+    const titleMatches = request.query ? candidates.filter(item => item.title.toLocaleLowerCase().includes(request.query!.toLocaleLowerCase()))
+      .map(item => predicateFor(item.chat)) : [];
+    const where: Prisma.WaMessageSearchDocumentWhereInput = {
+      AND: [base, { OR: candidates.map(item => predicateFor(item.chat)) }, ...filterPredicates({ ...request, query: undefined }),
+        ...(request.query ? [{ OR: [{ searchText: { contains: request.query, mode: 'insensitive' as const } }, ...titleMatches] }] : [])]
+    };
+    const grouped = await this.options.db.waMessageSearchDocument.groupBy({ by: personal ? ['chatId', 'runtimeBindingId'] : ['chatId'],
+      where, _count: { _all: true }, _min: { timestamp: true }, _max: { timestamp: true } });
+    const byChat = new Map(grouped.map(group => [keyOf(group), group]));
     const items: ChatArchiveWebChat[] = candidates.flatMap(({ chat, title, retired }): ChatArchiveWebChat[] => {
-      const group = byChat.get(chat.chatId);
+      const group = byChat.get(keyOf(chat));
       const parent = parentFor(chat);
       const community = parent ? { id: `community_${createHash('sha256').update(this.options.runtimeBindingId + ':' + parent).digest('hex').slice(0, 32)}`,
         title: parentNames.get(parent) || 'Community' } : undefined;
@@ -451,21 +523,27 @@ export class ChatArchiveWebService {
     const remaining = cursor ? items.filter(item => (item.lastMessageAt ?? '') < cursor.t || ((item.lastMessageAt ?? '') === cursor.t && item.id < cursor.id)) : items;
     const page = remaining.slice(0, request.pageSize ?? 50);
     // Select one indexed row per visible chat; never load full histories for the list.
-    const ids: string[] = [];
+    const recordById = new Map(records.map(record => [record.id, record]));
+    const previewIds = new Map<string, string>();
     for (let offset = 0; offset < page.length; offset += 8) {
-      const rows = await Promise.all(page.slice(offset, offset + 8).map(item => this.options.db.waMessageSearchDocument.findFirst({
-        where: { AND: [base, ...filterPredicates({ since: request.since, until: request.until }), { chatId: records.find(record => record.id === item.id)!.chatId }] },
-        orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], select: { id: true }
-      })));
-      ids.push(...rows.flatMap(row => row ? [row.id] : []));
+      await Promise.all(page.slice(offset, offset + 8).map(async item => {
+        const row = await this.options.db.waMessageSearchDocument.findFirst({
+          where: { AND: [base, ...filterPredicates({ since: request.since, until: request.until }), predicateFor(recordById.get(item.id)!)] },
+          orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], select: { id: true }
+        });
+        if (row) previewIds.set(item.id, row.id);
+      }));
     }
-    const previews = await this.archiveFor(windows).messagePreviewsById({ searchDocumentIds: ids, now });
-    const previewsByChat = new Map(previews.map(preview => [preview.chatId, preview]));
-    const avatarIds = [...new Set(page.flatMap(item => { const record = records.find(record => record.id === item.id)!; return [record.chatId, parentFor(record) ?? ''].filter(Boolean); }))];
+    const previews = await this.archiveFor(windows).messagePreviewsById({ searchDocumentIds: [...previewIds.values()], now });
+    const previewsById = new Map(previews.map(preview => [preview.searchDocumentId, preview]));
+    const avatarIds = personal ? [] : [...new Set(page.flatMap(item => {
+      const record = recordById.get(item.id)!;
+      return [record.chatId, parentFor(record) ?? ''].filter(Boolean);
+    }))];
     const avatars = await this.archiveFor(windows).conversationAvatarDataUrls(avatarIds);
     const enriched = page.map(item => {
-      const preview = previewsByChat.get(records.find(record => record.id === item.id)!.chatId);
-      const record = records.find(record => record.id === item.id)!;
+      const preview = previewsById.get(previewIds.get(item.id) ?? '');
+      const record = recordById.get(item.id)!;
       const avatarDataUrl = avatars.get(record.chatId);
       const parentAvatar = avatars.get(parentFor(record) ?? '');
       const enriched = { ...item, ...(avatarDataUrl ? { avatarDataUrl } : {}),
@@ -522,6 +600,7 @@ export class ChatArchiveWebService {
       const body = { ...metadata, html: document.buffer.toString('utf8') };
       return request.deferredMedia ? browserArchivePage(body, details, request.knownRevision) : body;
     }
+    if ('personal' in request.selection) await this.assertStillAuthorized(request, windows, authorization);
     const items = { ...metadata, items: details.map(detail => this.project(detail, chat.id, PREVIEW_CHARACTERS, now)) };
     if (request.pageSize !== 1 || cursor || request.query || order !== 'desc') return items;
     const head = page[0];
@@ -798,11 +877,16 @@ export class ChatArchiveWebService {
     // timestamps and display labels are not permissions and can refresh mid-read.
     const authority = (values: Window[]) => values.map(value => JSON.stringify({ chatId: value.chatId, runtimeBindingId: value.runtimeBindingId,
       validFrom: value.validFrom, validUntil: value.validUntil })).sort();
-    if (JSON.stringify(authority(current)) !== JSON.stringify(authority(expected))) throw notFound();
+    const currentAuthority = authority(current);
+    const expectedAuthority = authority(expected);
+    if ('personal' in request.selection) {
+      if (!expectedAuthority.every(window => currentAuthority.includes(window))) throw notFound();
+    } else if (JSON.stringify(currentAuthority) !== JSON.stringify(expectedAuthority)) throw notFound();
   }
 }
 
 function chatMetadata(chat: SelectedChat, windows: Window[]): { title: string; retired: boolean } {
+  if (chat.context === 'PRIVATE') return { title: chat.binding?.account.displayName || chat.binding?.displayName || 'WhatsApp', retired: false };
   const selected = windows.filter(window => window.chatId === chat.chatId);
   const retired = chat.context === 'GROUP' && (chat.group?.enrollmentStatus !== 'ENROLLED' || !selected.some(window => window.validUntil === null));
   if (!retired) return { title: chat.displayName || chat.group?.displayName || 'WhatsApp', retired };
