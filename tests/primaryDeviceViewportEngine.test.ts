@@ -1,3 +1,4 @@
+import { displayAtDensity } from '../packages/primary-device/src/viewport';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -211,11 +212,20 @@ describe('the device display follows the viewers\' box', () => {
   it('lays out one dp per CSS pixel, with twice the pixels in a phone-sized box, within the pixel budget', () => {
     expect(deviceDisplayFor({ width: 390, height: 844 })).toEqual({ width: 780, height: 1688, density: 320 });
     expect(deviceDisplayFor({ width: 761, height: 900 })).toEqual({ width: 760, height: 900, density: 160 });
-    expect(deviceDisplayFor({ width: 1281, height: 801 })).toEqual({ width: 1280, height: 800, density: 160 });
-    expect(deviceDisplayFor({ width: 700, height: 1000, layout: 'desktop' })).toEqual({ width: 700, height: 1000, density: 160 });
-    // Past the budget: fewer pixels of the same shape, and past the lowest density a smaller layout.
-    expect(deviceDisplayFor({ width: 2560, height: 1440 })).toEqual({ width: 2022, height: 1138, density: 126 });
-    expect(deviceDisplayFor({ width: 3840, height: 2160 })).toEqual({ width: 2022, height: 1138, density: 120 });
+    expect(deviceDisplayFor({ width: 1281, height: 801 })).toMatchObject({ width: 1280, density: 160 });
+    expect(deviceDisplayFor({ width: 700, height: 1000, layout: 'desktop' }).width).toBe(700);
+    for (const [width, height] of [[1280, 800], [1920, 1047], [2560, 1440], [3840, 2160], [982, 590]] as const) {
+      const request = deviceDisplayFor({ width, height });
+      const applied = displayAtDensity(request, 320);
+      expect(applied.height / 2 - 80).toBeGreaterThanOrEqual(600);
+      expect(applied.width / 2).toBeGreaterThan(800);
+      expect(applied.width * applied.height).toBeLessThanOrEqual(2_304_000);
+      expect(applied.width / applied.height).toBeCloseTo(request.width / request.height, 2);
+    }
+    for (const width of [320, 390, 600, 760]) {
+      const applied = displayAtDensity(deviceDisplayFor({ width, height: 800 }), 320);
+      expect(applied.width / 2).toBeLessThan(600);
+    }
     expect(deviceDisplayFor({ width: 100, height: 100 })).toEqual({ width: 320, height: 320, density: 320 });
   });
 
@@ -258,7 +268,7 @@ describe('the device display follows the viewers\' box', () => {
     await engine.setViewport({ width: 1280, height: 801 });
     expect(fake.displays).toHaveLength(2);
     await vi.waitFor(() => expect(fake.displays).toHaveLength(3), { timeout: 2_000 });
-    expect(fake.displays[2]).toEqual({ width: 1280, height: 800, density: 160 });
+    expect(fake.displays[2]).toEqual(deviceDisplayFor({ width: 1280, height: 800 }));
     await engine.setViewport({ width: 1280, height: 800 });
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(fake.displays).toHaveLength(3);

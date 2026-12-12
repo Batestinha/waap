@@ -1,6 +1,7 @@
+import { ProfilePicker } from '../../components/ProfilePicker';
 import { PluginToolsPicker } from '../plugins/ContextualTools';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
-import { Alert, Button, Descriptions, Select, Space, Switch, Tabs, Typography } from 'antd';
+import { Alert, Button, Descriptions, Space, Tabs, Typography } from 'antd';
 import { ChevronLeft, Package } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useEffect, useRef } from 'react';
@@ -99,7 +100,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const pluginNames = new Map(asArray(asRecord(store.data).plugins).map(asRecord).map(row => [stringValue(row.pluginId), stringValue(row.name, stringValue(row.pluginId))]));
   const profilePicker = <div className="plugin-config-scope m-setting-rows">
         <SettingRow label="Bot Profile" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Bot Profile overrides them.' : 'Each Bot Profile keeps its own plugin settings.'}>
-          <Select aria-label="Bot Profile" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
+          <ProfilePicker aria-label="Bot Profile" value={scopeId || (allowAccountDefault ? '' : null)}
             placeholder="Choose a Bot Profile" options={scopeOptions}
             onChange={value => choose({ runtimeBindingId, scopeId: value ?? '' })} />
         </SettingRow>
@@ -109,13 +110,18 @@ function EditablePluginSettings(props: RoutedPageProps) {
       {options.accountSetting !== true && profilePicker}
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
       {selectedSettings.data && scopeId ? <SettingRow label="Plugin enabled">
-        <Switch aria-label="Plugin enabled" checked={instance?.enabled === true}
-          onChange={enabled => void lifecycle.runAction({
-            actionId: enabled ? 'plugin.enable' : 'plugin.disable',
-            body: { pluginId, scopeId }, confirm: true,
-            confirmTitle: enabled ? 'Enable plugin here?' : 'Disable plugin here?',
-            successMessage: enabled ? 'Plugin enabled.' : 'Plugin disabled.'
-          })} />
+        <Space>
+          <Typography.Text>{instance?.enabled ? 'Enabled' : 'Disabled'}</Typography.Text>
+          <Button danger={instance?.enabled === true} onClick={() => {
+            const enabled = !instance?.enabled;
+            void lifecycle.runAction({
+              actionId: enabled ? 'plugin.enable' : 'plugin.disable',
+              body: { pluginId, scopeId }, confirm: true,
+              confirmTitle: `${enabled ? 'Enable' : 'Disable'} ${props.page.title} for ${scopeOptions.find(option => option.value === scopeId)?.label ?? 'this profile'}?`,
+              successMessage: enabled ? 'Plugin enabled.' : 'Plugin disabled.'
+            });
+          }}>{instance?.enabled ? 'Disable' : 'Enable'}</Button>
+        </Space>
       </SettingRow> : null}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
         pluginId={pluginId} pluginName={props.page.title} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}

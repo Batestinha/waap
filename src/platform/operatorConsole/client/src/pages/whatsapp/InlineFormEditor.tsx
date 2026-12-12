@@ -1,5 +1,6 @@
-import { useRef } from 'react';
-import { Button, Checkbox, Input, Select, Space } from 'antd';
+import { StringListInput } from '../../components/SchemaForm';
+import { useState } from 'react';
+import { Button, Checkbox, Input, Radio, Select, Space } from 'antd';
 import type { InlineForm } from '../../../../../whatsappControls/nativeContent';
 
 export const formLabel = (en: string, pt: string) =>
@@ -172,33 +173,35 @@ export function FormAnswerFields({
   form: InlineForm;
   onChange: (answers: Record<string, string | string[]>) => void;
 }) {
-  const answers = useRef<Record<string, string | string[]>>({}).current;
+  const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
+  function change(id: string, value: string | string[] | undefined) {
+    const next = { ...answers };
+    if (!value?.length) delete next[id];
+    else next[id] = value;
+    setAnswers(next);
+    onChange(next);
+  }
   return (
     <div className="inline-form-fields">
       <p>{form.body}</p>
-      {form.fields.map((f) => (
-        <label key={f.id}>
-          {f.label}
-          <Select
-            aria-label={f.label}
-            className="full-width"
-            allowClear
-            {...(f.customAnswer
-              ? { mode: 'tags' as const }
-              : f.multiple
-                ? { mode: 'multiple' as const }
-                : {})}
-            maxCount={f.multiple ? 10 : 1}
-            options={f.choices.map((c) => ({ value: c.id, label: c.title }))}
-            optionFilterProp="label"
-            onChange={(v: string | string[] | undefined) => {
-              if (v === undefined || v.length === 0) delete answers[f.id];
-              else answers[f.id] = Array.isArray(v) && !f.multiple ? v[0]! : v;
-              onChange({ ...answers });
-            }}
-          />
-        </label>
-      ))}
+      {form.fields.map(f => {
+        const options = f.choices.map(c => ({ value: c.id, label: c.title }));
+        const current = answers[f.id];
+        const values = Array.isArray(current) ? current : current ? [current] : [];
+        const short = !f.customAnswer && options.length > 0 && options.length <= 4;
+        return <fieldset key={f.id} className="inline-answer"><legend>{f.label}</legend>
+          {short ? f.multiple
+            ? <Checkbox.Group aria-label={f.label} className="stacked-choices" value={values} options={options} onChange={v => change(f.id, v)} />
+            : <><Radio.Group aria-label={f.label} className="stacked-choices" value={current} options={options}
+                onChange={event => change(f.id, event.target.value)} />
+              {current && <Button type="link" size="small" onClick={() => change(f.id, undefined)}>{t('Clear answer', 'Limpar resposta')}</Button>}</>
+          : f.customAnswer || f.multiple
+            ? <StringListInput ariaLabel={f.label} mode={f.customAnswer ? 'tags' : 'multiple'} value={values} allowClear
+                maxCount={f.multiple ? 10 : 1} options={options} onChange={v => change(f.id, f.multiple ? v : v[0])} />
+            : <Select<string> aria-label={f.label} className="full-width" allowClear showSearch optionFilterProp="label"
+                value={values[0] ?? null} options={options} onChange={v => change(f.id, v)} />}
+        </fieldset>;
+      })}
       {form.footer && <small>{form.footer}</small>}
     </div>
   );

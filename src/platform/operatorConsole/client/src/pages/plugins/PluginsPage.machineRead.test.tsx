@@ -41,7 +41,7 @@ describe('machine reader plugin catalog', () => {
     expect(html).toContain('Group Administration Assistant');
     expect(html).toContain('Manage community groups');
     expect(html).not.toContain('Sideload');
-    expect(html).not.toContain('<span>Open</span>');
+    expect(html).not.toContain('plugin-open-link');
     expect(html).not.toContain('Plugin runtime status');
     expect(html).not.toContain('Sources');
     expect(html).not.toContain('Back to plugins');
@@ -101,14 +101,15 @@ describe('machine reader plugin catalog', () => {
       loading: false, error: '', reload: vi.fn() }));
     const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?view=updates']}>
       <PluginsPage {...props} page={{...props.page,rendererOptions:{updates:{policyPath:'/api/v1/plugins/update-policy',updateAllPath:'/api/v1/plugins/update-all'}}}} /></MemoryRouter>);
-    for (const text of ['Automatic updates','Exclude from automatic updates','Update all','Group Administration Assistant']) expect(html).toContain(text);
+    for (const text of ['Automatic updates','Exclude from automatic updates','Review updates','Group Administration Assistant']) expect(html).toContain(text);
   });
 
   it('keeps normal human catalog controls', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?view=store']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
     expect(html).toContain('Group Administration Assistant');
-    expect(html).toContain('<span>Open</span>');
+    expect(html).toMatch(/<a [^>]*class="plugin-open-link"[^>]*>Open<\/a>/);
+    expect(html).not.toMatch(/<a [^>]*class="plugin-open-link"[^>]*>\s*<button/);
     expect(html).not.toContain('View plugin');
     expect(html).toContain('Plugin runtime status');
   });

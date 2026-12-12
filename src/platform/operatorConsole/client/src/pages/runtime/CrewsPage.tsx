@@ -1,7 +1,7 @@
 import { departureImpact, rosterIds } from '../../components/reviewState';
 import { useRef, useState } from 'react';
 import { Alert, App, Button, Empty, Form, Input, Modal, Select, Space, Spin, Tabs } from 'antd';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
@@ -30,7 +30,6 @@ export function CrewsPage(props: RoutedPageProps) {
 
 function CrewRoster(props: RoutedPageProps) {
   const { message } = App.useApp();
-  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { data: overview, error, reload: load } = useDirectoryRead<Overview>('crew.overview', {}, props.refreshKey, props.onAuthLost);
   const [removal, setRemoval] = useState<{ crew: Crew; binding: Binding } | null>(null);
@@ -60,7 +59,7 @@ function CrewRoster(props: RoutedPageProps) {
   if (crew || solo) {
     const roster = crew ? members(crew) : [solo!];
     const bindingId = roster[0]?.id;
-    return <Space direction="vertical" className="full-width"><Button onClick={() => select()}>Back to bots</Button>
+    return <Space direction="vertical" className="full-width"><Link to={props.page.path}>Back to bots</Link>
       {removal && removal.crew.id === crewId && <RemoveMember {...removal}
         onCancel={() => setRemoval(null)}
         onRemoved={() => { setRemoval(null); load(); void props.runtimeContext.reload(); }} />}
@@ -69,7 +68,7 @@ function CrewRoster(props: RoutedPageProps) {
           { key: 'members', label: 'Members', children: <Section title={crew ? roster.map(nameOf).sort().join(' + ') : nameOf(solo!)}>
             {roster.map(binding => <EntityRow key={binding.id} title={nameOf(binding)} subtitle={[crew ? binding.id === crew.employerBindingId ? 'Employer' : 'Worker' : 'Solo bot', binding.account?.phoneNumber].filter(Boolean).join(' · ')}
               meta={<StatusLabel tone={binding.desiredRunning && binding.linked ? 'ok' : 'warning'}>{binding.desiredRunning ? binding.linked ? 'Available' : 'Link required' : 'Stopped'}</StatusLabel>}
-              onClick={() => navigate(withQueryParams(pagePath(props, 'whatsapp-accounts-providers', '/platform/accounts'), { runtimeBindingId: binding.id, tab: 'linked' }))}
+              to={withQueryParams(pagePath(props, 'whatsapp-accounts-providers', '/platform/accounts'), { runtimeBindingId: binding.id, tab: 'linked' })}
               trailing={crew ? <Button danger type="text" onClick={() => remove(binding)}>Remove</Button> : undefined} />)}
             {crew && options.length ? <Space wrap>{picker}<Button loading={busy} disabled={!adding}
               onClick={() => void change('crew.worker.add', { crewId, workerBindingId: adding })}>Add member</Button></Space> : null}
@@ -93,10 +92,10 @@ function CrewRoster(props: RoutedPageProps) {
       {overview.available.map(binding => <EntityRow key={binding.id} title={nameOf(binding)} subtitle="Solo bot" onClick={() => select(binding.id)} />)}
       {!overview.crews.length && !overview.available.length ? <Empty description="Connect an account to add a bot." /> : null}
     </Section>
-    <Section title="Bot Profiles" actions={<Button type="link" onClick={() => navigate(profilesPath)}>Manage profiles</Button>}>
+    <Section title="Bot Profiles" actions={<Link to={profilesPath}>Manage profiles</Link>}>
       <Input.Search allowClear aria-label="Find a Bot Profile" placeholder="Find a Bot Profile" value={search} onChange={event => setSearch(event.target.value)} />
       {rows.map(profile => <EntityRow key={profile.id} title={profile.name} subtitle={`${profile.pluginCount} plugins`}
-        onClick={() => navigate(withQueryParams(profilesPath, { scopeId: profile.id, runtimeBindingId }))} />)}
+        to={withQueryParams(profilesPath, { scopeId: profile.id, runtimeBindingId })} />)}
       {profiles.error ? <Alert type="error" message={profiles.error} /> : profiles.data && !rows.length ? <Empty description="No matching profiles" /> : null}
     </Section>
   </div>;

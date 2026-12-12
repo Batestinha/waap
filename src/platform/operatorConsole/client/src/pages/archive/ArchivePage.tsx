@@ -1,3 +1,4 @@
+import { ProfilePicker } from '../../components/ProfilePicker';
 import { useAccountContext } from '../../app/AccountContext';
 import { MessageComposer } from '../whatsapp/MessageComposer';
 import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
@@ -293,8 +294,8 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
             <ArchivePolicy key={runtimeBindingId + JSON.stringify(data.policy)} policy={data.policy} runtimeBindingId={runtimeBindingId} onChanged={archive.reload}
               scopes={asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Bot Profile') }))} />
             <Section title="Policy for a Bot Profile">
-              <Select className="full-width" aria-label="Bot Profile" placeholder="Choose a Bot Profile"
-                value={scopeId} showSearch optionFilterProp="label" options={asArray(scopes.data).map(asRecord).map(entry => ({
+              <ProfilePicker className="full-width" aria-label="Bot Profile" placeholder="Choose a Bot Profile"
+                value={scopeId} options={asArray(scopes.data).map(asRecord).map(entry => ({
                   value: stringValue(entry.id), label: stringValue(entry.name, 'Unnamed Bot Profile')
                 }))} onChange={id => {
                   const next = new URLSearchParams(policyParams);
@@ -1001,10 +1002,15 @@ function ArchiveEntryPolicy(props: { name: string; scopeId: string; policy: Json
   };
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Checkbox disabled={saving || communityAccessAllScopes} checked={communityMemberAccess} onChange={(event) => saveScopeKey('communityMemberAccess', event.target.checked)}>Community member archive access</Checkbox>
-      {communityAccessAllScopes ? <Typography.Text type="secondary">The account policy lets community members read their groups’ archives.</Typography.Text> : null}
-      <Checkbox disabled={saving} checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
-      <Checkbox disabled={saving} checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
+      {[
+        { key: 'communityMemberAccess', label: 'Community member archive access', enabled: communityMemberAccess, inherited: communityAccessAllScopes },
+        { key: 'includeCommands', label: 'Command capture', enabled: Boolean(scopePolicy.includeCommands) },
+        { key: 'includeBotMessages', label: 'Bot message capture', enabled: Boolean(scopePolicy.includeBotMessages) }
+      ].map(row => <Space wrap key={row.key}>
+        <strong>{row.label}</strong><span>{row.enabled ? 'On' : 'Off'}</span>
+        {row.inherited ? <Typography.Text type="secondary">Enabled by the account policy</Typography.Text> :
+          <Button disabled={saving} aria-label={`Change ${row.label}`} onClick={() => saveScopeKey(row.key, !row.enabled)}>Change</Button>}
+      </Space>)}
     </Space>
   );
 }

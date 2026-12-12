@@ -174,7 +174,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
     </div>
     {selectedPerson ? <dl className="person-contact-evidence">
       <div><dt>Saved in WhatsApp by</dt><dd>{data.bots.filter(bot => selectedPerson.savedBy.includes(bot.bindingId)).map(bot => bot.name).join(', ') || 'No observed save'}</dd></div>
-      <div><dt>Primary phone address book</dt><dd>No device readback available</dd></div>
+      <div><dt>Primary device address book</dt><dd>No device readback available</dd></div>
       <div><dt>Wrote privately to</dt><dd>{data.bots.filter(bot => selectedPerson.privateInboundTo.includes(bot.bindingId)).map(bot => bot.name).join(', ') || 'No recorded inbound message'}</dd></div>
     </dl> : null}
     <Tabs activeKey={params.get('detailTab') ?? 'profiles'} onChange={tab => updateQuery('detailTab', tab)} items={[

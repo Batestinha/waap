@@ -63,7 +63,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         description: 'The account\'s own WhatsApp screens: Primary, the primary device\'s screen, and Linked device, WhatsApp Web. Messages sent here skip the bot.' } : {}),
       ...(page.id === 'scopes' ? { title: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'The settings a bot uses in its chats: plugins, language, timezone, archive policy and AI.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & devices', navLabel: 'Accounts',
-        description: 'WhatsApp numbers, their primary phones and linked devices.', navHidden: false, runtimeContext: 'hidden',
+        description: 'WhatsApp numbers, their primary devices and linked devices.', navHidden: false, runtimeContext: 'hidden',
         accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account details', icon: 'qr-code', tabs: [
           { id: 'telephony', label: 'Telephony', icon: 'whatsapp' },
           { id: 'primary', label: 'Primary device', icon: 'runtime' },

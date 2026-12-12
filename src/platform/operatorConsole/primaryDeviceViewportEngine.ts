@@ -79,17 +79,23 @@ const even = (value: number) => 2 * Math.floor(value / 2);
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /**
- * The device display for a viewer's frame box (CSS pixels): Android lays out one dp per CSS pixel, so
- * WhatsApp reflows for the box as WhatsApp Web does in a browser window. Like that viewer, a phone-sized
- * box gets twice the pixels (sharp text where it is small) and a larger one one pixel per CSS pixel.
- * A box past the pixel budget gets fewer pixels of the same shape; past the lowest density the layout
- * is a little smaller than the box rather than blurrier.
+ * The sidecar scales the request to Android's fixed density and caps the pixel area.
+ * On the 320 dpi host, an unrestricted widescreen box left only 484 dp below the bars.
+ * Reserve 600 dp for WhatsApp plus 88 dp for system UI. Keep the requested aspect
+ * where it fits, otherwise contain the whole frame with the viewer's usual hit testing.
+ * Never set Android density while resizing a session.
  */
 export function deviceDisplayFor(viewport: WhatsAppWebViewport): ViewportDisplayRequest {
   const { minSide, maxSide, maxPixels, minDensity, maxDensity } = VIEWPORT_DISPLAY_LIMITS;
-  const cssWidth = Math.max(1, Math.round(viewport.width));
-  const cssHeight = Math.max(1, Math.round(viewport.height));
-  const compact = viewport.layout === 'phone' || (viewport.layout !== 'desktop' && cssWidth <= WHATSAPP_WEB_COMPACT_BREAKPOINT);
+  const width = Math.max(1, Math.round(viewport.width));
+  const height = Math.max(1, Math.round(viewport.height));
+  const compact = viewport.layout === 'phone' || (viewport.layout !== 'desktop' && width <= WHATSAPP_WEB_COMPACT_BREAKPOINT);
+  const tabletHeight = 688;
+  const maxRatio = maxPixels / (2 * tabletHeight) ** 2;
+  const ratio = clamp(width / height, 1 / maxRatio, maxRatio);
+  const phoneScale = Math.min(1, 560 / width);
+  const cssWidth = compact ? width * phoneScale : Math.max(width, tabletHeight * ratio);
+  const cssHeight = compact ? height * phoneScale : cssWidth / ratio;
   const scale = Math.min(compact ? 2 : 1, maxDensity / BASE_DENSITY,
     Math.sqrt(maxPixels / (cssWidth * cssHeight)), maxSide / cssWidth, maxSide / cssHeight);
   return {

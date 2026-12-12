@@ -350,7 +350,7 @@ function WhatsAppWebFloatingWindow(props: {
             runtimeBindingId={props.selectedBot.runtimeBindingId}
             compact
             paused={overlay.minimized}
-            layout={overlay.layout ?? 'desktop'}
+            layout={props.status.display === 'primary-device' ? 'auto' : overlay.layout ?? 'desktop'}
             toolbarTarget={toolbarTarget}
             whatsAppSessionId={props.selectedBot.whatsAppSessionId}
             defaultMode={props.status.settings.defaultMode}
@@ -443,7 +443,7 @@ export function normalizeOverlayState(state: OverlayState): OverlayState {
   const screenWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
   const screenHeight = typeof window === 'undefined' ? 900 : window.innerHeight;
   const phone = state.layout === 'phone';
-  const maxWidth = Math.max(0, Math.min(phone ? 778 : 3860, screenWidth - OVERLAY_MARGIN * 2));
+  const maxWidth = Math.max(0, Math.min(3860, screenWidth - OVERLAY_MARGIN * 2));
   const maxHeight = Math.max(0, Math.min(2230, screenHeight - OVERLAY_MARGIN * 2));
   const width = clamp(Math.round(state.width), Math.min(phone ? 358 : 658, maxWidth), maxWidth);
   const height = clamp(Math.round(state.height), Math.min(phone ? 400 : 430, maxHeight), maxHeight);

@@ -331,7 +331,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
     case 'string-list': input = <StringListInput value={asArray(current).map(String)} disabled={fixed} placeholder={field.placeholder}
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
-    case 'time': input = <Input aria-label={field.label} inputMode="numeric" placeholder="HH:MM" maxLength={5} style={{ maxWidth: 140 }} value={stringValue(current)}
+    case 'time': input = <Input aria-label={field.label} type="time" step={60} style={{ maxWidth: 140 }} value={stringValue(current)}
       disabled={fixed} onChange={(event) => set(event.target.value)} />; break;
     default: input = <Input aria-label={field.label} value={current === undefined || current === null ? '' : String(current)} disabled={fixed}
       {...(field.placeholder ? { placeholder: field.placeholder } : {})} onChange={(event) => set(event.target.value)} />;

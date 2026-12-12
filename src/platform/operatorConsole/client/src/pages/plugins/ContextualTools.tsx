@@ -1,3 +1,4 @@
+import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Button, Empty, Select, Space, Tabs, Typography } from 'antd';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
@@ -68,17 +69,19 @@ export function PluginToolsPicker(props: RoutedPageProps & {
     setParams(next, { replace: true });
   }
   return <Space direction="vertical" className="full-width">
-    <Select aria-label="Plugin tool" value={page.id} options={props.pages.map(tool => ({ value: tool.id, label: tool.title }))}
-      onChange={id => change('tool', id)} />
+    {props.pages.length === 1 ? <span>Tool · <strong>{page.title}</strong></span> :
+    <Select showSearch optionFilterProp="label" aria-label="Plugin tool" value={page.id} options={props.pages.map(tool => ({ value: tool.id, label: tool.title }))}
+      onChange={id => change('tool', id)} />}
+    {kinds.length === 1 ? <span>Target type · {targetLabels[target]}</span> :
     <Select aria-label="Target type" value={target} options={kinds.map(kind => ({ value: kind, label: targetLabels[kind] }))}
-      onChange={kind => change('target', kind)} />
-    <Select<string> aria-label={targetLabels[target]} placeholder={`Choose a ${targetLabels[target].toLowerCase()}`}
+      onChange={kind => change('target', kind)} />}
+    {single && option ? <strong>{targetName(option.label)}</strong> : <Select<string> aria-label={targetLabels[target]} placeholder={`Choose a ${targetLabels[target].toLowerCase()}`}
       showSearch={!single} filterOption={false} onSearch={setSearch} loading={choices.loading} value={option?.id ?? null}
       options={choices.data?.map(row => ({ value: row.id, label: targetName(row.label) })) ?? []}
-      onChange={id => change('targetId', id)} />
+      onChange={id => change('targetId', id)} />}
     {choices.error && <Alert showIcon type="error" message={choices.error} />}
     {option && <Link to={withQueryParams(page.path, { scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId,
-      target, targetId: option.id, returnTo: location.pathname + location.search })}>Open {page.title}</Link>}
+      target, targetId: option.id, targetLabel: targetName(option.label), returnTo: location.pathname + location.search })}>Open {page.title}</Link>}
   </Space>;
 }
 
@@ -97,6 +100,10 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(active
     ? withQueryParams('/api/v1/operator-console/controls', { scopeId, runtimeBindingId, pluginId }) : null, props.refreshKey, props.onAuthLost);
   return <Space direction="vertical" className="full-width">
+    {valid && <Space wrap>
+      <span>Bot Profile · {stringValue(asRecord(enabled.data).name, 'Loading profile…')}</span>
+      <span>{targetLabels[target as ConsoleToolTarget]} · {params.get('targetLabel') || targetId}</span>
+    </Space>}
     {!valid ? <Alert type="info" message="Open this tool from its account, profile or chat." /> : <AsyncBoundary state={enabled}>{() => active
       ? <AsyncBoundary state={controls}>{data => {
         const panels = asArray(options?.controlIds).flatMap(id => data.controls.filter(control => control.descriptor.id === id));
@@ -129,7 +136,9 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   if (scopes.error) return <Alert type="error" showIcon message="Unable to load Bot Profiles" description={scopes.error} />;
   if (scopes.data && !choices.length) return <Empty description="This account has no Bot Profiles." />;
   return <Space direction="vertical" className="full-width">
-    <Select<string> aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile" showSearch optionFilterProp="label"
+    {requestedScope && scopeId && requestedScope !== scopeId && <Alert showIcon type="warning"
+      message={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
+    <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile"
       options={choices.map(row => ({ value: stringValue(row.id), label: stringValue(row.name) }))}
       onChange={(id: string) => { const next = new URLSearchParams(params); next.set('scopeId', id); setParams(next); }} />
     {profile.error ? <Alert type="error" showIcon message="Unable to load this profile’s queues" description={profile.error} /> : null}

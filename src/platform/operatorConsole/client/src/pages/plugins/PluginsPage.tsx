@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Checkbox, Collapse, Descriptions, Drawer, Empty, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Switch, Checkbox, Collapse, Descriptions, Drawer, Empty, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { CheckCircle2, ChevronLeft, Download, Package, Plus, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
@@ -90,7 +90,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           />
           {sideloadQuery ? <Button icon={<Plus size={16} />} onClick={() => updateQuery({ [sideloadQuery]:'1' })}>Sideload</Button> : null}
         </div>
-        {filtered.length ? <div className="plugin-store-grid">{filtered.map(plugin => {
+        {filtered.length ? <div className={view === 'store' ? 'plugin-store-grid' : 'plugin-version-list'}>{filtered.map(plugin => {
           const pluginId = stringValue(plugin.pluginId);
           const settingsPage = settingsPageOf(pluginId);
           const openQuery = new URLSearchParams(settingsPage ? {} : search);
@@ -100,10 +100,10 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           } else openQuery.set('plugin', pluginId);
           return <Card className="plugin-store-card" key={pluginId}>
             <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{pluginTitle(plugin)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
-            <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
-            <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
+            {view === 'store' && <><Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
+            <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} /></>}
             {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
-            <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
+            <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update to {stringValue(plugin.latestCompatibleVersion, 'latest compatible')}</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
             {machineRead && settingsPage && search.get('scopeId') ?
               <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
             {!machineRead ? <Link className="plugin-open-link" aria-label={`Open ${pluginTitle(plugin)}`} to={`${settingsPage?.path ?? ''}?${openQuery}`}>Open</Link> : null}
@@ -269,6 +269,7 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
       message.success('Plugin source saved.');
       props.onChanged();
     } catch (error) {
+      if (typeof bodyJson.enabled === 'boolean') setEnabled(props.registry.enabled !== false);
       message.error(errorMessage(error));
     }
   };
@@ -296,7 +297,8 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
         <Form.Item label="Name"><Input disabled={!mutable} value={name} onChange={(event) => setName(event.target.value)} onBlur={() => void patch({ name: name.trim() || null })} /></Form.Item>
         <Form.Item label="URL"><Input disabled={!mutable} value={url} onChange={(event) => setUrl(event.target.value)} onBlur={() => url.trim() ? void patch({ url: url.trim() }) : undefined} /></Form.Item>
         <Form.Item label="Trust label"><Input disabled={!mutable} value={trustLabel} onChange={(event) => setTrustLabel(event.target.value)} onBlur={() => void patch({ trustLabel: trustLabel.trim() || null })} /></Form.Item>
-        <Checkbox disabled={!mutable} checked={enabled} onChange={(event) => { setEnabled(event.target.checked); void patch({ enabled: event.target.checked }); }}>Enabled</Checkbox>
+        <Switch aria-label={`Enable source ${name || id}`} disabled={!mutable} checked={enabled} onChange={next => { setEnabled(next); void patch({ enabled: next }); }} />
+        <span>{enabled ? 'Enabled' : 'Disabled'}</span>
       </Form>
       {props.registry.lastError ? <Typography.Text type="danger">{stringValue(props.registry.lastError)}</Typography.Text> : null}
       <Space wrap>

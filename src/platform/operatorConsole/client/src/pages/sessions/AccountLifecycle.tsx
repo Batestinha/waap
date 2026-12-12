@@ -53,7 +53,7 @@ export function viewerLinkStage(account: WhatsAppAccountGroup): Stage {
 function phoneStage(id: string | null, inventory: PhoneInventory | null, failed: boolean): Stage {
   if (failed) return { label: 'Inventory unavailable', tone: 'warning' };
   if (!inventory) return { label: 'Loading…', tone: 'neutral' };
-  if (!inventory.available) return { label: 'External phone', tone: 'neutral' };
+  if (!inventory.available) return { label: 'External device', tone: 'neutral' };
   const slots = inventory.slots?.filter(slot => id && slot.account?.whatsAppAccountId === id) ?? [];
   const slot = slots.find(item => item.state === 'registered') ?? slots[0];
   if (!slot) return { label: 'No registration recorded', tone: 'neutral' };
@@ -91,24 +91,25 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
       {!props.named && props.accounts.length > 1 ? <Input.Search allowClear aria-label="Find an account" placeholder="Find an account by name or number"
         value={query} onChange={event => setQuery(event.target.value)} /> : null}
       {numbers.error ? <Alert type="warning" message="Number inventory unavailable" description={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
-      {phone.error ? <Alert type="warning" message="Primary phone inventory unavailable" description={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
+      {phone.error ? <Alert type="warning" message="Primary device inventory unavailable" description={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
       <div className="account-lifecycle-list">{visible.map(account => {
         const stages = [
           { title: 'Telephony', Icon: Phone, stage: numberStage(account, numbers.data, Boolean(numbers.error)), path: lifecycleDestination(page.path, account, 'telephony') },
           { title: 'Primary device', Icon: Smartphone, stage: phoneStage(account.whatsAppAccountId, phone.data, Boolean(phone.error)), path: lifecycleDestination(page.path, account, 'primary') },
-          { title: 'Bot · whatsmeow', Icon: Cable, stage: botLinkStage(account), path: lifecycleDestination(page.path, account, 'linked', 'bot') },
-          { title: 'Viewer · Chromium', Icon: Monitor, stage: viewerLinkStage(account), path: lifecycleDestination(page.path, account, 'linked', 'web') }
+          { title: 'Bot connection', engine: 'whatsmeow', Icon: Cable, stage: botLinkStage(account), path: lifecycleDestination(page.path, account, 'linked', 'bot') },
+          { title: 'WhatsApp Web viewer', engine: 'Chromium', Icon: Monitor, stage: viewerLinkStage(account), path: lifecycleDestination(page.path, account, 'linked', 'web') }
         ];
         return <article className="account-lifecycle" aria-label={account.displayLabel} key={account.id}>
           {!props.named && <Link className="account-lifecycle-name" to={lifecycleDestination(page.path, account)}>
             <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={34} />
             <strong>{account.displayLabel}</strong><ChevronRight size={16} />
           </Link>}
-          <div className="account-lifecycle-stages">{stages.map(({ title, Icon, stage, path }) =>
+          <div className="account-lifecycle-stages">{stages.map(({ title, Icon, stage, path, engine }) =>
             <Link key={title} to={path} aria-label={account.displayLabel + ' · ' + title + ' · ' + stage.label}>
               <span className="account-lifecycle-stage-title"><Icon size={15} />{title}</span>
               <StatusLabel tone={stage.tone}>{stage.label}</StatusLabel>
               {title === 'Telephony' && <span>{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber}</span>}
+              {engine && <span>{engine}</span>}
               {stage.detail && <span>{stage.detail}</span>}
             </Link>)}</div>
         </article>;

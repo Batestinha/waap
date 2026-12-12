@@ -1,5 +1,6 @@
+import { ProfilePicker } from '../../components/ProfilePicker';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Empty, List, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
+import { Alert, App, Button, Empty, List, Popconfirm, Space, Switch, Tag, Typography } from 'antd';
 import { Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { pluginName } from '../crew/crewModel';
@@ -89,7 +90,7 @@ export function CrewPersonProfiles(props: {
           </List.Item>} />
         </div> : null}
         {!bot.standsAside ? <Space wrap>
-          <Select size="small" className="crew-select" showSearch optionFilterProp="label" placeholder="Add a private-only profile" options={options}
+          <ProfilePicker aria-label={`Add a private-only profile for ${bot.name}`} size="small" className="crew-select" placeholder="Add a private-only profile" options={options}
             {...(adding[bot.bindingId] ? { value: adding[bot.bindingId]! } : {})} onChange={(value: string) => setAdding(current => ({ ...current, [bot.bindingId]: value }))} />
           <Button size="small" disabled={!adding[bot.bindingId]} loading={busy === `${bot.bindingId}:add`}
             onClick={() => void change(bot, { kind: 'add', botProfileId: adding[bot.bindingId] }, 'Private-only profile added.')

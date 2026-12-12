@@ -487,6 +487,7 @@ export interface StringListInputOption {
 }
 
 export function StringListInput(props: {
+  ariaLabel?: string;
   id?: string | undefined;
   value?: string[] | undefined;
   disabled?: boolean | undefined;
@@ -520,6 +521,7 @@ export function StringListInput(props: {
   return (
     <Select
       {...(props.id !== undefined ? { id: props.id } : {})}
+      aria-label={props.ariaLabel}
       mode={mode}
       disabled={Boolean(props.disabled)}
       value={props.value ?? []}

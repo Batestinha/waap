@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, App, Button, Collapse, Input, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Input, Radio, Space, Typography } from 'antd';
 import { ExternalLink, Play, Plus, Square } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { FactList, SettingRow, StatusLabel, type Tone } from '../../components/modern';
@@ -110,7 +110,7 @@ export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined
         <Input value={displayName} maxLength={25} onChange={(event) => setDisplayName(event.target.value)} placeholder="Example bot" aria-label="Name" />
       </SettingRow>
       <SettingRow label="WhatsApp app" help="Where the primary device registers a number it does not hold yet." stacked>
-        <Select value={app} onChange={setApp} aria-label="WhatsApp app" options={[
+        <Radio.Group className="stacked-choices" value={app} onChange={event => setApp(event.target.value)} aria-label="WhatsApp app" options={[
           { value: 'policy', label: 'As the placement policy says' },
           { value: 'business', label: 'WhatsApp Business' },
           { value: 'whatsapp', label: 'WhatsApp' }
@@ -239,7 +239,7 @@ export function OnboardingJobPanel(props: {
       {finished(job.state) && job.whatsAppSessionId && props.onOpenAccount && job.providers.filter(provider => provider.state !== 'linked').map(provider => {
         const device = provider.providerId === 'console-workspace' || provider.providerId === 'web' ? 'web' : 'bot';
         return <Button key={provider.providerId} onClick={() => props.onOpenAccount?.(job.whatsAppSessionId!, device)}>
-          {device === 'web' ? 'Recover Chromium viewer link' : 'Recover bot connection'}
+          {device === 'web' ? 'Recover WhatsApp Web viewer link' : 'Recover bot connection'}
         </Button>;
       })}
       {job.state === 'failed' && job.error ? <Alert type="error" showIcon message={job.error} /> : null}

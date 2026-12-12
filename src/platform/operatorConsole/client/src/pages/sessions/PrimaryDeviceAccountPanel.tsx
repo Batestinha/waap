@@ -32,7 +32,7 @@ export function DeviceLinkButton(props: {
 }): ReactElement {
   return <Popconfirm title="Link with the primary device?"
     description={<div className="primary-device-confirm">
-      {props.botOnly ? 'The primary phone links the bot connection for this account.' : 'The primary phone links the bot connection and the Chromium viewer for this account.'}
+      {props.botOnly ? 'The primary device links the bot connection for this account.' : 'The primary device links the bot connection and the WhatsApp Web viewer for this account.'}
       {' The runtime pauses while the bot links and resumes afterward.'}
     </div>}
     okText="Link" onConfirm={props.onLink} disabled={Boolean(props.disabled)}>
@@ -113,7 +113,7 @@ export function PrimaryDeviceAccountPanel(props: {
         { label: 'Routing status', value: companion.detail }
       ]} />
       {!held ? <label>External primary exit <Select aria-label="External primary exit" allowClear disabled={savingExit}
-        value={companion.manualExit} placeholder="Choose your phone’s exit" options={companion.exits.map(value => ({
+        value={companion.manualExit} placeholder="Choose your device’s exit" options={companion.exits.map(value => ({
           value, label: value === 'host' ? 'Host address' : value
         }))}
         onChange={async value => {

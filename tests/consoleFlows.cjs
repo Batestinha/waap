@@ -17,6 +17,10 @@ const pages = [
   rendererOptions: id==='plugin-catalog'? {sideload:{queryKey:'sideload'},updates:{policyPath:'/api/update-policy',updateAllPath:'/api/update-all'}}:
     id==='operator-notifications'?{preferencesApiPath:'/api/prefs'}:{}}));
 const manifest={product:{name:'WABP'},modules:[present({id:'demo',pages,permissions:[],actions:[],controls:[]})]};
+manifest.modules.push(present({id:'plugin:sample0',pages:[
+  {id:'sample-settings',renderer:'pluginSettings',title:'Club Calendar',path:'/sample-settings',apiPath:'/api/sample0',rendererOptions:{pluginId:'sample0'}},
+  {id:'sample-tool',renderer:'pluginTool',title:'Schedule',path:'/sample-tool',apiPath:'/api/sample0',rendererOptions:{pluginId:'sample0',toolId:'schedule',targets:['group'],controlIds:[]}}
+],permissions:[],controls:[],actions:[]}));
 const bots=['Alba','Birch'].map((label,i)=>({label,whatsAppAccountDisplayName:label,runtimeBindingId:'b'+i,whatsAppAccountId:'a'+i,whatsAppSessionId:'s'+i,running:true,bot:{running:true},crew:{role:i?'worker':'employer',crewId:'demo',employerBindingId:'b0'}}));
 const [employer,member]=bots.map(b=>({id:b.runtimeBindingId,displayName:b.label,linked:true,desiredRunning:true}));
 const summary={critical:1,active:1,warning:0,unread:1,collection:{stale:false}},now=new Date().toISOString(),from=new Date(Date.now()-6*86400000).toISOString();
@@ -33,7 +37,21 @@ const fixtures={manifest,session:{displayName:'Operator',provider:'oidc',authori
   'chat-surfaces':{},view:{schemaVersion:1,html:'<html><body></body></html>',total:0,pageInfo:{nextCursor:null,hasNextPage:false}},messages:{items:[]},delivery:[],capabilities:{canSend:true,refreshIntervalMs:0,mentionOptions:[],messageKinds:['text']},'native-capabilities':{controls:[]},preview:{routes:[]}
 };
 fixtures.tree={orphanChildGroups:[],standaloneGroups:[],communities:[],groups:[],roots:fixtures.list};
-fixtures.detail=fixtures.list[0];
+fixtures.detail={...fixtures.list[0],pluginInstances:[{pluginId:'sample0',enabled:true}]};
+Object.assign(fixtures,{
+  provider:{provider:'local',productLabel:'WABP'},
+  'chat.crew.overview':{result:{crewId:'demo',assignments:[],routeOptions:[],sharedPluginIds:[],distribution:'crewOrder',
+    bots:fixtures['crew.inbox'].result.bots.map(bot=>({...bot,enrollmentStatus:'ACTIVE',profile:{id:'club',name:'Club profile',direct:true},acts:true,enabledPluginIds:[]}))}},
+  'crew.chats':{result:{bots:fixtures['crew.inbox'].result.bots,communities:[],groups:[],people:{rows:[],total:0}}},
+  'transfer-units':fixtures.list,'scope.transfer.overview':{result:{scope:fixtures.detail,ownerBindings:[employer],candidates:[member],plan:null,queuedJobs:null,transfers:[]}},
+  onboarding:{available:true,onboarding:null},controls:{controls:[]},targets:[{id:'club@g.us',label:'Riverside club'}],
+  'control-panel':{installed:[],available:[],packs:[],languages:[]},'audit.recent':{result:[]},
+  'operator-overview':{overallStatus:'ok',generatedAt:now,summary:{totalAccounts:2,totalRuntimes:2,whatsappReadyRuntimes:2,runningRuntimes:2,installedPlugins:3,actionRequired:1,pluginUpdates:1},
+    health:{database:{ok:true},runtimeBridge:{unavailable:0}},incidents:[],runtimes:[],plugins:{rows:[],installed:3,updatesAvailable:1}},
+  status:{available:false,connected:false,settings:{overlayEnabled:false},state:"idle",providers:[],slots:[],capacity:[]},'primary-device':{available:true,slots:[],activity:{kind:'idle',text:'Ready'},capacity:[]},
+  'chat.serving':{result:{bots:[],profiles:[],contexts:[]}},'native-controls':{controls:[]}
+});
+fixtures.capabilities.attachmentControls=[{key:'media',label:'Photo or video'},{key:'poll',label:'Poll'},{key:'event',label:'Event'}];
 async function run(browser,width,lang){
   const page=await browser.newPage();
   const errors=[],writes=[],missing=new Set();
@@ -74,6 +92,7 @@ async function run(browser,width,lang){
     return text;
   };
   const cancel=async()=>{await page.keyboard.press('Escape');await wait(400)};
+  if(!process.env.PAGES_ONLY){
   await go('/chats?chatId=club%40g.us');
   await page.waitForFunction(()=>document.body.innerText.includes('Riverside club'),{timeout:5000});
   await wait(400);
@@ -88,6 +107,23 @@ async function run(browser,width,lang){
     await shot('context');
     await cancel();
     assert(await page.evaluate(()=>document.activeElement.classList.contains('crew-bar-all')));
+  }
+  if(process.env.EXTENDED){
+    if(!baseline && width < 760){
+      await page.click('.history-toggle'); await wait();
+      assert(await page.evaluate(()=>document.querySelector('.history-pagination form').offsetWidth));
+      await shot('history');
+      assert(await page.evaluate(()=>document.querySelector('.history-toggle').getBoundingClientRect().bottom <=
+        document.querySelector('.history-pagination form').getBoundingClientRect().top),'Expanded history obscures page jump');
+      await page.click('.history-toggle');
+    }
+    await page.click('.whatsapp-composer button[aria-label*="ttach"], .whatsapp-composer button[aria-label^="Anex"]');
+    await wait();await shot('attachments');await cancel();
+    await go('/chats?inbox=list');
+    await page.click('[aria-label="New conversation or group"]');
+    await wait();
+    await page.evaluate(()=>[...document.querySelectorAll('.ant-dropdown-menu-item')].find(x=>x.innerText.includes('New conversation'))?.click());
+    await wait();await shot('new-chat');await cancel();
   }
   await go('/chats?inbox=list');await button('Filters');await shot('filters');
   if(!baseline){
@@ -145,6 +181,42 @@ async function run(browser,width,lang){
     await button('Clear filters');
     assert.equal(await page.$eval('.m-filter-search input',el=>el.value),'');
     assert(!writes.some(x=>['crew.worker.remove','archive-policy','update-all'].includes(x.key)));
+  }
+  }
+  if(process.env.EXTENDED){
+    for(const [label,path] of [
+      ['coverage','/crews?crewId=demo&tab=coverage'],['roster-people','/crews?crewId=demo&tab=people&filters=open'],
+      ['transfer','/crews?tab=move&unitId=club'],['profiles','/settings/bot-profiles'],
+      ['accounts','/whatsapp-accounts-providers'],['connect','/whatsapp-accounts-providers?connect=external'],
+      ['native','/native-ui'],['pool','/primary-device'],['installed','/plugin-catalog'],['store','/plugin-catalog?view=store'],
+      ['sources','/plugin-catalog?view=sources'],['setup','/sample-settings?scopeId=club&runtimeBindingId=b0'],['tools','/sample-settings?scopeId=club&runtimeBindingId=b0&tab=tools&targetId=club%40g.us'],['queues','/operations/work?scopeId=stale'],['activity','/operations/activity'],
+      ['diagnostics','/operator-overview'],['statistics','/operator-statistics'],['routing','/ai-routing?previewBot=b0'],
+      ['languages','/installation/language-packs']
+    ]){
+      await go(path);
+      if(label==='coverage')await wait(700);
+      await shot(label);
+      if(errors.length)break;
+    }
+  }
+  if(process.env.COMPONENTS){
+    const fixture=require('esbuild').buildSync({entryPoints:['tests/fixtures/console-components.jsx'],bundle:true,jsx:'automatic',
+      minify:true,define:{'process.env.NODE_ENV':'"production"'},write:false});
+    await page.evaluate(()=>{document.getElementById('root').hidden=true;document.body.appendChild(document.createElement('main')).id='sample'});
+    await page.addScriptTag({content:fixture.outputFiles[0].text});
+    for(const name of ['login','assign','placement','author','answers','time']){
+      await page.evaluate(name=>window.openExample(name),name);
+      await wait(480);
+      if(name==='placement')await button('Edit');
+      if(name==='answers'&&!baseline){
+        await page.click('#sample input[type=radio]');
+        await page.click('#sample input[type=checkbox]');
+        assert.deepEqual(await page.evaluate(()=>window.answers),{attendance:'value0',time:['value0']});
+      }
+      if(name==='time'&&!baseline)assert(await page.$('input[type=time]'));
+      await shot(name);
+      if(name==='placement')await cancel();
+    }
   }
   console.log('Missing', [...missing].join(', '),'requests',writes.map(x=>x.key));
   await page.close();
