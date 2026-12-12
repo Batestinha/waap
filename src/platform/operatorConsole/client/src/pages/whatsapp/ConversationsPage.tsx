@@ -141,6 +141,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [messageRevision, setMessageRevision] = useState(0);
   const [sharedContact, setSharedContact] = useState<{ chatId: string; name: string; phone: string }>();
   const [dialog, setDialog] = useState<{ kind: string; bindingId: string } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const archiveHost = useRef<HTMLDivElement>(null);
   const arrivals = useMemo(createArrivalSignal, []);
   useEffect(() => { setReply(null); }, [chatId, sendAs]);
@@ -177,14 +178,14 @@ export function ConversationsPage(props: RoutedPageProps) {
   const newConversation = () => {
     let value = '';
     const choices = loaded.filter(row => row.chat.kind !== 'community' && !row.chat.former).map(row => ({ value: row.chat.id, label: readableChatTitle(row.chat.title, row.chat.id) }));
-    modal.confirm({ title: 'New conversation', content: <AutoComplete autoFocus className="full-width"
-      aria-label="Contact, group or phone number" placeholder="Search people and groups, or enter a phone number"
+    modal.confirm({ title: 'New conversation', content: <><p>Suggestions cover loaded chats only. Enter a full WhatsApp number to start a new chat.</p><AutoComplete autoFocus className="full-width"
+      aria-label="Contact, group or WhatsApp number" placeholder="Search people and groups, or enter a WhatsApp number"
       options={choices} filterOption={(text, option) => [option?.value, option?.label].some(part => part?.toLowerCase().includes(text.toLowerCase()))}
-      onChange={text => { value = text.trim(); }} />, okText: 'Open chat', onOk: () => {
+      onChange={text => { value = text.trim(); }} /></>, okText: 'Open chat', onOk: () => {
       const known = choices.find(option => option.value === value);
       if (known) { select(known.value); return; }
       const id = value.includes('@') ? value : /^[+()0-9 .-]+$/.test(value) ? `${value.replace(/\D/g, '')}@s.whatsapp.net` : '';
-      if (!/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid)$/.test(id)) throw new Error('Choose a person or group, or enter a phone number with country code.');
+      if (!/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid)$/.test(id)) throw new Error('Choose a person or group, or enter a WhatsApp number with country code.');
       select(id);
     }});
   };
@@ -312,7 +313,9 @@ export function ConversationsPage(props: RoutedPageProps) {
               {!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}
               {renderGroupDirectory(liveChildren)}
             </div> : null) : <>
-              <div ref={archiveHost} className="conversation-history">{reader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: reader }}
+              <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
+                <Button size="small" className="history-toggle" aria-expanded={historyOpen}
+                  onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{reader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: reader }}
                 key={`${reader}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />

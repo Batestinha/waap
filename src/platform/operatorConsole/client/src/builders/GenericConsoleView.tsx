@@ -314,8 +314,7 @@ function fieldInput(field: ConsoleViewField): ReactElement {
     case 'select': return <Select aria-label={field.label} options={field.options ?? []} />;
     // A short fixed list (weekdays, for example) reads best as checkboxes.
     case 'multiselect': return <Checkbox.Group aria-label={field.label} options={field.options ?? []} />;
-    // Always 24 h (HH:MM), like stored values and the table; the browser's picker follows the OS clock.
-    case 'time': return <Input inputMode="numeric" placeholder="HH:MM" maxLength={5} aria-label={field.label} style={{ maxWidth: 140 }} />;
+    case 'time': return <Input type="time" step={60} aria-label={field.label} style={{ maxWidth: 140 }} />;
     // A plain calendar date as text (YYYY-MM-DD), as the plugin stores it; the browser offers its date picker.
     case 'date': return <Input type="date" aria-label={field.label} style={{ maxWidth: 200 }} />;
     default: return <Input aria-label={field.label} />;

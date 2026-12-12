@@ -1,7 +1,6 @@
 import type { ReactElement } from 'react';
 import { Button, Typography } from 'antd';
 import { Activity, AlertTriangle, Bell, Database, Puzzle, RefreshCw, Server, Smartphone, Unplug } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -44,7 +43,6 @@ function overallLabel(status: OperatorConsoleOverviewState['overallStatus']): st
 }
 
 function OverviewContent(props: { data: OperatorConsoleOverviewState; reload: () => void }): ReactElement {
-  const navigate = useNavigate();
   const { data } = props;
   const summary = data.summary;
   const database = data.health.database;
@@ -57,26 +55,26 @@ function OverviewContent(props: { data: OperatorConsoleOverviewState; reload: ()
           <Typography.Text type="secondary">Checked {formatWhen(data.generatedAt)}</Typography.Text>
         </>}
         end={<>
-          <Button icon={<Bell size={15} />} onClick={() => navigate(ATTENTION_PATH)}>
+          <Button icon={<Bell size={15} />} href={ATTENTION_PATH}>
             <span className="m-label">Attention</span>{data.incidents.length ? ` (${data.incidents.length})` : ''}
           </Button>
-          <Button icon={<Activity size={15} />} onClick={() => navigate(ACTIVITY_PATH)} aria-label="Activity"><span className="m-label">Activity</span></Button>
+          <Button icon={<Activity size={15} />} href={ACTIVITY_PATH} aria-label="Activity"><span className="m-label">Activity</span></Button>
           <Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />
         </>}
       />
       <MetricGrid label="Health summary">
         <MetricTile icon={<Smartphone size={15} />} label="WhatsApp accounts" value={summary.totalAccounts}
           detail={`${summary.whatsappReadyRuntimes} of ${summary.totalRuntimes} ${summary.totalRuntimes === 1 ? 'bot' : 'bots'} connected`}
-          tone={summary.whatsappReadyRuntimes < summary.totalRuntimes ? 'warning' : 'ok'} onClick={() => navigate(CONNECTIONS_PATH)} />
+          tone={summary.whatsappReadyRuntimes < summary.totalRuntimes ? 'warning' : 'ok'} to={CONNECTIONS_PATH} />
         <MetricTile icon={<Server size={15} />} label="Bots running" value={`${summary.runningRuntimes} of ${summary.totalRuntimes}`}
           detail={summary.runningRuntimes < summary.totalRuntimes ? 'Some bots are stopped' : 'All bots are running'}
           tone={summary.runningRuntimes < summary.totalRuntimes ? 'warning' : 'ok'} />
         <MetricTile icon={<AlertTriangle size={15} />} label="Needs attention" value={summary.actionRequired}
           detail={summary.actionRequired ? 'Open Attention for the next step' : 'Nothing to do'}
-          tone={summary.actionRequired ? 'warning' : 'ok'} onClick={() => navigate(ATTENTION_PATH)} />
+          tone={summary.actionRequired ? 'warning' : 'ok'} to={ATTENTION_PATH} />
         <MetricTile icon={<Puzzle size={15} />} label="Plugins" value={summary.installedPlugins}
           detail={summary.pluginUpdates ? `${summary.pluginUpdates} ${summary.pluginUpdates === 1 ? 'update' : 'updates'} available` : 'All up to date'}
-          tone={summary.pluginUpdates ? 'info' : 'ok'} onClick={() => navigate(PLUGINS_PATH)} />
+          tone={summary.pluginUpdates ? 'info' : 'ok'} to={PLUGINS_PATH} />
         <MetricTile icon={<Database size={15} />} label="Database" value={database.ok ? 'Ready' : database.connected ? 'Degraded' : 'Unreachable'}
           detail={database.ok ? 'Connected' : database.reason} tone={database.ok ? 'ok' : 'critical'} />
         <MetricTile icon={<Unplug size={15} />} label="Bot connection" value={bridge.unavailable ? `${bridge.unavailable} offline` : 'Online'}
@@ -136,7 +134,6 @@ function RuntimeRow(props: { runtime: OperatorConsoleOverviewRuntime; reload: ()
 }
 
 function OverviewPlugins(props: { data: OperatorConsoleOverviewState }): ReactElement {
-  const navigate = useNavigate();
   const plugins = props.data.plugins;
   const rows = plugins.rows.filter(plugin => plugin.updateAvailable || !plugin.compatible).slice(0, 8);
   const issues = [
@@ -148,7 +145,7 @@ function OverviewPlugins(props: { data: OperatorConsoleOverviewState }): ReactEl
     <Section
       title="Plugins"
       description={issues.length ? issues.join(' · ') : `${plugins.installed} installed. ${plugins.updatesAvailable ? `${plugins.updatesAvailable} can be updated.` : 'Nothing to update.'}`}
-      actions={<Button icon={<Puzzle size={15} />} onClick={() => navigate(PLUGINS_PATH)}>Open plugins</Button>}
+      actions={<Button icon={<Puzzle size={15} />} href={PLUGINS_PATH}>Open plugins</Button>}
     >
       {rows.length ? (
         <div className="m-list">

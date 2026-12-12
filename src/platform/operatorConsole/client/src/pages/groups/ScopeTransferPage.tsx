@@ -86,8 +86,9 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
           <Space wrap>
             <Select style={{ width: '100%', maxWidth: 340 }} aria-label="Community or group" placeholder="Community or group" options={scopeOptions} {...(scopeId ? { value: scopeId } : {})}
               onChange={value => { setScopeId(value); setToBindingId(undefined); }} showSearch optionFilterProp="label" />
-            <Select style={{ width: '100%', maxWidth: 340 }} placeholder="Move to bot" {...(toBindingId ? { value: toBindingId } : {})} disabled={!overview}
-              options={(overview?.candidates ?? []).map(binding => ({ value: binding.id, label: label(binding) }))} onChange={setToBindingId} />
+            <label className="field-with-label">Destination bot
+            <Select showSearch optionFilterProp="label" aria-label="Destination bot" style={{ width: '100%', maxWidth: 340 }} placeholder="Move to bot" {...(toBindingId ? { value: toBindingId } : {})} disabled={!overview}
+              options={(overview?.candidates ?? []).map(binding => ({ value: binding.id, label: label(binding) }))} onChange={setToBindingId} /></label>
             <Button icon={<RefreshCw size={16} />} onClick={() => void load()} disabled={!scopeId}>Refresh</Button>
           </Space>
           {error ? <Alert type="error" showIcon message={error} /> : null}

@@ -1,3 +1,4 @@
+import { ProfilePicker } from '../../components/ProfilePicker';
 import { ContextualTools } from '../plugins/ContextualTools';
 import { AccountTelephony } from '../dovecote/DovecotePage';
 import {CloudConnectionPanel,appTypeLabel} from './CloudConnectionPanel';
@@ -13,7 +14,7 @@ import { navIcon } from '../../components/NavigationIcon';
 import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdentity, accountReadiness, linkedConnectionDescription, type WhatsAppAccountGroup } from './accountModel';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Button, Collapse, Drawer, Empty, Input, Segmented, Select, Space, Typography } from 'antd';
+import { App, Alert, Button, Collapse, Drawer, Empty, Input, Segmented, Space, Typography } from 'antd';
 import { Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
@@ -141,7 +142,7 @@ function AccountDetail(props: {
       {props.tab === 'primary' ? <SessionWorkspace primary account={props.account} onChanged={props.onChanged}
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
       {props.tab === 'linked' ? <Segmented className="account-linked-selector" aria-label="Linked device" value={web ? 'web' : 'bot'}
-        options={[{ value: 'bot', label: 'Bot connection' }, { value: 'web', label: 'WhatsApp Web' }]}
+        options={[{ value: 'bot', label: 'Bot connection' }, { value: 'web', label: 'WhatsApp Web viewer' }]}
         onChange={value => { const next = new URLSearchParams(params); next.set('tab', 'linked'); next.set('device', String(value)); setParams(next); }} /> : null}
       {props.tab === 'linked' && !web ? <>
         {props.account.whatsAppAccountId ? <AccountRuntimePanel apiPath={props.runtimeApiPath} whatsAppAccountId={props.account.whatsAppAccountId}
@@ -161,7 +162,7 @@ function AccountDetail(props: {
         <CloudConnectionPanel binding={runtime.runtimeBindingId} onChanged={props.onChanged} />
         <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} />
         <SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} />
-        {toolProfiles.length > 0 && <Section title="Account tools"><Select<string> aria-label="Profile for account tools" placeholder="Choose a Bot Profile"
+        {toolProfiles.length > 0 && <Section title="Account tools"><ProfilePicker aria-label="Profile for account tools" placeholder="Choose a Bot Profile"
           value={activeProfile ?? null} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
           onChange={id => { const next = new URLSearchParams(params); next.set('toolProfile', id); setParams(next); }} />
           {activeProfile && <ContextualTools {...props.routed} target="account" targetId={props.account.whatsAppAccountId} scopeId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
@@ -470,7 +471,7 @@ function SessionLinkingPanel(props: {
   };
 
   if (props.primary) return <AsyncBoundary state={props.deviceState}>{value => {
-    if (!isDeviceAccountView(value)) return <EmptyState title="External primary phone" description="Use the account’s phone to manage its linked devices." />;
+    if (!isDeviceAccountView(value)) return <EmptyState title="External primary device" description="Use the account’s primary device to manage its linked devices." />;
     return <PrimaryDeviceAccountPanel sessionId={props.account.whatsAppSessionId} view={value}
       needsLink={connectionLinkForAccount(props.account)?.status !== 'LINKED'} job={deviceJob}
       onJob={next => { setDeviceJob(next); if (!next || finished(next.state)) { props.deviceState.reload(); props.onChanged(); } }}

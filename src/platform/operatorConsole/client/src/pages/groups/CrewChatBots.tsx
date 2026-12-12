@@ -1,3 +1,4 @@
+import { ProfilePicker } from '../../components/ProfilePicker';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { App, Button, Input, Modal, Select, Space, Switch, Tag, Typography } from 'antd';
 import { api, errorMessage } from '../../api/client';
@@ -78,7 +79,7 @@ export function CrewChatBots(props: {
         {bot.enrollmentStatus === null ? <Typography.Text type="secondary">Not in this group</Typography.Text>
           : bot.standsAside ? <Typography.Text type="secondary">{bot.name} does nothing in this group.</Typography.Text>
           : <>
-            <Select size="small" className="full-width" showSearch optionFilterProp="label" placeholder="Choose a profile" options={props.profiles}
+            <ProfilePicker size="small" className="full-width" placeholder="Choose a profile" options={props.profiles}
               {...(bot.profile ? { value: bot.profile.id } : {})} loading={busy === `profile:${bot.bindingId}`} aria-label={`Profile ${bot.name} uses here`}
               onChange={(value: string) => void choose(bot, value)} />
             <Space wrap size={4}>

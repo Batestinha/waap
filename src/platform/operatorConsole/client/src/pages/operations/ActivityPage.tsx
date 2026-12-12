@@ -237,6 +237,7 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
     <FilterBar query={query} onQuery={setQuery} placeholder="Search activity"
       activeMore={actor ? 1 : 0}
       more={<Select allowClear showSearch value={actor} onChange={setActor} placeholder="Anyone" aria-label="Person" options={actors.map(value => ({ value, label: value }))} />} />
+    {groups.length > 0 && (query.trim() || actor) && <Button onClick={() => { setQuery(''); setActor(undefined); }}>Clear filters</Button>}
     {error ? <Alert type="error" showIcon message="Activity could not be loaded" description={error} /> : null}
     {rows === null ? <Skeleton active paragraph={{ rows: 8 }} />
       : error ? null

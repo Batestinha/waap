@@ -35,7 +35,7 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
       <AsyncBoundary state={panel}>
         {(data) => mode === 'tools'
           ? <div className="m-page m-page-narrow language-page">
-              <GeneratePackSection runAction={actions.runAction} />
+              <GeneratePackSection account={props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === runtimeBindingId)?.label ?? 'selected account'} runAction={actions.runAction} />
               <SourcePacksSection data={data} runAction={actions.runAction} />
               <InstalledPacksSection data={data} runAction={actions.runAction} />
             </div>
@@ -183,13 +183,14 @@ function SourcePacksSection(props: { data: JsonRecord; runAction: RunAction }): 
   );
 }
 
-function GeneratePackSection(props: { runAction: RunAction }): ReactElement {
+function GeneratePackSection(props: { account: string; runAction: RunAction }): ReactElement {
   const [form] = Form.useForm();
+  const install = Form.useWatch('install', form);
   const submit = async (check: boolean) => {
     const values = await form.validateFields();
     await props.runAction({
       actionId: 'language.generate',
-      body: { ...values, check, scope: GLOBAL_SCOPE },
+      body: { ...values, check, install: !check && values.install, scope: GLOBAL_SCOPE },
       confirm: true,
       successMessage: check ? 'Language pack checked.' : 'Language pack generated.'
     });
@@ -211,7 +212,7 @@ function GeneratePackSection(props: { runAction: RunAction }): ReactElement {
           <Form.Item name="install" valuePropName="checked" noStyle><Checkbox>Install when done</Checkbox></Form.Item>
           <Form.Item name="translate" valuePropName="checked" noStyle><Checkbox>Translate automatically</Checkbox></Form.Item>
         </Space>
-        <Space wrap><Button type="primary" onClick={() => void submit(false)}>Generate</Button><Button onClick={() => void submit(true)}>Check only</Button></Space>
+        <Space wrap><Button type="primary" onClick={() => void submit(false)}>{install ? 'Generate and install' : 'Generate'} · {props.account}</Button><Button onClick={() => void submit(true)}>Check only</Button></Space>
       </Form>
     </Section>
   );

@@ -1,5 +1,6 @@
+import { MetricGrid, MetricTile } from '../../components/modern';
 import type { ReactElement } from 'react';
-import { Alert, Button, Card, Col, Empty, List, Row, Segmented, Select, Space, Statistic, Typography } from 'antd';
+import { Alert, Button, Card, Col, Empty, List, Row, Segmented, Select, Space, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
@@ -9,7 +10,7 @@ import type { StatisticsReport } from '../../../../../statistics/contracts';
 
 const ranges = ['24h','7d','30d','90d'];
 const classes = [
-  {value:'production',label:'Production'}, {value:'fixture',label:'Fixtures'}, {value:'unclassified',label:'Unclassified'}
+  {value:'production',label:'Production'}, {value:'fixture',label:'Test'}, {value:'unclassified',label:'Unclassified'}
 ];
 const number = new Intl.NumberFormat();
 const date = (value: string) => new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'});
@@ -59,7 +60,7 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
   if (!path) return <Empty description="Choose a linked account to view statistics." />;
   return <div className="statistics-page">
     <Space wrap>
-      <Select aria-label="Statistics scope" value={view === 'crew' ? 'crew/' + crew : view === 'account' ? 'account/' + binding : view}
+      <Select showSearch optionFilterProp="label" aria-label="Statistics scope" value={view === 'crew' ? 'crew/' + crew : view === 'account' ? 'account/' + binding : view}
         options={[...bots.map(bot => ({ value: 'account/' + bot.runtimeBindingId, label: bot.whatsAppAccountDisplayName || bot.label })),
           ...(props.canAggregate ? [...(state.data?.crews ?? []).map(c => ({ value: 'crew/' + c.id, label: c.label + ' · Crew' })),
             { value: 'all', label: 'Installation' }] : [])]}
@@ -84,14 +85,14 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
       ] as const;
       const selectedCrew=report.crews.find(c=>c.id===crew);
       return <>
-        {report.dedicated && traffic==='production' && !Object.keys(t).length && <Alert type="info" message="This is a dedicated fixture account."
-          action={<Button onClick={()=>filter({traffic:'fixture'})}>View fixtures</Button>}/>}
+        {report.dedicated && traffic==='production' && !Object.keys(t).length && <Alert type="info" message="This is a dedicated test account."
+          action={<Button onClick={()=>filter({traffic:'fixture'})}>View test traffic</Button>}/>}
         {view==='crew' && selectedCrew && <Typography.Text>{selectedCrew.members.join(' · ')}</Typography.Text>}
         <Typography.Text type="secondary">Message and send history begins at {date(report.historicalFrom)} where records are available. Live outcomes from {date(report.started)}.
           {report.importing && ' Importing retained history.'}</Typography.Text>
-        <section><Typography.Title level={4}>Traffic and reliability</Typography.Title><Row gutter={[12,12]}>
-          {operations.map(([label,value])=><Col xs={12} sm={8} xl={6} key={label}>
-            <Card size="small"><Statistic title={label} value={value}/></Card></Col>)}</Row></section>
+        <section><Typography.Title level={4}>Traffic and reliability</Typography.Title><MetricGrid label="Traffic and reliability">
+          {operations.map(([label,value]) => <MetricTile key={label} label={label}
+            value={typeof value === 'number' ? number.format(value) : value} />)}</MetricGrid></section>
         <Card title="Activity over time"><Row gutter={18}>{(['messages','sent','failed'] as const).map((metric,i)=>
           <Col key={metric} xs={24} md={8}><Trend report={report} metric={metric} label={['Recorded messages','Outbox sends','Failed sends'][i]!} hourly={range==='24h'}/></Col>)}</Row></Card>
         <Card title="Command outcomes"><List dataSource={report.commands} locale={{emptyText:'No commands in this period'}}

@@ -1,4 +1,4 @@
-import { Button, Card, Descriptions, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { AutoComplete, Button, Card, Descriptions, Form, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AI_ROUTING_API, type AiRoutingPreview, type TaskRoutePreview } from '../../../../aiRoutingContract';
 import { isValidLocale } from '../../../../../i18n/locale';
@@ -8,6 +8,10 @@ import type { RoutedPageProps } from '../../app/routes';
 import { AssistantAccountsPanel } from '../../builders/AssistantAccountsPanel';
 import { AsyncBoundary } from '../../components/AsyncState';
 
+const languageNames = new Intl.DisplayNames(undefined, { type: 'language' });
+const languages = ['en', 'pt-PT', 'pt-BR', 'es', 'fr', 'de', 'it', 'nl', 'ja', 'zh', 'ar', 'hi'].map(value => ({
+  value, label: `${languageNames.of(value)} (${value})`
+}));
 const titles = { conversations: 'Assistant conversations', translation: 'Translation', humour: 'Humour recognition', plugin: 'Plugin task' };
 const languageRules = [{ validator: (_: unknown, value: string) => value && isValidLocale(value)
   ? Promise.resolve() : Promise.reject(new Error('Enter a language tag such as en or pt-PT.')) }];
@@ -61,10 +65,11 @@ function RoutePreview(props: RoutedPageProps) {
         options={(scopes.data ?? []).map(scope => ({ label: scope.name || scope.id, value: scope.id }))}
         onChange={value => choose({ scopeId: value || '' })} />}
     </Space>
+    {binding && !scopeId && <Typography.Text type="secondary" role="status">Preview is installation-wide until you choose a Bot Profile.</Typography.Text>}
     {scopes.error && <Typography.Text type="danger">{scopes.error}</Typography.Text>}
     <Form key={sourceLocale + '/' + targetLocale} layout="inline" initialValues={{ sourceLocale, targetLocale }} onFinish={choose}>
-      <Form.Item label="Translate from" name="sourceLocale" rules={languageRules}><Input aria-label="Source language" style={{ width: 95 }} /></Form.Item>
-      <Form.Item label="To" name="targetLocale" rules={languageRules}><Input aria-label="Target language" style={{ width: 95 }} /></Form.Item>
+      <Form.Item label="Translate from" name="sourceLocale" rules={languageRules}><AutoComplete aria-label="Source language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Form.Item>
+      <Form.Item label="To" name="targetLocale" rules={languageRules}><AutoComplete aria-label="Target language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Form.Item>
       <Button htmlType="submit">Preview direction</Button>
     </Form>
     <AsyncBoundary state={preview}>{data => <Space direction="vertical" size="small" className="full-width">

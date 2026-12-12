@@ -60,6 +60,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [viewOnce,setViewOnce] = useState(false);
   const [attachment,setAttachment] = useState<Attachment|null>(null);
   const [busy,setBusy] = useState(false);
+  const [retrySend, setRetrySend] = useState(false);
   const [failure,setFailure] = useState('');
   const [capability,setCapability] = useState<Capability|null>(null);
   const [capabilityError,setCapabilityError] = useState('');
@@ -80,6 +81,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setRecording(false);if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track=>track.stop());setEventStarts('');setEventEnds('');setEventDescription('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setText(sessionDrafts.get(key));setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
     const saved=sessionDrafts.read<typeof draftSnapshot.current>(key);
     if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setText(saved.text);setMentions(saved.mentions);setMentionAll(saved.mentionAll);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
+    activeKey.current = key;
+    setRetrySend(false);
     const controller = new AbortController();
     let timer:number|undefined;
     setCapabilityError('');
@@ -94,13 +97,22 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${whatsAppPlainText(stringValue(row.bodyPreview,stringValue(row.messageType,'Message')))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
     const load = () => api<Delivery[]>(withQueryParams('/api/v1/whatsapp/delivery',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId}),{signal:controller.signal}).then(rows => {if(!controller.signal.aborted)setDelivery(rows);}).catch(() => {});
     void load();
-    return () => {controller.abort();window.clearInterval(timer);};
+    return () => {
+      activeKey.current = '';
+      controller.abort();
+      window.clearInterval(timer);
+      if (recorder.current) {
+        recorder.current.onstop = null;
+        if (recorder.current.state === 'recording') recorder.current.stop();
+        recorder.current.stream.getTracks().forEach(track => track.stop());
+      }
+    };
   },[key]);
   useEffect(()=>{
     if(props.reply?.targetChatId!==props.chatId)return;
     setReplyTo(props.reply.messageId);setReplyContext(props.reply);setKind('text');props.onReplyConsumed?.();
   },[props.reply?.messageId,key]);
-  const updateText = (value:string) => {setText(value);sessionDrafts.set(key,value);};
+  const updateText = (value:string) => {setRetrySend(false);setText(value);sessionDrafts.set(key,value);};
   const [pluginTool,setPluginTool]=useState<ChatSurfaceComposerTool|null>(null);
   useEffect(()=>setPluginTool(null),[key]);
   // A plugin tool's draft goes into the message box as one of its own kinds; the operator still reviews and sends it.
@@ -138,7 +150,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
 
   const formatBar = <div className="composer-format-bar" role="toolbar" aria-label="Text formatting">{FORMATS.map(item => <Button key={item.format} type="text" size="small" icon={item.icon} aria-label={item.label} title={item.label} onMouseDown={event => event.preventDefault()} onClick={() => format(item.format)}/>)}</div>;
   const upload = async (file:File,recorded=false) => {
-    const startedKey=key;setBusy(true);setFailure('');if(kind !== 'sticker-pack')setAttachment(null);
+    const startedKey=key;setBusy(true);setFailure('');setRetrySend(false);if(kind !== 'sticker-pack')setAttachment(null);
     try {
       const stored=await api<Attachment>(withQueryParams('/api/v1/whatsapp/attachments',{runtimeBindingId:props.runtimeBindingId,filename:file.name,mimeType:(file.type || 'application/octet-stream').split(';')[0] ?? 'application/octet-stream',...(recorded ? {voice:'true'} : {}),...(['sticker','sticker-pack'].includes(kind) ? {sticker:'true'} : {})}),{method:'POST',headers:{'content-type':'application/octet-stream'},body:file});
       if(activeKey.current === startedKey){if(kind === 'sticker-pack')setPackAttachments(current=>[...current,stored]);else setAttachment(stored);setVoice(recorded);}
@@ -160,7 +172,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   };
   const submit = async () => {
     const startedKey=key;
-    if(recording)return;
+    if(recording || busy || !capability?.canSend)return;
+    setRetrySend(false);
     if(kind==='event'&&(!Number.isFinite(Date.parse(eventStarts))||Boolean(eventEnds&&(!Number.isFinite(Date.parse(eventEnds))||Date.parse(eventEnds)<=Date.parse(eventStarts))))){setFailure('Choose valid event start and end times.');return;}
     const content = kind === 'text' ? {kind,text,mentionedWids:mentions,mentionAll,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {})} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {}),...(kind !== 'sticker' && text ? {caption:text} : {})}
       : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:options};
@@ -170,7 +183,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     try {
       await api('/api/v1/whatsapp/messages',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,requestId:request.current.id,content}});
       if(activeKey.current === startedKey){updateText('');setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);request.current=null;props.onQueued?.();message.success('Message queued. Delivery status appears below.');}
-    } catch(error) {if(activeKey.current === startedKey)setFailure(errorMessage(error));} finally {setBusy(false);}
+    } catch(error) {if(activeKey.current === startedKey){setFailure(errorMessage(error));setRetrySend(true);}} finally {setBusy(false);}
   };
   const capabilityAlert = capabilityError && <Alert showIcon type="warning"
     message={`Could not load sending options. ${capabilityError}`}
@@ -186,9 +199,12 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     try{const item=await api<Attachment>(`/api/v1/whatsapp/stickers/favorites/${encodeURIComponent(id)}/attachment`,{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId}});if(activeKey.current===startedKey){setKind('sticker');setAttachment(item);setPicker(false);}}
     finally{setBusy(false);}
   };
+  const failureAlert = failure ? <Alert showIcon type="error" message={failure}
+    action={retrySend && <Button loading={busy} disabled={recording || !capability?.canSend}
+      onClick={() => void submit()}>Retry send</Button>} /> : null;
   if(props.compact)return <Card className="message-composer compact-composer whatsapp-composer">
     {capabilityAlert}
-    {failure&&<Alert showIcon type="error" message={failure}/>}
+    {failureAlert}
     {capability&&!capability.canSend&&<Alert showIcon type="warning" message="This account cannot send to this conversation."/>}
     {replyTo&&<div className="composer-reply"><div><strong>{replyContext?.author??'Reply'}</strong><span>{replyContext?.text!==undefined?<WhatsAppText inline links={false} text={replyContext.text}/>:messageOptions.find(item=>item.value===replyTo)?.label??'Selected message'}</span></div><Button type="text" aria-label="Cancel reply" icon={<X size={16}/>} onClick={()=>{setReplyTo(undefined);setReplyContext(null);}}/></div>}
     {kind!=='text'&&<div className="composer-content-editor"><Tag closable onClose={()=>{setKind('text');setAttachment(null);setPackAttachments([]);}}>{LABELS[kind]}</Tag>
@@ -205,7 +221,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()} attachments={{items:capability?.attachmentControls??[],choose:chooseAttachment,disabled:busy}}
         plugins={props.pluginTools?.length ? {tools:props.pluginTools,choose:setPluginTool} : undefined}/>
       <Popover open={picker} onOpenChange={setPicker} trigger="click" placement="topLeft" content={<div className="composer-picker"><Segmented value={pickerTab} onChange={setPickerTab} options={[{value:'emoji',label:'Emoji'},{value:'gif',label:'GIF'},{value:'stickers',label:'Stickers'}]}/>{pickerTab==='stickers'?<FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={favorite}/>:pickerTab==='gif'?<div className="composer-gif-upload"><p>Choose a GIF or short video.</p><Button onClick={()=>{chooseAttachment('media');setGif(true);setPicker(false);}}>Upload GIF or video</Button></div>:<div className="composer-emoji-grid">{['😀','😃','😄','😁','😂','🤣','😊','😍','🥰','😘','😎','🤔','😮','😢','😭','😡','👍','👎','👏','🙏','💪','❤️','🔥','🎉','✅','🤝','👀','🙌','🧗','🏔️','☀️','🌧️'].map(emoji=><button type="button" aria-label={`Insert ${emoji}`} key={emoji} onClick={()=>updateText(text+emoji)}>{emoji}</button>)}</div>}</div>}><Button type="text" aria-label="Emoji, GIFs and stickers" icon={<Smile size={22}/>}/></Popover>
-      <Input.TextArea ref={textArea} aria-label={kind==='poll'?'Poll question':kind==='sticker-pack'?'Sticker pack name':'Message'} placeholder={recording?'Recording…':kind==='poll'?'Ask a question':kind==='sticker'?'Sticker selected':kind==='sticker-pack'?'Sticker pack name':kind==='event'?'Event title':'Type a message'} autoSize={{minRows:1,maxRows:6}} disabled={recording||kind==='sticker'||kind==='contacts'} value={text} onChange={event=>updateText(event.target.value)} onKeyDown={event=>{if(formatShortcut(event))return;if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&kind==='text'&&text.trim()){event.preventDefault();if(!busy&&capability?.canSend)void submit();}}}/>
+      <Input.TextArea ref={textArea} aria-label={kind==='poll'?'Poll question':kind==='sticker-pack'?'Sticker pack name':'Message'} placeholder={recording?'Recording…':kind==='poll'?'Ask a question':kind==='sticker'?'Sticker selected':kind==='sticker-pack'?'Sticker pack name':kind==='event'?'Event title':'Type a message'} autoSize={{minRows:1,maxRows:6}} disabled={busy||recording||kind==='sticker'||kind==='contacts'} value={text} onChange={event=>updateText(event.target.value)} onKeyDown={event=>{if(formatShortcut(event))return;if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&kind==='text'&&text.trim()){event.preventDefault();if(!busy&&capability?.canSend)void submit();}}}/>
       <Popover trigger="click" placement="topRight" content={<Space direction="vertical" style={{maxWidth:320}}>{formattable&&!recording?formatBar:null}{capability?.mentionOptions?.length?<><StringListInput value={mentions} options={capability.mentionOptions} mode="multiple" placeholder="Mention group members" onChange={setMentions}/><Checkbox checked={mentionAll} onChange={event=>setMentionAll(event.target.checked)}>Mention all</Checkbox></>:null}{kind==='media'&&attachment?.mimeType.startsWith('video/')?<Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox>:null}{kind==='media'&&/^(image|video)\//.test(attachment?.mimeType??'')?<Checkbox checked={viewOnce} onChange={event=>setViewOnce(event.target.checked)}>View once</Checkbox>:null}{delivery.slice(0,5).map(row=><span key={row.id}>{row.status}{row.lastError?` · ${row.lastError}`:''}</span>)}</Space>}><Button type="text" aria-label="Message options" icon={<MoreHorizontal size={20}/>}/></Popover>
       {(recording||(!text.trim()&&kind==='text'&&typeof MediaRecorder!=='undefined'))?<Button type="text" danger={recording} aria-label={recording?'Stop recording':'Record voice message'} icon={recording?<Square size={21}/>:<Mic size={22}/>} disabled={busy} onClick={()=>void record()}/>:<Button type="primary" shape="circle" aria-label="Send" title="Send" icon={<Send size={20}/>} loading={busy} disabled={!capability?.canSend||(fileKind&&(kind==='sticker-pack'?!packAttachments.length||!text.trim():!attachment))||(kind==='text'&&!text.trim())||(kind==='poll'&&(!text.trim()||options.length<2))||(kind==='event'&&(!text.trim()||!eventStarts||(Boolean(eventEnds)&&new Date(eventEnds)<=new Date(eventStarts))))||(kind==='contacts'&&!options.length)||(kind==='location'&&(latitude===null||longitude===null))} onClick={()=>void submit()}/>}
     </div>
@@ -215,7 +231,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {!props.compact ? <Typography.Text type="secondary">Send as the selected WhatsApp account.</Typography.Text> : null}
       <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()}/>
       {capabilityAlert}
-      {failure ? <Alert showIcon type="error" message={failure} /> : null}
+      {failureAlert}
       {capability && !capability.canSend ? <Alert showIcon type="warning" message="This account cannot send to this conversation." /> : null}
       {formattable ? formatBar : null}
       {kind !== 'sticker' && kind !== 'contacts' ? <Input.TextArea ref={textArea} onKeyDown={event => {formatShortcut(event);}} aria-label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'} placeholder={kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'poll' ? 'Ask a question' : kind === 'location' ? 'Location name' : 'Write a message or caption'} autoSize={{minRows:2,maxRows:8}} value={text} onChange={event => updateText(event.target.value)} /> : null}

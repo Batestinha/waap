@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { Badge, Button, Input, Tooltip, Typography } from 'antd';
@@ -60,6 +61,7 @@ export function Section(props: {
 }
 
 export function EntityRow(props: {
+  to?: string | undefined;
   leading?: ReactNode;
   title: ReactNode;
   subtitle?: ReactNode;
@@ -71,7 +73,7 @@ export function EntityRow(props: {
   className?: string | undefined;
   ariaLabel?: string | undefined;
 }): ReactElement {
-  const className = ['m-row', props.selected ? 'selected' : '', props.tone ? `m-row-${props.tone}` : '', props.onClick ? 'm-row-button' : '', props.className].filter(Boolean).join(' ');
+  const className = ['m-row', props.selected ? 'selected' : '', props.tone ? `m-row-${props.tone}` : '', props.onClick || props.to ? 'm-row-button' : '', props.className].filter(Boolean).join(' ');
   const body = <>
     {props.leading ? <span className="m-row-leading">{props.leading}</span> : null}
     <span className="m-row-copy">
@@ -79,9 +81,10 @@ export function EntityRow(props: {
       {props.subtitle ? <span className="m-row-subtitle">{props.subtitle}</span> : null}
     </span>
   </>;
-  if (props.onClick) {
+  if (props.onClick || props.to) {
     return <div className={className}>
-      <button type="button" className="m-row-main" onClick={props.onClick} aria-label={props.ariaLabel} aria-current={props.selected ? 'true' : undefined}>{body}</button>
+      {props.to ? <Link to={props.to} className="m-row-main" aria-label={props.ariaLabel} aria-current={props.selected ? 'page' : undefined}>{body}</Link> :
+      <button type="button" className="m-row-main" onClick={props.onClick} aria-label={props.ariaLabel} aria-current={props.selected ? 'true' : undefined}>{body}</button>}
       {props.trailing ? <span className="m-row-trailing">{props.trailing}</span> : null}
     </div>;
   }
@@ -264,13 +267,14 @@ export function EmptyState(props: { icon?: ReactNode; title: ReactNode; descript
   </div>;
 }
 
-export function MetricTile(props: { label: string; value: ReactNode; detail?: ReactNode; tone?: Tone | undefined; onClick?: (() => void) | undefined; icon?: ReactNode }): ReactElement {
+export function MetricTile(props: { to?: string; label: string; value: ReactNode; detail?: ReactNode; tone?: Tone | undefined; onClick?: (() => void) | undefined; icon?: ReactNode }): ReactElement {
   const body = <>
-    <span className="m-metric-top">{props.icon ? <span className="m-metric-icon">{props.icon}</span> : null}<span className="m-metric-label">{props.label}</span></span>
+    <span className="m-metric-top">{props.icon ? <span className="m-metric-icon">{props.icon}</span> : null}<span className="m-metric-label">{props.label}</span>{props.to && <ChevronRight size={16} aria-hidden />}</span>
     <span className="m-metric-value">{props.value}</span>
     {props.detail ? <span className="m-metric-detail">{props.detail}</span> : null}
   </>;
   const className = `m-metric m-metric-${props.tone ?? 'neutral'}`;
+  if (props.to) return <Link to={props.to} className={`${className} m-metric-button`}>{body}</Link>;
   return props.onClick ? <button type="button" className={`${className} m-metric-button`} onClick={props.onClick}>{body}</button> : <div className={className}>{body}</div>;
 }
 

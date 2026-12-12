@@ -278,7 +278,7 @@ export function NativeActionsPanel(props: {
             label: <span className="composer-tools-item"><span>{tool.label}</span>{tool.description ? <small>{tool.description}</small> : null}</span> })) }))
       ] : native,
       onClick:({key:id})=>{const tool=pluginTools.find(item=>toolKey(item)===id); if(tool){props.plugins?.choose(tool);return;} const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}
-    }}><Button type="text" aria-label={label('Attach','Anexar')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></Dropdown>
+    }}><Button type="text" aria-label={label('Attachments and tools','Anexos e ferramentas')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></Dropdown>
     <Modal open={Boolean(control)} title={control?.label} footer={null} onCancel={()=>{if(!busy)setSelected('');}}>{editor}</Modal></>;
   }
   return <Collapse items={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : props.cloudOnly ? label('Meta Cloud Flows and templates','Flows e modelos da Meta Cloud') : label('WhatsApp account and Channels','Conta WhatsApp e canais'),

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Radio, Select, Slider, Space, Switch, Typography } from 'antd';
+import { Alert, App, Button, Form, Input, Modal, Radio, Checkbox, Slider, Space, Typography } from 'antd';
 import { Layers, Pencil, ShieldAlert, Users } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
@@ -231,20 +231,20 @@ function AccountPlacementModal(props: { sessionId: string; placement: AccountPla
         critical: Boolean(props.placement.critical), dependsOn: props.placement.critical ?? '' }}>
       <Form.Item name="app" label="App for its registrations"
         extra="Used when the primary device registers this account again. To change the app it is in now, use Move.">
-        <Select options={[
+        <Radio.Group className="stacked-choices" options={[
           { value: 'policy', label: `The policy's share (${businessShareText(props.placement.businessShare)})` },
           { value: 'business', label: 'WhatsApp Business' },
           { value: 'whatsapp', label: 'WhatsApp' }
         ]} />
       </Form.Item>
       <Form.Item name="otherApp" label="When that app is full, use the other app" valuePropName="checked">
-        <Switch />
+        <Checkbox />
       </Form.Item>
       <Form.Item name="appSharing" label="App sharing"
         extra={`Accounts in one app share its identity on the device (its device model and network). Never share keeps this account in an app of its own and every other account out of it. It applies where the account goes next; to change the app it is in now, use Move.${props.placement.separateIdentities === 'always'
           ? ' With Always use separate identities no account shares an app, whatever is chosen here.'
           : props.placement.separateIdentities === 'until-full' ? ' With separate identities until the pools run out, an account shares only when out of room, or never.' : ''}`}>
-        <Select options={[
+        <Radio.Group className="stacked-choices" options={[
           { value: 'policy', label: `The policy's (${APP_SHARING_NAMES[props.placement.policySharing]})` },
           { value: 'never', label: 'Never shares its app' },
           { value: 'when-full', label: 'Shares only when out of room' },
@@ -253,7 +253,7 @@ function AccountPlacementModal(props: { sessionId: string; placement: AccountPla
       </Form.Item>
       <Form.Item name="critical" label="Critical: other systems depend on this account" valuePropName="checked"
         extra="A critical account goes only to Android users that start with Android, and moving it asks for a confirmation that names what depends on it.">
-        <Switch />
+        <Checkbox />
       </Form.Item>
       {critical ? <Form.Item name="dependsOn" label="What depends on it"
         rules={[{ required: true, whitespace: true, message: 'Say what depends on this account.' }, { max: 200 }]}>
