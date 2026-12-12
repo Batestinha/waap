@@ -115,8 +115,7 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
   }
 }
 
-/** A job gives up on WhatsApp's group rate limit after this long and then counts as failed like any other. */
-const RATE_LIMIT_WAIT_MAX_MS = 6 * 3_600_000;
+/** Backoff when a provider refusal carries no retry time. */
 const RATE_LIMIT_FALLBACK_MS = 60_000;
 const RATE_LIMIT_JITTER_MS = 5_000;
 
@@ -129,7 +128,7 @@ const RATE_LIMIT_JITTER_MS = 5_000;
 export function rateLimitRetryAt(job: Pick<Job<BotJob, void, JobType>, 'opts' | 'timestamp' | 'data'>, error: unknown, now = Date.now(),
   random: () => number = Math.random): number | undefined {
   // 12-09: a deferred plugin action waits as long as the pace (or WhatsApp) says, for any action it holds; its replay
-  // gives up after DEFERRED_ACTION_MAX_AGE_MS on its own.
+  // checks current authorization and supersession.
   if (job.data?.type === 'plugin.deferredAction') {
     const refused = paceRefusal(error, now);
     return refused ? Math.max(refused.retryAt, now) + 1_000 + Math.floor(random() * RATE_LIMIT_JITTER_MS) : undefined;
@@ -139,7 +138,6 @@ export function rateLimitRetryAt(job: Pick<Job<BotJob, void, JobType>, 'opts' | 
   const policy = (TRANSPORT_GROUP_CONTROL_POLICIES as Record<string, { lane: string } | undefined>)[limit.method];
   if (policy?.lane !== 'group_control') return undefined;
   if ((job.opts.attempts ?? 1) < 2) return undefined;
-  if (now - job.timestamp - (job.opts.delay ?? 0) > RATE_LIMIT_WAIT_MAX_MS) return undefined;
   const until = limit.retryAt?.getTime() ?? now + (limit.retryAfterMs ?? RATE_LIMIT_FALLBACK_MS);
   return Math.max(until, now) + 1_000 + Math.floor(random() * RATE_LIMIT_JITTER_MS);
 }

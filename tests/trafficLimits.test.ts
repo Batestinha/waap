@@ -133,8 +133,8 @@ describe('traffic limit controls', () => {
 
   it('offer a lowest and a highest allowed value for every traffic setting, each asking first', () => {
     // 12-09: + media downloads, read receipts and typing (one every, at once).
-    expect(traffic).toHaveLength(44);
-    expect(limits).toHaveLength(88);
+    expect(traffic).toHaveLength(43);
+    expect(limits).toHaveLength(86);
     for (const control of traffic) {
       if (control.storage.kind !== 'runtime-setting') continue;
       const policy = TRAFFIC_LIMITED_SETTING_KEYS[control.storage.key]!;

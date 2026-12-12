@@ -14,14 +14,14 @@ describe('PluginScopeResolver', () => {
   it('lists only chats served by this account in the requested unit', async () => {
     const groupRegistry = { findUnique: vi.fn(async ({ where }: { where: { runtimeBindingId_chatId: { chatId: string } } }) => {
       const chatId = where.runtimeBindingId_chatId.chatId;
-      return { id: 'group', chatId, displayName: 'Group', enrollmentStatus: 'ENROLLED', standsAside: false,
+      return { id: 'group', chatId, displayName: 'Group', enrollmentStatus: 'ENROLLED', managementMode: 'OBSERVE', standsAside: false,
         chatProfiles: [{ botProfileId: 'shared-profile', directlyAttached: true }] };
     }) };
     const units = { chatsBotActsIn: vi.fn(async () => ['a@g.us', 'b@g.us']),
       unitForChat: vi.fn(async (wid: string) => wid === 'a@g.us' ? 'community-A' : 'community-B') };
     const resolver = new PluginScopeResolver({ groupRegistry } as never, 'sender', 'binding', units as never);
     await expect(resolver.resolveGroupsForEffectiveScope('community-A')).resolves.toEqual([
-      { scopeId: 'community-A', botProfileId: 'shared-profile', groupId: 'group', groupWid: 'a@g.us', groupDisplayName: 'Group', managementMode: 'MANAGE' }
+      { scopeId: 'community-A', botProfileId: 'shared-profile', groupId: 'group', groupWid: 'a@g.us', groupDisplayName: 'Group', managementMode: 'OBSERVE' }
     ]);
   });
 });

@@ -126,6 +126,8 @@ export type PluginAction =
   | {
       type: 'message.sendTextAndDocument';
       archiveSourceChatId?: string | undefined;
+      /** Rebuild just this part after a confirmed pre-send hold. Never include bytes. */
+      retryJob?: { jobName: string; payload: Record<string, unknown>; attempt: number } | undefined;
       /** Skip this archive file if WhatsApp already shared this size bundle in this batch with the same group member. */
       unlessHistoryBundleShared?: GroupHistoryMessageCount | undefined;
       mentionedWids?: TemplateMessageMentions['mentionedWids'];

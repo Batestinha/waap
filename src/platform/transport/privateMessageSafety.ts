@@ -19,7 +19,7 @@ import { bucketIsFull, bucketLevel, bucketReadyAt, bucketTake, paceReserve, type
  *   6 s, 5 at once (Meta's pair rate);
  * - people who never wrote privately (first contacts, newcomers and requesters alike: since July 2026 WhatsApp
  *   time-locks linked devices that message them, and counts every unanswered message against a monthly cap): a new
- *   person every 90 minutes, 3 at once, at least 10 minutes apart, and one message each until they reply. After
+ *   person every 90 minutes, 3 at once, at least 10 minutes apart. After
  *   WhatsApp throttles a private send, they pause (6 hours, doubling);
  * - group messages and message operations (edits, deletes, pins, poll votes): 2 s apart, one per 6 s, 10 at once,
  *   and in one chat one per 6 s, 5 at once.
@@ -40,8 +40,6 @@ export interface PrivateMessageSafetyPolicy {
   newPersonBurst: number;
   /** Minimum time between two new people. */
   newPersonSpacingMs: number;
-  /** Messages someone who never wrote privately may get until they reply. */
-  messagesUntilReply: number;
   /** People who never wrote stop for this long after WhatsApp throttles a private send; repeats double it. */
   throttlePauseMs: number;
   maxThrottlePauseMs: number;
@@ -77,7 +75,6 @@ export const DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY: PrivateMessageSafetyPolicy =
   newPersonIntervalMs: 90 * MINUTE,
   newPersonBurst: 3,
   newPersonSpacingMs: 10 * MINUTE,
-  messagesUntilReply: 1,
   throttlePauseMs: 6 * HOUR,
   maxThrottlePauseMs: DAY,
   strikeResetAfterMs: DAY,
@@ -142,10 +139,11 @@ export const HUMAN_PACE_PRIVATE_KEYS = [
 ] as const satisfies ReadonlyArray<keyof PrivateMessageSafetyPolicy>;
 
 /** Burst sizes and counts, not durations. */
-export const PRIVATE_MESSAGE_BURST_KEYS = ['privateBurst', 'personBurst', 'newPersonBurst', 'messagesUntilReply', 'groupMessageBurst', 'groupChatBurst'] as const satisfies ReadonlyArray<keyof PrivateMessageSafetyPolicy>;
+export const PRIVATE_MESSAGE_BURST_KEYS = ['privateBurst', 'personBurst', 'newPersonBurst', 'groupMessageBurst', 'groupChatBurst'] as const satisfies ReadonlyArray<keyof PrivateMessageSafetyPolicy>;
 
 /** Hourly and daily budgets replaced by rates on 12-09; still found in saved settings and dropped when read. */
 export const RETIRED_PRIVATE_MESSAGE_SAFETY_POLICY_KEYS = [
+  'messagesUntilReply',
   'firstContactsPerDay', 'firstContactSpacingMs', 'messagesPerFirstContactPerDay', 'newChatMessagesPerHour', 'newcomersPerDay',
   'privateMessagesPerHour', 'peopleMessagedPerHour', 'peopleMessagedPerDay', 'groupMessagesPerHour', 'groupMessagesPerDay'
 ] as const;
@@ -181,7 +179,6 @@ export const PRIVATE_MESSAGE_SAFETY_DEFAULT_LIMITS: Record<keyof PrivateMessageS
   newPersonIntervalMs: { min: 45 * MINUTE, max: 7 * DAY },
   newPersonBurst: { min: 0, max: 6 },
   newPersonSpacingMs: { min: 5 * MINUTE, max: DAY },
-  messagesUntilReply: { min: 1, max: 3 },
   throttlePauseMs: { min: 30 * MINUTE, max: DAY },
   maxThrottlePauseMs: { min: 30 * MINUTE, max: 3 * DAY },
   strikeResetAfterMs: { min: HOUR, max: 3 * DAY },
@@ -216,7 +213,6 @@ export type PrivateMessageAudience = 'contact' | 'requester' | 'newcomer' | 'fir
 export type HeldMessageAudience = PrivateMessageAudience | 'group';
 export type PrivateMessageHoldReason =
   | 'throttle-pause'
-  | 'awaiting-reply'
   | 'new-people-stopped'
   | 'new-person-pace'
   | 'person-pace'
@@ -331,7 +327,7 @@ export type PrivateMessageSafetyOutcome =
   | { kind: 'send'; audience: PrivateMessageAudience }
   /** The pace allows it at `untilMs`: a short wait is waited out inline, a long one holds the message. */
   | { kind: 'wait'; untilMs: number; reason: PrivateMessageHoldReason; audience: PrivateMessageAudience }
-  /** Held, never waited out inline; `untilMs` is Infinity when only a reply can release it. */
+  /** A hold schedules another check at `untilMs`. */
   | { kind: 'hold'; untilMs: number; reason: PrivateMessageHoldReason; audience: PrivateMessageAudience };
 
 const bucketOf = (intervalMs: number, burst: number): PaceBucketPolicy => ({ intervalMs, burst });
@@ -476,7 +472,7 @@ function latestOf(map: Record<string, number> | undefined, keys: readonly string
  * Takes one private send's pace on an account's state if it allows the send right now (spacing included), and reports
  * the audience; otherwise changes nothing and returns undefined. `newcomer` first records the person as a newcomer on
  * that account (they joined a group the crew manages). `unansweredElsewhere`: messages the person already got from other
- * bots of the crew without replying, so a hand-off can't reset "one message until they reply".
+ * bots of the crew without replying, to retain first-contact history.
  */
 export async function reservePrivateSend(input: {
   store: PrivateMessageSafetyStore; accountId: string; chatId: string; isContact: boolean; now: number;
@@ -504,7 +500,7 @@ export function decidePrivateMessage(
   input: {
     chatId: string; isContact: boolean; now: number; jitterMs: number; policy: PrivateMessageSafetyPolicy;
     /** Who is waiting (pace.ts tiers). Critical work (login codes, plugins an operator granted queue priority) skips the
-     * account-wide spacing and pace, the new-person pace and "one message until they reply", and still counts; a throttle
+     * account-wide spacing and pace, the new-person pace, and still counts; a throttle
      * pause still holds it. Background work leaves the reserve; a reply to a requester counts as interactive. */
     tier?: PaceTier | undefined;
     /** Unanswered messages from other bots of the crew (see reservePrivateSend). */
@@ -533,9 +529,8 @@ export function decidePrivateMessage(
   // After WhatsApp throttled a private send, nobody who never wrote gets one (login codes included) until the pause ends.
   if (neverWrote && state.pauseUntil !== undefined) return hold(state.pauseUntil, 'throttle-pause');
   if (neverWrote && !critical) {
-    if (unanswered >= policy.messagesUntilReply) return hold(Number.POSITIVE_INFINITY, 'awaiting-reply');
+    if (policy.newPersonBurst <= 0) return hold(now + DAY, 'new-people-stopped');
     if (newPerson) {
-      if (policy.newPersonBurst <= 0) return hold(now + DAY, 'new-people-stopped');
       const spacedAt = state.lastNewPersonAt !== undefined ? state.lastNewPersonAt + policy.newPersonSpacingMs : now;
       const readyAt = Math.max(spacedAt, bucketReadyAt(state.newPersonBucket, now, newPersonPolicy, paceReserve(tier, policy.newPersonBurst)));
       if (readyAt > now) return wait(readyAt, 'new-person-pace');
@@ -742,8 +737,6 @@ export interface PrivateMessageSafetyOptions {
 
 const KNOWN_CONTACT_CACHE_LIMIT = 10_000;
 const SAFETY_UNAVAILABLE_RETRY_MS = 5 * MINUTE;
-/** A message held until the person replies is tried again this often (its deadline, if any, ends it sooner). */
-export const AWAITING_REPLY_RECHECK_MS = 6 * HOUR;
 
 export class PrivateMessageSafety {
   private readonly knownContacts = new Set<string>();
@@ -787,7 +780,7 @@ export class PrivateMessageSafety {
         await this.sleep(Math.max(0, outcome.untilMs - this.now()));
         continue;
       }
-      const retryAt = new Date(Number.isFinite(outcome.untilMs) ? outcome.untilMs : this.now() + AWAITING_REPLY_RECHECK_MS);
+      const retryAt = new Date(outcome.untilMs);
       this.options.logger?.info({ reason: outcome.reason, audience: outcome.audience, retryAt: retryAt.toISOString() },
         'Private message held by private message safety');
       throw new PrivateMessageHeldError({ retryAt, reason: outcome.reason, audience: outcome.audience });

@@ -474,7 +474,47 @@ export class ChatArchiveExportService {
     if ((input.format ?? 'pdf') === 'html' && input.maxTimelineEntriesPerPart !== undefined) {
       normalizedHtmlTimelineEntriesPerPart(input.maxTimelineEntriesPerPart);
     }
-    return documentSetForSingleDocument(await this.exportChat(input));
+    if (input.format !== 'pdf' || input.overflowStrategy !== 'truncate_oldest') {
+      return documentSetForSingleDocument(await this.exportChat(input));
+    }
+    const prepared = await this.prepareChatExport(input, { enforceWholeDocumentRenderLimit: false });
+    const { includedMessages: rows, renderInput: view } = prepared;
+    const archiveUrl = await this.groupArchiveUrl?.(input.chatId, input.scopeId);
+    // Keep every projected timeline entry. Never rebuild a part without its edit/removal context.
+    const size = 800;
+    const count = Math.max(1, Math.ceil(view.messages.length / size));
+    if (count === 1) {
+      const document = input.maxBytes !== undefined
+        ? await this.renderPreparedDocumentWithinMaxBytes(prepared, input.maxBytes)
+        : await this.renderPreparedDocument({ ...prepared, primaryMessages: rows });
+      return documentSetForSingleDocument(archiveUrl ? { ...document, archiveUrl } : document);
+    }
+    const documents: ChatArchiveExportDocument[] = [];
+    const filename = (n: number) => prepared.filename.replace(/\.pdf$/i, '-'+n+'-of-'+count+'.pdf');
+    const primaryById = new Map(rows.map(row => [row.waMsgId, row]));
+    for (let index = 0; index < count; index++) {
+      const start = index * size;
+      const messages = view.messages.slice(start, start + size);
+      const next = view.messages[start + size];
+      // A timestamp can span two files. Match projected bubbles by message ID, excluding timeline-only events.
+      const primaryMessages = messages.flatMap(entry => {
+        const row = entry.kind === 'message' ? primaryById.get(entry.id) : undefined;
+        return row ? [row] : [];
+      });
+      const n = index + 1;
+      const part = { partNumber: n, partCount: count, firstMessageAt: messages[0]!.timestamp, lastMessageAt: messages.at(-1)!.timestamp };
+      const document = await this.renderPreparedDocument({
+        renderInput: { ...view, messages, messageCount: primaryMessages.length, part: { ...part,
+          primaryMessageCount: primaryMessages.length, timelineEntryCount: messages.length,
+          previousFilename: index ? filename(n-1) : null, nextFilename: next ? filename(n+1) : null } },
+        primaryMessages, part, filename: filename(n), maxBytes: input.maxBytes,
+        transcriptWithoutAvatars: prepared.transcriptWithoutAvatars.slice(start, start + size),
+        avatarDataUrls: filterAvatarDataUrlsForMessages(prepared.avatarDataUrls, primaryMessages)
+      });
+      documents.push(archiveUrl ? { ...document, archiveUrl } : document);
+    }
+    return { format: 'pdf', documents, chatTitle: view.chatTitle, coverage: view.coverage,
+      messageCount: rows.length, ...archiveMessageStatistics(rows) };
   }
 
   private async prepareChatExport(
@@ -1267,6 +1307,10 @@ interface ArchiveSnippetPresentation {
 }
 
 function renderArchiveCoverage(input: ArchiveRenderInput): string {
+  if (input.part && input.format === 'pdf') {
+    const label = input.locale === 'pt-PT' ? 'Parte' : 'Part';
+    return '<div>' + label + ' ' + input.part.partNumber + '/' + input.part.partCount + '</div>';
+  }
   if (!input.snippet) {
     if (input.format === 'pdf' && input.coverage.completeness === 'complete') {
       return `<div>${input.locale === 'pt-PT' ? 'Conversa completa' : 'Complete conversation'} · ${input.coverage.includedMessageCount} ${input.locale === 'pt-PT' ? 'mensagens' : 'messages'}</div>

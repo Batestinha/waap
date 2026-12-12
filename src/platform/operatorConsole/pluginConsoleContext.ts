@@ -19,6 +19,7 @@ export function createPluginConsoleContext(input: {
   declaration: PluginConsoleOperationDeclaration;
   runtime: { runtimeBindingId: string; whatsAppAccountId: string };
   databaseRoot: string;
+  databaseHome?: import('../pluginRuntime/runtime/pluginDatabase').PluginDataHome;
   publicOrigin: string;
   manager: Pick<PluginManager, 'resolveConfig' | 'configure' | 'isEnabled'>;
   archive?: PluginConsoleArchiveDependencies | undefined;
@@ -29,6 +30,7 @@ export function createPluginConsoleContext(input: {
   actorIdentityId(): Promise<string>;
   audit: PluginConsoleContext['audit'];
 }): { context: PluginConsoleContext; close(): void } {
+  const home = input.databaseHome ?? { rootDir: input.databaseRoot, owner: input.runtime.whatsAppAccountId };
   const registries: PluginDatabaseRegistry[] = [];
   const unitId = input.tool?.target === 'group' || input.tool?.target === 'community' ? input.tool.domainId : undefined;
   const scopes = new PluginConsoleScopeDirectory(input.db, input.runtime.whatsAppAccountId, unitId);
@@ -67,7 +69,7 @@ export function createPluginConsoleContext(input: {
     runtimeBindingId: input.runtime.runtimeBindingId,
     whatsAppAccountId: input.runtime.whatsAppAccountId,
     publicOrigin: input.publicOrigin,
-    dataDirectory: pluginDatabaseDirectory(input.databaseRoot, input.runtime.whatsAppAccountId, input.manifest.pluginId),
+    dataDirectory: pluginDatabaseDirectory(home.rootDir, home.owner, input.manifest.pluginId),
     scopes,
     ...(input.archive ? { archive: createPluginConsoleArchive({ ...input.archive,
       assertOperator, assertMutation, actorWid: input.actorWid, scopes, groups }) } : {}),
@@ -83,8 +85,8 @@ export function createPluginConsoleContext(input: {
     localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(settingsId(scopeId)); },
     clockFor: async scopeId => { await assertScope(scopeId); return clockFor(settingsId(scopeId)); },
     openDatabases() {
-      const registry = createPluginDatabaseRegistry({ rootDir: input.databaseRoot,
-        whatsAppAccountId: input.runtime.whatsAppAccountId, pluginId: input.manifest.pluginId,
+      const registry = createPluginDatabaseRegistry({ rootDir: home.rootDir,
+        whatsAppAccountId: home.owner, pluginId: input.manifest.pluginId,
         declarations: input.manifest.databases ?? [], readOnly: input.declaration.access === 'read' });
       registries.push(registry);
       return registry;

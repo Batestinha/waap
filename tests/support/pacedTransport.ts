@@ -29,7 +29,7 @@ export function permissiveMessagePace(): PrivateMessageSafety {
     policy: () => ({
       ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
       privateSpacingMs: 1, spacingJitterMs: 0, privateIntervalMs: 1, privateBurst: 100_000, personIntervalMs: 1, personBurst: 100_000,
-      newPersonIntervalMs: 1, newPersonBurst: 100_000, newPersonSpacingMs: 1, messagesUntilReply: 100_000,
+      newPersonIntervalMs: 1, newPersonBurst: 100_000, newPersonSpacingMs: 1,
       groupMessageSpacingMs: 1, groupMessageIntervalMs: 1, groupMessageBurst: 100_000, groupChatIntervalMs: 1, groupChatBurst: 100_000
     }),
     isKnownContact: async () => true,

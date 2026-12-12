@@ -3777,6 +3777,7 @@ export class OperatorConsoleOperationsService {
       createContext: async declaration => createPluginConsoleContext({
         tool: invocation?.toolContext,
         db: this.db, manifest: loaded.source.plugin.manifest, declaration, runtime,
+        databaseHome: loaded.manager.dataHomeFor(loaded.source.plugin),
         databaseRoot: config.PLUGIN_DATABASE_DIR, publicOrigin: this.operatorConsolePublicOrigin(), manager: loaded.manager,
         archive: {
           status: () => this.databaseStatus(),

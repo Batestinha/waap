@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import type { PluginDataHome } from '../../pluginRuntime/runtime/pluginDatabase';
@@ -14,9 +16,29 @@ export const CREW_PLUGIN_DATA_DIR = 'crews';
 export async function crewPluginDataHome(
   db: Pick<PrismaClient, 'botSetting'>,
   input: { runtimeBindingId: string; pluginDatabaseDir: string }
-): Promise<PluginDataHome | undefined> {
+): Promise<(PluginDataHome & { bindingIds: string[]; admissionReceipt?: string | undefined }) | undefined> {
 
   const role = crewRoleOf(await readCrews(db), input.runtimeBindingId);
   if (!role?.crew.sharedData) return undefined;
-  return { rootDir: path.join(input.pluginDatabaseDir, CREW_PLUGIN_DATA_DIR), owner: role.crew.id };
+  const rootDir = path.join(input.pluginDatabaseDir, CREW_PLUGIN_DATA_DIR);
+  const { admissions, admissionReceipt } = role.crew.sharedData;
+  if (admissions && Object.keys(admissions).length) {
+    await verifyAdmissionHome(path.join(rootDir, role.crew.id), admissionReceipt, Object.keys(admissions));
+  }
+  return { rootDir, owner: role.crew.id, admissionReceipt,
+    bindingIds: [role.crew.employerBindingId, ...role.crew.workers.map(worker => worker.bindingId)] };
+}
+
+/** The receipt identifies the reviewed cutover. Database hashes change after serving the first event. */
+export async function verifyAdmissionHome(directory: string, digest: string | undefined, scopes: string[]) {
+  const bytes = await readFile(path.join(directory, 'admission-receipt.json'));
+  if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('Unverified crew cutover receipt.');
+  const receipt = JSON.parse(bytes.toString()) as { scopes: string[]; databases: string[] };
+  if (!Array.isArray(receipt.scopes) || scopes.some(id => !receipt.scopes.includes(id)) ||
+      !Array.isArray(receipt.databases) || !receipt.databases.length) throw new Error('Incomplete crew cutover.');
+  for (const relative of receipt.databases) {
+    if (!/^[a-z0-9][a-z0-9.-]+\/[a-z0-9_-]+\.sqlite$/i.test(relative)) throw new Error('Invalid shared database path.');
+    const file = await stat(path.join(directory, relative));
+    if (!file.isFile() || !file.size) throw new Error('Missing crew database.');
+  }
 }

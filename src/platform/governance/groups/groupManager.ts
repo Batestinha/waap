@@ -23,7 +23,6 @@ import {
 } from './topologyCoverage';
 
 export const GROUP_ENROLLMENT_STATUSES = Object.values(EnrollmentStatus);
-const GROUP_STATE_REFRESH_SPACING_MS = 5_000;
 
 const groupInspectionInclude = Prisma.validator<Prisma.GroupRegistryInclude>()({
   chatProfiles: {
@@ -995,9 +994,6 @@ export class GroupManager {
     let snapshotCount = 0;
     let participantCount = 0;
     for (const [index, group] of groups.entries()) {
-      if (index > 0) {
-        await wait(GROUP_STATE_REFRESH_SPACING_MS, undefined, { signal, ref: false });
-      }
       signal.throwIfAborted();
       const enrolled = group.enrollmentStatus === EnrollmentStatus.ENROLLED;
       let rosterSynced = false;

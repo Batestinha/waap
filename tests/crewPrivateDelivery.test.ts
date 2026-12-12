@@ -97,12 +97,12 @@ describe('CrewPrivateDelivery', () => {
     expect(Object.keys(store.snapshot(TB1.accountId)?.unanswered ?? {})).toEqual(['n@lid']);
   });
 
-  it('keeps "one message until they reply" across the crew: a hand-off resets nothing', async () => {
+  it('keeps follow-ups on the same worker without a reply', async () => {
     const { crew, store, upserts } = setup();
     // The worker already wrote to p@lid, who hasn't replied; the employer has room for a new person.
     await reservePrivateSend({ store, accountId: TB1.accountId, chatId: 'p@lid', isContact: false, now: EARLIER, policy });
-    await expect(crew.route(row('p@lid'), { kind: 'text', text: 'Olá de novo' })).resolves.toBeUndefined();
-    expect(upserts).toEqual([]);
+    await expect(crew.route(row('p@lid'), { kind: 'text', text: 'Olá de novo' })).resolves.toMatchObject({kind:'worker',workerBindingId: TB1.bindingId});
+    expect(upserts).toHaveLength(1);
     expect(store.snapshot(GIZ.accountId)?.unanswered ?? {}).toEqual({});
   });
 

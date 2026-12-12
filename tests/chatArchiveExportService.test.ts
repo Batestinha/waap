@@ -20,6 +20,34 @@ import {
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
+  it.runIf(process.env.TEST_NEWCOMER_PDF === '1')('prints a real newcomer PDF across a part boundary', async () => {
+    const rows = Array.from({ length: 5747 }, (_, i) => message('Boas-vindas ' + i, {
+      searchDocumentId: String(i), waMsgId: String(i), timestamp: new Date(1700000000000 + i * 1000)
+    }));
+    const exporter = new ChatArchiveExportService({
+      listChats: async () => [], listMessages: async () => rows
+    } as never, { canReadChat: async () => true } as never);
+    const set = await exporter.exportChatSet({ actorWid: 'member@c.us', chatId: 'group@g.us',
+      format: 'pdf', maxBytes: 10000000, overflowStrategy: 'truncate_oldest' });
+    expect(set.documents.map(d => d.messageCount)).toEqual([800,800,800,800,800,800,800,147]);
+    expect(set.documents.every(d => d.buffer.subarray(0,5).toString() === '%PDF-')).toBe(true);
+  }, 90000);
+
+  it('renders the newcomer PDF in bounded parts without losing messages', async () => {
+    const rows = Array.from({ length: 5747 }, (_, i) => message('row-' + i, {
+      searchDocumentId: String(i).padStart(6, '0'), waMsgId: String(i).padStart(6, '0'), timestamp: new Date(1700000000000 + Math.floor(i / 3) * 1000)
+    }));
+    const renderer = vi.fn(async (html: string) => Buffer.from(String(html.length)));
+    const exporter = new ChatArchiveExportService({
+      listChats: async () => [], listMessages: async () => rows
+    } as never, { canReadChat: async () => true } as never, renderer);
+    const set = await exporter.exportChatSet({ actorWid: 'member@c.us', chatId: 'group@g.us',
+      format: 'pdf', maxBytes: 10000000, overflowStrategy: 'truncate_oldest' });
+    expect(set.documents).toHaveLength(8);
+    expect(set.documents.reduce((n, d) => n + d.messageCount, 0)).toBe(rows.length);
+    expect(set.documents.every(d => d.messageCount <= 800)).toBe(true);
+    expect(renderer.mock.calls.flatMap(([html]) => html.match(/row-\d+/g) ?? [])).toEqual(rows.map((_, i) => 'row-' + i));
+  }, 30000);
   it('keeps the correct avatars when a live page has a different author order', async () => {
     const service = new ChatArchiveExportService({} as never, {} as never);
     const actors = ['Alex', 'Blair', 'Casey', 'Robin'];

@@ -56,7 +56,7 @@ import type {
 } from '../types';
 import type { PluginAction } from './pluginActionTypes';
 import type { PluginActionOutcome } from './pluginActionExecutor';
-import { DEFERRED_ACTION_MAX_AGE_MS, PluginActionExecutor } from './pluginActionExecutor';
+import { PluginActionExecutor } from './pluginActionExecutor';
 import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginEphemeralStore';
 import type { PluginMediaStore } from './pluginMediaStore';
 import type { PluginDatabaseRegistry } from './pluginDatabase';
@@ -148,6 +148,7 @@ export interface PluginEventDispatcherDeps {
   scopeSettings: UnitKeyedPluginSettings;
   /** Bot Profiles v2: crew bots acting in one group handle each message's plugins once (crewWork.ts). */
   assignments?: OperationalAssignments | undefined;
+  admissionAuthority?: Pick<OperationalAssignments, 'canApprove'> | undefined;
   crewWork?: Pick<CrewWorkArbiter, 'decideMany'> | undefined;
   /** Bot Profiles v2: a person's private contexts with this bot, for `private.profile.message`. */
   privateContexts?: Pick<PrivateContextResolver, 'contextsFor' | 'rememberedChoice'> | undefined;
@@ -523,7 +524,7 @@ export class PluginEventDispatcher {
   /**
    * 12-09: runs a plugin action the pace refused earlier (a plugin.deferredAction job) with the plugin's current
    * manifest and the group's current coverage. A pace refusal is rethrown so the job processor delays the job again;
-   * anything else is the action's outcome, audited as usual. Past DEFERRED_ACTION_MAX_AGE_MS it fails.
+   * anything else is the action's outcome, audited as usual.
    */
   async replayDeferredAction(input: import('../../jobs/jobTypes').BotJobPayloads['plugin.deferredAction'], now = Date.now()): Promise<PluginActionOutcome> {
     await this.initialize();
@@ -540,8 +541,8 @@ export class PluginEventDispatcher {
       return { type, status: 'failed', reason };
     };
     const deferredAt = Date.parse(input.deferredAt);
-    if (!Number.isFinite(deferredAt) || now - deferredAt > DEFERRED_ACTION_MAX_AGE_MS) {
-      return fail('The account’s pace refused this action for too long.');
+    if (!Number.isFinite(deferredAt)) {
+      return fail('Invalid deferral timestamp.');
     }
     const plugin = this.deps.plugins.find((candidate) => candidate.manifest.pluginId === input.pluginId);
     if (!plugin) return fail('The plugin is no longer installed.');
@@ -1274,6 +1275,10 @@ export class PluginEventDispatcher {
             ? await this.deps.services.runWithInstalledJob(pluginId, input.targetJobName, invokeHook)
             : await invokeHook();
           const actions = normalizeActions(hookResult);
+          if (route && assignments && actions.some(action => action.type === 'group.approveMembershipRequest')
+              && !await assignments.stillAuthorized({ ...route, admission: true })) {
+            throw new Error('Membership assignment or approval permission changed before dispatch.');
+          }
           const outcomes = await withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => this.deps.actionExecutor.executeMany({
             pluginId,
             manifest: plugin.manifest,
@@ -1560,6 +1565,10 @@ export class PluginEventDispatcher {
       ...(this.deps.hostPollsFor ? this.deps.hostPollsFor(plugin) : {}),
       queue: this.deps.queue,
       enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(this.deps.queue, { ...input, pluginId }),
+      ...((this.deps.admissionAuthority ?? this.deps.assignments) ? {
+        canApproveMembership: (scopeId: string, groupWid: string) =>
+          (this.deps.admissionAuthority ?? this.deps.assignments)!.canApprove(scopeId, groupWid)
+      } : {}),
       ...(this.deps.privateDeliveryStatusFor ? { privateDeliveryStatus: this.deps.privateDeliveryStatusFor(pluginId) } : {}),
       ...(this.deps.privateDeliveryEstimateFor ? { privateDeliveryEstimate: this.deps.privateDeliveryEstimateFor(pluginId) } : {}),
       ...(this.deps.identityAccessFactory ? { identityAccess: this.deps.identityAccessFactory(pluginId) } : {}),

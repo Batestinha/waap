@@ -87,7 +87,6 @@ export interface SerializedScheduledEvent {
   timezone: string;
 }
 
-export const OUTBOX_SEND_DELAY_MS = 750;
 export const OUTBOX_RETRY_DELAY_MS = 60_000;
 export const MAX_OUTBOX_ATTEMPTS = 5;
 export const INTERACTIVE_FAIRNESS_BURST = 8;
@@ -163,7 +162,6 @@ export class OutboxService {
   private readonly allowContinuationOffer: OutboxServiceOptions['allowContinuationOffer'];
   private readonly allowPluginDelivery: OutboxServiceOptions['allowPluginDelivery'];
   private readonly crewRoute: OutboxServiceOptions['crewRoute'];
-  private readonly wait: (ms: number) => Promise<void>;
   private readonly wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
 
   constructor(
@@ -176,7 +174,6 @@ export class OutboxService {
     this.allowPluginDelivery = options.allowPluginDelivery;
     this.crewRoute = options.crewRoute;
     this.now = options.now ?? (() => new Date());
-    this.wait = options.sleep ?? sleep;
     this.wake = options.wake;
   }
 
@@ -254,39 +251,6 @@ export class OutboxService {
       select: { nextAttemptAt: true }
     });
     return row?.nextAttemptAt ?? undefined;
-  }
-
-  /**
-   * 12-09 pace: someone who never wrote gets one message until they reply (messagesUntilReply); what else is for them
-   * waits as 'awaiting-reply', rechecked every 6 h. When they write, those messages are due at once, here and on the
-   * crew's other bots, each still passing the pace when it is sent. Rows queued behind a held one (never tried) go with
-   * it, so the order holds; rows in flight (a 60 s lease) are left alone. Returns the bindings whose rows were released.
-   */
-  async releaseAwaitingReply(chatIds: string | readonly string[], now = this.now()): Promise<string[]> {
-    // 12-09: all of the person's addresses (phone number and @lid); a reply can arrive on either.
-    const chatId = { in: [...new Set(typeof chatIds === 'string' ? [chatIds] : chatIds)] };
-    const later = new Date(now.getTime() + 2 * OUTBOX_RETRY_DELAY_MS);
-    const heads = await this.db.outboxMessage.findMany({
-      where: { chatId, status: OutboxStatus.RETRYING, nextAttemptAt: { gt: later }, lastError: { contains: '(awaiting-reply)' } },
-      select: { runtimeBindingId: true },
-      distinct: ['runtimeBindingId'],
-      take: 20
-    });
-    const released: string[] = [];
-    for (const { runtimeBindingId } of heads) {
-      const result = await this.db.outboxMessage.updateMany({
-        where: {
-          runtimeBindingId,
-          chatId,
-          status: OutboxStatus.RETRYING,
-          nextAttemptAt: { gt: later },
-          OR: [{ lastError: { contains: '(awaiting-reply)' } }, { lastError: null, attempts: 0 }]
-        },
-        data: { nextAttemptAt: now }
-      });
-      if (result.count > 0) released.push(runtimeBindingId);
-    }
-    return released;
   }
 
   async recoverDeliveryFairness(): Promise<number> {
@@ -382,7 +346,6 @@ export class OutboxService {
         sentAt,
         dwellMs: Math.max(0, sentAt.getTime() - row.createdAt.getTime())
       };
-      await this.wait(OUTBOX_SEND_DELAY_MS);
       return result;
     } catch (error) {
       if (isPrivateMessageHeldError(error)) {
@@ -879,10 +842,4 @@ function deserializeScheduledEvent(event: SerializedScheduledEvent): ScheduledEv
     ...(event.endsAt ? { endsAt: new Date(event.endsAt) } : {}),
     timezone: event.timezone
   };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 }

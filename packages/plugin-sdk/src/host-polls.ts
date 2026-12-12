@@ -12,6 +12,7 @@ export const HOST_PRIVATE_POLL_RECONCILE_METHOD = 'reconcilePoll';
 export const HOST_PRIVATE_POLL_RECONCILE_TIMEOUT_MS = 45_000;
 export const HOST_PRIVATE_POLL_RELEASE_METHOD = 'releasePoll';
 export const HOST_PRIVATE_POLL_RELEASE_TIMEOUT_MS = 45_000;
+/** @deprecated Unused. The transport controls poll traffic. */
 export const HOST_PRIVATE_POLL_SENDS_PER_MINUTE = 30;
 export const HOST_POLL_IDEMPOTENCY_KEY_MAX_BYTES = 512;
 

@@ -18,7 +18,7 @@ WhatsApp takes.
 | Audience | Who | Pace |
 | --- | --- | --- |
 | Contact | The person has written to the bot privately at least once (archived private message). | The private-message pace. |
-| Requester | The person invoked a command or the assistant in the last 6 hours, but never wrote privately. | A new person: the new-person pace, one message until they reply. With a crew, their messages stay with this bot. |
+| Requester | The person invoked a command or the assistant in the last 6 hours, but never wrote privately. | A new person: the new-person pace. With a crew, their messages stay with this bot. |
 | Newcomer | The person joined or was added to a group the bot manages or enrolled, within the newcomer window (default 24 hours). | A new person. |
 | First contact | Everyone else. | A new person, and a pause after rate limits. |
 
@@ -57,9 +57,7 @@ Nothing fills up for the hour or the day: what is over the pace waits its turn (
 | "Typing…" and "recording…" | 2 s / 10 | 4 s / 5 | 8 s / 3 |
 | Connecting, pairing, unlinking (not a setting) | 2 min / 3 | 2 min / 3 | 2 min / 3 |
 
-- **One message until they reply.** Someone who never wrote gets one private message (`messagesUntilReply`,
-  up to 3), then nothing more until they write to the bot. That ends a multi-part welcome after its first
-  part: put the rest in one message, or in the group.
+- Follow-ups can be sent without a reply. All messages pass through the same account and recipient pace.
 - When WhatsApp rate-limits a private message, **new people stop for 6 hours** (Cautious 12, Extra
   cautious 24). Repeats double the pause, up to 24 hours. People who wrote are not paused.
 - `newPersonBurst: 0` stops messages to people who never wrote, which suits a recently restricted account.
@@ -126,8 +124,7 @@ Every call runs at a tier (`pace.ts`):
   operator has granted queue priority. A plugin asks for it in its manifest (`queuePriority: { reason }`); the console
   then shows a switch for it under Queue priority, per account, off by default, asking first. The gate tells a
   plugin's work by its send origin (hooks, jobs, actions, outbox messages), and grants it only while the loaded plugin
-  still asks. It never waits for the pace, skips "one message until
-  they reply", and still counts: the bucket may go below zero, so everything else slows down to make up for
+  still asks. It never waits for the pace, and still counts: the bucket may go below zero, so everything else slows down to make up for
   it. WhatsApp's stop still holds it.
 - **interactive**: direct requests, which are commands, the assistant, operator console actions, replies queued as
   interactive in the outbox, a reply to someone who just used a command, and interactive group reads. It
@@ -161,9 +158,7 @@ A crew doesn't get around one bot's pace by piling work onto another: each accou
 the crew routes by when each could do the work. `createPaceOutlook` (`src/platform/transport/paceOutlook.ts`)
 answers, read-only and without locks, when an account could start and finish `count` calls of a kind
 (`lookup`, `groupChange`, `groupCreate`, `contactSave`, `groupMessage`, `privateKnown`, `privateNew`), behind
-what already waits and after a running pause. The new-person pace is per bot (user decision, 12-09), and
-"one message until they reply" counts across the crew: messages from any member that the person hasn't
-answered count, so a hand-off resets nothing, and the member that wrote first stays theirs.
+what already waits and after a running pause. The new-person pace is per bot (user decision, 12-09), and the member that wrote first stays theirs.
 
 The account runtime builds the outlook once and hands it to the crew (`CrewPrivateDelivery`'s `paceOutlook`).
 Crew work goes onto the chosen member's own job queue with `createPaceEnqueue`
@@ -181,8 +176,7 @@ User, 2026-12-09: "currently actions are just lost if the quota is exceeded". No
   outcome `deferred` with the time, audited as `plugin.action.deferred`. Its replay uses the plugin's
   manifest and the group's coverage as they are then, and waits again if the pace still refuses. Only
   actions that do the same whenever they run: not creations, dismantles, history deliveries, invite
-  revocations, standings or queued plugin jobs, and not an action whose failure stops its batch. After
-  6 hours of waiting it fails, as before. A scope moved to another account takes its waiting actions along.
+  revocations, standings or queued plugin jobs, and not an action whose failure stops its batch. A scope moved to another account takes its waiting actions along.
 - **A waiting action never overtakes a later one.** Each deferrable action marks itself as the latest for
   what it sets (`actionIntents.ts`): a group setting such as messages locked, one member's membership or
   admin role, a message's pin, a contact. A replay that is no longer the latest is dropped as superseded
@@ -190,7 +184,7 @@ User, 2026-12-09: "currently actions are just lost if the quota is exceeded". No
   its unlock would replay after it and leave the group locked, and a removal deferred past the re-add
   would take the member out again. When the latest can't be read, those actions fail instead of waiting.
 - **Jobs** that run into WhatsApp's rate limit or a group-operation pace go back until it ends, without
-  using an attempt, for up to 6 hours.
+  using an attempt. Explicit delivery deadlines and supersession still apply.
 
 ## Traffic limits
 
@@ -220,8 +214,6 @@ anything missing is the default limit, which is the bound the code had before:
 Nothing is sent. The router throws `PrivateMessageHeldError` (`code: 'private_message_held'`) with
 `retryAt` and a `reason`:
 - `throttle-pause`: WhatsApp throttled a private send; new people wait
-- `awaiting-reply`: one message until they reply; due at once when they write (to this bot or another in its
-  crew), otherwise tried again every 6 hours (or let `deliverBy` end it)
 - `new-people-stopped`: `newPersonBurst` is 0
 - `new-person-pace`, `person-pace`, `private-pace`, `spacing`: the pace
 - `group-pace`, `group-chat-pace` (group messages; `audience: 'group'`, audited as `outbox.group_message_held`)

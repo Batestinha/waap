@@ -23,7 +23,6 @@ import {
   POLL_HISTORY_OWNED_DATA_RESOURCE
 } from '../pluginRuntime/pluginOwnedData';
 import {
-  HOST_PRIVATE_POLL_SENDS_PER_MINUTE,
   hostPollPublishInputSchema,
   hostPollPublishOutputSchema,
   hostPollReconcileInputSchema,
@@ -269,31 +268,6 @@ export async function publishHostPrivatePoll(
     const now = (deps.now ?? (() => new Date()))();
     if (notAfter && now.getTime() >= notAfter.getTime()) {
       throw new TransportSendConstraintExpiredError();
-    }
-
-    const admission = await deps.rateLimiter.admitRateLimit({
-      idempotencyKey: `private-poll:admission:${idempotencyDigest}`,
-      // A rejected recipient must become retryable when the pacing window rolls over.
-      // Transport-level idempotency still fences a previously accepted provider send.
-      idempotencyTtlMilliseconds: 60_000,
-      windowSeconds: 60,
-      dimensions: [{
-        key: 'private-poll:sends:runtime',
-        limit: HOST_PRIVATE_POLL_SENDS_PER_MINUTE
-      }, {
-        key: `private-poll:sends:${input.scopeId}`,
-        limit: HOST_PRIVATE_POLL_SENDS_PER_MINUTE
-      }]
-    });
-    if (admission === 'rejected') {
-      throw new TransportRateLimitError({
-        providerId: 'whatsmeow',
-        method: 'sendPoll',
-        source: 'local_cooldown',
-        outcome: 'not_attempted',
-        retryAfterMs: 60_000,
-        message: `${pollLabel(deps)} private poll publishing reached its runtime or scoped safety limit.`
-      });
     }
 
     // This is the provider boundary. There must be no asynchronous work

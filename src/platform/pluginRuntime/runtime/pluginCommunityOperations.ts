@@ -101,7 +101,18 @@ export function createPluginCommunityOperations(
       },
       select: { chatId: true }
     });
-    return group?.chatId;
+    if (group) return group.chatId;
+    // Unit topology is readable by a serving member without delegating coverage writes.
+    const unit = await deps.db.unit?.findFirst({
+      where: { id: scopeId, ...usableUnitWhere(deps.whatsAppAccountId), kind: 'COMMUNITY' },
+      select: { rootChatId: true }
+    });
+    if (!unit?.rootChatId) return undefined;
+    const enrolled = await deps.db.groupRegistry.findFirst({
+      where: { runtimeBindingId, chatId: unit.rootChatId, enrollmentStatus: EnrollmentStatus.ENROLLED },
+      select: { chatId: true }
+    });
+    return enrolled?.chatId;
   };
 
   const resolveCommunitySuggestionTarget = async (

@@ -38,7 +38,7 @@ export class PluginScopeResolver {
   private async servingGroupScope(groupWid: string, lifecycle: boolean): Promise<ResolvedPluginScope[]> {
     const group = await this.db.groupRegistry.findUnique({
       where: { runtimeBindingId_chatId: { runtimeBindingId: this.runtimeBindingId, chatId: groupWid } },
-      select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, standsAside: true,
+      select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, managementMode: true, standsAside: true,
         chatProfiles: { select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } }
     });
     const enrolled = group?.enrollmentStatus === EnrollmentStatus.ENROLLED;
@@ -52,7 +52,7 @@ export class PluginScopeResolver {
       groupId: group.id,
       groupWid: group.chatId,
       ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
-      managementMode: enrolled ? 'MANAGE' : 'OBSERVE'
+      managementMode: enrolled ? group.managementMode : 'OBSERVE'
     }];
   }
 

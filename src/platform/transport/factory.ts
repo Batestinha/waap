@@ -39,7 +39,7 @@ export interface CreateRuntimeTransportOptions {
   pluginQueuePriority?: ((pluginId: string) => boolean | Promise<boolean>) | undefined;
   /** Whether the person has ever written to this account privately. */
   isKnownPrivateContact?: ((chatId: string) => Promise<boolean>) | undefined;
-  /** A person's saved addresses (phone number and @lid), so "one message until they reply" counts per person. */
+  /** A person's saved addresses (phone number and @lid), so first-contact tracking counts per person. */
   privateChatAliases?: ((chatId: string) => Promise<readonly string[]>) | undefined;
   /** The chat archive, for native history shares after a restart emptied the live sessions' caches. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;

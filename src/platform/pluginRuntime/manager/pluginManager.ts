@@ -1949,7 +1949,7 @@ export class PluginManager {
   }
 
   /** Where the plugin's databases live for an account: the crew's folder for a crew-shared plugin of this bot. */
-  private dataHomeFor(plugin: Pick<BotPlugin, 'crewSharedData'> | undefined, whatsAppAccountId: string = this.whatsAppAccountId): PluginDataHome {
+  dataHomeFor(plugin: Pick<BotPlugin, 'crewSharedData'> | undefined, whatsAppAccountId: string = this.whatsAppAccountId): PluginDataHome {
     return this.crewDataHome && plugin?.crewSharedData === true && whatsAppAccountId === this.whatsAppAccountId
       ? this.crewDataHome
       : { rootDir: this.pluginDatabaseDir, owner: whatsAppAccountId };

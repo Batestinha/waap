@@ -46,7 +46,7 @@ export interface BotJobPayloads {
     action: import('../pluginRuntime/runtime/pluginActionTypes').PluginAction;
     /** Its intent (actionIntents.ts): it replays only while no later action changed the same thing. */
     intent?: string | undefined;
-    /** When the action was first refused; it fails after DEFERRED_ACTION_MAX_AGE_MS. */
+    /** When the action was first refused. */
     deferredAt: string;
   };
 }

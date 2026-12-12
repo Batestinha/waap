@@ -68,12 +68,12 @@ describe('privateDeliveryEstimate', () => {
     expect(result.recipients[0]!.deliveredBy).toBe(iso(20 * MINUTE));
   });
 
-  it('several messages to one person follow their pace; to someone who never wrote only the first goes until they reply', async () => {
+  it('several messages to one person follow their pace; to someone who never wrote follow-ups require no reply', async () => {
     // Cautious: 3 at once to one person, one per 12 s, and 8 s between any two (spacing and jitter).
     const contact = await estimate({ wrote: [['bot', chat(1)]] }).read('scope-1', [{ chatId: chat(1), messages: 4 }]);
     expect(contact.recipients[0]!.deliveredBy).toBe(iso(24_000));
     const stranger = await estimate().read('scope-1', [{ chatId: chat(1), messages: 2 }]);
-    expect(stranger.recipients[0]!.deliveredBy).toBeNull();
+    expect(stranger.recipients[0]!.deliveredBy).not.toBeNull();
   });
 
   it('beyond the horizon there is no time, and a running pause is reported', async () => {

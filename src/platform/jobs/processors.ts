@@ -1,3 +1,6 @@
+import { OperationalAssignments } from '../governance/crews/operationalAssignments';
+import { ChatArchiveExportService } from '../chatArchive/chatArchiveExportService';
+import { createPrivateDeliveryStatus } from '../outbox/privateDeliveryStatus';
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { crewPluginDataHome } from '../governance/crews/crewPluginData';
 import { PluginScopeSettings } from '../governance/units/pluginScopeSettings';
@@ -104,7 +107,7 @@ async function main(): Promise<void> {
     where: { id: config.WHATSAPP_ACCOUNT_ID },
     select: { phoneNumber: true }
   });
-  // 12-09: a person's phone number and @lid count as one person for "one message until they reply".
+  // 12-09: a person's phone number and @lid count as one person for first-contact tracking.
   const privateChatAliases = persistedPrivateChatAliases(identityAddresses);
   // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
@@ -403,7 +406,14 @@ async function main(): Promise<void> {
   const assistantPersonality = new AssistantPersonalityStore(prisma, pluginEphemeralStores.create('official.nl-assistant'),
     config.RUNTIME_BINDING_ID, config.WHATSAPP_ACCOUNT_ID, () => verifiedBotIdentityId);
   let deliveryEvents: PluginEventDispatcher | undefined;
+  const queuedArchive = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
+  const admissionAuthority = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, undefined, crewDataHome?.admissionReceipt);
   const pluginEvents = new PluginEventDispatcher({
+    admissionAuthority,
+    exportChatArchiveSet: async input => queuedArchive.exportChatSet({ ...input, policy: await runtimeConfig.chatArchivePolicy(config) }),
+    privateDeliveryStatusFor: pluginId => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID,
+      sharedBindingIds: pluginRuntime.plugins.find(p => p.manifest.pluginId === pluginId)?.crewSharedData ? crewDataHome?.bindingIds : undefined,
+      pluginId, enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId) }),
     scopeSettings,
     assistantPersonality,
     messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),
@@ -417,6 +427,7 @@ async function main(): Promise<void> {
     config: { ...config, WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: false },
     pluginManager,
     actionExecutor: new PluginActionExecutor({
+      canApprove: (scopeId, chatId) => admissionAuthority.canApprove(scopeId, chatId),
       coversGroup: (scopeId, groupId, groupWid) => pluginScopeResolver.coversGroup(scopeId, groupId, groupWid),
       authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
         covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),

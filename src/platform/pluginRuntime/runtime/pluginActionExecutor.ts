@@ -57,6 +57,7 @@ type MessageSendAction = Extract<
 >;
 
 export interface PluginActionExecutorDeps {
+  canApprove?: (scopeId: string, chatId: string) => Promise<boolean>;
   coversGroup: (scopeId: string, groupId?: string, groupWid?: string) => Promise<boolean>;
   /** The group's settings as last synced from WhatsApp (groupSettingsInEffect.ts); identical writes are skipped. */
   knownGroupSettings?: {
@@ -157,8 +158,6 @@ const DEFERRABLE_ACTION_TYPES: ReadonlySet<string> = new Set([
   'message.sendSticker', 'message.sendStickerPack', 'message.sendContacts'
 ]);
 
-/** A deferred action the pace still refuses this long after it was asked for fails, as it did before 12-09. */
-export const DEFERRED_ACTION_MAX_AGE_MS = 6 * 3_600_000;
 const DEFERRED_ACTION_JITTER_MS = 3_000;
 
 type IdentityAddressedExecutePluginActionInput = ExecutePluginActionInput & {
@@ -299,6 +298,13 @@ export class PluginActionExecutor {
       return rejected(reason);
     }
 
+    if (input.action.type === 'group.approveMembershipRequest' && (this.deps.canApprove
+        ? !await this.deps.canApprove(input.scopeId, input.action.groupWid)
+        : input.managementMode && input.managementMode !== 'MANAGE')) {
+      const reason = 'Membership approval requires an explicit management assignment.';
+      await this.audit(input, 'rejected', reason);
+      return rejected(reason);
+    }
     const quotedInput = this.withSourceMessageQuote(input);
 
     if (isDangerousPluginActionType(quotedInput.action.type)) {
@@ -871,13 +877,29 @@ export class PluginActionExecutor {
               skipDetails: { sharedMessageCount: shared.count, ...(typeof archiveCount === 'number' ? { archiveMessageCount: archiveCount } : {}) } };
           }
         }
+        let authorized = false;
         try {
           if (action.archiveSourceChatId && !await this.deps.authorizeArrivalArchive?.(input.pluginId, input.scopeId, action.archiveSourceChatId, action.chatId)) {
             throw new Error('Automatic archive delivery is no longer authorized.');
           }
+          authorized = true;
           const sent = await this.sendTextAndDocument(action);
           await this.auditTextAndDocumentSuccess(input, action, sent);
         } catch (error) {
+          const retry = action.retryJob;
+          const hold = paceRefusal(error, Date.now());
+          if (retry && action.archiveSourceChatId && action.idempotencyKey && input.manifest.backgroundJobs.includes(retry.jobName)
+            && (hold || (!authorized && retry.attempt < 3))) {
+            const at = hold?.retryAt ?? Date.now() + 30_000 * (retry.attempt + 1);
+            await enqueuePluginJob(this.deps.queue, {
+              pluginId: input.pluginId, jobName: retry.jobName, scopeId: input.scopeId,
+              groupId: input.groupId, groupWid: input.groupWid, runAt: new Date(at),
+              payload: { ...retry.payload, attempt: retry.attempt + 1 },
+              dedupeKey: [action.idempotencyKey, 'resume', retry.attempt + 1].join(':')
+            });
+            await this.audit(input, 'deferred', hold?.reason ?? 'Awaiting archive authorization', { runAt: new Date(at).toISOString() });
+            return { deferredGroupFallback: true };
+          }
           if (this.canUseTextAndDocumentGroupFallback(action) && isPrivateAddressUnavailableTransportError(error)) {
             fallbackBatch.push({
               input,

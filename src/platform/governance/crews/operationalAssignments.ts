@@ -26,20 +26,31 @@ export function initialAssignmentRoute(sources: Source[], document: CrewDocument
   return first.crew ? { routeKind: 'crew', routeId: first.crew } : { routeKind: 'solo', routeId: first.bindingId };
 }
 
+// A delegation names both unit and binding. A crew role alone grants no approvals.
+function delegated(document: CrewDocument, assignment: OperationalAssignment, unit: string | undefined, binding: string, receipt: string | undefined) {
+  if (!unit || assignment.routeKind !== 'crew') return false;
+  const shared = document.crews.find(c => c.id === assignment.routeId)?.sharedData;
+  if (!receipt || receipt !== shared?.admissionReceipt) return false;
+  const ids = shared.admissions?.[unit];
+  return Array.isArray(ids) && ids.includes(binding);
+}
+
 export interface OperationalRoute {
   assignment: OperationalAssignment;
   observedAt: number;
   starts?: Promise<Map<string, number>>;
+  admission?: boolean;
   scopeId: string; botProfileId: string; groupId: string; groupWid: string;
   managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
-  candidates: Array<{ bindingId: string; accountId: string; preferred: boolean; verified: boolean }>;
+  candidates: Array<{ bindingId: string; accountId: string; preferred: boolean; verified: boolean; approver?: boolean }>;
 }
 interface Fence { id: string; assignmentId: string; fence: number; revision: number }
 
 export class OperationalAssignments {
   private recovering = false;
   private recoveryAfterId: string | undefined;
-  constructor(private readonly db: Db, private readonly actorId: string, private readonly outlook?: PaceOutlookReader) {
+  constructor(private readonly db: Db, private readonly actorId: string, private readonly outlook?: PaceOutlookReader,
+    private readonly admissionReceipt?: string) {
   }
 
   /** Materialize new chat choices once. Changing the serving pool never changes the identity of the assignment. */
@@ -50,7 +61,7 @@ export class OperationalAssignments {
         select: { id: true, runtimeBindingId: true, standsAside: true, managementMode: true,
           binding: { select: { whatsAppAccountId: true, desiredRunning: true, whatsAppSession: { select: { state: true } } } },
           communityMetadata: { select: { isCommunity: true } },
-          capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsMember: true, botIsAdmin: true, canSend: true } },
+          capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsMember: true, botIsAdmin: true, canSend: true, canApproveMembers: true } },
           chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true, directlyAttached: true } } } }),
       this.db.unitChat.findUnique({ where: { chatId }, select: { unitId: true } }),
       this.db.dismantledChat.findUnique({ where: { chatId }, select: { chatId: true } }),
@@ -78,8 +89,10 @@ export class OperationalAssignments {
         const cap = group.capabilitySnapshots[0];
         const preferred = group.chatProfiles[0]?.botProfileId === assignment.profileId;
         const verified = Boolean(cap?.botIsMember && cap.canSend && (group.managementMode !== 'MANAGE' || cap.botIsAdmin));
-        if (cap?.botIsMember === false || cap?.canSend === false || !preferred && !verified) return [];
-        return [{ bindingId: group.runtimeBindingId, accountId: group.binding.whatsAppAccountId, preferred, verified }];
+        if (cap?.botIsMember === false || cap?.canSend === false || (!preferred || assignment.routeKind === 'crew') && !verified) return [];
+        return [{ bindingId: group.runtimeBindingId, accountId: group.binding.whatsAppAccountId, preferred, verified,
+          approver: Boolean(preferred && verified && cap?.botIsAdmin && cap.canApproveMembers &&
+            (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, group.runtimeBindingId, this.admissionReceipt))) }];
       });
       return [{ assignment, observedAt, candidates, scopeId: unit?.unitId ?? assignment.profileId, botProfileId: assignment.profileId,
         groupId: self.id, groupWid: chatId, managementMode: self.managementMode }];
@@ -90,15 +103,16 @@ export class OperationalAssignments {
   private async current(tx: Prisma.TransactionClient, route: OperationalRoute, ready: boolean, requireVerified = false) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
     const [assignment] = await tx.$queryRaw<OperationalAssignment[]>`SELECT * FROM "OperationalAssignment" WHERE id = ${route.assignment.id} FOR SHARE`;
+    const document = await readCrews(tx);
     if (!assignment?.active || assignment.revision !== route.assignment.revision
-      || !assignmentMembers(assignment, await readCrews(tx)).includes(this.actorId)) return false;
+      || !assignmentMembers(assignment, document).includes(this.actorId)) return false;
     const [group, unit, dismantled] = await Promise.all([
       tx.groupRegistry.findFirst({ where: { id: route.groupId, runtimeBindingId: this.actorId, chatId: route.groupWid,
         enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
         ...(ready ? { binding: { desiredRunning: true, whatsAppSession: { state: 'READY' } } } : {}) },
         select: { managementMode: true,
           chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true } },
-          capabilitySnapshots: { take: 1, orderBy: { checkedAt: 'desc' }, select: { botIsMember: true, canSend: true, botIsAdmin: true } } } }),
+          capabilitySnapshots: { take: 1, orderBy: { checkedAt: 'desc' }, select: { botIsMember: true, canSend: true, botIsAdmin: true, canApproveMembers: true } } } }),
       tx.unitChat.findUnique({ where: { chatId: route.groupWid }, select: { unitId: true } }),
       tx.dismantledChat.findUnique({ where: { chatId: route.groupWid }, select: { chatId: true } })
     ]);
@@ -106,7 +120,10 @@ export class OperationalAssignments {
     const caps = group.capabilitySnapshots[0];
     if (!ready) return caps?.botIsMember !== false;
     const preferred = group.chatProfiles[0]?.botProfileId === assignment.profileId;
-    if (requireVerified || !preferred) return Boolean(caps?.botIsMember && caps.canSend && (group.managementMode !== 'MANAGE' || caps.botIsAdmin));
+    if (route.admission) return Boolean(preferred &&
+      (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, this.actorId, this.admissionReceipt)) && caps?.botIsMember &&
+      caps.botIsAdmin && caps.canSend && caps.canApproveMembers);
+    if (requireVerified || !preferred || assignment.routeKind === 'crew') return Boolean(caps?.botIsMember && caps.canSend && (group.managementMode !== 'MANAGE' || caps.botIsAdmin));
     return caps?.botIsMember !== false && caps?.canSend !== false;
 
   }
@@ -126,7 +143,8 @@ export class OperationalAssignments {
   async lease(route: OperationalRoute, workKey: string, input?: OperationalRecovery, recovering = false): Promise<Fence | null> {
     if (input) await this.remember(route, workKey, input);
     const now = route.observedAt;
-    const candidates = route.candidates.filter(candidate => !recovering || candidate.verified);
+    if (input?.kind === 'participant' && input.event.action === 'membership_request') route.admission = true;
+    const candidates = route.candidates.filter(candidate => (!recovering || candidate.verified) && (!route.admission || candidate.approver));
     if (!candidates.some(candidate => candidate.bindingId === this.actorId)) return null;
     route.starts ??= Promise.all(route.candidates.map(async member => [member.bindingId,
       this.outlook ? await this.outlook(member.accountId, 'groupMessage', 1, now).then(result => result.startAt, () => Infinity) : now] as const)).then(entries => new Map(entries));
@@ -156,6 +174,16 @@ export class OperationalAssignments {
       const row = await tx.operationalWork.findUniqueOrThrow({ where: { assignmentId_workKey: { assignmentId, workKey } }, select: { id: true, fence: true } });
       return { ...row, assignmentId, revision };
     });
+  }
+
+  async canApprove(scopeId: string, chatId: string): Promise<boolean> {
+    const routes = await this.routes(chatId);
+    const route = routes?.find(r => r.scopeId === scopeId && r.candidates.some(c => c.bindingId === this.actorId && c.approver));
+    return !!route && this.stillAuthorized({ ...route, admission: true });
+  }
+
+  async stillAuthorized(route: OperationalRoute): Promise<boolean> {
+    return this.db.$transaction(tx => this.current(tx, route, true, true));
   }
 
   async begin(route: OperationalRoute, lease: Fence, recovering = false): Promise<boolean> {
@@ -242,8 +270,10 @@ export class OperationalAssignments {
           if (parsed.data.pluginId && !await this.db.pluginInstance.findUnique({ where: {
             pluginId_botProfileId: { botProfileId: route.botProfileId, pluginId: parsed.data.pluginId }
           }, select: { enabled: true } }).then(row => row?.enabled)) continue;
-          const run = await prepare(parsed.data, work, route);
-          if (run) await this.execute(route, work.workKey, run, undefined, true);
+          const recoveryRoute = parsed.data.kind === 'participant' && parsed.data.event.action === 'membership_request'
+            ? { ...route, admission: true } : route;
+          const run = await prepare(parsed.data, work, recoveryRoute);
+          if (run) await this.execute(recoveryRoute, work.workKey, run, undefined, true);
         } catch (error) {
           firstError ??= error;
         }

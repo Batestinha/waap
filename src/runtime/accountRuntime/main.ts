@@ -381,7 +381,7 @@ async function main(): Promise<void> {
   });
   // Set once the archive exists below: the archive itself is built on this transport.
   let readArchivedGroupHistory: ReadArchivedGroupHistory | undefined;
-  // 12-09: a person's phone number and @lid count as one person for "one message until they reply".
+  // 12-09: a person's phone number and @lid count as one person for first-contact tracking.
   const privateChatAliases = persistedPrivateChatAliases(identityAddresses);
   // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
@@ -487,7 +487,8 @@ async function main(): Promise<void> {
   const paceOutlook = createPaceOutlook({ ...paceDeps, queued: queuedMessageCounts(prisma) });
   const interactiveOutlook = createPaceOutlook({ ...paceDeps, queued: queuedMessageCounts(prisma, true), requirePrivateSafetyState: true });
   // Bot Profiles v2: which crew bot does the work of a chat several of them act in (crew order or synergetic).
-  const assignments = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook);
+  const crewDataHome = await crewPluginDataHome(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, pluginDatabaseDir: config.PLUGIN_DATABASE_DIR });
+  const assignments = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook, crewDataHome?.admissionReceipt);
   const crewWork = new CrewWorkArbiter(prisma, config.RUNTIME_BINDING_ID, { paceOutlook });
   const crewWorkQueues = createPaceEnqueue(config);
   const crewPrivateDelivery = new CrewPrivateDelivery({
@@ -574,7 +575,6 @@ async function main(): Promise<void> {
   const loadedPlugins = pluginRuntime.plugins;
   const loadedPluginManifests = loadedPlugins.map((plugin) => plugin.manifest);
   // Bot Profiles v2: the crew's folder for crew-shared plugin data (undefined until the crew's data moved there).
-  const crewDataHome = await crewPluginDataHome(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, pluginDatabaseDir: config.PLUGIN_DATABASE_DIR });
   const pluginManager = new PluginManager(
     prisma,
     loadedPluginManifests,
@@ -731,6 +731,7 @@ async function main(): Promise<void> {
   const canReadArchive = async (recipientWid: string, chatId: string) =>
     chatArchiveAccess.canReadChat(recipientWid, chatId, await runtimeConfig.chatArchivePolicy(config));
   const pluginActionExecutor = new PluginActionExecutor({
+    canApprove: (scopeId, chatId) => assignments.canApprove(scopeId, chatId),
     coversGroup: (scopeId, groupId, groupWid) => pluginScopeResolver.coversGroup(scopeId, groupId, groupWid),
     authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
       covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
@@ -1514,7 +1515,8 @@ async function main(): Promise<void> {
       await privateContextFlow.ask({ ...input, t: i18n.translator(locale.locale, locale.languagePackScopes) });
     },
     arrivalRequests,
-    privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, pluginId,
+    privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID,
+      sharedBindingIds: pluginRuntime.plugins.find(p => p.manifest.pluginId === pluginId)?.crewSharedData ? crewDataHome?.bindingIds : undefined, pluginId,
       enabledFor: (scopeId) => scopeSettings.isEnabled(pluginId, scopeId) }),
     privateDeliveryEstimateFor: (pluginId) => createPrivateDeliveryEstimate({ db: prisma, store: privateMessageSafetyStore,
       runtimeBindingId: config.RUNTIME_BINDING_ID, members: () => crewPrivateDelivery.membersForEstimate(),
@@ -3704,15 +3706,6 @@ async function main(): Promise<void> {
               message: actorMessage,
               actorIdentityId: actorAddress.identityId
             };
-            if (!actorMessage.fromMe && actorMessage.context === 'private') {
-              // 12-09 pace: they wrote, so what waited for their reply (here or on a crew bot) goes now, on every
-              // address of theirs (a bot may have written to their phone number while they answer from their @lid).
-              void identityAddresses.privateArchiveChatIds(actorAddress.identityId)
-                .catch(() => [] as string[])
-                .then((aliases) => outbox.releaseAwaitingReply([actorMessage.chatId, ...aliases]))
-                .then((bindings) => Promise.all(bindings.map((bindingId) => wakeOutboxOf(bindingId, `reply:${actorMessage.id}`))))
-                .catch((error) => logger.warn({ error: describeRuntimeError(error) }, 'Messages awaiting a reply were not released'));
-            }
             const ownerIdentityId = await ownerManager.getOwnerIdentityId();
             const ownerSelfMessage =
               actorMessage.fromMe &&

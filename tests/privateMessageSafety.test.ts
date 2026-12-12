@@ -52,10 +52,10 @@ describe('private message safety decisions', () => {
     expect(step(state, 'd@lid', T0 + 91 * MINUTE).outcome.kind).toBe('send');
   });
 
-  it('holds a second message to someone who never wrote until they reply', () => {
+  it('allows follow-ups without a reply', () => {
     const state = step(emptyPrivateMessageSafetyState(), 'a@lid', T0).state;
     expect(step(state, 'a@lid', T0 + 5_000).outcome)
-      .toEqual({ kind: 'hold', untilMs: Number.POSITIVE_INFINITY, reason: 'awaiting-reply', audience: 'first-contact' });
+      .toEqual({ kind: 'send', audience: 'first-contact' });
     expect(step(state, 'a@lid', T0 + 5_000, true).outcome).toEqual({ kind: 'send', audience: 'contact' });
   });
 
@@ -63,9 +63,9 @@ describe('private message safety decisions', () => {
     const aliases = ['p@s.whatsapp.net', 'p@lid'];
     const first = decidePrivateMessage(emptyPrivateMessageSafetyState(), { chatId: 'p@s.whatsapp.net', isContact: false, now: T0, jitterMs: 0, policy, aliases });
     expect(first.outcome).toEqual({ kind: 'send', audience: 'first-contact' });
-    // The second message, to their other address, still waits for their reply.
+    // The second message, to their other address, can proceed without another first contact.
     expect(decidePrivateMessage(first.state, { chatId: 'p@lid', isContact: false, now: T0 + MINUTE, jitterMs: 0, policy, aliases }).outcome)
-      .toMatchObject({ kind: 'hold', reason: 'awaiting-reply' });
+      .toMatchObject({ kind: 'send' });
     // Without the aliases the two addresses were two people.
     expect(step(first.state, 'p@lid', T0 + 11 * MINUTE).outcome.kind).toBe('send');
     const requester = markPrivateRequester(emptyPrivateMessageSafetyState(), 'q@lid', T0, policy);
@@ -90,7 +90,7 @@ describe('private message safety decisions', () => {
     const answered = step(state, 'r@lid', T0);
     expect(answered.outcome).toEqual({ kind: 'send', audience: 'requester' });
     state = answered.state;
-    expect(step(state, 'r@lid', T0 + MINUTE).outcome).toMatchObject({ kind: 'hold', reason: 'awaiting-reply', audience: 'requester' });
+    expect(step(state, 'r@lid', T0 + MINUTE).outcome).toMatchObject({ kind: 'send', audience: 'requester' });
     expect(step(state, 'r@lid', T0 + 7 * HOUR).outcome.audience).toBe('first-contact');
   });
 
@@ -280,9 +280,9 @@ describe('PrivateMessageSafety', () => {
     const guard = new PrivateMessageSafety({ accountId: 'account-1', store, policy: () => policy, isKnownContact: async () => false, chatAliases: aliasesOf,
       now: () => now, sleep: async (ms) => { now += ms; }, random: () => 0 });
     await expect(guard.admit('n@s.whatsapp.net')).resolves.toBe('first-contact');
-    await expect(guard.admit('n@lid')).rejects.toMatchObject({ reason: 'awaiting-reply' });
-    await expect(peekUnanswered({ store, accountId: 'account-1', chatId: 'n@lid', now: T0, aliases: ['n@s.whatsapp.net', 'n@lid'] })).resolves.toBe(1);
-    await expect(peekUnanswered({ store, accountId: 'account-1', chatId: 'n@lid', now: T0 })).resolves.toBe(0);
+    await expect(guard.admit('n@lid')).resolves.toBe('first-contact');
+    await expect(peekUnanswered({ store, accountId: 'account-1', chatId: 'n@lid', now: T0, aliases: ['n@s.whatsapp.net', 'n@lid'] })).resolves.toBe(2);
+    await expect(peekUnanswered({ store, accountId: 'account-1', chatId: 'n@lid', now: T0 })).resolves.toBe(1);
     await guard.markRequester('n@lid');
     await expect(peekPrivateAudience({ store, accountId: 'account-1', chatId: 'n@s.whatsapp.net', isContact: false, now: T0, aliases: ['n@s.whatsapp.net', 'n@lid'] }))
       .resolves.toBe('requester');

@@ -134,20 +134,18 @@ describe('pace: people who never wrote', () => {
     expect((fourth as { untilMs: number }).untilMs).toBeLessThanOrEqual(T0 + 90 * MINUTE + 1);
   });
 
-  it('one message each until they reply, then they are people who wrote', () => {
+  it('paces follow-ups without requiring a reply', () => {
     const first = decidePrivateMessage(emptyPrivateMessageSafetyState(), { chatId: person(1), isContact: false, now: T0, jitterMs: 0, policy });
     expect(first.state.unanswered).toEqual({ [person(1)]: { n: 1, at: T0 } });
     expect(decidePrivateMessage(first.state, { chatId: person(1), isContact: false, now: T0 + HOUR, jitterMs: 0, policy }).outcome)
-      .toEqual({ kind: 'hold', untilMs: Number.POSITIVE_INFINITY, reason: 'awaiting-reply', audience: 'first-contact' });
+      .toEqual({ kind: 'send', audience: 'first-contact' });
     expect(decidePrivateMessage(first.state, { chatId: person(1), isContact: true, now: T0 + HOUR, jitterMs: 0, policy }).outcome)
       .toEqual({ kind: 'send', audience: 'contact' });
-    const twice = { ...policy, messagesUntilReply: 2 };
-    expect(decidePrivateMessage(first.state, { chatId: person(1), isContact: false, now: T0 + HOUR, jitterMs: 0, policy: twice }).outcome.kind).toBe('send');
   });
 
   it('counts messages from other bots of the crew, so a hand-off resets nothing', () => {
     expect(decidePrivateMessage(emptyPrivateMessageSafetyState(), { chatId: person(1), isContact: false, now: T0, jitterMs: 0, policy, unansweredElsewhere: 1 }).outcome)
-      .toMatchObject({ kind: 'hold', reason: 'awaiting-reply' });
+      .toMatchObject({ kind: 'send' });
   });
 
   it('stops new people when their burst is 0', () => {
@@ -162,7 +160,7 @@ describe('pace: people who never wrote', () => {
       recipientSends: { [person(1)]: [T0 - HOUR] }
     } as unknown as PrivateMessageSafetyState;
     expect(decidePrivateMessage(old, { chatId: person(1), isContact: false, now: T0, jitterMs: 0, policy }).outcome)
-      .toMatchObject({ kind: 'hold', reason: 'awaiting-reply' });
+      .toMatchObject({ kind: 'send' });
     const third = decidePrivateMessage(old, { chatId: person(3), isContact: false, now: T0, jitterMs: 0, policy });
     expect(third.outcome.kind).toBe('send');
     expect(third.state).not.toHaveProperty('firstContacts');

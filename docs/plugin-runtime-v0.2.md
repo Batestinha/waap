@@ -228,3 +228,14 @@ still validates but no longer works.
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the
 capabilities by module.
+
+### Core API 0.3.90 and SDK 0.3.101
+
+A hook can check `canApproveMembership(scopeId, groupWid)` before handling a delegated join request.
+The dispatcher checks authority again before approval. A grant does not change management mode.
+A plugin can opt into crew SQLite storage with `crewSharedData` after a coordinated migration.
+Its delivery receipts follow the active crew. `PluginDataStore.compareAndSet` conditionally replaces one
+record after checking the previous JSON value, with undefined meaning the record must be absent.
+Archive documents can name a declared `retryJob` to reconstruct one unsent part after a pace hold.
+The payload must contain identifiers and selection parameters only. Use the existing delivery estimate
+for voting deadlines. Legacy reply quotas and independent private poll caps no longer apply.

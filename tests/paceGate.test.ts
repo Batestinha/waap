@@ -180,9 +180,9 @@ describe('pace gate: lanes', () => {
   it('treats a location or a forward to someone who never wrote as a first contact', async () => {
     const { transport } = harness();
     await transport.operateChat!('a@lid', { kind: 'location', latitude: 1, longitude: 2 });
-    // One message until they reply.
+    // Follow-ups still use the same pace.
     await expect(transport.operateChat!('g@g.us', { kind: 'message', messageId: 'm', action: 'forward', destinationChatId: 'a@lid' }))
-      .rejects.toMatchObject({ reason: 'awaiting-reply' });
+      .resolves.toMatchObject({ completed: true });
   });
 
   it('waits for its own bucket when connecting, however long, and lets local calls through', async () => {

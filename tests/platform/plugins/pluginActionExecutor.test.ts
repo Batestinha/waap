@@ -1167,6 +1167,24 @@ describe('PluginActionExecutor', () => {
     expect(transport.sentMessages.at(-1)?.kind).toBe('document');
   });
 
+  it('defers a denied archive part with its source and no file bytes, then stops at the retry limit', async () => {
+    const transport = new MockTransportAdapter();
+    const queue = { add: vi.fn().mockResolvedValue(undefined) };
+    const executor = executorFor({ transport, queue, audit: auditMock(), authorizeArrivalArchive: async () => false });
+    const run = (attempt: number) => executor.executeMany({ ...baseInput([], ['archive.resume']), actions: [{
+      type: 'message.sendTextAndDocument', chatId: '10000000000029@lid', archiveSourceChatId: 'group@g.us',
+      idempotencyKey: 'file-2', retryJob: { jobName: 'archive.resume', attempt, payload: { part: 2 } },
+      file: { filename: 'history.pdf', mimeType: 'application/pdf', buffer: Buffer.from('archive') }
+    }] });
+    expect((await run(0))[0]?.status).toBe('deferred');
+    expect(queue.add.mock.calls[0]![1].payload).toMatchObject({
+      groupWid: 'group@g.us', jobName: 'archive.resume', payload: { part: 2, attempt: 1 }
+    });
+    expect((await run(3))[0]?.status).toBe('failed');
+    expect(queue.add).toHaveBeenCalledOnce();
+    expect(transport.sentMessages).toEqual([]);
+  });
+
   it('suppresses only the matching member’s archive files after WhatsApp confirms a native bundle in the same batch', async () => {
     const transport = new MockTransportAdapter();
     const executor = executorFor({ transport, audit: auditMock(), authorizeArrivalArchive: async () => true });

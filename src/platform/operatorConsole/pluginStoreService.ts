@@ -1,3 +1,4 @@
+import { crewPluginDataHome } from '../governance/crews/crewPluginData';
 import type { PluginUpdateResult } from './types';
 import { PluginUpdates, withPluginUpdateLock } from './pluginUpdates';
 import { loadConsolePluginSource } from './consolePluginSource';
@@ -599,6 +600,7 @@ export class PluginStoreService {
       this.audit,
       {
         ...pluginManagerOptionsFromConfig(selectedConfig),
+        crewDataHome: await crewPluginDataHome(this.db, {runtimeBindingId: selectedConfig.RUNTIME_BINDING_ID, pluginDatabaseDir: selectedConfig.PLUGIN_DATABASE_DIR}),
         registryIndexPaths: await this.enabledRegistryUrls(),
         runtimePluginSources: runtime.pluginSources,
         coordinatePluginRemoval: this.deps.coordinatePluginRemoval

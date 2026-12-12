@@ -6,6 +6,8 @@ export interface PluginDataStoreRecord {
 }
 
 export interface PluginDataStore {
+  /** Atomic conditional write. Undefined expected means the key must be absent. */
+  compareAndSet?(key: string, expected: unknown, value: unknown, scopeId?: string): Promise<boolean>;
   get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined>;
   list(): Promise<PluginDataStoreRecord[]>;
   /**

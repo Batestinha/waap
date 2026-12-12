@@ -64,13 +64,13 @@ describe('rateLimitRetryAt', () => {
     expect(rateLimitRetryAt(job(), new Error('hook failed', { cause: refused }), now, () => 0)).toBe(now + 61_000);
   });
 
-  it('fails as before when the outcome is unknown, the sender wants a single try, the operation is not a group one, or it waited too long', () => {
+  it('fails as before when the outcome is unknown, the sender wants a single try, the operation is not a group one, but keeps waiting through long pauses', () => {
     const retryAt = new Date(now + 41_000);
     expect(rateLimitRetryAt(job(), limit({ outcome: 'unknown', retryAt }), now)).toBeUndefined();
     expect(rateLimitRetryAt(job({ opts: { attempts: 1 } }), limit({ retryAt }), now)).toBeUndefined();
     expect(rateLimitRetryAt(job({ opts: {} }), limit({ retryAt }), now)).toBeUndefined();
     expect(rateLimitRetryAt(job(), limit({ method: 'sendText', retryAt }), now)).toBeUndefined();
-    expect(rateLimitRetryAt(job({ timestamp: now - 7 * 3_600_000 }), limit({ retryAt }), now)).toBeUndefined();
+    expect(rateLimitRetryAt(job({ timestamp: now - 7 * 3_600_000 }), limit({ retryAt }), now)).toBeGreaterThanOrEqual(retryAt.getTime());
     expect(rateLimitRetryAt(job(), new Error('other'), now)).toBeUndefined();
   });
 });

@@ -108,6 +108,7 @@ describe('PluginCommunityOperations', () => {
     const getGroupCapabilities = vi.fn(async () => capabilities());
     const ops = createPluginCommunityOperations({
       db: {
+        unit: { findFirst: vi.fn(async () => undefined) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findMany }
       } as never,
@@ -156,6 +157,7 @@ describe('PluginCommunityOperations', () => {
     const getGroupCapabilities = vi.fn();
     const ops = createPluginCommunityOperations({
       db: {
+        unit: { findFirst: vi.fn(async () => undefined) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: {
           findMany: vi.fn(async () => [
@@ -185,6 +187,7 @@ describe('PluginCommunityOperations', () => {
     const findMany = vi.fn(async () => [{ chatId: 'community@g.us' }]);
     const ops = createPluginCommunityOperations({
       db: {
+        unit: { findFirst: vi.fn(async () => undefined) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findMany }
       } as never,
@@ -218,6 +221,7 @@ describe('PluginCommunityOperations', () => {
     const findMany = vi.fn(async () => [{ chatId: 'joined-child@g.us' }]);
     const ops = createPluginCommunityOperations({
       db: {
+        unit: { findFirst: vi.fn(async () => undefined) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findFirst, findMany }
       } as never,
@@ -269,6 +273,7 @@ describe('PluginCommunityOperations', () => {
     const getGroupCapabilities = vi.fn();
     const ops = createPluginCommunityOperations({
       db: {
+        unit: { findFirst: vi.fn(async () => undefined) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findFirst: vi.fn(async () => null) }
       } as never,
@@ -297,6 +302,7 @@ describe('PluginCommunityOperations', () => {
       .mockResolvedValueOnce([{ chatId: 'stale-child@g.us' }]);
     const ops = createPluginCommunityOperations({
       db: {
+        unit: { findFirst: vi.fn(async () => undefined) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findMany }
       } as never,
@@ -3677,3 +3683,18 @@ function provisionPolicyTestSubgroup(
     creationPolicy
   });
 }
+
+it('resolves an enrolled community and its announcements for a serving peer without a topology grant', async () => {
+  const ops = createPluginCommunityOperationsImpl({
+    runtimeBindingId: 'serving', whatsAppAccountId: 'serving', transport: {},
+    db: {
+      unit: { findFirst: async () => ({ rootChatId: 'root@g.us' }) },
+      groupRegistry: { findFirst: async ({ where }: { where: Record<string, unknown> }) => {
+        if (where.topologyCoverageGrants || where.enrollmentStatus !== 'ENROLLED' || where.runtimeBindingId !== 'serving') return null;
+        return { chatId: where.communityMetadata ? 'news@g.us' : where.chatId };
+      } }
+    }
+  } as never);
+  expect(await ops.communityGroupWidForScope('unit')).toBe('root@g.us');
+  expect(await ops.communityAnnouncementGroupWidForScope('unit')).toBe('news@g.us');
+});

@@ -85,7 +85,7 @@ export class CrewPrivateDelivery {
       if (await knownTo(worker.bindingId)) contacts.add(worker.bindingId);
     }
     // Messages the person already got from each member without replying (12-09 pace): the member that wrote first
-    // stays theirs, and a hand-off can't reset "one message until they reply".
+    // stays theirs, and a hand-off can't reset first-contact tracking.
     const unanswered = new Map<string, number>();
     for (const member of [employer, ...workers]) {
       unanswered.set(member.bindingId, await peekUnanswered({ store: this.options.store, accountId: member.accountId, chatId: row.chatId, now, aliases }).catch(() => 0));
@@ -163,7 +163,7 @@ export class CrewPrivateDelivery {
     const document = await readCrews(this.options.db);
     const membership = crewRoleOf(document, this.options.employer.bindingId);
 
-    const ids = membership ? crewMembers(membership.crew).filter(id => id !== this.options.employer.bindingId) : [];
+    const ids = membership ? crewMembers(membership.crew).filter(id => id !== this.options.employer.bindingId && (id === membership.crew.employerBindingId || membership.crew.workers.some(worker => worker.bindingId === id && worker.duties.includes('privateMessages')))) : [];
     const bindings = ids.length ? await this.options.db.runtimeBinding.findMany({
       where: { id: { in: ids }, desiredRunning: true },
       select: { id: true, whatsAppAccountId: true, whatsAppSession: { select: { state: true } } }

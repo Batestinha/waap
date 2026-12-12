@@ -14,6 +14,32 @@ const intent: OperationalRecovery = { kind: 'participant', pluginId, observedAt:
 } };
 
 describe('operational group recovery', () => {
+  it('only lets the verified manager claim a membership request and rechecks on takeover', async () => {
+    const f = setup();
+    const request = { ...intent, event: { ...intent.event, action: 'membership_request' as const } };
+    const claim = async () => {
+      const [route] = (await f.assignments.routes(chatId))!;
+      return f.assignments.lease(route!, 'admit', request);
+    };
+    f.group.managementMode = 'OBSERVE';
+    expect(await claim()).toBeNull();
+    f.delegate = true;
+    const stale = new OperationalAssignments(f.db as unknown as PrismaClient, servingBinding, undefined, 'old');
+    expect(await stale.canApprove('unit', chatId)).toBe(false);
+    expect(await f.assignments.canApprove('unit', chatId)).toBe(true);
+    expect(await f.assignments.canApprove('other', chatId)).toBe(false);
+    f.delegate = false;
+    f.group.managementMode = 'MANAGE';
+    const cap = f.group.capabilitySnapshots[0]!;
+    cap.canApproveMembers = false;
+    expect(await claim()).toBeNull();
+    cap.canApproveMembers = true;
+    const [route] = (await f.assignments.routes(chatId))!;
+    const lease = await f.assignments.lease(route!, 'admit', request);
+    expect(lease).not.toBeNull();
+    cap.canApproveMembers = false;
+    expect(await f.assignments.begin(route!, lease!)).toBe(false);
+  });
   it('records owed work before choosing a sender even when no bot is ready', async () => {
     const fixture = setup();
     fixture.ready = false;
@@ -67,14 +93,15 @@ describe('operational group recovery', () => {
     expect(fixture.db.operationalWork.updateMany).not.toHaveBeenCalled();
   });
 
-  it('leaves v1 command and job paths untouched', async () => {
+  it('uses assignments even with the retired profile switch set to false', async () => {
     const fixture = setup();
     fixture.v2 = false;
     const run = vi.fn();
-    await expect(fixture.assignments.command(chatId, pluginId, 'work', run, intent)).resolves.toBe(false);
+    await expect(fixture.assignments.command(chatId, pluginId, 'work', run, intent)).resolves.toBe(true);
+    expect(run).toHaveBeenCalledOnce();
     await fixture.assignments.recover(vi.fn());
-    expect(fixture.db.operationalWork.createMany).not.toHaveBeenCalled();
-    expect(fixture.db.operationalWork.findMany).not.toHaveBeenCalled();
+    expect(fixture.db.operationalWork.createMany).toHaveBeenCalled();
+    expect(fixture.db.operationalWork.findMany).toHaveBeenCalled();
   });
 });
 
@@ -116,16 +143,18 @@ function setup() {
     observedBindingId: observedBinding, observedRevision: 7, observedScopeId: 'unit',
     recoveryJson: intent, localReplayOnly: false, expiresAt: new Date(+now + 30 * 60_000), createdAt: now, updatedAt: now };
   let ready = true;
+  let delegate = false;
   let mode = true;
   const group = { id: 'group', runtimeBindingId: servingBinding, standsAside: false, managementMode: 'MANAGE',
     communityMetadata: null,
-    capabilitySnapshots: [{ botIsMember: true, botIsAdmin: true, canSend: true }], chatProfiles: [{ botProfileId: 'profile', directlyAttached: true }] };
+    capabilitySnapshots: [{ canApproveMembers: true, botIsMember: true, botIsAdmin: true, canSend: true }], chatProfiles: [{ botProfileId: 'profile', directlyAttached: true }] };
   const db = {
     $transaction: vi.fn(async (fn: (tx: PrismaClient) => unknown) => fn(db as unknown as PrismaClient)),
     $executeRaw: vi.fn(), $queryRaw: vi.fn(async () => [assignment]),
     botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => ({
       valueJson: where.key === 'platform.profiles.v2' ? { enabled: mode }
-        : { crews: [{ id: 'crew', employerBindingId: observedBinding, workers: [{ bindingId: servingBinding, duties: [] }] }] }
+        : { crews: [{ id: 'crew', employerBindingId: observedBinding,
+          ...(delegate ? { sharedData: { since: now.toISOString(), by: 'operator', admissionReceipt: 'cutover', admissions: { unit: [servingBinding] } } } : {}), workers: [{ bindingId: servingBinding, duties: [] }] }] }
     })) },
     groupRegistry: { findMany: vi.fn(async () => [{ ...group, binding: { whatsAppAccountId: 'account', desiredRunning: ready,
       whatsAppSession: { state: ready ? 'READY' : 'DISCONNECTED' } } }]), findFirst: vi.fn(async () => group) },
@@ -140,6 +169,6 @@ function setup() {
     },
     pluginInstance: { findMany: vi.fn(async () => [{ botProfileId: 'profile' }]), findUnique: vi.fn(async () => ({ enabled: true })) }
   };
-  return { db, work, assignments: new OperationalAssignments(db as unknown as PrismaClient, servingBinding),
-    set ready(value: boolean) { ready = value; }, set v2(value: boolean) { mode = value; } };
+  return { db, work, group, assignments: new OperationalAssignments(db as unknown as PrismaClient, servingBinding, undefined, 'cutover'),
+    set delegate(value: boolean) { delegate = value; }, set ready(value: boolean) { ready = value; }, set v2(value: boolean) { mode = value; } };
 }

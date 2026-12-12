@@ -59,6 +59,24 @@ export class PrismaPluginDataStore implements PluginDataStore {
     return scopes.map((scope) => scope.id);
   }
 
+  async compareAndSet(key: string, expected: unknown, value: unknown, scopeId?: string): Promise<boolean> {
+    return this.db.$transaction(async tx => {
+      const where = { pluginId: this.pluginId, key, scopeId: scopeId ?? null };
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${JSON.stringify(where)}))`;
+      const data = { valueJson: value as Prisma.InputJsonValue };
+      if (expected === undefined) {
+        if (await tx.pluginDataRecord.findFirst({ where, select: { id: true } })) return false;
+        await tx.pluginDataRecord.create({ data: { ...where, ...data } });
+        return true;
+      }
+      const result = await tx.pluginDataRecord.updateMany({
+        where: { ...where, valueJson: { equals: expected as Prisma.InputJsonValue } }, data
+      });
+      if (result.count > 1) throw new Error('Ambiguous plugin data key.');
+      return result.count === 1;
+    });
+  }
+
   async set(key: string, value: unknown, scopeId?: string | undefined): Promise<void> {
     const existing = await this.db.pluginDataRecord.findFirst({
       where: {

@@ -105,7 +105,7 @@ export function forecastPrivateDeliveries(input: {
       : [employer, ...(input.memberOrder ? input.memberOrder(item.chatId, members.slice(1)) : members.slice(1))];
     let sent = false;
     let retryAt = Number.POSITIVE_INFINITY;
-    // Unanswered messages from the other members count too: a hand-off can't reset "one message until they reply".
+    // Unanswered messages from the other members count too: a hand-off can't reset first-contact tracking.
     const unanswered = candidates.map((member) => member.state.unanswered?.[item.chatId]?.n ?? 0);
     const unansweredTotal = unanswered.reduce((sum, count) => sum + count, 0);
     for (const [index, member] of candidates.entries()) {

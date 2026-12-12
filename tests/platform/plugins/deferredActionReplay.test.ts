@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PluginEventDispatcher } from '../../../src/platform/pluginRuntime/runtime/pluginEventDispatcher';
-import { DEFERRED_ACTION_MAX_AGE_MS } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
 
 // 12-09: a plugin action the pace refused waits as a plugin.deferredAction job and runs later (pluginActionExecutor.ts).
 const NOW = Date.parse('2026-12-09T20:00:00Z');
@@ -37,7 +36,7 @@ describe('deferred plugin action replay', () => {
 
   it('fails, audited, when it waited too long or its plugin, scope or group is gone', async () => {
     for (const [setup, body, reason] of [
-      [{}, { ...payload, deferredAt: new Date(NOW - DEFERRED_ACTION_MAX_AGE_MS - 1).toISOString() }, 'too long'],
+      [{}, { ...payload, deferredAt: 'invalid' }, 'Invalid deferral'],
       [{ installed: false }, payload, 'no longer installed'],
       [{ enabled: false }, payload, 'not enabled'],
       [{ covered: false }, payload, 'not covered']
