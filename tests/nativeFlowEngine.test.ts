@@ -448,7 +448,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(prompt).toMatchObject({ status: 'OPEN', nativeBindingId: null, nativeStanzaId: null });
     expect(parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.presentationDecisions[0]).toMatchObject({ mode: 'poll', reason: 'native_content_limits' });
   });
-  it('asks a choice whose answers are too long for buttons as a poll, without trying a native control', async () => {
+  it('keeps long labels in the prompt and locks the original option when a numbered button is tapped', async () => {
     const input = {
       purpose: binding,
       question: 'Como devo criar este evento?',
@@ -459,12 +459,22 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
       announceLock: false
     };
     const before = transport.sentMessages.length;
-    transport.sendNativePrompt.mockReset();
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => ({
+      messageId: 'true_' + chat + '_' + nativeFlowStanza(key)
+    }));
     await manager.prompt(input, transport);
-    expect(transport.sendNativePrompt).not.toHaveBeenCalled();
-    expect(transport.sentMessages.slice(before).map((message) => message.kind)).toEqual(['poll']);
+    expect(transport.sendNativePrompt).toHaveBeenCalledOnce();
+    expect(transport.sentMessages.slice(before)).toEqual([]);
     const prompt = await db.flowPrompt.findFirstOrThrow({ where: { deliveryKey: input.questionSendOptions.idempotencyKey } });
-    expect(parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.presentationDecisions[0]).toMatchObject({ mode: 'poll', reason: 'native_content_limits' });
+    const plan = parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson);
+    expect(plan?.presentationDecisions[0]).toMatchObject({ mode: 'buttons', reason: 'qualified_native' });
+    expect(plan?.primaryParts[0]).toMatchObject({ content: { prompt: {
+      choices: [{ id: 'w1', title: '1' }, { id: 'w2', title: '2' }],
+      body: 'Como devo criar este evento?\n1. Criar uma sondagem primeiro\n2. Saltar a sondagem e criar diretamente o grupo'
+    } } });
+    expect(await manager.observeNativeReply(incoming(peer, prompt.nativeStanzaId!, 'w2'), transport)).toMatchObject({
+      handled: true, locked: true, lock: { selectedOptions: [{ id: 'direct' }] }
+    });
   });
   it('continues a refused native form as typed questions, and /back still leaves the typed form', async () => {
     const def: FlowDefinition = {
