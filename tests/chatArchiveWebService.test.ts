@@ -1,3 +1,4 @@
+import type { AuthorizedArchivedStickerMedia } from '../src/platform/chatArchive/archivedStickerSend';
 import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { chatArchiveWebRequestSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
@@ -602,14 +603,20 @@ describe('archive web service authorization', () => {
     const sha = 'b'.repeat(64);
     const calls: Array<{ intent: string; name?: string }> = [];
     db.waMessageSearchDocument.findFirst.mockResolvedValueOnce({
-      id: 'pack-doc', timestamp: new Date('2026-08-01T00:00:00Z'), fromMe: false, messageType: 'sticker_pack', bodyText: 'Linha',
+      id: 'pack-doc', runtimeBindingId: 'employer', timestamp: new Date('2026-08-01T00:00:00Z'), fromMe: false, messageType: 'sticker_pack', bodyText: 'Linha',
       message: {
         waMsgId: 'false_retired@g.us_PACK',
         payloadJson: { version: 1, kind: 'sticker_pack', stickerPack: { name: 'Linha', stickers: [{ fileName: 'one.webp' }] } },
         media: [{ id: 'pack-1', filename: 'one.webp', mimeType: 'image/webp', sha256: sha, storageKey: 'kept', expiresAt: null, redactedAt: null, sizeBytes: 12 }]
       }
     });
+    const authorizedMedia = vi.fn();
+    const withAuthorizedMedia = <T>(media: AuthorizedArchivedStickerMedia, decide: () => Promise<T>) => {
+      authorizedMedia(media);
+      return decide();
+    };
     service.setArchivedStickerHost({
+      withAuthorizedMedia,
       async coveredGroup() { return { groupId: 'group', groupWid: 'retired@g.us', managementMode: 'ASSIST' }; },
       async currentMembers() { return ['identity']; },
       async deliveryChatId(identityId) { return `${identityId}@lid`; },
@@ -621,6 +628,8 @@ describe('archive web service authorization', () => {
     expect(archive.getMessageDetails).not.toHaveBeenCalled();
     expect(calls.map((call) => call.intent)).toEqual(['send']);
     expect(calls[0]).toMatchObject({ name: 'Linha', stickers: [{ mediaId: 'pack-1', sha256: sha }] });
+    expect(authorizedMedia).toHaveBeenCalledWith({ archiveBindingId: 'employer', scopeId: 'scope',
+      archiveChatId: 'retired@g.us', mediaIds: new Set(['pack-1']) });
   });
 });
 

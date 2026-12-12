@@ -232,7 +232,7 @@ export class ChatArchiveWebService {
       const row = await this.options.db.waMessageSearchDocument.findFirst({
         where: { AND: [where, { id: request.messageId }] },
         select: {
-          id: true, timestamp: true, fromMe: true, messageType: true, bodyText: true,
+          id: true, runtimeBindingId: true, timestamp: true, fromMe: true, messageType: true, bodyText: true,
           message: { select: {
             waMsgId: true, payloadJson: true,
             media: { select: { id: true, filename: true, mimeType: true, sha256: true, storageKey: true, expiresAt: true, redactedAt: true, sizeBytes: true } }
@@ -244,13 +244,14 @@ export class ChatArchiveWebService {
       // detail loads replies, reactions, and object-state rows the menu never shows.
       if ((row.messageType === 'sticker' || row.messageType === 'sticker_pack') && row.message) {
         this.detailCutoff(row, chat, windows, now);
+        if (request.op !== 'message') await this.assertStillAuthorized(request, windows, authorization);
         const decision = await this.stickerDecision(request, chat.chatId, grants, {
           messageType: row.messageType, waMsgId: row.message.waMsgId, payloadJson: row.message.payloadJson,
           media: row.message.media.filter((media) => !media.redactedAt).map((media) => ({
             id: media.id, filename: media.filename, mimeType: media.mimeType, sha256: media.sha256,
             hasBinary: Boolean(media.storageKey), expiresAt: media.expiresAt
           }))
-        }, now);
+        }, now, row.runtimeBindingId);
         if (request.op === 'send-sticker' || request.op === 'send-sticker-pack') return this.stickerSendResult(request.op, decision);
         return { kind: 'json', body: { schemaVersion: 1, message: this.actionProjection(row, chat.id, now), ...this.stickerActions(decision, request.locale) } };
       }
@@ -738,14 +739,22 @@ export class ChatArchiveWebService {
     archiveChatId: string,
     grants: Grants,
     message: ArchivedStickerMessage,
-    now: Date
+    now: Date,
+    archiveBindingId?: string
   ): Promise<ArchivedStickerDecision> {
     if (!this.archivedStickers || !('scopeId' in request.selection) || grants.retainedGroupIds?.has(request.selection.scopeId)) return { result: 'refused' };
-    return decideArchivedSticker(this.archivedStickers, {
-      message, archiveChatId, identityIds: grants.identityIds, scopeIds: [request.selection.scopeId], now,
+    const host = this.archivedStickers;
+    const { scopeId } = request.selection;
+    const decide = () => decideArchivedSticker(host, {
+      message, archiveChatId, identityIds: grants.identityIds, scopeIds: [scopeId], now,
       intent: request.op === 'message' ? 'offer' : 'send',
       ...(request.op === 'send-sticker-pack' && request.mediaIds ? { mediaIds: request.mediaIds } : {})
-    }).catch((error: unknown) => {
+    });
+    const mediaIds = new Set(message.media?.map(media => media.id));
+    const decision = archiveBindingId && host.withAuthorizedMedia
+      ? host.withAuthorizedMedia({ archiveBindingId, scopeId, archiveChatId, mediaIds }, decide)
+      : decide();
+    return decision.catch((error: unknown) => {
       logger.warn({ reason: error instanceof Error ? error.message : 'archived-sticker' }, 'Archived sticker action failed');
       return { result: 'refused' as const };
     });
@@ -787,7 +796,7 @@ export class ChatArchiveWebService {
     const current = await this.windows(request.selection, await this.grants(request.actor, now, authorization), now);
     // windows() already applies current hidden-group membership. Observation
     // timestamps and display labels are not permissions and can refresh mid-read.
-    const authority = (values: Window[]) => values.map(value => JSON.stringify({ chatId: value.chatId,
+    const authority = (values: Window[]) => values.map(value => JSON.stringify({ chatId: value.chatId, runtimeBindingId: value.runtimeBindingId,
       validFrom: value.validFrom, validUntil: value.validUntil })).sort();
     if (JSON.stringify(authority(current)) !== JSON.stringify(authority(expected))) throw notFound();
   }

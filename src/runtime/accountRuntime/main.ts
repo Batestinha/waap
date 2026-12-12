@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { PrivateFlowContinuations } from '../../platform/governance/crews/privateFlowContinuations';
 import { pluginCrewCollection } from '../../platform/pluginRuntime/runtime/pluginCrewCollection';
 import { queuedMessageCounts } from '../../platform/transport/queuedPace';
@@ -35,9 +36,9 @@ import { ChatArchiveNoticeService, chatArchiveScopeName } from '../../platform/c
 import { SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
 import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/chatArchiveWebConfig';
 import { ChatArchiveWebService } from '../../platform/chatArchive/chatArchiveWebService';
-import { decideArchivedSticker, type ArchivedStickerHost } from '../../platform/chatArchive/archivedStickerSend';
+import { decideArchivedSticker, type ArchivedStickerHost, type AuthorizedArchivedStickerMedia } from '../../platform/chatArchive/archivedStickerSend';
 import { recordedScopeMember, recordedScopeMemberIds } from '../../platform/chatArchive/recordedScopeMembers';
-import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE, internalTokenVerifier } from '../../platform/chatArchive/chatArchiveWebHttp';
+import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE, CHAT_ARCHIVE_CREW_ROLE, internalTokenVerifier } from '../../platform/chatArchive/chatArchiveWebHttp';
 import { mintArchiveSignInLink, NATIVE_ARCHIVE_INSTALLATION_ID } from '../../platform/chatArchive/nativeArchiveAccess';
 import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chatArchiveScopeHistory';
 import { createFreshScopeMembershipReader, createFreshScopeParticipantReader } from '../../platform/governance/authz/freshScopeMembership';
@@ -93,7 +94,7 @@ import {
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { CrewPrivateDelivery, crewHandOffEmployer } from '../../platform/governance/crews/crewPrivateDelivery';
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
-import { cachedCrewRoleDrain, cachedCrewStanding, CrewRoleServingRecorder } from '../../platform/governance/crews/crewRoles';
+import { cachedCrewRoleDrain, cachedCrewStanding, crewServedAccounts, CrewRoleServingRecorder } from '../../platform/governance/crews/crewRoles';
 import { CrewRecycleTurn, CrewRoleReadinessPublisher } from '../../platform/governance/crews/crewRecycleTurn';
 import { commandsLeftToAnotherBot } from '../../platform/governance/commandsLeftToAnotherBot';
 import { CrewWorkArbiter, crewMessageWorkKey } from '../../platform/governance/crews/crewWork';
@@ -1075,9 +1076,15 @@ async function main(): Promise<void> {
     isEnabled: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
     databasesFor: databaseRegistryFor
   }));
+  type ArchiveSettings = Pick<typeof scopeSettings, 'isEnabled' | 'resolveConfig'>;
+  const archiveServiceContext = new AsyncLocalStorage<{ pluginId: string; scopeId: string; settings: ArchiveSettings }>();
+  const serviceSettings = (pluginId: string, scopeId: string): ArchiveSettings => {
+    const context = archiveServiceContext.getStore();
+    return context?.pluginId === pluginId && context.scopeId === scopeId ? context.settings : scopeSettings;
+  };
   const pluginServiceRegistry = new PluginServiceRegistry({
     // Registries ask whether a plugin is on in the unit a call names: the profile this bot uses there.
-    pluginManager: scopeSettings,
+    pluginManager: { isEnabled: (pluginId, scopeId) => serviceSettings(pluginId, scopeId).isEnabled(pluginId, scopeId) },
     identityAddresses,
     audit: new PrismaAuditLogger(prisma),
     logger,
@@ -1097,14 +1104,17 @@ async function main(): Promise<void> {
   });
   // Neutral host: who owns registration and who decides archive access (archiveAccessResolution.ts).
   const loadedManifests = loadedPlugins.map((plugin) => plugin.manifest);
-  const { managerLoaded, connectionOwnerId, archiveOwnerId, archiveAccess } = resolveArchiveAccess({
+  const archiveAccessFor = (settings: ArchiveSettings) => resolveArchiveAccess({
     manifests: loadedManifests, loadedPluginIds, nativeSite: chatArchiveWebConfig?.mode === 'native',
     allowedScopeIds: () => chatArchiveWebConfig?.allowedScopeIds,
-    isEnabled: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
-    resolveConfig: (pluginId, scopeId) => scopeSettings.resolveConfig(pluginId, scopeId),
-    callAccessService: (pluginId, serviceId, scopeId, feature) => pluginServiceRegistry.forPlugin(pluginId)
-      .call<{ allowed: boolean; noticeTemplate?: string }>({ serviceId, method: 'resolve', scopeId, input: { feature } })
+    isEnabled: (pluginId, scopeId) => settings.isEnabled(pluginId, scopeId),
+    resolveConfig: (pluginId, scopeId) => settings.resolveConfig(pluginId, scopeId),
+    callAccessService: (pluginId, serviceId, scopeId, feature) => archiveServiceContext.run({ pluginId, scopeId, settings }, () =>
+      pluginServiceRegistry.forPlugin(pluginId).call<{ allowed: boolean; noticeTemplate?: string }>({
+        serviceId, method: 'resolve', scopeId, input: { feature }
+      }))
   });
+  const { managerLoaded, connectionOwnerId, archiveOwnerId, archiveAccess } = archiveAccessFor(scopeSettings);
   // Crew failover: where this bot stands in its crew decides whether the crew relay sends it a role's requests.
   const crewStanding = cachedCrewStanding(prisma, config.RUNTIME_BINDING_ID);
   const deploymentIntegrations = await createDeploymentIntegrations(deploymentPreparation, {
@@ -1117,29 +1127,72 @@ async function main(): Promise<void> {
   for (const integration of deploymentIntegrations) Object.assign(crewRoleChecks, integration.crewRoles ?? {});
   // An operator can take this bot out of a crew role by hand (Bot crews page): the relay then sends it nothing.
   const crewRoleDrain = cachedCrewRoleDrain(prisma, config.RUNTIME_BINDING_ID);
+  const createMemberArchive = (web: NonNullable<typeof chatArchiveWebConfig>, accountId: string,
+    bindingId: string, settings: ArchiveSettings) => {
+    const { archiveAccess: access } = archiveAccessFor(settings);
+    return new ChatArchiveWebService({
+      db: prisma, archive: chatArchive, exporter: chatArchiveExporter, whatsAppAccountId: accountId, runtimeBindingId: bindingId,
+      issuer: web.issuer, allowedScopeIds: web.allowedScopeIds, scopePluginId: archiveOwnerId,
+      externalAccess: async scopeId => (await access(scopeId, 'externalAccess')).allowed,
+      installationId: web.mode === 'native' ? NATIVE_ARCHIVE_INSTALLATION_ID : config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
+      liveScopeIds: web.mode === 'native',
+      confinements: hostChatReadConfinements(prisma, accountId, bindingId),
+      allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
+    });
+  };
+  const memberArchive = chatArchiveWebConfig
+    ? createMemberArchive(chatArchiveWebConfig, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, scopeSettings) : undefined;
+  const externalArchiveConfig = chatArchiveWebConfig?.mode === 'native' ? undefined : chatArchiveWebConfig;
+  let standbyArchive: { bindingId: string; service: ChatArchiveWebService } | undefined;
+  const crewArchiveService = async () => {
+    if (!externalArchiveConfig || !archiveOwnerId || !config.WORKSPACE_CONNECTOR_INSTALLATION_ID
+      || (await crewRoleDrain()).includes(CHAT_ARCHIVE_CREW_ROLE)) return undefined;
+    const standing = await crewStanding();
+    if (standing.kind === 'worker') return undefined;
+    if (standing.kind !== 'standby') return memberArchive;
+    if (standbyArchive?.bindingId === standing.employerBindingId) return standbyArchive.service;
+    const [employer] = await crewServedAccounts(prisma, standing);
+    if (!employer) return undefined;
+    // The standby runs the member reader with the employer's scope settings,
+    // membership evidence and moderation restrictions. Delivery still runs locally.
+    const units = new UnitResolver(prisma, employer.bindingId);
+    const profiles = pluginManager.readViewForAccount(employer.whatsAppAccountId, employer.bindingId);
+    const settings: ArchiveSettings = {
+      async isEnabled(pluginId, scopeId) {
+        const profile = await units.profileForUnit(scopeId);
+        return profile !== null && await profiles.isEnabled(pluginId, profile);
+      },
+      async resolveConfig(pluginId, scopeId, actorIdentityId) {
+        const profile = await units.profileForUnit(scopeId);
+        return profile ? profiles.resolveConfig(pluginId, profile, actorIdentityId) : { config: {}, sources: [] };
+      }
+    };
+    const service = createMemberArchive(externalArchiveConfig, employer.whatsAppAccountId, employer.bindingId, settings);
+    service.setArchivedStickerHost(archivedStickerSend);
+    standbyArchive = { bindingId: employer.bindingId, service };
+    return service;
+  };
+  if (externalArchiveConfig) {
+    crewRoleChecks[CHAT_ARCHIVE_CREW_ROLE] = async () => Boolean(await crewArchiveService());
+  }
   const crewRoleReadiness = new CrewRoleReadinessPublisher({
     db: prisma, bindingId: config.RUNTIME_BINDING_ID, processInstanceId: activePluginRuntime.snapshot().processInstanceId,
     roles: crewRoleChecks, standing: crewStanding, drained: crewRoleDrain
   });
   const crewRecycleTurn = new CrewRecycleTurn({ db: prisma, bindingId: config.RUNTIME_BINDING_ID, roles: Object.keys(crewRoleChecks) });
-  const chatArchiveWeb = chatArchiveWebConfig ? {
-    service: new ChatArchiveWebService({ db: prisma, archive: chatArchive, exporter: chatArchiveExporter,
-      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
-      issuer: chatArchiveWebConfig.issuer, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
-      scopePluginId: archiveOwnerId, externalAccess: async scopeId => (await archiveAccess(scopeId, 'externalAccess')).allowed,
-      installationId: chatArchiveWebConfig.mode === 'native' ? NATIVE_ARCHIVE_INSTALLATION_ID : config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
-      liveScopeIds: chatArchiveWebConfig.mode === 'native',
-      confinements: chatReadConfinements,
-      allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
-    }),
+  const chatArchiveWeb = chatArchiveWebConfig && memberArchive ? {
+    service: memberArchive,
     allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
-    // Topomare's site sends a Topomare machine token; WABP's own site (the operator console) the internal bot token.
+    ...(externalArchiveConfig ? { crewService: crewArchiveService } : {}),
+    // The external site calls with a machine token. WABP's own site uses the internal bot token.
     verifier: chatArchiveWebConfig.mode === 'native'
       ? internalTokenVerifier(config.BOT_INTERNAL_ADMIN_TOKEN)
       : createChatArchiveWebTokenVerifier({ issuer: chatArchiveWebConfig.issuer,
         audience: CHAT_ARCHIVE_WEB_AUDIENCE, clientId: chatArchiveWebConfig.clientId })
   } : undefined;
+  const authorizedStickerMedia = new AsyncLocalStorage<AuthorizedArchivedStickerMedia>();
   const archivedStickerSend: ArchivedStickerHost = {
+    withAuthorizedMedia: (media, decide) => authorizedStickerMedia.run(media, decide),
     async coveredGroup(scopeId, archiveChatId) {
       const group = (await pluginScopeResolver.resolveGroupScopes(archiveChatId)).find((scope) => scope.scopeId === scopeId);
       return group ? { groupId: group.groupId, groupWid: group.groupWid, managementMode: group.managementMode } : undefined;
@@ -1168,8 +1221,10 @@ async function main(): Promise<void> {
   };
   chatArchiveWeb?.service.setArchivedStickerHost(archivedStickerSend);
   if (chatArchiveWebConfig) {
+    const served = externalArchiveConfig ? await crewServedAccounts(prisma, await crewStanding()) : [];
+    const scopeAccounts = [config.WHATSAPP_ACCOUNT_ID, ...served.map(account => account.whatsAppAccountId)];
     const scopes = await prisma.unit.findMany({ where: { id: { in: chatArchiveWebConfig.allowedScopeIds },
-      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'ACCOUNT' } }, select: { id: true } });
+      whatsAppAccountId: { in: scopeAccounts }, kind: { not: 'ACCOUNT' } }, select: { id: true } });
     if (scopes.length !== chatArchiveWebConfig.allowedScopeIds.length) throw new Error('Chat Archive contains an unavailable account scope.');
     const backfill = await backfillChatArchiveScopeHistory({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID });
     logger.info(backfill, 'Chat archive scope history backfill completed');
@@ -1610,8 +1665,13 @@ async function main(): Promise<void> {
     },
     archivedStickers: {
       list: (input) => chatArchive.listVisibleStickerMedia(input),
-      download: async (chatId, mediaId) => {
-        const download = await chatArchive.getVisibleStickerDownload(chatId, mediaId);
+      download: async (chatId, mediaId, scopeId) => {
+        const authorized = authorizedStickerMedia.getStore();
+        // The plugin's group check still applies. Only the exact retained file authorized by
+        // the member archive can be staged from another bot's copy.
+        const archive = authorized?.scopeId === scopeId && authorized.archiveChatId === chatId && authorized.mediaIds.has(mediaId)
+          ? chatArchive.forReadBindings([authorized.archiveBindingId]) : chatArchive;
+        const download = await archive.getVisibleStickerDownload(chatId, mediaId);
         return download ? {
           messageId: download.messageId,
           ...(download.media.filename ? { filename: download.media.filename } : {}),
@@ -1696,6 +1756,7 @@ async function main(): Promise<void> {
     config,
     ...(chatArchiveWeb ? { chatArchiveWeb } : {}),
     deploymentIntegrations,
+    crewRoles: crewRoleChecks,
     crew: {
       bindingId: config.RUNTIME_BINDING_ID,
       standing: crewStanding,
@@ -3119,7 +3180,7 @@ async function main(): Promise<void> {
       i18n: pluginLanguageService(i18n, pluginId, config, pluginManager),
       clockFor: (scopeId: string, context?: ScopeClockContext) => scopeSettings.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
-        (await scopeSettings.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
+        (await serviceSettings(pluginId, scopeId).resolveConfig(pluginId, scopeId, actorIdentityId)).config,
       enabledFor: (scopeId: string) => scopeSettings.isEnabled(pluginId, scopeId),
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
         await scopeSettings.setConfig(pluginId, scopeId, patch);

@@ -16,6 +16,38 @@ describe('archive dedicated internal route', () => {
       authorization: { installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' } } })).statusCode).toBe(200);
     await server.close();
   });
+  it('serves authenticated crew relay requests through the configured archive authority', async () => {
+    const server = Fastify();
+    const direct = vi.fn(async () => ({ kind: 'json' as const, body: { schemaVersion: 1 as const, scopes: [], personal: { available: false } } }));
+    const standby = vi.fn(async () => ({ kind: 'json' as const, body: { schemaVersion: 1 as const, scopes: [], personal: { available: true } } }));
+    const crewService = vi.fn(async (): Promise<{ read: typeof standby } | undefined> => ({ read: standby }));
+    registerChatArchiveWebRoute(server, { service: { read: direct }, crewService,
+      verifier: { authenticateAuthorizationHeader: async header => {
+        if (header !== 'Bearer valid') throw new PiwigoGalleryCallbackAuthenticationError();
+        return { issuer: actor.issuer, clientId: 'chatarchive', audience: 'wabp-chatarchive', subject: 'machine' };
+      } } });
+    try {
+      const input = { method: 'POST' as const, url: '/v1/internal/topomare-chatarchive/read',
+        payload: { schemaVersion: 2, request: { schemaVersion: 1, op: 'catalog', actor },
+          authorization: { installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' } } };
+      expect((await server.inject({ ...input, headers: { 'wabp-crew-relay': 'login-codes' } })).statusCode).toBe(401);
+      expect(crewService).not.toHaveBeenCalled();
+      expect((await server.inject({ ...input, headers: { authorization: 'Bearer valid' } })).json().personal.available).toBe(false);
+      for (const role of ['login-codes', 'chat-archive']) {
+        const response = await server.inject({ ...input, headers: { authorization: 'Bearer valid', 'wabp-crew-relay': role } });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().personal.available).toBe(true);
+      }
+      crewService.mockResolvedValueOnce(undefined);
+      const refused = await server.inject({ ...input, headers: { authorization: 'Bearer valid', 'wabp-crew-relay': 'chat-archive' } });
+      expect(refused.statusCode).toBe(503);
+      expect(refused.headers['wabp-crew-retry']).toBe('unclaimed');
+      expect(direct).toHaveBeenCalledTimes(1);
+      expect(standby).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.close();
+    }
+  });
   it('requires machine authentication before it parses or executes browser actor input', async () => {
     const server = Fastify(); const read = vi.fn();
     registerChatArchiveWebRoute(server, { allowLegacyV1: true, service: { read }, verifier: { authenticateAuthorizationHeader: vi.fn(async () => { throw new PiwigoGalleryCallbackAuthenticationError(); }) } });

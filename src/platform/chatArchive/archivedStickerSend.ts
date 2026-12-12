@@ -69,7 +69,16 @@ export type ArchivedStickerDecision = {
   action?: ArchivedStickerActionId;
 };
 
+/** The exact retained media from the member-facing archive's authorized message. */
+export interface AuthorizedArchivedStickerMedia {
+  archiveBindingId: string;
+  scopeId: string;
+  archiveChatId: string;
+  mediaIds: ReadonlySet<string>;
+}
+
 export interface ArchivedStickerHost {
+  withAuthorizedMedia?<T>(media: AuthorizedArchivedStickerMedia, decide: () => Promise<T>): Promise<T>;
   coveredGroup(scopeId: string, archiveChatId: string): Promise<{ groupId: string; groupWid: string; managementMode: string } | undefined>;
   currentMembers(scopeId: string): Promise<readonly string[]>;
   deliveryChatId(identityId: string): Promise<string | undefined>;

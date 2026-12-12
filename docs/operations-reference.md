@@ -691,6 +691,12 @@ The separate archive reader `/v1/internal/topomare-chatarchive/read` requires
 `TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID` with audience `wabp-chatarchive`,
 explicit `TOPOMARE_CHATARCHIVE_SCOPE_IDS`, and canonical HTTPS
 `TOPOMARE_CHATARCHIVE_PUBLIC_URL` (normally `https://chatarchive.topomare.de`).
+For crew failover, configure the same archive allowlist, machine client, issuer,
+URL and Workspace Connector installation on the employer and its standby.
+The standby serves the employer’s archive with the employer’s scope settings,
+membership and moderation rules. The crew relay can use the `chat-archive` role
+or the existing Topomare `login-codes` listener carrying the archive path.
+Sticker actions use the selected bot’s Sticker Thief settings and delivery rules.
 Apply the additive archive migration before activation. Startup backfills durable
 scope provenance from existing links and audit evidence; unresolved chats remain
 inaccessible through the web reader. Current membership is checked against
