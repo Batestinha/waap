@@ -28,7 +28,7 @@ import type { EventAnnouncementInput, EventAnnouncementStatus } from '../../../p
 import { flowOutputSchema } from '../../../packages/plugin-sdk/src/flow-output';
 import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema, validateFlowForm, type FlowFormAnswers } from '../../../packages/plugin-sdk/src/flow-form';
 import { resolveFlowFormSubmission } from '../../../packages/plugin-sdk/src/flow-input';
-import { nativeFlowPrompt, type HostFlowPromptInput } from './nativeFlowPrompt';
+import { NATIVE_BUTTON_CHOICE_LIMIT, nativeFlowPrompt, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { isDeepStrictEqual } from 'node:util';
 import { workflowDigest, type WorkflowActionResult, type WorkflowPrincipal } from '../../platform/workflows/contracts';
 import { PrismaWorkflowRunStore } from '../../platform/workflows/store';
@@ -772,7 +772,6 @@ export class FlowEngine {
     const currentStep = definition.steps[candidate.stepId];
     const checkpoint = state.navigationStack?.at(-1);
     return !currentStep
-      || flowStepForState(currentStep, state).kind !== 'choice'
       || !checkpoint
       || !definition.steps[checkpoint.stepId];
   }
@@ -2468,7 +2467,6 @@ export class FlowEngine {
     if (
       state.currentStepId !== lock.stepId
       || !rawCurrentStep
-      || flowStepForState(rawCurrentStep, state).kind !== 'choice'
       || currentDelivery?.deliveryKey !== deliveryKey
       || currentDelivery.status !== 'delivered'
     ) {
@@ -3031,19 +3029,19 @@ export class FlowEngine {
             if (acknowledged.count !== 1) {
               throw new BackNavigationConflictError();
             }
-          } else if (currentStep && deliveryUsesManagedPrompt(currentStep, expectedState)) {
+          } else if (currentStep && currentDelivery?.deliveryKey) {
             const acknowledged = await transaction.flowPrompt.updateMany({
               where: {
                 flowSessionId: session.id,
                 stepId: expectedState.currentStepId,
-                deliveryKey: currentDelivery!.deliveryKey,
+                deliveryKey: currentDelivery.deliveryKey,
                 status: {
                   in: [FlowPromptStatus.PENDING_DELIVERY, FlowPromptStatus.OPEN]
                 }
               },
               data: { status: FlowPromptStatus.CANCELLED }
             });
-            if (acknowledged.count !== 1) {
+            if (deliveryUsesManagedPrompt(currentStep, expectedState) && acknowledged.count !== 1) {
               throw new BackNavigationConflictError();
             }
           }
@@ -3709,8 +3707,12 @@ export class FlowEngine {
       // once per delivery, so a retried delivery sends the same thing.
       const deliveryKey = dispatchingState.promptDelivery!.deliveryKey;
       if (step.kind === 'choice' && !recordedFormBundle(dispatchingState, deliveryKey)) {
+        const displayed = flowStepForState(step, dispatchingState);
+        const needsForm = (displayed.maxSelections ?? 1) > 1 ||
+          flowPromptOptionsForStep(displayed, dispatchingState, definition.t).length > NATIVE_BUTTON_CHOICE_LIMIT;
         // A prompt that may fall back to a group cannot be a form, which only private chats show.
-        const planned = canUseNative && nativeControls.form && !flowPrivateDeliveryFallback(dispatchingState)
+        const planned = canUseNative && nativeControls.form && needsForm && !canNavigateBack(dispatchingState) &&
+          !flowPrivateDeliveryFallback(dispatchingState)
           ? await planFormBundle(definition, dispatchingState).catch(() => undefined) : undefined;
         const sendable = planned && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'form', fields: planned.fields },
           question: definition.t('core.flow.native.formBody'), options: [], t: definition.t });
@@ -3944,7 +3946,9 @@ export class FlowEngine {
     const deliveryKey = promptDelivery?.deliveryKey;
     const nativeConfirm = step.kind === 'confirmation' && promptDelivery?.confirmationMode === 'tap';
     const bundle = step.kind === 'choice' ? currentFormBundle(state, deliveryKey) : undefined;
-    if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native') {
+    const textWithBack = step.kind !== 'choice' && step.kind !== 'form' && canNavigateBack(state) &&
+      Boolean(transport.sendNativePrompt) && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId) && !assistantFlowOwner(state.data);
+    if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native' || textWithBack) {
       const privateDeliveryFallback = flowPrivateDeliveryFallback(state);
       const questionSendOptions: SendTextOptions | undefined = promptSendOptions || deliveryKey
         ? {
@@ -3970,13 +3974,15 @@ export class FlowEngine {
         ...(nativeConfirm ? { nativeSpec: { kind: 'confirm' as const } } : {}),
         ...(draft?.mode === 'native' ? { nativeSpec: { kind: 'form' as const, fields: draft.fields } } : {}),
         ...(step.kind === 'choice' && promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText, prefaceMentions: promptDelivery.prefaceMentions } : {}),
-        options: nativeConfirm ? [{ id: 'confirm', label: definition.t('core.flow.native.confirm') }]
+        options: nativeConfirm ? [{ id: 'confirm', label: definition.t('core.flow.native.confirm') },
+          ...(canNavigateBack(state) ? [backFlowPromptOption(definition.t)] : [])]
           : draft?.mode === 'native' || bundle ? [{ id: 'submit', label: definition.t('core.flow.native.submit') }]
+          : textWithBack ? [backFlowPromptOption(definition.t)]
           : flowPromptOptionsForStep(step, state, definition.t),
         recipientWids: [session.chatId],
         ...(questionSendOptions ? { questionSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
-        ...(step.kind === 'choice' && privateDeliveryFallback ? { privateDeliveryFallback } : {}),
+        ...((step.kind === 'choice' || textWithBack) && !nativeConfirm && privateDeliveryFallback ? { privateDeliveryFallback } : {}),
         eligibleVoterIdentityIds: [session.identityId],
         selectionRule: !bundle && (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
         minSelections: bundle ? 1 : step.navigation?.skip && (step.maxSelections ?? 1) === 1 ? 1 : step.minSelections,
@@ -4563,16 +4569,20 @@ function flowPromptOptionsForStep(
     ...(step.navigation?.skip ? [{ id: FLOW_NAVIGATION_OPTION_IDS.skip, label: t('core.flow.skipChoice'), control: 'skip' as const, replyAliases: ['/skip'], exclusive: true as const, suppressLockNotice: true as const }] : [])
   ];
   if (step.kind !== 'choice' || !canNavigateBack(state)) return [...businessOptions, ...controls];
-  const backOption = {
+  const backOption = backFlowPromptOption(t);
+  return step.backOptionPosition === 'last'
+    ? [...businessOptions, ...controls, backOption]
+    : [backOption, ...businessOptions, ...controls];
+}
+
+function backFlowPromptOption(t: TranslateFn) {
+  return {
     id: FLOW_PROMPT_BACK_OPTION_ID,
     label: t('core.flow.backChoice'),
     control: 'back' as const,
     exclusive: true as const,
     suppressLockNotice: true as const
   };
-  return step.backOptionPosition === 'last'
-    ? [...businessOptions, ...controls, backOption]
-    : [backOption, ...businessOptions, ...controls];
 }
 
 /**

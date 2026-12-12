@@ -86,8 +86,8 @@ describe('native flow presentation and shared reducer', () => {
   it.each([
     [1, 'buttons'],
     [3, 'buttons'],
-    [4, 'list'],
-    [10, 'list'],
+    [4, 'inline-form'],
+    [10, 'inline-form'],
     [11, undefined]
   ] as const)('presents %i visible options', (count, kind) => {
     const options = Array.from({ length: count }, (_, i) => ({
@@ -99,18 +99,18 @@ describe('native flow presentation and shared reducer', () => {
     expect(nativeFlowPrompt({ binding: 'any-account', options, question: 'Choose', t })?.prompt.kind).toBe(kind);
     expect(nativeFlowPrompt({ options, question: 'Choose', t })).toBeUndefined();
   });
-  it('never offers an answer WhatsApp would cut off as a button or a list row', () => {
+  it('uses full labels when they fit and numbers every button when one label is too long', () => {
     const choice = (...labels: string[]) => labels.map((label, i) => ({ id: 'option-' + i, number: i + 1, label }));
-    const kind = (options: ReturnType<typeof choice>) => nativeFlowPrompt({ binding: 'lab', options, question: 'Como devo criar este evento?', t })?.prompt.kind;
-    // 20 characters fit a button; Event Manager's 27- and 45-character answers do not.
-    expect(kind(choice('Saltar a sondagem já', 'Voltar atrás'))).toBe('buttons');
-    expect(kind(choice('Criar uma sondagem primeiro', 'Saltar a sondagem e criar diretamente o grupo', 'Voltar atrás'))).toBeUndefined();
-    // 24 characters fit a list row, 25 do not.
-    const rows = ['Um', 'Dois', 'Três'];
-    expect(kind(choice(...rows, 'Vinte e quatro caractere'))).toBe('list');
-    expect(kind(choice(...rows, 'Vinte e cinco caracteres!'))).toBeUndefined();
-    // A confirmation whose button label doesn't fit is asked with a typed CONFIRM instead.
-    expect(nativeFlowPrompt({ binding: 'lab', spec: { kind: 'confirm' }, options: choice('Confirmar e criar o evento agora'), question: 'Criar?', t })).toBeUndefined();
+    const render = (options: ReturnType<typeof choice>) => nativeFlowPrompt({ binding: 'lab', options, question: 'Como devo criar este evento?', t });
+    expect(render(choice('Saltar a sondagem já', 'Voltar atrás'))?.prompt).toMatchObject({
+      kind: 'buttons', choices: [{ title: 'Saltar a sondagem já' }, { title: 'Voltar atrás' }]
+    });
+    const numbered = render(choice('Criar uma sondagem primeiro', 'Saltar a sondagem e criar diretamente o grupo', 'Voltar atrás'))!;
+    expect(numbered.prompt).toMatchObject({
+      kind: 'buttons', choices: [{ title: '1' }, { title: '2' }, { title: '3' }],
+      body: 'Como devo criar este evento?\n1. Criar uma sondagem primeiro\n2. Saltar a sondagem e criar diretamente o grupo\n3. Voltar atrás'
+    });
+    expect(nativeReplySelection(numbered, incoming('123@lid', 'parent', 'w3'))).toEqual({ optionId: 'option-2' });
   });
 
   it('uses the offered ID on Android template replies and rejects IDs outside the prompt', () => {
@@ -124,6 +124,21 @@ describe('native flow presentation and shared reducer', () => {
       optionId: 'domain-value'
     });
     expect(nativeReplySelection(content, incoming('123@lid', 'parent', 'unknown'))).toBeUndefined();
+  });
+  it('maps a multiple-choice form to the original values and rejects duplicate or unknown choices', () => {
+    const form = nativeFlowPrompt({
+      binding: 'lab', multiple: true, deliveryKey: 'menu-1', question: 'Choose', t,
+      options: ['first', 'second', 'third'].map((id, index) => ({ id, label: id, number: index + 1 }))
+    })!;
+    if (form.prompt.kind !== 'inline-form') throw new Error('Expected an inline form');
+    const field = form.prompt.fields[0]!;
+    expect(field.multiple).toBe(true);
+    const reply = (choices: string[]) => ({ ...typed('123@lid', ''), nativeContent: {
+      kind: 'form-response' as const, form: 'form_message', answers: { [field.id]: choices }
+    } });
+    expect(nativeReplySelection(form, reply(['w2', 'w3']))).toEqual({ optionId: 'second', additionalOptionIds: ['third'] });
+    expect(nativeReplySelection(form, reply(['w2', 'w2']))).toBeUndefined();
+    expect(nativeReplySelection(form, reply(['w9']))).toBeUndefined();
   });
   it('records the same complete form for native, conversational and preview branches', () => {
     const draft: FlowState = {
@@ -475,13 +490,13 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await engine.handleFlowInput(typed(peer, '/back'), '/back');
     expect(await session()).toMatchObject({ currentStepId: 'name' });
   });
-  it('keeps a native list open when the person types something else: the usual correction, and later questions stay native', async () => {
+  it('keeps an inline choice form open after unrelated text and still accepts a typed choice', async () => {
     const def: FlowDefinition = {
-      t, flowType: binding + '-typed-list', initialStepId: 'pick', context: 'private', timeoutMinutes: 10,
+      t, flowType: binding + '-typed-menu', initialStepId: 'pick', context: 'private', timeoutMinutes: 10,
       steps: {
         pick: { id: 'pick', kind: 'choice', prompt: 'Pick', nextStepId: 'next',
           options: ['a', 'b', 'c', 'd'].map(value => ({ label: value.toUpperCase(), value })) },
-        // Its wording depends on the pick, so no form can predict it: the list goes alone.
+        // Its wording depends on the pick, so only the first question goes in the form.
         next: { id: 'next', kind: 'choice', prompt: 'Next', nextStepId: 'done',
           promptForState: state => `Next after ${String(state.data.pick)}`,
           options: [{ label: 'E', value: 'e' }, { label: 'F', value: 'f' }] },
@@ -497,11 +512,11 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     });
     await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
     const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
-    expect(sent.map(({ kind }) => kind)).toEqual(['list']);
+    expect(sent.map(({ kind }) => kind)).toEqual(['inline-form']);
     const prompt = await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'pick' } });
     const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
 
-    // Someone in the chat asked whether the list shows; the answer to them is not a choice.
+    // Unrelated conversation should leave the choice form open.
     const before = transport.sentMessages.length;
     await engine.handleFlowInput(typed(peer, 'Ya'), 'Ya');
     const replies = transport.sentMessages.slice(before);
@@ -513,7 +528,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     // A typed answer still counts, and the next question is native again.
     await engine.handleFlowInput(typed(peer, '2'), '2');
     expect(await session()).toMatchObject({ currentStepId: 'next', data: { pick: ['b'] } });
-    expect(sent.map(({ kind }) => kind)).toEqual(['list', 'buttons']);
+    expect(sent.map(({ kind }) => kind)).toEqual(['inline-form', 'buttons']);
     // Back is the first button, so F is the third.
     const tap = await manager.observeNativeReply(incoming(peer, sent[1]!.parent, 'w3'), transport);
     expect(tap).toMatchObject({ handled: true, locked: true });
@@ -598,7 +613,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
   }) as unknown as NormalizedMessage;
   async function startCapturing(def: FlowDefinition) {
     engine.register(def);
-    const sent: Array<{ prompt: { kind: string; fields?: unknown[] }; parent: string }> = [];
+    const sent: Array<{ prompt: import('../src/platform/whatsappControls/nativePrompts').NativePrompt; parent: string }> = [];
     transport.sendNativePrompt.mockReset().mockImplementation(async (chat, prompt, key) => {
       const parent = nativeFlowStanza(key);
       sent.push({ prompt, parent });
@@ -614,9 +629,26 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     };
     return { flowSessionId, sent, state, answer };
   }
+  it('offers Back on a text step and leaves a typed numeric answer to that step', async () => {
+    const run = await startCapturing({
+      t, flowType: binding + '-text-back', initialStepId: 'pick', context: 'private', timeoutMinutes: 10,
+      steps: {
+        pick: pick('pick', ['a', 'b'], 'answer'),
+        answer: { id: 'answer', kind: 'text', prompt: 'Type a reference', nextStepId: 'done' },
+        done: { id: 'done', kind: 'text', prompt: 'Done' }
+      }
+    });
+    await run.answer(incoming(peer, run.sent[0]!.parent, 'w1'));
+    expect(run.sent[1]!.prompt).toMatchObject({ kind: 'buttons', choices: [{ id: 'w1', title: 'core.flow.backChoice' }] });
+    await run.answer(incoming(peer, run.sent[1]!.parent, 'w1'));
+    expect(await run.state()).toMatchObject({ currentStepId: 'pick' });
+    await run.answer(incoming(peer, run.sent[2]!.parent, 'w2'));
+    await engine.handleFlowInput(typed(peer, '1'), '1');
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { pick: ['b'], answer: '1' } });
+  });
   const bundled = (flowType: string): FlowDefinition => ({
     t, flowType: binding + flowType, initialStepId: 'span', context: 'private', timeoutMinutes: 10,
-    steps: { span: pick('span', ['day', 'multi'], 'place'), place: pick('place', ['a', 'b', 'c'], 'done'), done: { id: 'done', kind: 'text', prompt: 'Done' } }
+    steps: { span: pick('span', ['day', 'multi', 'week', 'month'], 'place'), place: pick('place', ['a', 'b', 'c'], 'done'), done: { id: 'done', kind: 'text', prompt: 'Done' } }
   });
   it('sends choice questions every answer leads to as one native form, and applies it like separate taps', async () => {
     const run = await startCapturing(bundled('-bundle'));
@@ -658,12 +690,15 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     const run = await startCapturing(bundled('-bundle-partial'));
     await run.answer(formReply(run.sent[0]!.parent, { f2: 'c1' }));
     expect(await run.state()).toMatchObject({ currentStepId: 'span', data: { __coreAskAlone: ['span', 'place'] } });
-    expect(run.sent.map(({ prompt }) => prompt.kind)).toEqual(['inline-form', 'buttons']);
-    await run.answer(incoming(peer, run.sent[1]!.parent, 'w1'));
-    // Asked alone, place also offers Back: four choices make a list, Back first.
-    expect(run.sent.map(({ prompt }) => prompt.kind)).toEqual(['inline-form', 'buttons', 'list']);
-    await run.answer({ ...incoming(peer, run.sent[2]!.parent, 'w3'),
-      payload: { version: 1, kind: 'interactive_response', response: { controlType: 'list', selectedId: 'w3' } } } as NormalizedMessage);
+    expect(run.sent.map(({ prompt }) => prompt.kind)).toEqual(['inline-form', 'inline-form']);
+    const span = run.sent[1]!.prompt;
+    if (span.kind !== 'inline-form') throw new Error('Expected the span choice form');
+    await run.answer(formReply(run.sent[1]!.parent, { [span.fields[0]!.id]: 'w1' }));
+    // The second form has four choices, with Back first.
+    const place = run.sent[2]!.prompt;
+    if (place.kind !== 'inline-form') throw new Error('Expected the place choice form');
+    expect(place.fields[0]!.choices[0]!.title).toBe('core.flow.backChoice');
+    await run.answer(formReply(run.sent[2]!.parent, { [place.fields[0]!.id]: 'w3' }));
     expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { span: ['day'], place: ['b'] } });
   });
   it('keeps an engine form open when the person types something else, and still applies the form', async () => {

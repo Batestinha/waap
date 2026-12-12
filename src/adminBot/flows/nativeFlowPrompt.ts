@@ -44,12 +44,8 @@ export function nativeFlowStanza(key: string): string {
  */
 export const FORM_SKIP_CHOICE_ID = 'skip-question';
 
-/**
- * WhatsApp shows a reply button's label in at most 20 characters and a list row's title in at most 24, and cuts a
- * longer one off. These are WhatsApp's own limits for interactive buttons and lists.
- */
 export const NATIVE_BUTTON_LABEL_LIMIT = 20;
-export const NATIVE_LIST_ROW_LIMIT = 24;
+export const NATIVE_BUTTON_CHOICE_LIMIT = 3;
 
 function labelLength(label: string): number {
   return [...label.trim()].length;
@@ -70,6 +66,8 @@ export function nativeFlowPrompt(input: {
   question: string;
   spec?: FlowPresentationSpec | undefined;
   t: TranslateFn;
+  multiple?: boolean | undefined;
+  deliveryKey?: string | undefined;
 }): NativeFlowContent | undefined {
   if (!input.binding || !input.question.trim()) return;
   const { spec, options, t } = input;
@@ -95,15 +93,15 @@ export function nativeFlowPrompt(input: {
       return { prompt: parsed.data, optionIds: options.map((o) => o.id) };
     return;
   }
-  const kind = spec?.kind === 'form' ? 'inline-form' : options.length <= 3 ? 'buttons' : 'list';
-  // An answer WhatsApp would cut off is never offered as a button or a list row: the question is asked the way it is
-  // without native controls, where a poll shows every answer in full.
-  const limit = kind === 'buttons' ? NATIVE_BUTTON_LABEL_LIMIT : NATIVE_LIST_ROW_LIMIT;
-  if (kind !== 'inline-form' && options.some((option) => labelLength(option.label) > limit)) return;
+  const choiceForm = !spec && (input.multiple || options.length > NATIVE_BUTTON_CHOICE_LIMIT);
+  const kind = spec?.kind === 'form' || choiceForm ? 'inline-form' : 'buttons';
+  const numbered = kind === 'buttons' && options.some((option) => labelLength(option.label) > NATIVE_BUTTON_LABEL_LIMIT);
   const title = t('core.flow.native.choose');
-  const descriptions = options.filter((o) => o.description).map((o) => o.label + ' — ' + o.description);
-  const body = [input.question, ...descriptions].join('\n');
-  const choices = options.map((o, i) => ({ id: 'w' + (i + 1), title: o.label }));
+  const details = numbered
+    ? options.map(o => `${o.number}. ${o.label}${o.description ? ' — ' + o.description : ''}`)
+    : options.filter(o => o.description).map(o => o.label + ' — ' + o.description);
+  const body = [input.question, ...details].join('\n');
+  const choices = options.map((o, i) => ({ id: 'w' + (i + 1), title: numbered ? String(o.number) : o.label }));
   const common = { title, body };
   const proposal =
     spec?.kind === 'form'
@@ -116,7 +114,12 @@ export function nativeFlowPrompt(input: {
             choices: required ? field.choices : [...field.choices, { id: FORM_SKIP_CHOICE_ID, title: t('core.flow.skipChoice') }]
           }))
         }
-      : { ...common, kind, format: 'native', choices, ...(kind === 'list' ? { openLabel: title } : {}) };
+      : choiceForm
+        ? { ...common, kind, fields: [{
+          id: 'choice-' + nativeFlowStanza(input.deliveryKey ?? input.question),
+          label: title, multiple: Boolean(input.multiple), customAnswer: false, choices
+        }] }
+        : { ...common, kind, format: 'native', choices };
   // A field that can't show its Skip choice (ten choices already, or one using its ID) is asked as text instead.
   if (spec?.kind === 'form' && spec.fields.some((field) => !field.required
     && (field.choices.length >= 10 || field.choices.some((choice) => choice.id === FORM_SKIP_CHOICE_ID)))) return;
@@ -135,6 +138,7 @@ export const savedFlowReply = z
     voterWid: z.string(),
     voterIdentityId: z.string(),
     optionId: z.string(),
+    additionalOptionIds: z.array(z.string()).optional(),
     answers: z.record(z.union([z.string(), z.array(z.string())])).optional()
   })
   .strict();
@@ -157,6 +161,19 @@ export function nativeReplySelection(content: NativeFlowContent, incoming: Norma
         answers[field.id] = value;
     }
     return { optionId: content.optionIds[0]!, answers };
+  }
+  if (content.prompt.kind === 'inline-form') {
+    const response = incoming.nativeContent;
+    if (response?.kind !== 'form-response' || response.form !== 'form_message' || content.prompt.fields.length !== 1) return;
+    const field = content.prompt.fields[0]!;
+    if (Object.keys(response.answers).length !== 1) return;
+    const raw = response.answers[field.id];
+    const ids = typeof raw === 'string' ? [raw] : raw;
+    if (!Array.isArray(ids) || !ids.length || (!field.multiple && ids.length !== 1) || new Set(ids).size !== ids.length) return;
+    const selected = ids.map(id => field.choices.findIndex(choice => choice.id === id));
+    if (selected.some(index => index < 0 || !content.optionIds[index])) return;
+    const [optionId, ...additionalOptionIds] = selected.map(index => content.optionIds[index]!);
+    return { optionId: optionId!, ...(additionalOptionIds.length ? { additionalOptionIds } : {}) };
   }
   const response = incoming.payload;
   if (response?.kind !== 'interactive_response') return;

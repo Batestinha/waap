@@ -6,15 +6,17 @@ WABP core API 0.3.65 and plugin SDK 0.3.76 add native presentations to the exist
 
 The engine sends a native control whenever the chat, the question and a connected provider allow it, and otherwise uses the paths in the table below. Native sends follow the selected account's message pacing settings.
 
-An operator can turn each control type off for an account on its **Delivery** settings page, under **Native WhatsApp controls**: buttons, lists, forms, picture cards, the confirm button and event cards. All are on by default. Turning one off changes only how things look: the engine asks the same question as a poll, as numbered text, one question at a time, or with a typed `CONFIRM`, and announces events as text.
+An operator can turn native control types off for an account on its **Delivery** settings page under **Native WhatsApp controls**. FlowEngine leaves lists disabled while iOS and WhatsApp Web qualification is pending.
 
 | What the plugin asks | How WABP presents it |
 |---|---|
-| One private choice | Buttons for one to three visible options, a list for four to ten. Back, Keep and Skip count toward those totals. Buttons need every label within 20 characters and list rows within 24, which is what WhatsApp shows before cutting a label off. A question with a longer answer is asked as a poll, which shows each answer in full, or as numbered text. Other sizes and unsupported content follow the existing presentation policy. |
+| One private choice | Reply buttons for one to three visible options. Back, Keep and Skip count toward the total. If any label exceeds 20 characters, the prompt shows the full numbered choices and every button shows just its number. Four to ten options use an inline form. Polls remain the fallback where supported. |
 | Several private choice questions in a row | One native form, when every possible answer leads to the same next question and that question reads the same whatever was answered. See [Engine-chosen forms](#engine-chosen-forms). |
-| A choice that also accepts the person's own words | Buttons for one to three options whose labels fit (20 characters), with a line saying they may type their own answer. With more options, or a longer label, it is asked as text, since WhatsApp Web can't show lists. |
-| Multiple selections, group menus, explicit text or actual polls | The engine uses its existing input and delivery paths. |
-| Formal confirmation | One Confirm button wherever it can be sent; a typed `CONFIRM` always works too. Otherwise the person types `CONFIRM`. `confirmationMode` is deprecated and ignored. |
+| A choice that also accepts the person's own words | The same reply buttons or inline form for the options. The person can still type their own answer. |
+| Multiple selections | An inline form where supported, with numbered text as the fallback. |
+| Group menus, explicit text or actual polls | The engine uses the existing delivery paths for these prompts. |
+| Private text question with a previous step | A Back button alongside the question wherever supported. Typed answers and `/back` still work. |
+| Formal confirmation | Confirm and, when available, Back. The person can also type `CONFIRM`. `confirmationMode` is deprecated and ignored. |
 | Form | The recipient gets a native ChoicePicker form. If no connected provider can send it, the flow asks for the same fields in order. |
 | Options with pictures | Give every option an `imageId` (and optionally a `description`): two to ten such options appear as a carousel, one card per option. Each `imageId` is the message ID of an image in the destination chat: one the bot sent there in the last 30 days (WABP keeps its media reference in `wabp_sent_images`), or any other image there that the bot's session or its primary device still holds (the bot asks the primary device for images it hasn't seen since it last started). Otherwise the ordinary choice menu runs. `step.carousel` still works but is deprecated. |
 
@@ -28,7 +30,7 @@ A choice menu freezes its offered IDs, original values and destination before di
 
 ## Engine-chosen forms
 
-When a private flow reaches a choice question, the engine looks ahead before sending it. It tries the possible answers to that question (each option, and for a multiple choice also all options together), then to each following one, and adds the next question to a single native form only if all those answers lead to it and it reads the same under each of them. It stops at a question with pictures, mentions or more than ten choices (counting Skip and Keep), after twenty questions, and wherever the next question depends on what was answered. Two or more questions are sent as one form; otherwise the question is asked as usual.
+When the first private choice needs an inline form and Back is unavailable, the engine can include following questions that have the same wording and choices for every possible answer. It stops at a question with pictures, mentions or more than ten choices (counting Skip and Keep), after twenty questions, or when the next question depends on an answer. Once Back is available, a choice that needs an inline form gets its own picker with Back included.
 
 On submit, the engine applies the answers in order exactly as separate taps would be applied, with the same values, navigation checkpoints and Back history. Before each answer it checks that the flow is at that question and that the question still reads as it was shown. A question offering Skip or Keep shows each as a choice, labelled as when it's asked on its own (Keep names the current answer), and picking one applies it exactly as tapping it would. An empty field means Skip where the question offers it. At the first missing or changed answer the engine keeps what it applied and asks the rest one question at a time, for the rest of the session. Every answer used was therefore given to exactly the question the flow would have asked at that moment.
 
