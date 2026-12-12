@@ -538,8 +538,9 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
     const first = (await session()).promptDelivery!.deliveryKey;
 
+    const beforeFormText = transport.sentMessages.length;
     await engine.handleFlowInput(typed(peer, 'A please'), 'A please');
-    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: 'core.flow.native.formHelp' } });
+    expect(transport.sentMessages.slice(beforeFormText)).toEqual([]);
     expect(await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'survey' } })).toMatchObject({ status: 'OPEN' });
     const state = await session();
     expect(state).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'native' }, promptDelivery: { deliveryKey: first } });
@@ -556,8 +557,9 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(await session()).toMatchObject({ currentStepId: 'confirmation', promptDelivery: { confirmationMode: 'tap' } });
     expect(sent.map(({ kind }) => kind)).toEqual(['inline-form', 'buttons']);
 
+    const beforeConfirmationText = transport.sentMessages.length;
     await engine.handleFlowInput(typed(peer, 'ok'), 'ok');
-    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: 'core.flow.native.confirmHelpWithBack' } });
+    expect(transport.sentMessages.slice(beforeConfirmationText)).toEqual([]);
     expect(await session()).toMatchObject({ currentStepId: 'confirmation', promptDelivery: { confirmationMode: 'tap' } });
     await engine.handleFlowInput(typed(peer, 'CONFIRM'), 'CONFIRM');
     expect(await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).toMatchObject({ status: 'COMPLETED' });
@@ -671,7 +673,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     const before = transport.sentMessages.length;
     await engine.handleFlowInput(typed(peer, 'Ya'), 'Ya');
     expect(transport.sentMessages.slice(before)).toEqual([expect.objectContaining({ kind: 'text',
-      payload: expect.objectContaining({ text: 'core.flow.choice.unrecognized\n\ncore.flow.native.formHelp' }) })]);
+      payload: expect.objectContaining({ text: 'core.flow.choice.unrecognized' }) })]);
     expect(await db.flowPrompt.findUniqueOrThrow({ where: { id: prompt.id } })).toMatchObject({ status: 'OPEN' });
     expect((await run.state()).data.__coreTypedOnly).toBeUndefined();
     expect(run.sent.map(({ prompt }) => prompt.kind)).toEqual(['inline-form']);

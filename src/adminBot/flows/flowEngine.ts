@@ -3,7 +3,7 @@ import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/t
 import { canNavigateBack, resolveFlowStepInput, resolveFlowStepInputForEngine, resolveFlowMenuStep, isSymbolOnlyFlowInput, resolveChoiceControlInput, recordStepAndAdvance, preserveInitialPromptDelivery, nextStepIdFor, flowValueKey, continueToStep, flowStepForState, isFlowCancelCommand, isFlowBackCommand } from '../../../packages/plugin-sdk/src/flow-input';
 import type { FlowChoiceHelp } from './flowChoiceHelp';
 export { resolveFlowStepInput } from '../../../packages/plugin-sdk/src/flow-input';
-import { FLOW_NAVIGATION_OPTION_IDS, flowNavigationInput, flowNavigationHelp, flowSavedAnswer, initializeFlowNavigationData } from '../../../packages/plugin-sdk/src/flow-input';
+import { FLOW_NAVIGATION_OPTION_IDS, flowNavigationInput, flowSavedAnswer, initializeFlowNavigationData } from '../../../packages/plugin-sdk/src/flow-input';
 import type { FlowPromptLockHandler, FlowPromptLockHandlerOptions, FlowSessionSnapshot, FlowDefinitionResolverRegistration, FlowStartResult, FlowStartOrigin, FlowStartOptions, FlowStartInput, FlowPrivateContinuationStartInput, FlowIdentityStartInput, FlowIdentityStartInspection } from '../../../packages/plugin-sdk/src/flow-engine';
 export type { FlowPromptLockHandler, FlowPromptLockHandlerOptions, FlowSessionSnapshot, FlowDefinitionResolverRegistration, FlowStartResult, FlowStartOrigin, FlowStartOptions, FlowStartInput, FlowPrivateContinuationStartInput, FlowIdentityStartInput, FlowIdentityStartInspection } from '../../../packages/plugin-sdk/src/flow-engine';
 import {
@@ -1005,7 +1005,7 @@ export class FlowEngine {
       const step = flowStepForState(rawStep, state);
       if (step.kind === 'choice') continue;
       inputs.push({ id: session.id, type: 'session', purpose: session.flowType, stepId: step.id,
-        kind: step.kind, question: state.formDraft ? formFieldPrompt(state.formDraft, definition.t) : [step.promptForState?.(state) ?? step.prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n'),
+        kind: step.kind, question: state.formDraft ? formFieldPrompt(state.formDraft, definition.t) : step.promptForState?.(state) ?? step.prompt,
         ...(state.formDraft ? { fields: state.formDraft.fields } : {}),
         options: [], minSelections: 1, maxSelections: 1, revision: workflowDigest(state) });
     }
@@ -1952,11 +1952,8 @@ export class FlowEngine {
     if (!rawStep) {
       throw new Error(`Flow ${input.definition.flowType} has no start step ${startStepId}`);
     }
-    const initialPromptT = input.initialPromptTranslator ?? input.definition.t;
     const callerPromptPreface = nonBlankExactText(input.initialPromptPreface);
-    const initialPromptPreface = rawStep.kind === 'choice'
-      ? choiceFlowStartPreface(initialPromptT('core.flow.startHelp'), callerPromptPreface)
-      : callerPromptPreface;
+    const initialPromptPreface = callerPromptPreface;
     if (
       initialPromptPreface
       && rawStep.kind !== 'choice'
@@ -2347,14 +2344,11 @@ export class FlowEngine {
     }
     // A native form or tap confirmation stays open whatever the person types, who may well be talking to someone else
     // in the chat. A form never submits from text, and a confirmation still takes a typed CONFIRM; any other reply
-    // that isn't /cancel or /back only points to the control.
+    // that isn't /cancel or /back is ignored.
     const typedCommand = input.trim().toLowerCase();
     const nativeForm = step?.kind === 'form' && state.formDraft?.stepId === step.id && state.formDraft.mode === 'native';
     const tapConfirmation = step?.kind === 'confirmation' && currentStepPromptDelivery(state)?.confirmationMode === 'tap' && input.trim() !== 'CONFIRM';
     if ((nativeForm || tapConfirmation) && !isFlowCancelCommand(typedCommand) && !isFlowBackCommand(typedCommand)) {
-      const hint = nativeForm ? 'core.flow.native.formHelp'
-        : canNavigateBack(state) ? 'core.flow.native.confirmHelpWithBack' : 'core.flow.native.confirmHelp';
-      await this.applyFlowResolution(session, definition, state, { status: 'error', state, reply: definition.t(hint) });
       return;
     }
 
@@ -3938,10 +3932,7 @@ export class FlowEngine {
     const message = frozenMessage ?? await step.promptMessageForState?.(state);
     const question = message?.text ?? step.promptForState?.(state) ?? step.prompt;
     const draft = step.kind === 'form' ? state.formDraft : undefined;
-    const confirmTap = step.kind === 'confirmation' && currentStepPromptDelivery(state)?.confirmationMode === 'tap';
-    const prompt = draft?.mode === 'text' ? [question, formFieldPrompt(draft, definition.t)].join('\n\n')
-      : confirmTap ? [question, definition.t(canNavigateBack(state) ? 'core.flow.native.confirmHelpWithBack' : 'core.flow.native.confirmHelp')].join('\n\n')
-      : question;
+    const prompt = draft?.mode === 'text' ? [question, formFieldPrompt(draft, definition.t)].join('\n\n') : question;
     const mentionedWids = [...new Set([...(step.mentionedWidsForState?.(state) ?? []), ...(message?.mentionedWids ?? [])])];
     const stepSendOptions = step.promptSendOptionsForState?.(state);
     const promptSendOptions = message?.inlineMentions || message?.mentionAll || message?.groupMentions?.length ? { ...stepSendOptions,
@@ -3974,7 +3965,7 @@ export class FlowEngine {
         }),
         subjectId: session.id,
         question: bundle ? definition.t('core.flow.native.formBody')
-          : step.kind === 'choice' ? [prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n') : prompt,
+          : prompt,
         ...(bundle ? { nativeSpec: { kind: 'form' as const, fields: bundle.fields } } : {}),
         ...(!bundle && step.kind === 'choice' && (step.carousel ?? optionImageCards(step, definition.t, state))
           ? { nativeSpec: { kind: 'carousel' as const, cards: step.carousel?.cards ?? optionImageCards(step, definition.t, state)! } } : {}),
@@ -4467,14 +4458,6 @@ function parseFlowInitialPromptDelivery(value: unknown): FlowInitialPromptDelive
 
 function nonBlankExactText(value: string | undefined): string | undefined {
   return value && value.trim() ? value : undefined;
-}
-
-function choiceFlowStartPreface(
-  startHelp: string,
-  callerPreface: string | undefined
-): string | undefined {
-  // A plugin's own translator may have no start help: the message never begins with blank lines.
-  return [startHelp, callerPreface].filter((part): part is string => Boolean(part?.trim())).join('\n\n') || undefined;
 }
 
 function flowStepPromptPurpose(flowType: string, stepId: string): string {
