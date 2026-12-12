@@ -844,6 +844,14 @@ export type OperatorConsolePageRenderer =
   | 'dovecote';
 
 
+export interface ReviewedPluginUpdate {
+  pluginId: string;
+  name: string;
+  from: string;
+  to: string;
+  exempt: boolean;
+}
+
 export interface PluginUpdateResult {
   mode: 'manual' | 'automatic';
   finishedAt: string;

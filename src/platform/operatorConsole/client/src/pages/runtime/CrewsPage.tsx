@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
-import { errorMessage, withQueryParams } from '../../api/client';
+import { ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { EntityRow, RowIcon, Section, StatusLabel } from '../../components/modern';
 import { ScopeTransferPage } from '../groups/ScopeTransferPage';
 import { CrewCoverage, type CoverageGap } from '../crew/CrewCoverage';
@@ -121,10 +121,18 @@ function RemoveMember(props: { crew: Crew; binding: Binding; onCancel: () => voi
       if (JSON.stringify(rosterIds(current)) !== JSON.stringify(rosterIds(crew))) {
         setCrew(current); setError('The roster changed. Review the new outcome before continuing.'); return;
       }
-      await runAction('crew.worker.remove', { crewId: crew.id, workerBindingId: id, reason: reason.trim(), confirm: true });
+      await runAction('crew.worker.remove', { crewId: crew.id, workerBindingId: id, expectedRoster: rosterIds(crew), reason: reason.trim(), confirm: true });
       props.onRemoved();
-    } catch (failure) { setError(errorMessage(failure)); }
-    finally { setBusy(false); }
+    } catch (failure) {
+      setError(errorMessage(failure));
+      if (failure instanceof ApiError && failure.status === 409) {
+        try {
+          const updated = (await runAction<Overview>('crew.overview', {})).crews.find(row => row.id === crew.id);
+          if (updated) setCrew(updated);
+          else setError('This crew no longer exists. Close this dialog and refresh the roster.');
+        } catch (readError) { setError(errorMessage(readError)); }
+      }
+    } finally { setBusy(false); }
   }
   return <Modal open title={`Remove ${nameOf(props.binding)} from this crew?`}
     okText={impact?.action ?? 'Remove'} okButtonProps={{ danger: true, disabled: !impact }}

@@ -1021,7 +1021,8 @@ function pluginsModule(): OperatorConsoleModule {
         z.object({ enabled: z.boolean() }).strict(),
         z.object({ pluginId: z.string().trim().min(1).max(200), exempt: z.boolean() }).strict()
       ]).parse(request.body)));
-      server.post('/api/v1/plugins/update-all', async (_request, reply) => reply.code(202).send(await deps.operations.updateAllPlugins()));
+      server.get('/api/v1/plugins/update-all', async () => deps.operations.previewPluginUpdates());
+      server.post('/api/v1/plugins/update-all', async (request, reply) => reply.code(202).send(await deps.operations.updateAllPlugins(request.body)));
       server.post('/api/v1/plugins/update', async (request) =>
         deps.operations.updatePlugin(pluginIdBodySchema.parse(request.body))
       );

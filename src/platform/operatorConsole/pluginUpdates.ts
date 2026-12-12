@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { compareSemver } from '../pluginRuntime/semver';
-import type { PluginUpdatePolicy, PluginUpdateResult } from './types';
+import type { PluginUpdatePolicy, PluginUpdateResult, ReviewedPluginUpdate } from './types';
 import type { StorePluginRow } from './pluginStoreService';
 
 const enabledKey = 'plugins.autoUpdate.enabled';
@@ -19,6 +19,24 @@ const resultSchema = z.object({
 export type CheckPluginUpdate = (id: string, version: string) => Promise<void>;
 
 class SkipUpdate extends Error {}
+
+const reviewSchema = z.object({
+  expectedUpdates: z.array(z.object({
+    pluginId: z.string().min(1), name: z.string().min(1), from: z.string().min(1),
+    to: z.string().min(1), exempt: z.boolean()
+  }).strict()).min(1)
+}).strict();
+
+export function requireReviewedUpdates(body: unknown): ReviewedPluginUpdate[] {
+  const review = reviewSchema.safeParse(body);
+  if (!review.success) throw Object.assign(new Error('Refresh the console and review updates before starting a batch.'), { statusCode: 428 });
+  return review.data.expectedUpdates;
+}
+
+function eligible(row: StorePluginRow) {
+  return row.installed && row.updateAvailable && row.latestCompatibleVersion &&
+    !row.removalPending && !row.supersededBy && row.installedSourceKind?.toUpperCase() !== 'BUNDLED';
+}
 
 // All console processes share this lock. PostgreSQL releases it if its owner disconnects.
 // Package lifecycle operations use their usual transactions and retain completed updates on retry.
@@ -93,24 +111,51 @@ export class PluginUpdates {
     }
   }
 
+  async preview(candidates: () => Promise<StorePluginRow[]>): Promise<ReviewedPluginUpdate[]> {
+    const rows = await candidates();
+    const { exemptPluginIds } = await this.policy();
+    return rows.filter(eligible).map(row => {
+      if (!row.installedVersion) throw new Error('Cannot review an update without the installed version.');
+      return { pluginId: row.pluginId, name: row.name || row.pluginId, from: row.installedVersion,
+        to: row.latestCompatibleVersion!, exempt: exemptPluginIds.includes(row.pluginId) };
+    }).sort((a, b) => a.pluginId.localeCompare(b.pluginId));
+  }
+
   async run(mode: PluginUpdateResult['mode'], candidates: () => Promise<StorePluginRow[]>,
     apply: (id: string, version: string, check: CheckPluginUpdate) => Promise<unknown>,
-    started?: () => void): Promise<PluginUpdateResult> {
+    started?: () => void, expected?: ReviewedPluginUpdate[]): Promise<PluginUpdateResult> {
     return withPluginUpdateLock(this.db, async assertHeld => {
+      // Reject before acknowledging the job or replacing the previous batch result.
+      let reviewed: ReviewedPluginUpdate[] | undefined;
+      if (mode === 'manual') {
+        const snapshot = requireReviewedUpdates({ expectedUpdates: expected });
+        reviewed = await this.preview(candidates);
+        if (JSON.stringify(reviewed) !== JSON.stringify(snapshot)) {
+          throw Object.assign(new Error('Available updates changed. Review the new list before continuing.'), { statusCode: 409 });
+        }
+        await assertHeld();
+      }
       started?.();
       const items: PluginUpdateResult['items'] = [];
       let failure: string | undefined;
       try {
         if (mode === 'manual' || await this.enabled()) {
-          const rows = (await candidates()).filter(row => row.installed && row.updateAvailable &&
-            !row.removalPending && !row.supersededBy && row.installedSourceKind?.toUpperCase() !== 'BUNDLED');
+          const rows = reviewed ?? (await candidates()).filter(eligible).map(row => ({
+            pluginId: row.pluginId, from: row.installedVersion, to: row.latestCompatibleVersion!
+          }));
           const check: CheckPluginUpdate = async (id, version) => {
             await assertHeld();
             if (mode === 'automatic') await this.checkAutomatic(id, version);
+            else {
+              const item = reviewed?.find(row => row.pluginId === id);
+              const current = await this.installed(id);
+              if (!item || item.to !== version || item.from !== current?.version || current.sourceKind.toUpperCase() === 'BUNDLED') {
+                throw new SkipUpdate('The installed package changed after review.');
+              }
+            }
           };
           for (const row of rows) {
-            const pluginId = row.pluginId, version = row.latestCompatibleVersion;
-            if (!version) continue;
+            const pluginId = row.pluginId, version = row.to;
             try {
               const installed = await this.installed(pluginId);
               if (!installed || compareSemver(installed.version, version) >= 0) {
