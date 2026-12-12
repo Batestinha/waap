@@ -106,6 +106,19 @@ describe('console-view.v1', () => {
       .toEqual({ ok: false, reason: expect.stringContaining('must be another field of this form') });
   });
 
+  it('accepts searchable selects with declared lookups and earlier dependencies', () => {
+    const form = (fields: unknown[]) => ({ kind: 'console-view.v1', blocks: [{ type: 'form', id: 'adoption', fields,
+      submit: { label: 'Save', endpoint: 'save' } }] });
+    const country = { key: 'country', label: 'Country', kind: 'select', lookup: { endpoint: 'choices', params: { question: 'country' } } };
+    const region = { key: 'region', label: 'Region', kind: 'select', lookup: { endpoint: 'choices', dependsOn: ['country'] } };
+    const declared = [...endpoints, 'choices'];
+    const parsed = parseConsoleView(form([country, region]), declared);
+    expect(parsed.ok && parsed.view.blocks[0]).toMatchObject({ fields: [country, region] });
+    expect(parseConsoleView(form([region, country]), declared).ok).toBe(false);
+    expect(parseConsoleView(form([country, region]), endpoints).ok).toBe(false);
+    expect(parseConsoleView(form([{ ...country, kind: 'text' }]), declared).ok).toBe(false);
+  });
+
   it('accepts calendar dates and reads action notices (Core API 0.3.50)', () => {
     const form = (value: unknown) => ({ kind: 'console-view.v1', blocks: [{ type: 'form', id: 'replay',
       fields: [{ key: 'since', label: 'Since', kind: 'date', ...(value === undefined ? {} : { value }) }], submit: { label: 'Fetch', endpoint: 'save' } }] });
