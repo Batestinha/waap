@@ -15,6 +15,9 @@ export const consoleTheme: ThemeConfig = {
     colorSuccess: '#58c59d',
     colorBgBase: '#0d1512',
     colorBgContainer: '#16231e',
+    colorTextSecondary: '#b5c9bf',
+    colorTextTertiary: '#a6beb2',
+    colorTextPlaceholder: '#9bb3a6',
     colorBorder: '#30493f',
     borderRadius: 10,
     fontSize: 14

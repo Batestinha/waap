@@ -1,3 +1,4 @@
+import { PeopleFilters, namedProfiles, clearPeopleFilters } from '../../components/PeopleFilters';
 import { ConversationLanguage } from '../runtime/LanguagePage';
 import { ContextualTools } from '../plugins/ContextualTools';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
@@ -47,6 +48,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
   const inboundTo = params.get('inboundTo') ?? '';
   const profileSource = params.get('profileSource') ?? '';
   const profileId = params.get('profileId') ?? '';
+  const activeFilters = [savedBy, inboundTo, profileSource, profileId].filter(Boolean).length;
   const { data, error, reload: load } = useDirectoryRead<CrewChats>('crew.chats', crewId ? { crewId,
     ...(peopleOnly ? { directory: true, savedBy, inboundTo, profileId, ...(profileSource ? { profileSource } : {}) } : {}),
     ...(search ? { query: search } : {}) } : null, props.refreshKey, props.onAuthLost);
@@ -64,8 +66,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
 
   const profileList = useOptionalPageData<unknown[]>(crew ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId: crew.bindingId }) : null,
     props.refreshKey, props.onAuthLost);
-  const profiles = useMemo(() => asArray(profileList.data).map(asRecord).filter(row => stringValue(row.kind) !== 'GLOBAL')
-    .map(row => ({ value: stringValue(row.id), label: stringValue(row.name, stringValue(row.id)) })), [profileList.data]);
+  const profiles = useMemo(() => namedProfiles(profileList.data), [profileList.data]);
 
   if (!crew) return <Alert type="info" showIcon message="Choose a crew or solo bot." />;
   if (error) return <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>Retry</Button>} />;
@@ -220,16 +221,15 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
 
     <Space wrap className="crew-filters">
       <Input.Search allowClear aria-label={peopleOnly ? 'Find a person' : 'Find a chat or person'} placeholder={peopleOnly ? 'Find a person' : 'Find a chat or person'} value={query} onChange={event => setQuery(event.target.value)} style={{ width: 300 }} />
-      {peopleOnly && <Button aria-expanded={filtersOpen} onClick={() => updateQuery('filters', filtersOpen ? '' : 'open')}>Filters</Button>}
+      {peopleOnly && <Button aria-expanded={filtersOpen} onClick={() => updateQuery('filters', filtersOpen ? '' : 'open')}>Filters{activeFilters ? ` · ${activeFilters}` : ''}</Button>}
       {peopleOnly && filtersOpen && <>
-        {([{ key:'savedBy', label:'Saved in WhatsApp by', value:savedBy }, { key:'inboundTo', label:'Wrote privately to', value:inboundTo }]).map(field =>
-          <Select key={field.key} aria-label={field.label} placeholder={field.label} allowClear value={field.value || undefined}
-            options={data.bots.map(bot => ({ value:bot.bindingId, label:bot.name }))} onChange={value => updateQuery(field.key, value ?? '')} />)}
-        <Select aria-label="Profile source" placeholder="Profile source" allowClear value={profileSource || undefined}
-          options={[{ value:'direct', label:'Direct private assignment' }, { value:'inherited', label:'Inherited from a group or community' }]}
-          onChange={value => updateQuery('profileSource', value ?? '')} />
-        <Select aria-label="Filter by Bot Profile" placeholder="Bot Profile" showSearch optionFilterProp="label" allowClear value={profileId || undefined}
-          options={profiles} onChange={value => updateQuery('profileId', value ?? '')} />
+        <PeopleFilters bots={data.bots} profiles={profiles} state={profileList}
+          values={{ savedBy, inboundTo, profileId, profileSource }} onChange={updateQuery} />
+        <Button disabled={!activeFilters} onClick={() => {
+          const next = new URLSearchParams(params);
+          Object.keys(clearPeopleFilters).forEach(key => next.delete(key));
+          setParams(next, { replace: true });
+        }}>Clear filters</Button>
       </>}
       {!peopleOnly && <><div className="crew-filter-scroll"><Segmented<Filter> value={filter} onChange={setFilter} options={[
         { value: 'all', label: 'All' }, { value: 'communities', label: `Communities ${counts.communities}` }, { value: 'groups', label: `Groups ${counts.groups}` },

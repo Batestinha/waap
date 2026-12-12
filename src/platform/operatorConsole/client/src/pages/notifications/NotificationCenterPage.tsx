@@ -1,7 +1,8 @@
+import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Drawer, Segmented, Select, Space, Typography } from 'antd';
-import { AlertTriangle, BellOff, Check, CheckCheck, Database, Eye, KeyRound, Puzzle, RefreshCw, RotateCw, Server, Settings, Smartphone, Trash2 } from 'lucide-react';
+import { AlertTriangle, BellOff, Archive, Check, CheckCheck, Database, Eye, KeyRound, Puzzle, RefreshCw, RotateCw, Server, Settings, Smartphone } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { NOTIFICATIONS_CHANGED, notificationsChanged } from '../../api/notificationEvents';
@@ -66,6 +67,7 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
       {(data) => (
         <NotificationCenterContent
           data={data}
+          fresh={!state.loading && !state.error && data.summary.collection?.stale === false}
           preferencesApiPath={String(props.page.rendererOptions?.preferencesApiPath ?? '')}
           loadMore={state.loadMore}
           status={status}
@@ -86,6 +88,7 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
 }
 
 function NotificationCenterContent(props: {
+  fresh: boolean;
   data: OperatorConsoleNotificationListResponse;
   preferencesApiPath: string;
   loadMore: () => void;
@@ -122,12 +125,17 @@ function NotificationCenterContent(props: {
   };
   const summary = props.data.summary;
   const moreFilters = (props.severity ? 1 : 0) + (props.domain ? 1 : 0);
+  const filtered = Boolean(moreFilters || props.query.trim());
+  const title = attentionEmpty(props.status, filtered, summary.active, props.fresh);
+  const clear = () => {
+    props.setQuery(''); props.setSeverity(undefined); props.setDomain(undefined); select(null);
+  };
   return (
     <div className="m-page attention-page">
       {summary.collection?.stale ? <Alert type="warning" showIcon message="Some sources are delayed" description={summary.collection.message} /> : null}
       <Toolbar
         start={<>
-          <StatusLabel tone={summary.critical ? 'critical' : 'ok'}>{summary.critical ? `${summary.critical} critical` : 'Nothing critical'}</StatusLabel>
+          <StatusLabel tone={summary.critical ? 'critical' : props.fresh ? 'ok' : 'neutral'}>{!summary.critical && !props.fresh ? 'Checking critical alerts' : summary.critical ? `${summary.critical} critical` : 'Nothing critical'}</StatusLabel>
           <StatusLabel tone={summary.warning ? 'warning' : 'neutral'}>{summary.warning} {summary.warning === 1 ? 'warning' : 'warnings'}</StatusLabel>
           <StatusLabel tone={summary.unread ? 'info' : 'neutral'}>{summary.unread} unread</StatusLabel>
           <Typography.Text type="secondary">Updated {formatWhen(props.data.generatedAt)}</Typography.Text>
@@ -147,7 +155,7 @@ function NotificationCenterContent(props: {
             <FilterBar
               query={props.query}
               onQuery={props.setQuery}
-              placeholder="Search"
+              placeholder="Search alerts"
               primary={<Segmented size="small" value={props.status} options={STATUS_OPTIONS} onChange={(value) => props.setStatus(value as OperatorConsoleNotificationStatus)} />}
               activeMore={moreFilters}
               more={<>
@@ -158,13 +166,14 @@ function NotificationCenterContent(props: {
           </RailHeader>
           <RailList label="Notifications">
             {props.data.notifications.length ? props.data.notifications.map(item => <NotificationRow key={item.id} notification={item} selected={item.id === selected?.id} onSelect={() => select(item.id)} />)
-              : <EmptyState compact icon={<BellOff size={22} />} title={props.status === 'unread' ? 'No unread notifications' : props.status === 'active' ? 'Nothing needs your attention' : 'Nothing matches this view'} />}
+              : <EmptyState compact icon={<BellOff size={22} />} title={title}
+                  action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />}
             {props.data.nextCursor ? <div className="attention-more"><Button block onClick={props.loadMore}>Load more</Button></div> : null}
           </RailList>
         </>}
         detail={selected ? <NotificationDetail notification={selected} reload={props.reload} onBack={phone ? () => select(null) : undefined} />
           : props.data.notifications.length ? <EmptyState icon={<Eye size={22} />} title="Pick an item" description="Select a notification to see what happened and what to do next." />
-          : <EmptyState icon={<Check size={22} />} title="All clear" description="When something needs you, it shows up here with the next step." />}
+          : <EmptyState icon={title === 'All clear' ? <Check size={22}/> : <BellOff size={22}/>} title={title} />}
       />
       <Drawer title="Notification settings" open={preferencesOpen} onClose={() => setPreferencesOpen(false)} width={phone ? '100%' : 560} destroyOnClose>
         <NotificationPreferences apiPath={props.preferencesApiPath} />
@@ -238,7 +247,7 @@ function NotificationDetail(props: { notification: OperatorConsoleNotification; 
           <OperatorConsoleActions actions={item.actions} reload={props.reload} size="middle" className="attention-source-actions" />
           {!read && !closed ? <Button icon={<Check size={15} />} onClick={() => void update({ read: true })}>Mark read</Button> : null}
           {closed ? <Button icon={<RotateCw size={15} />} onClick={() => void update({ dismissed: false, resolved: false })}>Restore</Button>
-            : <Button icon={<Trash2 size={15} />} onClick={() => void update({ dismissed: true })}>Dismiss</Button>}
+            : <Button icon={<Archive size={15} />} onClick={() => void update({ dismissed: true })}>Dismiss</Button>}
         </Space>
       </section>
       <FactList facts={[

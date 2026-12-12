@@ -1,3 +1,6 @@
+import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilters';
+import { resolveChatSender } from './chatSender';
+import { PanelTabs } from '../../components/modern';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane } from "@topomare/archive-ui";
@@ -97,6 +100,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     savedBy: params.get('savedBy') ?? '', inboundTo: params.get('inboundTo') ?? '', profileSource: params.get('profileSource') ?? '', profileId: params.get('profileId') ?? ''
   };
   const setFilters = (changes: Partial<ChatListFilters>) => {
+    if (changes.filter && !['all', 'people'].includes(changes.filter)) changes = { ...changes, ...clearPeopleFilters };
     if (changes.sort) { try { localStorage.setItem(SORT_KEY, changes.sort); } catch { /* storage may be unavailable */ } }
     update(Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, key === 'filter' && value === 'all' ? '' : String(value)])), true);
   };
@@ -127,12 +131,9 @@ export function ConversationsPage(props: RoutedPageProps) {
     fixture: false, former: false, dismantled: false, ignored: false } : null);
 
   // Send as: the bot that reads and answers this chat. A group needs a bot in it; any crew bot can write to a person.
-  const senders = selected ? bots.filter(bot => selected.kind === 'personal' || selected.bots.some(row => row.bindingId === bot.bindingId && row.present && !row.departure)) : [];
   const senderMemoryKey = `chats-as/${crewId}/${chatId}`;
-  const preferred = [params.get('as') ?? '', sessionDrafts.get(senderMemoryKey), selected?.defaultSender ?? '', employer];
-  const sendAs = preferred.find(id => id && senders.some(bot => bot.bindingId === id)) ?? senders[0]?.bindingId ?? '';
-  // A chat no crew bot is in any more is read as the bot that left it (its archive).
-  const reader = sendAs || selected?.bots.find(row => row.departure)?.bindingId || employer;
+  const { senders, sendAs, reader, reason } = resolveChatSender(bots, selected, employer,
+    params.get('as') ?? '', sessionDrafts.get(senderMemoryKey));
   const setSendAs = (bindingId: string) => { sessionDrafts.set(senderMemoryKey, bindingId); update({ as: bindingId }, true); };
   const senderName = bots.find(bot => bot.bindingId === sendAs)?.name ?? '';
 
@@ -157,9 +158,9 @@ export function ConversationsPage(props: RoutedPageProps) {
   const contacts = useOptionalPageData<{ rows: JsonRecord[] }>(reader && settingsOpen && selected?.kind === 'personal' ? withQueryParams('/api/v1/whatsapp/contacts', { runtimeBindingId: reader }) : null, props.refreshKey, props.onAuthLost);
   const nativeCatalog = useOptionalPageData<{ controls: Parameters<typeof GroupDetailWorkspace>[0]['nativeCatalogControls'] }>(reader && settingsOpen && isGroup ? withQueryParams('/api/v1/whatsapp/native-controls', { runtimeBindingId: reader }) : null, props.refreshKey, props.onAuthLost);
   const serving = useDirectoryRead<ChatServing>('chat.serving', crewId && chatId && settingsOpen ? { crewId, chatId } : null, props.refreshKey, props.onAuthLost);
-  const profileList = useOptionalPageData<JsonRecord[]>(employer && (dialog || filters.profileId || params.get('filters')) ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId: employer }) : null, props.refreshKey, props.onAuthLost);
-  const profileOptions = asArray(profileList.data).map(asRecord).filter(row => stringValue(row.kind) !== 'GLOBAL')
-    .map(row => ({ value: stringValue(row.id), label: stringValue(row.name, stringValue(row.id)), kind: stringValue(row.kind) }));
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const profileList = useOptionalPageData<JsonRecord[]>(employer && (filtersOpen || dialog || filters.profileId || params.get('filters')) ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId: employer }) : null, props.refreshKey, props.onAuthLost);
+  const profileOptions = namedProfiles(profileList.data);
   const selectedGroup = groups.data && isGroup ? groupSelectionForChatId(groups.data, chatId) : null;
   const communityDirectory = useOptionalPageData<{ linkedGroups?: Array<{ chatId: string; displayName: string; isCommunityAnnounce?: boolean; isGeneralSubgroup?: boolean }> }>(
     reader && selected?.kind === 'community' && panel === 'chat' ? withQueryParams(`/api/v1/groups/${encodeURIComponent(chatId)}/live`, { runtimeBindingId: reader }) : null,
@@ -227,6 +228,10 @@ export function ConversationsPage(props: RoutedPageProps) {
     return () => { active = false; window.removeEventListener('message', openForm); };
   }, [chatId, reader, loadMessageMenu, message]);
 
+  // Plugin surfaces follow the profile of the bot that sends here (R2).
+  const surfaceBot = sendAs || reader;
+  const surfaces = useOptionalPageData<ChatSurfaces>(surfaceBot && selected && !selected.former
+    ? withQueryParams('/api/v1/operator-console/chat-surfaces', { runtimeBindingId: surfaceBot, chatId }) : null, props.refreshKey, props.onAuthLost);
   if (!crew) return <Alert type="info" message="Choose a crew in the header to open its chats." />;
 
   const communityChildren = groups.data?.communities.find(node => node.community.chatId === chatId);
@@ -260,10 +265,6 @@ export function ConversationsPage(props: RoutedPageProps) {
     isDirect={selected.kind === 'personal'} isCommunity={selected.kind === 'community'} /> : null;
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filterChips = asArray(options.conversationFilters).map(asRecord).map(item => ({ id: stringValue(item.id), label: stringValue(item.label) }));
-  // Plugin surfaces follow the profile of the bot that sends here (R2).
-  const surfaceBot = sendAs || reader;
-  const surfaces = useOptionalPageData<ChatSurfaces>(surfaceBot && selected && !selected.former
-    ? withQueryParams('/api/v1/operator-console/chat-surfaces', { runtimeBindingId: surfaceBot, chatId }) : null, props.refreshKey, props.onAuthLost);
   const extraPages = selected ? [...wabpSettingsPages({ chatId, kind: selected.kind, crewId, bindingId: employer, serving, paths,
     refreshKey: props.refreshKey, onAuthLost: props.onAuthLost }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [])] : [];
   const title = selected ? readableChatTitle(selected.title, selected.id) : '';
@@ -278,6 +279,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   return <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={340} storageKey="wabp-conversation-list-width">
     <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
+      filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       onFilters={setFilters} onSelect={chat => select(chat.id)}
       onMore={() => { if (page.data?.nextCursor) { setEarlier(current => [...current, ...(page.data?.items ?? [])]); setCursor(page.data.nextCursor); } }}
       actions={<Space size={4}>
@@ -298,11 +300,12 @@ export function ConversationsPage(props: RoutedPageProps) {
               ? <Button type="link" size="small" onClick={() => select(selected.parentId ?? found!.community!.root.id)}>{selected.parentName ?? found?.community?.root.title ?? 'Community'} <ChevronRight size={12}/></Button>
               : <Typography.Text type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
           </Space></div>
-          <div className="conversation-header-actions">{tabs.map(item => <Button key={stringValue(item.id)} type={panel === item.id ? 'primary' : 'text'} aria-label={stringValue(item.label)} title={stringValue(item.label)}
-            icon={item.id === 'chat' ? <MessageCircle size={16}/> : <Settings size={16}/>} onClick={() => selectPanel(stringValue(item.id))}><span className="conversation-panel-label">{stringValue(item.label)}</span></Button>)}</div>
+          <PanelTabs label="Conversation" className="conversation-header-actions" active={panel} onChange={selectPanel}
+            items={tabs.map(item => ({ id: stringValue(item.id), label: stringValue(item.label),
+              icon: item.id === 'chat' ? <MessageCircle size={16}/> : <Settings size={16}/> }))} />
         </header>
         <div className="conversation-body">
-          <section className="conversation-chat" hidden={panel !== 'chat'}>
+          <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" className="conversation-chat" hidden={panel !== 'chat'}>
             {selected.kind === 'community' ? (panel === 'chat' ? <div className="conversation-settings">
               <Typography.Title level={4}>Community conversations</Typography.Title>
               <Button icon={<Plus size={16}/>} onClick={() => update({ panel: 'settings', info: 'groups' })}>Manage groups</Button>
@@ -311,16 +314,19 @@ export function ConversationsPage(props: RoutedPageProps) {
             </div> : null) : <>
               <div ref={archiveHost} className="conversation-history">{reader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: reader }}
                 key={`${reader}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
-              {!sendAs || selected.former
+              {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
+                : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
+                : !sendAs || selected.former
                 ? <Typography.Text type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</Typography.Text>
-                : <><Typography.Text className="conversation-sender" type="secondary">Send as {senderSwitch}</Typography.Text>
+                : <><div className="conversation-sender" aria-live="polite">Send as {senderSwitch}
+                    {reason && <span className="sender-reason">{reason}</span>}</div>
                   <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact reply={reply} onReplyConsumed={() => setReply(null)}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
                     pluginTools={surfaces.data?.composerTools ?? []} senderName={bots.find(bot => bot.bindingId === sendAs)?.name ?? ''}
                     onQueued={() => { page.reload(); arrivals.notify(); }}/></>}
             </>}
           </section>
-          {settingsOpen ? <section className="conversation-settings" key={`${reader}:${chatId}:settings`}>
+          <section hidden={!settingsOpen} role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
             {senders.length > 1 ? <Typography.Text type="secondary" className="conversation-settings-as">WhatsApp settings as {senderSwitch}</Typography.Text> : null}
             {selected.kind === 'personal'
               ? <ContactSettingsPanel runtimeBindingId={reader} chatId={chatId} label={title}
@@ -333,7 +339,7 @@ export function ConversationsPage(props: RoutedPageProps) {
                 modal={modal} onChanged={reload} openGroupInfo={id => update({ chatId: id, panel: 'settings' }, false, ['info'])}
                 createChild={() => setDialog({ kind: 'child', bindingId: reader })}
                 groupDirectory={linked => renderGroupDirectory(linked)} chatSettings={chatSettings} extraPages={extraPages} />}
-          </section> : null}
+          </div> : null}</section>
           {!['chat', 'settings'].includes(panel) ? <Button onClick={() => selectPanel('chat')}>Return to chat</Button> : null}
         </div>
       </> : <div className="conversation-welcome"><MessageCircle size={56}/><Typography.Title level={3}>Choose a chat or a person</Typography.Title><Button type="primary" icon={<Plus size={16}/>} onClick={newConversation}>Start a conversation</Button></div>}

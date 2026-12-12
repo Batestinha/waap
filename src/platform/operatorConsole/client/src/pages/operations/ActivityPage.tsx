@@ -239,7 +239,9 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
       more={<Select allowClear showSearch value={actor} onChange={setActor} placeholder="Anyone" aria-label="Person" options={actors.map(value => ({ value, label: value }))} />} />
     {error ? <Alert type="error" showIcon message="Activity could not be loaded" description={error} /> : null}
     {rows === null ? <Skeleton active paragraph={{ rows: 8 }} />
+      : error ? null
       : groups.length ? <Timeline groups={groups} />
+      : query.trim() || actor ? <EmptyState title="No matching activity" action={<Button onClick={() => { setQuery(''); setActor(undefined); }}>Clear filters</Button>} />
       : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: Bot Profiles, plugins, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
     {rows?.length ? <Typography.Text type="secondary" className="activity-footnote">
       {view === 'console' ? `Showing the latest ${Math.min(rows.length, ALL_LIMIT)} console changes.` : `Showing the latest ${rows.length} events${view === 'problems' ? ' that went wrong' : ''}.`}

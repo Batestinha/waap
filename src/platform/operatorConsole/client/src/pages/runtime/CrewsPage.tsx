@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Alert, App, Button, Empty, Input, Select, Space, Spin, Tabs } from 'antd';
+import { departureImpact, rosterIds } from '../../components/reviewState';
+import { useRef, useState } from 'react';
+import { Alert, App, Button, Empty, Form, Input, Modal, Select, Space, Spin, Tabs } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -28,10 +29,11 @@ export function CrewsPage(props: RoutedPageProps) {
 }
 
 function CrewRoster(props: RoutedPageProps) {
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { data: overview, error, reload: load } = useDirectoryRead<Overview>('crew.overview', {}, props.refreshKey, props.onAuthLost);
+  const [removal, setRemoval] = useState<{ crew: Crew; binding: Binding } | null>(null);
   const [adding, setAdding] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,24 +55,19 @@ function CrewRoster(props: RoutedPageProps) {
   const options = overview.available.map(binding => ({ value: binding.id, label: nameOf(binding) }));
   const picker = <Select<string> {...(adding ? { value: adding } : {})} aria-label="Available bot" placeholder="Choose a bot" options={options}
     showSearch optionFilterProp="label" onChange={setAdding} style={{ minWidth: 180 }} />;
-  const remove = (binding: Binding) => {
-    let reason = '';
-    modal.confirm({ title: `Remove ${nameOf(binding)} from this crew?`, okText: 'Remove', okButtonProps: { danger: true },
-      content: <Input.TextArea aria-label="Reason" placeholder="Reason" onChange={event => { reason = event.target.value; }} />,
-      onOk: async () => {
-        if (!reason.trim()) throw new Error('Enter a reason.');
-        await change('crew.worker.remove', { crewId, workerBindingId: binding.id, reason: reason.trim(), confirm: true });
-      } });
-  };
+  const remove = (binding: Binding) => { if (crew) setRemoval({ crew, binding }); };
   const profilesPath = pagePath(props, 'scopes', '/settings/bot-profiles');
   if (crew || solo) {
     const roster = crew ? members(crew) : [solo!];
     const bindingId = roster[0]?.id;
     return <Space direction="vertical" className="full-width"><Button onClick={() => select()}>Back to bots</Button>
+      {removal && removal.crew.id === crewId && <RemoveMember {...removal}
+        onCancel={() => setRemoval(null)}
+        onRemoved={() => { setRemoval(null); load(); void props.runtimeContext.reload(); }} />}
       <Tabs activeKey={['coverage', 'chats', 'people'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'members'}
         onChange={tab => setParams({ crewId: crewId!, tab })} destroyInactiveTabPane items={[
           { key: 'members', label: 'Members', children: <Section title={crew ? roster.map(nameOf).sort().join(' + ') : nameOf(solo!)}>
-            {roster.map(binding => <EntityRow key={binding.id} title={nameOf(binding)} subtitle={binding.account?.phoneNumber}
+            {roster.map(binding => <EntityRow key={binding.id} title={nameOf(binding)} subtitle={[crew ? binding.id === crew.employerBindingId ? 'Employer' : 'Worker' : 'Solo bot', binding.account?.phoneNumber].filter(Boolean).join(' · ')}
               meta={<StatusLabel tone={binding.desiredRunning && binding.linked ? 'ok' : 'warning'}>{binding.desiredRunning ? binding.linked ? 'Available' : 'Link required' : 'Stopped'}</StatusLabel>}
               onClick={() => navigate(withQueryParams(pagePath(props, 'whatsapp-accounts-providers', '/platform/accounts'), { runtimeBindingId: binding.id, tab: 'linked' }))}
               trailing={crew ? <Button danger type="text" onClick={() => remove(binding)}>Remove</Button> : undefined} />)}
@@ -103,4 +100,42 @@ function CrewRoster(props: RoutedPageProps) {
       {profiles.error ? <Alert type="error" message={profiles.error} /> : profiles.data && !rows.length ? <Empty description="No matching profiles" /> : null}
     </Section>
   </div>;
+}
+
+function RemoveMember(props: { crew: Crew; binding: Binding; onCancel: () => void; onRemoved: () => void }) {
+  const [crew, setCrew] = useState(props.crew);
+  const [form] = Form.useForm<{ reason: string }>();
+  const input = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { id } = props.binding;
+  const impact = departureImpact(crew, id, key => {
+    const current = members(crew).find(row => row.id === key);
+    return current ? nameOf(current) : key;
+  });
+  async function submit({ reason }: { reason: string }) {
+    if (busy || !impact) return;
+    setBusy(true);
+    try {
+      const current = (await runAction<Overview>('crew.overview', {})).crews.find(row => row.id === crew.id);
+      if (!current) { setError('This crew no longer exists. Close this dialog and refresh the roster.'); return; }
+      if (JSON.stringify(rosterIds(current)) !== JSON.stringify(rosterIds(crew))) {
+        setCrew(current); setError('The roster changed. Review the new outcome before continuing.'); return;
+      }
+      await runAction('crew.worker.remove', { crewId: crew.id, workerBindingId: id, reason: reason.trim(), confirm: true });
+      props.onRemoved();
+    } catch (failure) { setError(errorMessage(failure)); }
+    finally { setBusy(false); }
+  }
+  return <Modal open title={`Remove ${nameOf(props.binding)} from this crew?`}
+    okText={impact?.action ?? 'Remove'} okButtonProps={{ danger: true, disabled: !impact }}
+    confirmLoading={busy} onOk={form.submit} onCancel={() => { if (!busy) props.onCancel(); }}>
+    <p>{impact?.detail ?? 'This bot has already left the crew.'}</p>
+    {error && <Alert type="warning" message={error} showIcon />}
+    <Form form={form} layout="vertical" disabled={busy} onFinish={submit} onFinishFailed={() => input.current?.focus()}>
+      <Form.Item name="reason" label="Reason" rules={[{ required: true, whitespace: true, message: 'Enter a reason.' }]}>
+        <Input.TextArea ref={input} autoSize={{ minRows: 2, maxRows: 6 }} />
+      </Form.Item>
+    </Form>
+  </Modal>;
 }

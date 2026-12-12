@@ -1,5 +1,8 @@
 import { useMemo, type ReactElement, type ReactNode } from 'react';
-import { Button, Input, Popover, Segmented, Select, Space, Tooltip, Typography } from 'antd';
+import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
+import { useIsPhone } from '../../components/modern';
+import type { AsyncState } from '../../components/AsyncState';
+import { Button, Drawer, Input, Popover, Segmented, Select, Space, Tooltip, Typography } from 'antd';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
@@ -49,12 +52,16 @@ export function ChatList(props: {
   onQuery: (text: string) => void;
   filters: ChatListFilters;
   filterChips: Array<{ id: string; label: string }>;
+  filtersOpen: boolean;
+  onFiltersOpen: (open: boolean) => void;
+  profileState: AsyncState<unknown>;
   profiles: Array<{ value: string; label: string }>;
   onFilters: (changes: Partial<ChatListFilters>) => void;
   onSelect: (chat: InboxChat) => void;
   onMore: () => void;
   actions: ReactNode;
 }): ReactElement {
+  const phone = useIsPhone();
   const bots = props.inbox?.bots ?? [];
   const { filters } = props;
   const extraFilters = [filters.fixtures !== 'both', filters.when !== 'both', Boolean(filters.state), Boolean(filters.savedBy),
@@ -89,31 +96,28 @@ export function ChatList(props: {
 
   const filterPanel = <Space direction="vertical" className="chat-list-filter-panel">
     <Typography.Text strong>Production or test</Typography.Text>
-    <Segmented size="small" value={filters.fixtures} onChange={value => props.onFilters({ fixtures: String(value) })}
+    <Segmented aria-label="Production or test" value={filters.fixtures} onChange={value => props.onFilters({ fixtures: String(value) })}
       options={[{ value: 'both', label: 'Both' }, { value: 'production', label: 'Production' }, { value: 'fixture', label: 'Test' }]} />
     <Typography.Text strong>Current or former</Typography.Text>
-    <Segmented size="small" value={filters.when} onChange={value => props.onFilters({ when: String(value) })}
+    <Segmented aria-label="Current or former" value={filters.when} onChange={value => props.onFilters({ when: String(value) })}
       options={[{ value: 'both', label: 'Both' }, { value: 'current', label: 'Current' }, { value: 'former', label: 'Former' }]} />
     <Typography.Text strong>State</Typography.Text>
-    <Select size="small" className="full-width" allowClear placeholder="Any state" value={filters.state || undefined}
+    <Select aria-label="State" className="full-width" allowClear placeholder="Any state" value={filters.state || undefined}
       onChange={value => props.onFilters({ state: value ?? '' })}
       options={[{ value: 'left', label: 'Left' }, { value: 'removed', label: 'Kicked out' }, { value: 'dismantled', label: 'Dismantled' },
         { value: 'unknown', label: 'Unknown departure' }, { value: 'ignored', label: 'Ignored' }]} />
     {peopleFilters ? <>
       <Typography.Text strong>People</Typography.Text>
-      {([['savedBy', 'Saved in WhatsApp by'], ['inboundTo', 'Wrote privately to']] as const).map(([key, label]) => <Select key={key} size="small"
-        className="full-width" allowClear aria-label={label} placeholder={label} value={filters[key] || undefined}
-        options={bots.map(bot => ({ value: bot.bindingId, label: bot.name }))} onChange={value => props.onFilters({ [key]: value ?? '' })} />)}
-      <Select size="small" className="full-width" allowClear aria-label="Profile source" placeholder="Profile source" value={filters.profileSource || undefined}
-        options={[{ value: 'direct', label: 'Direct private assignment' }, { value: 'inherited', label: 'Inherited from a group or community' }]}
-        onChange={value => props.onFilters({ profileSource: value ?? '' })} />
-      <Select size="small" className="full-width" allowClear showSearch optionFilterProp="label" aria-label="Bot Profile" placeholder="Bot Profile"
-        value={filters.profileId || undefined} options={props.profiles} onChange={value => props.onFilters({ profileId: value ?? '' })} />
+      <PeopleFilters bots={bots} state={props.profileState} profiles={props.profiles} values={filters}
+        onChange={(key, value) => props.onFilters({ [key]: value })} />
     </> : null}
-    {extraFilters ? <Button size="small" onClick={() => props.onFilters({ fixtures: 'both', when: 'both', state: '', savedBy: '', inboundTo: '', profileSource: '', profileId: '' })}>
+    {extraFilters ? <Button size="small" onClick={() => props.onFilters({ fixtures: 'both', when: 'both', state: '', ...clearPeopleFilters })}>
       Clear filters</Button> : null}
   </Space>;
 
+  const trigger = <Button size="small" type={extraFilters ? 'primary' : 'text'} ghost={Boolean(extraFilters)}
+    aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={14} />}
+    onClick={phone ? () => props.onFiltersOpen(true) : undefined}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
   return <aside className="conversation-rail" aria-label="Chats">
     <SharedChatList blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
@@ -124,14 +128,14 @@ export function ChatList(props: {
       </>}
       chips={{ value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
       sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
-      toolbar={<Popover trigger="click" placement="bottomLeft" content={filterPanel} title="Filters">
-        <Button size="small" type={extraFilters ? 'primary' : 'text'} ghost={Boolean(extraFilters)} icon={<SlidersHorizontal size={14} />}>
-          Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>
-      </Popover>}
+      toolbar={phone ? trigger : <Popover trigger="click" placement="bottom" open={props.filtersOpen}
+        onOpenChange={props.onFiltersOpen} content={filterPanel} title="Filters">{trigger}</Popover>}
       count={props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined}
       rowAside={presence}
       error={props.error ? <Typography.Text type="danger">{props.error}</Typography.Text> : undefined}
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.loading}
       listClassName="conversation-list" aria-label="Chats and people" />
+    {phone && <Drawer title="Filters" width="100%" open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
+      extra={<Button type="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</Drawer>}
   </aside>;
 }
