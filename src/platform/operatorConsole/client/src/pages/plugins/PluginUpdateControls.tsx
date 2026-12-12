@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Space, Switch, Typography } from 'antd';
+import { Alert, Button, Card, Modal, Space, Switch, Typography } from 'antd';
 import type { PluginUpdatePolicy, PluginUpdateResult } from '../../../../types';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage } from '../../api/client';
@@ -9,6 +9,14 @@ import { stringValue, type JsonRecord } from '../../components/value';
 
 import { StringListInput } from '../../components/SchemaForm';
 
+function plannedUpdates(plugins: JsonRecord[], exempt: string[]) {
+  return plugins.filter(p => p.installed && p.updateAvailable && p.latestCompatibleVersion && !p.removalPending &&
+    !p.supersededBy && stringValue(p.installedSourceKind).toUpperCase() !== 'BUNDLED')
+    .map(p => ({ pluginId: String(p.pluginId), name: stringValue(p.name, String(p.pluginId)), from: String(p.installedVersion),
+      to: String(p.latestCompatibleVersion), exempt: exempt.includes(String(p.pluginId)) }))
+    .sort((a, b) => a.pluginId.localeCompare(b.pluginId));
+}
+
 type Change = { enabled: boolean } | { pluginId: string; exempt: boolean };
 
 export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & {
@@ -16,6 +24,7 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
 }): ReactElement {
   const policy = usePageData<PluginUpdatePolicy>(props.policyPath, props.refreshKey, props.onAuthLost);
   const [pending, setPending] = useState<'policy' | 'update' | null>(null);
+  const [review, setReview] = useState<ReturnType<typeof plannedUpdates>>();
   const [error, setError] = useState('');
   const running = policy.data?.running === true;
   const previousRun = useRef(false);
@@ -33,7 +42,7 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
   const installed = props.plugins.filter(p => p.installed && !p.removalPending &&
     stringValue(p.installedSourceKind).toUpperCase() !== 'BUNDLED' && !p.supersededBy);
   const names = new Map(installed.map(p => [stringValue(p.pluginId), stringValue(p.name, stringValue(p.pluginId))]));
-  const count = installed.filter(p => p.updateAvailable).length;
+  const count = plannedUpdates(installed, policy.data?.exemptPluginIds ?? []).length;
   async function change(...edits: Change[]) {
     setPending('policy'); setError('');
     try { for (const body of edits) await api(props.policyPath, { method: 'POST', bodyJson: body }); }
@@ -42,7 +51,17 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
   }
   async function updateAll() {
     setPending('update'); setError('');
-    try { await api<{ started: true }>(props.updateAllPath, { method: 'POST', bodyJson: {} }); }
+    try {
+      const [store, rules] = await Promise.all([
+        api<{ plugins: JsonRecord[] }>('/api/v1/plugin-store'), api<PluginUpdatePolicy>(props.policyPath)
+      ]);
+      const current = plannedUpdates(store.plugins, rules.exemptPluginIds);
+      if (JSON.stringify(current) !== JSON.stringify(review)) {
+        setReview(current); setError('Available updates changed. Review the new list before continuing.'); return;
+      }
+      await api<{ started: true }>(props.updateAllPath, { method: 'POST', bodyJson: {} });
+      setReview(undefined);
+    }
     catch (cause) { setError(errorMessage(cause)); }
     finally { policy.reload(); props.onUpdated(); setPending(null); }
   }
@@ -64,10 +83,18 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
         )} />
     </div>
     <Space wrap><Button type="primary" loading={pending === 'update' || running} disabled={!count || pending !== null || running}
-      onClick={() => void updateAll()}>Update all{count ? ` (${count})` : ''}</Button>
+      onClick={() => { setError(''); setReview(plannedUpdates(installed, data.exemptPluginIds)); }}>Review updates{count ? ` (${count})` : ''}</Button>
       <Typography.Text type="secondary">Manual updates include exempt plugins.</Typography.Text>
     </Space>
-    {error ? <Alert type="error" showIcon message={error} /> : null}
+    <Modal open={Boolean(review)} title="Update plugins across all accounts?" okText={`Update all (${review?.length ?? 0})`}
+      confirmLoading={pending === 'update'} okButtonProps={{ disabled: !review?.length || running, danger: true }}
+      onCancel={() => { if (!pending) { setReview(undefined); setError(''); } }} onOk={updateAll}>
+      <p>Updates may restart bots and interrupt delivery. This includes plugins excluded from automatic updates.</p>
+      <ul>{review?.map(row => <li key={row.pluginId}><strong>{row.name}</strong> · {row.from} → {row.to}
+        {row.exempt ? ' · Excluded from automatic updates' : ''}</li>)}</ul>
+      {error && <Alert type="error" message={error} />}
+    </Modal>
+    {error && !review ? <Alert type="error" showIcon message={error} /> : null}
     {data.lastRun ? <UpdateResult run={data.lastRun} names={names} /> : null}
   </Space>}</AsyncBoundary></Card>;
 }

@@ -54,7 +54,7 @@ export function CrewBar(props: {
     const active = member.bindingId === highlighted;
     const hint = props.mode === 'crew' ? (active ? `${member.name} sends by default` : `Send as ${member.name} by default`) : `Work as ${member.name}`;
     return <Tooltip key={member.bindingId} title={hint}>
-      <button type="button" className={`crew-bar-member${active ? ' is-active' : ''}`} aria-pressed={active}
+      <button type="button" className={`crew-bar-member${active ? ' is-active' : ''}`} aria-pressed={active} aria-label={hint}
         onClick={() => props.mode === 'crew' ? props.onSelectCrew(crew, member) : props.onSelectMember(member)}>
         <span className="crew-bar-avatar">
           <AccountAvatar name={member.name} src={member.account.profilePictureUrl} size={34} />
@@ -62,7 +62,7 @@ export function CrewBar(props: {
         </span>
         <span className="crew-bar-member-text">
           <span className="crew-bar-member-name">{member.name}</span>
-          <span className="crew-bar-member-role">{STANDING[member.standing]}{active && props.mode === 'crew' ? ' · sends' : ''}</span>
+          <span className="crew-bar-member-role">{STANDING[member.standing]}{active && props.mode === 'crew' ? ' · Crew default' : ''}</span>
         </span>
       </button>
     </Tooltip>;

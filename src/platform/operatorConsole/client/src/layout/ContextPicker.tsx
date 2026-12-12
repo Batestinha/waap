@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactElement } from 'react';
+import { cloneElement, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Button, Empty, Input, Popover, Tag, Typography } from 'antd';
 import { ChevronDown, Users } from 'lucide-react';
 import { AccountAvatar } from '../components/AccountAvatar';
@@ -22,8 +22,9 @@ export function ContextPicker(props: {
   onSelectMember: (member: ContextMember) => void;
   onSelectAccount: (account: WhatsAppAccountGroup) => void;
   /** The element that opens the list (the crew bar's "All crews"); the default is a header button. */
-  trigger?: ReactElement;
+  trigger?: ReactElement<{ 'aria-expanded'?: boolean }>;
 }): ReactElement {
+  const invoker = useRef<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const { crews, notRunning } = useMemo(() => contextCrews(props.accounts, props.bots), [props.accounts, props.bots]);
@@ -38,9 +39,9 @@ export function ContextPicker(props: {
 
   const memberRow = (crew: ContextCrew, member: ContextMember) => {
     const selected = props.mode === 'account' ? member.bindingId === props.selectedBindingId : false;
-    return <button key={member.bindingId} type="button" role="option" aria-selected={selected}
+    return <button key={member.bindingId} type="button" aria-pressed={selected}
       className={`context-member${selected ? ' selected' : ''}`}
-      title={props.mode === 'crew' ? `Select ${crew.name} and send as ${member.name}` : `Select ${member.name}`}
+      title={props.mode === 'crew' ? `Select ${crew.name} and prefer ${member.name}` : `Select ${member.name}`}
       onClick={() => { if (props.mode === 'crew') props.onSelectCrew(crew, member); else props.onSelectMember(member); close(); }}>
       <AccountAvatar name={member.name} src={member.account.profilePictureUrl} size={28} />
       <span className="context-member-name">{member.name}</span>
@@ -48,17 +49,26 @@ export function ContextPicker(props: {
       <span className={`context-dot${member.running ? ' is-running' : ''}`} aria-label={member.running ? 'Running' : 'Stopped'} />
     </button>;
   };
-  const panel = <div className="context-picker-panel" role="listbox" aria-label={crewLabel}>
+  const panel = <div className="context-picker-panel" role="group" aria-label={crewLabel} onKeyDown={event => {
+    if (event.key === 'Escape') { close(); invoker.current?.focus(); return; }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.context-picker-list button:enabled'));
+    if (!buttons.length) return;
+    event.preventDefault();
+    const currentIndex = buttons.indexOf(event.target as HTMLButtonElement);
+    const next = event.key === 'ArrowDown' ? currentIndex + 1 : currentIndex <= 0 ? buttons.length - 1 : currentIndex - 1;
+    buttons[next % buttons.length]?.focus();
+  }}>
     <Input.Search autoFocus allowClear size="small" placeholder="Find a crew or bot" aria-label="Find a crew or bot"
       value={query} onChange={event => setQuery(event.target.value)} />
     <Typography.Text type="secondary" className="context-picker-hint">
-      {props.mode === 'crew' ? 'This page works with a whole crew. Picking a member selects its crew.' : 'This page works with one bot.'}
+      {props.mode === 'crew' ? 'This page works with a whole crew. A member sets the crew default. Check Send as in each chat.' : 'This page works with one bot.'}
     </Typography.Text>
     <div className="context-picker-list">
       {visible.map(({ crew, members }) => {
         const selectedCrew = props.mode === 'crew' && crew.key === current?.key;
         return <div key={crew.key} className={`context-crew${crew.solo ? ' is-solo' : ''}${selectedCrew ? ' selected' : ''}`}>
-          {crew.solo && props.mode === 'account' ? null : <button type="button" role="option" aria-selected={selectedCrew}
+          {crew.solo && props.mode === 'account' ? null : <button type="button" aria-pressed={selectedCrew}
             className="context-crew-head" disabled={props.mode === 'account'}
             onClick={() => { props.onSelectCrew(crew); close(); }}>
             <span className="context-crew-glyph"><Users size={16} /></span>
@@ -70,7 +80,7 @@ export function ContextPicker(props: {
       })}
       {idle.length ? <div className="context-crew is-idle">
         <Typography.Text type="secondary" className="context-crew-caption">Not running</Typography.Text>
-        {idle.map(account => <button key={account.id} type="button" role="option" aria-selected={false} className="context-member"
+        {idle.map(account => <button key={account.id} type="button" aria-pressed={false} className="context-member"
           onClick={() => { props.onSelectAccount(account); close(); }}>
           <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={28} />
           <span className="context-member-name">{account.displayLabel}</span>
@@ -80,9 +90,9 @@ export function ContextPicker(props: {
     </div>
   </div>;
   const label = props.mode === 'crew' ? current?.name : currentMember?.name;
-  return <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setQuery(''); }} trigger="click" placement="bottomRight"
+  return <Popover open={open} onOpenChange={value => { if (value) invoker.current = document.activeElement as HTMLElement; setOpen(value); if (!value) setQuery(''); }} trigger="click" placement="bottomRight"
     content={panel} arrow={false} overlayClassName="context-picker-popover">
-    {props.trigger ?? <Button className="operator-context-picker" aria-label={crewLabel} aria-haspopup="listbox" aria-expanded={open}>
+    {props.trigger ? cloneElement(props.trigger, { 'aria-expanded': open }) : <Button className="operator-context-picker" aria-label={crewLabel} aria-expanded={open}>
       {props.mode === 'account' && currentMember ? <AccountAvatar name={currentMember.name} src={currentMember.account.profilePictureUrl} size={22} />
         : <span className="context-crew-glyph is-small"><Users size={14} /></span>}
       <span className="context-picker-label">{label ?? crewLabel}</span>

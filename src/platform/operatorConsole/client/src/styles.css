@@ -4401,3 +4401,25 @@ button.m-row-main { cursor:pointer; }
 /* Native UI workspace (USER 12-11): the way back to the page the floating window was opened from. */
 .native-ui-back { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; margin-bottom:10px; border:1px solid var(--m-border); border-radius:var(--m-radius); background:var(--m-surface-2); }
 .whatsapp-web-window-control.workspace { color:var(--m-accent); }
+
+/* The crew preference can differ from the sender available in a particular chat. */
+.conversation-sender { display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:4px 12px; color:var(--m-text); }
+.sender-reason { font-size:13px; color:var(--m-text-muted); margin-inline-start:4px; }
+.conversation-settings[hidden] { display:none; }
+.people-filter-fields { width:100%; min-width:0; }
+.people-filter-fields label { display:grid; gap:3px; font-size:13px; min-width:0; }
+.people-filter-fields .ant-select { min-width:0; }
+.chat-list-filter-panel { max-height: min(60dvh, 570px); overflow-y:auto; padding:4px; }
+.ant-drawer .chat-list-filter-panel { width:100%; max-height:none; overflow:visible; }
+.plugin-open-link { display:inline-flex; align-items:center; justify-content:center; padding:5px 16px; background:var(--m-accent); color:#0d1512; border-radius:9px; font-weight:600; }
+.plugin-open-link:hover { color:#0d1512; background:#8be0bc; }
+.operator-shell :where(button, a, [tabindex]):focus-visible, .context-picker-panel button:focus-visible { outline:2px solid #8be0bc; outline-offset:2px; }
+@media (max-width:760px) {
+  .crew-bar-all.ant-btn { position:static; box-shadow:none; }
+  .crew-bar.is-crew .crew-bar-member.is-active .crew-bar-member-role { display:block; font-size:11px; }
+  .crew-bar.is-crew .crew-bar-crew { display:none; }
+  .crew-bar-current { padding-right:4px; gap:4px; }
+  .crew-bar { flex-wrap:wrap; }
+  .crew-bar-current, .crew-bar-others { max-width:100%; overflow-x:auto; }
+  .crew-bar .crew-bar-all.ant-btn { margin-left:0; }
+}

@@ -106,7 +106,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
             <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
             {machineRead && settingsPage && search.get('scopeId') ?
               <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
-            {!machineRead ? <Link to={`${settingsPage?.path ?? ''}?${openQuery}`}><Button type="primary">Open</Button></Link> : null}
+            {!machineRead ? <Link className="plugin-open-link" aria-label={`Open ${pluginTitle(plugin)}`} to={`${settingsPage?.path ?? ''}?${openQuery}`}>Open</Link> : null}
           </Card>;
         })}</div> : <Empty description="No plugins match this view" />}
       </>}

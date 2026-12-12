@@ -180,6 +180,27 @@ export function RailList(props: { children: ReactNode; label?: string | undefine
 
 export interface PanelTab { id: string; label: string; icon: ReactNode; badge?: number | undefined }
 
+export function PanelTabs(props: { items: PanelTab[]; active: string; label: string; className: string; onChange: (id: string) => void }) {
+  return <div role="tablist" aria-label={props.label} className={props.className}>
+    {props.items.map((tab, index) => {
+      const active = tab.id === props.active;
+      return <Button key={tab.id} role="tab" id={`tab-${tab.id}`} aria-controls={`panel-${tab.id}`}
+        aria-selected={active} tabIndex={active ? 0 : -1} aria-label={tab.label} title={tab.label}
+        type={active ? 'primary' : 'text'} icon={tab.icon} onClick={() => props.onChange(tab.id)}
+        onKeyDown={event => {
+          const count = props.items.length;
+          const target = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
+            : event.key === 'ArrowRight' ? (index + 1) % count : event.key === 'ArrowLeft' ? (index + count - 1) % count : -1;
+          if (target < 0) return;
+          event.preventDefault();
+          const item = props.items[target]!;
+          document.getElementById(`tab-${item.id}`)?.focus();
+          props.onChange(item.id);
+        }}><span className="conversation-panel-label">{tab.label}</span></Button>;
+    })}
+  </div>;
+}
+
 export function DetailHeader(props: {
   leading?: ReactNode;
   title: ReactNode;
