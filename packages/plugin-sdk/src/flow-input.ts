@@ -165,6 +165,7 @@ export function resolveFlowStepInput(
     ? asyncStepResolution.value
     : step.resolveInput?.({ definition, state, step, input: normalized, message });
   if (stepResolution?.status === 'error') {
+    if (stepResolution.reprompt) return continueToStep(definition, preserveInitialPromptDelivery(state, stepResolution.state ?? state), step.id);
     return {
       status: 'error',
       state: preserveInitialPromptDelivery(state, stepResolution.state ?? state),

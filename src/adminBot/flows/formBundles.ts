@@ -164,9 +164,10 @@ export async function planFormBundle(definition: FlowDefinition, state: FlowStat
       if (first.field.multiple && (raw.nextStepIdForState || raw.nextStepIdByValue)) break;
       const next = new Map<string, FlowState>();
       let ended = false;
-      for (const candidate of states) {
-        for (const answer of possibleAnswers(first)) {
-          const result = await applyAnswer(definition, candidate, raw, first, answer);
+      for (const [index, candidate] of states.entries()) {
+        const field = rendered[index]!;
+        for (const answer of possibleAnswers(field)) {
+          const result = await applyAnswer(definition, candidate, raw, field, answer);
           if (result.status !== 'continue') ended = true;
           else next.set(stateKey(result.state), result.state);
         }

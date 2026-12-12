@@ -656,9 +656,76 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await engine.handleFlowInput(typed(peer, '1'), '1');
     expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { pick: ['b'], answer: '1' } });
   });
+  it('uses a form for three searchable choices with Back and buttons for filtered results', async () => {
+    const labels = ['Cabo da Roca', 'Costa de Cascais', 'Serra de Sintra'];
+    let matches = labels;
+    const def: FlowDefinition = {
+      t: key => key === 'core.flow.backChoice' ? 'Voltar atrás' : t(key),
+      flowType: binding + '-searchable', initialStepId: 'pick', context: 'private', timeoutMinutes: 10,
+      steps: {
+        pick: pick('pick', ['rock', 'plastic'], 'region'),
+        region: { id: 'region', kind: 'text', prompt: 'Onde? (Região)', nextStepId: 'done',
+          promptMessageForState: () => ({ text: 'Onde? (Região)',
+            replyChoices: matches.map(label => ({ label, input: `place:${labels.indexOf(label)}` })) }),
+          resolveInputAsync: async ({ input }) => {
+            if (input === 'Sintra') {
+              matches = labels.slice(-1);
+              return { status: 'error', reprompt: true, reply: 'Serra de Sintra' };
+            }
+            if (input.startsWith('place:')) return { status: 'use-value', value: { location: labels[Number(input.slice(6))] } };
+          } },
+        done: { id: 'done', kind: 'text', prompt: 'Done' }
+      }
+    };
+    const run = await startCapturing(def);
+    await run.answer(incoming(peer, run.sent[0]!.parent, 'w1'));
+    const full = run.sent[1]!;
+    expect(full.prompt).toMatchObject({ kind: 'inline-form', fields: [{ choices: [...labels, 'Voltar atrás'].map(title => ({ title })) }] });
+    if (full.prompt.kind !== 'inline-form') throw new Error('Expected the region choice form');
+    await run.answer(formReply(full.parent, { [full.prompt.fields[0]!.id]: 'w2' }));
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { region: { location: labels[1] } } });
+
+    await engine.handleFlowInput(typed(peer, '/back'), '/back');
+    const old = run.sent[3]!;
+    expect(old.prompt.kind).toBe('inline-form');
+    const search = typed(peer, 'Sintra');
+    expect(await manager.observePlainReply({ chatId: peer, voterWid: peer, body: 'Sintra', incoming: search,
+      fromMe: false, transport, t })).toMatchObject({ handled: false });
+    await engine.handleFlowInput(search, 'Sintra');
+    const filtered = run.sent[4]!;
+    expect(filtered.prompt).toMatchObject({ kind: 'buttons', choices: [{ title: 'Serra de Sintra' }, { title: 'Voltar atrás' }] });
+    expect(await manager.observeNativeReply(incoming(peer, old.parent, 'w2'), transport)).not.toMatchObject({ locked: true });
+    await run.answer(incoming(peer, filtered.parent, 'w1'));
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { region: { location: labels[2] } } });
+
+    matches = labels;
+    const first = await startCapturing({ ...def, flowType: binding + '-searchable-first', initialStepId: 'region' });
+    await engine.handleFlowInput(typed(peer, 'Sintra'), 'Sintra');
+    expect(first.sent[1]!.prompt).toMatchObject({ kind: 'buttons', choices: [{ title: 'Serra de Sintra' }] });
+    await first.answer(incoming(peer, first.sent[1]!.parent, 'w1'));
+    expect(await first.state()).toMatchObject({ currentStepId: 'done', data: { region: { location: labels[2] } } });
+  });
   const bundled = (flowType: string): FlowDefinition => ({
     t, flowType: binding + flowType, initialStepId: 'span', context: 'private', timeoutMinutes: 10,
     steps: { span: pick('span', ['day', 'multi', 'week', 'month'], 'place'), place: pick('place', ['a', 'b', 'c'], 'done'), done: { id: 'done', kind: 'text', prompt: 'Done' } }
+  });
+  it('groups short independent choices on the first screen and after an earlier answer', async () => {
+    const def = bundled('-bundle-short');
+    def.steps.span = pick('span', ['day', 'week'], 'place');
+    def.steps.place = pick('place', ['a', 'b'], 'done');
+    const first = await startCapturing(def);
+    expect(first.sent[0]!.prompt).toMatchObject({ kind: 'inline-form', fields: [{ id: 'f1' }, { id: 'f2' }] });
+
+    const later = await startCapturing({ ...def, flowType: binding + '-bundle-after-answer', initialStepId: 'intro',
+      steps: { ...def.steps, intro: { id: 'intro', kind: 'text', prompt: 'Name?', nextStepId: 'span' } } });
+    await engine.handleFlowInput(typed(peer, 'Arthur'), 'Arthur');
+    expect(later.sent[0]!.prompt).toMatchObject({ kind: 'inline-form', body: expect.stringContaining('/back'),
+      fields: [{ id: 'f1' }, { id: 'f2' }] });
+    await engine.handleFlowInput(typed(peer, '/back'), '/back');
+    expect(await later.state()).toMatchObject({ currentStepId: 'intro' });
+    await engine.handleFlowInput(typed(peer, 'Anna'), 'Anna');
+    await later.answer(formReply(later.sent[1]!.parent, { f1: 'c2', f2: 'c1' }));
+    expect(await later.state()).toMatchObject({ currentStepId: 'done', data: { intro: 'Anna', span: ['week'], place: ['a'] } });
   });
   it('sends choice questions every answer leads to as one native form, and applies it like separate taps', async () => {
     const run = await startCapturing(bundled('-bundle'));
