@@ -4,7 +4,7 @@ import type { PluginConsoleChoice } from '../../../packages/plugin-sdk/src/conso
 import { consoleScopeExists } from './pluginConsoleScopeDirectory';
 
 export class PluginConsoleGroupDirectory {
-  constructor(private readonly db: Pick<PrismaClient, 'botProfile' | 'unit' | 'unitChat' | 'groupRegistry' | 'waMessageSearchDocument'>,
+  constructor(private readonly db: Pick<PrismaClient, 'botProfile' | 'unit' | 'unitChat' | 'groupRegistry' | 'waMessageSearchDocument' | 'outboxMessage' | 'waMessage'>,
     private readonly context: { runtimeBindingId: string; whatsAppAccountId: string },
     private readonly tool?: { target: string; domainId: string }) {}
 
@@ -71,30 +71,45 @@ export class PluginConsoleGroupDirectory {
     if (!announcementGroup) {
       return [];
     }
-    const rows = await this.db.waMessageSearchDocument.findMany({
-      where: {
-        runtimeBindingId: context.runtimeBindingId,
-        chatId: announcementGroup.value,
-        messageType: 'poll_creation',
-        redactedAt: null
-      },
-      include: {
-        message: {
-          select: {
-            waMsgId: true,
-            payloadJson: true
-          }
-        }
-      },
-      orderBy: { timestamp: 'desc' },
-      take: 100
-    });
-    return rows.map((row) => ({
+    const chatId = announcementGroup.value;
+    const runtimeBindingId = context.runtimeBindingId;
+    const [rows, sent] = await Promise.all([
+      this.db.waMessageSearchDocument.findMany({
+        where: { runtimeBindingId, chatId, messageType: 'poll_creation', redactedAt: null },
+        include: { message: { select: { waMsgId: true, payloadJson: true } } },
+        orderBy: { timestamp: 'desc' },
+        take: 100
+      }),
+      this.db.outboxMessage.findMany({
+        where: { runtimeBindingId, chatId, status: 'SENT', operatorPrincipalId: { not: null }, providerMessageId: { not: null },
+          payloadJson: { path: ['content', 'kind'], equals: 'poll' } },
+        select: { providerMessageId: true, sentAt: true, createdAt: true, payloadJson: true },
+        orderBy: { createdAt: 'desc' },
+        take: 100
+      })
+    ]);
+    const visible = rows.map(row => ({
       value: row.message.waMsgId,
       label: pollTitleFromArchive(row.message.payloadJson, row.bodyText, row.message.waMsgId),
       chatId: row.chatId,
       timestamp: row.timestamp.toISOString()
     }));
+    // A verified send receipt also identifies the operator's own poll when the transport never emitted an archive copy.
+    // Once an archive row exists, its visibility takes precedence over the receipt.
+    const receiptIds = sent.flatMap(row => row.providerMessageId ? [row.providerMessageId] : []);
+    const archived = receiptIds.length ? await this.db.waMessage.findMany({
+      where: { runtimeBindingId, chatId, waMsgId: { in: receiptIds } }, select: { waMsgId: true }
+    }) : [];
+    const seen = new Set([...archived.map(row => row.waMsgId), ...visible.map(row => row.value)]);
+    for (const receipt of sent) {
+      const id = receipt.providerMessageId;
+      if (!id || seen.has(id) || !isRecord(receipt.payloadJson) || receipt.payloadJson.kind !== 'operator-message') continue;
+      const content = receipt.payloadJson.content;
+      if (!isRecord(content) || content.kind !== 'poll' || typeof content.question !== 'string' || !content.question.trim()) continue;
+      visible.push({ value: id, label: content.question.trim(), chatId, timestamp: (receipt.sentAt ?? receipt.createdAt).toISOString() });
+      seen.add(id);
+    }
+    return visible.sort((a, b) => b.timestamp.localeCompare(a.timestamp)).slice(0, 100);
   }
 
   async nonAnnouncementChildren(communityGroup: PluginConsoleChoice | null, announcementGroup: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]> {
