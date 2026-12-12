@@ -164,7 +164,7 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
           onMessage={(type, content) => void message[type](content)} /> : null}
         {showBuilder && control.descriptor.ui.builderId ? <OperatorControlBuilderHost context={builderContext} config={config} controls={props.controls}
           builderControls={[control]} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
-          onChanged={builderChanged} onConfigSaved={saveBuilderConfig} /> : null}
+          onChanged={builderChanged} onControlReadback={applySavedControl} onConfigSaved={saveBuilderConfig} /> : null}
       </>}
       <ConfiguredTextSlot controlId={id} owners={inlineTexts} />
     </div>;

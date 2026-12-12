@@ -58,6 +58,7 @@ export function OperatorControlBuilderHost(props: {
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
+  onControlReadback?: ((control: ControlValueResponse) => void) | undefined;
   onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
 }): ReactElement | null {
   const rendered = uniqueBuilderControls(props.builderControls)
@@ -77,6 +78,7 @@ export function OperatorControlBuilderHost(props: {
           refreshKey={props.refreshKey}
           onAuthLost={props.onAuthLost}
           onChanged={props.onChanged}
+          onControlReadback={props.onControlReadback}
           onConfigSaved={props.onConfigSaved}
         /></ConfiguredTextOwnerContext.Provider></TemplateBuilderCapabilitiesContext.Provider>
       );

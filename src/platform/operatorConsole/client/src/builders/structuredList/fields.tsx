@@ -7,11 +7,13 @@ import {
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { parseTemplatePredicate, serializeTemplatePredicate, templatePredicateTokens, type TemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/templates';
 import { api, errorMessage } from '../../api/client';
+import { queueControlMutation } from '../../api/controlMutations';
 import { BuilderTokenTemplateInput } from '../../components/GuidedBuilder';
 import { StringListInput } from '../../components/SchemaForm';
 import { TemplatePredicateInput, defaultTemplatePredicate } from '../../components/TemplatePredicateInput';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegistry';
+import type { ControlValueResponse } from '../../types';
 import {
   capabilityKey, fieldVisible, followIdFrom, newRow, optionsFor, rowRoleEligible, rowRoleHeld, setRowRole, splitAdvanced, summaryBadges, variableAnswers, variableChoices,
   type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path
@@ -397,11 +399,20 @@ function RenameValue(props: FieldProps & { from: string }): ReactElement {
   const run = async () => {
     if (!url || !to.trim() || to.trim() === props.from) return;
     setBusy(true);
+    const runtimeBindingId = stringValue(editor.builder.context.runtimeBindingId);
     try {
-      // ids: the saved item ids from the outer list inwards (e.g. [profileId] for a question key); from/to: the value.
-      await api(url, { method: 'POST', bodyJson: { ids: props.parentIds.slice(0, -1).length ? props.parentIds.slice(0, -1) : props.parentIds,
-        from: props.from, to: to.trim(), runtimeBindingId: stringValue(editor.builder.context.runtimeBindingId) } });
-      editor.acceptExternalItemChange?.(props.parentIds[0] ?? '');
+      if (props.onBeforeApply && !await props.onBeforeApply()) return;
+      await queueControlMutation(runtimeBindingId, async () => {
+        const ids = props.parentIds.length > 1 ? props.parentIds.slice(0, -1) : props.parentIds;
+        await api(url, { method: 'POST', bodyJson: { ids, from: props.from, to: to.trim(), runtimeBindingId } });
+        editor.acceptExternalItemChange?.(props.parentIds[0] ?? '');
+        if (editor.builder.onControlReadback) {
+          const query = new URLSearchParams({ runtimeBindingId, scopeId: stringValue(editor.builder.context.scopeId) });
+          const controlId = encodeURIComponent(editor.builder.control.descriptor.id);
+          const saved = await api<ControlValueResponse>(`/api/v1/operator-console/controls/${controlId}?${query}`);
+          editor.builder.onControlReadback(saved);
+        }
+      });
       message.success(`${props.field.label} renamed.`); setTo(''); editor.builder.onChanged();
     } catch (reason) { message.error(errorMessage(reason)); }
     finally { setBusy(false); }
