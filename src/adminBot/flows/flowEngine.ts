@@ -28,7 +28,7 @@ import type { EventAnnouncementInput, EventAnnouncementStatus } from '../../../p
 import { flowOutputSchema } from '../../../packages/plugin-sdk/src/flow-output';
 import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema, validateFlowForm, type FlowFormAnswers } from '../../../packages/plugin-sdk/src/flow-form';
 import { resolveFlowFormSubmission } from '../../../packages/plugin-sdk/src/flow-input';
-import { NATIVE_BUTTON_CHOICE_LIMIT, nativeFlowPrompt, type HostFlowPromptInput } from './nativeFlowPrompt';
+import { nativeFlowPrompt, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { isDeepStrictEqual } from 'node:util';
 import { workflowDigest, type WorkflowActionResult, type WorkflowPrincipal } from '../../platform/workflows/contracts';
 import { PrismaWorkflowRunStore } from '../../platform/workflows/store';
@@ -65,7 +65,8 @@ import {
   type FlowPromptLock,
   type FlowPromptObservationResult,
   type FlowPromptPromptInput,
-  type FlowPromptPromptResult
+  type FlowPromptPromptResult,
+  textReplyChoiceId
 } from './flowPromptManager';
 import { renderStepPrompt } from './menuRenderer';
 import type {
@@ -2548,6 +2549,21 @@ export class FlowEngine {
       await this.applyFlowResolution(session, definition, state, await resolveFlowStepInputForEngine(definition, state, 'CONFIRM'));
       return true;
     }
+    if (step.kind === 'text' && currentStepPromptDelivery(state)?.replyChoices?.length) {
+      const delivery = currentStepPromptDelivery(state)!;
+      const selected = lock.selectedOptions.length === 1 ? lock.selectedOptions[0] : undefined;
+      const choice = selected && delivery.replyChoices?.[selected.number - 1];
+      if (!choice || !selected || selected.id !== textReplyChoiceId(selected.number)
+        || selected.flowValue !== choice.input || lock.deliveryKey !== delivery.deliveryKey
+        || delivery.status !== 'delivered' || lock.voterIdentityId !== session.identityId) return false;
+      let resolved = await resolveFlowStepInputForEngine(definition, state, choice.input);
+      if (resolved.status === 'error') {
+        await _transport.sendText(session.chatId, resolved.reply, { idempotencyKey: `${delivery.deliveryKey}:text-reply-error` });
+        resolved = { status: 'continue', state: resolved.state, nextStep: step };
+      }
+      await this.applyFlowResolution(session, definition, state, resolved);
+      return true;
+    }
     if (step.kind !== 'choice') return false;
 
     const navigation = lock.selectedOptions.find(option => option.control === 'skip' || option.control === 'keep');
@@ -2605,7 +2621,8 @@ export class FlowEngine {
 
   /** A lock used without leaving its step (rejected Keep or Skip, or an incomplete native form) is acknowledged here. */
   private async acknowledgeRejectedNavigationLock(lock: FlowPromptLock): Promise<boolean> {
-    if (!lock.flowSessionId || (!lock.formAnswers && !lock.selectedOptions.some(option => option.control === 'keep' || option.control === 'skip'))) return false;
+    if (!lock.flowSessionId || (!lock.formAnswers && !lock.selectedOptions.some(option => option.control === 'keep' || option.control === 'skip'
+      || option.id === textReplyChoiceId(option.number)))) return false;
     const session = await this.db.flowSession.findUnique({ where: { id: lock.flowSessionId } });
     if (!session || session.runtimeBindingId !== this.runtimeBindingId || session.identityId !== lock.voterIdentityId) return false;
     const prompt = await this.db.flowPrompt.findUnique({ where: { id: lock.flowPromptId } });
@@ -2831,8 +2848,14 @@ export class FlowEngine {
 
     if (resolution.status === 'continue') {
       const expiresAt = refreshedFlowExpiresAt(definition);
-      const promptState = withNewPromptDelivery(resolution.state, 'pending');
-      const scopeBinding = flowScopeBinding(definition, resolution.state);
+      const previousDelivery = currentStepPromptDelivery(expectedState);
+      const refreshText = resolution.nextStep.kind === 'text' && resolution.state.currentStepId === expectedState.currentStepId
+        && previousDelivery && (previousDelivery.replyChoices?.length || previousDelivery.deliveryKey === expectedState.initialPromptDelivery?.deliveryKey);
+      const nextState = refreshText ? { ...resolution.state, data: { ...resolution.state.data,
+        __coreRejectedNavigationDeliveries: [...rejectedNavigationDeliveries(expectedState), previousDelivery.deliveryKey] } }
+        : resolution.state;
+      const promptState = withNewPromptDelivery(nextState, 'pending');
+      const scopeBinding = flowScopeBinding(definition, nextState);
       this.preparingPromptSessions.add(session.id);
       try {
         const updated = await this.updateActiveSessionIfCurrent(session.id, expectedState, {
@@ -2843,6 +2866,7 @@ export class FlowEngine {
         if (!updated) {
           return;
         }
+        await this.closeSupersededTextChoices(session.id, expectedState);
         await this.scheduleSessionExpiry(session.id, expiresAt);
         await this.replaceMenuOptions(session.id, resolution.nextStep, promptState, definition.t);
         this.preparingPromptSessions.delete(session.id);
@@ -2899,6 +2923,7 @@ export class FlowEngine {
     if (expiresAt) {
       await this.scheduleSessionExpiry(session.id, expiresAt);
     }
+    if (!remainsActive) await this.closeSupersededTextChoices(session.id, expectedState);
     if (
       remainsActive
       && resolution.reply
@@ -2916,6 +2941,15 @@ export class FlowEngine {
       const sent = await this.transport.sendText(chatId, resolution.reply, flowSendTextOptions(resolution.state));
       await this.applyPrivateDeliveryFallbackResult(session.id, sent);
     }
+  }
+
+  private async closeSupersededTextChoices(sessionId: string, state: FlowState) {
+    const delivery = currentStepPromptDelivery(state);
+    if (!delivery?.replyChoices?.length) return;
+    await this.db.flowPrompt.updateMany({
+      where: { flowSessionId: sessionId, deliveryKey: delivery.deliveryKey, status: { in: ['PENDING_DELIVERY', 'OPEN'] } },
+      data: { status: 'CANCELLED' }
+    });
   }
 
   private async applyBackNavigation(
@@ -3652,9 +3686,12 @@ export class FlowEngine {
     try {
       let dispatchingState = withPromptDeliveryStatus(state, 'dispatching', randomUUID());
       if (step.kind !== 'choice' && step.promptMessageForState && !dispatchingState.promptDelivery!.resolvedMessage) {
-        const message = await step.promptMessageForState(state);
+        const { replyChoices, ...message } = await step.promptMessageForState(state);
         dispatchingState.promptDelivery!.resolvedMessage = resolvedTemplateMessageSchema.parse({ ...message,
           text: renderStepPrompt({ ...step, prompt: message.text }, definition.t, canNavigateBack(state), state) });
+        if (step.kind === 'text' && replyChoices?.length && !assistantFlowOwner(state.data)) {
+          dispatchingState.promptDelivery!.replyChoices = textReplyChoicesSchema.parse(replyChoices);
+        }
       }
       if (!await this.compareAndSetFlowState(session.id, state, dispatchingState)) {
         return { status: 'skipped' };
@@ -3707,15 +3744,11 @@ export class FlowEngine {
       // once per delivery, so a retried delivery sends the same thing.
       const deliveryKey = dispatchingState.promptDelivery!.deliveryKey;
       if (step.kind === 'choice' && !recordedFormBundle(dispatchingState, deliveryKey)) {
-        const displayed = flowStepForState(step, dispatchingState);
-        const needsForm = (displayed.maxSelections ?? 1) > 1 ||
-          flowPromptOptionsForStep(displayed, dispatchingState, definition.t).length > NATIVE_BUTTON_CHOICE_LIMIT;
         // A prompt that may fall back to a group cannot be a form, which only private chats show.
-        const planned = canUseNative && nativeControls.form && needsForm && !canNavigateBack(dispatchingState) &&
-          !flowPrivateDeliveryFallback(dispatchingState)
+        const planned = canUseNative && nativeControls.form && !flowPrivateDeliveryFallback(dispatchingState)
           ? await planFormBundle(definition, dispatchingState).catch(() => undefined) : undefined;
         const sendable = planned && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'form', fields: planned.fields },
-          question: definition.t('core.flow.native.formBody'), options: [], t: definition.t });
+          question: formBundleQuestion(definition.t, dispatchingState), options: [], t: definition.t });
         const next: FlowState = { ...dispatchingState, data: { ...dispatchingState.data,
           [FORM_BUNDLE_DATA_KEY]: sendable ? { deliveryKey, ...planned } : { deliveryKey, stepIds: [], fields: [], shown: [] } } };
         if (!await this.compareAndSetFlowState(session.id, dispatchingState, next)) return { status: 'skipped' };
@@ -3948,7 +3981,11 @@ export class FlowEngine {
     const bundle = step.kind === 'choice' ? currentFormBundle(state, deliveryKey) : undefined;
     const textWithBack = step.kind !== 'choice' && step.kind !== 'form' && canNavigateBack(state) &&
       Boolean(transport.sendNativePrompt) && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId) && !assistantFlowOwner(state.data);
-    if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native' || textWithBack) {
+    const textReplies = step.kind === 'text' ? promptDelivery?.replyChoices : undefined;
+    const textReplyOptions = textReplies?.length ? [...textReplies.map((choice, index) => ({
+      id: textReplyChoiceId(index + 1), label: choice.label, flowValue: choice.input
+    })), ...(canNavigateBack(state) ? [backFlowPromptOption(definition.t)] : [])] : undefined;
+    if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native' || textWithBack || textReplyOptions) {
       const privateDeliveryFallback = flowPrivateDeliveryFallback(state);
       const questionSendOptions: SendTextOptions | undefined = promptSendOptions || deliveryKey
         ? {
@@ -3966,8 +4003,7 @@ export class FlowEngine {
           subjectType: 'FlowSession'
         }),
         subjectId: session.id,
-        question: bundle ? definition.t('core.flow.native.formBody')
-          : prompt,
+        question: bundle ? formBundleQuestion(definition.t, state) : prompt,
         ...(bundle ? { nativeSpec: { kind: 'form' as const, fields: bundle.fields } } : {}),
         ...(!bundle && step.kind === 'choice' && (step.carousel ?? optionImageCards(step, definition.t, state))
           ? { nativeSpec: { kind: 'carousel' as const, cards: step.carousel?.cards ?? optionImageCards(step, definition.t, state)! } } : {}),
@@ -3977,13 +4013,14 @@ export class FlowEngine {
         options: nativeConfirm ? [{ id: 'confirm', label: definition.t('core.flow.native.confirm') },
           ...(canNavigateBack(state) ? [backFlowPromptOption(definition.t)] : [])]
           : draft?.mode === 'native' || bundle ? [{ id: 'submit', label: definition.t('core.flow.native.submit') }]
-          : textWithBack ? [backFlowPromptOption(definition.t)]
-          : flowPromptOptionsForStep(step, state, definition.t),
+          : textReplyOptions ?? (textWithBack ? [backFlowPromptOption(definition.t)]
+            : flowPromptOptionsForStep(step, state, definition.t)),
         recipientWids: [session.chatId],
         ...(questionSendOptions ? { questionSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
-        ...((step.kind === 'choice' || textWithBack) && !nativeConfirm && privateDeliveryFallback ? { privateDeliveryFallback } : {}),
+        ...((step.kind === 'choice' || textWithBack || textReplyOptions) && !nativeConfirm && privateDeliveryFallback ? { privateDeliveryFallback } : {}),
         eligibleVoterIdentityIds: [session.identityId],
+        ...(textReplyOptions ? { announceLock: false } : {}),
         selectionRule: !bundle && (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
         minSelections: bundle ? 1 : step.navigation?.skip && (step.maxSelections ?? 1) === 1 ? 1 : step.minSelections,
         maxSelections: bundle ? 1 : step.maxSelections,
@@ -4274,6 +4311,7 @@ const templateMentionsSchema = z.object({
   groupMentions: z.array(z.object({ groupJid: z.string().min(1), groupSubject: z.string().min(1) }).strict()).optional()
 }).strict();
 const resolvedTemplateMessageSchema = templateMentionsSchema.extend({ text: z.string() });
+const textReplyChoicesSchema = z.array(z.object({ label: z.string().trim().min(1), input: z.string().trim().min(1).max(2048) }));
 
 function withNewPromptDelivery(
   state: FlowState,
@@ -4313,6 +4351,7 @@ function withPromptDeliveryStatus(
       ...(current.introduction !== undefined ? { introduction: current.introduction } : {}),
       ...(current.confirmationMode ? { confirmationMode: current.confirmationMode } : {}),
       ...(current.resolvedMessage ? { resolvedMessage: current.resolvedMessage } : {}),
+      ...(current.replyChoices ? { replyChoices: current.replyChoices } : {}),
       ...(current.prefaceDeliveredAt
         ? { prefaceDeliveredAt: current.prefaceDeliveredAt }
         : {}),
@@ -4419,6 +4458,7 @@ function parseFlowStepPromptDelivery(value: unknown): FlowStepPromptDelivery | u
     ...(record.introduction !== undefined ? { introduction: flowOutputSchema.nullable().parse(record.introduction) } : {}),
     ...(record.confirmationMode === 'tap' || record.confirmationMode === 'typed' ? { confirmationMode: record.confirmationMode } : {}),
     ...(record.resolvedMessage ? { resolvedMessage: resolvedTemplateMessageSchema.parse(record.resolvedMessage) } : {}),
+    ...(record.replyChoices ? { replyChoices: textReplyChoicesSchema.parse(record.replyChoices) } : {}),
     ...(typeof record.prefaceText === 'string' && record.prefaceText.trim()
       ? { prefaceText: record.prefaceText }
       : {}),
@@ -4546,7 +4586,7 @@ function continueIncompleteNativeForm(
 
 /** Whether this delivery is a FlowPrompt: a form or tap confirmation that went typed is plain text with no prompt to close. */
 function deliveryUsesManagedPrompt(step: FlowStep, state: FlowState): boolean {
-  if (step.kind === 'choice') return true;
+  if (step.kind === 'choice' || step.kind === 'text' && currentStepPromptDelivery(state)?.replyChoices?.length) return true;
   if (step.kind === 'form') return state.formDraft?.stepId === step.id && state.formDraft.mode === 'native';
   return step.kind === 'confirmation' && currentStepPromptDelivery(state)?.confirmationMode === 'tap';
 }
@@ -4573,6 +4613,11 @@ function flowPromptOptionsForStep(
   return step.backOptionPosition === 'last'
     ? [...businessOptions, ...controls, backOption]
     : [backOption, ...businessOptions, ...controls];
+}
+
+function formBundleQuestion(t: TranslateFn, state: FlowState): string {
+  const question = t('core.flow.native.formBody');
+  return canNavigateBack(state) ? `${question}\n\n${t('core.flow.backChoice')} · /back` : question;
 }
 
 function backFlowPromptOption(t: TranslateFn) {

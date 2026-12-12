@@ -51,6 +51,16 @@ export interface FlowStepNavigation {
   keep?: FlowSavedAnswer | undefined;
 }
 
+/** Core API 0.3.89. A selectable reply on a text step. The input is processed by the step's text resolver. */
+export interface FlowTextReplyChoice {
+  label: string;
+  input: string;
+}
+
+type FlowStepPromptMessage = import('./template-mentions').ResolvedTemplateMessage & {
+  replyChoices?: FlowTextReplyChoice[] | undefined;
+};
+
 export interface FlowStep {
   id: string;
   kind: FlowStepKind;
@@ -65,8 +75,8 @@ export interface FlowStep {
   fields?: FlowFormField[] | undefined;
   prompt: string;
   promptForState?: ((state: FlowState) => string) | undefined;
-  /** Body prompts may resolve scoped mentions asynchronously; native poll titles remain text-only. */
-  promptMessageForState?: ((state: FlowState) => import('./template-mentions').ResolvedTemplateMessage | Promise<import('./template-mentions').ResolvedTemplateMessage>) | undefined;
+  /** Body prompts may resolve scoped mentions asynchronously. Text steps can also offer selectable replies. */
+  promptMessageForState?: ((state: FlowState) => FlowStepPromptMessage | Promise<FlowStepPromptMessage>) | undefined;
   optionsForState?: ((state: FlowState) => FlowOption[]) | undefined;
   mentionedWidsForState?: ((state: FlowState) => string[]) | undefined;
   promptSendOptionsForState?: ((state: FlowState) => SendTextOptions | undefined) | undefined;
@@ -109,7 +119,8 @@ export interface FlowStepInputResolutionInput {
 
 export type FlowStepInputHandlerResult =
   | { status: 'use-value'; value: unknown }
-  | { status: 'error'; state?: FlowState | undefined; reply: string };
+  /** Core API 0.3.89 renders the current step again when `reprompt` is set. */
+  | { status: 'error'; state?: FlowState | undefined; reply: string; reprompt?: true | undefined };
 
 export interface FlowScopeChoice {
   /** Stable opaque identifier used by the owning feature. */
@@ -206,6 +217,7 @@ export interface FlowStepPromptDelivery {
   prefaceText?: string | undefined;
   prefaceMentions?: TemplateMessageMentions | undefined;
   resolvedMessage?: ResolvedTemplateMessage | undefined;
+  replyChoices?: FlowTextReplyChoice[] | undefined;
   /** Durable receipt for a directly delivered, non-choice preface. */
   prefaceDeliveredAt?: string | undefined;
   prefaceMessageId?: string | undefined;

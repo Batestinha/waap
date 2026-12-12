@@ -139,6 +139,9 @@ interface FlowPromptDeliveryDispatchResult {
 /** The NL assistant's task confirmation; mirrors ASSISTANT_TASK_APPROVAL_PURPOSE. */
 const ASSISTANT_PROPOSAL_PURPOSE = 'official.nl-assistant.task.confirm.v1';
 
+/** IDs reserved for selectable replies owned by a searchable text step. */
+export const textReplyChoiceId = (number: number) => `flow-text-reply-${number}`;
+
 export class FlowPromptManager {
   private readonly userLabels: UserLabelService;
   private readonly promptTranslators = new Map<string, TranslateFn>();
@@ -1202,6 +1205,7 @@ export class FlowPromptManager {
       return { handled: true, locked: false, reason: 'help_handled' };
     }
     if (!parsed.ok) {
+      if (options.some(option => option.id === textReplyChoiceId(option.number))) return { handled: false };
       if (message.flowPrompt.purpose === ASSISTANT_PROPOSAL_PURPOSE
         && message.flowPrompt.status === FlowPromptStatus.OPEN
         && isEligibleVoterIdentity(message.flowPrompt, voter.identityId)) {
@@ -1318,6 +1322,7 @@ export class FlowPromptManager {
         return { handled: true, locked: false, reason: 'help_handled' };
       }
       if (!parsed.ok) {
+        if (options.some(option => option.id === textReplyChoiceId(option.number))) return { handled: false };
         return this.rejectInvalidReply({
           flowPrompt: message.flowPrompt,
           message,

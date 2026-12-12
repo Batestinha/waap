@@ -59,6 +59,14 @@ describe('engine-chosen native forms', () => {
     expect(await planFormBundle(definition, start())).toBeUndefined();
   });
 
+  it('uses the values from each possible state to decide whether to add the next question', async () => {
+    const definition = trip({ place: {
+      optionsForState: state => [{ label: 'Local venue', value: state.data.span }],
+      nextStepIdForState: state => JSON.stringify(state.data.place) === '[["day"]]' ? 'style' : 'end'
+    } });
+    expect(await planFormBundle(definition, start())).toMatchObject({ stepIds: ['span', 'place'] });
+  });
+
   it('applies a full submission exactly as separate taps would, checkpoints included', async () => {
     const definition = trip();
     const bundle = await bundleFor(definition, start());
