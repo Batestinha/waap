@@ -4458,3 +4458,8 @@ a.m-row-main:hover strong, a.m-metric:hover .m-metric-label { color:var(--m-acce
 .plugin-version-list .plugin-open-link { margin-inline-start:auto; }
 .whatsapp-web-floating .whatsapp-web-mode-button .whatsapp-web-tool-label { display:inline; }
 .whatsapp-web-floating .whatsapp-web-mode-button { font-size:12px; }
+@container whatsapp-floating (max-width: 380px) {
+  .whatsapp-web-floating-tools .whatsapp-web-mode-button.ant-btn,
+  .whatsapp-web-floating-tools .native-ui-place-button.ant-btn { gap:2px; padding-inline:3px; }
+  .whatsapp-web-floating-tools .whatsapp-web-mode-group { gap:2px; }
+}
