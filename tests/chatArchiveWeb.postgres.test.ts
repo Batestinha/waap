@@ -36,10 +36,14 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
     const actor = { issuer, subject: id, topomareUserId: randomUUID() };
     await db.federatedSubjectLink.create({ data: { ...actor, identityId: identity.id, verifiedAt: past } });
-    const scope = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'My community', pluginInstances: { create: { pluginId: 'official.chat-archive', enabled: true } } } });
-    const memberGroup = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-member@g.us`, displayName: 'Current membership', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scope.id } } } });
+    const profile = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'My community', pluginInstances: { create: { pluginId: 'official.chat-archive', enabled: true } } } });
+    const memberChatId = `${id}-member@g.us`;
+    const archiveChatId = `${id}-archive@g.us`;
+    const scope = await db.unit.create({ data: { id: profile.id, whatsAppAccountId: id, kind: 'COMMUNITY', name: profile.name,
+      rootChatId: memberChatId, chats: { create: [{ chatId: memberChatId, origin: 'ROOT' }, { chatId: archiveChatId, origin: 'GOVERNOR_DERIVED' }] } } });
+    const memberGroup = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: memberChatId, displayName: 'Current membership', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: profile.id } } } });
     const membership = await db.identityAccessRecord.create({ data: { runtimeBindingId: id, identityId: identity.id, plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: memberGroup.id, active: true } });
-    const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-archive@g.us`, displayName: 'History', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scope.id } } } });
+    const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: archiveChatId, displayName: 'History', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: profile.id } } } });
     const chat = await db.waChat.create({ data: { runtimeBindingId: id, chatId: group.chatId, context: 'GROUP', displayName: 'History', groupId: group.id } });
     const buffers = new Map<string, Buffer>();
     const archive = new ChatArchiveService(db, id, { runtimeBindingId: id, mediaStore: { read: async key => buffers.get(key) ?? null, write: async () => 'unused', delete: async () => {} } });
@@ -68,6 +72,43 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await expect(read({ op: 'messages' }, { ...authorization, identityIds: [other.identity.id] })).rejects.toMatchObject({ statusCode: 404 });
     await db.federatedSubjectLink.updateMany({ where: { identityId: f.identity.id }, data: { revokedAt: past } });
     await expect(read({ op: 'messages' })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('returns the same employer chat identifiers and visible history from the standby', async () => {
+    const employer = await fixture();
+    const standby = await fixture();
+    await employer.message({ text: 'Authorized employer history' });
+    await standby.message({ text: 'Unrelated standby history' });
+    const archive = standby.archive;
+    const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, employer.id, employer.id));
+    const service = new ChatArchiveWebService({ db, archive, exporter, installationId: 'installation',
+      scopePluginId: 'official.chat-archive', whatsAppAccountId: employer.id, runtimeBindingId: employer.id,
+      issuer, allowedScopeIds: [employer.scope.id], now: () => now });
+    const authorization = { installationId: 'installation', identityIds: [employer.identity.id],
+      scopeIds: [employer.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
+    const envelope = { schemaVersion: 2, authorization, request: employer.request({ op: 'messages' }) };
+    await expect(service.read(envelope)).resolves.toEqual(await employer.service.read(envelope));
+    await expect(service.read({ ...envelope, request: employer.request({ op: 'messages', chatId: standby.chat.id }) }))
+      .rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('reads an authorized sticker from the employer archive through an explicit standby binding', async () => {
+    const employer = await fixture();
+    const standby = await fixture();
+    const source = await employer.message({ text: '' });
+    await db.waMessage.update({ where: { id: source.waMessageId }, data: { messageType: 'sticker' } });
+    const file = Buffer.from('retained webp bytes');
+    standby.buffers.set('employer-sticker', file);
+    const media = await db.waMessageMedia.create({ data: {
+      runtimeBindingId: employer.id, waMessageId: source.waMessageId,
+      filename: 'sticker.webp', mimeType: 'image/webp', storageKey: 'employer-sticker', sizeBytes: file.length
+    } });
+    await expect(standby.archive.getVisibleStickerDownload(employer.chat.chatId, media.id, now)).resolves.toBeNull();
+    const employerArchive = standby.archive.forReadBindings([employer.id]);
+    await expect(employerArchive.getVisibleStickerDownload(employer.chat.chatId, media.id, now)).resolves.toMatchObject({ buffer: file });
+    await expect(employerArchive.getVisibleStickerDownload(standby.chat.chatId, media.id, now)).resolves.toBeNull();
+    await db.waMessageSearchDocument.update({ where: { id: source.id }, data: { redactedAt: past } });
+    await expect(employerArchive.getVisibleStickerDownload(employer.chat.chatId, media.id, now)).resolves.toBeNull();
   });
 
   it('keeps hidden community archives private to freshly synchronized exact members', async () => {
@@ -142,7 +183,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
   it('preserves detached/deleted history and filters later ownership before search, counts and export', async () => {
     const f = await fixture();
     await f.message({ text: 'old retained needle' });
-    await db.chatProfile.deleteMany({ where: { groupId: f.group.id } });
+    await db.unitChat.delete({ where: { chatId: f.chat.chatId } });
     const link = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, scopeId: f.scope.id, chatId: f.chat.chatId } });
     expect(link.validUntil).not.toBeNull();
     await f.message({ text: 'new forbidden needle', timestamp: new Date(link.validUntil!.getTime() + 60_000) });
