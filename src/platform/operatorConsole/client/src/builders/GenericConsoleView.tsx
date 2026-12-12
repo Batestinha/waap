@@ -217,8 +217,8 @@ function ViewLookupSelect({ field, endpoints, context, value, onChange }: { fiel
 
   const options = activeQuery === query ? page.options : field.options ?? [];
   const more = activeQuery === query ? page.next : undefined;
-  return <Select aria-label={field.label} showSearch filterOption={false} allowClear value={value}
-    disabled={waitingForParent} loading={busy} options={options} onChange={onChange}
+  return <Select aria-label={field.label} showSearch filterOption={false} allowClear value={value ?? null}
+    disabled={waitingForParent} loading={busy} options={options} onChange={next => onChange?.(next ?? undefined)}
     onOpenChange={setOpen} onSearch={next => { setSearch(next); setCursor(undefined); }}
     notFoundContent={error || (busy ? 'Loading…' : 'No choices')}
     popupRender={menu => <>{menu}{more && !error ? <Button type="link" loading={busy}
