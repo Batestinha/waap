@@ -150,7 +150,7 @@ export class ChatArchiveWebService {
     if (request.op === 'catalog') return { kind: 'json', body: { schemaVersion: 1, scopes: grants.scopes, personal: { available: grants.privateAddresses.size > 0 && grants.scopes.length > 0 } } };
     trace.stage = 'archive';
     const authorized = await this.windows(request.selection, grants, now);
-    if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, authorized, await this.predicate(authorized, now), now, authorization) };
+    if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, authorized, now, authorization) };
     const personal = 'personal' in request.selection;
     const chat = await this.options.db.waChat.findFirst({ where: { id: request.chatId, runtimeBindingId: { in: windowBindings(authorized) },
       ...(personal ? { context: 'PRIVATE', OR: this.chatKeys(authorized) } : {}) },
@@ -160,7 +160,7 @@ export class ChatArchiveWebService {
     if (!chat || !authorized.some(window => window.chatId === chat.chatId) || personal !== (chat.context === 'PRIVATE')) throw notFound();
     const windows = personal ? authorized.filter(window => window.chatId === chat.chatId && window.runtimeBindingId === chat.runtimeBindingId) : authorized;
     if (!windows.length) throw notFound();
-    const base = await this.predicate(windows, now);
+    const base = await this.predicate(windows.filter(window => window.chatId === chat.chatId), now);
     const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: chat.chatId }, ...filterPredicates(request)] };
     if (request.op === 'locate-page') {
       const snapshot = request.snapshot ? new Date(request.snapshot) : now;
@@ -462,21 +462,35 @@ export class ChatArchiveWebService {
   }
 
   private async predicate(windows: Window[], now: Date): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
-    const branches = await Promise.all(windowBindings(windows).map(async runtimeBindingId => {
-      const suppression = runtimeBindingId === this.options.runtimeBindingId ? this.sensitiveMessages
-        : new SensitiveMessageSuppressionService(this.options.db, runtimeBindingId);
-      return {
-        OR: windows.filter(window => window.runtimeBindingId === runtimeBindingId).map(window => ({
-          runtimeBindingId, chatId: window.chatId,
-          timestamp: { ...(window.validFrom ? { gte: window.validFrom } : {}), ...(window.validUntil ? { lt: window.validUntil } : {}) }
-        })),
-        message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] }, ...await suppression.archiveExclusion() } }
-      } satisfies Prisma.WaMessageSearchDocumentWhereInput;
-    }));
-    return { redactedAt: null, AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, { OR: branches }] };
+    const build = await this.archivePredicateBuilder(windows, now);
+    return build(windows);
   }
 
-  private async chats(request: Extract<ChatArchiveWebRequest, { op: 'chats' }>, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, authorization?: ChatArchiveBackendAuthorization) {
+  /** Resolve sensitive messages once per binding, then build each query from its own authorized windows. */
+  private async archivePredicateBuilder(windows: Window[], now: Date) {
+    const excludedByBinding = new Map(await Promise.all(windowBindings(windows).map(async runtimeBindingId => {
+      const suppression = runtimeBindingId === this.options.runtimeBindingId ? this.sensitiveMessages
+        : new SensitiveMessageSuppressionService(this.options.db, runtimeBindingId);
+      return [runtimeBindingId, await suppression.archiveExclusion()] as const;
+    })));
+    return (selected: Window[]): Prisma.WaMessageSearchDocumentWhereInput => {
+      const branches = windowBindings(selected).map(runtimeBindingId => {
+        const exclusion = excludedByBinding.get(runtimeBindingId);
+        if (!exclusion) throw notFound();
+        return {
+          runtimeBindingId,
+          OR: selected.filter(window => window.runtimeBindingId === runtimeBindingId).map(window => ({
+            chatId: window.chatId,
+            timestamp: { ...(window.validFrom ? { gte: window.validFrom } : {}), ...(window.validUntil ? { lt: window.validUntil } : {}) }
+          })),
+          message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] }, ...exclusion } }
+        };
+      });
+      return { redactedAt: null, AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, { OR: branches }] };
+    };
+  }
+
+  private async chats(request: Extract<ChatArchiveWebRequest, { op: 'chats' }>, windows: Window[], now: Date, authorization?: ChatArchiveBackendAuthorization) {
     const personal = 'personal' in request.selection;
     const rows = await this.options.db.waChat.findMany({
       where: { context: personal ? 'PRIVATE' : 'GROUP', ...(personal ? { OR: this.chatKeys(windows) }
@@ -491,6 +505,10 @@ export class ChatArchiveWebService {
     const keyOf = ({ chatId, runtimeBindingId }: { chatId: string; runtimeBindingId?: string }) =>
       personal ? `${runtimeBindingId}:${chatId}` : chatId;
     const candidates = records.filter(chat => !request.chatId || chat.id === request.chatId).map(chat => ({ chat, ...chatMetadata(chat, windows) })).filter(item => !request.status || request.status === 'all' || item.retired === (request.status === 'retired'));
+    const windowsByChat = new Map(candidates.map(({ chat }) => [keyOf(chat), [] as Window[]]));
+    for (const window of windows) windowsByChat.get(keyOf(window))?.push(window);
+    const candidateWindows = [...windowsByChat.values()].flat();
+    const buildPredicate = await this.archivePredicateBuilder(candidateWindows, now);
     // Only communities referenced by already-authorized chats contribute labels.
     // Structural IDs cannot be used as archive chat IDs or authorize siblings.
     const parentFor = (chat: typeof records[number]) => chat.group?.communityMetadata?.isCommunity
@@ -504,8 +522,9 @@ export class ChatArchiveWebService {
     const parentNames = new Map(parents.map(parent => [parent.chatId, parent.displayName]));
     const titleMatches = request.query ? candidates.filter(item => item.title.toLocaleLowerCase().includes(request.query!.toLocaleLowerCase()))
       .map(item => predicateFor(item.chat)) : [];
+    const dateFilters = filterPredicates({ since: request.since, until: request.until });
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
-      AND: [base, { OR: candidates.map(item => predicateFor(item.chat)) }, ...filterPredicates({ ...request, query: undefined }),
+      AND: [buildPredicate(candidateWindows), ...dateFilters,
         ...(request.query ? [{ OR: [{ searchText: { contains: request.query, mode: 'insensitive' as const } }, ...titleMatches] }] : [])]
     };
     const grouped = await this.options.db.waMessageSearchDocument.groupBy({ by: personal ? ['chatId', 'runtimeBindingId'] : ['chatId'],
@@ -522,13 +541,14 @@ export class ChatArchiveWebService {
     const cursor = decodeCursor(request);
     const remaining = cursor ? items.filter(item => (item.lastMessageAt ?? '') < cursor.t || ((item.lastMessageAt ?? '') === cursor.t && item.id < cursor.id)) : items;
     const page = remaining.slice(0, request.pageSize ?? 50);
-    // Select one indexed row per visible chat; never load full histories for the list.
+    // Keep every preview query limited to that chat's authorization windows.
     const recordById = new Map(records.map(record => [record.id, record]));
     const previewIds = new Map<string, string>();
     for (let offset = 0; offset < page.length; offset += 8) {
       await Promise.all(page.slice(offset, offset + 8).map(async item => {
+        const record = recordById.get(item.id)!;
         const row = await this.options.db.waMessageSearchDocument.findFirst({
-          where: { AND: [base, ...filterPredicates({ since: request.since, until: request.until }), predicateFor(recordById.get(item.id)!)] },
+          where: { AND: [buildPredicate(windowsByChat.get(keyOf(record)) ?? []), ...dateFilters, predicateFor(record)] },
           orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], select: { id: true }
         });
         if (row) previewIds.set(item.id, row.id);
@@ -573,7 +593,7 @@ export class ChatArchiveWebService {
     const rows = await this.options.db.waMessageSearchDocument.findMany({ where: { AND: [selectedWhere, ...(cursor ? [{ OR: [{ paginationTimestamp: { [seek]: new Date(cursor.t) } }, { paginationTimestamp: new Date(cursor.t), id: { [seek]: cursor.id } }] }] : [])] }, select: { id: true, timestamp: true, paginationTimestamp: true }, orderBy: [{ paginationTimestamp: queryOrder }, { id: queryOrder }], take: (request.pageSize ?? 50) + 1 });
     const page = rows.slice(0, request.pageSize ?? 50);
     if (backward) page.reverse();
-    const details = await this.details(page, chat, windows, await this.predicate(windows, now), now, request.until);
+    const details = await this.details(page, chat, windows, await this.predicate(windows.filter(window => window.chatId === chat.chatId), now), now, request.until);
     const metadata = { schemaVersion: 1 as const, total, ...(mediaTotal !== undefined ? { mediaTotal } : {}),
       pageInfo: bidirectionalPageInfo(request, page, rows.length > page.length, snapshot, Boolean(cursor), backward) };
     if (request.op === 'view') {
@@ -661,7 +681,7 @@ export class ChatArchiveWebService {
     });
     const page = rows.slice(0, pageSize);
     if (backward) page.reverse();
-    const details = await this.details(page, chat, windows, await this.predicate(windows, now), now, request.until);
+    const details = await this.details(page, chat, windows, await this.predicate(windows.filter(window => window.chatId === chat.chatId), now), now, request.until);
     const mediaDetails = await this.withUnavailableMedia(details, now);
     const avatarDataUrls = await this.archiveFor(windows).avatarDataUrlsForMessages(mediaDetails, {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true

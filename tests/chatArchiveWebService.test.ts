@@ -111,6 +111,31 @@ describe('archive web service authorization', () => {
     expect(groupByWhere).toContain('"runtimeBindingId":"runtime"');
   });
 
+  it('limits each preview to the selected chat and all of its authorized binding windows', async () => {
+    const moved = new Date('2026-11-30T15:26:45Z');
+    const { db, service } = harness(undefined, { windows: [
+      { chatId: 'group@g.us', runtimeBindingId: 'old-bot', validFrom: null, validUntil: moved },
+      { chatId: 'group@g.us', runtimeBindingId: 'runtime', validFrom: moved, validUntil: null },
+      { chatId: 'sibling@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: null }
+    ] });
+    db.waChat.findMany.mockResolvedValue(['group', 'sibling'].map(id => ({
+      id, chatId: `${id}@g.us`, runtimeBindingId: 'runtime', context: 'GROUP', displayName: id, group: null
+    })));
+    db.waMessageSearchDocument.groupBy.mockResolvedValue(['group', 'sibling'].map((id, index) => ({
+      chatId: `${id}@g.us`, _count: { _all: 1 }, _min: { timestamp: moved }, _max: { timestamp: new Date(moved.getTime() - index) }
+    })) as never);
+    await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
+    const previews = db.waMessageSearchDocument.findFirst.mock.calls.map(call => JSON.stringify(call));
+    expect(previews).toHaveLength(2);
+    expect(previews[0]).toContain('"runtimeBindingId":"old-bot"');
+    expect(previews[0]).toContain('"runtimeBindingId":"runtime"');
+    expect(previews[0]).toContain(`"lt":"${moved.toISOString()}"`);
+    expect(previews[0]).toContain(`"gte":"${moved.toISOString()}"`);
+    expect(previews[0]).not.toContain('sibling@g.us');
+    expect(previews[1]).not.toContain('group@g.us');
+    expect(previews[1]).not.toContain('old-bot');
+  });
+
   it("opens a moved community's transcript through an archive reader for both bots", async () => {
     const moved = new Date('2026-11-30T15:26:45Z');
     const { db, archive, exporter, service } = harness(undefined, { windows: [
