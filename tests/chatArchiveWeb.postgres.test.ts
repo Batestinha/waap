@@ -291,6 +291,49 @@ database('archive scope and read isolation with PostgreSQL', () => {
     expect(await db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } })).toBe(2);
   });
 
+  it('lists private histories separately for bots sharing an authorized profile context', async () => {
+    const owner = await fixture();
+    const peer = await fixture();
+    const stranger = await fixture();
+    const viewerChatId = `${owner.id}@lid`;
+    const peerProfile = await db.botProfile.create({ data: {
+      whatsAppAccountId: peer.id, kind: 'GROUP_BUNDLE', name: 'Shared settings'
+    } });
+    const shared = await db.groupRegistry.create({ data: { runtimeBindingId: peer.id,
+      chatId: owner.group.chatId, displayName: 'Shared group', enrollmentStatus: 'ENROLLED',
+      chatProfiles: { create: { botProfileId: peerProfile.id } }
+    } });
+    const membership = await db.identityAccessRecord.create({ data: { runtimeBindingId: peer.id, identityId: owner.identity.id,
+      plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: shared.id, active: true } });
+    await db.runtimeBinding.update({ where: { id: owner.id }, data: { displayName: 'First bot' } });
+    await db.runtimeBinding.update({ where: { id: peer.id }, data: { displayName: 'Second bot' } });
+    const chats = await Promise.all([owner, peer, stranger].map(({ id }) =>
+      db.waChat.create({ data: { runtimeBindingId: id, chatId: viewerChatId, context: 'PRIVATE' } })));
+    const [first, second, unrelated] = chats.map(chat => chat.id);
+    await owner.message({ chatId: viewerChatId, text: 'First conversation' });
+    await peer.message({ chatId: viewerChatId, text: 'Second conversation' });
+    await stranger.message({ chatId: viewerChatId, text: 'Unrelated conversation' });
+    const secret = await peer.message({ chatId: viewerChatId, text: 'Suppress this on the peer' });
+    const archived = await db.waMessage.findUniqueOrThrow({ where: { id: secret.waMessageId } });
+    await db.sensitiveMessageSuppression.create({ data: { runtimeBindingId: peer.id, providerMessageId: archived.waMsgId, purpose: 'fixture' } });
+
+    const selection = { personal: true };
+    const catalog = await owner.service.read(requestFor('chats'));
+    expect(catalog).toMatchObject({ body: { items: expect.arrayContaining([
+      expect.objectContaining({ id: first, title: 'First bot', messageCount: 1 }),
+      expect.objectContaining({ id: second, title: 'Second bot', messageCount: 1 }),
+    ]) } });
+    expect(JSON.stringify(catalog)).not.toContain(unrelated);
+    expect(await owner.service.read(requestFor('messages', second))).toMatchObject({ body: { total: 1, items: [{ text: 'Second conversation' }] } });
+    await expect(owner.service.read(requestFor('messages', unrelated))).rejects.toMatchObject({ statusCode: 404 });
+    await db.identityAccessRecord.update({ where: { id: membership.id }, data: { active: false } });
+    await expect(owner.service.read(requestFor('messages', second))).rejects.toMatchObject({ statusCode: 404 });
+
+    function requestFor(op: string, chatId?: string) {
+      return { schemaVersion: 1, actor: owner.actor, op, selection, ...(chatId ? { chatId } : {}) };
+    }
+  });
+
   it('allows only verified private aliases and denies a substituted private media or quote target', async () => {
     const f = await fixture();
     const own = await db.waChat.create({ data: { runtimeBindingId: f.id, chatId: `${f.id}@lid`, context: 'PRIVATE', displayName: 'My conversation' } });

@@ -697,6 +697,9 @@ The standby serves the employer’s archive with the employer’s scope settings
 membership and moderation rules. The crew relay can use the `chat-archive` role
 or the existing Topomare `login-codes` listener carrying the archive path.
 Sticker actions use the selected bot’s Sticker Thief settings and delivery rules.
+Personal conversations include each bot with a profile in a group that the
+linked viewer belongs to within an authorized archive unit. The site labels
+each conversation with the bot’s name and keeps their histories separate.
 Apply the additive archive migration before activation. Startup backfills durable
 scope provenance from existing links and audit evidence; unresolved chats remain
 inaccessible through the web reader. Current membership is checked against

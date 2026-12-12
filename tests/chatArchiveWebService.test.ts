@@ -16,6 +16,7 @@ function harness(
   } = {}
 ) {
   const db = {
+    unitChat: { findMany: vi.fn().mockResolvedValue([]) },
     federatedSubjectLink: { findFirst: vi.fn(async () => actor as typeof actor | null), findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
     unit: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community', chats: [{ chatId: 'serving@g.us' }] }]) },
@@ -346,7 +347,7 @@ describe('archive web service authorization', () => {
     const { db, archive, exporter, service } = harness();
     const timestamp = new Date('2026-08-03T10:00:00.000Z');
     db.waChat.findFirst.mockResolvedValue({
-      id: 'private', chatId: '111@c.us', context: 'PRIVATE', displayName: 'Contacto de ensaio', group: null
+      id: 'private', chatId: '111@c.us', runtimeBindingId: 'runtime', context: 'PRIVATE', displayName: 'Contacto de ensaio', group: null
     });
     db.waMessageSearchDocument.count.mockResolvedValue(1);
     db.waMessageSearchDocument.findMany.mockResolvedValue([
@@ -602,7 +603,7 @@ describe('archive web service authorization', () => {
     const { db, service, archive } = harness();
     const sha = 'b'.repeat(64);
     const calls: Array<{ intent: string; name?: string }> = [];
-    db.waMessageSearchDocument.findFirst.mockResolvedValueOnce({
+    db.waMessageSearchDocument.findFirst.mockResolvedValue({
       id: 'pack-doc', runtimeBindingId: 'employer', timestamp: new Date('2026-08-01T00:00:00Z'), fromMe: false, messageType: 'sticker_pack', bodyText: 'Linha',
       message: {
         waMsgId: 'false_retired@g.us_PACK',
@@ -623,6 +624,9 @@ describe('archive web service authorization', () => {
       async plugin() { throw new Error('a pack must not use the single-sticker action'); },
       async pluginPack(input) { calls.push(input); return { result: 'sent' }; }
     });
+    await expect(service.read(request({ op: 'send-sticker', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'pack-doc' })))
+      .resolves.toMatchObject({ body: { result: 'refused' } });
+    expect(calls).toHaveLength(0);
     const response = await service.read(request({ op: 'send-sticker-pack', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'pack-doc' }));
     expect(response).toEqual({ kind: 'json', body: { schemaVersion: 1, result: 'sent' } });
     expect(archive.getMessageDetails).not.toHaveBeenCalled();
