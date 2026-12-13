@@ -14,6 +14,30 @@ Use these generic renderers before adding custom React:
 
 Custom renderers are first-party exceptions for workflows that need substantial bespoke interaction, such as WhatsApp account linking or group management. Plugin-contributed pages may use only safe generic renderers and cannot inject arbitrary plugin JavaScript or React into the console. Installed plugin pages are merged into the authenticated manifest; no manifest API is public.
 
+## Placing plugin tools in a chat
+
+Core API 0.3.93 adds optional `operatorConsole.chatPanels`. A package can place controls it already owns inside a chat. For example, a plugin with two existing settings can put them under Permissions.
+
+```json
+{
+  "id": "delivery",
+  "title": "Member delivery",
+  "targets": ["group", "community"],
+  "placement": "permissions",
+  "paths": ["sendNotices", "noticeText"],
+  "visibleWhen": [{ "path": "noticeText", "enabledBy": "sendNotices" }]
+}
+```
+
+The host resolves the serving bot and profile, labels the plugin, shows which chats share settings and uses the normal configuration editor. A hidden dependent setting retains its stored value. For a tool, supply its declared `toolId` and a subset of its `panelIds`. Reserve installation maintenance, cross-chat queues and other specialist work for the plugin workspace.
+
+- Use `member` for one person in a group or community. The host resolves the member identity in that context. The handler must enforce the same target on every mutation.
+- Use `availableOperation` for a read that returns `{ "available": true }` only where the tool applies. Recheck the destination on submit.
+- Use `messageOperation` to resolve a provider message ID to a table row. Match the exact chat, scope and message. Return a null `rowId` when the match is missing.
+- For a composer draft, use `chatComposer[].placement` with `paperclip` for a direct choice or `event` for an option inside Event. Preparing a draft must leave sending to the operator.
+
+The SDK schemas live in `packages/plugin-sdk/src/operator-console-tools.ts`. Run the offline browser checks against a built client with `CONTEXTUAL=1 INLINE_PANELS=1 WIDTHS=1440,390 node tests/consoleFlows.cjs dist/operator-console-client`. Set `CHROME_BIN` to a local Chromium executable when needed.
+
 ## Runtime Planes
 
 Controls and actions are classified into one of these planes:

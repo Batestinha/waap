@@ -74,16 +74,34 @@ async function run(browser,width,lang){
   }
   if (process.env.INLINE_PANELS) {
     const surfaces = fixtures['chat-surfaces'];
+    fixtures.live = {participants:[{wid:'10001@lid',identityId:'alex',displayName:'Alex',isBot:false,isAdmin:false,isSuperAdmin:false}],
+      contacts:[{wid:'10001@lid',identityId:'alex',displayName:'Alex'}],capabilities:{botIsMember:true,canApproveMembers:false},
+      nativeControls:{targetKind:'group',role:{evidence:[]},controls:[]}};
+    fixtures.permissions = {};
+    fixtures.operations = {controls:[]};
     const panel = {pluginId:'sample0',pluginName:'Club Calendar',id:'agenda',title:'Events',placement:'events',order:10,
       contexts:[{key:'club',label:'Riverside club',profileId:'club',target:'group'}],controlIds:[],toolId:'schedule',panelIds:['plugin.sample0.agenda']};
-    surfaces.panels = [panel,{...panel,id:'memberChecks',title:'Member checks',placement:'members'}];
+    const setting = (path, label) => ({ effectiveValue:false, validationWarnings:[], descriptor:{ id:'plugin.sample0.'+path, label, order:1,
+      section:'History', configurable:true, sensitivity:{sensitive:false}, storage:{kind:'plugin-scope-config',pluginId:'sample0',path},
+      schema:{type:'boolean'}, ui:{widget:'toggle'},restartRequirement:'NO_RESTART' } });
+    const settings = [setting('notices','Send archive notices'),setting('more','Additional notice option')];
+    surfaces.panels = [panel,{...panel,id:'memberChecks',title:'Member checks',placement:'members'},
+      {...panel,id:'participant',title:'Event participation',placement:'member'},
+      {...panel,id:'managed',title:'Managed poll',placement:'poll',panelIds:['plugin.sample0.poll']},
+      {...panel,id:'policy',title:'History and archive',placement:'permissions',panelIds:[],
+        visibleWhen:[{path:'more',enabledBy:'notices'}],controlIds:settings.map(s=>s.descriptor.id)}];
     surfaces.settingsSections = [];
     for (const tool of surfaces.composerTools) {
       tool.placement = ['event','rsvp'].includes(tool.id) ? 'event' : 'paperclip';
       if (tool.id === 'weather') tool.label = 'Weather forecast';
     }
-    fixtures.controls = {controls:[{descriptor:{id:panel.panelIds[0],label:'Group calendar',ui:{widget:'builder',
+    fixtures.controls = {controls:[...settings,{descriptor:{id:'plugin.sample0.poll',label:'Managed poll',section:'Polls',order:2,
+      ui:{widget:'builder',builderId:'generic.console-view.v1',builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/pollView',
+        create:'/api/v1/plugins/sample0/:scopeId/operations/create'}}}},
+      {descriptor:{id:panel.panelIds[0],label:'Group calendar',section:'Events',order:3,ui:{widget:'builder',
       builderId:'generic.console-view.v1',builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/agenda'}}}}]};
+    fixtures.pollView = {kind:'console-view.v1',blocks:[{type:'form',id:'create',fields:[{key:'question',kind:'text',label:'Question'}],
+      submit:{label:'Publish poll',endpoint:'create',confirm:{title:'Publish to this group?'}}},{type:'text',text:'Previous polls'}]};
     fixtures.agenda = {kind:'console-view.v1',blocks:[{type:'text',text:'Riverside walk · 20 Dec'}]};
   }
   const page=await browser.newPage();
@@ -109,6 +127,15 @@ async function run(browser,width,lang){
         : provided.toolId === 'rsvp' ? {kind:'poll',question:'Riverside walk RSVP',options:['Yes','No']}
         : {kind:'text',text: provided.toolId === 'weather' ? 'Riverside forecast · 16 °C' : 'Member news · New walking routes'};
       payload = { draft };
+    }
+    if(process.env.INLINE_PANELS && key==='agenda' && url.searchParams.has('memberWid')){
+      assert.equal(url.searchParams.get('memberWid'),'10001@lid');
+      assert.equal(url.searchParams.get('targetId'),'club@g.us');
+      assert.equal(url.searchParams.get('runtimeBindingId'),'b1');
+      payload={kind:'console-view.v1',blocks:[{type:'text',text:'Alex has confirmed attendance'}]};
+    }
+    if(process.env.INLINE_PANELS && key==='plugin.sample0.notices' && req.method()==='PATCH'){
+      payload={...fixtures.controls.controls[0],effectiveValue:JSON.parse(req.postData()).value};
     }
     if(key==='crew.worker.remove'){
       const input=JSON.parse(req.postData());
@@ -180,6 +207,11 @@ async function run(browser,width,lang){
       await page.evaluate(label=>[...document.querySelectorAll('.ant-dropdown-menu-item')].find(item=>item.innerText===label).click(),label);
       await wait();
     };
+    await pick('Poll'); await button('Managed poll'); await wait();
+    const managed = await shot('inline-poll');
+    assert.match(managed,/Publish poll/);
+    assert.doesNotMatch(managed,/Previous polls/);
+    await page.keyboard.press('Escape'); await wait();
     await pick('Weather forecast'); await button('Prepare message');
     assert.match(await shot('inline-weather'), /16 °C/);
     await page.keyboard.press("Escape"); await wait();
@@ -192,9 +224,23 @@ async function run(browser,width,lang){
     assert.match(await shot('inline-calendar'), /Riverside walk/);
     await page.click('button[aria-label="Back to Settings"]'); await wait();
     await button('Members'); await wait();
-    await page.click('.chat-panel-list .ant-collapse-header'); await wait(500);
+    await page.click('section:not([hidden]) > div > .chat-panel-list .ant-collapse-header'); await wait(500);
     assert.match(await shot('inline-members'), /Riverside walk/);
-    assert.equal(writes.filter(request=>request.key==='messages').length,0);
+    await page.click('.member-list button.m-row-main'); await wait();
+    await page.click('.member-list .chat-panel-list .ant-collapse-header'); await wait(500);
+    assert.match(await shot('inline-participant'), /Alex has confirmed attendance/);
+    await page.click('button[aria-label="Back to Settings"]'); await wait();
+    await button('Permissions'); await wait();
+    await page.click('section:not([hidden]) > div > .chat-panel-list .ant-collapse-header'); await wait(500);
+    const policy = await shot('inline-permissions');
+    assert.match(policy,/Send archive notices/);
+    assert.match(policy,/See affected chats/);
+    assert.doesNotMatch(policy,/Additional notice option/);
+    await page.click('[id="control-plugin.sample0.notices"] [role=switch]');
+    await page.waitForFunction(()=>document.body.innerText.includes('Additional notice option'),{timeout:5000});
+    assert.deepEqual(writes.filter(row=>row.key==='plugin.sample0.notices').map(row=>JSON.parse(row.data)),
+      [{runtimeBindingId:'b1',scopeId:'club',expectedValue:false,value:true}]);
+    assert.equal(writes.filter(request=>['messages','create'].includes(request.key)).length,0);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('Inline panels verified at', width);
