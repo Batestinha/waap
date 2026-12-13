@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Input, Popover, Select, Switch, Tooltip, Typography } from 'antd';
+import { Alert, Button, Input, Popover, Select, Switch, Tooltip, Typography } from '@m3/ui';
 import { ArrowLeft, Info, RefreshCw, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';

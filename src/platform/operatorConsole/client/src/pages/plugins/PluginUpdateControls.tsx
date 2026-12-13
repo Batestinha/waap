@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Modal, Space, Switch, Typography } from 'antd';
+import { Alert, Button, Card, Modal, Space, Switch, Typography } from '@m3/ui';
 import type { PluginUpdatePolicy, PluginUpdateResult, ReviewedPluginUpdate } from '../../../../types';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, ApiError, errorMessage } from '../../api/client';

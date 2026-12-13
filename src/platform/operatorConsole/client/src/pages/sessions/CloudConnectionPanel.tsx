@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Checkbox, Form, Input, Modal, Space, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Form, Input, Modal, Space, Typography } from '@m3/ui';
 import { api, errorMessage } from '../../api/client';
 import { StringListInput } from '../../components/SchemaForm';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';

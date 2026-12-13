@@ -301,7 +301,7 @@ describe('FlowPromptManager', () => {
       { type: 'flowPrompt.reconcile', payload: { flowPromptId: prompt.flowPromptId } },
       expect.objectContaining({
         delay: 5_000,
-        jobId: `flowPrompt.reconcile%3A${prompt.flowPromptId}%3A0`
+        jobId: `flowPrompt.reconcile:${prompt.flowPromptId}:0`
       })
     );
   });
@@ -334,7 +334,7 @@ describe('FlowPromptManager', () => {
       { type: 'flowPrompt.expire', payload: { flowPromptId: prompt.flowPromptId } },
       expect.objectContaining({
         delay: 30 * 60_000,
-        jobId: `flowPrompt.expire%3A${prompt.flowPromptId}%3A${expiresAt.getTime()}`
+        jobId: `flowPrompt.expire:${prompt.flowPromptId}:${expiresAt.getTime()}`
       })
     );
 

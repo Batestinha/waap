@@ -1,6 +1,6 @@
 import { MetricGrid, MetricTile } from '../../components/modern';
 import type { ReactElement } from 'react';
-import { Alert, Button, Card, Col, Empty, List, Row, Segmented, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Col, Empty, List, Row, Segmented, Select, Space, Typography } from '@m3/ui';
 import { RefreshCw } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';

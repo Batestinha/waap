@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Avatar, Button, Select, Slider, Space, Typography } from 'antd';
+import { Avatar, Button, Select, Slider, Space, Typography } from '@m3/ui';
 import { useOptionalPageData } from '../../app/hooks';
 import { errorMessage, withQueryParams } from '../../api/client';
 import type { JsonRecord } from '../../components/value';

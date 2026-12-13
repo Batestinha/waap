@@ -8,7 +8,7 @@ import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsA
 import { CollectionPreview } from '../../components/CollectionPreview';
 import type { ReactElement, ReactNode } from 'react';
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Avatar, Badge, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Avatar, Badge, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tag, Tooltip, Typography } from '@m3/ui';
 import { DangerRow, EntityRow, StatusLabel, sentenceCase } from '../../components/modern';
 import { Bell, GitBranch, Link2, MessageSquare, Pencil, Play, Plus, RefreshCw, Settings, Shield, ShieldAlert, Trash2, Users } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';

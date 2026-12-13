@@ -1,39 +1,29 @@
 import { statisticsOrigin } from '../statistics/context';
-import { Queue, type ConnectionOptions, type JobsOptions } from 'bullmq';
+import { DurableJobQueue, type JobAddOptions } from './durableQueue';
 import { queuedJobPluginId } from '../pluginRuntime/manager/retiredPluginAliases';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { BotJob, JobType } from './jobTypes';
 import { commandConversationExecution } from '../../adminBot/router/commandConversation';
 
-export type BotJobQueue = Queue<BotJob, void, JobType>;
+export type BotJobQueue = DurableJobQueue<BotJob, JobType>;
 
 export type JobExecutionClass = 'interactive' | 'maintenance';
 export const JOB_PRIORITIES = { interactive: 1, maintenance: 10 } as const;
 
 const queueNamePrefix = 'bot-jobs';
 
-export function createRedisConnection(config: Pick<AppConfig, 'REDIS_URL'>): ConnectionOptions {
-  const url = new URL(config.REDIS_URL);
-  const db = url.pathname.length > 1 ? Number(url.pathname.slice(1)) : undefined;
-  return {
-    host: url.hostname,
-    port: Number(url.port || 6379),
-    maxRetriesPerRequest: null,
-    ...(url.username ? { username: decodeURIComponent(url.username) } : {}),
-    ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
-    ...(Number.isInteger(db) ? { db } : {})
-  } as ConnectionOptions;
+export function createJobQueue(config: Pick<AppConfig, 'RUNTIME_BINDING_ID'>): BotJobQueue {
+  return new DurableJobQueue<BotJob, JobType>(getBotQueueName(config), JOB_PRIORITIES.maintenance);
 }
 
-export function createJobQueue(config: AppConfig): BotJobQueue {
-  return new Queue<BotJob>(getBotQueueName(config), {
-    connection: createRedisConnection(config)
-  }) as BotJobQueue;
+/** A bot's queue by binding id (console, crew work, transfers). */
+export function botJobQueueFor(bindingId: string): BotJobQueue {
+  return createJobQueue({ RUNTIME_BINDING_ID: bindingId });
 }
 
 /** Assistant continuations require the account runtime's command and tool registries. */
-export function createAssistantContinuationQueue(config: AppConfig): BotJobQueue {
-  return new Queue<BotJob>(`${getBotQueueName(config)}.assistant`, { connection: createRedisConnection(config) }) as BotJobQueue;
+export function createAssistantContinuationQueue(config: Pick<AppConfig, 'RUNTIME_BINDING_ID'>): BotJobQueue {
+  return new DurableJobQueue<BotJob, JobType>(`${getBotQueueName(config)}.assistant`);
 }
 
 export function getBotQueueName(config: Pick<AppConfig, 'RUNTIME_BINDING_ID'>): string {
@@ -41,29 +31,23 @@ export function getBotQueueName(config: Pick<AppConfig, 'RUNTIME_BINDING_ID'>): 
   return `${queueNamePrefix}.${instanceId || 'default'}`;
 }
 
-export function normalizeBullMqJobId(jobId: string): string {
-  return jobId.replace(/%/g, '%25').replace(/:/g, '%3A');
-}
 
 export async function enqueueJob<T extends JobType>(
   queue: BotJobQueue,
   type: T,
   payload: BotJob<T>['payload'],
-  options: JobsOptions = {},
+  options: JobAddOptions = {},
   envelope: { workKey?: string | undefined } = {}
 ): Promise<void> {
-  const queueOptions = normalizeJobOptions(options);
   const traffic = statisticsOrigin();
   await queue.add(type, { type, payload, ...(traffic ? { statisticsTraffic: traffic } : {}),
     ...(envelope.workKey ? { workKey: envelope.workKey } : {}) } as BotJob<T>, {
     attempts: 3,
-    backoff: { type: 'exponential', delay: 5_000 },
     removeOnComplete: 100,
-    removeOnFail: 500,
     priority: type === 'contacts.refresh' || type === 'group.capabilityCheck'
       ? JOB_PRIORITIES.maintenance
       : JOB_PRIORITIES.interactive,
-    ...queueOptions
+    ...options
   });
 }
 
@@ -87,14 +71,14 @@ export async function enqueuePluginJob(
     ? Math.max(0, input.runAt.getTime() - Date.now())
     : input.delayMs;
   if (input.replaceRetainedTerminalJob && input.dedupeKey) {
-    const jobId = normalizeBullMqJobId(input.dedupeKey);
+    const jobId = input.dedupeKey;
     const retainedJob = await queue.getJob(jobId);
     if (retainedJob) {
       const state = await retainedJob.getState();
       if (state === 'completed' || state === 'failed') {
         // A concurrent sweep may already have removed or replaced this job.
-        // BullMQ's stable job ID makes the following add idempotent either way.
-        await queue.remove(jobId);
+        // The kept job id makes the following add idempotent either way.
+        await queue.remove(jobId).catch(() => 0);
       } else if (state !== 'unknown') {
         return;
       }
@@ -117,14 +101,4 @@ export async function enqueuePluginJob(
       : JOB_PRIORITIES.maintenance,
     ...(input.dedupeKey ? { jobId: input.dedupeKey } : {})
   });
-}
-
-function normalizeJobOptions(options: JobsOptions): JobsOptions {
-  if (options.jobId === undefined) {
-    return options;
-  }
-  return {
-    ...options,
-    jobId: normalizeBullMqJobId(String(options.jobId))
-  };
 }

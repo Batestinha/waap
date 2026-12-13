@@ -1,7 +1,7 @@
 import { cp, mkdir, readdir, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import type { JobsOptions, Queue } from 'bullmq';
+import type { DurableJobQueue, StoredJobOptions } from '../../jobs/durableQueue';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 /**
@@ -168,8 +168,8 @@ export async function restorePluginDatabaseBackup(input: { receipt: PluginDataAd
 /** Jobs the queue still holds for a scope; active jobs can't move and block. */
 export interface ScopeJobPlan { movable: number; active: number; byPlugin: Record<string, number>; byType: Record<string, number> }
 
-type BotQueue = Pick<Queue, 'getJobs' | 'add'>;
-type QueuedJob = { id?: string | undefined; name: string; data: { type?: string; payload?: Record<string, unknown> }; opts: JobsOptions; timestamp: number; delay: number; remove(): Promise<void> };
+type BotQueue = Pick<DurableJobQueue, 'getJobs' | 'add'>;
+type QueuedJob = { id?: string | undefined; name: string; data: { type?: string; payload?: Record<string, unknown> }; opts: StoredJobOptions & { repeat?: unknown }; timestamp: number; delay: number; remove(): Promise<void> };
 const MOVABLE_STATES = ['delayed', 'waiting', 'paused', 'prioritized'] as const;
 
 /**
@@ -226,10 +226,11 @@ export async function moveScopeJobs(input: {
     if (typeof payload.groupId === 'string') payload.groupId = input.groupMap.get(payload.groupId) ?? payload.groupId;
     const { delay: _delay, repeat, jobId: _jobId, ...opts } = job.opts;
     if (repeat) { skipped += 1; continue; }
-    // BullMQ refuses integer custom ids; such a job (one the queue numbered itself) gets a new number.
-    const keepId = job.id && !/^\d+$/u.test(job.id) ? job.id : undefined;
+    // A job the queue named itself (no id of its own) gets a new id on the target.
+    const keepId = job.opts.jobId;
+    const { deferrals: _deferrals, ...addOpts } = opts;
     const added = await input.target.add(job.name, { ...job.data, payload } as never, {
-      ...opts,
+      ...addOpts,
       ...(keepId ? { jobId: keepId } : {}),
       delay: Math.max(0, job.timestamp + (job.delay ?? 0) - now)
     });

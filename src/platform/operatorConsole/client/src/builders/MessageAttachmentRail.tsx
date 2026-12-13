@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Collapse, Input, InputNumber, Select, Space, Typography } from 'antd';
+import { Alert, Button, Checkbox, Collapse, Input, InputNumber, Select, Space, Typography } from '@m3/ui';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { FavoriteStickerPicker } from '../pages/whatsapp/FavoriteStickerPicker';
 import {

@@ -29,14 +29,14 @@ describe('plugin jobs', () => {
         }
       },
       expect.objectContaining({
-        jobId: 'test%3Aplugin%3Adigest',
+        jobId: 'test:plugin:digest',
         delay: expect.any(Number)
       })
     );
   });
 
   it.each(['failed', 'completed'] as const)(
-    'replaces a retained %s plugin job after normalizing its dedupe ID',
+    'replaces a retained %s plugin job under its dedupe ID',
     async (state) => {
       const retainedJob = { getState: vi.fn().mockResolvedValue(state) };
       const queue = {
@@ -55,13 +55,13 @@ describe('plugin jobs', () => {
         replaceRetainedTerminalJob: true
       });
 
-      expect(queue.getJob).toHaveBeenCalledWith('test%3Aplugin%3Adigest');
+      expect(queue.getJob).toHaveBeenCalledWith('test:plugin:digest');
       expect(retainedJob.getState).toHaveBeenCalledTimes(1);
-      expect(queue.remove).toHaveBeenCalledWith('test%3Aplugin%3Adigest');
+      expect(queue.remove).toHaveBeenCalledWith('test:plugin:digest');
       expect(queue.add).toHaveBeenCalledWith(
         'plugin.job',
         expect.any(Object),
-        expect.objectContaining({ jobId: 'test%3Aplugin%3Adigest' })
+        expect.objectContaining({ jobId: 'test:plugin:digest' })
       );
     }
   );
@@ -178,7 +178,7 @@ describe('plugin jobs', () => {
       OUTBOX_WAKE_JOB_NAME,
       expect.objectContaining({ reason: 'legacy-general-queue-forward' }),
       expect.objectContaining({
-        jobId: 'wake%3Alegacy%3Alegacy-outbox-1',
+        jobId: 'wake:legacy:legacy-outbox-1',
         removeOnComplete: true
       })
     );

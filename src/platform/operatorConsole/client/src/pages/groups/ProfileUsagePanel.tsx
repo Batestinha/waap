@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Empty, Input, List, Space, Spin, Tag, Typography } from 'antd';
+import { Alert, Empty, Input, List, Space, Spin, Tag, Typography } from '@m3/ui';
 import { api, errorMessage } from '../../api/client';
 import { CollectionPreview } from '../../components/CollectionPreview';
 

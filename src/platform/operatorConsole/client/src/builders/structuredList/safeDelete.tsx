@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, List, Modal, Radio, Space, Tag, Typography } from 'antd';
+import { Alert, Button, List, Modal, Radio, Space, Tag, Typography } from '@m3/ui';
 import { structuredBranches, structuredGet, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { parseTemplatePredicate, templatePredicateUsesValue } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import {

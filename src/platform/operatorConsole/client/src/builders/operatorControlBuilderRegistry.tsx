@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { App, Button, Card, Space } from 'antd';
+import { App, Button, Card, Space } from '@m3/ui';
 import { Play, RefreshCw } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { api, errorMessage } from '../api/client';

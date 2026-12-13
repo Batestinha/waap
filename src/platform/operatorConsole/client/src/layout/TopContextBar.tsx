@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Typography } from 'antd';
+import { Typography } from '@m3/ui';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor } from '../types';
 
 export function TopContextBar(props: {

@@ -1,7 +1,7 @@
 import { createContext, Fragment, useContext, useMemo, useRef, useState, type ReactElement } from 'react';
 import { StandInText } from './StandInText';
 import { markStandIn, standsIn, withoutStandInMarks } from './standIn';
-import { Alert, Button, Checkbox, Drawer, Grid, Input, Space, Typography } from 'antd';
+import { Alert, Button, Checkbox, Drawer, Grid, Input, Space, Typography } from '@m3/ui';
 import { Braces, Plus } from 'lucide-react';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { ConfiguredTextContext } from './ConfiguredTextContext';

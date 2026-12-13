@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { App, Button, Popconfirm, Space } from 'antd';
+import { App, Button, Popconfirm, Space } from '@m3/ui';
 import { Play } from 'lucide-react';
 import type { OperatorConsoleActionDescriptor } from '../../types';
 import { errorMessage, runOperatorAction } from '../../api/client';

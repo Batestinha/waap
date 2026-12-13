@@ -1,4 +1,4 @@
-import { Select, type SelectProps } from 'antd';
+import { Select, type SelectProps } from '@m3/ui';
 
 // Callers own the scope of the options, including whether account defaults are allowed.
 export function ProfilePicker(props: Omit<SelectProps<string>, 'mode'>) {

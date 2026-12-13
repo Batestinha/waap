@@ -1,7 +1,7 @@
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { App, Button, Select, Space, Tabs, Typography } from 'antd';
+import { App, Button, Select, Space, Tabs, Typography } from '@m3/ui';
 import { Play, Search, ShieldAlert } from 'lucide-react';
 import { sentenceCase, useIsPhone } from '../../components/modern';
 import { pluginSettingsPages, pluginSettingsSections } from '../../../../pluginSettingsLayout';

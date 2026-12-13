@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Alert, Button, Card, Descriptions, List, Progress, Space, Tag, Timeline, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, List, Progress, Space, Tag, Timeline, Typography } from '@m3/ui';
 import { Download, ExternalLink, MapPin } from 'lucide-react';
 import { asArray, asRecord, stringValue } from '../../components/value';
 

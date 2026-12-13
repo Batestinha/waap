@@ -243,7 +243,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
         })
       }),
       expect.objectContaining({
-        jobId: expect.stringContaining('event.suggestionReconcile%3Ascope-1%3A')
+        jobId: expect.stringContaining('event.suggestionReconcile:scope-1:')
       })
     );
   });

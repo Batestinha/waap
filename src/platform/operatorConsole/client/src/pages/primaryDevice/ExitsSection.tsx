@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Popconfirm, Radio, Select, Space, Typography, Upload } from 'antd';
+import { Alert, App, Button, Form, Input, Modal, Popconfirm, Radio, Select, Space, Typography, Upload } from '@m3/ui';
 import { Globe, KeyRound, Pencil, Plus, Trash2, Upload as UploadIcon } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';

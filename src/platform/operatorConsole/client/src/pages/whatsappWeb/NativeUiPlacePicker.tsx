@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Button, Dropdown, Tooltip } from 'antd';
+import { Button, Dropdown, Tooltip } from '@m3/ui';
 import { ChevronDown, Globe, Lock, Smartphone, type LucideIcon } from 'lucide-react';
 import type { NativeUiChoice, NativeUiPlace, WhatsAppWebStatus } from '../../types';
 

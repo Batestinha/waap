@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Input, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Input, Select, Space, Typography } from '@m3/ui';
 import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { Bell, Building2, Contact, Shield, Users } from 'lucide-react';

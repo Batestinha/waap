@@ -1,5 +1,5 @@
 import { installedPluginsPath, wabsPath } from '../../../../pluginNavigation';
-import { Space, Tag, Typography } from 'antd';
+import { Space, Tag, Typography } from '@m3/ui';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { asArray, asRecord, stringValue } from '../../components/value';

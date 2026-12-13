@@ -3,7 +3,7 @@ import { NativeOperationStatus } from '../groups/NativeOperationStatus';
 import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Segmented, Select, Skeleton, Typography } from 'antd';
+import { Alert, Button, Segmented, Select, Skeleton, Typography } from '@m3/ui';
 import { AlertTriangle, Bot, History, MessageSquare, Puzzle, RefreshCw, Settings, Smartphone, UserRound } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';

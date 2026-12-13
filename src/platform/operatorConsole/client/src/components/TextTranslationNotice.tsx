@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Typography } from 'antd';
+import { Alert, Button, Typography } from '@m3/ui';
 import { api } from '../api/client';
 
 /** What the console reports about one plugin's (or one message catalog's) queued translations. */

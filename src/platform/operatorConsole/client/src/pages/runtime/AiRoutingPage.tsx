@@ -1,4 +1,4 @@
-import { AutoComplete, Button, Card, Descriptions, Form, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { AutoComplete, Button, Card, Descriptions, Form, Select, Space, Tabs, Tag, Typography } from '@m3/ui';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AI_ROUTING_API, type AiRoutingPreview, type TaskRoutePreview } from '../../../../aiRoutingContract';
 import { isValidLocale } from '../../../../../i18n/locale';

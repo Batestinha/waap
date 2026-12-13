@@ -2,7 +2,7 @@ import { authCopy } from '../api/browser-auth';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
+import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from '@m3/ui';
 import { ArrowLeft, Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';

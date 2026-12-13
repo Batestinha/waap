@@ -2,7 +2,7 @@ import { PeopleFilters, namedProfiles, clearPeopleFilters } from '../../componen
 import { ConversationLanguage } from '../runtime/LanguagePage';
 import { ContextualTools } from '../plugins/ContextualTools';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Collapse, Empty, Grid, Input, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Card, Collapse, Empty, Grid, Input, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from '@m3/ui';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { X } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';

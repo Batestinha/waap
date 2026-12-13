@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Tag, Typography } from 'antd';
+import { Tag, Typography } from '@m3/ui';
 
 export type JsonRecord = Record<string, unknown>;
 

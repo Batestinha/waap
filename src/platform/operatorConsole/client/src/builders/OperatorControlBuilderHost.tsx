@@ -4,7 +4,7 @@ import { MessageCatalogBuilder } from './MessageCatalogBuilder';
 import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from '../components/TemplateMentionEditor';
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Checkbox, Collapse, Empty, Input, Radio, Space, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Collapse, Empty, Input, Radio, Space, Tooltip, Typography } from '@m3/ui';
 import { RefreshCw, Search, ShieldAlert, Upload } from 'lucide-react';
 import { AssistantPersonalityPanel } from './AssistantPersonalityPanel';
 import { AssistantReplyMode } from './AssistantReplyMode';

@@ -5,8 +5,8 @@ import { TemplateBuilderCapabilitiesContext } from './TemplateMentionEditor';
 import type { TemplateConditionVariable, TemplateMentionCapabilities } from '../../../../templates/conditionalTemplate';
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Select, Space, Tooltip, Typography } from 'antd';
-import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { Alert, Button, Checkbox, Input, Select, Space, Tooltip, Typography } from '@m3/ui';
+import type { TextAreaRef } from '@m3/ui';
 import { HelpCircle, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   conditionalTemplateIsActive,

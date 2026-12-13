@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { enqueueJob, enqueuePluginJob, getBotQueueName, JOB_PRIORITIES, normalizeBullMqJobId, type BotJobQueue } from '../src/platform/jobs/queue';
+import { enqueueJob, enqueuePluginJob, getBotQueueName, JOB_PRIORITIES, type BotJobQueue } from '../src/platform/jobs/queue';
 
 describe('getBotQueueName', () => {
   it('scopes queue names by runtime binding id', () => {
@@ -7,16 +7,9 @@ describe('getBotQueueName', () => {
     expect(getBotQueueName({ RUNTIME_BINDING_ID: 'bot-b' })).toBe('bot-jobs.bot-b');
   });
 
-  it('sanitizes instance ids for BullMQ queue names', () => {
+  it('sanitizes instance ids for queue names', () => {
     expect(getBotQueueName({ RUNTIME_BINDING_ID: 'team bot/a' })).toBe('bot-jobs.team.bot.a');
     expect(getBotQueueName({ RUNTIME_BINDING_ID: '   ' })).toBe('bot-jobs.default');
-  });
-});
-
-describe('normalizeBullMqJobId', () => {
-  it('escapes reserved custom job id characters without collapsing distinct keys', () => {
-    expect(normalizeBullMqJobId('piwigo.gallery.finalize:batch-1:manual')).toBe('piwigo.gallery.finalize%3Abatch-1%3Amanual');
-    expect(normalizeBullMqJobId('piwigo.gallery.finalize%3Abatch-1')).toBe('piwigo.gallery.finalize%253Abatch-1');
   });
 });
 

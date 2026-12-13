@@ -2,7 +2,7 @@ import { useMemo, type ReactElement, type ReactNode } from 'react';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, Drawer, Input, Popover, Segmented, Select, Space, Tooltip, Typography } from 'antd';
+import { Button, Drawer, Input, Popover, Segmented, Select, Space, Tooltip, Typography } from '@m3/ui';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';

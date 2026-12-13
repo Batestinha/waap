@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
-import { Button, Empty, Input, Space, Typography } from 'antd';
+import { Button, Empty, Input, Space, Typography } from '@m3/ui';
 import { Eye } from 'lucide-react';
 import { CollectionPreview } from './CollectionPreview';
 import { asRecord, displayNameForRecord, formatCell, referenceIdsForRecord, rowKey, searchableText, shortCell, titleCase } from './value';

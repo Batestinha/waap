@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { App, Button, Popconfirm, Space, Tooltip } from 'antd';
+import { App, Button, Popconfirm, Space, Tooltip } from '@m3/ui';
 import { ExternalLink, Eye, Play, RefreshCw, RotateCw, Settings, Square } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';

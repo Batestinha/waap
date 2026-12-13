@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Alert, Button, Collapse, Input, Popconfirm, Select, Skeleton, Space, Switch, Typography } from 'antd';
+import { Alert, Button, Collapse, Input, Popconfirm, Select, Skeleton, Space, Switch, Typography } from '@m3/ui';
 import { History, RefreshCw, RotateCcw, Settings, Trash2 } from 'lucide-react';
 import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';

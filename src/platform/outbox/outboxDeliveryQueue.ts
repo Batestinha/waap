@@ -1,6 +1,5 @@
-import { Queue, Worker, type Job, type JobsOptions } from 'bullmq';
 import type { AppConfig } from '../config/runtimeConfig';
-import { createRedisConnection, normalizeBullMqJobId } from '../jobs/queue';
+import { DurableJobQueue, runJobStep, startDurableWorker, type JobAddOptions, type QueuedJob } from '../jobs/durableQueue';
 import type { TransportAdapter } from '../transport/transportTypes';
 import type { OutboxDeliveryTurnResult, OutboxService } from './outboxService';
 
@@ -16,11 +15,8 @@ export interface OutboxWakeJobData {
   continuationSlot?: number | undefined;
 }
 
-export type OutboxDeliveryQueue = Queue<
-  OutboxWakeJobData,
-  OutboxDeliveryTurnResult,
-  typeof OUTBOX_WAKE_JOB_NAME
->;
+export type OutboxDeliveryQueue = DurableJobQueue<OutboxWakeJobData, typeof OUTBOX_WAKE_JOB_NAME>;
+export type OutboxWakeJob = QueuedJob<OutboxWakeJobData, typeof OUTBOX_WAKE_JOB_NAME>;
 
 export interface OutboxDeliveryWorkerDeps {
   transport: TransportAdapter;
@@ -49,12 +45,9 @@ export function getOutboxQueueName(
 }
 
 export function createOutboxDeliveryQueue(
-  config: Pick<AppConfig, 'REDIS_URL' | 'RUNTIME_BINDING_ID'>
+  config: Pick<AppConfig, 'RUNTIME_BINDING_ID'>
 ): OutboxDeliveryQueue {
-  return new Queue<OutboxWakeJobData, OutboxDeliveryTurnResult, typeof OUTBOX_WAKE_JOB_NAME>(
-    getOutboxQueueName(config),
-    { connection: createRedisConnection(config) }
-  );
+  return new DurableJobQueue<OutboxWakeJobData, typeof OUTBOX_WAKE_JOB_NAME>(getOutboxQueueName(config));
 }
 
 export async function enqueueOutboxWake(
@@ -66,7 +59,7 @@ export async function enqueueOutboxWake(
     continuationSlot?: number | undefined;
     nowMs?: number | undefined;
   }
-): Promise<Job<OutboxWakeJobData, OutboxDeliveryTurnResult, typeof OUTBOX_WAKE_JOB_NAME>> {
+): Promise<OutboxWakeJob> {
   const nowMs = input.nowMs ?? Date.now();
   const delay = input.wakeAt
     ? Math.max(0, input.wakeAt.getTime() - nowMs)
@@ -74,12 +67,10 @@ export async function enqueueOutboxWake(
   const jobId = input.wakeAt
     ? `retry:${input.wakeAt.getTime()}`
     : `wake:${input.idempotencyKey}`;
-  const options: JobsOptions = {
+  const options: JobAddOptions = {
     attempts: 3,
-    backoff: { type: 'exponential', delay: 5_000 },
     removeOnComplete: true,
-    removeOnFail: 500,
-    jobId: normalizeBullMqJobId(jobId),
+    jobId,
     ...(delay > 0 ? { delay } : {})
   };
   return queue.add(OUTBOX_WAKE_JOB_NAME, {
@@ -103,7 +94,7 @@ export function createOutboxWakeCallback(
       return;
     }
 
-    // BullMQ deduplicates a same-ID add even while that job is active. A
+    // The queue deduplicates a same-ID add even while that job is active. A
     // producer can persist new eligibility after the active turn's final
     // PostgreSQL check, so leave one stable follow-up wake in that narrow
     // race rather than waiting for a restart or reconnect sweep.
@@ -144,7 +135,7 @@ export async function enqueueOutboxWakeIfNeeded(
 }
 
 export async function processOutboxDeliveryJob(
-  job: Job<OutboxWakeJobData, OutboxDeliveryTurnResult, typeof OUTBOX_WAKE_JOB_NAME>,
+  job: Pick<OutboxWakeJob, 'queueName' | 'id' | 'data'>,
   deps: OutboxDeliveryWorkerDeps
 ): Promise<OutboxDeliveryTurnResult> {
   const result = await deps.outbox.sendNext(deps.transport);
@@ -199,30 +190,20 @@ export async function processOutboxDeliveryJob(
   return result;
 }
 
-export function createOutboxDeliveryWorker(
-  config: Pick<AppConfig, 'REDIS_URL' | 'RUNTIME_BINDING_ID'>,
+export async function createOutboxDeliveryWorker(
+  config: Pick<AppConfig, 'RUNTIME_BINDING_ID'>,
   deps: OutboxDeliveryWorkerDeps
-): Worker<OutboxWakeJobData, OutboxDeliveryTurnResult, typeof OUTBOX_WAKE_JOB_NAME> {
-  const worker = new Worker<OutboxWakeJobData, OutboxDeliveryTurnResult, typeof OUTBOX_WAKE_JOB_NAME>(
-    getOutboxQueueName(config),
-    (job) => processOutboxDeliveryJob(job, deps),
-    {
-      connection: createRedisConnection(config),
-      concurrency: OUTBOX_WORKER_CONCURRENCY
-    }
-  );
+): Promise<{ close(): Promise<void> }> {
   const activeLogger = deps.logger;
-  worker.on('completed', (job, result) => activeLogger.info({
-    queueName: job.queueName,
-    wakeJobId: job.id,
-    deliveryResult: result.kind
-  }, 'Outbox wake job completed'));
-  worker.on('failed', (job, error) => activeLogger.error({
-    queueName: job?.queueName,
-    wakeJobId: job?.id,
-    error
-  }, 'Outbox wake job failed'));
-  return worker;
+  return startDurableWorker(deps.queue, async (job) => {
+    try {
+      const result = await runJobStep(job, () => processOutboxDeliveryJob(job as OutboxWakeJob, deps));
+      activeLogger.info({ queueName: job.queueName, wakeJobId: job.id, deliveryResult: result.kind }, 'Outbox wake job completed');
+    } catch (error) {
+      activeLogger.error({ queueName: job.queueName, wakeJobId: job.id, error }, 'Outbox wake job failed');
+      throw error;
+    }
+  }, { concurrency: OUTBOX_WORKER_CONCURRENCY, pollMs: 500 });
 }
 
 function nextContinuationSlot(current?: number | undefined): number {

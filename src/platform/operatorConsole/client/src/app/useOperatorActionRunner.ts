@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { App } from 'antd';
+import { App } from '@m3/ui';
 import { errorMessage, runOperatorAction } from '../api/client';
 
 export interface OperatorActionRunOptions<T = unknown> {

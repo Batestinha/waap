@@ -71,7 +71,7 @@ describe('recoverStartupJobs', () => {
       OUTBOX_WAKE_JOB_NAME,
       expect.objectContaining({ reason: 'startup-recovery' }),
       expect.objectContaining({
-        jobId: 'wake%3Astartup-recovery',
+        jobId: 'wake:startup-recovery',
         removeOnComplete: true
       })
     );
@@ -83,20 +83,20 @@ describe('recoverStartupJobs', () => {
     expect(fixture.queue.add).toHaveBeenCalledWith(
       'flowPrompt.reconcile',
       { type: 'flowPrompt.reconcile', payload: { flowPromptId: 'flow-prompt-1' } },
-      expect.objectContaining({ jobId: 'startup%3AflowPrompt.reconcile%3Aflow-prompt-1' })
+      expect.objectContaining({ jobId: 'startup:flowPrompt.reconcile:flow-prompt-1' })
     );
     expect(fixture.queue.add).toHaveBeenCalledWith(
       'flowPrompt.expire',
       { type: 'flowPrompt.expire', payload: { flowPromptId: 'flow-prompt-1' } },
       expect.objectContaining({
-        jobId: `flowPrompt.expire%3Aflow-prompt-1%3A${expiresAt.getTime()}`
+        jobId: `flowPrompt.expire:flow-prompt-1:${expiresAt.getTime()}`
       })
     );
     expect(fixture.queue.add).toHaveBeenCalledWith(
       'flowSession.expire',
       { type: 'flowSession.expire', payload: { flowSessionId: 'flow-session-2' } },
       expect.objectContaining({
-        jobId: `flowSession.expire%3Aflow-session-2%3A${flowSessionExpiresAt.getTime()}`
+        jobId: `flowSession.expire:flow-session-2:${flowSessionExpiresAt.getTime()}`
       })
     );
   });
@@ -121,7 +121,7 @@ describe('recoverStartupJobs', () => {
       expect.objectContaining({ reason: 'startup-recovery:retry' }),
       expect.objectContaining({
         delay: expect.any(Number),
-        jobId: `retry%3A${nextRetryAt.getTime()}`
+        jobId: `retry:${nextRetryAt.getTime()}`
       })
     );
   });

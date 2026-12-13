@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Card, Space } from 'antd';
+import { Card, Space } from '@m3/ui';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';

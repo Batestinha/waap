@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Alert, Space, Tag, Typography } from 'antd';
+import { Alert, Space, Tag, Typography } from '@m3/ui';
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;

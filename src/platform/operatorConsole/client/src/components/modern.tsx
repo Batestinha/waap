@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { Badge, Button, Input, Tooltip, Typography } from 'antd';
+import { Badge, Button, Input, Tooltip, Typography } from '@m3/ui';
 import { ArrowLeft, ChevronDown, ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
 
 /**

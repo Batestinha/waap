@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, Empty, Modal, Segmented, Space, Spin, Switch, Tag, Typography, theme } from 'antd';
+import { Alert, App, Button, Card, Empty, Modal, Segmented, Space, Spin, Switch, Tag, Typography, theme } from '@m3/ui';
 import { Clock, RefreshCw, Smartphone } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import type { JsonRecord } from '../components/value';

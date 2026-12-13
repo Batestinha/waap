@@ -1,6 +1,6 @@
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Empty, List, Popconfirm, Space, Switch, Tag, Typography } from 'antd';
+import { Alert, App, Button, Empty, List, Popconfirm, Space, Switch, Tag, Typography } from '@m3/ui';
 import { Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { pluginName } from '../crew/crewModel';

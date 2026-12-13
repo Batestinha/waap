@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { App, Button, Modal, Popover, Space, Spin, Typography } from 'antd';
+import { App, Button, Modal, Popover, Space, Spin, Typography } from '@m3/ui';
 import { Download } from 'lucide-react';
 import { viewerApi, viewerHeaders } from './viewerConnection';
 import { errorMessage, withQueryParams } from '../../api/client';

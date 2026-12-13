@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Alert, App, Button, Collapse, Empty, Input, List, Modal, Popconfirm, Select, Space, Tag, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Empty, Input, List, Modal, Popconfirm, Select, Space, Tag, Typography } from '@m3/ui';
 import { Copy, Plus, Trash2 } from 'lucide-react';
 import {
   parseStructuredListLayout, structuredGet, structuredLayoutFields, structuredPrune, structuredSet, structuredSlug, structuredTemplate,

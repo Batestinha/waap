@@ -32,7 +32,7 @@ describe('dedicated outbox delivery queue', () => {
         OUTBOX_WAKE_JOB_NAME,
         expect.objectContaining({ reason: 'message-enqueued' }),
         expect.objectContaining({
-          jobId: 'wake%3Amessage%3Aoutbox-1',
+          jobId: 'wake:message:outbox-1',
           attempts: 3,
           removeOnComplete: true
         })
@@ -55,13 +55,13 @@ describe('dedicated outbox delivery queue', () => {
       1,
       OUTBOX_WAKE_JOB_NAME,
       expect.objectContaining({ reason: 'manual-retry' }),
-      expect.objectContaining({ jobId: 'wake%3Amessage%3Aoutbox-1' })
+      expect.objectContaining({ jobId: 'wake:message:outbox-1' })
     );
     expect(queue.add).toHaveBeenNthCalledWith(
       2,
       OUTBOX_WAKE_JOB_NAME,
       expect.objectContaining({ reason: 'manual-retry:active-follow-up' }),
-      expect.objectContaining({ jobId: 'wake%3Amessage-follow-up%3Aoutbox-1' })
+      expect.objectContaining({ jobId: 'wake:message-follow-up:outbox-1' })
     );
   });
 
@@ -84,7 +84,7 @@ describe('dedicated outbox delivery queue', () => {
       },
       expect.objectContaining({
         delay: 60_000,
-        jobId: `retry%3A${wakeAt.getTime()}`
+        jobId: `retry:${wakeAt.getTime()}`
       })
     );
   });
@@ -102,7 +102,7 @@ describe('dedicated outbox delivery queue', () => {
     expect(immediateQueue.add).toHaveBeenCalledWith(
       OUTBOX_WAKE_JOB_NAME,
       expect.any(Object),
-      expect.objectContaining({ jobId: 'wake%3Atransport-ready' })
+      expect.objectContaining({ jobId: 'wake:transport-ready' })
     );
 
     const retryQueue = queueMock();
@@ -120,7 +120,7 @@ describe('dedicated outbox delivery queue', () => {
       expect.any(Object),
       expect.objectContaining({
         delay: 30_000,
-        jobId: `retry%3A${nextRetryAt.getTime()}`
+        jobId: `retry:${nextRetryAt.getTime()}`
       })
     );
 
@@ -168,7 +168,7 @@ describe('dedicated outbox delivery queue', () => {
         reason: 'delivery-continuation',
         continuationSlot: 0
       }),
-      expect.objectContaining({ jobId: 'wake%3Acontinuation%3A0' })
+      expect.objectContaining({ jobId: 'wake:continuation:0' })
     );
     expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({
       deliveryResult: 'sent',
@@ -206,7 +206,7 @@ describe('dedicated outbox delivery queue', () => {
     expect(queue.add).toHaveBeenCalledWith(
       OUTBOX_WAKE_JOB_NAME,
       expect.objectContaining({ reason: 'retry-eligible' }),
-      expect.objectContaining({ jobId: `retry%3A${retryAt.getTime()}` })
+      expect.objectContaining({ jobId: `retry:${retryAt.getTime()}` })
     );
   });
 

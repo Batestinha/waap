@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Input, List, Popconfirm, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Checkbox, Input, List, Popconfirm, Space, Tag, Typography } from '@m3/ui';
 import { Search, Undo2 } from 'lucide-react';
 import type { ConsolePersonalityState, PersonalityHistoryCursor, PersonalitySeedExample, PersonalitySeedPreview } from '../../../types';
 import { api, errorMessage } from '../api/client';

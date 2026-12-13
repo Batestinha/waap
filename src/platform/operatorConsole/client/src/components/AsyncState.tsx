@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Alert, Button, Skeleton } from 'antd';
+import { Alert, Button, Skeleton } from '@m3/ui';
 import { RefreshCw } from 'lucide-react';
 import { asyncStateView } from './asyncStateModel';
 

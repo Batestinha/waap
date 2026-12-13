@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Modal, Alert } from 'antd';
+import { Button, Modal, Alert } from '@m3/ui';
 import { Bell } from 'lucide-react';
 import { viewerTool } from './WhatsAppWebTools';
 

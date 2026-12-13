@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Select } from 'antd';
+import { Select } from '@m3/ui';
 
 export function TimezoneInput(props: {
   value: string | null;

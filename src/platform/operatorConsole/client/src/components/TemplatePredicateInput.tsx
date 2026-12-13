@@ -1,4 +1,4 @@
-import { Button, Input, InputNumber, Select, Space, Typography } from 'antd';
+import { Button, Input, InputNumber, Select, Space, Typography } from '@m3/ui';
 import { Plus, Trash2 } from 'lucide-react';
 import { useSyncExternalStore, type ReactElement } from 'react';
 import { StringListInput } from './SchemaForm';

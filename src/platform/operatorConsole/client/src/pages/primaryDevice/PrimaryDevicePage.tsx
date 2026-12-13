@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Popconfirm, Typography } from 'antd';
+import { Alert, App, Button, Popconfirm, Typography } from '@m3/ui';
 import { Activity, AppWindow, ExternalLink, RefreshCw, Smartphone, Unplug } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useAccountContext } from '../../app/AccountContext';

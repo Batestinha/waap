@@ -1,5 +1,5 @@
 import { createContext, useContext, useState } from 'react';
-import { Alert, Button, Collapse, Select, Space, Typography } from 'antd';
+import { Alert, Button, Collapse, Select, Space, Typography } from '@m3/ui';
 import { PluginAttribution, PluginContribution } from '../../components/PluginContribution';
 import { Link, useLocation } from 'react-router-dom';
 import { CalendarDays, ChartColumn, Images, Newspaper, Puzzle } from 'lucide-react';

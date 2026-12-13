@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Popover, Space } from 'antd';
+import { Alert, Button, Popover, Space } from '@m3/ui';
 import { AudioLines } from 'lucide-react';
 import { viewerApi } from './viewerConnection';
 import { gatherViewerOffer } from './viewerIce';

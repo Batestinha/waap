@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Badge, Button, Drawer, Empty, Popover, Space, Spin, Tooltip, Typography } from 'antd';
+import { Alert, Badge, Button, Drawer, Empty, Popover, Space, Spin, Tooltip, Typography } from '@m3/ui';
 import { Bell, Eye } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { routeForPage } from '../app/paths';

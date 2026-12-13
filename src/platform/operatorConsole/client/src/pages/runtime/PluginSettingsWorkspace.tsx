@@ -1,7 +1,7 @@
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { PluginToolsPicker } from '../plugins/ContextualTools';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
-import { Alert, Button, Descriptions, Select, Space, Tabs, Typography } from 'antd';
+import { Alert, Button, Descriptions, Select, Space, Tabs, Typography } from '@m3/ui';
 import { ChevronLeft, Package } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useEffect, useRef } from 'react';

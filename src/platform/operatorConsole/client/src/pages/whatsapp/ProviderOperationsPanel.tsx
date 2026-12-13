@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Select, Space, Typography } from '@m3/ui';
 import { whatsAppPlainText } from '@topomare/archive-ui';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { defaultForSchema, SchemaValueInput } from '../../components/SchemaForm';

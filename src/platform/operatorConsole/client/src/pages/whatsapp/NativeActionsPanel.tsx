@@ -1,6 +1,6 @@
 import { PluginAttribution } from '../../components/PluginContribution';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Collapse, Dropdown, Input, Modal, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Dropdown, Input, Modal, Select, Space, Typography } from '@m3/ui';
 import { api, errorMessage } from '../../api/client';
 import type { ControlSchemaMetadata } from '../../types';
 import { SchemaValueInput, defaultForSchema } from '../../components/SchemaForm';

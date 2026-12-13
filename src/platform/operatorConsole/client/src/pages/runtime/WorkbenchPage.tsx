@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Alert, Card, Space } from 'antd';
+import { Alert, Card, Space } from '@m3/ui';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { withQueryParams } from '../../api/client';

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Collapse, Input, Space, Switch, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Input, Space, Switch, Typography } from '@m3/ui';
 import { Play, RotateCw, Search, Server, Settings, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';

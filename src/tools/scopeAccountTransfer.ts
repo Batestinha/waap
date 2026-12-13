@@ -18,8 +18,7 @@
  */
 import { parseArgs } from 'node:util';
 import { PrismaClient } from '@prisma/client';
-import { Queue } from 'bullmq';
-import { createRedisConnection } from '../platform/jobs/queue';
+import { botJobQueueFor } from '../platform/jobs/queue';
 import {
   adoptPluginDatabases,
   moveScopeJobs,
@@ -80,7 +79,7 @@ async function main(): Promise<void> {
           watchScopeIds: (values.watch ?? '').split(',').map((id) => id.trim()).filter(Boolean) })
         : await adoptPluginDatabases(db, { rootDir, fromAccountId: required('from-account'), toAccountId: required('to-account'), label: required('label') });
     } else if (command === 'jobs-plan' || command === 'jobs-move') {
-      const queue = (bindingId: string) => new Queue(`bot-jobs.${bindingId}`, { connection: createRedisConnection({ REDIS_URL: process.env.REDIS_URL ?? '' }) });
+      const queue = (bindingId: string) => botJobQueueFor(bindingId);
       if (command === 'jobs-plan') {
         const source = queue(required('from-binding'));
         try { result = await planScopeJobs(source, [required('scope')]); } finally { await source.close(); }

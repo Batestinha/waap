@@ -1,7 +1,7 @@
 import { statisticsContext } from '../statistics/context';
 import { recordStatistic, statisticsTrafficFor } from '../statistics/runtime';
 import { loggableError } from '../logging/errorDetails';
-import { DelayedError, Worker, type Job } from 'bullmq';
+import { deferJob, runJobStep, startDurableWorker, type QueuedJob } from './durableQueue';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
@@ -14,7 +14,7 @@ import { paceRefusal } from '../transport/paceRefusal';
 import type { ContactCacheService } from '../governance/authz/contactCache';
 import type { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import type { BotJob, JobType } from './jobTypes';
-import { createRedisConnection, getBotQueueName, JOB_PRIORITIES } from './queue';
+import { createAssistantContinuationQueue, createJobQueue, type BotJobQueue } from './queue';
 import { commandConversationExecution } from '../../adminBot/router/commandConversation';
 
 export interface BotJobProcessorDeps {
@@ -28,7 +28,9 @@ export interface BotJobProcessorDeps {
   interactiveMessageActive?: (() => boolean) | undefined;
 }
 
-export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJobProcessorDeps): Promise<void> {
+export type BotQueuedJob = QueuedJob<BotJob, JobType>;
+
+export async function processBotJob(job: BotQueuedJob, deps: BotJobProcessorDeps): Promise<void> {
   switch (job.data.type) {
     case 'languagePack.prepare':
       if (!deps.prepareLanguageRevision) throw new Error('Language pack worker unavailable');
@@ -125,7 +127,7 @@ const RATE_LIMIT_JITTER_MS = 5_000;
  * all land inside a 60-second pause, and the work was lost). Only for group operations WhatsApp refused or the host held back:
  * when the outcome is unknown, or the sender asked for a single try, the job fails as before.
  */
-export function rateLimitRetryAt(job: Pick<Job<BotJob, void, JobType>, 'opts' | 'timestamp' | 'data'>, error: unknown, now = Date.now(),
+export function rateLimitRetryAt(job: Pick<BotQueuedJob, 'opts' | 'timestamp' | 'data'>, error: unknown, now = Date.now(),
   random: () => number = Math.random): number | undefined {
   // 12-09: a deferred plugin action waits as long as the pace (or WhatsApp) says, for any action it holds; its replay
   // checks current authorization and supersession.
@@ -142,66 +144,53 @@ export function rateLimitRetryAt(job: Pick<Job<BotJob, void, JobType>, 'opts' | 
   return Math.max(until, now) + 1_000 + Math.floor(random() * RATE_LIMIT_JITTER_MS);
 }
 
-export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps, queueName = getBotQueueName(config)): Worker<BotJob, void, JobType> {
-  let interactiveActive = 0;
-  let maintenanceActive = 0;
-  const worker = new Worker<BotJob, void, JobType>(
-    queueName,
-    async (job, token) => {
-      const maintenance = job.opts.priority === JOB_PRIORITIES.maintenance;
-      if (maintenance && (interactiveActive > 0 || maintenanceActive > 0 || deps.interactiveMessageActive?.())) {
-        // Leave one worker slot available for a new human continuation even
-        // while an older maintenance task is in flight.
-        await job.moveToDelayed(Date.now() + 2_000, token);
-        throw new DelayedError();
-      }
-      if (maintenance) maintenanceActive += 1;
-      else interactiveActive += 1;
-      try {
-        const chat = job.data.type === 'plugin.job' || job.data.type === 'plugin.deferredAction' ? job.data.payload.groupWid ?? '' :
-          job.data.type === 'group.capabilityCheck' ? job.data.payload.chatId : '';
-        const traffic = job.data.statisticsTraffic ?? await statisticsTrafficFor(config.RUNTIME_BINDING_ID, chat);
-        await statisticsContext.run(traffic, async () => {
-          const key = JSON.stringify([queueName, job.id, job.timestamp, job.attemptsMade]);
+/**
+ * Runs the bot's jobs (12-13: on DBOS, see durableQueue.ts). Two at a time; maintenance work runs on its own lane,
+ * one at a time and only while no interactive work runs. A job a rate limit or the pace held back is added again
+ * for when it may run, without using one of its attempts.
+ */
+export async function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps, lane: 'bot' | 'assistant' = 'bot'): Promise<{ close(): Promise<void>; readonly name: string }> {
+  const queue: BotJobQueue = lane === 'assistant' ? createAssistantContinuationQueue(config) : createJobQueue(config);
+  const queueName = queue.name;
+  const worker = await startDurableWorker(queue, async (job) => {
+    const botJob = job as BotQueuedJob;
+    const started = Date.now();
+    logger.info({ jobId: job.id, name: job.name, priority: job.opts.priority, queuedMs: started - job.timestamp - job.delay }, 'job started');
+    const chat = botJob.data.type === 'plugin.job' || botJob.data.type === 'plugin.deferredAction' ? botJob.data.payload.groupWid ?? '' :
+      botJob.data.type === 'group.capabilityCheck' ? botJob.data.payload.chatId : '';
+    try {
+      const outcome = await runJobStep(job, async (attempt) => {
+        const traffic = botJob.data.statisticsTraffic ?? await statisticsTrafficFor(config.RUNTIME_BINDING_ID, chat);
+        return statisticsContext.run(traffic, async () => {
+          const key = JSON.stringify([queueName, job.id, job.timestamp, attempt - 1]);
           try {
-            await processBotJob(job, deps);
+            await processBotJob(botJob, deps);
           } catch (error) {
-            const retryAt = rateLimitRetryAt(job, error);
+            const retryAt = rateLimitRetryAt(botJob, error);
             if (retryAt !== undefined) {
               logger.info({ jobId: job.id, name: job.name, method: findTransportRateLimitError(error)?.method, retryAt: new Date(retryAt).toISOString() },
                 'Job waits for the account’s pace or WhatsApp’s rate limit');
-              await job.moveToDelayed(retryAt, token);
-              throw new DelayedError();
+              return { retryAt };
             }
-            const metric = job.attemptsMade + 1 < (job.opts.attempts ?? 1) ? 'jobs.retry' : 'jobs.failed';
+            const metric = attempt < (job.opts.attempts ?? 1) ? 'jobs.retry' : 'jobs.failed';
             await recordStatistic(config.RUNTIME_BINDING_ID, chat, metric, key, job.name);
             throw error;
           }
           await recordStatistic(config.RUNTIME_BINDING_ID, chat, 'jobs.completed', key, job.name);
+          return {};
         });
-      } finally {
-        if (maintenance) maintenanceActive -= 1;
-        else interactiveActive -= 1;
+      });
+      if (outcome.retryAt !== undefined) {
+        await deferJob(queue, job, outcome.retryAt);
+        return;
       }
-    },
-    { connection: createRedisConnection(config), concurrency: 2 }
-  );
-
-  worker.on('active', (job) => logger.info({
-    jobId: job.id,
-    name: job.name,
-    priority: job.opts.priority,
-    queuedMs: Date.now() - job.timestamp
-  }, 'job started'));
-  worker.on('completed', (job) => logger.info({
-    jobId: job.id,
-    name: job.name,
-    durationMs: job.processedOn ? Date.now() - job.processedOn : undefined
-  }, 'job completed'));
-  worker.on('failed', (job, error) => logger.error({
-    jobId: job?.id,
-    durationMs: job?.processedOn ? Date.now() - job.processedOn : undefined,
-    error: loggableError(error)
-  }, 'job failed'));
-  return worker;
+      logger.info({ jobId: job.id, name: job.name, durationMs: Date.now() - started }, 'job completed');
+    } catch (error) {
+      logger.error({ jobId: job.id, durationMs: Date.now() - started, error: loggableError(error) }, 'job failed');
+      throw error;
+    }
+  }, lane === 'assistant'
+    ? { concurrency: 2, pollMs: 1_000 }
+    : { concurrency: 2, pollMs: 500, maintenance: { pollMs: 5_000 }, interactiveActive: deps.interactiveMessageActive });
+  return { close: () => worker.close(), name: queueName };
 }

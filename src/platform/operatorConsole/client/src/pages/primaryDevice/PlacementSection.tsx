@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Radio, Checkbox, Slider, Space, Typography } from 'antd';
+import { Alert, App, Button, Form, Input, Modal, Radio, Checkbox, Slider, Space, Typography } from '@m3/ui';
 import { Layers, Pencil, ShieldAlert, Users } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';

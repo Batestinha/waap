@@ -1,6 +1,6 @@
 import { crewDisplayName } from '../../app/accountSelection';
 import type { ReactElement } from 'react';
-import { Tag, Tooltip, Typography } from 'antd';
+import { Tag, Tooltip, Typography } from '@m3/ui';
 import { api } from '../../api/client';
 import type { RoutedPageProps } from '../../app/routes';
 

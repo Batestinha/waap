@@ -156,7 +156,7 @@ describe('PluginEventDispatcher', () => {
       payload: { acceptedReceipt: 'receipt-1' }, delayMs: 7, dedupeKey: 'fixture:receipt-1' });
     expect(context.queue.add).toHaveBeenCalledWith('plugin.job', { type: 'plugin.job', payload: {
       pluginId: 'owner.plugin', jobName: 'fixture', scopeId: 'scope-1', payload: { acceptedReceipt: 'receipt-1' }
-    } }, expect.objectContaining({ delay: 7, jobId: 'fixture%3Areceipt-1' }));
+    } }, expect.objectContaining({ delay: 7, jobId: 'fixture:receipt-1' }));
     await context.enqueuePluginJob?.({ pluginId: 'forged.plugin', jobName: 'fixture', payload: {} } as never);
     expect(context.queue.add).toHaveBeenLastCalledWith('plugin.job', expect.objectContaining({ payload: expect.objectContaining({ pluginId: 'owner.plugin' }) }), expect.anything());
   });

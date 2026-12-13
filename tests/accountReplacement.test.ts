@@ -21,7 +21,7 @@ const job = (id: string, payload: Record<string, unknown>, extra: Partial<Job> =
 
 describe('scope job move', () => {
   it("moves only the scope's queued plugin jobs, keeping ids and the remaining delay, with groups remapped", async () => {
-    const mine = job('event%3Aremind%3A1', { pluginId: 'vendor.events', jobName: 'remind', scopeId: 'scope-a', groupId: 'group-a1',
+    const mine = job('event:remind:1', { pluginId: 'vendor.events', jobName: 'remind', scopeId: 'scope-a', groupId: 'group-a1',
       commandConversation: { id: 'c1', runtimeBindingId: 'bot-a' } });
     const other = job('other', { pluginId: 'vendor.events', jobName: 'remind', scopeId: 'scope-b' });
     const host = { ...job('host', { scopeId: 'scope-a' }), name: 'contacts.refresh' };
@@ -31,7 +31,7 @@ describe('scope job move', () => {
     await expect(moveScopeJobs({ source: source as never, target: target as never, scopeIds: ['scope-a'], groupMap: new Map([['group-a1', 'group-b1']]), now: new Date(31_000) }))
       .resolves.toEqual({ moved: 1, skipped: 0, dropped: [], renumbered: [] });
     expect(target.added).toEqual([{ name: 'plugin.job', data: { type: 'plugin.job', payload: { pluginId: 'vendor.events', jobName: 'remind', scopeId: 'scope-a', groupId: 'group-b1' } },
-      opts: { attempts: 3, jobId: 'event%3Aremind%3A1', delay: 30_000 } }]);
+      opts: { attempts: 3, jobId: 'event:remind:1', delay: 30_000 } }]);
     expect(mine.remove).toHaveBeenCalledOnce();
     expect(other.remove).not.toHaveBeenCalled();
     expect(host.remove).not.toHaveBeenCalled();
@@ -48,8 +48,9 @@ describe('scope job move', () => {
     expect(target.added.map((row) => (row.opts as { jobId: string }).jobId)).toEqual(['remind']);
   });
 
-  it('gives a queue-numbered job a new id, since BullMQ refuses integer custom ids', async () => {
-    const numbered = job('1550931', { pluginId: 'vendor.welcome', jobName: 'scope.help.changed', scopeId: 'scope-a' });
+  it('gives a job the queue named itself a new id on the target', async () => {
+    const numbered = job('1550931', { pluginId: 'vendor.welcome', jobName: 'scope.help.changed', scopeId: 'scope-a' },
+      { opts: { attempts: 3, delay: 60_000 } });
     const source = queue({ delayed: [numbered] });
     const target = queue();
     target.add.mockImplementationOnce(async (name: string, data: unknown, opts: Record<string, unknown>) => { target.added.push({ name, data, opts }); return { id: '1202' }; });

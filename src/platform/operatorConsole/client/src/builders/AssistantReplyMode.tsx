@@ -1,4 +1,4 @@
-import { Select, Space, Typography } from 'antd';
+import { Select, Space, Typography } from '@m3/ui';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AI_ROUTING_PATH } from '../../../aiRoutingContract';

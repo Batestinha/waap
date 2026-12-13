@@ -8,7 +8,7 @@ import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { Alert, App, Button, Dropdown, Input, List, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Dropdown, Input, List, Select, Space, Typography } from '@m3/ui';
 import { ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Users, RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';

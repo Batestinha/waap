@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Select, Space, Typography } from '@m3/ui';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { ChatOrganizationSection } from './ChatOrganization';
 import { StringListInput } from '../../components/SchemaForm';

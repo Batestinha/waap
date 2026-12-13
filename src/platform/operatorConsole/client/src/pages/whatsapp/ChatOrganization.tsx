@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, App, Button, Checkbox, Collapse, Input, Space, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Collapse, Input, Space, Typography } from '@m3/ui';
 import { api, errorMessage } from '../../api/client';
 
 interface ChatList {

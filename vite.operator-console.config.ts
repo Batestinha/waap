@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 const operatorConsoleBuildId = process.env.OPERATOR_CONSOLE_BUILD_ID?.trim() || new Date().toISOString();
 const operatorConsoleDevProxyTarget = process.env.OPERATOR_CONSOLE_DEV_PROXY_TARGET?.trim() || 'http://127.0.0.1:3100';
@@ -7,6 +8,7 @@ const operatorConsoleDevProxyTarget = process.env.OPERATOR_CONSOLE_DEV_PROXY_TAR
 export default defineConfig({
   plugins: [
     react(),
+    tailwindcss(),
     {
       name: 'operator-console-build-metadata',
       generateBundle() {

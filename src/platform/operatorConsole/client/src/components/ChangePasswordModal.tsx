@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { Alert, Form, Input, Modal, message } from 'antd';
+import { Alert, Form, Input, Modal, message } from '@m3/ui';
 import { api } from '../api/client';
 import { authenticationLocale } from '../api/browser-auth';
 

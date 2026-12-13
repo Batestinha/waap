@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, List, Space, Spin, Switch, Typography } from 'antd';
+import { Alert, List, Space, Spin, Switch, Typography } from '@m3/ui';
 import { api, errorMessage } from '../../api/client';
 import { notificationsChanged } from '../../api/notificationEvents';
 import type { NotificationPreferencesResponse } from '../../types';

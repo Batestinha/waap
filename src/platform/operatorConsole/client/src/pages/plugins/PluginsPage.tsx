@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Switch, Checkbox, Descriptions, Drawer, Empty, Form, Input, List, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Switch, Checkbox, Descriptions, Drawer, Empty, Form, Input, List, Select, Space, Tabs, Tag, Typography } from '@m3/ui';
 import { ArrowDownAZ, ArrowUpZA, CheckCircle2, ChevronLeft, Download, Package, Plus, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, Trash2, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';

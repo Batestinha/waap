@@ -69,6 +69,7 @@ import { ContactCacheService } from '../governance/authz/contactCache';
 import { PolicyEngine } from '../governance/authz/policyEngine';
 import { IdentityAddressService } from '../identity/identityAddressService';
 import { createBotJobWorker } from './botJobProcessor';
+import { launchDurableJobs, shutdownDurableJobs } from './durableQueue';
 import { createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from './queue';
 import { recoverStartupJobs } from './startupRecovery';
 import { scheduleContactRefresh } from './contactRefresh';
@@ -217,6 +218,10 @@ async function main(): Promise<void> {
   await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
   const assistantContinuationQueue = createAssistantContinuationQueue(config);
   const outboxQueue = createOutboxDeliveryQueue(config);
+  await launchDurableJobs({
+    executorId: `wabp:${config.RUNTIME_BINDING_ID}`,
+    queues: [...queue.queueNames, assistantContinuationQueue.name, outboxQueue.name]
+  });
   const outbox = new OutboxService(
     prisma,
     new PrismaAuditLogger(prisma),
@@ -569,15 +574,15 @@ async function main(): Promise<void> {
   logger.info(startupRecovery, 'Startup job recovery completed');
   await handleTransportReady(accountMatch.accountWid);
 
-  const outboxWorker = createOutboxDeliveryWorker(config, {
+  const outboxWorker = await createOutboxDeliveryWorker(config, {
     transport,
     outbox,
     queue: outboxQueue,
     logger
   });
-  let worker: ReturnType<typeof createBotJobWorker>;
+  let worker: Awaited<ReturnType<typeof createBotJobWorker>>;
   try {
-    worker = createBotJobWorker(config, {
+    worker = await createBotJobWorker(config, {
       transport,
       outboxQueue,
       flowEngine,
@@ -636,6 +641,7 @@ async function main(): Promise<void> {
         await queue.close();
         await assistantContinuationQueue.close();
         await outboxQueue.close();
+        await shutdownDurableJobs();
         await pluginEphemeralStores.close();
         await actionIntents.close?.();
         for (const registry of pluginDatabaseRegistries) {

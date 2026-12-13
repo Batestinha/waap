@@ -146,6 +146,8 @@ import type { PrivateMessageSafetyPolicy } from '../../platform/transport/privat
 import { asStatisticsFixture, statisticsTrafficFor } from '../../platform/statistics/runtime';
 import { statisticsContext } from '../../platform/statistics/context';
 import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
+import { launchDurableJobs, pruneDurableJobs, shutdownDurableJobs } from '../../platform/jobs/durableQueue';
+import { drainBullQueues } from '../../platform/jobs/bullDrain';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
 import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/router/help';
 import { buildHelpCatalog } from '../../adminBot/router/helpCatalog';
@@ -441,6 +443,17 @@ async function main(): Promise<void> {
   const actionIntents = createRedisActionIntents(config.REDIS_URL);
   const assistantContinuationQueue = createAssistantContinuationQueue(config);
   const outboxQueue = createOutboxDeliveryQueue(config);
+  // 12-13: the job queues run on DBOS (durableQueue.ts); this runtime recovers and runs only its own queues.
+  await launchDurableJobs({
+    executorId: `wabp:${config.RUNTIME_BINDING_ID}`,
+    queues: [...queue.queueNames, assistantContinuationQueue.name, outboxQueue.name]
+  });
+  await drainBullQueues(config.REDIS_URL, [queue, assistantContinuationQueue, outboxQueue])
+    .catch((error: unknown) => logger.warn({ error }, 'Moving BullMQ jobs to the durable queues failed; retried at the next start'));
+  const durablePruneTimer = setInterval(() => {
+    void pruneDurableJobs().catch((error: unknown) => logger.warn({ error }, 'Pruning finished jobs failed'));
+  }, 6 * 3600_000);
+  durablePruneTimer.unref();
   // Worker bots: background private texts may be sent by a crew worker whose limits allow it now.
   const crewWorkerQueues = new Map<string, OutboxDeliveryQueue>();
   // One handle on the private-message limits' shared state, for the crew's routing and plugins' delivery estimates.
@@ -483,7 +496,7 @@ async function main(): Promise<void> {
     wakeWorker: async (workerBindingId, outboxId) => {
       let queue = crewWorkerQueues.get(workerBindingId);
       if (!queue) {
-        queue = createOutboxDeliveryQueue({ REDIS_URL: config.REDIS_URL, RUNTIME_BINDING_ID: workerBindingId });
+        queue = createOutboxDeliveryQueue({ RUNTIME_BINDING_ID: workerBindingId });
         crewWorkerQueues.set(workerBindingId, queue);
       }
       await enqueueOutboxWake(queue, { reason: 'crew-handoff', idempotencyKey: `message:${outboxId}` });
@@ -512,7 +525,7 @@ async function main(): Promise<void> {
     if (bindingId === config.RUNTIME_BINDING_ID) { await enqueueOutboxWake(outboxQueue, { reason: 'reply-received', idempotencyKey }); return; }
     let queue = crewWorkerQueues.get(bindingId);
     if (!queue) {
-      queue = createOutboxDeliveryQueue({ REDIS_URL: config.REDIS_URL, RUNTIME_BINDING_ID: bindingId });
+      queue = createOutboxDeliveryQueue({ RUNTIME_BINDING_ID: bindingId });
       crewWorkerQueues.set(bindingId, queue);
     }
     await enqueueOutboxWake(queue, { reason: 'reply-received', idempotencyKey });
@@ -1711,10 +1724,10 @@ async function main(): Promise<void> {
     logger.error({ error: describeRuntimeError(reason) }, 'Unhandled runtime promise rejection');
     process.exit(1);
   });
-  let worker: ReturnType<typeof createBotJobWorker> | undefined;
+  let worker: Awaited<ReturnType<typeof createBotJobWorker>> | undefined;
   let interactiveMessageOperations = 0;
-  let assistantWorker: ReturnType<typeof createBotJobWorker> | undefined;
-  let outboxWorker: ReturnType<typeof createOutboxDeliveryWorker> | undefined;
+  let assistantWorker: Awaited<ReturnType<typeof createBotJobWorker>> | undefined;
+  let outboxWorker: Awaited<ReturnType<typeof createOutboxDeliveryWorker>> | undefined;
   let runtimeDraining = false;
   let verifiedReadyInFlight: Promise<void> | undefined;
   let initializeVerifiedPluginRuntime: (() => Promise<void>) | undefined;
@@ -1794,14 +1807,14 @@ async function main(): Promise<void> {
     if (runtimeDraining || worker || outboxWorker) {
       return;
     }
-    const nextOutboxWorker = createOutboxDeliveryWorker(config, {
+    const nextOutboxWorker = await createOutboxDeliveryWorker(config, {
       transport,
       outbox,
       queue: outboxQueue,
       logger
     });
     try {
-      worker = createBotJobWorker(config, {
+      worker = await createBotJobWorker(config, {
         transport,
         outboxQueue,
         flowEngine,
@@ -1818,9 +1831,9 @@ async function main(): Promise<void> {
         pluginEvents: pluginEventDispatcher
       });
         outboxWorker = nextOutboxWorker;
-        assistantWorker = createBotJobWorker(config, { transport, outboxQueue, flowEngine, groups: groupManager,
+        assistantWorker = await createBotJobWorker(config, { transport, outboxQueue, flowEngine, groups: groupManager,
           contacts: new ContactCacheService(), interactiveMessageActive: () => interactiveMessageOperations > 0,
-          pluginEvents: pluginEventDispatcher }, assistantContinuationQueue.name);
+          pluginEvents: pluginEventDispatcher }, 'assistant');
     } catch (error) {
       await nextOutboxWorker.close().catch(() => undefined);
       throw error;
@@ -3816,6 +3829,8 @@ async function main(): Promise<void> {
         await assistantContinuationQueue.close();
         await outboxQueue.close();
         await crewWorkQueues.close();
+        clearInterval(durablePruneTimer);
+        await shutdownDurableJobs();
         await actionIntents.close?.();
         await crewGroupPace.close();
         await crewGroupCooldown.close();

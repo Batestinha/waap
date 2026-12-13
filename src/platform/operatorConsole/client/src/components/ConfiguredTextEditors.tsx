@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Collapse, Space, Typography } from 'antd';
+import { Alert, Button, Collapse, Space, Typography } from '@m3/ui';
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import type { PluginTextDefinition } from '../../../../../../packages/plugin-sdk/src/controls-types';
 import type { ControlValueResponse } from '../types';

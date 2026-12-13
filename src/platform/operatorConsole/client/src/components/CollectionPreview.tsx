@@ -1,5 +1,5 @@
 import { useId, useState, type ReactElement, type ReactNode } from 'react';
-import { Button, Pagination, Typography } from 'antd';
+import { Button, Pagination, Typography } from '@m3/ui';
 
 export function CollectionPreview<Row>(props: {
   rows: Row[];

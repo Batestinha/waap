@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Input, Modal, Popover, Space } from 'antd';
+import { Alert, Button, Input, Modal, Popover, Space } from '@m3/ui';
 import { Accessibility, Maximize, ClipboardCopy, Camera } from 'lucide-react';
 import { viewerApi, viewerHeaders } from './viewerConnection';
 import { applyCsrfHeader, withQueryParams } from '../../api/client';

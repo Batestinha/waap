@@ -4,22 +4,16 @@ import { sessionDrafts } from './sessionDrafts';
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt, setAuthProductLabel } from "../api/browser-auth";
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Refine } from '@refinedev/core';
-import routerProvider from '@refinedev/react-router';
-import { App as AntApp, Button, ConfigProvider, Result, Spin } from 'antd';
+import { App as AntApp, Button, ConfigProvider, Result, Spin } from '@m3/ui';
 import { consoleTheme } from './consoleTheme';
 import { RefreshCw } from 'lucide-react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection, RuntimeContextState } from '../types';
 import { ApiError, api, errorMessage, onFrontendStale } from '../api/client';
-import { createAccessControlProvider } from '../api/accessControlProvider';
-import { createOperatorAuthProvider } from '../api/authProvider';
-import { createOperatorDataProvider } from '../api/dataProvider';
-import { operatorNotificationProvider } from '../api/notificationProvider';
+import { logoutOperator } from '../api/authProvider';
 import { OperatorLayout } from '../layout/OperatorLayout';
 import { LoginPage } from '../pages/LoginPage';
 import { WhatsAppWebOverlayProvider } from '../pages/whatsappWeb/WhatsAppWebOverlay';
-import { resourcesFromManifest } from './resources';
 import { pageIdForPath, routeForPage } from './paths';
 import { PageRouter } from './routes';
 import { OperatorEditActivityProvider, useOperatorEditActivity } from './editActivity';
@@ -234,8 +228,6 @@ function OperatorConsoleApp(): ReactElement {
       : <div className="splash"><Spin size="large" /></div>;
   }
 
-  const endpoints = Object.fromEntries(pages.map((page) => [page.id, page.apiPath]));
-  const authProvider = createOperatorAuthProvider({ manifest, session, onAuthenticatedChange: setAuthenticated });
   const runtimeSelection: RuntimeContextSelection = {
     state: runtimeContext,
     loading: runtimeContextLoading,
@@ -249,21 +241,12 @@ function OperatorConsoleApp(): ReactElement {
   };
 
   return (
-    <Refine
-      resources={resourcesFromManifest(manifest)}
-      routerProvider={routerProvider}
-      dataProvider={createOperatorDataProvider(endpoints)}
-      authProvider={authProvider}
-      accessControlProvider={createAccessControlProvider(manifest)}
-      notificationProvider={operatorNotificationProvider}
-      options={{ syncWithLocation: true, warnWhenUnsavedChanges: true, disableTelemetry: true }}
-    >
       <AccountContextProvider key={principalKey.current} pages={pages} runtimeContext={runtimeSelection} refreshKey={refreshKey} onAuthLost={onAuthLost}>
         {accountRuntimeSelection => <OperatorLayout
           manifest={manifest}
           pages={pages}
           refresh={refreshAll}
-          logout={() => void authProvider.logout({})}
+          logout={() => void logoutOperator(setAuthenticated)}
           session={session}
           runtimeContext={accountRuntimeSelection}
         >
@@ -276,7 +259,6 @@ function OperatorConsoleApp(): ReactElement {
           </WhatsAppWebOverlayProvider>
         </OperatorLayout>}
       </AccountContextProvider>
-    </Refine>
   );
 }
 

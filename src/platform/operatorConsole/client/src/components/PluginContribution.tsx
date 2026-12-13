@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Tag } from 'antd';
+import { Tag } from '@m3/ui';
 import { Puzzle } from 'lucide-react';
 
 /** The console identifies contributions using the name supplied by the host. */

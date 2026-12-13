@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { AutoComplete, Checkbox, Input, Select, Typography } from 'antd';
+import { AutoComplete, Checkbox, Input, Select, Typography } from '@m3/ui';
 import { TemplateComparisonValue } from '../../components/TemplatePredicateInput';
 import { defaultSampleValue, type CapabilityVariable, type SampleEvent, type SampleValue } from './model';
 

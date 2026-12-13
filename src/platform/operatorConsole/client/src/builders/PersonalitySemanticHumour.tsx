@@ -1,4 +1,4 @@
-import { App, InputNumber, Select, Typography } from 'antd';
+import { App, InputNumber, Select, Typography } from '@m3/ui';
 import { useId } from 'react';
 import type { ConsolePersonalityState } from '../../../types';
 import { SettingRow } from '../components/modern';

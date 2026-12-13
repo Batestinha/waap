@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Alert, App, Button, Card, Form, Input, Select, Space } from 'antd';
+import { Alert, App, Button, Card, Form, Input, Select, Space } from '@m3/ui';
 import { api, errorMessage } from '../../api/client';
 
 export function PluginSideloadForm(props: { apiPath: string; onInstalled: () => void }): ReactElement {

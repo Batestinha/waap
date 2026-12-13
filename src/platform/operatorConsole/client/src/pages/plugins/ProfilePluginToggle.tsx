@@ -1,4 +1,4 @@
-import { Button } from 'antd';
+import { Button } from '@m3/ui';
 import type { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 
 export function ProfilePluginToggle(props: {

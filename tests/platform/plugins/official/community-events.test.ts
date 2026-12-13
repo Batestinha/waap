@@ -7160,7 +7160,7 @@ describe('official.community-events', () => {
             }
           })
         }, expect.objectContaining({
-          jobId: expect.stringContaining(`${childChatId}%3A${generation}%3A3`)
+          jobId: expect.stringContaining(`${childChatId}:${generation}:3`)
         }));
 
         const secondRecoveryActions = await hooks.onPluginJob?.({
@@ -8660,7 +8660,7 @@ describe('official.community-events', () => {
           })
         }, expect.objectContaining({
           jobId: expect.stringContaining(
-            `${EVENTS_JOBS.cleanup}%3A${haltedEventId}%3Adeadline%3A`
+            `${EVENTS_JOBS.cleanup}:${haltedEventId}:deadline:`
           )
         }));
         expect(queueAdd).toHaveBeenCalledWith('plugin.job', {
@@ -8905,7 +8905,7 @@ describe('official.community-events', () => {
             payload: { eventId: 'evt-pending-cleanup', attempt: 0 }
           })
         }, expect.objectContaining({
-          jobId: `${EVENTS_JOBS.cleanup}%3Aevt-pending-cleanup%3Astartup%3A2026-07-13T08%3A30%3A00.000Z%3A2026-07-01T00%3A00%3A00.000Z`
+          jobId: `${EVENTS_JOBS.cleanup}:evt-pending-cleanup:startup:2026-07-13T08:30:00.000Z:2026-07-01T00:00:00.000Z`
         }));
       } finally {
         registry.closeAll();
@@ -9023,7 +9023,7 @@ describe('official.community-events', () => {
           })
         }, expect.objectContaining({
           jobId: expect.stringContaining(
-            `event.provisioningRecovery%3Ascope-1%3Aevt-failed-provisioning%3Apersisted-event-group@g.us%3A${recoveryGeneration}%3A1`
+            `event.provisioningRecovery:scope-1:evt-failed-provisioning:persisted-event-group@g.us:${recoveryGeneration}:1`
           )
         }));
         expect(initializedRecord).toMatchObject({
@@ -9180,7 +9180,7 @@ describe('official.community-events', () => {
             })
           })
         }, expect.objectContaining({
-          jobId: `${EVENTS_JOBS.close}%3Aevt-open-poll%3Astartup%3A2026-07-10T08%3A30%3A00.000Z%3A2026-07-09T00%3A00%3A00.000Z`
+          jobId: `${EVENTS_JOBS.close}:evt-open-poll:startup:2026-07-10T08:30:00.000Z:2026-07-09T00:00:00.000Z`
         }));
       } finally {
         registry.closeAll();
@@ -9533,7 +9533,7 @@ describe('official.community-events', () => {
             })
           })
         }, expect.objectContaining({
-          jobId: `${EVENTS_JOBS.close}%3A${eventId}%3Aresume%3A${subgroupChatId}`
+          jobId: `${EVENTS_JOBS.close}:${eventId}:resume:${subgroupChatId}`
         }));
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
@@ -9860,7 +9860,7 @@ describe('official.community-events', () => {
           delay: expect.any(Number)
         }));
         expect(queueAdd.mock.calls[0]?.[2]).toMatchObject({
-          jobId: `${EVENTS_JOBS.close}%3Aevt-due-open-poll%3Astartup-due%3A2026-07-10T08%3A30%3A00.000Z%3A2026-07-01T00%3A00%3A00.000Z`
+          jobId: `${EVENTS_JOBS.close}:evt-due-open-poll:startup-due:2026-07-10T08:30:00.000Z:2026-07-01T00:00:00.000Z`
         });
       } finally {
         registry.closeAll();

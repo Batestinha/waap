@@ -1,6 +1,6 @@
 import type { PluginTextVariableSetOffer } from '../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
-import { Alert, Collapse, Select, Space, Typography } from 'antd';
+import { Alert, Collapse, Select, Space, Typography } from '@m3/ui';
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import type { OperatorControlBuilderSaveOptions } from '../builders/operatorControlBuilderRegistry';
 import type { ControlValueResponse } from '../types';

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Card, Checkbox, Space, Spin, Table, Tag, Typography } from 'antd';
+import { Alert, Card, Checkbox, Space, Spin, Table, Tag, Typography } from '@m3/ui';
 import { errorMessage } from '../../api/client';
 import { ORIGIN_LABEL, ProfileCell, runAction, type CrewChat, type CrewChats } from './crewModel';
 

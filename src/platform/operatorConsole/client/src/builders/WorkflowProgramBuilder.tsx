@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Input, Select, Space, Typography } from '@m3/ui';
 import { Plus, Trash2 } from 'lucide-react';
 import { SchemaValueInput, StringListInput } from '../components/SchemaForm';
 import { asRecord, type JsonRecord } from '../components/value';

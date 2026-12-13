@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Alert, Button, Checkbox, Form, Input, Select, Space } from 'antd';
+import { Alert, Button, Checkbox, Form, Input, Select, Space } from '@m3/ui';
 import { FileCog, PackageCheck, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';

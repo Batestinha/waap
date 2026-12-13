@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Alert, App, Button, Space, Switch, Typography } from 'antd';
+import { Alert, App, Button, Space, Switch, Typography } from '@m3/ui';
 import { ExternalLink, RefreshCw, RotateCw, ShieldAlert, Square } from 'lucide-react';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';

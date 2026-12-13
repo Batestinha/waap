@@ -1576,7 +1576,7 @@ describe('flow step resolution', () => {
       { type: 'flowSession.expire', payload: { flowSessionId: 'flow-session-1' } },
       expect.objectContaining({
         delay: 600_000,
-        jobId: 'flowSession.expire%3Aflow-session-1%3A1783426200000'
+        jobId: 'flowSession.expire:flow-session-1:1783426200000'
       })
     );
   });
@@ -1856,7 +1856,7 @@ describe('flow step resolution', () => {
       { type: 'flowSession.expire', payload: { flowSessionId: 'flow-session-1' } },
       expect.objectContaining({
         delay: 300_000,
-        jobId: 'flowSession.expire%3Aflow-session-1%3A1783426200000'
+        jobId: 'flowSession.expire:flow-session-1:1783426200000'
       })
     );
   });

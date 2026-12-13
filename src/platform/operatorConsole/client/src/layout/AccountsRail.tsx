@@ -1,4 +1,4 @@
-import { Button, Input, Space, Tag, Tooltip, Typography } from 'antd';
+import { Button, Input, Space, Tag, Tooltip, Typography } from '@m3/ui';
 import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';

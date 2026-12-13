@@ -1,6 +1,6 @@
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { App, Button, Input, Modal, Select, Space, Switch, Tag, Typography } from 'antd';
+import { App, Button, Input, Modal, Select, Space, Switch, Tag, Typography } from '@m3/ui';
 import { api, errorMessage } from '../../api/client';
 
 /**

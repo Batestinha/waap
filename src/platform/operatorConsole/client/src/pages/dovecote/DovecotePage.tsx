@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, App, Button, Drawer, Form, Input, InputNumber, Popconfirm, Tabs, Typography } from 'antd';
+import { Alert, App, Button, Drawer, Form, Input, InputNumber, Popconfirm, Tabs, Typography } from '@m3/ui';
 import { Activity, Bell, MessageSquare, Pencil, RefreshCw, Server, Smartphone, Unplug } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';

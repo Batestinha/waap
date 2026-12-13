@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, Form, Input, Spin } from 'antd';
+import { Alert, Button, Form, Input, Spin } from '@m3/ui';
 import { KeyRound, LogIn } from 'lucide-react';
 import { authCopy, autoSignIn, authenticationLocale, loginUrl, resetLoginAttempt, setAuthProductLabel } from '../api/browser-auth';
 import { WabpMark } from '../components/WabpMark';

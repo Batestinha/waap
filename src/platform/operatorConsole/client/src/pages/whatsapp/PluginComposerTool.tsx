@@ -1,6 +1,6 @@
 import { PluginAttribution } from '../../components/PluginContribution';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Modal, Select, Typography } from 'antd';
+import { Alert, Button, Modal, Select, Typography } from '@m3/ui';
 import { Bell, Calendar, CloudSun, FileText, ListChecks, MapPin, Newspaper, Puzzle, Sparkles } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';

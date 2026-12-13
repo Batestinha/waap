@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Button } from 'antd';
+import { Alert, Button } from '@m3/ui';
 import { Link2 } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../../api/client';
 

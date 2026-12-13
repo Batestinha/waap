@@ -1,5 +1,5 @@
 import { type ReactElement } from 'react';
-import { Button, Space, Typography } from 'antd';
+import { Button, Space, Typography } from '@m3/ui';
 import { ChevronRight, Plus } from 'lucide-react';
 import {
   parseValueTemplate, templateDirectiveEnd, serializeTemplatePredicate, describeTemplatePredicate,

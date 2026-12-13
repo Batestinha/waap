@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, ConfigProvider, Dropdown, Tooltip } from 'antd';
+import { Button, ConfigProvider, Dropdown, Tooltip } from '@m3/ui';
 import { ChevronUp, ExternalLink, Expand, Maximize2, MessageCircle, Minimize2, Minus, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';

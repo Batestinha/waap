@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Button, Popconfirm, Select, Space, Switch, Typography } from 'antd';
+import { Button, Popconfirm, Select, Space, Switch, Typography } from '@m3/ui';
 import { ArrowDown, ArrowUp, GitBranch, Plus, Trash2 } from 'lucide-react';
 import {
   STRUCTURED_BRANCH_LIMITS, structuredBranchArmIds, structuredBranchPath, structuredSlug,

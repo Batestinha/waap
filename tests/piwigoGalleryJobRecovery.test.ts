@@ -11,7 +11,6 @@ import {
   type PluginDatabaseRegistry
 } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { normalizeBullMqJobId } from '../src/platform/jobs/queue';
 import type { PluginAction } from '../src/platform/pluginRuntime/runtime/pluginActionTypes';
 import type { PluginJobEvent } from '../src/platform/pluginRuntime/types';
 import { createPiwigoGalleryHooks } from '../.cache/official-plugin-tests/piwigo-gallery/src/hooks';
@@ -174,14 +173,14 @@ describe('Piwigo gallery worker recovery', () => {
       },
       expect.objectContaining({
         delay: 10 * 60_000,
-        jobId: expect.stringContaining('claim-recovery%3Aworker-a')
+        jobId: expect.stringContaining('claim-recovery:worker-a')
       })
     );
     const activeJobDedupe = `${PIWIGO_GALLERY_FINALIZE_JOB}:batch-1:1`;
     const recoveryJobId = queueAdd.mock.calls
       .map((call) => call[2]?.jobId)
       .find((jobId) => jobId?.includes('claim-recovery'));
-    expect(recoveryJobId).not.toBe(normalizeBullMqJobId(activeJobDedupe));
+    expect(recoveryJobId).not.toBe(activeJobDedupe);
 
     expect(renewBatchFinalizationClaim(db, {
       scopeId: 'scope-1',

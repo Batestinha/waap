@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Empty, Space, Typography } from 'antd';
+import { Empty, Space, Typography } from '@m3/ui';
 
 export function WorkbenchLayout(props: {
   rail: ReactNode;

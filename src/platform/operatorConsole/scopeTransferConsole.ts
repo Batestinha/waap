@@ -1,6 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { Queue } from 'bullmq';
-import { createRedisConnection } from '../jobs/queue';
+import { botJobQueueFor, type BotJobQueue } from '../jobs/queue';
 import {
   applyScopeAccountTransfer,
   planScopeAccountTransfer,
@@ -99,8 +98,8 @@ export class ScopeTransferConsole {
     await this.db.botSetting.upsert({ where: { key }, create: { key, valueJson: value }, update: { valueJson: value } });
   }
 
-  private async withQueue<T>(bindingId: string, run: (queue: Queue) => Promise<T>): Promise<T> {
-    const queue = new Queue(`bot-jobs.${bindingId}`, { connection: createRedisConnection({ REDIS_URL: this.options.redisUrl }) });
+  private async withQueue<T>(bindingId: string, run: (queue: BotJobQueue) => Promise<T>): Promise<T> {
+    const queue = botJobQueueFor(bindingId);
     try { return await run(queue); } finally { await queue.close(); }
   }
 }

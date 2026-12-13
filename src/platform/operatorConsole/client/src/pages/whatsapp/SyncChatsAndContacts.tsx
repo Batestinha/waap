@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { App, Button } from 'antd';
+import { App, Button } from '@m3/ui';
 import { RefreshCw } from 'lucide-react';
 import { api, errorMessage, runOperatorAction } from '../../api/client';
 

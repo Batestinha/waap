@@ -1,6 +1,6 @@
 import type { WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Collapse, Input, List, Select, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Collapse, Input, List, Select, Space, Tag, Typography } from '@m3/ui';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import type { TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
 import { isLocalizedText, savedText } from '../../../../../../packages/plugin-sdk/src/configuration';

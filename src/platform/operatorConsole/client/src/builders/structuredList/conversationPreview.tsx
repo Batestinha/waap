@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Input, Space, Typography } from 'antd';
+import { Alert, Button, Input, Space, Typography } from '@m3/ui';
 import { api, errorMessage } from '../../api/client';
 import type { Item } from './model';
 import type { RowSelection } from './rowPage';

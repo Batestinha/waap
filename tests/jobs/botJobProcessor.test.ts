@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Job } from 'bullmq';
+import type { BotQueuedJob } from '../../src/platform/jobs/botJobProcessor';
 import { processBotJob, rateLimitRetryAt } from '../../src/platform/jobs/botJobProcessor';
 import { TransportRateLimitError } from '../../src/platform/transport/transportErrors';
 import { PrivateMessageHeldError } from '../../src/platform/transport/privateMessageSafety';
@@ -16,7 +16,7 @@ describe('processBotJob', () => {
         type: 'flowSession.expire',
         payload: { flowSessionId: 'flow-session-1' }
       }
-    } as Job<BotJob, void, JobType>, {
+    } as unknown as BotQueuedJob, {
       flowEngine
     } as never);
 
@@ -38,7 +38,7 @@ describe('processBotJob', () => {
         type: 'flowPrompt.expire',
         payload: { flowPromptId: 'flow-prompt-1' }
       }
-    } as Job<BotJob, void, JobType>, {
+    } as unknown as BotQueuedJob, {
       flowEngine,
       transport
     } as never);

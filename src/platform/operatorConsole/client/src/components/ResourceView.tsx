@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Descriptions, Empty, Space } from 'antd';
+import { Descriptions, Empty, Space } from '@m3/ui';
 import { ResourceList } from './ResourceList';
 import { asArray, asRecord, formatCell, titleCase } from './value';
 

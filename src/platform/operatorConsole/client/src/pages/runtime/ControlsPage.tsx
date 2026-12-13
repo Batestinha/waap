@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Form } from 'antd';
+import { Alert, App, Form } from '@m3/ui';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { Section } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';

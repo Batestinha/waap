@@ -1,0 +1,16 @@
+/**
+ * @m3/ui: antd-shaped components on Base UI, styled with Material 3 shapes and the host app's palette.
+ * Names and props follow the antd subset the apps use, so `from "antd"` imports can be rewritten to this package.
+ */
+export * from "./components/button.js";
+export * from "./components/typography.js";
+export * from "./components/layout.js";
+export * from "./components/feedback.js";
+export * from "./components/form-context.js";
+export * from "./components/inputs.js";
+export * from "./components/form.js";
+export * from "./components/overlays.js";
+export * from "./components/select.js";
+export * from "./components/data.js";
+export * from "./components/app.js";
+export { cn } from "./lib/cn.js";

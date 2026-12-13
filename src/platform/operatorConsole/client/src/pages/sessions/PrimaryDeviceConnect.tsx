@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, App, Button, Collapse, Input, Radio, Space, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Input, Radio, Space, Typography } from '@m3/ui';
 import { ExternalLink, Play, Plus, Square } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { FactList, SettingRow, StatusLabel, type Tone } from '../../components/modern';

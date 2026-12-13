@@ -1,6 +1,6 @@
 import { StringListInput } from '../../components/SchemaForm';
 import { useState } from 'react';
-import { Button, Checkbox, Input, Radio, Select, Space } from 'antd';
+import { Button, Checkbox, Input, Radio, Select, Space } from '@m3/ui';
 import type { InlineForm } from '../../../../../whatsappControls/nativeContent';
 
 export const formLabel = (en: string, pt: string) =>

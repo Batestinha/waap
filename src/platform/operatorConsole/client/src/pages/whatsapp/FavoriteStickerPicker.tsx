@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Empty, Spin } from 'antd';
+import { Alert, Button, Empty, Spin } from '@m3/ui';
 import { Star } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 interface StickerPage { items:Array<{id:string;mimeType:string}>;hasMore:boolean;nextOffset:number;total:number }

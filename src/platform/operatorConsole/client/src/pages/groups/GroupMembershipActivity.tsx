@@ -3,7 +3,7 @@ import { CollectionPreview } from '../../components/CollectionPreview';
 import { ChatPanelsContext } from '../whatsapp/ChatPanels';
 import { joinRequestRows, type PolicyRequest } from './joinRequestRows';
 import { useContext, useState } from 'react';
-import { Alert, App, Button, Collapse, Input, Space, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Input, Space, Typography } from '@m3/ui';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 
 interface PastMember { wid: string; at: string; reason: string }

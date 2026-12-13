@@ -1,8 +1,6 @@
 import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import DeleteIcon from '@mui/icons-material/Delete';
-import { Alert, App, Badge, Button, Checkbox, Modal, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
-import { ArrowDown, ArrowUp, Clock, CornerDownRight, GitBranch, ListChecks, Lock, Plus, SkipForward, Trash2, X } from 'lucide-react';
+import { Alert, App, Badge, Button, Checkbox, Modal, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Typography } from '@m3/ui';
+import { ArrowDown, ArrowUp, Clock, Copy, CornerDownRight, GitBranch, ListChecks, Lock, Plus, SkipForward, Trash2, X } from 'lucide-react';
 import { describeTemplatePredicate, evaluateTemplatePredicate, parseTemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import { useInRouterContext } from 'react-router-dom';
 import {
@@ -803,9 +801,9 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
                   down={arrow(position, 1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))} /> : null}
                 {branching ? <Button size="small" type="text" icon={<GitBranch size={16} />} aria-label={`Start a branch at ${label}`} title="Start a branch here"
                   onClick={() => { const started = startBranchAt(stage, props.item, state.index); if (started) { props.onChange(started.item); props.onSelect({ stage: stage.id, branch: started.branchId }); } }} /> : null}
-                <Button size="small" type="text" icon={<ContentCopyIcon fontSize="small" />} aria-label={`Copy ${label}`} title="Copy"
+                <Button size="small" type="text" icon={<Copy size={16} />} aria-label={`Copy ${label}`} title="Copy"
                   onClick={() => copy(position)} />
-                <Button size="small" type="text" danger icon={<DeleteIcon fontSize="small" />} aria-label={`Delete ${label}`} title="Delete"
+                <Button size="small" type="text" danger icon={<Trash2 size={16} />} aria-label={`Delete ${label}`} title="Delete"
                   disabled={rows.length <= (list.minItems ?? 0)}
                   onClick={() => props.removeRow({ listPath: listPath.split('.'), listName: listPath, index: state.index, row, item: list, parentRow: props.item })} />
               </span>}
@@ -946,11 +944,11 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
               stopChoosing();
               props.onSelect({ stage: stage.id, branch: wrapped.branchId });
             }}>Wrap in If</Button> : null}
-          <Button size="small" icon={<ContentCopyIcon fontSize="small" />} disabled={!chosen.size}
+          <Button size="small" icon={<Copy size={16} />} disabled={!chosen.size}
             onClick={() => { const copied = copyRows(stage, props.item, chosen, reservedTokens(), props.savedItem); if (copied) { props.onChange(copied.item); setChosenIds(new Set(copied.ids)); } }}>Copy</Button>
           <Popconfirm title={`Delete ${chosen.size} ${chosen.size === 1 ? list.noun.toLowerCase() : `${list.noun.toLowerCase()}s`}?`} okText="Delete" okButtonProps={{ danger: true }}
             disabled={!chosen.size || rows.length - chosen.size < (list.minItems ?? 0)} onConfirm={deleteChosen}>
-            <Button size="small" danger icon={<DeleteIcon fontSize="small" />} disabled={!chosen.size || rows.length - chosen.size < (list.minItems ?? 0)}>Delete</Button>
+            <Button size="small" danger icon={<Trash2 size={16} />} disabled={!chosen.size || rows.length - chosen.size < (list.minItems ?? 0)}>Delete</Button>
           </Popconfirm>
           <Button size="small" type="text" icon={<X size={16} />} onClick={stopChoosing}>Done</Button>
         </span>

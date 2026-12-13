@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { App, Radio, Space, Typography } from 'antd';
+import { App, Radio, Space, Typography } from '@m3/ui';
 import { errorMessage } from '../../api/client';
 import { runAction, type FixtureStatus } from './crewModel';
 

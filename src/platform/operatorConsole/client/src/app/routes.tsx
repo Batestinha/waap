@@ -1,5 +1,5 @@
 import { Fragment, type ReactElement } from 'react';
-import { Button, Result } from 'antd';
+import { Button, Result } from '@m3/ui';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import type { OperatorConsoleActionDescriptor, OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath } from './paths';

@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Tag, Typography } from 'antd';
+import { Tag, Typography } from '@m3/ui';
 import {
   CalendarDays, Clock, CloudSun, MapPin, MessageCircleQuestionMark, MessagesSquare, Pencil, Send, Settings, Ticket, Users, Vote
 } from 'lucide-react';

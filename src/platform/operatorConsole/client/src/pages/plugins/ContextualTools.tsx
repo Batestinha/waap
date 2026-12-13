@@ -2,7 +2,7 @@ import { PluginAttribution, PluginContribution } from '../../components/PluginCo
 import { pluginPageOwner } from '../../app/pluginPageOwner';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, Empty, Select, Space, Tabs, Typography } from 'antd';
+import { Alert, Button, Empty, Select, Space, Tabs, Typography } from '@m3/ui';
 import { Navigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';

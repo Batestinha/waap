@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Alert, Empty, Select, Button, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Empty, Select, Button, Space, Spin, Tag, Tooltip, Typography } from '@m3/ui';
 import { Bot, KeyRound, Languages, Puzzle } from 'lucide-react';
 import { withQueryParams } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';

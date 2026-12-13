@@ -6,7 +6,7 @@ import { NativeContentView } from './NativeContentView';
 import type { NativeContent } from '../../../../../whatsappControls/nativeContent';
 import { conversationCapabilities } from './conversationCapabilities';
 import { useCallback, useRef } from 'react';
-import { App, Input, Select, Space } from 'antd';
+import { App, Input, Select, Space } from '@m3/ui';
 import type { MessageMenuLoader } from '@topomare/archive-ui';
 import { asArray, asRecord, formatCell } from '../../components/value';
 import { api, errorMessage, withQueryParams } from '../../api/client';

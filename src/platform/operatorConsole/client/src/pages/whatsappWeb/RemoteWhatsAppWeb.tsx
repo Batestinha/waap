@@ -1,7 +1,7 @@
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, App, Button, Dropdown, Input, Modal, Segmented, Spin, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Dropdown, Input, Modal, Segmented, Spin, Tooltip, Typography } from '@m3/ui';
 import { ArrowLeft, ChevronDown, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
 import { setViewerCredential, viewerApi } from './viewerConnection';
 import { errorMessage, withQueryParams } from '../../api/client';

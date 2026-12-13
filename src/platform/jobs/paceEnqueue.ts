@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
-import { Queue } from 'bullmq';
-import type { AppConfig } from '../config/runtimeConfig';
-import type { BotJob, BotJobPayloads, JobType } from './jobTypes';
-import { createRedisConnection, enqueueJob, getBotQueueName, JOB_PRIORITIES, type BotJobQueue } from './queue';
+import type { BotJobPayloads, JobType } from './jobTypes';
+import { botJobQueueFor, enqueueJob, JOB_PRIORITIES, type BotJobQueue } from './queue';
 
 /**
  * Crew work on a member's own job queue (12-09 agreement with the crew session): the crew commits its work claim, then
@@ -30,12 +28,12 @@ export interface PaceEnqueueResult {
 
 export type PaceEnqueue = <T extends JobType>(input: PaceEnqueueInput<T>) => Promise<PaceEnqueueResult>;
 
-/** BullMQ refuses ':' in custom job ids, and crew work keys hold them (`unit:plugin:key`). */
+/** Crew work keys can be long (`unit:plugin:key`); the job id is their hash. */
 export function paceJobId(workKey: string): string {
   return `crew-${createHash('sha256').update(workKey).digest('hex').slice(0, 40)}`;
 }
 
-export function createPaceEnqueue(config: Pick<AppConfig, 'REDIS_URL'>, options: {
+export function createPaceEnqueue(_config: unknown, options: {
   queueFor?: ((bindingId: string) => BotJobQueue) | undefined;
   now?: (() => number) | undefined;
 } = {}): { paceEnqueue: PaceEnqueue; close(): Promise<void> } {
@@ -44,7 +42,7 @@ export function createPaceEnqueue(config: Pick<AppConfig, 'REDIS_URL'>, options:
   const queueFor = options.queueFor ?? ((bindingId: string) => {
     let queue = queues.get(bindingId);
     if (!queue) {
-      queue = new Queue<BotJob>(getBotQueueName({ RUNTIME_BINDING_ID: bindingId }), { connection: createRedisConnection(config) }) as BotJobQueue;
+      queue = botJobQueueFor(bindingId);
       queues.set(bindingId, queue);
     }
     return queue;

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Popconfirm, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Popconfirm, Select, Space, Typography } from '@m3/ui';
 import { ArrowRightLeft, Link2, List } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';

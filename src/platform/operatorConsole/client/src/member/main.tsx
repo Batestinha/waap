@@ -1,8 +1,9 @@
 import { StrictMode, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Alert, Button, ConfigProvider, Result, Select, Spin, theme } from 'antd';
+import { Alert, Button, ConfigProvider, Result, Select, Spin, theme } from '@m3/ui';
 import { LogIn, LogOut, Link2 } from 'lucide-react';
 import { ArchiveBrowser, type ArchiveAdapter } from '@topomare/archive-ui';
+import './ui.css';
 import '@topomare/archive-ui/styles.css';
 import './member.css';
 
