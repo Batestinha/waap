@@ -46,7 +46,9 @@ if (out)
         const defaultOrder = ['Chats', 'Accounts & Devices', 'Native UI', 'Operations'];
         const expectOrder = labels => page.waitForFunction((selector, expected) =>
             JSON.stringify([...document.querySelectorAll(selector)].map(link => link.textContent.trim())) === JSON.stringify(expected),
-        {}, workspaceLinks, labels);
+        { timeout: 5000 }, workspaceLinks, labels).catch(async () => {
+            assert.deepEqual(await workspaceLabels(), labels);
+        });
 
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
         await page.setRequestInterception(true);
@@ -82,6 +84,7 @@ if (out)
                 const accountsGrip = '[aria-label="Drag Accounts & Devices"]';
                 const from = await page.$eval(chatsGrip, button => button.getBoundingClientRect().toJSON());
                 const to = await page.$eval(accountsGrip, button => button.getBoundingClientRect().toJSON());
+                const accountsTop = await page.$eval(accountsGrip, button => button.closest('li').getBoundingClientRect().top);
                 const dragX = from.x + from.width / 2;
                 const dragY = from.y + from.height / 2;
                 const startUrl = page.url();
@@ -90,6 +93,10 @@ if (out)
                 await page.mouse.move(dragX, dragY + 8);
                 await page.waitForSelector('.workspace-nav-row.is-dragging');
                 await page.mouse.move(dragX, to.y + to.height / 2, { steps: 8 });
+                // Drop only after the pointer has visibly moved the destination row out of the way.
+                await page.waitForFunction((selector, start) =>
+                    document.querySelector(selector)?.closest('li')?.getBoundingClientRect().top < start - 12,
+                { timeout: 5000 }, accountsGrip, accountsTop);
                 await page.mouse.up();
                 const reordered = ['Accounts & Devices', 'Chats', 'Native UI', 'Operations'];
                 await expectOrder(reordered);
@@ -99,7 +106,11 @@ if (out)
                 await page.focus(chatsGrip);
                 await page.keyboard.press('Space');
                 await page.waitForSelector('.workspace-nav-row.is-dragging');
+                const firstRowTop = await page.$eval(accountsGrip, button => button.closest('li').getBoundingClientRect().top);
                 await page.keyboard.press('ArrowUp');
+                await page.waitForFunction((selector, start) =>
+                    document.querySelector(selector)?.closest('li')?.getBoundingClientRect().top > start + 12,
+                { timeout: 5000 }, accountsGrip, firstRowTop);
                 await page.keyboard.press('Space');
                 await expectOrder(defaultOrder);
                 assert.equal(page.url(), startUrl, 'keyboard reordering keeps the current workspace open');
