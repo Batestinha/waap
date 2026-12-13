@@ -51,6 +51,8 @@
   "official.event-manager.flow.carriedSuggestion": "Da tua resposta anterior: *{value}*. Responde *ok* para usar, ou escreve outra resposta.",
   "official.event-manager.flow.choice.empty": "Sem sugestões correspondentes.",
   "official.event-manager.flow.choice.failed": "A fonte de dados está indisponível. Tenta novamente.",
+  "official.event-manager.flow.choice.write": "Escreve a tua resposta.",
+  "official.event-manager.flow.choice.return": "Sem resultados. Volta atrás e escolhe outra opção.",
   "official.event-manager.flow.choice.none": "Sem resultados nesta página.",
   "official.event-manager.flow.choice.parent": "Escolhe primeiro a resposta que filtra esta lista.",
   "official.event-manager.flow.choice.use": "0. Usar «{text}» como resposta",

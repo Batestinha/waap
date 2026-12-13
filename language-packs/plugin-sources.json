@@ -563,6 +563,8 @@
       "official.event-manager.flow.carriedSuggestion": "From your earlier answer: *{value}*. Reply *ok* to use it, or type another answer.",
       "official.event-manager.flow.choice.empty": "No matching suggestions.",
       "official.event-manager.flow.choice.failed": "The choice source is unavailable. Try again.",
+      "official.event-manager.flow.choice.write": "Type your answer.",
+      "official.event-manager.flow.choice.return": "No results. Go back and choose another option.",
       "official.event-manager.flow.choice.none": "No results on this page.",
       "official.event-manager.flow.choice.parent": "Choose the answer that filters this list first.",
       "official.event-manager.flow.choice.use": "0. Use “{text}” as my answer",

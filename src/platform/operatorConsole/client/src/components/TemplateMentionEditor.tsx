@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Alert, Button, Input, Popover, Space, Typography } from 'antd';
 import { AtSign } from 'lucide-react';
 import {
-  $createParagraphNode, $createTextNode, $createLineBreakNode, $createRangeSelection, $getNodeByKey, $getRoot, $getSelection, $setSelection,
+  $getNearestNodeFromDOMNode, $createParagraphNode, $createTextNode, $createLineBreakNode, $createRangeSelection, $getNodeByKey, $getRoot, $getSelection, $setSelection,
   $isRangeSelection, $isElementNode, $isLineBreakNode, TextNode, KEY_ENTER_COMMAND, COMMAND_PRIORITY_HIGH,
   PASTE_COMMAND, COPY_COMMAND, CUT_COMMAND, type BaseSelection, type PointType, type EditorConfig, type LexicalNode, type NodeKey, type SerializedTextNode
 } from 'lexical';
@@ -217,6 +217,7 @@ export interface TemplateMentionEditorProps {
   /** 12-09: show variables and top-level conditions as chips; without it the text shows as written. */
   chips?: TemplateChipOptions | undefined;
   /** A condition chip was clicked: its position among the top-level conditions. */
+  onVariableClick?: ((token: string | undefined) => void) | undefined;
   onConditionClick?: ((index: number) => void) | undefined;
 }
 export function TemplateMentionEditor(props: TemplateMentionEditorProps): ReactElement {
@@ -243,7 +244,10 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
       if (selection.current) $setSelection(selection.current.clone());
       let current = $getSelection();
       if (!$isRangeSelection(current)) { $getRoot().selectEnd(); current = $getSelection(); }
-      if ($isRangeSelection(current)) current.insertNodes(templateEditorNodes(source, latest.current.chips));
+      if ($isRangeSelection(current)) {
+        if (source) current.insertNodes(templateEditorNodes(source, latest.current.chips));
+        else current.removeText();
+      }
     }, { onUpdate: () => { if (commit) latest.current.onCommit?.(editor.getEditorState().read(() => templateEditorSource())); } });
     if (!commit) editor.focus();
   };
@@ -260,6 +264,7 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
   useEffect(() => {
     // Equal autosave acknowledgements never replace nodes or move the cursor.
     if (props.value === lastEmitted.current) return;
+    selection.current = null;
     lastEmitted.current = props.value;
     editor.update(() => $getRoot().clear().append($createParagraphNode().append(...templateEditorNodes(props.value, latest.current.chips))), { tag: 'external-template-value' });
   }, [editor, props.value]);
@@ -278,7 +283,19 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
   useEffect(() => {
     const click = (event: MouseEvent) => {
       const root = event.currentTarget as HTMLElement;
+      if (latest.current.disabled) return;
+      const variable = (event.target as HTMLElement | null)?.closest?.('.template-variable-chip');
+      if (variable && latest.current.onVariableClick) {
+        editor.update(() => {
+          const node = $getNearestNodeFromDOMNode(variable);
+          if (!(node instanceof TemplateVariableNode)) return;
+          selection.current = node.select(0, node.getTextContentSize()).clone();
+          latest.current.onVariableClick?.(node.__token);
+        }, { discrete: true });
+        return;
+      }
       const chip = (event.target as HTMLElement | null)?.closest?.('[data-template-condition]');
+      latest.current.onVariableClick?.(undefined);
       if (!chip) return;
       const index = [...root.querySelectorAll('[data-template-condition]')].indexOf(chip);
       if (index >= 0) latest.current.onConditionClick?.(index);

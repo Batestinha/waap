@@ -4580,3 +4580,33 @@ button.conversation-preview-message {
 .chat-panel-list .ant-collapse-content-box, .chat-panel-list .ant-space-item { min-width: 0; overflow-wrap: anywhere; }
 .chat-panel-list .ant-collapse-content-box { padding-inline: clamp(6px, 2vw, 16px) !important; }
 .conversation-settings .member-list > div:has(.chat-panel-list) { padding-bottom: 8px; }
+
+/* Keep editing actions attached to the focused text, even inside long branches. */
+.template-variable-chip { cursor: pointer; }
+.template-run .template-editor-multiline { min-height: 42px; max-height: 30dvh; }
+.template-run:not(.is-active):not(:focus-within) > .template-local-tools { display: none; }
+.template-run > .template-local-tools, .template-chip-actions, .template-branch-actions,
+.branch-local-head, .branch-local-actions, .template-rule-buttons {
+  position: sticky;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+  background: var(--m-surface);
+}
+.template-local-tools, .template-chip-actions, .template-rule-buttons { bottom: 0; }
+.branch-local-head, .branch-local-actions, .template-branch-actions { top: 0; }
+.branch-local-head .structured-branch-head { flex: 1; min-width: 0; }
+.template-condition-block summary { overflow-wrap: anywhere; }
+.template-condition-block .template-condition-block { padding-inline-start: 5px; }
+.template-rule-draft { max-height: 65dvh; overflow-y: auto; overscroll-behavior: contain; }
+.template-rule-draft > .ant-space > .ant-space-item:last-child { position: sticky; bottom: 0; z-index: 4; }
+.template-rule-draft .template-rule-draft { max-height: none; }
+.template-run .guided-token-drawer { max-height: 38dvh; overflow-y: auto; }
+@media (max-width: 767px) {
+  .template-rule-draft { max-height: none; }
+  .template-local-tools button, .template-chip-actions button, .template-branch-actions button { min-height: 40px; }
+  .template-condition-body .template-rule-fields { grid-template-columns: minmax(0, 1fr); }
+}

@@ -379,7 +379,7 @@ export async function enterFlowSteps(definition: FlowDefinition, initial: FlowSt
     const raw = definition.steps[state.currentStepId];
     if (!raw?.automaticAnswer) break;
     const step = flowStepForState(raw, state);
-    if (step.navigation?.keep || step.navigation?.skip || step.skipOnSymbolInput ||
+    if (step.navigation?.keep ||
         step.groupOnly || step.privateOnly || definition.scopeDisambiguation?.stepId === step.id) break;
     visited.add(step.id);
     const answer = await raw.automaticAnswer(state);

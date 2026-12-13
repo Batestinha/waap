@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { App, Button, Card, Collapse, ConfigProvider, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
+import { App, Button, Card, Checkbox, Drawer, Collapse, ConfigProvider, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
   structuredGet, structuredSet, structuredTemplate, type StructuredField, type StructuredFieldGroup, type StructuredItem
@@ -264,6 +264,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
   }
   if (field.kind === 'condition') {
     const variables = editor.capabilities.get(key)?.variables ?? (held ? editor.heldFields?.get(key)?.variables : undefined);
+    if (field.actionOptions) return wrap(<ActionRules field={field} current={current} variables={variables} held={held} onChange={set} />);
     return wrap(<ConditionField label={field.label} help={field.help} value={stringValue(current)} variables={variables} held={held}
       pendingAnswers={editor.pendingAnswers} onChange={set} />);
   }
@@ -560,4 +561,55 @@ export function RowRoleSwitches(props: { fields: readonly StructuredField[]; ite
         {condition ? <Typography.Text type="secondary">{`(then asked only when ${describe(condition) ?? condition})`}</Typography.Text> : null}</Space>;
     })}
   </Space>;
+}
+
+interface ActionGroup { when: string; then: string[]; otherwise: string[] }
+interface TriggerRules { disabled: string[]; only: Record<string, string>; groups: ActionGroup[] }
+
+function ActionRules(props: { field: StructuredField; current: unknown; variables: readonly CapabilityVariable[] | undefined;
+  held: boolean | undefined; onChange(value: TriggerRules): void }): ReactElement {
+  const options = props.field.actionOptions!;
+  const saved = { disabled: [], only: {}, groups: [], ...asRecord(props.current) } as TriggerRules;
+  const [draft, setDraft] = useState<TriggerRules>();
+  const rules = draft ?? saved;
+  const change = (patch: Partial<TriggerRules>) => setDraft({ ...rules, ...patch });
+  const groupChange = (index: number, patch: Partial<ActionGroup>) =>
+    change({ groups: rules.groups.map((group, i) => i === index ? { ...group, ...patch } : group) });
+  const groupOf = (value: string) => rules.groups.findIndex(group => group.then.includes(value) || group.otherwise.includes(value));
+  const invalid = rules.groups.some(group => !group.when.trim() || !(group.then.length || group.otherwise.length));
+  const close = () => setDraft(undefined);
+  return <Card size="small" title={props.field.label} extra={<Button disabled={props.held} onClick={() => setDraft(saved)}>Edit rules</Button>}>
+    <Space wrap>{options.map(({ value, label }) => <Tag key={value} color={saved.disabled.includes(value) ? 'default' : 'blue'}>
+      {label} · {saved.disabled.includes(value) ? 'Off' : saved.only[value] || saved.groups.some(g => g.then.includes(value) || g.otherwise.includes(value)) ? 'Conditional' : 'As configured'}
+    </Tag>)}</Space>
+    <Drawer open={!!draft} width="min(620px, 100vw)" title={props.field.label} onClose={close}
+      footer={<Space wrap><Button onClick={close}>Cancel</Button>
+        <Popconfirm title="Apply these rules to the draft?" description="Once saved, these limits also affect pending work and existing events. They cannot grant permissions or enable a disabled feature."
+          okText="Apply rules" onConfirm={() => { props.onChange(rules); close(); }}>
+          <Button type="primary" disabled={invalid || props.held}>Review changes</Button>
+        </Popconfirm>{invalid && 'Choose a condition and at least one action for each group.'}</Space>}>
+      <Space direction="vertical" className="full-width">
+        <Typography.Text>These limits apply wherever the action is enabled in settings.</Typography.Text>
+        {options.map(({ value, label }) => <Card key={value} size="small" title={label}
+          extra={<Switch aria-label={label} checked={!rules.disabled.includes(value)} checkedChildren="Allowed" unCheckedChildren="Off"
+            onChange={enabled => change({ disabled: enabled ? rules.disabled.filter(key => key !== value) : [...rules.disabled, value] })} />}>
+          {groupOf(value) >= 0 && <Tag>Group {groupOf(value) + 1} · {rules.groups[groupOf(value)]!.then.includes(value) ? 'Then' : 'Else'}</Tag>}
+          {!rules.disabled.includes(value) && <ConditionField label="Run only when" variables={props.variables} value={rules.only[value] ?? ''}
+            onChange={source => { const only = { ...rules.only }; if (source) only[value] = source; else delete only[value]; change({ only }); }} />}
+        </Card>)}
+        <Button icon={<Plus size={14}/>} disabled={!props.variables?.length || options.every(o => groupOf(o.value) >= 0)}
+          onClick={() => change({ groups: [...rules.groups, { when: conditionSource(defaultTemplatePredicate(props.variables![0]!)), then: [], otherwise: [] }] })}>Add If / Else group</Button>
+        {rules.groups.map((group, index) => <Card size="small" key={index} title={'Group ' + (index + 1)}
+          extra={<Button size="small" danger onClick={() => change({ groups: rules.groups.filter((_, i) => i !== index) })}>Remove group</Button>}>
+          <ConditionField label="If" variables={props.variables} value={group.when} onChange={when => groupChange(index, { when })} />
+          {(['then', 'otherwise'] as const).map(path => <div key={path}>
+            <h4>{path === 'then' ? 'Then' : 'Else'}</h4>
+            <Checkbox.Group value={group[path]} options={options.map(option => ({ ...option,
+              disabled: groupOf(option.value) >= 0 && !group[path].includes(option.value) }))}
+              onChange={selected => groupChange(index, { [path]: selected.map(String) })} />
+          </div>)}
+        </Card>)}
+      </Space>
+    </Drawer>
+  </Card>;
 }

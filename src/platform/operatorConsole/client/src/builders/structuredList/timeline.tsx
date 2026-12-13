@@ -8,7 +8,7 @@ import { useInRouterContext } from 'react-router-dom';
 import {
   structuredGet, structuredLayoutFields, structuredSequence, structuredSequenceEntries, structuredSequenceInsertRow, structuredSequenceMove, structuredSequenceRowSlots, structuredSet, structuredSlug,
   structuredBranches, structuredBranchArmIds, structuredBranchArmSlot, structuredBranchPath, structuredBranchStep, structuredBranchTree, structuredDelete,
-  structuredRowBranchCondition, structuredSequenceRemoveRow,
+  structuredRowBranchCondition, structuredBranchArmCondition, structuredSequenceRemoveRow,
   type StructuredBranch, type StructuredBranchNode, type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredSection, type StructuredSequenceEntry, type StructuredStage,
   type StructuredStepBuiltIn, type StructuredStepBuiltIns, type StructuredTimeline
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
@@ -209,7 +209,7 @@ export function placeRowInArm(stage: StructuredStage, item: Item, rowIndex: numb
 }
 
 /** A new branch whose first path holds this row (Core API 0.3.87); its subject is what the row's own rule reads. */
-export function startBranchAt(stage: StructuredStage, item: Item, rowIndex: number): { item: Item; branchId: string } | undefined {
+export function startBranchAt(stage: StructuredStage, item: Item, rowIndex: number, moveRule = true): { item: Item; branchId: string } | undefined {
   const info = branchInfo(stage, item);
   const row = info?.rows[rowIndex];
   if (!info || !row) return undefined;
@@ -217,10 +217,12 @@ export function startBranchAt(stage: StructuredStage, item: Item, rowIndex: numb
   const id = structuredSlug('branch', taken, 'branch');
   const first = structuredSlug(`${id} path`, taken), second = structuredSlug(`${id} path`, [...taken, first]);
   const conditionField = stepItem(stage)?.fields.find((field) => field.kind === 'condition');
-  const condition = conditionField ? String(structuredGet(row, conditionField.path) ?? '') : '';
+  const condition = moveRule && conditionField ? String(structuredGet(row, conditionField.path) ?? '') : '';
   const parent = info.armOf(row);
   const branch: StructuredBranch = { id, on: '', ...(parent ? { in: parent } : {}), arms: [{ id: first, values: [], when: condition }], otherwise: { id: second } };
-  const rows = info.rows.map((candidate, index) => index === rowIndex ? withArm(candidate, info.spec.rowPath, first) : candidate);
+  const rows = info.rows.map((candidate, index) => index === rowIndex
+    ? withArm(conditionField && condition ? structuredSet(candidate, conditionField.path, '') : candidate, info.spec.rowPath, first)
+    : candidate);
   return { item: structuredSet(structuredSet(item, stage.steps!.list, rows), info.spec.path, [...info.branches, branch]), branchId: id };
 }
 
@@ -235,7 +237,7 @@ export function wrapRowsInBranch(stage: StructuredStage, item: Item, ids: Readon
   const parent = info.rowArm(first);
   const positions = indices.map(index => positionOfRow(stage, item, index));
   if (indices.some((index, i) => info.rowArm(index) !== parent || positions[i] !== positions[0]! + i)) return undefined;
-  const started = startBranchAt(stage, item, first);
+  const started = startBranchAt(stage, item, first, ids.size === 1);
   if (!started) return undefined;
   const updated = branchInfo(stage, started.item)!;
   const arm = updated.rowArm(first);
@@ -681,6 +683,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
   };
   // 12-11 (USER): several rows chosen at once, by id; moved, copied, put in a path or deleted together.
   const { modal } = App.useApp();
+  const [folded, setFolded] = useState(new Set<string>());
   const [choosing, setChoosing] = useState(false);
   const [chosenIds, setChosenIds] = useState<ReadonlySet<string>>(() => new Set());
   const rowIds = list ? rows.map((row) => String(structuredGet(row, list.idPath) ?? '')) : [];
@@ -834,12 +837,20 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     const depth = branch.in && branching ? structuredBranchPath(branching.branches, branch.in).length : 0;
     return <li key={`branch:${branch.id}`} className="structured-step-entry is-branch">
       <section className={`structured-branch-block${selectedBranch ? ' is-selected' : ''}`} aria-label={`Branch on ${subjectLabel || 'an answer'}`}>
+        <div className="branch-local-head">
         <button type="button" className="structured-branch-head" aria-pressed={selectedBranch} onClick={() => props.onSelect({ stage: stage.id, branch: branch.id })}>
           <GitBranch size={16} aria-hidden />
           <span className="structured-branch-title">{subjectLabel ? <>Depends on <strong>{subjectLabel}</strong></> : 'Conditional branch'}</span>
         </button>
+        <Button size="small" aria-expanded={!folded.has(branch.id)} onClick={() => {
+          const next = new Set(folded);
+          if (next.has(branch.id)) next.delete(branch.id);
+          else next.add(branch.id);
+          setFolded(next);
+        }}>{folded.has(branch.id) ? 'Expand' : 'Collapse'}</Button>
+        </div>
         {props.narrowEditor && selectedBranch ? <div className="structured-timeline-inline-editor">{props.narrowEditor}</div> : null}
-        {node.arms.map((arm, index) => {
+        {!folded.has(branch.id) && node.arms.map((arm, index) => {
           const definition = branch.arms.find((candidate) => candidate.id === arm.id);
           const values = describeArmValues(definition?.values ?? [], subject);
           let rule: string | undefined;
@@ -1034,7 +1045,23 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
     const first = stepsSequence(stage, props.item).entries.find(entry => entry.kind === 'row' && inArm(entry.index));
     const above = moveBranchBlock(stage, props.item, selectedBranch.id, -1);
     const below = moveBranchBlock(stage, props.item, selectedBranch.id, 1);
-    return <BranchInspector key={selectedBranch.id} branch={selectedBranch} branches={branching.branches} noun={list.noun}
+    const condition = list.fields.find(field => field.kind === 'condition');
+    const indices = branching.rows.flatMap((_, index) => inArm(index) ? [index] : []);
+    const rowIndex = indices[0];
+    const arm = rowIndex !== undefined ? branching.rowArm(rowIndex) : undefined;
+    const when = arm && structuredBranchArmIds(selectedBranch).includes(arm)
+      ? structuredBranchArmCondition(selectedBranch, arm) : undefined;
+    const convert = condition && when && rowIndex !== undefined && indices.length === 1 &&
+      !branching.branches.some(child => child.in && armIds.has(child.in)) ? () => {
+        const next = removeBranch(stage, props.item, selectedBranch.id);
+        const updated = asRows(structuredGet(next, stage.steps!.list));
+        const current = String(structuredGet(updated[rowIndex]!, condition.path) ?? '');
+        updated[rowIndex] = structuredSet(updated[rowIndex]!, condition.path,
+          current && current !== when ? `(${when}) && (${current})` : when);
+        props.onChange(structuredSet(next, stage.steps!.list, updated));
+        props.onSelect({ stage: stage.id, step: rowIndex });
+      } : undefined;
+    return <BranchInspector onInline={convert} key={selectedBranch.id} branch={selectedBranch} branches={branching.branches} noun={list.noun}
       variables={(first?.kind === 'row' ? conditionVariablesAt(first.index) : undefined) ?? props.variables}
       rowCount={arm => branching.rows.filter((_row, index) => inArm(index, arm)).length}
       onMoveUp={above ? () => props.onChange(above) : undefined}

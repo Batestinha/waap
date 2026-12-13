@@ -93,7 +93,8 @@ export function nativeFlowPrompt(input: {
       return { prompt: parsed.data, optionIds: options.map((o) => o.id) };
     return;
   }
-  const choiceForm = !spec && (input.multiple || options.length > NATIVE_BUTTON_CHOICE_LIMIT);
+  const choiceForm = !spec && (input.multiple || options.length > NATIVE_BUTTON_CHOICE_LIMIT
+    || options.some(option => option.id === 'core-flow-page-next' || option.id === 'core-flow-page-previous'));
   const kind = spec?.kind === 'form' || choiceForm ? 'inline-form' : 'buttons';
   const numbered = kind === 'buttons' && options.some((option) => labelLength(option.label) > NATIVE_BUTTON_LABEL_LIMIT);
   const title = t('core.flow.native.choose');

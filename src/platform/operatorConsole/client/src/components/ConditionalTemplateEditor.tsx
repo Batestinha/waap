@@ -1,12 +1,12 @@
-import { useRef, type ReactElement, type RefObject } from 'react';
+import { type ReactElement } from 'react';
 import { Button, Space, Typography } from 'antd';
 import { ChevronRight, Plus } from 'lucide-react';
 import {
   parseValueTemplate, templateDirectiveEnd, serializeTemplatePredicate, describeTemplatePredicate,
-  type TemplateConditionVariable, type TemplateMentionCapabilities
+  type TemplateConditionVariable
 } from '../../../../templates/conditionalTemplate';
 import { TemplatePredicateInput } from './TemplatePredicateInput';
-import { TemplateMentionEditor, type TemplateChipOptions, type TemplateEditorHandle } from './TemplateMentionEditor';
+
 
 type Range = { start: number; end: number };
 type Condition = {
@@ -64,10 +64,10 @@ interface Props {
   source: string;
   blocks: Condition[];
   fields: TemplateConditionVariable[];
-  mentions: TemplateMentionCapabilities | undefined;
-  chips: TemplateChipOptions;
+  renderRun(label: string, value: string, change: (value: string) => void, commit: (value: string) => void): ReactElement;
+  status(block: Condition): string;
+  onInline(block: Condition): void;
   disabled: boolean;
-  editor: RefObject<TemplateEditorHandle | null>;
   onChange(next: string): void;
   onCommit(next: string): void;
 }
@@ -81,26 +81,26 @@ export function ConditionalTemplateEditor(props: Props): ReactElement {
     props.onChange(next);
     props.onCommit(next);
   }
+  function run(start: number, end: number, label: string) {
+    return props.renderRun(label, props.source.slice(start, end), value => props.onChange(replace(start, end, value)),
+      value => props.onCommit(replace(start, end, value)));
+  }
   function sequence(start: number, end: number, blocks: Condition[], label: string): ReactElement {
     return <Space direction="vertical" className="full-width">
       {blocks.map((block, index) => <div key={index}>
-        <TemplateTextRun {...props} label={`${label} text before condition ${index + 1}`}
-          value={props.source.slice(blocks[index - 1]?.end ?? start, block.start)}
-          onChange={value => props.onChange(replace(blocks[index - 1]?.end ?? start, block.start, value))}
-          onCommit={value => props.onCommit(replace(blocks[index - 1]?.end ?? start, block.start, value))} />
+        {run(blocks[index - 1]?.end ?? start, block.start, `${label} text before condition ${index + 1}`)}
         <details open className="template-condition-block">
-          <summary><ChevronRight size={14} aria-hidden /> If</summary>
+          <summary><ChevronRight size={14} aria-hidden /> If · {describeTemplatePredicate(block.predicate, props.fields)}
+            <small> {props.status(block)}</small></summary>
           <div className="template-condition-body">
             {props.disabled ? <Typography.Text>{describeTemplatePredicate(block.predicate, props.fields)}</Typography.Text>
               : <TemplatePredicateInput fields={props.fields} value={block.predicate}
                 onChange={predicate => apply(block.start, block.openingEnd, `{{#if ${serializeTemplatePredicate(predicate)}}}`)} />}
-            {sequence(block.openingEnd, block.otherwise?.start ?? block.closingStart, block.thenBlocks, 'Then')}
-            {block.otherwise
-              ? <><Typography.Text strong>Else</Typography.Text>
-                {sequence(block.otherwise.end, block.closingStart, block.elseBlocks, 'Else')}</>
-              : <Button size="small" icon={<Plus size={14} />} disabled={props.disabled}
+            <div className="template-branch-actions">
+              {!block.otherwise && <Button size="small" icon={<Plus size={14} />} disabled={props.disabled}
                 onClick={() => apply(block.closingStart, block.closingStart, '{{else}}')}>Add else</Button>}
-            <Typography.Text type="secondary">End If</Typography.Text>
+              {!block.thenBlocks.length && !block.elseBlocks.length &&
+                <Button size="small" onClick={() => props.onInline(block)}>Show inline</Button>}
             <Space wrap>
               <Button size="small" disabled={props.disabled} onClick={() => apply(block.start, block.end,
                 props.source.slice(block.openingEnd, block.otherwise?.start ?? block.closingStart))}>Remove condition and keep Then</Button>
@@ -108,22 +108,18 @@ export function ConditionalTemplateEditor(props: Props): ReactElement {
                 props.source.slice(block.otherwise!.end, block.closingStart))}>Remove condition and keep Else</Button> : null}
               <Button size="small" danger disabled={props.disabled} onClick={() => apply(block.start, block.end, '')}>Remove block</Button>
             </Space>
+            </div>
+            {run(block.openingEnd, block.otherwise?.start ?? block.closingStart, 'Then')}
+            {block.otherwise
+              ? <><Typography.Text strong>Else</Typography.Text>
+                {run(block.otherwise.end, block.closingStart, 'Else')}</>
+              : null}
+            <Typography.Text type="secondary">End If</Typography.Text>
           </div>
         </details>
       </div>)}
-      <TemplateTextRun {...props} label={blocks.length ? `${label} text after conditions` : label}
-        value={props.source.slice(blocks.at(-1)?.end ?? start, end)}
-        onChange={value => props.onChange(replace(blocks.at(-1)?.end ?? start, end, value))}
-        onCommit={value => props.onCommit(replace(blocks.at(-1)?.end ?? start, end, value))} />
+      {run(blocks.at(-1)?.end ?? start, end, blocks.length ? `${label} text after conditions` : label)}
     </Space>;
   }
   return sequence(0, props.source.length, props.blocks, props.label);
-}
-
-function TemplateTextRun(props: Pick<Props, 'label' | 'mentions' | 'chips' | 'disabled' | 'editor' | 'onChange' | 'onCommit'> & { value: string }): ReactElement {
-  const handle = useRef<TemplateEditorHandle>(null);
-  return <div onFocusCapture={() => { props.editor.current = handle.current; }}>
-    <TemplateMentionEditor value={props.value} label={props.label} mentions={props.mentions} multiline
-      chips={props.chips} disabled={props.disabled} handleRef={handle} onChange={props.onChange} onCommit={props.onCommit} />
-  </div>;
 }

@@ -25,6 +25,7 @@ export function BranchInspector(props: {
   noun: string;
   onChange(next: StructuredBranch): void;
   onRemove(): void;
+  onInline?: (() => void) | undefined;
   onMoveUp?: (() => void) | undefined;
   onMoveDown?: (() => void) | undefined;
 }): ReactElement {
@@ -56,6 +57,19 @@ export function BranchInspector(props: {
         <Button size="small" danger icon={<Trash2 size={14} />}>Remove branch</Button>
       </Popconfirm>
     </header>
+    <Space wrap className="branch-local-actions">
+      {props.onInline && <Button onClick={props.onInline}>Convert to inline condition</Button>}
+      <Button icon={<ArrowUp size={14} />} onClick={props.onMoveUp} disabled={!props.onMoveUp}>Move branch up</Button>
+      <Button icon={<ArrowDown size={14} />} onClick={props.onMoveDown} disabled={!props.onMoveDown}>Move branch down</Button>
+      <Button icon={<Plus size={14} />} disabled={branch.arms.length >= STRUCTURED_BRANCH_LIMITS.arms}
+        onClick={() => props.onChange({ ...branch, arms: [...branch.arms, { id: structuredSlug(`${branch.id} path`, taken), values: [], when: '' }] })}>Add Else If</Button>
+      <Space>
+        <Switch aria-label="Otherwise path" checked={Boolean(branch.otherwise)} disabled={Boolean(branch.otherwise && props.rowCount(branch.otherwise.id))}
+          onChange={(on) => props.onChange(on ? { ...branch, otherwise: { id: structuredSlug(`${branch.id} otherwise`, taken) } }
+            : (({ otherwise: _otherwise, ...rest }) => rest)(branch))} />
+        <Typography.Text>Else</Typography.Text>
+      </Space>
+    </Space>
     <Typography.Paragraph type="secondary" className="structured-branch-help">
       {`The conversation takes the first path whose conditions match, then continues after End If.`}
     </Typography.Paragraph>
@@ -96,18 +110,6 @@ export function BranchInspector(props: {
         <Typography.Text type="secondary">When none of the earlier paths match.</Typography.Text>
       </li> : null}
     </ol>
-    <Space wrap>
-      <Button icon={<ArrowUp size={14} />} onClick={props.onMoveUp} disabled={!props.onMoveUp}>Move branch up</Button>
-      <Button icon={<ArrowDown size={14} />} onClick={props.onMoveDown} disabled={!props.onMoveDown}>Move branch down</Button>
-      <Button icon={<Plus size={14} />} disabled={branch.arms.length >= STRUCTURED_BRANCH_LIMITS.arms}
-        onClick={() => props.onChange({ ...branch, arms: [...branch.arms, { id: structuredSlug(`${branch.id} path`, taken), values: [], when: '' }] })}>Add Else If</Button>
-      <Space>
-        <Switch aria-label="Otherwise path" checked={Boolean(branch.otherwise)} disabled={Boolean(branch.otherwise && props.rowCount(branch.otherwise.id))}
-          onChange={(on) => props.onChange(on ? { ...branch, otherwise: { id: structuredSlug(`${branch.id} otherwise`, taken) } }
-            : (({ otherwise: _otherwise, ...rest }) => rest)(branch))} />
-        <Typography.Text>Else</Typography.Text>
-      </Space>
-    </Space>
   </section>;
 }
 

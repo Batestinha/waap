@@ -1,8 +1,8 @@
 import { Button, Input, InputNumber, Select, Space, Typography } from 'antd';
 import { Plus, Trash2 } from 'lucide-react';
-import type { ReactElement } from 'react';
+import { useSyncExternalStore, type ReactElement } from 'react';
 import { StringListInput } from './SchemaForm';
-import { templateComparisonOperators, TEMPLATE_OPERATOR_LABELS, type TemplateConditionVariable,
+import { validateTemplatePredicateIssues, templateComparisonOperators, TEMPLATE_OPERATOR_LABELS, type TemplateConditionVariable,
   type TemplatePredicate, type TemplateComparisonOperator, type TemplateScalar } from '../../../../templates/conditionalTemplate';
 
 export function defaultTemplatePredicate(field: TemplateConditionVariable): TemplatePredicate {
@@ -10,7 +10,33 @@ export function defaultTemplatePredicate(field: TemplateConditionVariable): Temp
   return { kind: 'compare', token: field.token, operator: 'eq', value: field.valueType === 'number' ? 0
     : field.valueType === 'boolean' ? true : field.valueType === 'enum' ? field.options?.[0]?.value ?? '' : '' };
 }
-export function TemplatePredicateInput(props: {
+let copiedRule: TemplatePredicate | undefined;
+const listeners = new Set<() => void>();
+function subscribeRule(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+type PredicateProps = {
+  value: TemplatePredicate; fields: TemplateConditionVariable[]; onChange(value: TemplatePredicate): void; depth?: number;
+};
+
+export function TemplatePredicateInput(props: PredicateProps): ReactElement {
+  const saved = useSyncExternalStore(subscribeRule, () => copiedRule, () => undefined);
+  return <>
+    <PredicateFields {...props} />
+    {!props.depth && <Space size={4}>
+      <Button type="link" size="small" onClick={() => {
+        copiedRule = structuredClone(props.value);
+        listeners.forEach(listener => listener());
+      }}>Copy rule</Button>
+      {saved && <Button type="link" size="small" disabled={validateTemplatePredicateIssues(saved, props.fields).length > 0}
+        onClick={() => props.onChange(structuredClone(saved))}>Paste rule</Button>}
+    </Space>}
+  </>;
+}
+
+function PredicateFields(props: {
   value: TemplatePredicate; fields: TemplateConditionVariable[]; onChange(value: TemplatePredicate): void; depth?: number;
 }): ReactElement {
   const { value, fields } = props;
