@@ -19,7 +19,7 @@ import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
-export function PluginConfigEditor(props: { inlineIds?: string[]; memberIdentity?: string | undefined; pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
+export function PluginConfigEditor(props: { inlineIds?: string[]; visibleWhen?: Array<{ path: string; enabledBy: string }> | undefined; memberIdentity?: string | undefined; pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
   const { message } = App.useApp();
   const [settingsParams, setSettingsParams] = useSearchParams();
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
@@ -172,11 +172,19 @@ export function PluginConfigEditor(props: { inlineIds?: string[]; memberIdentity
   // Keep the entire configuration as the autosave baseline. Render only the selected controls.
   if (props.inlineIds) {
     const visible = props.inlineIds.flatMap(id => pluginControls.filter(control => control.descriptor.id === id
-      && !control.descriptor.sensitivity.sensitive && !control.redacted));
+      && !control.descriptor.sensitivity.sensitive && !control.redacted
+      && !props.visibleWhen?.some(rule => rule.path === pluginConfigPath(control) && valueAtConfigPath(config, rule.enabledBy) !== true)));
+    // A boolean with a full-page builder still uses its ordinary switch inside chat settings.
+    const compact = (row: ControlValueResponse): ControlValueResponse => {
+      const { descriptor } = row;
+      if (descriptor.ui.widget !== 'builder' || descriptor.schema.type !== 'boolean') return row;
+      const { builderId: _builder, ...ui } = descriptor.ui;
+      return { ...row, descriptor: { ...descriptor, ui: { ...ui, widget: 'toggle' } } };
+    };
     return <ConfiguredTextContext.Provider value={{ config, controls: props.controls, communityLocale: props.communityLocale,
       target: '', drafts: textDrafts.current, save: saveBuilderConfig, textVariableSets: props.textVariableSets }}>
       <Space direction="vertical" className="full-width plugin-config-editor plugin-config-rows">
-        {visible.length ? visible.map(control => renderControl(control)) : <Typography.Text type="secondary">Settings unavailable for this account.</Typography.Text>}
+        {visible.length ? visible.map(control => renderControl(compact(control))) : <Typography.Text type="secondary">Settings unavailable for this account.</Typography.Text>}
       </Space>
     </ConfiguredTextContext.Provider>;
   }

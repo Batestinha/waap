@@ -65,6 +65,7 @@ export interface ChatPlacement extends ChatSurfacePlugin {
   stateOperation?: string;
   messageLookup?: boolean;
   inherit?: boolean;
+  visibleWhen?: Array<{ path: string; enabledBy: string }>;
   contexts: Array<{ key: string; label: string; profileId: string; target: 'group' | 'community' | 'person'; parentChatId?: string }>;
   preferredKey?: string;
 }

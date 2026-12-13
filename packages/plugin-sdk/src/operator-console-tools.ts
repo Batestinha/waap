@@ -109,6 +109,8 @@ export const chatPanelSchema = z.object({
   paths: z.array(z.string().min(1).max(200)).max(80).refine(unique).default([]),
   toolId: contributionId.optional(),
   panelIds: z.array(contributionId).max(16).refine(unique).default([]),
+  /** A dependent setting is shown only while its companion switch is enabled. */
+  visibleWhen: z.array(z.object({ path: z.string().min(1), enabledBy: z.string().min(1) }).strict()).max(80).optional(),
   /** Optional read operation deciding applicability, e.g. a designated delivery chat. */
   availableOperation: readOperation.optional(),
   /** Returns an exact object reference for a selected provider message. */

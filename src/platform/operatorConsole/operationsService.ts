@@ -3813,6 +3813,7 @@ export class OperatorConsoleOperationsService {
         const stateOperation = metadata.panels.find(panel => panel.id === slot.panelIds[0])?.stateOperation;
         panels.push({ pluginId, pluginName, id: slot.id, title: slot.title, order: slot.order, placement: slot.placement,
           ...(slot.inherit ? { inherit: true } : {}),
+          ...(slot.visibleWhen ? { visibleWhen: slot.visibleWhen } : {}),
           controlIds: slot.paths.map(path => metadata.controls.find(control => control.path === path)?.id ?? `plugin.${pluginId}.${path}`),
           panelIds: slot.panelIds.map(id => `plugin.${pluginId}.${id}`),
           ...(slot.toolId ? { toolId: slot.toolId } : {}), ...(stateOperation ? { stateOperation } : {}),

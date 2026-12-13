@@ -32,6 +32,8 @@ describe('one pending list per chat', () => {
   });
   it('does not make policy-only entries actionable or conflate ambiguous aliases', () => {
     expect(joinRequestRows([], [held])[0]?.live).toBe(false);
-    expect(joinRequestRows([{wid:'123@c.us'},{wid:'8@lid'}], [{...held, aliases:['123@c.us','8@lid']}])).toHaveLength(3);
+    const rows = joinRequestRows([{wid:'123@c.us'},{wid:'8@lid'}], [{...held, aliases:['123@c.us','8@lid']}]);
+    expect(rows).toHaveLength(3);
+    expect(rows.every(row => row.managed)).toBe(true);
   });
 });

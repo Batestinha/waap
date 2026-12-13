@@ -322,6 +322,8 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   for (const slot of metadata.chatPanels ?? []) {
     const tool = metadata.tools?.find(row => row.id === slot.toolId);
     if (slot.paths.some(path => !metadata.controls.some(control => control.path === path))
+      || slot.visibleWhen?.some(rule => rule.path === rule.enabledBy || !slot.paths.includes(rule.path)
+        || !slot.paths.includes(rule.enabledBy) || !metadata.controls.some(c => c.path === rule.enabledBy && c.schema.type === 'boolean'))
       || !slot.paths.length && !slot.panelIds.length
       || Boolean(slot.toolId) !== Boolean(slot.panelIds.length)
       || slot.panelIds.some(id => !tool?.panelIds.includes(id))

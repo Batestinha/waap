@@ -21,7 +21,7 @@ type InlineProps = { host: PanelHost; slot: ChatPlacement; member?: Member | und
 
 export function InlinePanel(props: InlineProps) {
   const { slot } = props;
-  const [picked, setPicked] = useState('');
+  const [picked, setPicked] = useState(slot.preferredKey ?? '');
   const context = slot.contexts.find(choice => choice.key === picked)
     ?? (slot.contexts.length === 1 ? slot.contexts[0] : undefined);
   return <Space direction="vertical" className="full-width">
@@ -52,11 +52,12 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
         <Alert type="info" showIcon message={`Shared Bot Profile · ${owner.name}`}
           description="Changes apply to all chats using these settings." />
         <Collapse ghost items={[{ key: 'usage', label: 'See affected chats', children: <ProfileUsagePanel botProfileId={scopeId} /> }]} />
-        <PluginConfigEditor {...common} pluginName={pluginName} inlineIds={slot.controlIds} memberIdentity={member?.identityId}
+        <PluginConfigEditor {...common} pluginName={pluginName} inlineIds={slot.controlIds} visibleWhen={slot.visibleWhen} memberIdentity={member?.identityId}
           actions={[]} runAction={actions.runAction} controls={data.controls} communityLocale={data.locale ?? 'en'}
           onChanged={() => {}} reloadControls={controls.reload} />
       </> : <Typography.Text type="secondary">{owner.name} · {selected.label}</Typography.Text>}
-      {inherited && <Link to={{ pathname: location.pathname, search: params.toString() }}>Manage in {selected.label}</Link>}
+      {inherited && <Alert type="info" message="This group inherits its community policy."
+        description={<Link to={{ pathname: location.pathname, search: params.toString() }}>Manage in {selected.label}</Link>} />}
       {slot.panelIds.length > 0 && !panels.length && <Alert type="warning" message="This tool is unavailable for your account." />}
       {panels.map(panel => <OperatorControlBuilderHost key={panel.descriptor.id}
         context={{ pluginId, runtimeBindingId, scopeId, target: selected.target, targetId: host.chatId, contextKey: selected.key,

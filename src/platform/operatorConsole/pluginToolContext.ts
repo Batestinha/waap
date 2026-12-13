@@ -13,7 +13,7 @@ async function declaredTool(db: Db, pluginId: string, toolId: string, target: un
   const installation = await db.pluginInstallation.findFirst({ where: { pluginId, status: 'INSTALLED' },
     orderBy: { installedAt: 'desc' }, select: { packageManifestJson: true } });
   const result = pluginPackageManifestSchema.safeParse(installation?.packageManifestJson);
-  if (!result.success) deny('Tool package unavailable.');
+  if (!result.success || result.data.pluginId !== pluginId) deny('Tool package unavailable.');
   const metadata = result.data.operatorConsole;
   const tool = metadata.tools?.find(row => row.id === toolId && row.targets.includes(target as ConsoleToolTarget));
   if (!tool || !await enabled(profileId)) deny('This tool is unavailable for the selected target.');

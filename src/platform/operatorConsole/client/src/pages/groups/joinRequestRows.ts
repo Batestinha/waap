@@ -9,6 +9,8 @@ export function joinRequestRows(live: PendingRequest[], policies: PolicyRequest[
   for (const request of policies) {
     const keys = [...new Set([request.wid, ...request.aliases].map(canonical))];
     const matches = keys.filter(key => rows.get(key)?.live);
+    // With more than one live alias keep the records separate and withhold ambiguous approvals.
+    if (matches.length > 1 && request.managed) for (const match of matches) rows.get(match)!.managed = true;
     const key = matches.length === 1 ? matches[0]! : canonical(request.wid);
     const row = rows.get(key) ?? { wid: request.wid, live: false, managed: false, labels: [] as string[] };
     row.labels.push(request.source + ' · ' + request.status);
