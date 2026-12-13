@@ -95,10 +95,11 @@ async function run(browser,width,lang){
       tool.placement = ['event','rsvp'].includes(tool.id) ? 'event' : 'paperclip';
       if (tool.id === 'weather') tool.label = 'Weather forecast';
     }
-    fixtures.controls = {controls:[...settings,{descriptor:{id:'plugin.sample0.poll',label:'Managed poll',section:'Polls',order:2,
+    const panelMetadata = { sensitivity:{sensitive:false}, storage:{kind:'internal'}, schema:{type:'object',properties:{}} };
+    fixtures.controls = {controls:[...settings,{descriptor:{...panelMetadata,id:'plugin.sample0.poll',label:'Managed poll',section:'Polls',order:2,
       ui:{widget:'builder',builderId:'generic.console-view.v1',builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/pollView',
         create:'/api/v1/plugins/sample0/:scopeId/operations/create'}}}},
-      {descriptor:{id:panel.panelIds[0],label:'Group calendar',section:'Events',order:3,ui:{widget:'builder',
+      {descriptor:{...panelMetadata,id:panel.panelIds[0],label:'Group calendar',section:'Events',order:3,ui:{widget:'builder',
       builderId:'generic.console-view.v1',builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/agenda'}}}}]};
     fixtures.pollView = {kind:'console-view.v1',blocks:[{type:'form',id:'create',fields:[{key:'question',kind:'text',label:'Question'}],
       submit:{label:'Publish poll',endpoint:'create',confirm:{title:'Publish to this group?'}}},{type:'text',text:'Previous polls'}]};
