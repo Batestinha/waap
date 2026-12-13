@@ -171,6 +171,9 @@ export interface AssistantTargetGroup {
   displayName: string;
 }
 
+type PromptSession = Pick<FlowSession, 'id' | 'chatId' | 'identityId' | 'expiresAt'> &
+  Partial<Pick<FlowSession, 'ownerPluginId'>>;
+
 export class FlowEngine {
   private readonly definitions = new Map<string, FlowDefinition>();
   private readonly definitionResolvers: FlowDefinitionResolverRegistration[] = [];
@@ -1045,9 +1048,15 @@ export class FlowEngine {
 
   async promptChoice(input: HostFlowPromptInput, transport: TransportAdapter = this.transport): Promise<FlowPromptPromptResult> {
     let owner = assistantFlowExecution.getStore();
+    let authoredPrompt = Boolean(input.authoredPrompt || pluginFlowOwner.getStore());
     if (!owner && input.flowSessionId) {
       const session = await this.getSessionSnapshot(input.flowSessionId);
       owner = session ? assistantFlowOwner(session.state.data) : undefined;
+      authoredPrompt ||= Boolean(session?.ownerPluginId);
+    }
+    if (authoredPrompt) {
+      input = { ...input, authoredPrompt: true, announceLock: input.announceLock ?? false,
+        expirationNoticeText: input.expirationNoticeText ?? false };
     }
     if (owner) {
       await this.assertAssistantWorkflow(owner);
@@ -2134,6 +2143,7 @@ export class FlowEngine {
       runtimeBindingId: session.runtimeBindingId,
       identityId: session.identityId,
       conversationContext: session.conversationContext,
+      ownerPluginId: session.ownerPluginId,
       stateJson: session.stateJson,
       expiresAt: session.expiresAt
     };
@@ -2850,7 +2860,7 @@ export class FlowEngine {
   }
 
   private async applyFlowResolution(
-    session: { id: string; chatId: string; identityId: string; expiresAt: Date },
+    session: PromptSession,
     definition: FlowDefinition,
     expectedState: FlowState,
     resolution: FlowInputResolution
@@ -2974,7 +2984,9 @@ export class FlowEngine {
     ) {
       return;
     }
-    if (resolution.reply && !assistantFlowOwner(expectedState.data)) {
+    const defaultPluginCompletion = resolution.status === 'complete' && definition.completionReply === undefined &&
+      (session.ownerPluginId || this.flowTypeOwners.has(definition.flowType));
+    if (resolution.reply && !defaultPluginCompletion && !assistantFlowOwner(expectedState.data)) {
       const conversationId = expectedState.data.__commandConversationId;
       const conversations = new CommandConversationService(this.db);
       const conversation = typeof conversationId === 'string' ? await conversations.load(conversationId, this.runtimeBindingId) : undefined;
@@ -2996,7 +3008,7 @@ export class FlowEngine {
   }
 
   private async applyBackNavigation(
-    session: { id: string; chatId: string; identityId: string; expiresAt: Date },
+    session: PromptSession,
     definition: FlowDefinition,
     expectedState: FlowState,
     source: BackNavigationSource,
@@ -3573,7 +3585,7 @@ export class FlowEngine {
   }
 
   private async expireSession(
-    session: Pick<FlowSession, 'id' | 'runtimeBindingId' | 'identityId' | 'conversationContext' | 'stateJson' | 'expiresAt'>,
+    session: Pick<FlowSession, 'id' | 'runtimeBindingId' | 'identityId' | 'conversationContext' | 'stateJson' | 'expiresAt'> & { ownerPluginId?: string | null | undefined },
     chatId: string,
     t: TranslateFn | undefined
   ): Promise<boolean> {
@@ -3608,7 +3620,7 @@ export class FlowEngine {
       });
       return true;
     });
-    if (!expired || !mayNotify) return expired;
+    if (!expired || !mayNotify || session.ownerPluginId) return expired;
     const expiredState = parseFlowState(session.stateJson);
     // Nobody asked for an automatic flow whose first question never reached them: "the flow expired" would be news
     // of something they never saw, so it ends quietly.
@@ -3685,7 +3697,7 @@ export class FlowEngine {
   }
 
   private deliverStepPrompt(
-    session: { id: string; chatId: string; identityId: string; expiresAt: Date },
+    session: PromptSession,
     definition: FlowDefinition,
     step: FlowStep,
     state: FlowState,
@@ -3713,7 +3725,7 @@ export class FlowEngine {
   }
 
   private async deliverStepPromptOnce(
-    session: { id: string; chatId: string; identityId: string; expiresAt: Date },
+    session: PromptSession,
     definition: FlowDefinition,
     step: FlowStep,
     state: FlowState,
@@ -3783,11 +3795,12 @@ export class FlowEngine {
 
       const canUseNative = transport.sendNativePrompt && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId)
         && !assistantFlowOwner(state.data) && !step.promptMessageForState && !step.promptSendOptionsForState && !step.mentionedWidsForState;
+      const authoredPrompt = Boolean(session.ownerPluginId || this.flowTypeOwners.has(definition.flowType));
       const nativeControls = canUseNative ? await this.prompts.readNativeControlPolicy() : DEFAULT_NATIVE_CONTROL_POLICY;
       // The engine decides how to ask for a confirmation: a tap wherever a native button can be sent, else typed CONFIRM.
       if (step.kind === 'confirmation' && !dispatchingState.promptDelivery!.confirmationMode) {
         const eligible = canUseNative && nativeControls.confirmation && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'confirm' },
-          question: step.promptForState?.(state) ?? step.prompt, options: [{ id: 'confirm', number: 1, label: definition.t('core.flow.native.confirm') }], t: definition.t });
+          question: step.promptForState?.(state) ?? step.prompt, authoredPrompt, options: [{ id: 'confirm', number: 1, label: definition.t('core.flow.native.confirm') }], t: definition.t });
         const next: FlowState = { ...dispatchingState, promptDelivery: { ...dispatchingState.promptDelivery!, confirmationMode: eligible ? 'tap' : 'typed' } };
         if (!await this.compareAndSetFlowState(session.id, dispatchingState, next)) return { status: 'skipped' };
         dispatchingState = next;
@@ -3800,7 +3813,8 @@ export class FlowEngine {
         const planned = canUseNative && nativeControls.form && !flowPrivateDeliveryFallback(dispatchingState)
           ? await planFormBundle(definition, dispatchingState).catch(() => undefined) : undefined;
         const sendable = planned && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'form', fields: planned.fields },
-          question: formBundleQuestion(definition.t, dispatchingState), options: [], t: definition.t });
+          question: formBundleQuestion(definition.t, dispatchingState, authoredPrompt ? planned.fields[0]!.label : undefined),
+          authoredPrompt, options: [], t: definition.t });
         const next: FlowState = { ...dispatchingState, data: { ...dispatchingState.data,
           [FORM_BUNDLE_DATA_KEY]: sendable ? { deliveryKey, ...planned } : { deliveryKey, stepIds: [], fields: [], shown: [] } } };
         if (!await this.compareAndSetFlowState(session.id, dispatchingState, next)) return { status: 'skipped' };
@@ -3809,7 +3823,7 @@ export class FlowEngine {
       if (step.kind === 'form' && dispatchingState.formDraft?.stepId !== step.id) {
         const fields = flowFormFieldsSchema.parse(step.fields);
         const native = canUseNative && nativeControls.form && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'form', fields },
-            question: step.promptForState?.(state) ?? step.prompt, options: [], t: definition.t });
+            question: step.promptForState?.(state) ?? step.prompt, authoredPrompt, options: [], t: definition.t });
         const next: FlowState = { ...dispatchingState, formDraft: { stepId: step.id, fields, cursor: 0, answers: {}, mode: native ? 'native' : 'text' } };
         if (!await this.compareAndSetFlowState(session.id, dispatchingState, next)) return { status: 'skipped' };
         dispatchingState = next;
@@ -4005,7 +4019,7 @@ export class FlowEngine {
   }
 
   private async sendStep(
-    session: { id: string; chatId: string; identityId: string; expiresAt: Date },
+    session: PromptSession,
     definition: FlowDefinition,
     step: FlowStep,
     state: FlowState,
@@ -4017,7 +4031,8 @@ export class FlowEngine {
     const message = frozenMessage ?? await step.promptMessageForState?.(state);
     const question = message?.text ?? step.promptForState?.(state) ?? step.prompt;
     const draft = step.kind === 'form' ? state.formDraft : undefined;
-    const prompt = draft?.mode === 'text' ? [question, formFieldPrompt(draft, definition.t)].join('\n\n') : question;
+    const authoredPrompt = Boolean(session.ownerPluginId || this.flowTypeOwners.has(definition.flowType));
+    const prompt = draft?.mode === 'text' ? [question, formFieldPrompt(draft, authoredPrompt ? undefined : definition.t)].join('\n\n') : question;
     const mentionedWids = [...new Set([...(step.mentionedWidsForState?.(state) ?? []), ...(message?.mentionedWids ?? [])])];
     const stepSendOptions = step.promptSendOptionsForState?.(state);
     const promptSendOptions = message?.inlineMentions || message?.mentionAll || message?.groupMentions?.length ? { ...stepSendOptions,
@@ -4035,7 +4050,7 @@ export class FlowEngine {
       Boolean(transport.sendNativePrompt) && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId) && !assistantFlowOwner(state.data);
     const textReplies = step.kind === 'text' ? promptDelivery?.replyChoices : undefined;
     const menu = pageOptions(step, state, definition.t,
-      step.kind === 'choice' || textReplies?.length ? menuOptions(step, state, definition.t) : []);
+      step.kind === 'choice' || textReplies?.length ? menuOptions(step, state, definition.t) : [], authoredPrompt);
     if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native' || textWithBack || textReplies?.length) {
       const privateDeliveryFallback = flowPrivateDeliveryFallback(state);
       const questionSendOptions: SendTextOptions | undefined = promptSendOptions || deliveryKey
@@ -4054,7 +4069,10 @@ export class FlowEngine {
           subjectType: 'FlowSession'
         }),
         subjectId: session.id,
-        question: bundle ? formBundleQuestion(definition.t, state) : prompt + menu.suffix,
+        authoredPrompt,
+        question: bundle
+          ? formBundleQuestion(definition.t, state, authoredPrompt ? bundle.fields[0]!.label : undefined)
+          : prompt + menu.suffix,
         ...(bundle ? { nativeSpec: { kind: 'form' as const, fields: bundle.fields } } : {}),
         ...(!bundle && step.kind === 'choice' && (step.carousel ?? optionImageCards(step, definition.t, state))
           ? { nativeSpec: { kind: 'carousel' as const, cards: step.carousel?.cards ?? optionImageCards(step, definition.t, state)! } } : {}),
@@ -4656,7 +4674,7 @@ function menuOptions(step: FlowStep, state: FlowState, t: TranslateFn): MenuOpti
   })), ...(canNavigateBack(state) ? [backFlowPromptOption(t)] : [])];
 }
 
-function pageOptions(step: FlowStep, state: FlowState, t: TranslateFn, options: MenuOption[]) {
+function pageOptions(step: FlowStep, state: FlowState, t: TranslateFn, options: MenuOption[], authoredPrompt = false) {
   const index = currentStepPromptDelivery(state)?.menuPage;
   if (index === undefined) return { options, suffix: '' };
   const controls = options.filter(option => option.control);
@@ -4669,7 +4687,7 @@ function pageOptions(step: FlowStep, state: FlowState, t: TranslateFn, options: 
     if (control.control === 'back' && step.kind === 'choice' && step.backOptionPosition !== 'last') shown.unshift(control);
     else shown.push(control);
   }
-  return { options: shown, suffix: '\n' + t('core.help.pageLabel', { page: page.index + 1, pages: page.pages }) };
+  return { options: shown, suffix: authoredPrompt ? '' : '\n' + t('core.help.pageLabel', { page: page.index + 1, pages: page.pages }) };
 }
 
 function flowPromptOptionsForStep(
@@ -4696,7 +4714,8 @@ function flowPromptOptionsForStep(
     : [backOption, ...businessOptions, ...controls];
 }
 
-function formBundleQuestion(t: TranslateFn, state: FlowState): string {
+function formBundleQuestion(t: TranslateFn, state: FlowState, authoredLabel?: string): string {
+  if (authoredLabel !== undefined) return authoredLabel;
   const question = t('core.flow.native.formBody');
   return canNavigateBack(state) ? `${question}\n\n${t('core.flow.backChoice')} · /back` : question;
 }

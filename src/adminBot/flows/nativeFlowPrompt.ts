@@ -22,6 +22,8 @@ export type FlowPresentationSpec =
 
 export interface HostFlowPromptInput extends FlowPromptPromptInput {
   nativeSpec?: FlowPresentationSpec | undefined;
+  /** The plugin has supplied the question. Do not add a generic heading. */
+  authoredPrompt?: boolean | undefined;
 }
 
 export const nativeFlowContent = z
@@ -64,6 +66,7 @@ export function nativeFlowPrompt(input: {
   binding?: string | undefined;
   options: FlowPromptOption[];
   question: string;
+  authoredPrompt?: boolean | undefined;
   spec?: FlowPresentationSpec | undefined;
   t: TranslateFn;
   multiple?: boolean | undefined;
@@ -97,13 +100,13 @@ export function nativeFlowPrompt(input: {
     || options.some(option => option.id === 'core-flow-page-next' || option.id === 'core-flow-page-previous'));
   const kind = spec?.kind === 'form' || choiceForm ? 'inline-form' : 'buttons';
   const numbered = kind === 'buttons' && options.some((option) => labelLength(option.label) > NATIVE_BUTTON_LABEL_LIMIT);
-  const title = t('core.flow.native.choose');
+  const title = input.authoredPrompt ? undefined : t('core.flow.native.choose');
   const details = numbered
     ? options.map(o => `${o.number}. ${o.label}${o.description ? ' — ' + o.description : ''}`)
     : options.filter(o => o.description).map(o => o.label + ' — ' + o.description);
   const body = [input.question, ...details].join('\n');
   const choices = options.map((o, i) => ({ id: 'w' + (i + 1), title: numbered ? String(o.number) : o.label }));
-  const common = { title, body };
+  const common = { ...(title ? { title } : {}), body };
   const proposal =
     spec?.kind === 'form'
       ? {
@@ -118,7 +121,7 @@ export function nativeFlowPrompt(input: {
       : choiceForm
         ? { ...common, kind, fields: [{
           id: 'choice-' + nativeFlowStanza(input.deliveryKey ?? input.question),
-          label: title, multiple: Boolean(input.multiple), customAnswer: false, choices
+          label: title ?? input.question.trim().slice(0, 200), multiple: Boolean(input.multiple), customAnswer: false, choices
         }] }
         : { ...common, kind, format: 'native', choices };
   // A field that can't show its Skip choice (ten choices already, or one using its ID) is asked as text instead.

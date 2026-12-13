@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { FlowEngine } from '../src/adminBot/flows/flowEngine';
+import { pluginFlowOwner } from '../src/adminBot/flows/pluginFlowOwner';
+import { encodeNativePrompt } from '../src/platform/whatsappControls/nativePrompts';
 import {
   nativeFlowPrompt,
   nativeFlowStanza,
@@ -98,6 +100,21 @@ describe('native flow presentation and shared reducer', () => {
     expect(nativeFlowPrompt({ binding: 'lab', options, question: 'Choose', t })?.prompt.kind).toBe(kind);
     expect(nativeFlowPrompt({ binding: 'any-account', options, question: 'Choose', t })?.prompt.kind).toBe(kind);
     expect(nativeFlowPrompt({ options, question: 'Choose', t })).toBeUndefined();
+  });
+  it('encodes an authored prompt without adding a title or a generic form label', () => {
+    const question = 'Qual é o setor?';
+    const options = ['Norte', 'Sul', 'Este', 'Oeste'].map((label, index) => ({
+      id: label, label, number: index + 1
+    }));
+    const result = nativeFlowPrompt({ binding: 'lab', authoredPrompt: true, question, options, t });
+    const prompt = result?.prompt;
+    expect(prompt).toMatchObject({ kind: 'inline-form', body: question, fields: [{ label: question }] });
+    expect(prompt).not.toHaveProperty('title');
+    if (prompt?.kind !== 'inline-form') throw new Error('Expected the authored form');
+    expect(encodeNativePrompt(prompt).content).not.toHaveProperty('header');
+    expect(nativeFlowPrompt({ binding: 'lab', question, options, t })?.prompt).toMatchObject({
+      kind: 'inline-form', title: 'core.flow.native.choose', fields: [{ label: 'core.flow.native.choose' }]
+    });
   });
   it('uses full labels when they fit and numbers every button when one label is too long', () => {
     const choice = (...labels: string[]) => labels.map((label, i) => ({ id: 'option-' + i, number: i + 1, label }));
@@ -621,8 +638,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     ...incoming(peer, parent, ''), payload: undefined,
     nativeContent: { kind: 'form-response', form: 'form_message', parentId: parent, answers }
   }) as unknown as NormalizedMessage;
-  async function startCapturing(def: FlowDefinition) {
-    engine.register(def);
+  async function startCapturing(def: FlowDefinition, pluginId?: string) {
     const sent: Array<{ prompt: import('../src/platform/whatsappControls/nativePrompts').NativePrompt; parent: string }> = [];
     transport.sendNativePrompt.mockReset().mockImplementation(async (chat, prompt, key) => {
       const parent = nativeFlowStanza(key);
@@ -630,7 +646,8 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
       return { messageId: 'true_' + chat + '_' + parent };
     });
     await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
-    const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
+    const start = () => engine.startFlow({ definition: def, message: typed(peer, 'start') });
+    const { flowSessionId } = await (pluginId ? pluginFlowOwner.run(pluginId, start) : start());
     const state = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
     const answer = async (message: NormalizedMessage) => {
       const observed = await manager.observeNativeReply(message, transport);
@@ -752,6 +769,17 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await engine.handleFlowInput(typed(peer, 'Anna'), 'Anna');
     await later.answer(formReply(later.sent[1]!.parent, { f1: 'c2', f2: 'c1' }));
     expect(await later.state()).toMatchObject({ currentStepId: 'done', data: { intro: 'Anna', span: ['week'], place: ['a'] } });
+  });
+  it('keeps bundled plugin questions and omits the generic form instruction', async () => {
+    const run = await startCapturing(bundled('-plugin-copy'), 'test.event-forms');
+    expect(run.sent[0]!.prompt).toMatchObject({
+      kind: 'inline-form', body: 'span?', fields: [{ label: 'span?' }, { label: 'place?' }]
+    });
+    expect(run.sent[0]!.prompt).not.toHaveProperty('title');
+    const prompt = await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId: run.flowSessionId } });
+    expect(prompt.optionsJson).toEqual([expect.objectContaining({ suppressLockNotice: true })]);
+    await run.answer(formReply(run.sent[0]!.parent, { f1: 'c2', f2: 'c3' }));
+    expect(await run.state()).toMatchObject({ currentStepId: 'done' });
   });
   it('sends choice questions every answer leads to as one native form, and applies it like separate taps', async () => {
     const run = await startCapturing(bundled('-bundle'));

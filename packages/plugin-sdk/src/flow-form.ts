@@ -42,9 +42,10 @@ export function validateFlowForm(fields: readonly FlowFormField[], raw: unknown)
   return answers;
 }
 
-export function formFieldPrompt(draft: FlowFormDraft, t: TranslateFn): string {
+export function formFieldPrompt(draft: FlowFormDraft, t?: TranslateFn): string {
   const field = draft.fields[draft.cursor]!;
   const rows = field.choices.map((option, i) => `${i + 1}. ${option.title}`);
+  if (!t) return [field.label, ...rows, ...(!field.required ? ['/skip'] : [])].join('\n');
   const instruction = t(field.multiple ? 'core.flow.form.multiple' : 'core.flow.form.single');
   return [field.label, ...rows, instruction, ...(!field.required ? [t('core.flow.form.omit')] : [])].join('\n');
 }

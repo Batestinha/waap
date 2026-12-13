@@ -14,7 +14,7 @@ const base = {
 };
 export const nativePromptSchema = z
   .discriminatedUnion('kind', [
-    z.object({ ...base, kind: z.literal('buttons'), format: z.enum(['native', 'legacy']), choices }).strict(),
+    z.object({ ...base, title: base.title.optional(), kind: z.literal('buttons'), format: z.enum(['native', 'legacy']), choices }).strict(),
     z
       .object({
         ...base,
@@ -27,6 +27,7 @@ export const nativePromptSchema = z
     z
       .object({
         ...base,
+        title: base.title.optional(),
         kind: z.literal('inline-form'),
         fields: z
           .array(
@@ -154,7 +155,7 @@ export function encodeNativePrompt(input: NativePrompt) {
   return {
     variant: name,
     content: {
-      header: { title: p.title, hasMediaAttachment: false },
+      ...(p.title ? { header: { title: p.title, hasMediaAttachment: false } } : {}),
       body: { text: p.body },
       ...(p.footer ? { footer: { text: p.footer } } : {}),
       nativeFlowMessage: {

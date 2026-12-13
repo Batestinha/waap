@@ -97,6 +97,7 @@ type FlowPromptMessageWithPoll = FlowPromptMessage & {
 interface NormalizedFlowPromptPromptInput {
   binding?: string | undefined;
   nativeSpec?: HostFlowPromptInput['nativeSpec'];
+  authoredPrompt?: boolean | undefined;
   resultPrompt: boolean;
   commandConversationId?: string | undefined;
   purpose: string;
@@ -1728,6 +1729,7 @@ function normalizePromptInput(
     purpose,
     binding: runtimeBindingId,
     nativeSpec: input.nativeSpec,
+    authoredPrompt: input.authoredPrompt,
     resultPrompt: input.interactionRole === 'result',
     ...(input.commandConversationId ? { commandConversationId: input.commandConversationId } : {}),
     question,
@@ -2301,7 +2303,7 @@ async function buildFlowPromptDeliveryPlan(
       input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 && !input.resultPrompt &&
       !input.mentionedWids.length && Object.entries(input.questionSendOptions ?? {})
         .every(([key, value]) => value === undefined || ['idempotencyKey', 'requiredRemoteChatId'].includes(key));
-    const nativeInput = { binding: input.binding, options: input.visibleOptions, t: input.t, question: input.question, multiple, deliveryKey };
+    const nativeInput = { binding: input.binding, options: input.visibleOptions, t: input.t, question: input.question, authoredPrompt: input.authoredPrompt, multiple, deliveryKey };
     const pictureMenu = nativeEligible && canSendPictureMenu
       ? nativeFlowPrompt({ ...nativeInput, spec: input.nativeSpec }) : undefined;
     const renderablePicture = pictureMenu?.prompt.kind === 'carousel' &&
