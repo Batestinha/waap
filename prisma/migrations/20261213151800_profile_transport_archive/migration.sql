@@ -1,10 +1,4 @@
 BEGIN;
--- Retain all previously captured content, leaving tombstones and redactions intact.
-UPDATE "WaMessageSearchDocument" SET "expiresAt" = NULL WHERE "expiresAt" IS NOT NULL;
-UPDATE "WaMessageMedia" SET "expiresAt" = NULL,
-  "retentionClass" = CASE WHEN "retentionClass" = 'BULKY_90_DAYS' THEN 'INDEFINITE' ELSE "retentionClass" END
-  WHERE "expiresAt" IS NOT NULL OR "retentionClass" = 'BULKY_90_DAYS';
-
 ALTER TABLE "Scope" ADD COLUMN "groupReadReceipts" boolean NOT NULL DEFAULT false,
   ADD COLUMN "privateReadReceipts" boolean NOT NULL DEFAULT false,
   ADD COLUMN "settingsReview" text[] NOT NULL DEFAULT '{}';
@@ -63,16 +57,14 @@ INSERT INTO "RuntimeSetting" (id,"whatsAppAccountId",key,"valueJson","updatedAt"
 SELECT md5('catalog:'||library||':'||destination),library,destination,CASE WHEN key LIKE 'i18n.savedMessages::%' THEN jsonb_set(payload,'{scopeId}',to_jsonb(profile)) ELSE payload END,now()
 FROM old_catalogs WHERE variants=1 AND payload IS NOT NULL
 ON CONFLICT ("whatsAppAccountId",key) DO NOTHING;
-DELETE FROM "RuntimeSetting" WHERE key LIKE 'i18n.savedMessages::%' OR key LIKE 'i18n.sourceMessages::%'
-  OR key IN ('transport.readReceipts','chatArchive.policy');
-DELETE FROM "LocalePreference" WHERE "subjectKind"='GLOBAL';
-
 -- Combine timing fields conservatively, including accounts that rely on a built-in value.
 CREATE TEMP TABLE previous_transport ON COMMIT DROP AS
 SELECT DISTINCT ON ("whatsAppAccountId",key) "whatsAppAccountId",key,"valueJson"
 FROM "RuntimeSetting" WHERE key IN ('transport.nativeControls','transport.trafficLimits',
   'transport.privateMessageSafety','transport.groupControlGovernor') ORDER BY "whatsAppAccountId",key,"updatedAt" DESC;
-DELETE FROM "RuntimeSetting" WHERE key IN (SELECT DISTINCT key FROM previous_transport);
+-- Preserve account-level policy rows until the new binaries have passed the production checks.
+DELETE FROM "RuntimeSetting" WHERE "whatsAppAccountId" IS NULL
+  AND key IN (SELECT DISTINCT key FROM previous_transport);
 CREATE UNIQUE INDEX "platform_transport_key" ON "RuntimeSetting"(key) WHERE "whatsAppAccountId" IS NULL
   AND key IN ('transport.nativeControls','transport.trafficLimits','transport.privateMessageSafety','transport.groupControlGovernor');
 INSERT INTO "RuntimeSetting" (id,key,"valueJson","updatedAt")
