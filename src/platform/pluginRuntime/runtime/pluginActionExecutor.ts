@@ -1015,7 +1015,7 @@ export class PluginActionExecutor {
         await this.deps.groups.setGroupSubject(action.groupWid, action.subject, this.deps.transport);
         return {};
       case 'group.setDescription':
-        await this.deps.transport.setGroupDescription(action.groupWid, action.description);
+        await this.deps.transport.setGroupDescription(action.groupWid, action.description, action.expectedDescriptionSha256);
         return {};
       case 'group.setAddMembersAdminsOnly':
         await this.deps.transport.setGroupAddMembersAdminsOnly(action.groupWid, action.enabled);

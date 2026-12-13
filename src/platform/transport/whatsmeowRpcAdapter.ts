@@ -2210,8 +2210,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/groups/subject', { chatId, text: subject }, 'setGroupSubject');
   }
 
-  async setGroupDescription(chatId: string, description: string): Promise<void> {
-    await this.postOk('/v1/groups/description', { chatId, text: description }, 'setGroupDescription');
+  async setGroupDescription(chatId: string, description: string, expectedDescriptionSha256?: string): Promise<void> {
+    await this.postOk('/v1/groups/description', { chatId, text: description, expectedDescriptionSha256 }, 'setGroupDescription');
   }
 
   async setGroupPicture(chatId: string, file: TransportFile): Promise<void> {

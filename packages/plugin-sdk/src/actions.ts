@@ -244,6 +244,8 @@ export type PluginAction =
       type: 'group.setDescription';
       groupWid: string;
       description: string;
+      /** SHA-256 of the current UTF-8 description. A guarded update fails if it has changed. */
+      expectedDescriptionSha256?: string | undefined;
       reason: string;
     }
   | {

@@ -288,7 +288,13 @@ type ChatTextRequest struct {
 	Text   string `json:"text"`
 }
 
+type GroupDescriptionRequest struct {
+	ChatTextRequest
+	ExpectedDescriptionSHA256 *string `json:"expectedDescriptionSha256,omitempty"`
+}
+
 type GroupSettingsPatch struct {
+	ExpectedDescriptionSHA256   *string `json:"expectedDescriptionSha256,omitempty"`
 	Description                 *string `json:"description,omitempty"`
 	DisappearingMessagesSeconds *int    `json:"disappearingMessagesSeconds,omitempty"`
 	InfoAdminsOnly              *bool   `json:"infoAdminsOnly,omitempty"`

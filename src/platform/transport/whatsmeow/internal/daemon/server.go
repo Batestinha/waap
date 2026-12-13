@@ -2633,7 +2633,7 @@ func (s *Server) handleSetGroupSubject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetGroupDescription(w http.ResponseWriter, r *http.Request) {
-	var request rpc.ChatTextRequest
+	var request rpc.GroupDescriptionRequest
 	if err := decodeRequiredJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -2646,7 +2646,7 @@ func (s *Server) handleSetGroupDescription(w http.ResponseWriter, r *http.Reques
 		r.Context(),
 		client,
 		chat,
-		rpc.GroupSettingsPatch{Description: &request.Text},
+		rpc.GroupSettingsPatch{Description: &request.Text, ExpectedDescriptionSHA256: request.ExpectedDescriptionSHA256},
 		nil,
 	)
 	if err != nil {
@@ -6783,6 +6783,12 @@ type groupSettingsClient interface {
 }
 
 func validateGroupSettingsPatch(settings rpc.GroupSettingsPatch) error {
+	if expected := settings.ExpectedDescriptionSHA256; expected != nil {
+		digest, err := hex.DecodeString(*expected)
+		if settings.Description == nil || err != nil || len(digest) != sha256.Size {
+			return errors.New("expectedDescriptionSha256 requires a description and a SHA-256 digest")
+		}
+	}
 	if settings.DisappearingMessagesSeconds != nil && *settings.DisappearingMessagesSeconds < 0 {
 		return errors.New("disappearingMessagesSeconds must be zero or greater")
 	}
@@ -6868,6 +6874,12 @@ func reconcileGroupSettingsWithClient(
 		currentDescription := info.Topic
 		if info.TopicDeleted {
 			currentDescription = ""
+		}
+		if expected := settings.ExpectedDescriptionSHA256; expected != nil {
+			digest := sha256.Sum256([]byte(currentDescription))
+			if !strings.EqualFold(hex.EncodeToString(digest[:]), *expected) {
+				return result, errors.New("group description changed since it was read")
+			}
 		}
 		if currentDescription == *settings.Description {
 			markUnchanged(groupSettingsFieldDescription)
@@ -7723,10 +7735,16 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		"memberAddMode",
 		"membershipApprovalMode",
 	}
+	description := info.Topic
+	if info.TopicDeleted {
+		description = ""
+	}
+	digest := sha256.Sum256([]byte(description))
 	raw := map[string]any{
 		"jid":                  info.JID.String(),
 		"name":                 info.Name,
-		"description":          info.Topic,
+		"description":          description,
+		"descriptionSha256":    hex.EncodeToString(digest[:]),
 		"participantCount":     len(info.Participants),
 		"addressingMode":       string(info.AddressingMode),
 		"isAnnounce":           info.IsAnnounce,

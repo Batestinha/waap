@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -138,6 +140,24 @@ func TestReconcileLegacyCommunityDescriptionWithoutTopicID(t *testing.T) {
 	}
 	if len(client.calls) != 1 || !reflect.DeepEqual(client.calls[0].value, []string{"undefined", "new"}) {
 		t.Fatalf("description mutation = %#v; want legacy previous topic token preserved", client.calls)
+	}
+}
+
+func TestGuardedGroupDescriptionRejectsConcurrentEdit(t *testing.T) {
+	client := &fakeGroupSettingsClient{info: &types.GroupInfo{GroupTopic: types.GroupTopic{Topic: "bring a helmet", TopicID: "previous"}}}
+	chat := types.NewJID("fixture", types.GroupServer)
+	settings := rpc.GroupSettingsPatch{Description: ptr("new")}
+	old := sha256.Sum256([]byte("previous description"))
+	settings.ExpectedDescriptionSHA256 = ptr(hex.EncodeToString(old[:]))
+	_, err := reconcileGroupSettingsWithClient(context.Background(), client, chat, settings, runNativeGroupMutationImmediately)
+	if err == nil || len(client.calls) != 0 {
+		t.Fatalf("concurrent edit produced %v, %#v", err, client.calls)
+	}
+	current := sha256.Sum256([]byte("bring a helmet"))
+	settings.ExpectedDescriptionSHA256 = ptr(hex.EncodeToString(current[:]))
+	_, err = reconcileGroupSettingsWithClient(context.Background(), client, chat, settings, runNativeGroupMutationImmediately)
+	if err != nil || len(client.calls) != 1 || !reflect.DeepEqual(client.calls[0].value, []string{"previous", "new"}) {
+		t.Fatalf("guarded write produced %v, %#v", err, client.calls)
 	}
 }
 

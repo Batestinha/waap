@@ -39,6 +39,7 @@ export function settingPatch(action: PluginAction): Partial<Omit<KnownGroupSetti
 }
 
 export function settingAlreadyInEffect(action: PluginAction, known: KnownGroupSettings | undefined, now: Date): boolean {
+  if (action.type === 'group.setDescription' && action.expectedDescriptionSha256 !== undefined) return false;
   const patch = settingPatch(action);
   if (!patch || !known || now.getTime() - known.observedAt.getTime() > KNOWN_SETTINGS_MAX_AGE_MS) return false;
   return Object.entries(patch).every(([key, value]) => known[key as keyof KnownGroupSettings] === value);

@@ -1458,7 +1458,7 @@ export interface TransportAdapter {
   setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void>;
   setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void>;
   setGroupSubject(chatId: string, subject: string): Promise<void>;
-  setGroupDescription(chatId: string, description: string): Promise<void>;
+  setGroupDescription(chatId: string, description: string, expectedDescriptionSha256?: string): Promise<void>;
   setGroupPicture(chatId: string, file: TransportFile): Promise<void>;
   deleteGroupPicture(chatId: string): Promise<void>;
   getGroupInviteCode(chatId: string): Promise<string | null>;
