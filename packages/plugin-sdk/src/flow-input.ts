@@ -6,7 +6,7 @@ import { matchesChoiceReplyAlias, parseChoiceReply, renderChoiceReplyError } fro
 import { resolveFlowMenu } from './flow-engine';
 
 export function canNavigateBack(state: FlowState): boolean {
-  return (state.navigationStack?.length ?? 0) > 0;
+  return Boolean(state.navigationStack?.some(entry => !entry.automatic));
 }
 
 const SAVED_ANSWERS_KEY = '__coreFlowSavedAnswers';
@@ -368,4 +368,40 @@ export function isFlowCancelCommand(input: string): boolean {
 
 export function isFlowBackCommand(input: string): boolean {
   return input === '/back';
+}
+
+/** Traverse deterministic steps using the ordinary answer reducer. A cycle stays interactive. */
+export async function enterFlowSteps(definition: FlowDefinition, initial: FlowState,
+  selected?: (step: FlowStep, label: string) => void): Promise<FlowState> {
+  const visited = new Set<string>();
+  let state = initial;
+  while (!visited.has(state.currentStepId)) {
+    const raw = definition.steps[state.currentStepId];
+    if (!raw?.automaticAnswer) break;
+    const step = flowStepForState(raw, state);
+    if (step.navigation?.keep || step.navigation?.skip || step.skipOnSymbolInput ||
+        step.groupOnly || step.privateOnly || definition.scopeDisambiguation?.stepId === step.id) break;
+    visited.add(step.id);
+    const answer = await raw.automaticAnswer(state);
+    if (!answer) break;
+    const next = recordStepAndAdvance(definition, state, step, answer.value);
+    if (next.status !== 'continue' || visited.has(next.state.currentStepId)) break;
+    const checkpoint = next.state.navigationStack!.at(-1)!;
+    checkpoint.automatic = true;
+    selected?.(step, answer.label);
+    state = next.state;
+  }
+  return state;
+}
+
+/** All visible controls count against a native field's ten slots. */
+export function flowMenuPage(total: number, controls: number, requested: number) {
+  const capacity = 10 - controls;
+  if (capacity < 3 || total <= capacity) return { index: 0, pages: 1, start: 0, end: total };
+  // Each interior page has two arrows. First and last can each fit one more item.
+  const pages = Math.ceil((total - 2) / (capacity - 2));
+  const index = Number.isSafeInteger(requested) && requested >= 0 && requested < pages ? requested : 0;
+  const start = index ? 1 + index * (capacity - 2) : 0;
+  const end = index === pages - 1 ? total : 1 + (index + 1) * (capacity - 2);
+  return { index, pages, start, end };
 }

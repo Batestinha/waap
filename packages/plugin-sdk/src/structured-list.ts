@@ -64,6 +64,8 @@ export interface StructuredField {
   kind: StructuredFieldKind;
   help?: string | undefined;
   /** Show the impact and require an explicit save when an existing item's switch changes. */
+  /** Shared conditional actions at one lifecycle trigger. */
+  actionOptions?: StructuredOption[];
   reviewSwitch?: { on: string; off: string } | undefined;
   placeholder?: string | undefined;
   min?: number | undefined;
@@ -320,9 +322,13 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
   const f = record(raw, where);
   const kind = f.kind;
   if (typeof kind !== 'string' || !(v2 ? V2_KINDS : KINDS).has(kind)) throw new LayoutError(`${where}.kind is not a known field`);
-  v2Only(v2, f, ['keepWhenHidden', 'rowRole', 'shared', 'variableTypes', 'variablePath', 'reviewSwitch'], where);
+  v2Only(v2, f, ['keepWhenHidden', 'rowRole', 'shared', 'variableTypes', 'variablePath', 'reviewSwitch', 'actionOptions'], where);
   const out: StructuredField = { path: path(f.path, `${where}.path`), label: text(f.label, `${where}.label`), kind: kind as StructuredFieldKind };
   const help = optText(f.help, `${where}.help`); if (help) out.help = help;
+  if (f.actionOptions !== undefined) {
+    if (kind !== 'condition') throw new LayoutError(`${where}.actionOptions needs a condition`);
+    out.actionOptions = options(f.actionOptions, `${where}.actionOptions`);
+  }
   if (f.reviewSwitch !== undefined) {
     if (kind !== 'switch' || depth > 1 || f.shared === true) throw new LayoutError(`${where}.reviewSwitch needs a switch on the item`);
     const review = record(f.reviewSwitch, `${where}.reviewSwitch`);

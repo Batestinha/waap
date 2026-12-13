@@ -77,6 +77,8 @@ export interface FlowStep {
   promptForState?: ((state: FlowState) => string) | undefined;
   /** Body prompts may resolve scoped mentions asynchronously. Text steps can also offer selectable replies. */
   promptMessageForState?: ((state: FlowState) => FlowStepPromptMessage | Promise<FlowStepPromptMessage>) | undefined;
+  /** Resolve a forced answer before showing this step. Undefined leaves the question interactive. */
+  automaticAnswer?: ((state: FlowState) => Promise<{ value: unknown; label: string } | undefined>) | undefined;
   optionsForState?: ((state: FlowState) => FlowOption[]) | undefined;
   mentionedWidsForState?: ((state: FlowState) => string[]) | undefined;
   promptSendOptionsForState?: ((state: FlowState) => SendTextOptions | undefined) | undefined;
@@ -169,6 +171,7 @@ export interface FlowDefinition {
 }
 
 export interface FlowNavigationCheckpoint {
+  automatic?: true;
   /** Step whose successful answer created this checkpoint. */
   stepId: string;
   /** Distinguishes an absent value from a previously stored JSON value. */
@@ -208,6 +211,7 @@ export type FlowStepPromptDeliveryStatus =
   | 'delivered';
 
 export interface FlowStepPromptDelivery {
+  menuPage?: number;
   introduction?: FlowOutput | null | undefined;
   confirmationMode?: 'typed' | 'tap' | undefined;
   deliveryKey: string;

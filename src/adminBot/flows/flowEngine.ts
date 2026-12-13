@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
-import { canNavigateBack, resolveFlowStepInput, resolveFlowStepInputForEngine, resolveFlowMenuStep, isSymbolOnlyFlowInput, resolveChoiceControlInput, recordStepAndAdvance, preserveInitialPromptDelivery, nextStepIdFor, flowValueKey, continueToStep, flowStepForState, isFlowCancelCommand, isFlowBackCommand } from '../../../packages/plugin-sdk/src/flow-input';
+import type { FlowPromptOptionInput } from '../../../packages/plugin-sdk/src/flow-prompts';
+import { enterFlowSteps, flowMenuPage, canNavigateBack, resolveFlowStepInput, resolveFlowStepInputForEngine, resolveFlowMenuStep, isSymbolOnlyFlowInput, resolveChoiceControlInput, recordStepAndAdvance, preserveInitialPromptDelivery, nextStepIdFor, flowValueKey, continueToStep, flowStepForState, isFlowCancelCommand, isFlowBackCommand } from '../../../packages/plugin-sdk/src/flow-input';
 import type { FlowChoiceHelp } from './flowChoiceHelp';
 export { resolveFlowStepInput } from '../../../packages/plugin-sdk/src/flow-input';
 import { FLOW_NAVIGATION_OPTION_IDS, flowNavigationInput, flowSavedAnswer, initializeFlowNavigationData } from '../../../packages/plugin-sdk/src/flow-input';
@@ -1947,7 +1948,9 @@ export class FlowEngine {
         : {})
     });
     const entryState = initialScope?.state ?? baseState;
-    const startStepId = resolveFlowMenuStep(input.definition, entryState);
+    const first = resolveFlowMenuStep(input.definition, entryState);
+    const entered = await enterFlowSteps(input.definition, { ...entryState, currentStepId: first });
+    const startStepId = entered.currentStepId;
     const rawStep = input.definition.steps[startStepId];
     if (!rawStep) {
       throw new Error(`Flow ${input.definition.flowType} has no start step ${startStepId}`);
@@ -1964,7 +1967,7 @@ export class FlowEngine {
       );
     }
     const state = withInitialPromptDelivery(withNewPromptDelivery(
-      { ...entryState, currentStepId: startStepId },
+      entered,
       input.onSessionCreated ? 'preparing' : 'pending',
       initialPromptPreface,
       input.initialPromptPrefaceMentions
@@ -2350,6 +2353,18 @@ export class FlowEngine {
       return;
     }
 
+    if (step?.kind === 'text' && state.promptDelivery?.menuPage !== undefined && /^[1-9]\d*$/u.test(input.trim())) {
+      const shown = pageOptions(step, state, definition.t, menuOptions(step, state, definition.t));
+      const picked = shown.options[Number(input.trim()) - 1];
+      if (!picked) return;
+      if (isPageOption(picked.id)) {
+        const menuPage = state.promptDelivery.menuPage + (picked.id === NEXT_PAGE ? 1 : -1);
+        await this.applyFlowResolution(session, definition, state, { status: 'continue', nextStep: step,
+          state: { ...state, promptDelivery: { ...state.promptDelivery, menuPage } } });
+        return;
+      }
+      input = picked.control === 'back' ? '/back' : String(picked.flowValue);
+    }
     const resolution = await resolveFlowStepInputForEngine(
       definition,
       state,
@@ -2549,11 +2564,25 @@ export class FlowEngine {
       await this.applyFlowResolution(session, definition, state, await resolveFlowStepInputForEngine(definition, state, 'CONFIRM'));
       return true;
     }
+    const delivery = currentStepPromptDelivery(state);
+    const selected = lock.selectedOptions.length === 1 ? lock.selectedOptions[0] : undefined;
+    if (selected && delivery?.menuPage !== undefined && isPageOption(selected.id)) {
+      if (lock.voterIdentityId !== session.identityId || delivery.deliveryKey !== lock.deliveryKey ||
+          delivery.status !== 'delivered' || !selected.suppressLockNotice) return false;
+      const menu = pageOptions(step, state, definition.t, menuOptions(step, state, definition.t));
+      if (menu.options[selected.number - 1]?.id !== selected.id) return false;
+      const index = delivery.menuPage + (selected.id === NEXT_PAGE ? 1 : -1);
+      const next = { ...state, promptDelivery: { ...delivery, menuPage: index } };
+      await this.applyFlowResolution(session, definition, state, { status: 'continue', state: next, nextStep: step });
+      return true;
+    }
     if (step.kind === 'text' && currentStepPromptDelivery(state)?.replyChoices?.length) {
       const delivery = currentStepPromptDelivery(state)!;
       const selected = lock.selectedOptions.length === 1 ? lock.selectedOptions[0] : undefined;
-      const choice = selected && delivery.replyChoices?.[selected.number - 1];
-      if (!choice || !selected || selected.id !== textReplyChoiceId(selected.number)
+      const position = (delivery.menuPage === undefined ? 0 :
+        flowMenuPage(delivery.replyChoices!.length, Number(canNavigateBack(state)), delivery.menuPage).start) + (selected?.number ?? 0);
+      const choice = selected && delivery.replyChoices?.[position - 1];
+      if (!choice || !selected || selected.id !== textReplyChoiceId(position)
         || selected.flowValue !== choice.input || lock.deliveryKey !== delivery.deliveryKey
         || delivery.status !== 'delivered' || lock.voterIdentityId !== session.identityId) return false;
       let resolved = await resolveFlowStepInputForEngine(definition, state, choice.input);
@@ -2622,7 +2651,7 @@ export class FlowEngine {
   /** A lock used without leaving its step (rejected Keep or Skip, or an incomplete native form) is acknowledged here. */
   private async acknowledgeRejectedNavigationLock(lock: FlowPromptLock): Promise<boolean> {
     if (!lock.flowSessionId || (!lock.formAnswers && !lock.selectedOptions.some(option => option.control === 'keep' || option.control === 'skip'
-      || option.id === textReplyChoiceId(option.number)))) return false;
+      || isPageOption(option.id) || /^flow-text-reply-\d+$/u.test(option.id)))) return false;
     const session = await this.db.flowSession.findUnique({ where: { id: lock.flowSessionId } });
     if (!session || session.runtimeBindingId !== this.runtimeBindingId || session.identityId !== lock.voterIdentityId) return false;
     const prompt = await this.db.flowPrompt.findUnique({ where: { id: lock.flowPromptId } });
@@ -2823,6 +2852,11 @@ export class FlowEngine {
     expectedState: FlowState,
     resolution: FlowInputResolution
   ): Promise<void> {
+    if (resolution.status === 'continue' && resolution.state.currentStepId !== expectedState.currentStepId) {
+      const entered = await enterFlowSteps(definition, resolution.state);
+      if (entered !== resolution.state) resolution = { status: 'continue', state: entered,
+        nextStep: flowStepForState(definition.steps[entered.currentStepId]!, entered) };
+    }
     const workflowOwner = assistantFlowOwner(expectedState.data);
     const workflowScope = flowScopeBinding(definition, resolution.state);
     if (workflowOwner && workflowScope.resolved && workflowScope.scopeId !== workflowOwner.scopeId) throw new Error('Flow scope differs from the confirmed task');
@@ -2849,12 +2883,18 @@ export class FlowEngine {
     if (resolution.status === 'continue') {
       const expiresAt = refreshedFlowExpiresAt(definition);
       const previousDelivery = currentStepPromptDelivery(expectedState);
+      const changingPage = resolution.state.promptDelivery?.menuPage !== undefined &&
+        resolution.state.promptDelivery.menuPage !== previousDelivery?.menuPage;
       const refreshText = resolution.nextStep.kind === 'text' && resolution.state.currentStepId === expectedState.currentStepId
         && previousDelivery && (previousDelivery.replyChoices?.length || previousDelivery.deliveryKey === expectedState.initialPromptDelivery?.deliveryKey);
-      const nextState = refreshText ? { ...resolution.state, data: { ...resolution.state.data,
+      const nextState = (refreshText || changingPage) && previousDelivery ? { ...resolution.state, data: { ...resolution.state.data,
         __coreRejectedNavigationDeliveries: [...rejectedNavigationDeliveries(expectedState), previousDelivery.deliveryKey] } }
         : resolution.state;
       const promptState = withNewPromptDelivery(nextState, 'pending');
+      if (changingPage) {
+        const { menuPage, replyChoices, resolvedMessage } = resolution.state.promptDelivery!;
+        Object.assign(promptState.promptDelivery!, { menuPage, replyChoices, resolvedMessage, introduction: null });
+      }
       const scopeBinding = flowScopeBinding(definition, nextState);
       this.preparingPromptSessions.add(session.id);
       try {
@@ -2960,7 +3000,9 @@ export class FlowEngine {
     transport: TransportAdapter = this.transport
   ): Promise<boolean> {
     const navigationStack = expectedState.navigationStack;
-    const checkpoint = navigationStack?.[navigationStack.length - 1];
+    let index = (navigationStack?.length ?? 0) - 1;
+    while (navigationStack?.[index]?.automatic) index--;
+    const checkpoint = navigationStack?.[index];
     if (!checkpoint) {
       if (
         source.kind === 'slash'
@@ -2993,16 +3035,15 @@ export class FlowEngine {
     }
 
     const restoredData = { ...expectedState.data };
-    if (checkpoint.priorValuePresent) {
-      restoredData[checkpoint.stepId] = checkpoint.priorValue;
-    } else {
-      delete restoredData[checkpoint.stepId];
+    for (const prior of navigationStack!.slice(index).reverse()) {
+      if (prior.priorValuePresent) restoredData[prior.stepId] = prior.priorValue;
+      else delete restoredData[prior.stepId];
     }
     const rewoundState = preserveInitialPromptDelivery(expectedState, {
       currentStepId: checkpoint.stepId,
       history: expectedState.history,
       data: restoredData,
-      navigationStack: navigationStack.slice(0, -1)
+      navigationStack: navigationStack!.slice(0, index)
     });
     const pendingState = withNewPromptDelivery(rewoundState, 'pending');
     const scopeBinding = flowScopeBinding(definition, rewoundState);
@@ -3693,6 +3734,13 @@ export class FlowEngine {
           dispatchingState.promptDelivery!.replyChoices = textReplyChoicesSchema.parse(replyChoices);
         }
       }
+      const deliveryState = dispatchingState.promptDelivery!;
+      if (deliveryState.menuPage === undefined && (step.kind === 'choice' || deliveryState.replyChoices?.length) &&
+          !assistantFlowOwner(state.data) && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId) &&
+          (step.maxSelections ?? 1) === 1 && !step.carousel && !optionImageCards(step, definition.t, state) &&
+          menuOptions(step, dispatchingState, definition.t).length > 10) {
+        deliveryState.menuPage = 0;
+      }
       if (!await this.compareAndSetFlowState(session.id, state, dispatchingState)) {
         return { status: 'skipped' };
       }
@@ -3982,10 +4030,9 @@ export class FlowEngine {
     const textWithBack = step.kind !== 'choice' && step.kind !== 'form' && canNavigateBack(state) &&
       Boolean(transport.sendNativePrompt) && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId) && !assistantFlowOwner(state.data);
     const textReplies = step.kind === 'text' ? promptDelivery?.replyChoices : undefined;
-    const textReplyOptions = textReplies?.length ? [...textReplies.map((choice, index) => ({
-      id: textReplyChoiceId(index + 1), label: choice.label, flowValue: choice.input
-    })), ...(canNavigateBack(state) ? [backFlowPromptOption(definition.t)] : [])] : undefined;
-    if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native' || textWithBack || textReplyOptions) {
+    const menu = pageOptions(step, state, definition.t,
+      step.kind === 'choice' || textReplies?.length ? menuOptions(step, state, definition.t) : []);
+    if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native' || textWithBack || textReplies?.length) {
       const privateDeliveryFallback = flowPrivateDeliveryFallback(state);
       const questionSendOptions: SendTextOptions | undefined = promptSendOptions || deliveryKey
         ? {
@@ -4003,7 +4050,7 @@ export class FlowEngine {
           subjectType: 'FlowSession'
         }),
         subjectId: session.id,
-        question: bundle ? formBundleQuestion(definition.t, state) : prompt,
+        question: bundle ? formBundleQuestion(definition.t, state) : prompt + menu.suffix,
         ...(bundle ? { nativeSpec: { kind: 'form' as const, fields: bundle.fields } } : {}),
         ...(!bundle && step.kind === 'choice' && (step.carousel ?? optionImageCards(step, definition.t, state))
           ? { nativeSpec: { kind: 'carousel' as const, cards: step.carousel?.cards ?? optionImageCards(step, definition.t, state)! } } : {}),
@@ -4013,14 +4060,13 @@ export class FlowEngine {
         options: nativeConfirm ? [{ id: 'confirm', label: definition.t('core.flow.native.confirm') },
           ...(canNavigateBack(state) ? [backFlowPromptOption(definition.t)] : [])]
           : draft?.mode === 'native' || bundle ? [{ id: 'submit', label: definition.t('core.flow.native.submit') }]
-          : textReplyOptions ?? (textWithBack ? [backFlowPromptOption(definition.t)]
-            : flowPromptOptionsForStep(step, state, definition.t)),
+          : textWithBack && !textReplies?.length ? [backFlowPromptOption(definition.t)] : menu.options,
         recipientWids: [session.chatId],
         ...(questionSendOptions ? { questionSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
-        ...((step.kind === 'choice' || textWithBack || textReplyOptions) && !nativeConfirm && privateDeliveryFallback ? { privateDeliveryFallback } : {}),
+        ...((step.kind === 'choice' || textWithBack || textReplies?.length) && !nativeConfirm && privateDeliveryFallback ? { privateDeliveryFallback } : {}),
         eligibleVoterIdentityIds: [session.identityId],
-        ...(textReplyOptions ? { announceLock: false } : {}),
+        ...(textReplies?.length ? { announceLock: false } : {}),
         selectionRule: !bundle && (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
         minSelections: bundle ? 1 : step.navigation?.skip && (step.maxSelections ?? 1) === 1 ? 1 : step.minSelections,
         maxSelections: bundle ? 1 : step.maxSelections,
@@ -4265,6 +4311,7 @@ function parseFlowNavigationStack(value: unknown): FlowNavigationCheckpoint[] | 
     }
     checkpoints.push({
       stepId: record.stepId,
+      ...(record.automatic === true ? { automatic: true } : {}),
       priorValuePresent: record.priorValuePresent,
       ...(record.priorValuePresent ? { priorValue: record.priorValue } : {})
     });
@@ -4351,6 +4398,7 @@ function withPromptDeliveryStatus(
       ...(current.introduction !== undefined ? { introduction: current.introduction } : {}),
       ...(current.confirmationMode ? { confirmationMode: current.confirmationMode } : {}),
       ...(current.resolvedMessage ? { resolvedMessage: current.resolvedMessage } : {}),
+      ...(current.menuPage !== undefined ? { menuPage: current.menuPage } : {}),
       ...(current.replyChoices ? { replyChoices: current.replyChoices } : {}),
       ...(current.prefaceDeliveredAt
         ? { prefaceDeliveredAt: current.prefaceDeliveredAt }
@@ -4458,6 +4506,7 @@ function parseFlowStepPromptDelivery(value: unknown): FlowStepPromptDelivery | u
     ...(record.introduction !== undefined ? { introduction: flowOutputSchema.nullable().parse(record.introduction) } : {}),
     ...(record.confirmationMode === 'tap' || record.confirmationMode === 'typed' ? { confirmationMode: record.confirmationMode } : {}),
     ...(record.resolvedMessage ? { resolvedMessage: resolvedTemplateMessageSchema.parse(record.resolvedMessage) } : {}),
+    ...(typeof record.menuPage === 'number' ? { menuPage: record.menuPage } : {}),
     ...(record.replyChoices ? { replyChoices: textReplyChoicesSchema.parse(record.replyChoices) } : {}),
     ...(typeof record.prefaceText === 'string' && record.prefaceText.trim()
       ? { prefaceText: record.prefaceText }
@@ -4589,6 +4638,34 @@ function deliveryUsesManagedPrompt(step: FlowStep, state: FlowState): boolean {
   if (step.kind === 'choice' || step.kind === 'text' && currentStepPromptDelivery(state)?.replyChoices?.length) return true;
   if (step.kind === 'form') return state.formDraft?.stepId === step.id && state.formDraft.mode === 'native';
   return step.kind === 'confirmation' && currentStepPromptDelivery(state)?.confirmationMode === 'tap';
+}
+
+const NEXT_PAGE = 'core-flow-page-next';
+const PREVIOUS_PAGE = 'core-flow-page-previous';
+function isPageOption(id: string) { return id === NEXT_PAGE || id === PREVIOUS_PAGE; }
+type MenuOption = Exclude<FlowPromptOptionInput, string>;
+function menuOptions(step: FlowStep, state: FlowState, t: TranslateFn): MenuOption[] {
+  const replies = currentStepPromptDelivery(state)?.replyChoices;
+  if (step.kind !== 'text' || !replies) return flowPromptOptionsForStep(step, state, t);
+  return [...replies.map((choice, index) => ({
+    id: textReplyChoiceId(index + 1), label: choice.label, flowValue: choice.input
+  })), ...(canNavigateBack(state) ? [backFlowPromptOption(t)] : [])];
+}
+
+function pageOptions(step: FlowStep, state: FlowState, t: TranslateFn, options: MenuOption[]) {
+  const index = currentStepPromptDelivery(state)?.menuPage;
+  if (index === undefined) return { options, suffix: '' };
+  const controls = options.filter(option => option.control);
+  const items = options.filter(option => !option.control);
+  const page = flowMenuPage(items.length, controls.length, index);
+  const shown = items.slice(page.start, page.end);
+  if (page.index > 0) shown.push({ id: PREVIOUS_PAGE, label: t('core.subscriptions.previous'), suppressLockNotice: true });
+  if (page.index + 1 < page.pages) shown.push({ id: NEXT_PAGE, label: t('core.subscriptions.next'), suppressLockNotice: true });
+  for (const control of controls) {
+    if (control.control === 'back' && step.kind === 'choice' && step.backOptionPosition !== 'last') shown.unshift(control);
+    else shown.push(control);
+  }
+  return { options: shown, suffix: '\n' + t('core.help.pageLabel', { page: page.index + 1, pages: page.pages }) };
 }
 
 function flowPromptOptionsForStep(
