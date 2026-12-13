@@ -19,8 +19,11 @@ if (out)
             await page.locator('::-p-aria(' + label + ')').click();
         }
         async function interactionMode(label) {
-            await page.click('.whatsapp-web-mode-button');
-            await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click();
+            await page.locator('.whatsapp-web-mode-button').click();
+            const option = await page.waitForFunction(label => [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"]')]
+                .find(item => item.getClientRects().length && item.querySelector('.whatsapp-web-mode-menu-item strong')?.textContent === label), {}, label);
+            try { await option.asElement().click(); }
+            finally { await option.dispose(); }
         }
 
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
