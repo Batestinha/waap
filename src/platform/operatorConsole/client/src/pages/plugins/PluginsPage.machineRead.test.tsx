@@ -60,14 +60,47 @@ describe('machine reader plugin catalog', () => {
     ['view=store', ['Calendar', 'Integration Manager', 'Photos']],
     ['view=installed&sort=desc', ['Photos', 'Integration Manager']],
     ['view=updates', ['Integration Manager', 'Photos']]
-  ])('orders plugin cards by display name for %s', (query, expected) => {
+  ])('orders plugins by display name for %s', (query, expected) => {
     const plugins = catalog.map(plugin => ({ ...plugin, updateAvailable: plugin.installed }));
     usePageData.mockReturnValue({ data: { plugins }, loading: false, error: '', reload: vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`${query === 'view=store' ? '/plugins/wabs' : '/platform/plugins'}?${query}`]}>
       <PluginsPage {...props} mode={query === 'view=store' ? 'catalog' : 'installed'} page={{ ...props.page, rendererOptions: {} }} />
     </MemoryRouter>);
-    expect(html).toContain(query === 'view=updates' ? 'plugin-version-list' : 'plugin-store-grid');
+    expect(html).toContain(query === 'view=store' ? 'plugin-store-grid' : 'plugin-inventory');
     expect(Array.from(html.matchAll(/<h4\b[^>]*>([^<]+)<\/h4>/g), match => match[1])).toEqual(expected);
+  });
+
+  it('shows package readiness, provenance and usage without storefront copy or per-plugin requests', () => {
+    useOptionalPageData.mockClear();
+    usePageData.mockReturnValue({ data: {
+      plugins: [
+        {...catalog[0], description: 'Browse albums', compatible:true, installedTrustLevel:'VERIFIED',
+          installedSourceKind:'ARCHIVE', enabledScopeCount:1},
+        {...catalog[1], installedTrustLevel:'UNSAFE', enabledScopeCount:0, compatible:true},
+        catalog[2]
+      ],
+      skippedRuntimePlugins:[{pluginId:'example.manager', reason:'Disabled by trust policy.'}],
+      runtimeActivation:{failed:true}
+    }, loading:false, error:'', reload:vi.fn() });
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?sort=desc']}>
+      <PluginsPage {...props} mode="installed" page={{...props.page, rendererOptions:{}}} />
+    </MemoryRouter>);
+    for (const text of ['Archive','Verified','1 profile','Ready','Update to 2.0.0','Unsafe','0 profiles','Blocked',
+      'Disabled by trust policy.', 'A plugin could not activate','Manage Photos',
+      '/platform/plugins?sort=desc&amp;plugin=example.photos&amp;tab=health']) expect(html).toContain(text);
+    for (const text of ['plugin-store-card','Browse albums','Calendar','Requires']) expect(html).not.toContain(text);
+    expect(useOptionalPageData).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes removing, incompatible and unchecked packages', () => {
+    usePageData.mockReturnValue({ data:{plugins:[
+      {...catalog[0], removalPending:true}, {...catalog[1], compatible:false}, {...catalog[2], installed:true, compatible:true}
+    ]}, loading:false, error:'', reload:vi.fn() });
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins']}>
+      <PluginsPage {...props} mode="installed" page={{...props.page, rendererOptions:{}}} />
+    </MemoryRouter>);
+    for (const text of ['Removing','Incompatible','Unknown']) expect(html).toContain('>' + text + '<');
+    expect(html).not.toContain('>Ready<');
   });
 
   it('shows requirements and integrations by name on the read-only catalog cards', () => {
