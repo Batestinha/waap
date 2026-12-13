@@ -13,6 +13,7 @@ export interface RoutedPageProps {
   refreshKey: number;
   runtimeContext: RuntimeContextSelection;
   canAggregate?: boolean;
+  reloadManifest?: (() => void) | undefined;
   onAuthLost: () => void;
 }
 
@@ -22,6 +23,7 @@ export function PageRouter(props: {
   refreshKey: number;
   runtimeContext: RuntimeContextSelection;
   canAggregate?: boolean;
+  reloadManifest?: (() => void) | undefined;
   onAuthLost: () => void;
 }): ReactElement {
   const location = useLocation();
@@ -83,6 +85,7 @@ export function PageRouter(props: {
     actions: actionsForPage(props.manifest, page),
     refreshKey: props.refreshKey,
     runtimeContext: props.runtimeContext,
+    reloadManifest: props.reloadManifest,
     canAggregate: props.canAggregate === true,
     onAuthLost: props.onAuthLost
   };

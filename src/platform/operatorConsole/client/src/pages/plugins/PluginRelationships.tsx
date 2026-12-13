@@ -1,3 +1,4 @@
+import { installedPluginsPath, wabsPath } from '../../../../pluginNavigation';
 import { Space, Tag, Typography } from 'antd';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ReactElement } from 'react';
@@ -69,14 +70,14 @@ export function PluginRelationshipList(props: RelationshipProps): ReactElement {
       const name = props.names.get(row.pluginId);
       const next = new URLSearchParams(search);
       next.set('plugin', row.pluginId);
-      for (const key of ['tab', 'section', 'text']) next.delete(key);
+      for (const key of ['tab', 'section', 'text', 'view']) next.delete(key);
       let status = group.required ? 'Missing' : 'Not installed';
       if (row.removing) status = 'Being removed';
       else if (row.installedVersion) status = `Installed ${row.installedVersion}${row.compatible ? '' : ' · outside supported range'}`;
       const showWarning = !row.compatible && (group.required || Boolean(row.installedVersion));
       return <li key={row.pluginId}>
         <Space wrap size={[8, 4]}>
-          {name ? <Link to={{ pathname: '/plugins/wabs', search: next.toString() }}>{name}</Link> : <strong>{row.pluginId}</strong>}
+          {name ? <Link to={{ pathname: row.installedVersion ? installedPluginsPath : wabsPath, search: next.toString() }}>{name}</Link> : <strong>{row.pluginId}</strong>}
           <Typography.Text code>{row.versionRange === '*' ? 'Any version' : row.versionRange}</Typography.Text>
           <Tag color={showWarning ? 'warning' : 'default'}>{status}</Tag>
         </Space>

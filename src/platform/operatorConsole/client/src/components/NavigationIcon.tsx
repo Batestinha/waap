@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import HubIcon from '@mui/icons-material/Hub';
 import DevicesIcon from '@mui/icons-material/Devices';
 import PeopleIcon from '@mui/icons-material/People';
-import ExtensionIcon from '@mui/icons-material/Extension';
+import StorefrontIcon from '@mui/icons-material/Storefront';
 import { Activity, Bot, Code2, Database, Home, Package, Server, MessageCircle } from 'lucide-react';
 import type { OperatorConsoleNavIcon } from '../types';
 import { WhatsAppIcon } from './WabpMark';
@@ -15,7 +15,7 @@ export function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
     case 'whatsapp-qr': return <WhatsAppQrIcon size={22} />;
     case 'devices': return <DevicesIcon sx={{fontSize:20}}/>;
     case 'people': return <PeopleIcon sx={{fontSize:20}}/>;
-    case 'extension': return <ExtensionIcon sx={{fontSize:19}}/>;
+    case 'extension': return <StorefrontIcon sx={{fontSize:19}}/>;
     case 'activity': return <Activity size={18}/>;
     case 'messages': return <MessageCircle size={18} />;
     // The existing settings navigation token identifies the Platform workspace.

@@ -1,3 +1,4 @@
+import { ProfilePluginToggle } from '../plugins/ProfilePluginToggle';
 import { ContextualTools } from '../plugins/ContextualTools';
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
 import { ProfileUsagePanel, useProfileUsage } from './ProfileUsagePanel';
@@ -112,6 +113,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                 {(data) => (
                   <>
                   <ScopeDetail
+                    settingsPaths={props.manifest.modules.flatMap(module => module.pages.filter(page => page.renderer === 'pluginSettings').map(page => page.path))}
                     scope={asRecord(data)}
                     actions={props.actions}
                     runAction={actions.runAction}
@@ -559,6 +561,7 @@ function formatScopeDeleteBlockers(blockers: JsonRecord): string {
 }
 
 export function ScopeDetail(props: {
+  settingsPaths: string[];
   scope: JsonRecord;
   actions: OperatorConsoleActionDescriptor[];
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
@@ -572,6 +575,7 @@ export function ScopeDetail(props: {
   const requestedTab = params.get('scopeTab');
   const linkedTab = params.get('scopeId') === scopeId && (requestedTab === 'ai' || requestedTab === 'language' || requestedTab === 'replies')
     ? requestedTab : 'plugins';
+  const lifecycle = useOperatorActionRunner(props.onChanged, props.runtimeBindingId);
   const [activeDrawer, setActiveDrawer] = useState<ScopeConfigDrawer>(linkedTab);
   const pluginStore = useOptionalPageData<JsonRecord>(activeDrawer === 'plugins'
     ? withQueryParams('/api/v1/plugin-store/installed', { runtimeBindingId: props.runtimeBindingId })
@@ -592,7 +596,7 @@ export function ScopeDetail(props: {
     {isGlobal ? <Typography.Text type="secondary">Bot defaults: this bot's own replies and settings wherever no profile applies.</Typography.Text>
       : null}
     <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={[
-      { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
+      { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel settingsPaths={props.settingsPaths} runAction={lifecycle.runAction} scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
       ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<Button href={withQueryParams('/bots/profile-replies', {
         scopeId, runtimeBindingId: props.runtimeBindingId
       })}>Edit profile replies and notices</Button> }] : []),
@@ -622,11 +626,15 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
   );
 }
 
-function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; runtimeBindingId: string }): ReactElement {
+function ScopePluginPanel(props: {
+  settingsPaths: string[];
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
+  scope: JsonRecord; pluginStore: JsonRecord; runtimeBindingId: string }): ReactElement {
   const [query, setQuery] = useState('');
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const scopeId = stringValue(props.scope.id);
+  if (props.scope.kind === 'GLOBAL') return <Alert type="info" message="Choose a Bot Profile to enable and configure plugins." />;
   const normalizedQuery = query.trim().toLowerCase();
   const visiblePluginRows = normalizedQuery
     ? pluginRows.filter((plugin) => [
@@ -660,9 +668,12 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
               meta={<StatusLabel tone={enabled ? 'ok' : 'neutral'}>{enabled ? 'On' : 'Off'}</StatusLabel>}
               trailing={<Space size={4} wrap>
                 {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
-                <Button size="small" icon={<Settings size={14} />} disabled={!pluginId || !scopeId}
+                {pluginId && scopeId && !plugin.removalPending && <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId}
+                  pluginName={pluginName} profileName={stringValue(props.scope.name, 'this profile')}
+                  active={enabled} runAction={props.runAction} />}
+                {props.settingsPaths.includes(pluginSettingsPath(pluginId)) && <Button size="small" icon={<Settings size={14} />} disabled={!pluginId || !scopeId}
                   href={withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId })}
-                >Settings</Button>
+                >Settings</Button>}
               </Space>}
             />
           );

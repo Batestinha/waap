@@ -6,9 +6,11 @@ The bot owner opens their own private operator console, reviews plugin metadata 
 
 The console reads each source at most every 5 minutes (`CONSOLE_REGISTRY_CACHE_TTL_MS`), so a newly published release can take that long to appear.
 
-Under **Plugins → Library & WABS → Updates**, **Update all** installs available compatible releases across the bot accounts sharing the installation. Its result shows which plugins updated, were skipped, or failed. The batch continues if the browser tab closes. **Automatic updates** starts off and checks hourly when enabled. **Exclude from automatic updates** lets the owner pin individual plugins, including ones that are already current. If a new release requires changing an exempt dependency, the automatic check skips that release. A manual update includes exempt plugins.
+Under **Platform → Plugins → Updates**, **Update all** installs available compatible releases across the bot accounts sharing the installation. Its result shows which plugins updated, were skipped, or failed. The batch continues if the browser tab closes. **Automatic updates** starts off and checks hourly when enabled. **Exclude from automatic updates** lets the owner pin individual plugins, including ones that are already current. If a new release requires changing an exempt dependency, the automatic check skips that release. A manual update includes exempt plugins.
 
-**Plugins → Library & WABS** has four tabs. **Installed** shows the installed packages as cards; each card opens the plugin's page for package operations, scope enablement, safety review and settings. **WABS** browses and installs, with optional sideloading. **Updates** holds the updates described above, and **Sources** holds WABS and any other plugin sources.
+Open **WABS** to browse and install plugins. **Manage** on an installed card opens **Platform → Plugins**, where Installed, Updates and Sources cover package administration and sideloading. Each installed package lists the Bot Profiles using it.
+
+Open **Bots → Bot Profiles → Plugins** to enable or disable a plugin and open its settings or tools. The plugin selector keeps the current profile. The profile selector keeps the current plugin. **Profile plugins** returns to the selected profile’s list. **Operations → Diagnostics** shows plugin runtime status.
 
 For trusted host automation, the operator-console image includes a local machine command at
 `/app/dist/src/platform/operatorConsole/machineCli.js`. Invoke it with `docker exec` as
@@ -42,7 +44,7 @@ A plugin author or community can publish without owning a domain:
 4. Publish plugin archives as GitHub Release assets.
 5. Reference release asset HTTPS URLs from the index.
 
-The bot owner adds the GitHub Pages URL under Plugins → Library & WABS → **Sources** in their local operator console. Adding a source does not install anything.
+The bot owner adds the GitHub Pages URL under Platform → Plugins → **Sources** in their local operator console. Adding a source does not install anything.
 
 ## The WABS Index
 

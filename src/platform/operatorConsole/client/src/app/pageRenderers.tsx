@@ -48,7 +48,7 @@ const PAGE_RENDERERS = {
   crewChats: (props) => <CrewChatsPage {...props} />,
   // USER 12-11: communities open in Chats (the router redirects before this renders).
   units: () => <Navigate replace to="/chats?filter=community" />,
-  pluginCatalog: (props) => <PluginsPage {...props} mode="catalog" />,
+  pluginCatalog: (props) => <PluginsPage {...props} mode={props.page.rendererOptions?.installed ? 'installed' : 'catalog'} />,
   permissions: (props) => <AccessPage {...props} />,
   language: (props) => <LanguagePage {...props} />,
   chatArchive: (props) => <ArchivePage {...props} />,

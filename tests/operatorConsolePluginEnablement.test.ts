@@ -26,7 +26,7 @@ it('runs the declared enablement operation for an unrelated installed provider a
   };
   const enable = vi.spyOn(PluginStoreService.prototype, 'enable').mockResolvedValue({ kind: 'enabled' } as never);
   const discover = vi.spyOn(PluginStoreService.prototype, 'consolePlugin').mockResolvedValue({
-    source: { plugin, packageDir: tmpdir() }, manager: {} as never
+    source: { plugin, packageDir: tmpdir() }, manager: { dataHomeFor: () => ({ rootDir: tmpdir(), owner: 'account-fixture' }) } as never
   });
   const operations = new OperatorConsoleOperationsService({ runtimeBinding: { findUnique: async () => ({
     id: 'runtime-fixture', whatsAppAccountId: 'account-fixture', whatsAppSessionId: 'session-fixture', envFile: null
@@ -38,4 +38,26 @@ it('runs the declared enablement operation for an unrelated installed provider a
   expect(enable).toHaveBeenCalledWith('fixture.garden', 'scope-fixture', expect.objectContaining({ whatsAppAccountId: 'account-fixture' }));
   expect(discover).toHaveBeenCalledTimes(1);
   expect(handler).toHaveBeenCalledTimes(1);
+});
+
+it('resolves only the enabled profile IDs to names and runtime links for Platform', async () => {
+  const findMany = vi.fn(async () => [
+    { id: 'one', name: 'Bookings', kind: 'SINGLE_GROUP', account: { runtimeBinding: { id: 'bot-a', displayName: 'First bot' } } },
+    { id: 'two', name: 'Events', kind: 'SINGLE_GROUP', account: { runtimeBinding: null } }
+  ]);
+  const operations = new OperatorConsoleOperationsService({ botProfile: { findMany } } as never,
+    { WHATSAPP_ACCOUNT_ID: 'console-fixture', PLUGIN_DATABASE_DIR: tmpdir() } as never);
+  vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true, connected: true, migrated: true });
+  const detail = vi.spyOn(PluginStoreService.prototype, 'getPlugin').mockResolvedValue({ enabledScopes: ['one', 'two'] } as never);
+  await expect(operations.pluginStoreDetail('fixture.garden')).resolves.toMatchObject({
+    enabledScopes: ['one', 'two'],
+    enabledProfiles: [
+      { id: 'one', name: 'Bookings', runtimeBindingId: 'bot-a', botName: 'First bot' },
+      { id: 'two', name: 'Events' }
+    ]
+  });
+  expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['one', 'two'] } } }));
+  detail.mockResolvedValue({ enabledScopes: [] } as never);
+  await expect(operations.pluginStoreDetail('fixture.garden')).resolves.toMatchObject({ enabledProfiles: [] });
+  expect(findMany).toHaveBeenCalledTimes(1);
 });

@@ -1,3 +1,4 @@
+import { installedPluginsPath } from './pluginNavigation';
 import type { AuditEventRecord } from '../audit';
 import type {
   AccountRuntimeState,
@@ -16,7 +17,7 @@ import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeServi
 import type { OperatorConsoleOperationsService } from './operationsService';
 
 const OVERVIEW_ACCOUNTS_PATH = '/platform/whatsapp-accounts-providers';
-const OVERVIEW_PLUGINS_PATH = '/plugins/wabs';
+const OVERVIEW_PLUGINS_PATH = installedPluginsPath;
 const OVERVIEW_REMOTE_ACCESS_PATH = '/operator-console/overview';
 
 function assistantWorkflowIncident(count: number): OperatorConsoleOverviewIncident {
