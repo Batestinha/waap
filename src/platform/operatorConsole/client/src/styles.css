@@ -3367,6 +3367,10 @@ dt {
 .conversation-settings .scope-summary-panel { display:none; }
 .conversation-settings .ant-tabs { min-width:0; }
 .community-chat-link { justify-content:flex-start; gap:12px; height:auto; white-space:normal; text-align:left; }
+.conversation-dialog.ant-modal { --conversation-dialog-top:clamp(8px, 4dvh, 36px); top:var(--conversation-dialog-top); padding-bottom:0; }
+.conversation-dialog .ant-modal-content { display:flex; flex-direction:column; max-height:calc(100dvh - var(--conversation-dialog-top) - 16px); }
+.conversation-dialog .ant-modal-body { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.conversation-dialog :is(.ant-modal-header, .ant-modal-footer) { flex-shrink:0; }
 .conversation-suggestions { max-height:min(30dvh, 220px); overflow:auto; margin:8px 0 0; padding:0; list-style:none; }
 .conversation-suggestions .ant-btn { height:auto; min-height:36px; text-align:start; white-space:normal; justify-content:flex-start; }
 .conversation-welcome { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; color:#80b59b; }

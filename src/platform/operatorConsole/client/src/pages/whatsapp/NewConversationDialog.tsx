@@ -24,7 +24,7 @@ export function NewConversationDialog(props: {
   const target = address || (phone ? `${phone}@s.whatsapp.net` : '');
   const open = () => { if (target) props.onOpen(target); };
 
-  return <Modal open={props.open} destroyOnHidden title="New conversation" onCancel={props.onClose}
+  return <Modal className="conversation-dialog" open={props.open} destroyOnHidden title="New conversation" onCancel={props.onClose}
     afterClose={() => { setQuery(''); setSelected(undefined); }}
     onOk={open} okText="Open chat" okButtonProps={{ disabled: !target }}>
     <p>Suggestions cover loaded chats only. Enter a full WhatsApp number to start a new chat.</p>
