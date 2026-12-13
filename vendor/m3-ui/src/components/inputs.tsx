@@ -34,6 +34,15 @@ function countLabel(text: string, showCount: boolean | undefined, count: TextCou
   return max === undefined ? String(length) : `${length} / ${max}`;
 }
 
+/** The text a count reads: the controlled value, or what an uncontrolled field holds now (antd counts defaultValue too). */
+function useCountedText<E extends HTMLInputElement | HTMLTextAreaElement>(
+  value: unknown, defaultValue: unknown, onChange: React.ChangeEventHandler<E> | undefined,
+): [string, React.ChangeEventHandler<E>] {
+  const [typed, setTyped] = React.useState(() => (defaultValue === undefined || defaultValue === null ? "" : String(defaultValue)));
+  const handle = React.useCallback<React.ChangeEventHandler<E>>((event) => { setTyped(event.target.value); onChange?.(event); }, [onChange]);
+  return [value === undefined || value === null ? typed : String(value), handle];
+}
+
 function setNativeValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(input, value);
@@ -51,6 +60,7 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
     get input() { return inner.current; },
   }));
   const value = rest.value === undefined || rest.value === null ? undefined : String(rest.value);
+  const [countedText, handleChange] = useCountedText<HTMLInputElement>(rest.value, rest.defaultValue, rest.onChange);
   const field = (
     <span
       data-ui="input"
@@ -67,6 +77,7 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
         maxLength={maxLength}
         onKeyDown={(event) => { onKeyDown?.(event); if (event.key === "Enter") onPressEnter?.(event); }}
         {...rest}
+        onChange={handleChange}
         value={value ?? (rest.value === null ? "" : undefined)}
       />
       {allowClear && value ? (
@@ -75,8 +86,8 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
           <X aria-hidden />
         </button>
       ) : null}
-      {countLabel(String(value ?? ""), showCount, count, maxLength) !== null
-        ? <span data-ui="input-count" className="shrink-0 text-label-sm text-on-surface-variant">{countLabel(String(value ?? ""), showCount, count, maxLength)}</span> : null}
+      {countLabel(countedText, showCount, count, maxLength) !== null
+        ? <span data-ui="input-count" className="shrink-0 text-label-sm text-on-surface-variant">{countLabel(countedText, showCount, count, maxLength)}</span> : null}
       {suffix ? <span className="flex shrink-0 text-on-surface-variant [&_svg]:size-[18px]">{suffix}</span> : null}
     </span>
   );
@@ -112,6 +123,7 @@ const TextArea = React.forwardRef<TextAreaRef, TextAreaProps>(function TextArea(
     get nativeElement() { return inner.current; },
   }), []);
   const value = rest.value === undefined || rest.value === null ? undefined : String(rest.value);
+  const [countedText, handleChange] = useCountedText<HTMLTextAreaElement>(rest.value, rest.defaultValue, rest.onChange);
   const min = typeof autoSize === "object" ? autoSize.minRows ?? 2 : 2;
   const max = typeof autoSize === "object" ? autoSize.maxRows : undefined;
   React.useLayoutEffect(() => {
@@ -125,9 +137,9 @@ const TextArea = React.forwardRef<TextAreaRef, TextAreaProps>(function TextArea(
   return (
     <span data-ui="textarea" className={cn("ui-field flex-col items-stretch px-0", className)} data-size={fieldSize(size)}
       data-disabled={disabled || undefined} data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined} style={style}>
-      <textarea ref={inner} disabled={disabled} rows={autoSize ? min : rows ?? 4} className="resize-y px-3" {...rest} value={value ?? (rest.value === null ? "" : undefined)} />
-      {countLabel(String(value ?? ""), showCount, count, rest.maxLength) !== null
-        ? <span data-ui="input-count" className="self-end px-3 pb-1 text-label-sm text-on-surface-variant">{countLabel(String(value ?? ""), showCount, count, rest.maxLength)}</span> : null}
+      <textarea ref={inner} disabled={disabled} rows={autoSize ? min : rows ?? 4} className="resize-y px-3" {...rest} onChange={handleChange} value={value ?? (rest.value === null ? "" : undefined)} />
+      {countLabel(countedText, showCount, count, rest.maxLength) !== null
+        ? <span data-ui="input-count" className="self-end px-3 pb-1 text-label-sm text-on-surface-variant">{countLabel(countedText, showCount, count, rest.maxLength)}</span> : null}
     </span>
   );
 });
