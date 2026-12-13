@@ -1,3 +1,4 @@
+import { ChatPanelsContext, MemberPanels } from '../whatsapp/ChatPanels';
 import { failedOperationSteps, nativeControlOperationProgress, OperationResultSummary } from './NativeOperationResult';
 import { CrewChatBots } from './CrewChatBots';
 import { NativeOperationStatus } from './NativeOperationStatus';
@@ -6,7 +7,7 @@ import { GroupPhotoInput, NativeTargetPicker } from './nativeControlInputs';
 import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
 import { CollectionPreview } from '../../components/CollectionPreview';
 import type { ReactElement, ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Avatar, Badge, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tag, Tooltip, Typography } from 'antd';
 import { DangerRow, EntityRow, StatusLabel, sentenceCase } from '../../components/modern';
 import { Bell, GitBranch, Link2, MessageSquare, Pencil, Play, Plus, RefreshCw, Settings, Shield, ShieldAlert, Trash2, Users } from 'lucide-react';
@@ -697,6 +698,8 @@ function MembersTab(props: {
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
+  const host = useContext(ChatPanelsContext);
+  const [picked, setPicked] = useState('');
   const participants = props.live?.participants ?? [];
   const needle = props.query.trim().toLocaleLowerCase();
   const matches = participants.filter(participant =>
@@ -712,11 +715,14 @@ function MembersTab(props: {
             const phone = /@(s\.whatsapp\.net|c\.us)$/.test(participant.wid) ? `+${participant.wid.split('@')[0]?.split(':')[0]}` : '';
             const named = displayName !== participant.wid;
             return (
-              <EntityRow key={participant.identityId}
+              <div key={participant.identityId}>
+              <EntityRow onClick={host && !participant.isBot ? () => setPicked(picked === participant.identityId ? '' : participant.identityId) : undefined}
                 leading={<Avatar size={34}>{named ? displayName.replace(/[^\p{L}]/gu, '').slice(0, 1).toUpperCase() : '?'}</Avatar>}
                 title={named ? displayName : phone || 'Unknown member'}
                 subtitle={[participant.memberTag, named && phone ? phone : ''].filter(Boolean).join(' · ') || undefined}
                 meta={participant.isSuperAdmin ? <StatusLabel tone="warning">Owner</StatusLabel> : participant.isAdmin ? <StatusLabel tone="ok">Admin</StatusLabel> : null} />
+              {picked === participant.identityId && <MemberPanels member={participant} />}
+              </div>
             );
           })}</div>}
         </CollectionPreview>

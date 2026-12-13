@@ -266,14 +266,16 @@ export function NativeActionsPanel(props: {
         ...(c.unavailableReason ? { title: c.unavailableReason } : {})
       }))];
     const pluginTools = props.plugins?.tools ?? [];
-    const pluginNames = [...new Map(pluginTools.map(tool => [tool.pluginId, tool.pluginName])).entries()];
+    const pluginNames = [...new Map(pluginTools.filter(tool => tool.placement !== 'paperclip').map(tool => [tool.pluginId, tool.pluginName])).entries()];
     const toolKey = (tool: ChatSurfaceComposerTool) => `plugin:${tool.pluginId}:${tool.id}`;
     return <><Dropdown trigger={['click']} overlayClassName="composer-tools-menu" menu={{
       items: pluginTools.length ? [
         { type: 'group' as const, key: 'native', label: <span className="composer-tools-group is-native">WhatsApp</span>, children: native },
+        ...pluginTools.filter(tool => tool.placement === 'paperclip').map(tool => ({ key: toolKey(tool),
+          icon: <ComposerToolIconView icon={tool.icon} size={15} />, label: <span title={tool.pluginName}>{tool.label}</span> })),
         ...pluginNames.map(([pluginId, name]) => ({ type: 'group' as const, key: `plugin:${pluginId}`,
           label: <span className="composer-tools-group is-plugin"><Puzzle size={12} aria-hidden /> {name}</span>,
-          children: pluginTools.filter(tool => tool.pluginId === pluginId).map(tool => ({ key: toolKey(tool),
+          children: pluginTools.filter(tool => tool.pluginId === pluginId && tool.placement !== 'paperclip').map(tool => ({ key: toolKey(tool),
             icon: <span className="composer-tools-icon"><ComposerToolIconView icon={tool.icon} size={15} /></span>,
             label: <span className="composer-tools-item"><span>{tool.label}</span>{tool.description ? <small>{tool.description}</small> : null}</span> })) }))
       ] : native,

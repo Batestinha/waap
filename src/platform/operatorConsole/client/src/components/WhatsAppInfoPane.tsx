@@ -13,7 +13,8 @@ export interface WhatsAppInfoPage {
   content: ReactNode;
   href?: string;
   /** USER 12-11: Settings tells WhatsApp's own settings apart from WABP's and from plugins'. Default: native. */
-  origin?: 'native' | 'wabp' | 'plugin' | undefined;
+  embedded?: boolean;
+  origin?: 'contextual' | 'native' | 'wabp' | 'plugin' | undefined;
   /** Plugin pages: the plugin's name, shown as a badge. */
   pluginName?: string | undefined;
   /** A plugin section shown inside this native page instead of in the Plugins block (R2 settingsSections placement). */
@@ -22,11 +23,12 @@ export interface WhatsAppInfoPage {
 
 const BLOCKS: Array<{ origin: NonNullable<WhatsAppInfoPage['origin']>; label: string; note: string }> = [
   { origin: 'native', label: 'WhatsApp', note: 'Settings WhatsApp itself keeps for this chat' },
+  { origin: 'contextual', label: 'In this chat', note: 'Tools for this conversation' },
   { origin: 'wabp', label: 'WABP', note: 'Who serves this chat and how. Read only.' },
   { origin: 'plugin', label: 'Plugins', note: 'Added by the plugins turned on here' }
 ];
 const blockIcon = (origin: NonNullable<WhatsAppInfoPage['origin']>) => origin === 'wabp' ? <WabpMark size={16} />
-  : origin === 'plugin' ? <Puzzle size={16} aria-hidden /> : <Smartphone size={16} aria-hidden />;
+  : origin === 'plugin' || origin === 'contextual' ? <Puzzle size={16} aria-hidden /> : <Smartphone size={16} aria-hidden />;
 
 export function WhatsAppInfoPane(props: {
   title: string;
@@ -53,7 +55,7 @@ export function WhatsAppInfoPane(props: {
     id: 'technical', title: 'Technical details', icon: Info, content: props.technical
   };
   // Plugin sections that join a native page are drawn inside it, marked with the plugin's name; unknown pages fall back.
-  const joined = props.pages.filter(page => page.joins && props.pages.some(other => other.id === page.joins && !other.joins));
+  const joined = props.pages.filter(page => page.joins && (page.joins === 'technical' || props.pages.some(other => other.id === page.joins && !other.joins)));
   const ownPages = props.pages.filter(page => !joined.includes(page));
   const addons = (id: string) => joined.filter(page => page.joins === id);
   const pages = [...ownPages, technical];
@@ -66,6 +68,7 @@ export function WhatsAppInfoPane(props: {
 
   const open = (id?: string) => {
     const next = new URLSearchParams(params);
+    next.delete('pluginSection');
     if (id) {
       savedScroll.current = root.current?.closest('.conversation-settings')?.scrollTop ?? 0;
       next.set('info', id);
@@ -150,7 +153,7 @@ export function WhatsAppInfoPane(props: {
               const contents = <>
                 <Icon size={20} aria-hidden />
                 <strong>{title}{pluginName ? <span className="whatsapp-info-plugin">{pluginName}</span> : null}
-                  {[...new Set(addons(id).map(page => page.pluginName ?? 'Plugin'))].map(name =>
+                  {[...new Set(addons(id).filter(page => !page.embedded).map(page => page.pluginName ?? 'Plugin'))].map(name =>
                     <span key={name} className="whatsapp-info-plugin is-addon" title={`${name} adds to this page`}><Puzzle size={10} aria-hidden /> {name}</span>)}</strong>
                 {detail ? <span className="whatsapp-info-value">{detail}</span> : null}
                 <ChevronRight className="whatsapp-info-chevron" size={17} aria-hidden />
@@ -172,7 +175,7 @@ export function WhatsAppInfoPane(props: {
     </header> : null}
     {pages.filter(page => page.id === active?.id || visited.includes(page.id)).map(page =>
       <section key={page.id} hidden={page.id !== active?.id}>{page.content}
-        {addons(page.id).map(addon => <section key={addon.id} className="whatsapp-info-addon" aria-label={`${addon.pluginName ?? 'Plugin'}: ${addon.title}`}>
+        {addons(page.id).map(addon => addon.embedded ? <div key={addon.id}>{addon.content}</div> : <section key={addon.id} className="whatsapp-info-addon" aria-label={`${addon.pluginName ?? 'Plugin'}: ${addon.title}`}>
           <header><Puzzle size={14} aria-hidden /><strong>{addon.title}</strong><span>Added by {addon.pluginName ?? 'a plugin'}</span></header>
           {addon.content}
         </section>)}

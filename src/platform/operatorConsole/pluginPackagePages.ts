@@ -54,6 +54,10 @@ export function pluginPackageModuleManifest(input: {
       description: input.pluginName, path: pluginToolPath(input.pluginId, tool.id), navHidden: true,
       apiPath: '/api/v1/operator-console/controls', renderer: 'pluginTool', order: 110,
       rendererOptions: { pluginId: input.pluginId, toolId: tool.id, targets: tool.targets, controlIds,
+        ...(metadata.chatPanels ? { chatLocations: metadata.chatPanels.filter(slot => slot.toolId === tool.id &&
+          !slot.availableOperation && !slot.inherit && !['member','poll','chat-menu'].includes(slot.placement))
+          .map(slot => ({placement: slot.placement, title: slot.title, targets: slot.targets,
+            controlIds: slot.panelIds.map(id => `plugin.${input.pluginId}.${id}`)})) } : {}),
         queues: metadata.workQueues?.filter(queue => queue.toolId === tool.id) ?? [] },
       runtimeContext: 'single-required', mutation: 'durable'
     });

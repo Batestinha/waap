@@ -40,6 +40,7 @@ export interface ConsoleToolContext {
   domainId: string;
   /** Stable member identity resolved by the host for contextual person reads. */
   identityId?: string;
+  memberWid?: string;
 }
 
 const chatTarget = z.enum(['community', 'group', 'person']);
@@ -59,6 +60,7 @@ const draftFieldSchema = z.discriminatedUnion('type', [
       .refine(options => unique(options.map(option => option.value)))}).strict()
 ]);
 export const chatComposerToolSchema = z.object({
+  placement: z.enum(['paperclip', 'event']).optional(),
   id: contributionId, label, description: z.string().max(300).optional(), icon: chatComposerIconSchema,
   targets: z.array(chatTarget).min(1).refine(unique), draftKind: z.enum(['text', 'event', 'poll', 'location']),
   fields: z.record(contributionId, draftFieldSchema).refine(fields => Object.keys(fields).length <= 16),
@@ -95,3 +97,21 @@ export type ChatSettingsSummary = z.infer<typeof chatSettingsSummarySchema>;
 export type ChatComposerTool = z.input<typeof chatComposerToolSchema>;
 export type ChatComposerOptions = z.infer<typeof chatComposerOptionsSchema>;
 export type ChatComposerDraftResult = z.infer<typeof chatComposerDraftResultSchema>;
+
+/** A placement reuses a subset of a package's registered controls and tools.
+ * The host owns the layout, context, access checks and execution. */
+export const chatPanelSchema = z.object({
+  id: contributionId, title: label, targets: z.array(chatTarget).min(1).refine(unique),
+  inherit: z.boolean().optional(),
+  placement: z.enum(['profile', 'members', 'permissions', 'groups', 'media', 'technical', 'contact',
+    'requests', 'member', 'chat-menu', 'poll', 'events', 'polls', 'news']),
+  order: z.number().int().default(100),
+  paths: z.array(z.string().min(1).max(200)).max(80).refine(unique).default([]),
+  toolId: contributionId.optional(),
+  panelIds: z.array(contributionId).max(16).refine(unique).default([]),
+  /** Optional read operation deciding applicability, e.g. a designated delivery chat. */
+  availableOperation: readOperation.optional(),
+  /** Returns an exact object reference for a selected provider message. */
+  messageOperation: readOperation.optional()
+}).strict();
+export type ChatPanel = z.output<typeof chatPanelSchema>;

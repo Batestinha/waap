@@ -14,7 +14,7 @@ export const chatSurfaceTarget = z.object({
 }).strict();
 
 const reference = z.string().min(1).max(200);
-export const chatSurfaceDetailQuery = chatSurfaceTarget.extend({ pluginId: reference, sectionId: reference, contextKey: reference });
+export const chatSurfaceDetailQuery = chatSurfaceTarget.extend({ pluginId: reference, sectionId: reference, contextKey: reference, messageId: reference.optional() });
 export const chatSurfaceDraftTarget = chatSurfaceTarget.extend({ pluginId: reference, toolId: reference, contextKey: reference });
 export const chatSurfaceDraftRequest = chatSurfaceDraftTarget.extend({
   input: z.record(z.string().max(80), z.string().max(8000)).refine(input => Object.keys(input).length <= 16)
@@ -26,6 +26,7 @@ export type SurfaceContext = ConsoleToolContext & {
   key: string;
   label: string;
   chatLabel?: string;
+  parentChatId?: string;
   identityId?: string;
 };
 
@@ -46,6 +47,7 @@ export async function chatToolContexts(db: PrismaClient, runtime: Runtime, chatI
     const profileId = group.chatProfiles[0]?.botProfileId;
     if (!profileId) return [];
     return [{ key: profileId, profileId, target: row.unit.rootChatId === chatId && row.unit.kind === 'COMMUNITY' ? 'community' : 'group',
+      ...(row.unit.kind === 'COMMUNITY' && row.unit.rootChatId && row.unit.rootChatId !== chatId ? { parentChatId: row.unit.rootChatId } : {}),
       targetId: chatId, domainId: row.unitId, label: row.unit.name, chatLabel: group.displayName }];
   }
   const identity = await new IdentityAddressService(db).findByWid(chatId);

@@ -22,6 +22,7 @@ export function PluginRoles(props: OperatorControlBuilderProps): ReactElement {
     const roles = asArray(data.roles).map(asRecord).filter(role => role.ownerPluginId === pluginId);
     const query = search.trim().toLowerCase();
     const rows = asArray(asRecord(data.scopeAccess).rows).map(asRecord).filter(person =>
+      (!props.context.memberIdentity || person.identityId === props.context.memberIdentity) &&
       (person.currentManagedGroupMember || roles.some(role => asArray(person.actorRoles).includes(role.name))) &&
       [person.displayName, person.wid, person.lid].some(value => stringValue(value).toLowerCase().includes(query)));
     return <Space direction="vertical" className="full-width">

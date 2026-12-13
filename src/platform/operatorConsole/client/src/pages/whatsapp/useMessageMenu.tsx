@@ -1,3 +1,4 @@
+import { InlinePanel, type PanelHost } from './ChatPanels';
 import { FormAnswerFields, formLabel } from './InlineFormEditor';
 import { NativeActionsPanel } from './NativeActionsPanel';
 import { checkedFormAnswers } from '../../../../../whatsappControls/nativeContent';
@@ -12,7 +13,7 @@ import { api, errorMessage, withQueryParams } from '../../api/client';
 import type { ConversationEntry } from './conversationDirectory';
 export interface ReplySelection { messageId:string; sourceChatId:string; targetChatId:string; author:string; text:string }
 interface Menu { nativeContent?:NativeContent;text:string; actions:Array<{id:string;label:string;danger?:boolean}>; message:{providerMessageId:string;chatId:string;sender?:string;senderName:string;text:string} }
-export function useMessageMenu(props:{runtimeBindingId:string;entries:ConversationEntry[];open:(chatId:string,label?:string)=>void;reply:(reply:ReplySelection)=>void;changed:()=>void}):MessageMenuLoader {
+export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:string;entries:ConversationEntry[];open:(chatId:string,label?:string)=>void;reply:(reply:ReplySelection)=>void;changed:()=>void}):MessageMenuLoader {
   const {modal,message}=App.useApp();
   const current=useRef(props);current.current=props;
   return useCallback(async(chatId,id,context)=>{
@@ -40,6 +41,22 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
       actions.push(...(detail?.actions.filter(a=>a.id==='fill-form'||a.id==='native-content'||a.id.startsWith('event.'))??[]));
       data={text:context.text,actions,message:{...context,chatId},...(detail?.nativeContent?{nativeContent:detail.nativeContent}:{})};
     }else data=await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}));
+    const host = props.panelHost;
+    const matches = new Map<string, () => void>();
+    if (host && host.chatId === chatId && host.runtimeBindingId === props.runtimeBindingId && data.message.providerMessageId) {
+      await Promise.all(host.panels.filter(slot => slot.messageLookup && slot.contexts.length === 1).map(async slot => {
+        const match = await api<{rowId: string | null}>(withQueryParams('/api/v1/operator-console/chat-surfaces/detail', {
+          runtimeBindingId: host.runtimeBindingId, chatId, pluginId: slot.pluginId, sectionId: slot.id,
+          contextKey: slot.contexts[0]!.key, messageId: data.message.providerMessageId
+        })).catch(() => null);
+        const rowId = match?.rowId;
+        if (!rowId) return;
+        const key = slot.pluginId + '/' + slot.id;
+        data.actions.push({id: key, label: slot.placement === 'polls' ? 'Manage poll' : 'Manage event'});
+        matches.set(key, () => modal.info({ title: slot.title, width: 720, closable: true,
+          content: <InlinePanel host={host} slot={slot} focusRow={rowId} /> }));
+      }));
+    }
     const names:Record<string,string>={'fill-form':formLabel('Fill in form','Preencher formulário'),'event.rsvp':formLabel('Respond to event','Responder ao evento'),'event.edit':formLabel('Edit event','Editar evento'),'event.cancel':formLabel('Cancel event','Cancelar evento')};
     const run=async(action:string,value:Record<string,unknown>={})=>{
       try {
@@ -53,6 +70,7 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
       catch(error){message.error(errorMessage(error));throw error;}
     };
     return {text:data.text,actions:data.actions.map(action=>({...action,label:names[action.id]??action.label,run:()=>{
+      if (matches.has(action.id)) return matches.get(action.id)!();
       if(action.id==='reply' || action.id==='reply-private'){
         const requestedTarget=action.id==='reply-private'?data.message.sender:chatId;if(!requestedTarget)return;
         const target=props.entries.find(entry=>entry.id===requestedTarget||entry.aliases?.includes(requestedTarget))?.id??requestedTarget;

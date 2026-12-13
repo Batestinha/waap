@@ -1,3 +1,4 @@
+import { ChatPanelsContext, InlinePanel, integratedPages, type PanelHost } from './ChatPanels';
 import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilters';
 import { resolveChatSender } from './chatSender';
 import { PanelTabs } from '../../components/modern';
@@ -198,7 +199,15 @@ export function ConversationsPage(props: RoutedPageProps) {
       await api('/api/v1/whatsapp/group-join', { method: 'POST', bodyJson: { runtimeBindingId: bindingId, inviteLink, confirm: true } }); reload(); message.success('Join submitted. An administrator may need to approve your request.');
     }});
   };
-  const loadMessageMenu = useMessageMenu({ runtimeBindingId: reader, entries, open: id => select(id), reply: setReply, changed: () => { setMessageRevision(value => value + 1); page.reload(); } });
+  const location = useLocation();
+  // Plugin surfaces follow the profile of the bot that sends here (R2).
+  const surfaceBot = sendAs || reader;
+  const surfaces = useOptionalPageData<ChatSurfaces>(surfaceBot && selected && !selected.former
+    ? withQueryParams('/api/v1/operator-console/chat-surfaces', { runtimeBindingId: surfaceBot, chatId }) : null, props.refreshKey, props.onAuthLost);
+  const panelHost: PanelHost = { chatId, runtimeBindingId: surfaceBot, refreshKey: props.refreshKey, onAuthLost: props.onAuthLost,
+    panels: surfaces.data?.chatId === chatId && surfaces.data.runtimeBindingId === surfaceBot ? surfaces.data.panels ?? [] : [] };
+  const chatMenu = panelHost.panels.filter(slot => slot.placement === 'chat-menu');
+  const loadMessageMenu = useMessageMenu({ panelHost, runtimeBindingId: reader, entries, open: id => select(id), reply: setReply, changed: () => { setMessageRevision(value => value + 1); page.reload(); } });
   useEffect(() => {
     let active = true;
     const openForm = (event: MessageEvent) => {
@@ -217,11 +226,6 @@ export function ConversationsPage(props: RoutedPageProps) {
     return () => { active = false; window.removeEventListener('message', openForm); };
   }, [chatId, reader, loadMessageMenu, message]);
 
-  const location = useLocation();
-  // Plugin surfaces follow the profile of the bot that sends here (R2).
-  const surfaceBot = sendAs || reader;
-  const surfaces = useOptionalPageData<ChatSurfaces>(surfaceBot && selected && !selected.former
-    ? withQueryParams('/api/v1/operator-console/chat-surfaces', { runtimeBindingId: surfaceBot, chatId }) : null, props.refreshKey, props.onAuthLost);
   if (!crew) return <Alert type="info" message="Choose a crew in the header to open its chats." />;
 
   const communityChildren = groups.data?.communities.find(node => node.community.chatId === chatId);
@@ -258,7 +262,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const extraPages = selected ? [...wabpSettingsPages({ chatId, person: selected.kind === 'personal', serving, paths }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [], {
       runtimeBindingId: surfaceBot, chatId, returnTo: location.pathname + location.search,
       refreshKey: props.refreshKey, onAuthLost: props.onAuthLost
-    })] : [];
+    }), ...integratedPages(panelHost, selected.kind === 'community')] : [];
   const title = selected ? readableChatTitle(selected.title, selected.id) : '';
   // Acting for the crew: with several bots, the operator picks which one creates or joins.
   const asBot = (key: string, label: string) => bots.length > 1
@@ -292,7 +296,11 @@ export function ConversationsPage(props: RoutedPageProps) {
               ? <Button type="link" size="small" onClick={() => select(selected.parentId ?? found!.community!.root.id)}>{selected.parentName ?? found?.community?.root.title ?? 'Community'} <ChevronRight size={12}/></Button>
               : <Typography.Text type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
           </Space></div>
-          <PanelTabs label="Conversation" className="conversation-header-actions" active={panel} onChange={selectPanel}
+          {chatMenu.length > 0 && <Dropdown trigger={['click']} menu={{items: chatMenu.map((slot,i) => ({
+            key: String(i), label: slot.title, onClick: () => modal.info({ title: slot.title, width: 680, closable: true,
+              content: <InlinePanel host={panelHost} slot={slot} /> }) }))}}>
+            <Button type="text" aria-label="Chat tools">•••</Button></Dropdown>}
+          <PanelTabs label="Conversation"  className="conversation-header-actions" active={panel} onChange={selectPanel}
             items={tabs.map(item => ({ id: stringValue(item.id), label: stringValue(item.label),
               icon: item.id === 'chat' ? <MessageCircle size={16}/> : <Settings size={16}/> }))} />
         </header>
@@ -316,7 +324,7 @@ export function ConversationsPage(props: RoutedPageProps) {
                     {reason && <span className="sender-reason">{reason}</span>}</div>
                   <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact reply={reply} onReplyConsumed={() => setReply(null)}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
-                    pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={bots.find(bot => bot.bindingId === sendAs)?.name ?? ''}
+                    panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={bots.find(bot => bot.bindingId === sendAs)?.name ?? ''}
                     onQueued={() => { page.reload(); arrivals.notify(); }}/></>}
             </>}
           </section>
@@ -324,6 +332,7 @@ export function ConversationsPage(props: RoutedPageProps) {
             {surfaces.error ? <Alert showIcon type="warning" message="Chat plugin tools are unavailable"
               action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
             {senders.length > 1 ? <Typography.Text type="secondary" className="conversation-settings-as">WhatsApp settings as {senderSwitch}</Typography.Text> : null}
+            <ChatPanelsContext.Provider value={panelHost}>
             {selected.kind === 'personal'
               ? <ContactSettingsPanel runtimeBindingId={reader} chatId={chatId} label={title}
                 contact={contact} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
@@ -335,6 +344,7 @@ export function ConversationsPage(props: RoutedPageProps) {
                 modal={modal} onChanged={reload} openGroupInfo={id => update({ chatId: id, panel: 'settings' }, false, ['info'])}
                 createChild={() => setDialog({ kind: 'child', bindingId: reader })}
                 groupDirectory={linked => renderGroupDirectory(linked)} chatSettings={chatSettings} extraPages={extraPages} />}
+            </ChatPanelsContext.Provider>
           </div> : null}</section>
           {!['chat', 'settings'].includes(panel) ? <Button onClick={() => selectPanel('chat')}>Return to chat</Button> : null}
         </div>

@@ -33,12 +33,13 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
   const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
   const context = useMemo(() => ({
     ...(typeof props.context.target === 'string' && typeof props.context.targetId === 'string' ? { target: props.context.target, targetId: props.context.targetId, consoleTool: stringValue(props.context.consoleTool), contextKey: stringValue(props.context.contextKey) } : {}),
+    ...(props.context.memberWid ? { memberWid: stringValue(props.context.memberWid) } : {}),
     scopeId: stringValue(props.context.scopeId),
     runtimeBindingId: stringValue(props.context.runtimeBindingId)
-  }), [props.context.scopeId, props.context.runtimeBindingId, props.context.target, props.context.targetId, props.context.consoleTool, props.context.contextKey]);
+  }), [props.context.memberWid, props.context.scopeId, props.context.runtimeBindingId, props.context.target, props.context.targetId, props.context.consoleTool, props.context.contextKey]);
   const [query, setQuery] = useState<Record<string, string>>({});
   const statePath = endpoints.state && context.scopeId
-    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...(context.target && context.targetId ? { target: context.target, targetId: context.targetId, consoleTool: context.consoleTool, contextKey: context.contextKey } : {}), runtimeBindingId: context.runtimeBindingId })
+    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...(context.target && context.targetId ? { target: context.target, targetId: context.targetId, consoleTool: context.consoleTool, contextKey: context.contextKey, memberWid: context.memberWid } : {}), runtimeBindingId: context.runtimeBindingId })
     : null;
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
   return <ReadPanel.Provider value={setQuery}><Card size="small" title={props.control.descriptor.label}
@@ -46,7 +47,14 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
     <AsyncBoundary state={state}>{(raw) => {
       const parsed = parseConsoleView(raw, Object.keys(endpoints));
       if (!parsed.ok) return <Alert type="error" showIcon message="This panel sent a view the console cannot show" description={parsed.reason} />;
-      return <ConsoleViewBody view={parsed.view} endpoints={endpoints} context={context} onDone={() => { state.reload(); props.onChanged(); }} />;
+      const rowId = stringValue(props.context.focusRow);
+      const blocks = parsed.view.blocks.flatMap((block): ConsoleViewBlock[] => {
+        if (props.context.formOnly) return block.type === 'form' ? [block] : [];
+        if (props.context.listOnly && block.type === 'form') return [];
+        if (!rowId) return [block];
+        return block.type === 'table' ? [{ ...block, rows: block.rows.filter(row => row.id === rowId), emptyText: 'This item is no longer available here.' }] : [];
+      });
+      return <ConsoleViewBody view={{ ...parsed.view, blocks }} endpoints={endpoints} context={context} onDone={() => { state.reload(); props.onChanged(); }} />;
     }}</AsyncBoundary>
   </Card></ReadPanel.Provider>;
 }
@@ -85,7 +93,10 @@ const CARD_PAGE = 20;
 
 /** A table where it fits; otherwise each row becomes a card of label/value pairs with its buttons below. */
 function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
-  const { block } = props;
+  const [search, setSearch] = useState('');
+  const needle = search.trim().toLocaleLowerCase();
+  const block = !needle ? props.block : { ...props.block, rows: props.block.rows.filter(row =>
+    [row.id, ...Object.values(row.cells)].some(value => String(value ?? '').toLocaleLowerCase().includes(needle))) };
   const phone = useIsPhone();
   const holder = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -105,8 +116,10 @@ function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>;
     <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />);
   const empty = <Empty description={block.emptyText ?? 'Nothing here yet.'} />;
   return <div ref={holder} className="full-width"><Space direction="vertical" className="full-width">
+    {props.block.rows.length > 8 || search ? <Input.Search allowClear aria-label="Search results" placeholder="Search results"
+      value={search} onChange={event => setSearch(event.target.value)} /> : null}
     {!block.rows.length ? empty : cards ? (
-      <CollectionPreview rows={block.rows} label="results" previewSize={CARD_PAGE} pageSize={CARD_PAGE}>
+      <CollectionPreview key={needle} rows={block.rows} label="results" previewSize={8} pageSize={CARD_PAGE}>
         {rows => <Space direction="vertical" className="full-width">{rows.map((row) => <Card key={row.id} size="small">
           <Descriptions size="small" column={width >= 560 ? 2 : 1} items={block.columns.map((column) => {
             const value = cellText(row.cells[column.key]);
@@ -291,7 +304,7 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
       }
       const template = props.endpoints[action.endpoint];
       if (!template) throw new Error('This action is not one of the panel\'s endpoints.');
-      const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId, ...(template.startsWith('/api/v1/plugins/') && props.context.consoleTool ? { target: props.context.target, targetId: props.context.targetId, consoleTool: props.context.consoleTool, contextKey: props.context.contextKey } : {}) });
+      const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId, ...(template.startsWith('/api/v1/plugins/') && props.context.consoleTool ? { target: props.context.target, targetId: props.context.targetId, consoleTool: props.context.consoleTool, contextKey: props.context.contextKey, memberWid: props.context.memberWid } : {}) });
       // The runtime binding travels in the body too: host actions (Core API 0.3.50) read it there.
       const response = await api<unknown>(url, { method: 'POST', bodyJson: { ...(action.body ?? {}), ...values, runtimeBindingId: props.context.runtimeBindingId } });
       const notice = consoleViewActionNotice(response);

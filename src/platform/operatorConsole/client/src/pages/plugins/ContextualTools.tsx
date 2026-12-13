@@ -1,7 +1,7 @@
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Button, Empty, Select, Space, Tabs, Typography } from 'antd';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Navigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { withQueryParams } from '../../api/client';
@@ -116,6 +116,17 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
   const active = enabledTool(enabled.data, pluginId);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(active
     ? withQueryParams('/api/v1/operator-console/controls', { scopeId, runtimeBindingId, pluginId }) : null, props.refreshKey, props.onAuthLost);
+  // Preserve profile/installation tools and explicitly selected specialist panels.
+  const chats = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'conversations');
+  const locations = asArray(options?.chatLocations).map(asRecord);
+  const location = locations.find(slot => asArray(slot.targets).includes(target)
+    && (!params.get('panel') || asArray(slot.controlIds).includes(params.get('panel'))));
+  if (active && location && chats && target !== 'person') {
+    const placement = stringValue(location.placement);
+    const info = placement === 'requests' ? 'members' : placement === 'media' && target === 'group' ? 'chat-settings' : placement;
+    return <Navigate replace to={withQueryParams(chats.path, { as: runtimeBindingId, runtimeBindingId, chatId: targetId,
+      panel: 'settings', info, pluginSection: stringValue(location.title) })} />;
+  }
   return <Space direction="vertical" className="full-width">
     {valid && <Space wrap>
       <span>Bot Profile · {stringValue(asRecord(enabled.data).name, 'Loading profile…')}</span>

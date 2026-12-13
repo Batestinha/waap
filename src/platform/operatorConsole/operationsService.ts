@@ -1135,6 +1135,25 @@ export class OperatorConsoleOperationsService {
   async operatorChatAction(input:unknown,operatorPrincipalId:string) {
     const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
     const context = await this.runtimeContextFromBody(body);
+    if (body.operation.kind === 'approve-request') {
+      if (!body.confirm) throw httpError(409, 'Confirm approval of this member.');
+      const wid = body.operation.participantWid;
+      const { plugins } = await discoverChatSurfaces(this.db, context, body.chatId);
+      for (const { manifest, contexts } of plugins) {
+        const tool = contexts.find(row => row.target === 'group');
+        if (!tool) continue;
+        for (const slot of manifest.operatorConsole.chatPanels ?? []) {
+          if (slot.placement !== 'requests' || !slot.targets.includes('group')) continue;
+          const state = manifest.operatorConsole.panels.find(panel => panel.id === slot.panelIds[0]);
+          if (!state) throw httpError(409, 'Admission policy unavailable.');
+          const identity = await new IdentityAddressService(this.db).findByWid(wid);
+          const decision = await this.readChatContribution(manifest.pluginId, state.stateOperation, context, tool,
+            { wid, ...(identity ? { identityId: identity.id } : {}) });
+          if (!z.object({ allow: z.literal(true) }).safeParse(decision).success)
+            throw httpError(409, 'This request is held by the admission policy.');
+        }
+      }
+    }
     if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup','delete-chat-list'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
     if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings' && body.operation.kind !== 'subgroup-suggestions' && body.operation.kind !== 'group-requests' && body.operation.kind !== 'past-members' && body.operation.kind !== 'chat-favorites' && body.operation.kind !== 'chat-lists') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
     return this.executeRuntimeBridgeActionForBinding('operator.chat',{chatId:body.chatId,operation:body.operation},context.runtimeBindingId,{requireWhatsappReady:true});
@@ -3770,6 +3789,7 @@ export class OperatorConsoleOperationsService {
     const runtime = await this.resolveRuntimeContext(query);
     const { contexts, plugins } = await discoverChatSurfaces(this.db, runtime, query.chatId);
     const settingsSections: ChatSurfaceSettingsSection[] = [];
+    const panels: NonNullable<ChatSurfaces['panels']> = [];
     const composerTools: ChatSurfaces['composerTools'] = [];
     const url = (path: string, context: SurfaceContext, extra?: Record<string, string>) =>
       path + '?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId, scopeId: context.profileId, ...extra });
@@ -3780,13 +3800,37 @@ export class OperatorConsoleOperationsService {
         ...(context.target === 'person' ? { contextKey: context.key } : {})
       });
       const usedTools = new Set<string>();
+      for (const slot of metadata.chatPanels ?? []) {
+        if (slot.toolId && available.some(ctx => slot.targets.includes(ctx.target))) usedTools.add(slot.toolId);
+        const choices = available.filter(ctx => slot.targets.includes(ctx.target) && (!slot.inherit || ctx.parentChatId));
+        if (!choices.length) continue;
+        if (slot.availableOperation) {
+          const enabled = await Promise.all(choices.map(context => this.readChatContribution(pluginId, slot.availableOperation!, runtime, context, {})
+            .then(value => z.object({ available: z.literal(true) }).safeParse(value).success).catch(() => false)));
+          for (let i = choices.length - 1; i >= 0; --i) if (!enabled[i]) choices.splice(i, 1);
+          if (!choices.length) continue;
+        }
+        const stateOperation = metadata.panels.find(panel => panel.id === slot.panelIds[0])?.stateOperation;
+        panels.push({ pluginId, pluginName, id: slot.id, title: slot.title, order: slot.order, placement: slot.placement,
+          ...(slot.inherit ? { inherit: true } : {}),
+          controlIds: slot.paths.map(path => metadata.controls.find(control => control.path === path)?.id ?? `plugin.${pluginId}.${path}`),
+          panelIds: slot.panelIds.map(id => `plugin.${pluginId}.${id}`),
+          ...(slot.toolId ? { toolId: slot.toolId } : {}), ...(stateOperation ? { stateOperation } : {}),
+          ...(slot.messageOperation ? { messageLookup: true } : {}),
+          contexts: choices.map(({key, label, profileId, target, parentChatId}) => ({key, label, profileId, target, ...(parentChatId ? {parentChatId} : {})})),
+          ...(preferred && choices.includes(preferred) ? { preferredKey: preferred.key } : {}) });
+      }
+      const shared = [...(manifest.roles.length ? ['peopleAndRoles'] : []), ...(manifest.operationPermissions?.length ? ['operationPermissions'] : [])];
+      if (shared.length && available[0]?.target !== 'person') panels.push({pluginId, pluginName, id: 'sharedRules', placement: 'members',
+        title: 'Manage plugin permissions', order: 90, controlIds: shared.map(id => `plugin.${pluginId}.${id}`), panelIds: [],
+        contexts: available.map(({key, label, profileId, target}) => ({key, label, profileId, target})) });
       for (const section of metadata.chatSettings ?? []) {
         const choices = available.filter(ctx => section.targets.includes(ctx.target));
         if (!choices.length) continue;
         const chosen = preferred && choices.includes(preferred) ? preferred : undefined;
         const makeChoice = (context: SurfaceContext) => {
           const links = [];
-          if (section.toolId && metadata.tools?.some(tool => tool.id === section.toolId && tool.targets.includes(context.target))) {
+          if (section.toolId && !panels.some(panel => panel.pluginId === pluginId && panel.toolId === section.toolId) && metadata.tools?.some(tool => tool.id === section.toolId && tool.targets.includes(context.target))) {
             usedTools.add(section.toolId);
             links.push({ label: `Open ${metadata.tools.find(tool => tool.id === section.toolId)!.label}`, href: toolLinks(section.toolId, context) });
           }
@@ -3811,7 +3855,7 @@ export class OperatorConsoleOperationsService {
         const choices = available.filter(ctx => tool.targets.includes(ctx.target));
         if (!choices.length) continue;
         const chosen = choices.length === 1 ? choices[0] : preferred && choices.includes(preferred) ? preferred : undefined;
-        composerTools.push({ pluginId, pluginName, id: tool.id, label: tool.label, icon: tool.icon, draftKind: tool.draftKind,
+        composerTools.push({ pluginId, pluginName, id: tool.id, label: tool.label, icon: tool.icon, draftKind: tool.draftKind, ...(tool.placement ? { placement: tool.placement } : {}),
           ...(tool.description ? { description: tool.description } : {}),
           input: { type: 'object', properties: tool.fields },
           ...(tool.optionsOperation ? { hasOptions: true } : {}),
@@ -3819,7 +3863,7 @@ export class OperatorConsoleOperationsService {
           ...(choices.length > 1 ? { contextChoices: choices.map(({ key, label }) => ({ key, label })) } : {}) });
       }
     }
-    return { ...query, profileId: contexts.length === 1 ? contexts[0]!.profileId : null, composerTools, settingsSections };
+    return { ...query, profileId: contexts.length === 1 ? contexts[0]!.profileId : null, composerTools, settingsSections, panels: panels.sort((a,b) => a.order - b.order) };
   }
 
   async chatSurfaceDetail(input: unknown) {
@@ -3829,6 +3873,24 @@ export class OperatorConsoleOperationsService {
     const plugin = plugins[0];
     const section = plugin?.manifest.operatorConsole.chatSettings?.find(row => row.id === query.sectionId);
     const context = plugin?.contexts.find(ctx => ctx.key === query.contextKey);
+    const requests = plugin?.manifest.operatorConsole.chatPanels?.find(slot => slot.placement === 'requests' && slot.id === query.sectionId);
+    if (requests && context?.target === 'group' && requests.targets.includes(context.target)) {
+      const state = plugin?.manifest.operatorConsole.panels.find(panel => panel.id === requests.panelIds[0]);
+      if (!state) throw httpError(404, 'Admission policy unavailable.');
+      const result = await this.readChatContribution(query.pluginId, state.stateOperation, runtime, context, {});
+      const { requests: rows, managed } = z.object({ managed: z.boolean(), requests: z.array(z.object({
+        wid: z.string().min(1).max(200), status: z.string().max(80)
+      })).max(500) }).parse(result);
+      const identities = await new IdentityAddressService(this.db).resolvePersistedStableIdentities(rows.map(row => row.wid));
+      const aliases = new Map(identities.map(row => [row.wid, row.resolution?.aliases]));
+      return { requests: rows.map(row => ({ ...row, managed, aliases: aliases.get(row.wid) ?? [] })) };
+    }
+    if (query.messageId && context) {
+      const slot = plugin?.manifest.operatorConsole.chatPanels?.find(row => row.id === query.sectionId && row.targets.includes(context.target));
+      if (!slot?.messageOperation) throw httpError(404, 'No message action in this chat.');
+      const result = await this.readChatContribution(query.pluginId, slot.messageOperation, runtime, context, { messageId: query.messageId });
+      return z.object({ rowId: z.string().min(1).max(256).nullable() }).parse(result);
+    }
     if (!section || !context || !section.targets.includes(context.target)) throw httpError(404, 'This plugin summary is unavailable for the selected chat.');
     const result = await this.readChatContribution(query.pluginId, section.stateOperation, runtime, context, {});
     const parsed = chatSettingsSummarySchema.safeParse(result);

@@ -19,7 +19,7 @@ import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
-export function PluginConfigEditor(props: { pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
+export function PluginConfigEditor(props: { inlineIds?: string[]; memberIdentity?: string | undefined; pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
   const { message } = App.useApp();
   const [settingsParams, setSettingsParams] = useSearchParams();
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
@@ -48,7 +48,7 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
   const [config, setConfig] = useState<JsonRecord>(() => serverConfig);
   const configRef = useRef(config);
   const lastServerConfigRef = useRef(serverConfig);
-  const builderContext = { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId, communityLocale: props.communityLocale };
+  const builderContext = { memberIdentity: props.memberIdentity, runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId, communityLocale: props.communityLocale };
 
   useEffect(() => {
     configRef.current = config;
@@ -169,6 +169,17 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
       <ConfiguredTextSlot controlId={id} owners={inlineTexts} />
     </div>;
   };
+  // Keep the entire configuration as the autosave baseline. Render only the selected controls.
+  if (props.inlineIds) {
+    const visible = props.inlineIds.flatMap(id => pluginControls.filter(control => control.descriptor.id === id
+      && !control.descriptor.sensitivity.sensitive && !control.redacted));
+    return <ConfiguredTextContext.Provider value={{ config, controls: props.controls, communityLocale: props.communityLocale,
+      target: '', drafts: textDrafts.current, save: saveBuilderConfig, textVariableSets: props.textVariableSets }}>
+      <Space direction="vertical" className="full-width plugin-config-editor plugin-config-rows">
+        {visible.length ? visible.map(control => renderControl(control)) : <Typography.Text type="secondary">Settings unavailable for this account.</Typography.Text>}
+      </Space>
+    </ConfiguredTextContext.Provider>;
+  }
   const sectionFor = (id: string) => sections.find(section => section.controlIds.includes(id));
   // All of a plugin's settings share one stored configuration, so one control names its translation queue.
   const translationControlId = pluginControls.find(control => pluginConfigPath(control))?.descriptor.id;

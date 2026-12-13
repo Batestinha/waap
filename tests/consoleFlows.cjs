@@ -72,6 +72,20 @@ async function run(browser,width,lang){
         contextKey: 'club', input: {type: 'object', properties: id === 'event' ? { title: { type: 'string', label: 'Title' } } : {} } }))
     };
   }
+  if (process.env.INLINE_PANELS) {
+    const surfaces = fixtures['chat-surfaces'];
+    const panel = {pluginId:'sample0',pluginName:'Club Calendar',id:'agenda',title:'Events',placement:'events',order:10,
+      contexts:[{key:'club',label:'Riverside club',profileId:'club',target:'group'}],controlIds:[],toolId:'schedule',panelIds:['plugin.sample0.agenda']};
+    surfaces.panels = [panel,{...panel,id:'memberChecks',title:'Member checks',placement:'members'}];
+    surfaces.settingsSections = [];
+    for (const tool of surfaces.composerTools) {
+      tool.placement = ['event','rsvp'].includes(tool.id) ? 'event' : 'paperclip';
+      if (tool.id === 'weather') tool.label = 'Weather forecast';
+    }
+    fixtures.controls = {controls:[{descriptor:{id:panel.panelIds[0],label:'Group calendar',ui:{widget:'builder',
+      builderId:'generic.console-view.v1',builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/agenda'}}}}]};
+    fixtures.agenda = {kind:'console-view.v1',blocks:[{type:'text',text:'Riverside walk · 20 Dec'}]};
+  }
   const page=await browser.newPage();
   const errors=[],writes=[],missing=new Set();
   await page.setViewport({width,height:width<600?800:940});
@@ -156,6 +170,36 @@ async function run(browser,width,lang){
     await cancel();
     assert(await page.evaluate(()=>document.activeElement.classList.contains('crew-bar-all')));
   }
+  if (process.env.INLINE_PANELS) {
+    const pick = async label => {
+      await page.click('.whatsapp-composer button[aria-label*="ttach"]');
+      await page.waitForSelector('.ant-dropdown-menu-item', {visible:true});
+      const items = await page.evaluate(() => [...document.querySelectorAll('.ant-dropdown-menu-item')].map(e=>e.innerText));
+      assert.equal(items.filter(text=>text===label).length,1);
+      assert(!items.includes('Who is coming?'));
+      await page.evaluate(label=>[...document.querySelectorAll('.ant-dropdown-menu-item')].find(item=>item.innerText===label).click(),label);
+      await wait();
+    };
+    await pick('Weather forecast'); await button('Prepare message');
+    assert.match(await shot('inline-weather'), /16 °C/);
+    await page.keyboard.press("Escape"); await wait();
+    await pick('Event'); await button('Who is coming?'); await button('Prepare message');
+    assert.match(await shot('inline-event'), /Riverside walk RSVP/);
+    await page.keyboard.press("Escape"); await wait();
+    await page.click('#tab-settings'); await wait(600);
+    assert(!await page.$('.whatsapp-info-block.is-plugin'));
+    await button('Events'); await wait();
+    assert.match(await shot('inline-calendar'), /Riverside walk/);
+    await page.click('button[aria-label="Back to Settings"]'); await wait();
+    await button('Members'); await wait();
+    await page.click('.chat-panel-list .ant-collapse-header'); await wait(500);
+    assert.match(await shot('inline-members'), /Riverside walk/);
+    assert.equal(writes.filter(request=>request.key==='messages').length,0);
+    assert.deepEqual(errors,[]);
+    await page.close();
+    console.log('Inline panels verified at', width);
+    return;
+  }
   if(process.env.CONTEXTUAL){
     const attach = async label => {
       await page.click('.whatsapp-composer button[aria-label*="ttach"], .whatsapp-composer button[aria-label^="Anex"]');
@@ -182,7 +226,7 @@ async function run(browser,width,lang){
       await attach(label);
       await button('Prepare message');
       assert.match(await shot(capture), expected);
-      await page.click('button[aria-label="Close tool"]');
+      await page.keyboard.press("Escape");
     }
     await page.click('#tab-settings'); await wait(500);
     await button('Events');

@@ -68,7 +68,7 @@ export async function pluginToolTargets(db: Db, runtime: Runtime, pluginId: stri
 /** Bind a tool invocation to the installed package, its own panel endpoint, and the actual account and target. */
 export async function resolvePluginToolInvocation(db: PrismaClient, runtime: Runtime, pluginId: string, operation: string,
   fields: Record<string, unknown>, enabled: (profileId: string) => Promise<boolean>) {
-  const { consoleTool: toolId, target, targetId, contextKey, ...payload } = fields;
+  const { consoleTool: toolId, target, targetId, contextKey, memberWid, ...payload } = fields;
   const profileId = payload.scopeId;
   if (typeof toolId !== 'string' || typeof targetId !== 'string' || !targetId || typeof profileId !== 'string') deny('Incomplete tool target.');
   const { metadata, tool } = await declaredTool(db, pluginId, toolId, target, profileId, enabled);
@@ -80,6 +80,14 @@ export async function resolvePluginToolInvocation(db: PrismaClient, runtime: Run
     const [chat] = await chatToolContexts(db, runtime, targetId);
     if (!chat || chat.target !== target || chat.profileId !== profileId) deny('The chat is outside this profile or has no unit.');
     domainId = chat.domainId;
+    if (memberWid !== undefined) {
+      if (typeof memberWid !== 'string' || !/^\d{5,24}@(lid|c\.us|s\.whatsapp\.net)$/.test(memberWid)
+        || !metadata.chatPanels?.some(slot => slot.placement === 'member' && slot.toolId === toolId && slot.targets.includes(target)))
+        deny('Invalid member context.');
+      const person = (await chatToolContexts(db, runtime, memberWid)).find(row => row.domainId === domainId && row.profileId === profileId);
+      if (!person?.identityId) deny('This person is outside the selected community or profile.');
+      identityId = person.identityId;
+    }
   } else if (target === 'person') {
     const known = await db.waChat.findUnique({ where: { runtimeBindingId_chatId: { runtimeBindingId: runtime.runtimeBindingId, chatId: targetId } }, select: { context: true } });
     const contact = known?.context === 'PRIVATE' || await db.whatsAppAccountContact.findFirst({ where: { whatsAppAccountId: runtime.whatsAppAccountId, wid: targetId, active: true }, select: { id: true } })
@@ -93,6 +101,6 @@ export async function resolvePluginToolInvocation(db: PrismaClient, runtime: Run
     identityId = match.identityId;
   } else if (target === 'account' && targetId !== runtime.whatsAppAccountId || target === 'profile' && targetId !== profileId ||
       target === 'installation' && targetId !== 'installation') deny('Target does not match the selected context.');
-  const toolContext: ConsoleToolContext = { target: target as ConsoleToolTarget, targetId, profileId, domainId, ...(identityId ? { identityId } : {}) };
+  const toolContext: ConsoleToolContext = { target: target as ConsoleToolTarget, targetId, profileId, domainId, ...(typeof memberWid === 'string' && identityId && target !== 'person' ? { memberWid } : {}), ...(identityId ? { identityId } : {}) };
   return { payload: { ...payload, scopeId: domainId }, toolContext };
 }

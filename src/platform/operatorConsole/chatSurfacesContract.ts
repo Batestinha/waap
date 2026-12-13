@@ -3,7 +3,7 @@
  * the host draws it in fixed forms, with the plugin's name on everything it adds.
  * - chatList: badges, a "retired" state and nesting under a former community (InboxAnnotation in crewInboxContract).
  * - composerTools: a host-drawn form whose result is a draft for the message box. The host never sends by itself.
- * - settingsSections: read-only rows in Settings, inside a native page or in the Plugins block.
+ * - settingsSections: summary rows in Settings, inside a native page or in the Plugins block.
  */
 import type { ControlSchemaMetadata } from '../../../packages/plugin-sdk/src/controls-types';
 
@@ -28,6 +28,7 @@ export interface ChatSurfaceComposerTool extends ChatSurfacePlugin {
   input: ControlSchemaMetadata;
   contextKey?: string;
   contextChoices?: Array<{ key: string; label: string }>;
+  placement?: 'paperclip' | 'event';
   draftKind?: ComposerDraft['kind'];
   hasOptions?: boolean;
   defaults?: Record<string, unknown>;
@@ -53,7 +54,23 @@ export interface ChatSurfaceSettingsSection extends ChatSurfacePlugin {
 }
 
 /** GET /api/v1/operator-console/chat-surfaces?runtimeBindingId&chatId: what the Send-as bot's profile turns on here. */
+export interface ChatPlacement extends ChatSurfacePlugin {
+  id: string;
+  title: string;
+  placement: import('../../../packages/plugin-sdk/src/operator-console-tools').ChatPanel['placement'];
+  order: number;
+  controlIds: string[];
+  toolId?: string;
+  panelIds: string[];
+  stateOperation?: string;
+  messageLookup?: boolean;
+  inherit?: boolean;
+  contexts: Array<{ key: string; label: string; profileId: string; target: 'group' | 'community' | 'person'; parentChatId?: string }>;
+  preferredKey?: string;
+}
+
 export interface ChatSurfaces {
+  panels?: ChatPlacement[];
   chatId: string;
   runtimeBindingId: string;
   profileId: string | null;

@@ -4572,3 +4572,11 @@ button.conversation-preview-message {
   min-height: 100dvh;
   border-radius: 0;
 }
+
+.chat-panel-list { margin-block: 12px; }
+.chat-panel-list .ant-collapse-header { gap: 8px; flex-wrap: wrap; }
+.chat-panel-list .ant-collapse-header-text { overflow-wrap: anywhere; min-width: 7rem; }
+.chat-panel-list .ant-collapse-extra { font-size: .82rem; }
+.chat-panel-list .ant-collapse-content-box, .chat-panel-list .ant-space-item { min-width: 0; overflow-wrap: anywhere; }
+.chat-panel-list .ant-collapse-content-box { padding-inline: clamp(6px, 2vw, 16px) !important; }
+.conversation-settings .member-list > div:has(.chat-panel-list) { padding-bottom: 8px; }

@@ -1,4 +1,4 @@
-import { chatComposerToolSchema, chatSettingsSectionSchema, operatorConsoleToolSchema, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/operator-console-tools';
+import { chatPanelSchema, chatComposerToolSchema, chatSettingsSectionSchema, operatorConsoleToolSchema, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/operator-console-tools';
 import { z } from 'zod';
 import { WHATSAPP_TEXT_SURFACE_IDS } from '../../../../packages/plugin-sdk/src/text-surfaces';
 import { INTEGRATION_TEXT_SET_ID_PATTERN } from '../../../../packages/plugin-sdk/src/integration-text';
@@ -307,6 +307,7 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   tools: z.array(operatorConsoleToolSchema).optional(),
   workQueues: z.array(operatorConsoleQueueSchema).optional(),
   historicalRelationships: z.array(operatorConsoleRelationshipSchema).optional(),
+  chatPanels: z.array(chatPanelSchema).max(32).optional(),
   chatSettings: z.array(chatSettingsSectionSchema).max(24).optional(),
   chatComposer: z.array(chatComposerToolSchema).max(24).optional(),
   internalConfigPaths: z.array(operatorConsoleInternalConfigPathSchema).default([])
@@ -315,8 +316,18 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   addDuplicateIssues('controls', metadata.controls.map((control) => control.path), ctx);
   addDuplicateIssues('pages', metadata.pages.map((page) => page.id ?? page.path ?? page.title), ctx);
   addDuplicateIssues('panels', metadata.panels.map((panel) => panel.id), ctx);
-  for (const name of ['tools', 'workQueues', 'historicalRelationships', 'chatSettings', 'chatComposer'] as const) {
+  for (const name of ['tools', 'workQueues', 'historicalRelationships', 'chatPanels', 'chatSettings', 'chatComposer'] as const) {
     addDuplicateIssues(name, (metadata[name] ?? []).map(item => item.id), ctx);
+  }
+  for (const slot of metadata.chatPanels ?? []) {
+    const tool = metadata.tools?.find(row => row.id === slot.toolId);
+    if (slot.paths.some(path => !metadata.controls.some(control => control.path === path))
+      || !slot.paths.length && !slot.panelIds.length
+      || Boolean(slot.toolId) !== Boolean(slot.panelIds.length)
+      || slot.panelIds.some(id => !tool?.panelIds.includes(id))
+      || tool && slot.targets.some(target => !tool.targets.includes(target))) {
+      ctx.addIssue({ code: 'custom', message: `Unknown or incompatible chat panel controls for ${slot.id}.` });
+    }
   }
   for (const section of metadata.chatSettings ?? []) {
     if (section.toolId && !metadata.tools?.some(tool => tool.id === section.toolId
