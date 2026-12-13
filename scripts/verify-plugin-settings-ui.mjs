@@ -128,11 +128,11 @@ try {
   const search = 'input[aria-label="Search plugin settings"]';
   await tab('General');
   await page.type(search, 'Inline event profile');
-  await page.waitForSelector('.ant-select-item-option'); await page.click('.ant-select-item-option');
+  await page.waitForSelector('[data-ui=select-option]'); await page.click('[data-ui=select-option]');
   await page.waitForSelector('textarea[aria-label="Profile label"]', { visible: true });
   assert.match(new URL(page.url()).searchParams.get('text'), /^field:/);
   await page.type(search, key);
-  await page.waitForSelector('.ant-select-item-option'); await page.click('.ant-select-item-option');
+  await page.waitForSelector('[data-ui=select-option]'); await page.click('[data-ui=select-option]');
   const editor = `[id="text-${key}"] textarea`;
   await page.waitForSelector(editor, { visible: true });
   assert.equal(await page.$eval(editor, element => element.value), original.messages.catalogs.en[key]);
@@ -164,11 +164,11 @@ try {
   conflict = false;
   await page.setViewport({ width: 1440, height: 1000 });
   // Sidebar entries carry the same community into unrelated plugin settings.
-  await page.evaluate(() => [...document.querySelectorAll('.ant-menu-item')].find(item => item.textContent === 'Simple Plugin').click());
+  await page.evaluate(() => [...document.querySelectorAll('[data-ui=menu-item]')].find(item => item.textContent === 'Simple Plugin').click());
   await page.waitForFunction(() => location.pathname.includes('example.simple'));
   await page.waitForFunction(() => document.body.textContent.includes('Display label'));
   assert.equal(new URL(page.url()).searchParams.get('scopeId'), 'fixture-scope');
-  assert.equal(await page.$('.ant-drawer-open'), null);
+  assert.equal(await page.$('[data-ui=drawer]'), null);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, sections: 4, checks: ['generated sidebar pages', 'legacy URL redirect', 'condition-only title variables and previews', 'inline profile text', 'automatic translation', 'search to profile field', 'search to feature reply', 'no read mutations', 'no autosave reload', 'cursor and editor identity retained', 'translation failure and retry', 'conflict draft retained across tabs', 'mobile layout', 'scope preserved between plugins'], writes }));
 } catch (error) {

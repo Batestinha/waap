@@ -92,15 +92,15 @@ export function Modal({ open = false, title, onOk, onCancel, okText = "OK", canc
           style={{ maxWidth: typeof width === "number" ? `${width}px` : width, zIndex: (zIndex ?? 1000) + 1 }}
         >
           <div className={cn("flex items-start gap-2 px-6 pt-6 max-sm:px-4 max-sm:pt-2", closable && "pe-16 max-sm:pe-14")}>
-            {title ? <Dialog.Title className="m-0 min-w-0 flex-1 text-headline-sm max-sm:pt-2 max-sm:text-title-lg">{title}</Dialog.Title> : <span className="flex-1" />}
+            {title ? <Dialog.Title data-ui="modal-title" className="m-0 min-w-0 flex-1 text-headline-sm max-sm:pt-2 max-sm:text-title-lg">{title}</Dialog.Title> : <span className="flex-1" />}
           </div>
-          <div className="min-h-0 flex-1 overflow-auto px-6 py-4 text-body-md text-on-surface max-sm:px-4" style={styles?.body}>
+          <div data-ui="modal-body" className="min-h-0 flex-1 overflow-auto px-6 py-4 text-body-md text-on-surface max-sm:px-4" style={styles?.body}>
             {children}
           </div>
           {renderedFooter !== null && renderedFooter !== false ? (
-            <div className="flex flex-wrap items-center justify-end gap-2 px-6 pb-6 max-sm:px-4 max-sm:pb-4">{renderedFooter}</div>
+            <div data-ui="modal-footer" className="flex flex-wrap items-center justify-end gap-2 px-6 pb-6 max-sm:px-4 max-sm:pb-4">{renderedFooter}</div>
           ) : null}
-          {closable ? <span className="absolute end-4 top-4 max-sm:end-2 max-sm:top-[calc(env(safe-area-inset-top)+4px)]"><CloseButton onClick={() => onCancel?.()} /></span> : null}
+          {closable ? <span data-ui="modal-close" className="absolute end-4 top-4 max-sm:end-2 max-sm:top-[calc(env(safe-area-inset-top)+4px)]"><CloseButton onClick={() => onCancel?.()} /></span> : null}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -246,7 +246,7 @@ function Toasts() {
   return (
     <div data-ui="toasts" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-0 z-[1200] flex flex-col items-center gap-2 p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
       {toasts.map((toast) => (
-        <div key={toast.id} role={toast.kind === "error" ? "alert" : "status"}
+        <div key={toast.id} data-ui="toast" data-type={toast.kind} role={toast.kind === "error" ? "alert" : "status"}
           className="pointer-events-auto flex w-fit max-w-[min(560px,100%)] items-start gap-3 rounded-xs bg-on-surface px-4 py-3 text-body-md text-surface shadow-lg [&_svg]:mt-0.5 [&_svg]:size-5 [&_svg]:shrink-0">
           {toastIcon[toast.kind]}
           <div className="min-w-0 flex-1">
@@ -391,12 +391,12 @@ export function Drawer({ open = false, onClose, title, extra, footer, placement 
             {side === "bottom" ? <div aria-hidden className="mx-auto mt-4 mb-1 h-1 w-8 shrink-0 rounded-full bg-on-surface-variant/40" /> : null}
             {title || extra || closable ? (
               <div className="flex items-center gap-2 px-6 pt-4 pb-2 max-sm:px-4">
-                {title ? <BaseDrawer.Title className="m-0 min-w-0 flex-1 text-title-lg">{title}</BaseDrawer.Title> : <span className="flex-1" />}
+                {title ? <BaseDrawer.Title data-ui="drawer-title" className="m-0 min-w-0 flex-1 text-title-lg">{title}</BaseDrawer.Title> : <span className="flex-1" />}
                 {extra}
-                {closable ? <CloseButton onClick={() => onClose?.()} /> : null}
+                {closable ? <span data-ui="drawer-close" className="contents"><CloseButton onClick={() => onClose?.()} /></span> : null}
               </div>
             ) : null}
-            <BaseDrawer.Content className="min-h-0 flex-1 overflow-auto px-6 py-2 max-sm:px-4" style={styles?.body}>{children}</BaseDrawer.Content>
+            <BaseDrawer.Content data-ui="drawer-body" className="min-h-0 flex-1 overflow-auto px-6 py-2 max-sm:px-4" style={styles?.body}>{children}</BaseDrawer.Content>
             {footer ? <div className="flex flex-wrap items-center justify-end gap-2 border-t border-outline-variant px-6 py-3 max-sm:px-4">{footer}</div> : null}
           </BaseDrawer.Popup>
         </BaseDrawer.Viewport>
@@ -470,7 +470,7 @@ export function Popover({ content, title, trigger = "hover", open, onOpenChange,
       <BasePopover.Portal container={container}>
         <BasePopover.Positioner side={side} align={align} sideOffset={8} className="z-[1050]">
           <BasePopover.Popup data-ui="popover" className={cn("ui-popup max-w-[min(420px,calc(100vw-16px))] rounded-md p-4 outline-none", overlayClassName, classNames?.root)}>
-            {title ? <BasePopover.Title className="m-0 mb-2 text-title-sm">{title}</BasePopover.Title> : null}
+            {title ? <BasePopover.Title data-ui="popover-title" className="m-0 mb-2 text-title-sm">{title}</BasePopover.Title> : null}
             <div className={cn("text-body-md", classNames?.body)}>{content}</div>
           </BasePopover.Popup>
         </BasePopover.Positioner>
@@ -579,7 +579,7 @@ function renderMenuItems(items: Array<MenuItem | null | false | undefined>, onCl
       );
     }
     return (
-      <BaseMenu.Item key={item.key} disabled={item.disabled} title={item.title} className={cn("ui-menu-item [&_svg]:size-[18px] [&_svg]:shrink-0", item.danger && "text-error")}
+      <BaseMenu.Item data-ui="dropdown-item" key={item.key} disabled={item.disabled} title={item.title} className={cn("ui-menu-item [&_svg]:size-[18px] [&_svg]:shrink-0", item.danger && "text-error")}
         onClick={(event: React.MouseEvent) => onClick(String(item.key), item, event)}>
         {item.icon}
         <span className="min-w-0 flex-1">{item.label}</span>

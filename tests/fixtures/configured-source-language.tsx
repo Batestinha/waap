@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ConfigProvider } from 'antd';
+import { ConfigProvider } from '@m3/ui';
 import { ConfiguredTextContext, ConfiguredTextPreview } from '../../src/platform/operatorConsole/client/src/components/ConfiguredTextContext';
 import { mergeTranslatedTextField } from '../../src/platform/operatorConsole/client/src/app/pluginConfigAutosave';
 import type { ControlValueResponse } from '../../src/platform/operatorConsole/client/src/types';

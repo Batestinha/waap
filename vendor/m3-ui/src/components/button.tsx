@@ -70,6 +70,8 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
       <a
         ref={ref as React.Ref<HTMLAnchorElement>}
         data-ui="button"
+        data-type={type}
+        data-danger={danger || undefined}
         href={disabled ? undefined : href}
         target={target}
         rel={rel}
@@ -87,6 +89,7 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
       ref={ref as React.Ref<HTMLButtonElement>}
       data-ui="button"
       data-type={type}
+      data-danger={danger || undefined}
       type={htmlType}
       disabled={disabled || loading}
       aria-busy={loading || undefined}

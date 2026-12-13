@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
@@ -123,7 +124,7 @@ async function journey(native: boolean) {
     await mkdir(staticDir, { recursive: true });
     await build({ entryPoints: ['tests/fixtures/whatsapp-web-runtime.tsx'], bundle: true, platform: 'browser', format: 'iife',
       jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(staticDir, 'fixture.js') });
-    await writeFile(path.join(staticDir, 'fixture.css'), await readFile('src/platform/operatorConsole/client/src/styles.css'));
+    await writeFile(path.join(staticDir, 'fixture.css'), execFileSync(process.execPath, ['scripts/console-css.mjs'], { maxBuffer: 64 * 1024 * 1024 }));
     const worker = 'whatsapp-web-notification-worker.js';
     await writeFile(path.join(staticDir, worker), await readFile(path.join('src/platform/operatorConsole/client/public', worker)));
     await writeFile(path.join(staticDir, 'index.html'), '<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script>');
@@ -158,7 +159,7 @@ async function journey(native: boolean) {
       const menu = await page.$('[aria-label^="WhatsApp interaction mode:"]');
       // The menu's own item: a narrow window keeps the current mode's name in the button, hidden (12-07).
       if (menu) { await menu.click(); await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click(); }
-      else await page.locator('.ant-segmented ::-p-text(' + label + ')').click();
+      else await page.locator('[data-ui=segmented] ::-p-text(' + label + ')').click();
     }
     const page = await client.newPage();
     if (relay || benchmark) await observeMediaPeers(page, relay);
@@ -269,9 +270,9 @@ async function audioJourney(operator: Page, destination: Page, relay: boolean) {
   assert.equal(hit, 'media', 'Viewer toolbar must be reachable');
   await operator.waitForSelector('[aria-label="Start Sound"]', { visible: true });
   await operator.locator('[aria-label="Start Sound"]').click();
-  await operator.waitForFunction(() => Boolean(document.querySelector('audio')?.srcObject) || Boolean(document.querySelector('.ant-popover .ant-alert')));
+  await operator.waitForFunction(() => Boolean(document.querySelector('audio')?.srcObject) || Boolean(document.querySelector('[data-ui=popover] [data-ui=alert]')));
   assert.ok(await operator.$eval('audio', audio => Boolean(audio.srcObject)), 'Audio negotiation: ' +
-    await operator.evaluate(() => document.querySelector('.ant-popover .ant-alert')?.textContent));
+    await operator.evaluate(() => document.querySelector('[data-ui=popover] [data-ui=alert]')?.textContent));
   const playback = await frequency(operator);
   assert.ok(Math.abs(playback - 523) < 25, 'Decoded playback tone at operator: ' + playback);
   if (relay) {
@@ -422,8 +423,8 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
   await operator.locator('[aria-label="Text for focused WhatsApp control"]').fill(' accessible input');
   await operator.locator('button ::-p-text(Insert text)').click();
   await remote.waitForFunction(() => document.querySelector('textarea')?.value.includes('accessible input'));
-  await operator.locator('.ant-modal-close').click();
-  await operator.waitForSelector('.ant-modal-wrap', { hidden: true });
+  await operator.locator('[data-ui=modal-close] button').click();
+  await operator.waitForSelector('[data-ui=modal]', { hidden: true });
   console.log('Passed sanitized native paste and controller actions through the semantic viewer.');
 
   const origin = new URL(operator.url()).origin;
@@ -431,9 +432,9 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
   const notificationButton = '[aria-label="Connected WhatsApp notifications"]';
   await operator.locator(notificationButton).click();
   await operator.waitForFunction(button => document.querySelector(button)?.getAttribute('aria-pressed') === 'true' ||
-    Boolean(document.querySelector('.ant-modal .ant-alert')), {}, notificationButton);
+    Boolean(document.querySelector('[data-ui=modal] [data-ui=alert]')), {}, notificationButton);
   assert.equal(await operator.$eval(notificationButton, button => button.getAttribute('aria-pressed')), 'true',
-    await operator.evaluate(() => document.querySelector('.ant-modal .ant-alert')?.textContent ?? 'Notification opt-in failed'));
+    await operator.evaluate(() => document.querySelector('[data-ui=modal] [data-ui=alert]')?.textContent ?? 'Notification opt-in failed'));
   assert.equal(await remote.evaluate(() => Notification.permission), 'granted');
   await remote.evaluate(() => {
     const notice = new Notification('Private fixture title', { body: 'Private fixture message' });
@@ -443,9 +444,9 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
     const registrations = await navigator.serviceWorker.getRegistrations();
     return (await registrations[0]?.getNotifications())?.some(notification =>
       notification.title === 'WhatsApp' && notification.body === 'New activity in the connected WhatsApp workspace.' &&
-      notification.data?.runtimeBindingId === 'fixture-a') || Boolean(document.querySelector('.ant-modal .ant-alert'));
+      notification.data?.runtimeBindingId === 'fixture-a') || Boolean(document.querySelector('[data-ui=modal] [data-ui=alert]'));
   });
-  assert.equal(await operator.evaluate(() => document.querySelector('.ant-modal .ant-alert')?.textContent ?? ''), '');
+  assert.equal(await operator.evaluate(() => document.querySelector('[data-ui=modal] [data-ui=alert]')?.textContent ?? ''), '');
   await remote.evaluate(() => document.dispatchEvent(new Event('fixture-close-notice')));
   await operator.waitForFunction(async () => {
     const registrations = await navigator.serviceWorker.getRegistrations();

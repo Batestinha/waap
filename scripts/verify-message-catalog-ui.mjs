@@ -102,7 +102,7 @@ try {
   await page.goto(`${base}/runtime/messages?runtimeBindingId=fixture-bot`, { waitUntil: 'networkidle0' });
   await page.waitForSelector(editor);
   assert.equal(await page.$eval(editor, element => element.value), Object.values(CORE_EN_MESSAGES)[0]);
-  assert.match(await page.$eval('.ant-select-selection-item', element => element.textContent), /./);
+  assert.match(await page.$eval('[data-ui=select]', element => element.textContent), /./);
   const coreState = states.get('runtime.messages.core').effectiveValue;
   assert.equal(Object.keys(coreState.catalogs.en).length, Object.keys(CORE_EN_MESSAGES).length);
   assert.equal(Object.values(coreState.catalogs.en).filter(value => !value.trim()).length, 0);

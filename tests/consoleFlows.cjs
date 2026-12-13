@@ -240,7 +240,7 @@ async function run(browser,width,lang){
     const actual = await page.$eval(selector, element => ({
       border: getComputedStyle(element).borderTopStyle,
       background: getComputedStyle(element).backgroundColor,
-      names: [...(element.closest('.ant-modal') ?? element).querySelectorAll('.plugin-attribution')].map(tag=>tag.textContent.trim())
+      names: [...(element.closest('[data-ui=modal]') ?? element).querySelectorAll('.plugin-attribution')].map(tag=>tag.textContent.trim())
     }));
     assert.equal(actual.border,'dashed');
     assert.equal(actual.background,'rgba(0, 0, 0, 0)');
@@ -249,15 +249,15 @@ async function run(browser,width,lang){
   if (process.env.INLINE_PANELS) {
     const pick = async (label, pluginName) => {
       await page.click('.whatsapp-composer button[aria-label*="ttach"]');
-      await page.waitForSelector('.ant-dropdown-menu-item', {visible:true});
-      const items = await page.evaluate(() => [...document.querySelectorAll('.ant-dropdown-menu-item')].map(item => {
+      await page.waitForSelector('[data-ui=dropdown-item]', {visible:true});
+      const items = await page.evaluate(() => [...document.querySelectorAll('[data-ui=dropdown-item]')].map(item => {
         const tool = item.querySelector('.plugin-menu-label');
         return { label: tool?.firstChild?.textContent ?? item.innerText,
           plugin: tool?.querySelector('.plugin-attribution')?.textContent.trim() };
       }));
       assert.deepEqual(items.filter(item=>item.label===label).map(item=>item.plugin),[pluginName]);
       assert(!items.some(item=>item.label==='Who is coming?'));
-      await page.evaluate(label=>[...document.querySelectorAll('.ant-dropdown-menu-item')].find(item=>
+      await page.evaluate(label=>[...document.querySelectorAll('[data-ui=dropdown-item]')].find(item=>
         (item.querySelector('.plugin-menu-label')?.firstChild?.textContent ?? item.innerText)===label).click(),label);
       await wait();
     };
@@ -265,7 +265,7 @@ async function run(browser,width,lang){
     const managed = await shot('inline-poll');
     assert.match(managed,/Publish poll/);
     assert.doesNotMatch(managed,/Previous polls/);
-    await pluginFrame('.ant-modal .plugin-contribution','Club Calendar');
+    await pluginFrame('[data-ui=modal] .plugin-contribution','Club Calendar');
     await page.keyboard.press('Escape'); await wait();
     await pick('Weather forecast','Weather'); await button('Prepare message');
     assert.match(await shot('inline-weather'), /16 °C/);
@@ -281,15 +281,15 @@ async function run(browser,width,lang){
     await pluginFrame('section:not([hidden]) > .plugin-contribution','Club Calendar');
     await page.click('button[aria-label="Back to Settings"]'); await wait();
     await button('Members'); await wait();
-    await page.click('section:not([hidden]) > div > .chat-panel-list .ant-collapse-header'); await wait(500);
+    await page.click('section:not([hidden]) > div > .chat-panel-list [data-ui=collapse-header]'); await wait(500);
     assert.match(await shot('inline-members'), /Riverside walk/);
     await page.click('.member-list button.m-row-main'); await wait();
-    await page.click('.member-list .chat-panel-list .ant-collapse-header'); await wait(500);
+    await page.click('.member-list .chat-panel-list [data-ui=collapse-header]'); await wait(500);
     assert.match(await shot('inline-participant'), /Alex has confirmed attendance/);
     await pluginFrame('.member-list .plugin-collapse','Club Calendar');
     await page.click('button[aria-label="Back to Settings"]'); await wait();
     await button('Permissions'); await wait();
-    await page.click('section:not([hidden]) > div > .chat-panel-list .ant-collapse-header'); await wait(500);
+    await page.click('section:not([hidden]) > div > .chat-panel-list [data-ui=collapse-header]'); await wait(500);
     const policy = await shot('inline-permissions');
     assert.match(policy,/Send archive notices/);
     await pluginFrame('section:not([hidden]) .plugin-collapse','Club Calendar');
@@ -311,8 +311,8 @@ async function run(browser,width,lang){
   if(process.env.CONTEXTUAL){
     const attach = async label => {
       await page.click('.whatsapp-composer button[aria-label*="ttach"], .whatsapp-composer button[aria-label^="Anex"]');
-      await page.waitForSelector('.ant-dropdown-menu-item', { visible: true });
-      await page.evaluate(label => [...document.querySelectorAll('.ant-dropdown-menu-item')].find(item => item.innerText === label).click(), label);
+      await page.waitForSelector('[data-ui=dropdown-item]', { visible: true });
+      await page.evaluate(label => [...document.querySelectorAll('[data-ui=dropdown-item]')].find(item => item.innerText === label).click(), label);
       await page.waitForSelector('.plugin-tool-panel');
     };
     await attach('Event from this profile');
@@ -355,7 +355,7 @@ async function run(browser,width,lang){
   if(process.env.EXTENDED){
     if(!baseline && width < 760){
       assert(await page.$eval('.archive-order',select=>{
-        const text=select.querySelector('.ant-select-selection-item,.ant-select-content-value');
+        const text=select.querySelector('[data-ui=select]');
         return text && text.clientWidth>0 && text.scrollWidth<=text.clientWidth+1;
       }),'Selected order is clipped');
       await page.click('.history-toggle'); await wait();
@@ -370,7 +370,7 @@ async function run(browser,width,lang){
     await go('/chats?inbox=list');
     await page.click('[aria-label="New conversation or group"]');
     await wait();
-    await page.evaluate(()=>[...document.querySelectorAll('.ant-dropdown-menu-item')].find(x=>x.innerText.includes('New conversation'))?.click());
+    await page.evaluate(()=>[...document.querySelectorAll('[data-ui=dropdown-item]')].find(x=>x.innerText.includes('New conversation'))?.click());
     await wait();await shot('new-chat');await cancel();
   }
   await go('/chats?inbox=list');await button('Filters');await shot('filters');
@@ -388,13 +388,13 @@ async function run(browser,width,lang){
     await button('Remove');
     assert.match(await shot('remove'),/Birch will become/);
     await button('Remove and promote');
-    await page.waitForSelector('.ant-form-item-explain-error',{timeout:2000});
-    await page.type('.ant-modal textarea','Membership review');
+    await page.waitForSelector('[data-ui=form-item-message][data-status=error]',{timeout:2000});
+    await page.type('[data-ui=modal] textarea','Membership review');
     const workers=fixtures['crew.overview'].result.crews[0].workers;
     workers.push({bindingId:'b2',binding:{...member,id:'b2',displayName:'Cedar'}});
     await button('Remove and promote');
     assert.match(await shot('changed'),/roster changed/);
-    assert.equal(await page.$eval('.ant-modal textarea',x=>x.value),'Membership review');
+    assert.equal(await page.$eval('[data-ui=modal] textarea',x=>x.value),'Membership review');
     await button('Remove and promote');
     assert.match(await page.evaluate(()=>document.body.innerText),/roster changed again/);
     workers.pop();

@@ -8,7 +8,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chats-shots-'));
 require('esbuild').buildSync({ entryPoints: ['tests/fixtures/chats-composer-shots.tsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic',
   define: { 'process.env.NODE_ENV': process.env.SHOTS_DEV ? '"development"' : '"production"' }, sourcemap: process.env.SHOTS_DEV ? 'inline' : false, outfile: path.join(root, 'client.js'), logLevel: 'error', loader: { '.svg': 'dataurl', '.png': 'dataurl' } });
 const bundledCss = fs.existsSync(path.join(root, 'client.css')) ? fs.readFileSync(path.join(root, 'client.css'), 'utf8') : '';
-fs.writeFileSync(path.join(root, 'client.css'), fs.readFileSync('node_modules/antd/dist/reset.css', 'utf8') + bundledCss + fs.readFileSync('src/platform/operatorConsole/client/src/styles.css', 'utf8'));
+fs.writeFileSync(path.join(root, 'client.css'), require('./consoleCss.cjs').consoleCss() + bundledCss);
 fs.writeFileSync(path.join(root, 'client-fixture.js'), '');
 fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
 const W = encodeURIComponent;
@@ -27,10 +27,10 @@ const shots = [
   ['12-old-communities-link', '/crew/communities?runtimeBindingId=mara&unitId=u-walk', 1440, 1250],
   ['13-mobile-list', '/chats?runtimeBindingId=mara&inbox=list', 412, 915],
   ['14-crew-bar-six-bots', '/chats?runtimeBindingId=ria&inbox=list&sort=az', 1440, 900],
-  ['15-composer-tools-menu', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attach"]']],
-  ['16-plugin-tool-form', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attach"]', 'text/Event from this profile']],
-  ['17-plugin-tool-draft', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attach"]', 'text/Event from this profile', 'text/Prepare message']],
-  ['18-draft-in-message-box', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attach"]', 'text/Forecast', 'text/Prepare message', 'text/Put in message box']],
+  ['15-composer-tools-menu', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]']],
+  ['16-plugin-tool-form', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]', 'text/Event from this profile']],
+  ['17-plugin-tool-draft', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]', 'text/Event from this profile', 'text/Prepare message']],
+  ['18-draft-in-message-box', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]', 'text/Forecast', 'text/Prepare message', 'text/Put in message box']],
   ['19-plugin-section-in-native-page', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=profile', 1440, 1000],
   ['20-plugin-own-section', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=plugin-official.event-manager-events', 1440, 1000],
   ['21-mobile-crew-bar-composer', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 412, 915],
@@ -64,10 +64,10 @@ async function checkMembers(page) {
     'Keep Back to Settings and member search at the top of the scrolling pane ' + JSON.stringify(position));
   await page.type(search, 'member-87');
   assert.equal((await page.$$(memberRows)).length, 1, 'Search a member outside the first page');
-  await page.click('.whatsapp-info-detail-toolbar .ant-input-clear-icon');
+  await page.click('.whatsapp-info-detail-toolbar [data-ui=input-clear]');
   assert.equal((await page.$$(memberRows)).length, 8);
   await page.click('[aria-label="Browse all 88 members"]');
-  await page.click('[aria-label="Pagination for members"] .ant-pagination-next');
+  await page.click('[aria-label="Pagination for members"] [data-ui=pagination-next]');
   assert.match(await page.$eval('.collection-preview-controls [role="status"]', node => node.textContent), /16–30 of 88/);
   await page.click('[aria-label="Collapse members"]');
   assert.equal((await page.$$(memberRows)).length, 8);
@@ -80,7 +80,7 @@ async function checkProfileUsage(page) {
   await page.waitForSelector('[role="tab"][id$="-tab-usage"]', { visible: true });
   await page.click('[role="tab"][id$="-tab-usage"]');
   const browse = '[aria-label="Browse all 32 chats for Mara"]';
-  const rows = '.profile-usage-bot .ant-list-item';
+  const rows = '.profile-usage-bot [data-ui=list-item]';
   await page.waitForSelector(browse, { visible: true });
   assert.equal((await page.$$(rows)).length, 4);
   await page.click(browse);
@@ -90,7 +90,7 @@ async function checkProfileUsage(page) {
   const search = 'input[aria-label="Search chats using this profile"]';
   await page.type(search, 'walk-32@g.us');
   assert.deepEqual(await page.$$eval(rows, items => items.map(item => item.textContent)), ['Walk group 32']);
-  await page.click(`.ant-input-affix-wrapper:has(${search}) .ant-input-clear-icon`);
+  await page.click(`[data-ui=input]:has(${search}) [data-ui=input-clear]`);
 }
 
 (async () => {

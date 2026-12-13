@@ -17,6 +17,6 @@ describe('words in the operator console', () => {
     expect(rules.filter(rule => /word-break:\s*break-(word|all)/u.test(rule.body)).flatMap(rule => rule.selectors)).toEqual([]);
   });
   it('keeps the labels of a description list in whole words', () => {
-    expect(rules.some(rule => rule.selectors.includes('.ant-descriptions-item-label') && /word-break:\s*normal/u.test(rule.body))).toBe(true);
+    expect(rules.some(rule => rule.selectors.includes('[data-ui=descriptions-label]') && /word-break:\s*normal/u.test(rule.body))).toBe(true);
   });
 });

@@ -387,14 +387,14 @@ function FormItem({ name, label, rules, valuePropName = "value", trigger = "onCh
       {...rest}
     >
       {label !== undefined && label !== null && label !== "" ? (
-        <label htmlFor={id} className={cn("text-label-lg font-medium text-on-surface", horizontal && "w-40 shrink-0 pt-2.5 text-end max-sm:w-auto max-sm:pt-0 max-sm:text-start")}>
+        <label data-ui="form-item-label" htmlFor={id} className={cn("text-label-lg font-medium text-on-surface", horizontal && "w-40 shrink-0 pt-2.5 text-end max-sm:w-auto max-sm:pt-0 max-sm:text-start")}>
           {label}
           {isRequired && ctx?.requiredMark !== false ? <span aria-hidden className="ms-0.5 text-error">*</span> : null}
         </label>
       ) : null}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {control}
-        {message ? <div role={status === "error" ? "alert" : undefined} className={cn("text-body-sm", status === "error" ? "text-error" : status === "warning" ? "text-warning" : "text-on-surface-variant")}>{message}</div> : null}
+        {message ? <div data-ui="form-item-message" data-status={status} role={status === "error" ? "alert" : undefined} className={cn("text-body-sm", status === "error" ? "text-error" : status === "warning" ? "text-warning" : "text-on-surface-variant")}>{message}</div> : null}
         {extra ? <div className="text-body-sm text-on-surface-variant">{extra}</div> : null}
       </div>
     </div>

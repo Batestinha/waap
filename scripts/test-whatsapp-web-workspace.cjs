@@ -9,7 +9,7 @@ if (out)
     const firefox = process.argv.includes('--firefox');
     try {
         require('esbuild').buildSync({ entryPoints: ['tests/fixtures/whatsapp-web-workspace.tsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(root, 'client.js'), loader: { '.svg': 'dataurl' } });
-        fs.copyFileSync('src/platform/operatorConsole/client/src/styles.css', path.join(root, 'client.css'));
+        fs.writeFileSync(path.join(root, 'client.css'), require('../tests/fixtures/consoleCss.cjs').consoleCss());
         fs.copyFileSync('tests/fixtures/whatsapp-web-workspace-api.js', path.join(root, 'client-fixture.js'));
         fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
@@ -22,7 +22,7 @@ if (out)
             await page.locator('.whatsapp-web-mode-button').click();
             // The portal is replaced while the floating toolbar settles after a resize. Hit-test and click the same row.
             await page.waitForFunction(label => {
-                const menu = '.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"]';
+                const menu = '[data-ui=dropdown] [role="menuitem"]';
                 const item = [...document.querySelectorAll(menu)].find(item => item.getClientRects().length
                     && item.querySelector('.whatsapp-web-mode-menu-item strong')?.textContent === label);
                 if (!item || item.getAttribute('aria-disabled') === 'true') return false;
@@ -35,7 +35,7 @@ if (out)
                 const state = await page.evaluate(() => ({ viewport: [innerWidth, innerHeight],
                     triggers: [...document.querySelectorAll('.whatsapp-web-mode-button')]
                         .filter(button => button.getClientRects().length).map(button => button.getAttribute('aria-label')),
-                    options: [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .whatsapp-web-mode-menu-item strong')]
+                    options: [...document.querySelectorAll('[data-ui=dropdown] .whatsapp-web-mode-menu-item strong')]
                         .filter(option => option.getClientRects().length).map(option => option.textContent) }));
                 throw new Error(`Could not select ${label} in workspace: ${JSON.stringify(state)}`, { cause: error });
             });
@@ -55,9 +55,9 @@ if (out)
                 await page.waitForSelector('.operator-mobile-nav [role="menuitem"]', { visible: true });
                 const menus = await page.$$eval('.operator-mobile-nav [role="menuitem"]', items => items.map(item => item.textContent.trim()));
                 assert.deepEqual(menus, ['Chats', 'Native UI', 'Accounts & devices', 'Operations']);
-                await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(node => node.getBoundingClientRect().x >= -0.1));
-                await page.tap('.operator-mobile-nav .ant-drawer-close');
-                await page.waitForSelector('.ant-drawer-mask', { hidden: true });
+                await page.waitForFunction(() => [...document.querySelectorAll('[data-ui=drawer] [data-ui=drawer]')].some(node => node.getBoundingClientRect().x >= -0.1));
+                await page.tap('.operator-mobile-nav [data-ui=drawer-close] button');
+                await page.waitForSelector('.ui-backdrop', { hidden: true });
                 const layout = await page.evaluate(() => ({
                     header: document.querySelector('.operator-header').getBoundingClientRect().height,
                     tooltips: [...document.querySelectorAll('[role="tooltip"]')].filter(n => n.getBoundingClientRect().height && getComputedStyle(n).visibility !== 'hidden').length

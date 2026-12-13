@@ -46,7 +46,7 @@ const choiceLabel = (value: Item, ctx: StructuredEditorContextValue) => renderTo
 </StructuredEditorContext.Provider>);
 /** The element skeleton: tags and their nesting, without attributes or text (what the browser lays out). */
 const skeleton = (html: string) => html.replace(/<([a-z0-9-]+)\b[^>]*>/gu, '<$1>').replace(/>[^<]+</gu, '><');
-const disabledControls = (html: string) => (html.match(/ant-select-disabled/gu) ?? []).length;
+const disabledControls = (html: string) => (html.match(/data-ui="select"[^>]*data-disabled/gu) ?? []).length;
 
 describe('late field data (draftCapabilities)', () => {
   const item = profile();

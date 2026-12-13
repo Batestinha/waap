@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from 'antd';
+import { App } from '@m3/ui';
 import { BrowserRouter } from 'react-router-dom';
 import { WhatsAppWebPanel } from '../../src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebPage';
 import { WhatsAppWebOverlayProvider } from '../../src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay';

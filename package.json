@@ -84,7 +84,7 @@
     "@lexical/react": "0.50.0",
     "@m3/ui": "file:vendor/m3-ui",
     "@prisma/client": "^6.9.0",
-    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.20.0190609af2ce.tgz",
+    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.21.4055b6db706e.tgz",
     "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
     "@wabp/plugin-module-loader": "file:packages/plugin-module-loader",
     "@wppconnect/wa-js": "4.8.6",

@@ -649,7 +649,7 @@ function shouldInjectStaleBuildHeader(request: HTTPRequest, config: Config): boo
 
 async function waitForFrontendUpdateNotice(page: Page, config: Config): Promise<void> {
   await page.waitForFunction((message) => {
-    return Array.from(document.querySelectorAll('.ant-notification-notice'))
+    return Array.from(document.querySelectorAll('[data-ui=toast]'))
       .some((notice) => {
         const text = notice.textContent ?? '';
         return text.includes(message) && text.includes('Refresh');
@@ -659,7 +659,7 @@ async function waitForFrontendUpdateNotice(page: Page, config: Config): Promise<
 
 async function clickFrontendUpdateRefresh(page: Page, config: Config, drift: DriftReport): Promise<void> {
   const clicked = await page.evaluate((message) => {
-    const notice = Array.from(document.querySelectorAll('.ant-notification-notice'))
+    const notice = Array.from(document.querySelectorAll('[data-ui=toast]'))
       .find((candidate) => (candidate.textContent ?? '').includes(message));
     const button = Array.from(notice?.querySelectorAll('button') ?? [])
       .find((candidate) => (candidate.textContent ?? '').trim() === 'Refresh');
@@ -734,15 +734,15 @@ async function verifyResponsiveShell(
         await page.waitForSelector('.operator-mobile-nav', { visible: true, timeout: config.requestTimeoutMs });
         await verifyScrollProbe(page, {
           name: 'mobile navigation drawer',
-          selector: '.operator-mobile-nav .ant-drawer-body',
+          selector: '.operator-mobile-nav [data-ui=drawer-body]',
           required: true
         }, runContext, layout);
         await page.keyboard.press('Escape');
       } else {
-        await page.waitForSelector('.operator-sider .ant-menu', { visible: true, timeout: config.requestTimeoutMs });
+        await page.waitForSelector('.operator-sider [data-ui=menu]', { visible: true, timeout: config.requestTimeoutMs });
         await verifyScrollProbe(page, {
           name: 'desktop navigation sidebar',
-          selector: '.operator-sider .ant-layout-sider-children',
+          selector: '.operator-sider [data-ui=layout-sider]',
           required: true
         }, runContext, layout);
       }
@@ -840,7 +840,7 @@ async function assertHealthyPage(page: Page, descriptor: OperatorConsolePageDesc
   const result = await page.evaluate(() => {
     const bodyText = document.body.innerText;
     const contentText = document.querySelector('.operator-content')?.textContent ?? '';
-    const resultText = Array.from(document.querySelectorAll('.ant-result')).map((node) => node.textContent ?? '').join('\n');
+    const resultText = Array.from(document.querySelectorAll('[data-ui=result]')).map((node) => node.textContent ?? '').join('\n');
     const visibleSplash = Boolean(document.querySelector('.splash'));
     return { bodyText, contentText, resultText, visibleSplash };
   });
@@ -896,7 +896,7 @@ async function verifyScrollLayout(
   }
   await verifyScrollProbe(page, {
     name: 'desktop navigation sidebar',
-    selector: '.operator-sider .ant-layout-sider-children',
+    selector: '.operator-sider [data-ui=layout-sider]',
     required: true
   }, runContext, layout);
   await verifyScrollProbe(page, {
@@ -1056,7 +1056,7 @@ async function prepareScrollProbe(page: Page, spec: ScrollProbeSpec): Promise<Pr
     }
 
     function isVisibleForScrollProbe(element: HTMLElement): boolean {
-      if (element.closest('[hidden], [aria-hidden="true"], .ant-drawer-hidden, .ant-select-dropdown-hidden')) {
+      if (element.closest('[hidden], [aria-hidden="true"]')) {
         return false;
       }
       const style = window.getComputedStyle(element);
@@ -1176,7 +1176,7 @@ async function exerciseTabs(
   interactions: InteractionReport,
   visit: InteractionVisit
 ): Promise<void> {
-  const tabs = await collectElements(page, '.ant-tabs-tab:not(.ant-tabs-tab-disabled)', 'all');
+  const tabs = await collectElements(page, '[data-ui=tab]:not([data-ui=tab]:disabled)', 'all');
   visit.tabsSeen += tabs.length;
   for (const tab of tabs) {
     if (!(await clickMarkedElement(page, tab.id))) {
@@ -1199,7 +1199,7 @@ async function exerciseTextInputs(page: Page, config: Config, visit: Interaction
     'input[type="number"]',
     'input[type="tel"]'
   ].join(','), scope);
-  const editable = inputs.filter((input) => !input.classes.includes('ant-select-selection-search-input'));
+  const editable = inputs.filter((input) => !input.classes.includes('ui:select-input'));
   visit.inputsSeen += editable.length;
   for (const input of editable) {
     if (input.disabled) {
@@ -1273,7 +1273,7 @@ async function exerciseAntSelects(
   visit: InteractionVisit,
   scope: InteractionScope
 ): Promise<void> {
-  const selects = await collectElements(page, '.ant-select:not(.ant-select-disabled)', scope);
+  const selects = await collectElements(page, '[data-ui=select]:not([data-ui=select][data-disabled])', scope);
   visit.antSelectsSeen += selects.length;
   for (const select of selects) {
     const clickedOptionLabels = new Set<string>();
@@ -1287,7 +1287,7 @@ async function exerciseAntSelects(
         break;
       }
       await sleep(100);
-      const options = await collectElements(page, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option:not(.ant-select-item-option-disabled)', 'all');
+      const options = await collectElements(page, '[data-ui=select-menu] [data-ui=select-option]:not([data-ui=select-option][data-disabled])', 'all');
       if (!optionCountRecorded) {
         visit.antSelectOptionsSeen += options.length;
         optionCountRecorded = true;
@@ -1296,7 +1296,7 @@ async function exerciseAntSelects(
         }
       }
       const option = options.find((candidate) =>
-        !candidate.classes.includes('ant-select-item-option-selected') &&
+        !candidate.classes.includes('ui-selected') &&
         !clickedOptionLabels.has(optionIdentity(candidate))
       ) ?? (clickedAnyOption ? null : options[0]);
       if (!option) {
@@ -1329,7 +1329,7 @@ async function exerciseAntSelects(
 }
 
 async function exerciseCheckboxes(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
-  const checkboxes = await collectElements(page, '.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled), input[type="checkbox"]:not(:disabled)', scope);
+  const checkboxes = await collectElements(page, '[data-ui=checkbox]:not([data-ui=checkbox]:has(input:disabled)), input[type="checkbox"]:not(:disabled)', scope);
   const unique = uniqueElements(checkboxes);
   visit.checkboxesSeen += unique.length;
   for (const checkbox of unique) {
@@ -1344,7 +1344,7 @@ async function exerciseCheckboxes(page: Page, config: Config, visit: Interaction
 }
 
 async function exerciseRadios(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
-  const radios = await collectElements(page, '.ant-radio-wrapper:not(.ant-radio-wrapper-disabled), input[type="radio"]:not(:disabled)', scope);
+  const radios = await collectElements(page, '[data-ui=radio]:not([data-ui=radio]:has(input:disabled)), input[type="radio"]:not(:disabled)', scope);
   const unique = uniqueElements(radios);
   visit.radiosSeen += unique.length;
   for (const radio of unique) {
@@ -1359,7 +1359,7 @@ async function exerciseRadios(page: Page, config: Config, visit: InteractionVisi
 }
 
 async function exerciseSwitches(page: Page, config: Config, visit: InteractionVisit, scope: InteractionScope): Promise<void> {
-  const switches = await collectElements(page, '.ant-switch:not(.ant-switch-disabled)', scope);
+  const switches = await collectElements(page, '[data-ui=switch] [role=switch]:not([data-ui=switch] [role=switch][data-disabled])', scope);
   visit.switchesSeen += switches.length;
   for (const switchElement of switches) {
     if (switchElement.disabled) {
@@ -1439,7 +1439,7 @@ async function exerciseButtons(
       continue;
     }
     visit.buttonsClicked += 1;
-    if (button.type === 'submit' || button.classes.includes('ant-btn-primary')) {
+    if (button.type === 'submit' || button.classes.includes('ui-type:primary')) {
       visit.submitButtonsClicked += button.type === 'submit' ? 1 : 0;
     }
     await settleAfterInteraction(page, config);
@@ -1527,7 +1527,7 @@ async function probeScopeDelete(
   visit.submitButtonsClicked += 1;
   await settleAfterInteraction(page, config);
 
-  const confirmButton = (await collectElements(page, '.ant-modal-confirm-btns .ant-btn-primary:not([disabled])', 'overlay'))[0];
+  const confirmButton = (await collectElements(page, '[data-ui=modal-footer] [data-ui=button][data-type=primary]:not([disabled])', 'overlay'))[0];
   if (confirmButton) {
     if (await clickMarkedElement(page, confirmButton.id)) {
       visit.buttonsClicked += 1;
@@ -1553,9 +1553,9 @@ async function exerciseActionRunner(
     return;
   }
   const actionSelectId = await page.evaluate(() => {
-    const selects = Array.from(document.querySelectorAll('.operator-content .ant-form-item .ant-select:not(.ant-select-disabled)'));
+    const selects = Array.from(document.querySelectorAll('.operator-content [data-ui=form-item] [data-ui=select]:not([data-ui=select][data-disabled])'));
     const actionSelect = selects.find((select) => {
-      const label = select.closest('.ant-form-item')?.querySelector('.ant-form-item-label')?.textContent ?? '';
+      const label = select.closest('[data-ui=form-item]')?.querySelector('[data-ui=form-item-label]')?.textContent ?? '';
       return /\bAction\b/.test(label);
     });
     if (!(actionSelect instanceof HTMLElement)) {
@@ -1575,7 +1575,7 @@ async function exerciseActionRunner(
     return;
   }
   await sleep(150);
-  const options = await collectElements(page, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option:not(.ant-select-item-option-disabled)', 'all');
+  const options = await collectElements(page, '[data-ui=select-menu] [data-ui=select-option]:not([data-ui=select-option][data-disabled])', 'all');
   visit.actionRunnerOptionsSeen += options.length;
   await page.keyboard.press('Escape').catch(() => undefined);
   for (const option of options) {
@@ -1583,7 +1583,7 @@ async function exerciseActionRunner(
       continue;
     }
     await sleep(100);
-    const visibleOptions = await collectElements(page, '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option:not(.ant-select-item-option-disabled)', 'all');
+    const visibleOptions = await collectElements(page, '[data-ui=select-menu] [data-ui=select-option]:not([data-ui=select-option][data-disabled])', 'all');
     const matching = visibleOptions.find((candidate) => candidate.label === option.label || candidate.text === option.text) ?? visibleOptions[0];
     if (!matching || !(await clickMarkedElement(page, matching.id))) {
       await page.keyboard.press('Escape').catch(() => undefined);
@@ -1825,15 +1825,21 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
           placeholder: input?.placeholder ?? (element instanceof HTMLTextAreaElement ? element.placeholder : '') ?? '',
           name: input?.name ?? element.getAttribute('name') ?? '',
           value: input?.value ?? (element instanceof HTMLTextAreaElement ? element.value : '') ?? '',
-          classes: element.className.toString(),
+          // The @m3/ui kit marks its parts with data attributes; they join the class list as `ui…` tokens.
+          classes: [element.className.toString(),
+            element.getAttribute('data-ui') ? `ui:${element.getAttribute('data-ui')}` : '',
+            element.getAttribute('data-type') ? `ui-type:${element.getAttribute('data-type')}` : '',
+            element.hasAttribute('data-danger') ? 'ui-danger' : '',
+            element.hasAttribute('data-selected') ? 'ui-selected' : '',
+            element.closest('[data-ui=modal-close], [data-ui=drawer-close]') ? 'ui-close' : ''].filter(Boolean).join(' '),
           disabled: isDisabledForSoak(element),
           checked: input?.checked ?? element.getAttribute('aria-checked') === 'true',
           href: anchor?.href ?? '',
           domPath: domPathForSoak(element),
           surfaceTitle: surfaceTitleForSoak(element),
-          cardTitle: closestTextForSoak(element, '.ant-card', '.ant-card-head-title'),
+          cardTitle: closestTextForSoak(element, '[data-ui=card]', '[data-ui=card-title]'),
           formText: compactText(element.closest('form')?.textContent ?? ''),
-          validationText: compactText(element.closest('form')?.querySelector('.ant-form-item-explain-error, [role="alert"], .ant-alert-error')?.textContent ?? ''),
+          validationText: compactText(element.closest('form')?.querySelector('[data-ui=form-item-message][data-status=error], [role="alert"], [data-ui=alert][data-type=error]')?.textContent ?? ''),
           dataAttributes: dataAttributesForSoak(element)
         };
       });
@@ -1842,8 +1848,8 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
       const selectors = currentScope === 'page'
         ? ['.operator-content']
         : currentScope === 'overlay'
-          ? ['.ant-drawer', '.ant-modal', '.ant-popover:not(.ant-popover-hidden)']
-          : ['.operator-content', '.ant-drawer', '.ant-modal', '.ant-popover:not(.ant-popover-hidden)', '.ant-select-dropdown:not(.ant-select-dropdown-hidden)'];
+          ? ['[data-ui=drawer]', '[data-ui=modal]', '[data-ui=popover]']
+          : ['.operator-content', '[data-ui=drawer]', '[data-ui=modal]', '[data-ui=popover]', '[data-ui=select-menu]'];
       const resolved = selectors.flatMap((rootSelector) => Array.from(document.querySelectorAll(rootSelector))).filter((root): root is HTMLElement => root instanceof HTMLElement);
       return resolved.length ? resolved : [document.body];
     }
@@ -1865,7 +1871,7 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
       if (ownText) return ownText;
       const placeholder = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.placeholder.trim() : '';
       if (placeholder) return placeholder;
-      const formItemLabel = element.closest('.ant-form-item')?.querySelector('.ant-form-item-label')?.textContent;
+      const formItemLabel = element.closest('[data-ui=form-item]')?.querySelector('[data-ui=form-item-label]')?.textContent;
       if (formItemLabel?.trim()) return compactText(formItemLabel);
       const label = element.closest('label')?.textContent;
       if (label?.trim()) return compactText(label);
@@ -1890,19 +1896,19 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
     }
 
     function surfaceForElement(element: HTMLElement): InteractiveElement['surface'] {
-      if (element.closest('.ant-modal')) return 'modal';
-      if (element.closest('.ant-drawer')) return 'drawer';
-      if (element.closest('.ant-popover')) return 'popover';
-      if (element.closest('.ant-select-dropdown')) return 'select-dropdown';
+      if (element.closest('[data-ui=modal]')) return 'modal';
+      if (element.closest('[data-ui=drawer]')) return 'drawer';
+      if (element.closest('[data-ui=popover]')) return 'popover';
+      if (element.closest('[data-ui=select-menu]')) return 'select-dropdown';
       if (element.closest('.operator-content')) return 'page';
       return 'unknown';
     }
 
     function surfaceTitleForSoak(element: HTMLElement): string {
-      return closestTextForSoak(element, '.ant-modal', '.ant-modal-title') ||
-        closestTextForSoak(element, '.ant-drawer', '.ant-drawer-title') ||
-        closestTextForSoak(element, '.ant-popover', '.ant-popover-title') ||
-        closestTextForSoak(element, '.ant-tabs-tabpane', '.ant-tabs-tab-active') ||
+      return closestTextForSoak(element, '[data-ui=modal]', '[data-ui=modal-title]') ||
+        closestTextForSoak(element, '[data-ui=drawer]', '[data-ui=drawer-title]') ||
+        closestTextForSoak(element, '[data-ui=popover]', '[data-ui=popover-title]') ||
+        closestTextForSoak(element, '[data-ui=tab-panel]', '[data-ui=tab][aria-selected=true]') ||
         '';
     }
 
@@ -1922,7 +1928,7 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
     }
 
     function isVisibleForSoak(element: HTMLElement): boolean {
-      if (element.closest('[hidden], [aria-hidden="true"], .ant-select-dropdown-hidden, .ant-tabs-tabpane-hidden, .ant-collapse-content-hidden, .ant-popover-hidden')) {
+      if (element.closest('[hidden], [aria-hidden="true"], [data-ui=tab-panel][hidden], [data-ui=collapse-panel][hidden]')) {
         return false;
       }
       const style = window.getComputedStyle(element);
@@ -1938,10 +1944,8 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
         return true;
       }
       return element.getAttribute('aria-disabled') === 'true' ||
-        element.classList.contains('ant-btn-disabled') ||
-        element.classList.contains('ant-select-disabled') ||
-        element.classList.contains('ant-switch-disabled') ||
-        Boolean(element.closest('.ant-select-disabled, .ant-checkbox-wrapper-disabled, .ant-radio-wrapper-disabled'));
+        element.hasAttribute('data-disabled') ||
+        Boolean(element.closest('[data-ui=select][data-disabled], [data-ui=checkbox]:has(input:disabled), [data-ui=radio]:has(input:disabled)'));
     }
   }, { selector, scope, includeHidden: options.includeHidden === true });
 }
@@ -2072,7 +2076,7 @@ function elementLabel(element: InteractiveElement): string {
 
 function skipReasonForButton(button: InteractiveElement): string | null {
   const label = elementLabel(button).toLowerCase();
-  if (button.role === 'switch' || button.classes.includes('ant-switch')) {
+  if (button.role === 'switch' || button.classes.includes('ui:switch')) {
     return 'Switch controls are exercised by the dedicated switch probe.';
   }
   if (label.includes('log out')) {
@@ -2097,23 +2101,23 @@ async function interactionSignal(page: Page, interactions: InteractionReport): P
   const snapshot = await page.evaluate(() => {
     const contentText = compactForSignal(document.querySelector('.operator-content')?.textContent ?? '');
     const actionResultText = compactForSignal(
-      Array.from(document.querySelectorAll('.ant-drawer'))
+      Array.from(document.querySelectorAll('[data-ui=drawer]'))
         .filter((drawer) => drawer.textContent?.includes('Action Result'))
         .map((drawer) => drawer.textContent ?? '')
         .join('\n')
     );
     const validationText = compactForSignal(
-      Array.from(document.querySelectorAll('.ant-form-item-explain-error, .ant-alert-error, [role="alert"], .ant-typography-danger'))
+      Array.from(document.querySelectorAll('[data-ui=form-item-message][data-status=error], [data-ui=alert][data-type=error], [role="alert"], [data-ui=text][data-type=danger]'))
         .map((element) => element.textContent ?? '')
         .join('\n')
     );
-    const messages = Array.from(document.querySelectorAll('.ant-message-notice')).map((notice) => {
+    const messages = Array.from(document.querySelectorAll('[data-ui=toast]')).map((notice) => {
       const element = notice as HTMLElement;
       const text = compactForSignal(element.textContent ?? '');
-      const kind = element.querySelector('.ant-message-success') ? 'success'
-        : element.querySelector('.ant-message-error') ? 'error'
-          : element.querySelector('.ant-message-warning') ? 'warning'
-            : element.querySelector('.ant-message-info') ? 'info'
+      const kind = element.querySelector('[data-ui=toast][data-type=success]') ? 'success'
+        : element.querySelector('[data-ui=toast][data-type=error]') ? 'error'
+          : element.querySelector('[data-ui=toast][data-type=warning]') ? 'warning'
+            : element.querySelector('[data-ui=toast][data-type=info]') ? 'info'
               : 'unknown';
       return { kind, text };
     });
@@ -2294,7 +2298,7 @@ function isCommandLikeButton(button: InteractiveElement): boolean {
   if (label === 'ok') {
     return false;
   }
-  if (button.type === 'submit' || button.classes.includes('ant-btn-primary') || button.classes.includes('ant-btn-dangerous')) {
+  if (button.type === 'submit' || button.classes.includes('ui-type:primary') || button.classes.includes('ui-danger')) {
     return true;
   }
   return /\b(add|apply|archive|attach|cancel|check|clear|confirm|create|delete|detach|disable|discover|enable|forget|grant|ignore|install|leave|link|refresh|remove|request|reset|restart|retry|revoke|rotate|run|save|send|set|sideload|start|stop|sync|test|unlink|unignore|update|verify)\b/.test(label);
@@ -2304,26 +2308,26 @@ function isDismissButton(button: InteractiveElement): boolean {
   const label = elementLabel(button).toLowerCase();
   return (button.surface === 'modal' || button.surface === 'drawer' || button.surface === 'popover') &&
     /^(cancel|close|ok)$/.test(label) &&
-    !button.classes.includes('ant-btn-dangerous');
+    !button.classes.includes('ui-danger');
 }
 
 async function surfaceCounts(page: Page): Promise<SurfaceCounts> {
   return page.evaluate(() => {
-    const drawers = Array.from(document.querySelectorAll('.ant-drawer')).filter((element) => {
+    const drawers = Array.from(document.querySelectorAll('[data-ui=drawer]')).filter((element) => {
       if (!(element instanceof HTMLElement)) return false;
       const style = window.getComputedStyle(element);
       return style.display !== 'none' &&
         style.visibility !== 'hidden' &&
         Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
     }).length;
-    const modals = Array.from(document.querySelectorAll('.ant-modal')).filter((element) => {
+    const modals = Array.from(document.querySelectorAll('[data-ui=modal]')).filter((element) => {
       if (!(element instanceof HTMLElement)) return false;
       const style = window.getComputedStyle(element);
       return style.display !== 'none' &&
         style.visibility !== 'hidden' &&
         Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
     }).length;
-    const popovers = Array.from(document.querySelectorAll('.ant-popover:not(.ant-popover-hidden)')).filter((element) => {
+    const popovers = Array.from(document.querySelectorAll('[data-ui=popover]')).filter((element) => {
       if (!(element instanceof HTMLElement)) return false;
       const style = window.getComputedStyle(element);
       return style.display !== 'none' &&
@@ -2350,8 +2354,8 @@ function recordNewSurfacesFromSignals(before: InteractionSignal, after: Interact
 
 async function closeTransientSurfaces(page: Page, config: Config, visit?: InteractionVisit): Promise<void> {
   for (let attempt = 0; attempt < 5 && await hasOpenSurfaces(page); attempt += 1) {
-    const closeButtons = (await collectElements(page, '.ant-modal-confirm-btns .ant-btn-default, .ant-modal-close, .ant-drawer-close, .ant-popover .ant-btn-default', 'overlay'))
-      .filter((button) => /^(cancel|close|no)$/i.test(elementLabel(button)) || button.classes.includes('ant-modal-close') || button.classes.includes('ant-drawer-close'));
+    const closeButtons = (await collectElements(page, '[data-ui=modal-footer] [data-ui=button][data-type=default], [data-ui=modal-close] button, [data-ui=drawer-close] button, [data-ui=popover] [data-ui=button][data-type=default]', 'overlay'))
+      .filter((button) => /^(cancel|close|no)$/i.test(elementLabel(button)) || button.classes.includes('ui-close'));
     if (closeButtons.length === 0) {
       await page.keyboard.press('Escape').catch(() => undefined);
       await page.mouse.click(4, 4).catch(() => undefined);

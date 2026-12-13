@@ -22,7 +22,7 @@ if (out)
             await page.locator('.whatsapp-web-mode-button').click();
             // The portal is replaced while the floating toolbar settles after a resize. Hit-test and click the same row.
             await page.waitForFunction(label => {
-                const menu = '.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"]';
+                const menu = '[data-ui=dropdown] [role="menuitem"]';
                 const item = [...document.querySelectorAll(menu)].find(item => item.getClientRects().length
                     && item.querySelector('.whatsapp-web-mode-menu-item strong')?.textContent === label);
                 if (!item || item.getAttribute('aria-disabled') === 'true') return false;
@@ -35,7 +35,7 @@ if (out)
                 const state = await page.evaluate(() => ({ viewport: [innerWidth, innerHeight],
                     triggers: [...document.querySelectorAll('.whatsapp-web-mode-button')]
                         .filter(button => button.getClientRects().length).map(button => button.getAttribute('aria-label')),
-                    options: [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .whatsapp-web-mode-menu-item strong')]
+                    options: [...document.querySelectorAll('[data-ui=dropdown] .whatsapp-web-mode-menu-item strong')]
                         .filter(option => option.getClientRects().length).map(option => option.textContent) }));
                 throw new Error(`Could not select ${label} in workspace: ${JSON.stringify(state)}`, { cause: error });
             });
@@ -65,9 +65,9 @@ if (out)
                 const menus = await page.$$eval('.operator-mobile-nav .workspace-navigation a', items => items.map(item => item.textContent.trim()));
                 assert.deepEqual(menus, defaultOrder);
                 assert.equal(await page.$$('.operator-mobile-nav .workspace-drag-handle').then(handles => handles.length), menus.length);
-                await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(node => node.getBoundingClientRect().x >= -0.1));
-                await page.tap('.operator-mobile-nav .ant-drawer-close');
-                await page.waitForSelector('.ant-drawer-mask', { hidden: true });
+                await page.waitForFunction(() => [...document.querySelectorAll('[data-ui=drawer] [data-ui=drawer]')].some(node => node.getBoundingClientRect().x >= -0.1));
+                await page.tap('.operator-mobile-nav [data-ui=drawer-close] button');
+                await page.waitForSelector('.ui-backdrop', { hidden: true });
                 const layout = await page.evaluate(() => ({
                     header: document.querySelector('.operator-header').getBoundingClientRect().height,
                     tooltips: [...document.querySelectorAll('[role="tooltip"]')].filter(n => n.getBoundingClientRect().height && getComputedStyle(n).visibility !== 'hidden').length

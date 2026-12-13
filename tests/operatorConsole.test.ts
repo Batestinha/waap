@@ -3768,20 +3768,14 @@ describe('operator console', () => {
     expect(css).toContain('.resource-list');
     expect(css).toContain('.resource-cell-code');
     expect(css).toContain('overflow-wrap: anywhere;');
-    expect(css).toContain('.ant-drawer-content-wrapper');
     expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
     expect(css).toContain('background: var(--m-bg) !important;');
-    expect(css).toContain('.ant-drawer-content');
-    expect(css).toContain('.ant-menu-dark');
     expect(css).toContain('.resource-list-item');
-    expect(css).toContain('.operator-sider .ant-layout-sider-children');
     expect(css).toContain('height: 100vh;');
     expect(css).toContain('.operator-workbench-rail');
     // #372 (12-10): the workbench rail sits below the header, whatever its height.
     expect(css).toContain('max-height: calc(100vh - var(--operator-header-height, 64px) - 40px);');
     expect(css).toContain('overscroll-behavior: contain;');
-    expect(css).toContain('.operator-nav-menu.ant-menu-inline .ant-menu-submenu-title .ant-menu-submenu-arrow');
-    expect(css).toContain('padding-inline-end: 44px !important;');
     expect(app).not.toContain('className="data-table"');
   });
 

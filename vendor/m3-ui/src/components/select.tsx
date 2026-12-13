@@ -137,7 +137,7 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
         <div className="px-3 py-2 text-body-md text-on-surface-variant">{loading ? "Loading…" : notFoundContent ?? "No matches"}</div>
       ) : (
         listItems.map((option, index) => (
-          <Combobox.Item key={String(option.value)} value={option.value} disabled={option.disabled || (multiple && maxCount !== undefined && selectedValues.length >= maxCount && !selectedValues.includes(option.value))}
+          <Combobox.Item data-ui="select-option" key={String(option.value)} value={option.value} disabled={option.disabled || (multiple && maxCount !== undefined && selectedValues.length >= maxCount && !selectedValues.includes(option.value))}
             className="ui-menu-item" title={option.title}>
             <span className="min-w-0 flex-1 truncate">{optionRender ? optionRender({ data: option, label: option.label, value: option.value }, { index }) : option.label ?? String(option.value)}</span>
             <Combobox.ItemIndicator className="text-primary [&_svg]:size-[18px]"><Check aria-hidden /></Combobox.ItemIndicator>
@@ -202,6 +202,7 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
         ) : null}
         {searchable ? (
           <Combobox.Input
+            data-ui="select-input"
             autoFocus={autoFocus}
             id={id}
             aria-label={control["aria-label"]}

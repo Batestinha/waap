@@ -23,10 +23,9 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.20.0190609af2ce.tgz`, built from Platform
-`716fa5a8` (merge of platform #117) (the shared chat list: the
-operator's Chats composer and the members' archive draw the same rows; see
-Archive UI 0.1.20 below).
+Current: `topomare-archive-ui-0.1.21.4055b6db706e.tgz`, built from Platform
+`61cc02a0` (platform #119: archive-ui on the shared `@m3/ui` kit instead of
+antd; WABP vendors the kit in `vendor/m3-ui`).
 
 SHA-256: `0190609af2ce7a31bb6ee211c38bc971b0ebfccd2b3a5eba99f50048e2e784ed`.
 

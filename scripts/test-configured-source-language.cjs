@@ -10,15 +10,17 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-source-
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.setRequestInterception(true);
-    page.on('request', request => void request.respond(new URL(request.url()).pathname === '/client.js'
+    const css = require('../tests/fixtures/consoleCss.cjs').consoleCss();
+    page.on('request', request => { const pathname = new URL(request.url()).pathname; void request.respond(pathname === '/client.js'
       ? { contentType: 'application/javascript', body: fs.readFileSync(path.join(root, 'client.js')) }
-      : { contentType: 'text/html', body: '<!doctype html><div id="root"></div><script src="/client.js"></script>' }));
+      : pathname === '/client.css' ? { contentType: 'text/css', body: css }
+      : { contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client.js"></script>' }); });
     await page.goto('http://127.0.0.1:18766', { waitUntil: 'networkidle0' });
     await page.waitForSelector('[aria-label="Original language"]');
     const original = await page.$eval('textarea', node => node.value);
     async function chooseFrench() {
       await page.click('[aria-label="Original language"]');
-      const option = '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="French (fr)"]';
+      const option = '[data-ui=select-menu] [data-ui=select-option][title="French (fr)"]';
       await page.locator(option).click();
     }
     await page.evaluate(() => { fixture.fail = true; });
@@ -38,10 +40,10 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-source-
     assert.equal(request.value, original);
     assert.equal(request.expectedValue, original);
     assert.equal(await page.evaluate(() => document.body.textContent.includes('The community uses your original wording unchanged.')), true);
-    await page.click('.ant-collapse-header');
-    assert.equal(await page.$eval('[aria-label="Translation preview language"]', node => node.closest('.ant-select').textContent.includes('English')), true);
+    await page.click('[data-ui=collapse-header]');
+    assert.equal(await page.$eval('[aria-label="Translation preview language"]', node => node.closest('[data-ui=select]').textContent.includes('English')), true);
     await page.type('textarea', ' draft');
-    assert.equal(await page.$eval('[aria-label="Original language"]', node => node.closest('.ant-select').classList.contains('ant-select-disabled')), true);
+    assert.equal(await page.$eval('[aria-label="Original language"]', node => node.closest('[data-ui=select]').hasAttribute('data-disabled')), true);
     assert.deepEqual(errors, []);
     console.log('PASS: original language correction, unchanged source, preview, failed save, stable field guard, and draft protection');
   } finally {

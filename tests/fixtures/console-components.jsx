@@ -1,7 +1,7 @@
 // Real components in isolation for flows opened from secondary pages.
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
-import { ConfigProvider, App, Space } from 'antd';
+import { ConfigProvider, App, Space } from '@m3/ui';
 import { consoleTheme } from '../../src/platform/operatorConsole/client/src/app/consoleTheme';
 import { LoginPage } from '../../src/platform/operatorConsole/client/src/pages/LoginPage';
 import { AccountPlacementBlock } from '../../src/platform/operatorConsole/client/src/pages/primaryDevice/PlacementSection';

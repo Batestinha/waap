@@ -59,7 +59,7 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
         value={value ?? (rest.value === null ? "" : undefined)}
       />
       {allowClear && value ? (
-        <button type="button" aria-label="Clear" tabIndex={-1} className="flex shrink-0 text-on-surface-variant [&_svg]:size-4"
+        <button type="button" data-ui="input-clear" aria-label="Clear" tabIndex={-1} className="flex shrink-0 text-on-surface-variant [&_svg]:size-4"
           onClick={() => { if (inner.current) { setNativeValue(inner.current, ""); inner.current.focus(); } }}>
           <X aria-hidden />
         </button>

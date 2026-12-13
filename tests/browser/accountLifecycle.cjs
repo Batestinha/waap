@@ -99,7 +99,7 @@ const start = async () => {
         assert.equal(new URL(page.url()).searchParams.get('account'),account.whatsAppAccountId);
         assert(!requests.some(r=>r.path.endsWith('/fixture-session/link')));
         await click('button','Link with the primary device');
-        await wait('.ant-alert','linked WhatsApp Web');
+        await wait('[data-ui=alert]','linked WhatsApp Web');
         const recovery=requests.find(r=>r.method==='POST' && r.path==='/api/v1/primary-device/workspace-link');
         assert.deepEqual(JSON.parse(recovery.body),{whatsAppSessionId:'fixture-session'});
         await accountOverview();

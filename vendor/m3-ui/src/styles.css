@@ -78,6 +78,12 @@
 }
 
 @layer base {
+  /* Tailwind's preflight makes svg and img blocks; the apps' markup expects them inline, as browsers draw them. */
+  svg,
+  img {
+    display: inline;
+    vertical-align: -0.125em;
+  }
   [data-ui] *,
   [data-ui] {
     transition: none !important;

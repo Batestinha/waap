@@ -1,7 +1,7 @@
 // Offline screenshots of the Chats composer (USER 12-11). Sample data only (invented names); no server, no WhatsApp.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { App, ConfigProvider } from 'antd';
+import { App, ConfigProvider } from '@m3/ui';
 import { consoleTheme } from '../../src/platform/operatorConsole/client/src/app/consoleTheme';
 import { WhatsAppWebOverlayProvider } from '../../src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';

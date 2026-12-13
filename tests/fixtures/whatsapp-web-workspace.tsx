@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { App, ConfigProvider, theme } from 'antd';
+import { App, ConfigProvider, theme } from '@m3/ui';
 import { BrowserRouter, Routes, Route, Link, useNavigate } from 'react-router-dom';
 import { AccountContextProvider } from '../../src/platform/operatorConsole/client/src/app/AccountContext';
 import { OperatorLayout } from '../../src/platform/operatorConsole/client/src/layout/OperatorLayout';

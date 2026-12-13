@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,7 +61,7 @@ async function main() {
     }> = {
         '/client.js': { contentType: 'application/javascript', body: fs.readFileSync(path.join(root, 'client.js')) },
         '/fixture.js': { contentType: 'application/javascript', body: fixture },
-        '/client.css': { contentType: 'text/css', body: fs.readFileSync('src/platform/operatorConsole/client/src/styles.css') }
+        '/client.css': { contentType: 'text/css', body: execFileSync(process.execPath, ['scripts/console-css.mjs'], { maxBuffer: 64 * 1024 * 1024 }) }
     };
     await client.setRequestInterception(true);
     client.on('request', request => { void request.respond({ status: 200, ...(assets[new URL(request.url()).pathname] ?? { contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/fixture.js"></script><script src="/client.js"></script>' }) }); });

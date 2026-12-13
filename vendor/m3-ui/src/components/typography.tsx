@@ -96,7 +96,7 @@ function Text(props: TextProps) {
   const { children, className: own, title, ...rest } = strip(props);
   const ellipsisTitle = props.ellipsis && title === undefined ? textContent(children) : title;
   return (
-    <span data-ui="text" title={ellipsisTitle} className={cn("text-body-md", className, own)} {...rest}>
+    <span data-ui="text" data-type={props.type} title={ellipsisTitle} className={cn("text-body-md", className, own)} {...rest}>
       {content}
       {copyNode(props.copyable, children)}
     </span>

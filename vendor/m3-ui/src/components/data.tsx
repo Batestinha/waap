@@ -36,7 +36,7 @@ export function Card({ title, extra, size, hoverable, loading, bordered = true, 
       {cover}
       {title || extra ? (
         <div className={cn("flex min-h-12 items-center gap-3", small ? "px-3 pt-3" : "px-4 pt-4")} style={styles?.header}>
-          {title ? <div className={cn("min-w-0 flex-1", small ? "text-title-sm font-medium" : "text-title-md font-medium")}>{title}</div> : <span className="flex-1" />}
+          {title ? <div data-ui="card-title" className={cn("min-w-0 flex-1", small ? "text-title-sm font-medium" : "text-title-md font-medium")}>{title}</div> : <span className="flex-1" />}
           {extra ? <div className="flex shrink-0 items-center gap-2">{extra}</div> : null}
         </div>
       ) : null}
@@ -162,7 +162,7 @@ function DescriptionsRoot({ items, column = 3, size, bordered, title, layout = "
             className={cn("flex min-w-0 gap-2", layout === "vertical" ? "flex-col gap-0.5" : "flex-row max-sm:flex-col max-sm:gap-0.5", bordered && "border-b border-outline-variant px-3 py-2")}
             style={{ gridColumn: `span ${Math.min(entry.span ?? 1, cols)} / span ${Math.min(entry.span ?? 1, cols)}` }}
           >
-            <dt className={cn("shrink-0 text-body-md text-on-surface-variant", layout === "horizontal" && "after:content-[':'] max-sm:after:content-['']")}>{entry.label}</dt>
+            <dt data-ui="descriptions-label" className={cn("shrink-0 text-body-md text-on-surface-variant", layout === "horizontal" && "after:content-[':'] max-sm:after:content-['']")}>{entry.label}</dt>
             <dd className="m-0 min-w-0 break-words text-body-md text-on-surface">{entry.children}</dd>
           </div>
         ))}
@@ -213,6 +213,7 @@ export function Collapse({ items = [], activeKey, defaultActiveKey, onChange, ac
             <div className={cn("flex items-center gap-2", small ? "min-h-10 px-3" : "min-h-12 px-4", ghost && "px-0")}>
               <button
                 type="button"
+                data-ui="collapse-header"
                 aria-expanded={isOpen}
                 aria-controls={panelId}
                 disabled={disabled}
@@ -226,7 +227,7 @@ export function Collapse({ items = [], activeKey, defaultActiveKey, onChange, ac
               {item.extra ? <div className="shrink-0">{item.extra}</div> : null}
             </div>
             {isOpen || (!destroy && item.forceRender) ? (
-              <div id={panelId} hidden={!isOpen} className={cn(small ? "px-3 pb-3" : "px-4 pb-4", ghost && "px-0")}>{item.children}</div>
+              <div data-ui="collapse-panel" id={panelId} hidden={!isOpen} className={cn(small ? "px-3 pb-3" : "px-4 pb-4", ghost && "px-0")}>{item.children}</div>
             ) : null}
           </div>
         );
@@ -270,6 +271,7 @@ export function Tabs({ items = [], activeKey, defaultActiveKey, onChange, size, 
                 key={tab.key}
                 type="button"
                 role="tab"
+                data-ui="tab"
                 id={`${baseId}-tab-${tab.key}`}
                 aria-selected={selected}
                 aria-controls={`${baseId}-panel-${tab.key}`}
@@ -298,7 +300,7 @@ export function Tabs({ items = [], activeKey, defaultActiveKey, onChange, size, 
           const selected = tab.key === current;
           if (!selected && (destroy || !tab.forceRender)) return null;
           return (
-            <div key={tab.key} role="tabpanel" id={`${baseId}-panel-${tab.key}`} aria-labelledby={`${baseId}-tab-${tab.key}`} hidden={!selected}>
+            <div key={tab.key} data-ui="tab-panel" role="tabpanel" id={`${baseId}-panel-${tab.key}`} aria-labelledby={`${baseId}-tab-${tab.key}`} hidden={!selected}>
               {tab.children}
             </div>
           );
@@ -345,7 +347,7 @@ export function Pagination({ current, defaultCurrent = 1, pageSize = 10, total =
         <button key={n} type="button" aria-current={n === page ? "page" : undefined} disabled={disabled}
           className={cn(btn, n === page && "bg-primary-container text-on-primary-container")} onClick={() => go(n)}>{n}</button>
       ))}
-      <button type="button" aria-label="Next page" className={btn} disabled={disabled || page >= pages} onClick={() => go(page + 1)}><ChevronRight aria-hidden className="size-[18px]" /></button>
+      <button type="button" data-ui="pagination-next" aria-label="Next page" className={btn} disabled={disabled || page >= pages} onClick={() => go(page + 1)}><ChevronRight aria-hidden className="size-[18px]" /></button>
       {showSizeChanger ? (
         <select aria-label="Page size" className="ms-2 h-8 rounded-xs border border-outline bg-transparent px-2 text-body-md text-on-surface" value={pageSize} disabled={disabled}
           onChange={(e) => go(1, Number(e.target.value))}>
@@ -689,6 +691,7 @@ export function Menu({ items = [], selectedKeys = [], openKeys, defaultOpenKeys,
         <button
           type="button"
           role="menuitem"
+          data-ui="menu-item"
           title={inlineCollapsed ? (typeof item.label === "string" ? item.label : item.title) : item.title}
           aria-current={selected ? "page" : undefined}
           aria-expanded={hasChildren ? isOpen : undefined}

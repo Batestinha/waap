@@ -207,8 +207,8 @@ function AddExitModal(props: { exits: ExitsView; onClose: () => void; answered: 
           void file.text().then((text) => form.setFieldsValue({ config: text, ...(form.getFieldValue('name') ? {} : { name: file.name.replace(/\.conf$/i, '').slice(0, 64) }) }));
           return false;
         }}>
-        <p className="ant-upload-drag-icon"><UploadIcon size={22} /></p>
-        <p className="ant-upload-text">Drop a .conf file here, or click to choose one</p>
+        <p className="m-0 flex justify-center text-primary"><UploadIcon size={22} /></p>
+        <p className="m-0 mt-2 text-body-md">Drop a .conf file here, or click to choose one</p>
       </Upload.Dragger>
     </Form>
   </Modal>;

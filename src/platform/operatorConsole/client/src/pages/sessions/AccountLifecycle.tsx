@@ -1,7 +1,7 @@
 import { Alert, Button, Input, Space, Typography } from '@m3/ui';
 import { Cable, ChevronRight, Monitor, Phone, Smartphone } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { accountNavigationParams } from '../../app/accountSelection';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
@@ -78,6 +78,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
   const numbers = useOptionalPageData<NumberInventory>('/api/v1/dovecote/inventory', refreshKey, onAuthLost);
   const phone = useOptionalPageData<PhoneInventory>('/api/v1/primary-device/inventory', refreshKey, onAuthLost);
   const [query, setQuery] = useState('');
+  const navigate = useNavigate();
   const term = query.trim().toLowerCase();
   const visible = props.accounts.filter(account => [account.displayLabel, account.id, account.whatsAppAccountPhoneNumber, account.whatsAppAccountFormattedPhoneNumber]
     .some(text => text?.toLowerCase().includes(term)));
@@ -87,7 +88,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
   const free = pool.filter(slot => slot.takesAccount).length;
   return <>
     <Section title={props.named ? 'Account lifecycle' : 'Accounts'} actions={props.named ? undefined :
-      <Link className="ant-btn ant-btn-primary" to={withQueryParams(page.path, { connect: 'external' })}>Connect account</Link>}>
+      <Button type="primary" onClick={() => navigate(withQueryParams(page.path, { connect: 'external' }))}>Connect account</Button>}>
       {!props.named && props.accounts.length > 1 ? <Input.Search allowClear aria-label="Find an account" placeholder="Find an account by name or number"
         value={query} onChange={event => setQuery(event.target.value)} /> : null}
       {numbers.error ? <Alert type="warning" message="Number inventory unavailable" description={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
