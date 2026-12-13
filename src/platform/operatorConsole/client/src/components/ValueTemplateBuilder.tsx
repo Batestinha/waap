@@ -72,7 +72,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const issues = validateValueTemplate(props.value, definition);
   if (props.maxLength !== undefined && props.value.length > props.maxLength) issues.push({ message: `Template must be ${props.maxLength} characters or fewer.` });
   const conditions = useMemo(() => { try { return listValueTemplateConditions(props.value); } catch { return []; } }, [props.value]);
-  const blocks = useMemo(() => { try { return templateConditionRanges(props.value); } catch { return []; } }, [props.value]);
+  const blocks = useMemo(() => { try { return templateConditionRanges(props.value); } catch { return undefined; } }, [props.value]);
   const used = new Set(conditions.flatMap(condition => predicateFields(condition.predicate)));
   const displayValues: Record<string, string | undefined> = {};
   const conditionValues: Record<string, TemplateScalar | undefined> = {};
@@ -153,12 +153,12 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
   }}>
     <Typography.Text strong>{props.label}</Typography.Text>
-    {!rawText && blocks.length ? <ConditionalTemplateEditor label={props.label} source={props.value} blocks={blocks}
+    {!rawText && blocks?.length ? <ConditionalTemplateEditor label={props.label} source={props.value} blocks={blocks}
       fields={fields} mentions={props.mentions} disabled={Boolean(props.disabled)} chips={chips} editor={editor}
       onChange={props.onChange} onCommit={commit} />
       : <TemplateMentionEditor label={props.label} value={props.value} onChange={props.onChange} onCommit={commit} handleRef={editor}
         mentions={props.mentions} multiline={props.multiline} disabled={Boolean(props.disabled)} placeholder={props.placeholder}
-        chips={rawText ? undefined : chips} />}
+        chips={rawText || !blocks ? undefined : chips} />}
     <div className="guided-token-palette">
       {foldPalette ? <Button size="small" icon={<Braces size={14} />} aria-expanded={paletteOpen} disabled={Boolean(props.disabled)}
         onMouseDown={event => event.preventDefault()} onClick={() => setPaletteOpen(!paletteOpen)}>{paletteOpen ? 'Hide fields' : `Insert a field (${paletteCount})`}</Button> : fieldButtons}

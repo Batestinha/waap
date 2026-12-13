@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteIcon from '@mui/icons-material/Delete';
-import { Alert, App, Badge, Button, Checkbox, Popconfirm, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
+import { Alert, App, Badge, Button, Checkbox, Modal, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Clock, CornerDownRight, GitBranch, ListChecks, Lock, Plus, SkipForward, Trash2, X } from 'lucide-react';
 import { evaluateTemplatePredicate, parseTemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import { useInRouterContext } from 'react-router-dom';
@@ -13,6 +13,8 @@ import {
   type StructuredStepBuiltIn, type StructuredStepBuiltIns, type StructuredTimeline
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { SampleEventBar } from './sampleEvent';
+import { ConversationPreview } from './conversationPreview';
+import { endpointUrl } from './endpoints';
 import { TemplateSampleContext } from '../../components/ValueTemplateBuilder';
 import { ConfiguredTextContext } from '../../components/ConfiguredTextContext';
 import {
@@ -481,6 +483,11 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
   const pages = view.pages;
   const [activePageId, setActivePageId] = useState(pages?.[0]?.id);
   const activePage = pages?.find(page => page.id === activePageId) ?? pages?.[0];
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const previewEndpoint = activePage?.preview && editorContext
+    ? endpointUrl(editorContext.endpoints[activePage.preview], editorContext.builder.context)
+    : null;
+  const showPreview = Boolean(previewEndpoint && previewOpen);
   const focus = editorContext?.focus;
   useEffect(() => {
     if (!pages) return;
@@ -508,6 +515,16 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
   const fieldProps: Omit<FieldProps, 'field'> = { value: props.item, root: props.item, saved: props.saved, onChange: props.onChange,
     textPath: [props.configPath, props.itemIndex], parentIds: [String(structuredGet(props.item, props.layout.item.idPath) ?? '')],
     savedItem: props.savedItem, onBeforeApply: props.onBeforeApply };
+  const preview = previewEndpoint ? <ConversationPreview
+    key={JSON.stringify([props.itemIndex, structuredGet(props.item, props.layout.item.idPath), previewEndpoint, activePage?.id])}
+    endpoint={previewEndpoint} mode={activePage!.id} item={props.item} active={showPreview}
+    onSelect={target => {
+      if (narrow) {
+        setPreviewOpen(false);
+        if (target.step !== undefined && props.openRow) { props.openRow(target); return; }
+      }
+      props.onSelect(target);
+    }} /> : null;
   return <TemplateSampleContext.Provider value={props.sample}>
     <div className="structured-timeline">
       {pages && activePage ? <Tabs activeKey={activePage.id} onChange={setActivePageId}
@@ -526,11 +543,18 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
           {props.panel(stage.panel)}
         </div>)}
       </section> : null}
-      {activePage?.presentation === 'form' ? null : <><SampleEventBar key={JSON.stringify([props.itemIndex, structuredGet(props.item, props.layout.item.idPath)])}
+      {activePage?.presentation === 'form' ? null : <>
+      {!showPreview ? <SampleEventBar key={JSON.stringify([props.itemIndex, structuredGet(props.item, props.layout.item.idPath)])}
         variables={sampleVariables} questions={() => sampleQuestions(stages, props.item, sampleVariables, props.sample)} sample={props.sample} onChange={props.onSample}
-        refreshing={props.refreshingSample} pendingSample={props.pendingSample} />
+        refreshing={props.refreshingSample} pendingSample={props.pendingSample} /> : null}
       <div className={`structured-timeline-split${narrow ? ' is-narrow' : ''}`}>
         <div className="structured-timeline-column">
+          {previewEndpoint ? <Segmented aria-label="Conversation view" options={['Timeline', 'Preview']}
+            value={showPreview ? 'Preview' : 'Timeline'} onChange={value => setPreviewOpen(value === 'Preview')} /> : null}
+          {preview && narrow ? <Modal title="Preview conversation" open={showPreview} footer={null} forceRender
+            rootClassName="conversation-preview-modal" onCancel={() => setPreviewOpen(false)}>{preview}</Modal> : null}
+          {preview && !narrow ? <div hidden={!showPreview}>{preview}</div> : null}
+          <div hidden={showPreview && !narrow}>
           {timelines.map((timeline) => <section key={timeline.id} className="structured-timeline-group" aria-label={timeline.title || undefined}>
             {timeline.title ? <header className="structured-timeline-group-head">
               <Typography.Title level={5}>{timeline.title}</Typography.Title>
@@ -546,6 +570,7 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
               </li>)}
             </ol>
           </section>)}
+          </div>
         </div>
         {narrow || !editor ? null : <section className="structured-timeline-editor" aria-label="Edit">{editor}</section>}
       </div></>}

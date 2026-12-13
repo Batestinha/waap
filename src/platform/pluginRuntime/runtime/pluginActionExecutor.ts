@@ -1564,6 +1564,10 @@ export class PluginActionExecutor {
   }
 
   private auditAction(action: PluginAction): unknown {
+    if (action.type === 'group.setDescription' && action.expectedDescriptionSha256 !== undefined) {
+      return { type: action.type, groupWid: action.groupWid, reason: action.reason,
+        expectedDescriptionSha256: action.expectedDescriptionSha256, descriptionLength: [...action.description].length };
+    }
     // Audit rows say how many cards were sent, never whose numbers.
     if (action.type === 'message.sendContacts') {
       return {

@@ -243,6 +243,7 @@ export interface StructuredTimelinePage {
   settings: number[];
   stages: string[];
   presentation: 'timeline' | 'form';
+  preview?: string | undefined;
 }
 
 export type StructuredView = { kind: 'form'; sections: StructuredSection[] }
@@ -609,7 +610,7 @@ function checkVariablesList(layout: StructuredListLayout): void {
   }
 }
 
-function timelinePages(raw: unknown, settings: StructuredSection[], stages: StructuredStage[]): StructuredTimelinePage[] {
+function timelinePages(raw: unknown, settings: StructuredSection[], stages: StructuredStage[], endpoints: ReadonlySet<string>): StructuredTimelinePage[] {
   const usedSections = new Set<number>();
   const usedStages = new Set<string>();
   const usedIds = new Set<string>();
@@ -636,7 +637,9 @@ function timelinePages(raw: unknown, settings: StructuredSection[], stages: Stru
       return match.id;
     });
     if (!pageSettings.length && !pageStages.length) throw new LayoutError(`${where} must contain settings or stages`);
-    return { id: page.id, title: text(page.title, `${where}.title`), settings: pageSettings, stages: pageStages, presentation };
+    const preview = page.preview === undefined ? undefined : endpointKey(page.preview, `${where}.preview`, endpoints);
+    if (preview && presentation !== 'timeline') throw new LayoutError(`${where}.preview requires a timeline`);
+    return { id: page.id, title: text(page.title, `${where}.title`), settings: pageSettings, stages: pageStages, presentation, ...(preview ? { preview } : {}) };
   });
   if (usedSections.size !== settings.length || usedStages.size !== stages.length) throw new LayoutError('Every setting and stage must belong to a page');
   return pages;
@@ -676,7 +679,7 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
       ids.add(entry.id);
     }
     checkStepBuiltIns(timelines);
-    const pages = view.pages === undefined ? undefined : timelinePages(view.pages, settings, stages);
+    const pages = view.pages === undefined ? undefined : timelinePages(view.pages, settings, stages, endpoints);
     const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, ...(value.draftSamples === true ? { draftSamples: true } : {}), item: layoutItem, sections: [], view: { kind: 'timeline', stages, settings, timelines, ...(pages ? { pages } : {}) } };
     checkVariablesList(layout);
     return { ok: true, layout };
