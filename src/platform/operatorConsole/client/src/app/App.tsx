@@ -271,7 +271,7 @@ function OperatorConsoleApp(): ReactElement {
             <Routes>
               <Route path="/" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
               <Route path="/login" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
-              <Route path="*" element={<PageRouter canAggregate={session?.permissions.full === true} manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={accountRuntimeSelection} onAuthLost={onAuthLost} />} />
+              <Route path="*" element={<PageRouter reloadManifest={reloadBootstrap} canAggregate={session?.permissions.full === true} manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={accountRuntimeSelection} onAuthLost={onAuthLost} />} />
             </Routes>
           </WhatsAppWebOverlayProvider>
         </OperatorLayout>}

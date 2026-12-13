@@ -1,5 +1,8 @@
 import type { ReactElement } from 'react';
-import { Button, Typography } from 'antd';
+import { installedPluginsPath as PLUGINS_PATH } from '../../../../pluginNavigation';
+import { PluginRuntimeActivationPanel } from '../plugins/PluginsPage';
+import type { PluginStoreResponse } from '../../types';
+import { Button, Collapse, Typography } from 'antd';
 import { Activity, AlertTriangle, Bell, Database, Puzzle, RefreshCw, Server, Smartphone, Unplug } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
@@ -15,7 +18,10 @@ import type {
 const ATTENTION_PATH = '/operator-console/notifications';
 const ACTIVITY_PATH = '/operations/activity';
 const CONNECTIONS_PATH = '/platform/whatsapp-accounts-providers';
-const PLUGINS_PATH = '/plugins/wabs';
+function PluginRuntimeStatus(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'>) {
+  const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
+  return <AsyncBoundary state={store}>{data => <PluginRuntimeActivationPanel summary={data.runtimeActivation} />}</AsyncBoundary>;
+}
 
 export function OverviewPage(props: RoutedPageProps): ReactElement {
   const state = usePageData<OperatorConsoleOverviewState>(props.page.apiPath, props.refreshKey, props.onAuthLost);
@@ -23,7 +29,7 @@ export function OverviewPage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={state}>
       {(data) => (
         <OverviewContent
-          data={data}
+          data={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
           reload={() => {
             state.reload();
             void props.runtimeContext.reload();
@@ -42,7 +48,7 @@ function overallLabel(status: OperatorConsoleOverviewState['overallStatus']): st
   return status === 'ok' ? 'Everything is working' : status === 'critical' ? 'Something is down' : status === 'warning' ? 'Something needs attention' : 'Checking';
 }
 
-function OverviewContent(props: { data: OperatorConsoleOverviewState; reload: () => void }): ReactElement {
+function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & { data: OperatorConsoleOverviewState; reload: () => void }): ReactElement {
   const { data } = props;
   const summary = data.summary;
   const database = data.health.database;
@@ -82,6 +88,8 @@ function OverviewContent(props: { data: OperatorConsoleOverviewState; reload: ()
       </MetricGrid>
       <OverviewRuntimes runtimes={data.runtimes} reload={props.reload} />
       <OverviewPlugins data={data} />
+      <Collapse destroyOnHidden items={[{key:'runtime', label:'Plugin runtime status',
+        children:<PluginRuntimeStatus refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />}]} />
     </div>
   );
 }

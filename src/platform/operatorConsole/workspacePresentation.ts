@@ -3,7 +3,7 @@ import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorCo
 const workspaces = {
   whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'whatsapp', order: 10 },
   bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
-  plugins: { id: 'plugins', label: 'Plugins', icon: 'extension', order: 30 },
+  plugins: { id: 'plugins', label: 'WABS', icon: 'extension', order: 30 },
   accounts: { id: 'accounts', label: 'Accounts & Devices', icon: 'devices', order: 40 },
   nativeUi: { id: 'native-ui', label: 'Native UI', icon: 'whatsapp-qr', order: 50 },
   platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 60 },
@@ -19,7 +19,8 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   units: { workspace: 'whatsapp', label: 'Communities & groups', order: 12 },
   'access-permissions': { workspace: 'whatsapp', label: 'People', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
-  'plugin-catalog': { workspace: 'plugins', label: 'Library & WABS', order: 20 },
+  'plugin-catalog': { workspace: 'plugins', label: 'WABS', order: 20 },
+  'installed-plugins': { workspace: 'platform', label: 'Plugins', order: 30 },
   'group-control-traffic': { workspace: 'accounts', label: 'Delivery', order: 30 },
   'ai-routing': { workspace: 'platform', label: 'AI Routing', order: 31.5 },
   'platform-language': { workspace: 'accounts', label: 'Language', order: 31 },
@@ -43,7 +44,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   const presented = module.pages.map(page => {
     const presentation = pages[page.id];
     if (!presentation) return module.id.startsWith('plugin:')
-      ? { ...page, workspace: workspaces.plugins, navHidden: true, ...(page.renderer === 'pluginTool' ? {} : { contextPicker: 'account' as const }) } : page;
+      ? { ...page, workspace: workspaces.bots, navHidden: true, navParentId: 'scopes', ...(page.renderer === 'pluginTool' ? {} : { contextPicker: 'account' as const }) } : page;
     const { navGroup: _group, navSection: _section, navParentId: _parent, ...rest } = page;
     return { ...rest, workspace: workspaces[presentation.workspace], navLabel: presentation.label,
       order: presentation.order, defaultPage: presentation.home ?? false,
@@ -77,7 +78,6 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         rendererOptions: { ...page.rendererOptions, sharedSettingsPath: '/settings/bot-profiles', rosterPath: '/bot/crews',
           conversationFilters: [{ id: 'all', label: 'All' }, { id: 'people', label: 'People' }, { id: 'community', label: 'Communities' }, { id: 'standalone', label: 'Groups' }],
           conversationPanels: [{ id: 'chat', label: 'Chat', targets: ['personal', 'group', 'community'] }, { id: 'settings', label: 'Settings', targets: ['personal', 'group', 'community'] }] } } : {}),
-      ...(page.id === 'plugin-catalog' ? { title: 'Plugins' } : {})
     } satisfies OperatorConsolePageDescriptor;
   });
   const archive=presented.find(page => page.id === 'chat-archive');

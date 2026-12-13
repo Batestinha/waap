@@ -63,8 +63,8 @@ describe('machine reader plugin catalog', () => {
   ])('orders plugin cards by display name for %s', (query, expected) => {
     const plugins = catalog.map(plugin => ({ ...plugin, updateAvailable: plugin.installed }));
     usePageData.mockReturnValue({ data: { plugins }, loading: false, error: '', reload: vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`/plugins/wabs?${query}`]}>
-      <PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} />
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`${query === 'view=store' ? '/plugins/wabs' : '/platform/plugins'}?${query}`]}>
+      <PluginsPage {...props} mode={query === 'view=store' ? 'catalog' : 'installed'} page={{ ...props.page, rendererOptions: {} }} />
     </MemoryRouter>);
     expect(html).toContain(query === 'view=updates' ? 'plugin-version-list' : 'plugin-store-grid');
     expect(Array.from(html.matchAll(/<h4\b[^>]*>([^<]+)<\/h4>/g), match => match[1])).toEqual(expected);
@@ -90,8 +90,8 @@ describe('machine reader plugin catalog', () => {
     ],integrationStatus:[{...catalog[0]!.integrations![0],installed:false}],
       updateDependencyStatus:[{pluginId:'example.absent',versionRange:'^2.0.0',installed:false}]},
     loading:false,error:'',reload:vi.fn()});
-    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?plugin=example.photos&scopeId=scope-a']}>
-      <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
+    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?plugin=example.photos&scopeId=scope-a']}>
+      <PluginsPage {...props} mode="installed" page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
     for (const label of ['Plugin relationships','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
       'Publishes album dates to the calendar.','Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;scopeId=scope-a']) expect(html).toContain(label);
   });
@@ -100,18 +100,44 @@ describe('machine reader plugin catalog', () => {
     usePageData.mockImplementation((path: string) => ({ data: path.endsWith('/update-policy')
       ? { enabled: true, exemptPluginIds: ['official.community-admin'], lastRun: null } : store,
       loading: false, error: '', reload: vi.fn() }));
-    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?view=updates']}>
-      <PluginsPage {...props} page={{...props.page,rendererOptions:{updates:{policyPath:'/api/v1/plugins/update-policy',updateAllPath:'/api/v1/plugins/update-all'}}}} /></MemoryRouter>);
+    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?view=updates']}>
+      <PluginsPage {...props} mode="installed" page={{...props.page,rendererOptions:{updates:{policyPath:'/api/v1/plugins/update-policy',updateAllPath:'/api/v1/plugins/update-all'}}}} /></MemoryRouter>);
     for (const text of ['Automatic updates','Exclude from automatic updates','Review updates','Group Administration Assistant']) expect(html).toContain(text);
   });
 
-  it('keeps normal human catalog controls', () => {
+  it('opens WABS directly with a Manage link and no administration tabs', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?view=store']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
     expect(html).toContain('Group Administration Assistant');
-    expect(html).toMatch(/<a [^>]*class="plugin-open-link"[^>]*>Open<\/a>/);
+    expect(html).toMatch(/<a [^>]*class="plugin-open-link"[^>]*>Manage<\/a>/);
     expect(html).not.toMatch(/<a [^>]*class="plugin-open-link"[^>]*>\s*<button/);
     expect(html).not.toContain('View plugin');
-    expect(html).toContain('Plugin runtime status');
+    expect(html).toContain('/platform/plugins?plugin=official.community-admin');
+    for (const label of ['Plugin runtime status', 'Sources', 'Updates (', 'Installed (', 'Sideload']) expect(html).not.toContain(label);
+  });
+
+  it('only offers installation for a new WABS package', () => {
+    usePageData.mockReturnValue({ data: {plugins:catalog}, loading:false, error:'', reload:vi.fn() });
+    useOptionalPageData.mockReturnValue({ data: {plugin:catalog[2]}, loading:false, error:'', reload:vi.fn() });
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?plugin=example.calendar']}>
+      <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
+    expect(html).toContain('>Install<');
+    for (const label of ['Set trust', 'Purge data', '>Verify<', '>Update<', 'Configure in Bots']) expect(html).not.toContain(label);
+  });
+
+  it('links enabled profiles to the editor with the owning runtime, even when another bot is selected', () => {
+    usePageData.mockReturnValue({ data: {plugins:catalog}, loading:false, error:'', reload:vi.fn() });
+    useOptionalPageData.mockReturnValue({ data: {plugin:catalog[0], enabledProfiles:[
+      {id:'profile-b', name:'Bookings', botName:'Second bot', runtimeBindingId:'runtime-2'}
+    ]}, loading:false, error:'', reload:vi.fn() });
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?plugin=example.photos']}>
+      <PluginsPage {...props} mode="installed" manifest={{...props.manifest, modules:[{
+        id:'plugin:example.photos', title:'Photos', description:'', navOrder:100, permissions:[],
+        pages:[{...props.page, renderer:'pluginSettings', path:'/bot/plugins/example.photos/settings'}]
+      }]}} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
+    expect(html).toContain('/bot/plugins/example.photos/settings?runtimeBindingId=runtime-2&amp;scopeId=profile-b');
+    expect(html).toContain('Bookings · Second bot');
+    expect(html).toContain('Set trust');
+    expect(html).not.toContain('>Install<');
   });
 });

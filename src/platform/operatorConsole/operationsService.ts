@@ -1922,7 +1922,17 @@ export class OperatorConsoleOperationsService {
     if (!database.ok) {
       return { plugin: null, registryVersions: [], installation: null, packageManifest: null, enabledScopes: [], dependencyStatus: [], database };
     }
-    return this.pluginStore.getPlugin(pluginId, context);
+    const detail = await this.pluginStore.getPlugin(pluginId, context);
+    const ids = detail.enabledScopes.filter((id): id is string => typeof id === 'string');
+    const profiles = ids.length ? await this.db.botProfile.findMany({
+      where: { id: { in: ids } }, orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      select: { id: true, name: true, kind: true, account: { select: {
+        runtimeBinding: { select: { id: true, displayName: true } }
+      } } }
+    }) : [];
+    return { ...detail, enabledProfiles: profiles.map(({ account, ...profile }) => ({
+      ...profile, runtimeBindingId: account.runtimeBinding?.id, botName: account.runtimeBinding?.displayName
+    })) };
   }
 
   async pluginRegistrySources() {

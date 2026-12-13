@@ -272,6 +272,7 @@ describe('operator console', () => {
       'access-administration',
       'person-access',
       'plugin-catalog',
+      'installed-plugins',
     ]);
     const settingsPages = manifest.modules.flatMap(module => module.pages);
     expect(settingsPages.find(page => page.id === 'scopes')).toMatchObject({
@@ -314,15 +315,18 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('app-bootstrap');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('database-settings');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
-      title: 'Plugins',
-      description: 'WhatsApp Bot Store. Discover, inspect, install and update plugins, and manage other plugin sources.',
+      title: 'WABS',
+      description: 'WhatsApp Bot Store. Discover and install plugins.',
       apiPath: '/api/v1/plugin-store',
       path: '/plugins/wabs',
-      workspace: { label: 'Plugins' },
+      workspace: { id: 'plugins', label: 'WABS' },
       order: 20
     });
     expect(manifest.modules.flatMap((module) => module.pages).flatMap((page) => page.navGroup ? [page.navGroup.label] : [])).not.toContain('Plugins');
-    expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('plugin-management');
+    expect(settingsPages.find(page => page.id === 'installed-plugins')).toMatchObject({
+      workspace: { id: 'installation', label: 'Platform' }, navLabel: 'Plugins', path: '/platform/plugins',
+      rendererOptions: { installed: true }
+    });
 
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('console-auth-token');
@@ -345,7 +349,7 @@ describe('operator console', () => {
       .flatMap(page => !page.navHidden && page.workspace ? [page.workspace] : [])
       .sort((a, b) => a.order - b.order);
     expect([...new Set(workspaces.map(group => group.label))]).toEqual([
-      'Chats', 'Bots', 'Plugins', 'Accounts & Devices', 'Native UI', 'Platform', 'Operations'
+      'Chats', 'Bots', 'WABS', 'Accounts & Devices', 'Native UI', 'Platform', 'Operations'
     ]);
     expect(manifest.modules.flatMap(module => module.pages).filter(page => page.navParentId)).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
@@ -429,7 +433,7 @@ describe('operator console', () => {
     });
     const pages = manifest.modules.flatMap((module) => module.pages);
     expect(pages.find((page) => page.id === 'plugin-sideload')).toBeUndefined();
-    expect(pages.find((page) => page.id === 'plugin-catalog')).toMatchObject({
+    expect(pages.find((page) => page.id === 'installed-plugins')).toMatchObject({
       routeAliases: [{ path: '/plugins/sideload', search: '?sideload=1' }],
       rendererOptions: { sideload: { apiPath: '/api/v1/plugins/sideload', label: 'Sideload', queryKey: 'sideload' } }
     });
@@ -645,7 +649,7 @@ describe('operator console', () => {
       }),
       expect.objectContaining({
         id: 'plugin-updates',
-        actions: [expect.objectContaining({ path: '/plugins/wabs' })]
+        actions: [expect.objectContaining({ path: '/platform/plugins' })]
       })
     ]));
     expect(overview.recentActivity[0]).toMatchObject({
@@ -3698,9 +3702,10 @@ describe('operator console', () => {
     expect(pluginsPage).toContain('<PluginSideloadForm');
     expect(modules).toContain('/api/v1/plugins/sideload');
     expect(app).toContain('Install source');
-    expect(modules).toContain("path: '/plugins/wabs'");
+    expect(modules).toContain("path: wabsPath");
+    expect(modules).toContain("path: installedPluginsPath");
     expect(app).not.toContain('Downloaded Plugins');
-    expect(app).not.toContain('plugin-settings');
+    expect(app).not.toContain("path: '/plugin-settings'");
     expect(app).toContain('/api/v1/plugins/install');
     expect(app).toContain('/api/v1/plugins/remove');
     expect(app).not.toContain('function PluginScopeEnablement');
@@ -4007,14 +4012,17 @@ describe('operator console', () => {
     expect(scopesPage).toContain("withQueryParams('/bots/profile-replies', {");
     expect(scopesPage).toContain('Edit profile replies and notices');
     expect(app).toContain('function ArchiveEntryPolicy');
-    expect(app).toContain('The account policy lets community members read their groups’ archives.');
+    expect(app).toContain('Enabled by the account policy');
     expect(app).not.toContain('Global toggle enabled: /history fetch is on for all archived groups.');
     expect(app).toContain('Leave empty to keep messages forever.');
     expect(scopesPage).toContain('pluginSettingsPath(pluginId)');
     expect(scopesPage).not.toContain('function PluginConfigEditor');
-    // Turning a plugin on or off for a Bot Profile moved to the plugin's settings page (12-04).
-    expect(pluginSettingsWorkspace).toContain("actionId: enabled ? 'plugin.enable' : 'plugin.disable',");
-    expect(pluginSettingsWorkspace).toContain('body: { pluginId, scopeId }, confirm: true,');
+    const toggle = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/plugins/ProfilePluginToggle.tsx'), 'utf8');
+    expect(scopesPage).toContain('<ProfilePluginToggle');
+    expect(pluginSettingsWorkspace).toContain('<ProfilePluginToggle');
+    expect(pluginSettingsWorkspace).not.toContain('PluginDetailPage');
+    expect(toggle).toContain("actionId: enabled ? 'plugin.enable' : 'plugin.disable',");
+    expect(toggle).toContain('body: { pluginId, scopeId }, confirm: true,');
     expect(app).toContain('function PluginRelatedActions');
     expect(app).toContain('body: { ...(action.defaultInput ?? {}), scopeId: props.scopeId }');
     expect(app).toContain('function relatedControlActions');

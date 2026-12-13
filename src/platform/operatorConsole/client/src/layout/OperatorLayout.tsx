@@ -113,10 +113,21 @@ export function OperatorLayout(props: {
   const visited = useRef(new Map<string, string>());
   const workspaceId = activePage?.workspace?.id;
   useEffect(() => {
-    if (workspaceId) visited.current.set(workspaceId, location.pathname + location.search);
-  }, [workspaceId, location.pathname, location.search]);
+    if (!workspaceId) return;
+    // A legacy package bookmark redirects to Platform. Reopening Bots must stay in the profile editor.
+    const next = new URLSearchParams(location.search);
+    if (activePage?.renderer === 'pluginSettings' && ['package', 'health', 'info'].includes(next.get('tab') ?? '')) {
+      next.delete('tab');
+    }
+    visited.current.set(workspaceId, location.pathname + (next.size ? '?' + next : ''));
+  }, [workspaceId, activePage?.renderer, location.pathname, location.search]);
   const hrefFor = (page: OperatorConsolePageDescriptor, reopen = false) => {
-    if (page.accountNavigation) return routeForPage(page);
+    if (page.accountNavigation || page.rendererOptions?.reopenAtRoot === true) return routeForPage(page);
+    if (!reopen && activePage?.navParentId === page.id && params.has('scopeId')) {
+      const parentParams = new URLSearchParams(fallback);
+      parentParams.set('scopeId', params.get('scopeId')!);
+      return routeForPage(page) + '?' + parentParams;
+    }
     const saved = page.workspace && (page.workspace.id === workspaceId ? url : visited.current.get(page.workspace.id));
     const query = new URLSearchParams();
     if (page.contextPicker && selected) query.set('account', selected.id);
@@ -212,7 +223,7 @@ export function OperatorLayout(props: {
           onSelectAccount={account => accounts.selectAccount(account)} /> : null}
         {activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' ? <div className="operator-page-scope">All accounts</div> : null}
         {activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden) ? <nav className="operator-local-nav" aria-label={`${activePage.workspace.label} navigation`}>
-          {localPages.map(page => <a key={page.id} href={hrefFor(page)} aria-current={page.id === activePageId ? 'page' : undefined}
+          {localPages.map(page => <a key={page.id} href={hrefFor(page)} aria-current={page.id === activePageId || page.id === activePage.navParentId ? 'page' : undefined}
             onClick={event => {
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();

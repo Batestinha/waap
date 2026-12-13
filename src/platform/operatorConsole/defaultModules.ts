@@ -1,3 +1,4 @@
+import { installedPluginsPath, wabsPath } from './pluginNavigation';
 import { z } from 'zod';
 import { aiRoutingModule } from './aiRoutingModule';
 import { primaryDeviceModule } from './primaryDeviceModule';
@@ -972,13 +973,28 @@ function pluginsModule(): OperatorConsoleModule {
           id: 'plugin-catalog',
           title: 'WABS',
           navLabel: 'WABS',
-          description: 'WhatsApp Bot Store. Discover, inspect, install and update plugins, and manage other plugin sources.',
-          path: '/plugins/wabs',
+          description: 'WhatsApp Bot Store. Discover and install plugins.',
+          path: wabsPath,
+          rendererOptions: { reopenAtRoot: true },
+          apiPath: '/api/v1/plugin-store',
+          renderer: 'pluginCatalog',
+          order: 20,
+          refreshIntervalMs: 5000,
+          mutation: 'durable',
+          permission: 'plugin.inspect'
+        },
+        {
+          id: 'installed-plugins',
+          title: 'Plugins',
+          navLabel: 'Plugins',
+          description: 'Manage installed plugins, updates and sources across all accounts.',
+          path: installedPluginsPath,
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',
           order: 20,
           navGroup: NAV_GROUPS.platform,
           rendererOptions: {
+            installed: true,
             sideload: { apiPath: '/api/v1/plugins/sideload', label: 'Sideload', permission: 'plugin.install', queryKey: 'sideload' },
             updates: { policyPath: '/api/v1/plugins/update-policy', updateAllPath: '/api/v1/plugins/update-all', permission: 'plugin.update' }
           },

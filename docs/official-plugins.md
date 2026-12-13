@@ -7,7 +7,7 @@ conversations, jobs and the console. Community features come as plugins:
   under `src/plugins/official/nl-assistant`.
 - **Everything else** lives in its own repository and is published in
   [WABS](https://github.com/Batestinha/wabs). You install it from the
-  console (Plugins → Library & WABS → **WABS**), then enable and configure it per scope.
+  console (**WABS**), then enable and configure it under **Bots → Bot Profiles → Plugins**.
 
 Opening WABS downloads only metadata. Installing or updating a plugin
 downloads its immutable release archive and checks its SHA-256 checksum first.

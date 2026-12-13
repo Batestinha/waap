@@ -1,3 +1,4 @@
+import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
 import { describe, expect, it } from 'vitest';
 import { pluginPackageModuleManifest } from '../src/platform/operatorConsole/pluginPackagePages';
 import { OperatorConsolePluginPageService } from '../src/platform/operatorConsole/pluginPageService';
@@ -22,6 +23,9 @@ describe('platform plugin settings workspaces', () => {
     for (const controls of [[], [control('first')]]) {
       const result = page({ ...metadata({ controls, configPaths: controls.map(row => row.path) }), settings, tools });
       expect(result.pages.map(row => row.renderer)).toEqual(['pluginSettings', 'pluginTool']);
+      for (const entry of workspacePresentation(result).pages) {
+        expect(entry).toMatchObject({ workspace: { id: 'bots' }, navHidden: true, navParentId: 'scopes' });
+      }
       expect(result.pages[0]?.rendererOptions?.settingsSections).toEqual([]);
       expect(result.pages[1]?.rendererOptions?.targets).toEqual(['group']);
     }
