@@ -85,7 +85,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         {management && data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open Operations → Diagnostics for runtime status." /> : null}
         <div className="plugin-store-toolbar">
           <Input allowClear prefix={<Search size={16} />} aria-label="Search plugins" placeholder={management ? "Search installed plugins" : "Search plugins by name, author, purpose or ID"} value={query} onChange={event => setQuery(event.target.value)} />
-          <Select aria-label="Plugin category" allowClear placeholder="All categories" value={category} onChange={setCategory} options={categories.map(value => ({value,label:value}))} style={management ? undefined : {minWidth:160}} />
+          <Select aria-label="Plugin category" allowClear placeholder="All categories" value={category} onChange={setCategory} options={categories.map(value => ({value,label:value}))} style={{ minWidth: management ? 0 : 160 }} />
           {management ? <Button
             aria-label={sortDescending ? 'Sort by name A to Z' : 'Sort by name Z to A'}
             title={sortDescending ? 'Name (Z–A)' : 'Name (A–Z)'}
