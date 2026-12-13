@@ -20,14 +20,14 @@ function frame(seq: number, width = 720, height = 1600): Buffer {
 }
 
 /** The sidecar as the engine sees it, with the stream under the test's hand. */
-function fakeDevice(resizable?: boolean) {
+function fakeDevice(resizable?: boolean, density?: number) {
   let session: ViewportSession = { id: ID, slot: 'u0a1', state: 'shown', control: false, detail: null };
   const sent: ViewportInput[][] = [];
   const displays: ViewportDisplayRequest[] = [];
   let receive: ((type: number, payload: Buffer) => void) | null = null;
   let ended: ((error: Error | null) => void) | null = null;
   const device = {
-    viewport: vi.fn(async () => ({ available: true, width: 720, height: 1600, input: true, resizable: resizable === true, session: null })),
+    viewport: vi.fn(async () => ({ available: true, width: 720, height: 1600, input: true, resizable: resizable === true, density, session: null })),
     inventory: vi.fn(async () => ({ slots: [] })),
     openViewport: vi.fn(async () => session),
     viewportControl: vi.fn(async (_id: string, control: boolean) => { session = { ...session, control }; return session; }),
@@ -209,6 +209,24 @@ describe('PrimaryDeviceViewportEngine', () => {
 });
 
 describe('the device display follows the viewers\' box', () => {
+  it('uses the Android density for full desktop and phone layouts', async () => {
+    const fake = fakeDevice(true, 240);
+    const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', fakeHost(() => null));
+    await engine.open({ width: 1522, height: 830 });
+    expect(fake.device.viewport).toHaveBeenCalledWith(true);
+    const desktop = displayAtDensity(fake.displays[0]!, 240);
+    expect(desktop.width / desktop.height).toBeCloseTo(1522 / 830, 2);
+    expect(desktop.height / 1.5 - 88).toBeGreaterThanOrEqual(600);
+    expect(desktop.width * desktop.height).toBeLessThanOrEqual(2_304_000);
+
+    await engine.setViewport({ width: 390, height: 844 });
+    await vi.waitFor(() => expect(fake.displays).toHaveLength(2), { timeout: 2_000 });
+    const phone = displayAtDensity(fake.displays[1]!, 240);
+    expect(phone.width / phone.height).toBeCloseTo(390 / 844, 2);
+    expect(phone.width / 1.5).toBeLessThan(600);
+    await engine.close();
+  });
+
   it('lays out one dp per CSS pixel, with twice the pixels in a phone-sized box, within the pixel budget', () => {
     expect(deviceDisplayFor({ width: 390, height: 844 })).toEqual({ width: 780, height: 1688, density: 320 });
     expect(deviceDisplayFor({ width: 761, height: 900 })).toEqual({ width: 760, height: 900, density: 160 });

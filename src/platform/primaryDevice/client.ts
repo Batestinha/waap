@@ -116,9 +116,9 @@ export class PrimaryDeviceClient {
   }
 
   /** The device's display for the console's viewer; null when this sidecar predates it. */
-  async viewport(): Promise<ViewportStatus | null> {
+  async viewport(includeDensity = false): Promise<ViewportStatus | null> {
     try {
-      return await this.request('GET', '/viewport', viewportStatusSchema, undefined, 5_000);
+      return await this.request('GET', includeDensity ? '/viewport?density=1' : '/viewport', viewportStatusSchema, undefined, 5_000);
     } catch (error) {
       if (error instanceof PrimaryDeviceRequestError && error.status === 404) return null;
       throw error;

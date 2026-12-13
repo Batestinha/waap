@@ -240,6 +240,8 @@ export const viewportStatusSchema = z.object({
   input: z.boolean(),
   /** The display can change its size for the viewer (the host's resizable Weston backend runs). */
   resizable: z.boolean().default(false),
+  /** Android's fixed density in dpi, when requested and available. */
+  density: z.number().int().positive().optional(),
   session: viewportSessionSchema.nullable()
 });
 // Not strict: the sidecar and the core are released apart, so a field a newer sidecar adds to its status

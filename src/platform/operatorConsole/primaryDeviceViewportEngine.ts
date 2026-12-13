@@ -73,6 +73,10 @@ const DISPLAY_SETTLE_MS = 400;
 const DISPLAY_FRAME_WAIT_MS = 4_000;
 /** Android lays out in dp; at this density one dp is one pixel. */
 const BASE_DENSITY = 160;
+/** Older sidecars omit density. Keep the existing sizing for those installations. */
+const DEFAULT_DEVICE_DENSITY = 320;
+/** 600 dp for WhatsApp's tablet layout and 88 dp for Android system bars. */
+const TABLET_MIN_DP = 688;
 
 /** Down to an even number: the device's video planes want even sides, and the budget is never overshot. */
 const even = (value: number) => 2 * Math.floor(value / 2);
@@ -80,21 +84,20 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 
 /**
  * The sidecar scales the request to Android's fixed density and caps the pixel area.
- * On the 320 dpi host, an unrestricted widescreen box left only 484 dp below the bars.
- * Reserve 600 dp for WhatsApp plus 88 dp for system UI. Keep the requested aspect
- * where it fits, otherwise contain the whole frame with the viewer's usual hit testing.
+ * The budget at that density determines how wide a tablet layout can be.
+ * Keep the requested aspect where it fits.
  * Never set Android density while resizing a session.
  */
-export function deviceDisplayFor(viewport: WhatsAppWebViewport): ViewportDisplayRequest {
+export function deviceDisplayFor(viewport: WhatsAppWebViewport, density = DEFAULT_DEVICE_DENSITY): ViewportDisplayRequest {
   const { minSide, maxSide, maxPixels, minDensity, maxDensity } = VIEWPORT_DISPLAY_LIMITS;
   const width = Math.max(1, Math.round(viewport.width));
   const height = Math.max(1, Math.round(viewport.height));
   const compact = viewport.layout === 'phone' || (viewport.layout !== 'desktop' && width <= WHATSAPP_WEB_COMPACT_BREAKPOINT);
-  const tabletHeight = 688;
-  const maxRatio = maxPixels / (2 * tabletHeight) ** 2;
+  const tabletPixels = TABLET_MIN_DP * density / BASE_DENSITY;
+  const maxRatio = Math.max(1, Math.min(maxPixels / tabletPixels ** 2, maxSide / tabletPixels));
   const ratio = clamp(width / height, 1 / maxRatio, maxRatio);
   const phoneScale = Math.min(1, 560 / width);
-  const cssWidth = compact ? width * phoneScale : Math.max(width, tabletHeight * ratio);
+  const cssWidth = compact ? width * phoneScale : Math.max(width, TABLET_MIN_DP * Math.max(1, ratio));
   const cssHeight = compact ? height * phoneScale : cssWidth / ratio;
   const scale = Math.min(compact ? 2 : 1, maxDensity / BASE_DENSITY,
     Math.sqrt(maxPixels / (cssWidth * cssHeight)), maxSide / cssWidth, maxSide / cssHeight);
@@ -186,6 +189,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   private sendingDisplay: Promise<void> | null = null;
   /** The host cannot resize: the display keeps its size and the box shows it scaled. */
   private fixedSize = false;
+  private density = DEFAULT_DEVICE_DENSITY;
   /** Pointer input waits for a frame of this size, until the deadline. */
   private awaitingFrame: { from: { width: number; height: number }; width: number; height: number; until: number } | null = null;
 
@@ -220,8 +224,9 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   async open(viewport: ViewportPatch): Promise<void> {
     if (this.closed) throw new Error('The primary device display closed.');
     // A host without the resizable Weston backend keeps the display's size; the box shows it scaled.
-    const status = await this.device.viewport().catch(() => null);
+    const status = await this.device.viewport(true).catch(() => this.device.viewport().catch(() => null));
     this.fixedSize = status?.resizable !== true;
+    this.density = status?.density ?? DEFAULT_DEVICE_DENSITY;
     this.wantDisplay(viewport);
     const session = await this.device.openViewport(this.number);
     if (this.closed) {
@@ -289,7 +294,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   /** True when the box asks for another display than the one wanted so far. */
   private wantDisplay(viewport: ViewportPatch): boolean {
     if (this.fixedSize || !viewport.width || !viewport.height) return false;
-    const next = deviceDisplayFor({ width: viewport.width, height: viewport.height, ...(viewport.layout ? { layout: viewport.layout } : {}) });
+    const next = deviceDisplayFor({ width: viewport.width, height: viewport.height, ...(viewport.layout ? { layout: viewport.layout } : {}) }, this.density);
     if (sameDisplay(next, this.wantedDisplay)) return false;
     this.wantedDisplay = next;
     return true;

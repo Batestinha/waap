@@ -221,7 +221,7 @@ test('viewport: shows the proved account, relays frames, holds the device while 
     present: async (_user: number, number: string) => { await sleep(20); presented.push(number); },
     linkedDevices: async () => { adb.commands.push(`journey ${adb.lock}`); linkedDevicesRan++; await sleep(50); return []; }
   };
-  const adb = new FakeAndroid();
+  const adb = new FakeAndroid(args => args.join(' ') === 'wm density' ? 'Physical density: 180\n' : '');
   const inventory = new Inventory(join(dir, 'inventory.json'), [0]);
   inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Bot', digits: NUMBER }] });
   const service = new PrimaryDeviceService(adb as never, { forApp: () => journey } as never, inventory, 'test', join(dir, 'journal.log'));
@@ -236,6 +236,8 @@ test('viewport: shows the proved account, relays frames, holds the device while 
     await until('the bridge hello', () => relay.connected);
     const status = await call(socket, 'GET', '/viewport');
     assert.deepEqual(status.json, { available: true, width: 720, height: 1600, input: true, resizable: false, session: null });
+    const withDensity = await call(socket, 'GET', '/viewport?density=1');
+    assert.deepEqual(withDensity.json, { ...status.json, density: 180 });
 
     assert.equal((await call(socket, 'POST', '/viewport/sessions', { number: '491519999999' })).status, 409, 'a number the device does not hold');
     const opened = await call(socket, 'POST', '/viewport/sessions', { number: NUMBER });
