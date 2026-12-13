@@ -70,7 +70,7 @@ function DefaultLanguageSection(props: { data: JsonRecord; runAction: RunAction 
   const current = stringValue(global?.locale, builtIn);
   return (
     <SettingsSection title="Sender fallback" description="Used for this account when no person, group or Bot Profile language applies.">
-      <SettingRow label="Default language" help={`Built in: ${localeLabel(props.data, builtIn)}. Install more languages under Installation → Language packs.`}>
+      <SettingRow label="Default language" help={`Built in: ${localeLabel(props.data, builtIn)}. Install more languages under Platform → Language packs.`}>
         <Select
           aria-label="Default language"
           value={current}
@@ -152,7 +152,7 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
             </ul></details>}
           </div>;
         })}
-      </div> : <EmptyState compact icon={<PackageCheck size={22} />} title="Only the built-in language" description="Generate or install a pack under Installation → Language packs." />}
+      </div> : <EmptyState compact icon={<PackageCheck size={22} />} title="Only the built-in language" description="Generate or install a pack under Platform → Language packs." />}
     </Section>
   );
 }

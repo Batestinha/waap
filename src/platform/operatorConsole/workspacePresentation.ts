@@ -3,11 +3,11 @@ import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorCo
 const workspaces = {
   whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'whatsapp', order: 10 },
   bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
-  nativeUi: { id: 'native-ui', label: 'Native UI', icon: 'whatsapp-qr', order: 25 },
-  accounts: { id: 'accounts', label: 'Accounts & devices', icon: 'devices', order: 30 },
-  plugins: { id: 'plugins', label: 'Plugins', icon: 'extension', order: 40 },
-  operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 50 },
-  settings: { id: 'installation', label: 'Installation', icon: 'settings', order: 60 }
+  plugins: { id: 'plugins', label: 'Plugins', icon: 'extension', order: 30 },
+  accounts: { id: 'accounts', label: 'Accounts & Devices', icon: 'devices', order: 40 },
+  nativeUi: { id: 'native-ui', label: 'Native UI', icon: 'whatsapp-qr', order: 50 },
+  platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 60 },
+  operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 70 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const pages: Record<string, { workspace: keyof typeof workspaces; label: string; order: number; home?: boolean }> = {
@@ -21,7 +21,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
   'plugin-catalog': { workspace: 'plugins', label: 'Library & WABS', order: 20 },
   'group-control-traffic': { workspace: 'accounts', label: 'Delivery', order: 30 },
-  'ai-routing': { workspace: 'settings', label: 'AI Routing', order: 31.5 },
+  'ai-routing': { workspace: 'platform', label: 'AI Routing', order: 31.5 },
   'platform-language': { workspace: 'accounts', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'accounts', label: 'Bot defaults', order: 32 },
   scopes: { workspace: 'bots', label: 'Bot Profiles', order: 24 },
@@ -62,7 +62,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         contextPicker: 'account' as const, title: 'Native UI',
         description: 'The account\'s own WhatsApp screens: Primary, the primary device\'s screen, and Linked device, WhatsApp Web. Messages sent here skip the bot.' } : {}),
       ...(page.id === 'scopes' ? { title: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'The settings a bot uses in its chats: plugins, language, timezone, archive policy and AI.' } : {}),
-      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & devices', navLabel: 'Accounts',
+      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & Devices', navLabel: 'Accounts',
         description: 'WhatsApp numbers, their primary devices and linked devices.', navHidden: false, runtimeContext: 'hidden',
         accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account details', icon: 'qr-code', tabs: [
           { id: 'telephony', label: 'Telephony', icon: 'whatsapp' },
@@ -108,7 +108,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   const language=presented.find(page => page.id === 'platform-language');
   if (language) presented.push({ ...language, id: 'language-packs', title: 'Language packs', navLabel: 'Language packs',
     description: 'Generate and validate packs. Select the account for installation or rollout.', path: '/installation/language-packs',
-    routeAliases: [{ path: '/operations/language-packs' }, { path: '/accounts/language-packs' }], workspace: workspaces.settings,
+    routeAliases: [{ path: '/operations/language-packs' }, { path: '/accounts/language-packs' }], workspace: workspaces.platform,
     contextPicker: 'account', navHidden: false, defaultPage: false, order: 42, rendererOptions: { mode: 'tools' } });
   const ai = presented.find(page => page.id === 'ai-routing');
   if (ai) ai.routeAliases = [...(ai.routeAliases ?? []), { path: '/installation/general' }];

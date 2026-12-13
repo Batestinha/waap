@@ -43,7 +43,7 @@ describe('account navigation', () => {
   });
   it('declares account connection shortcuts and provider tabs in backend navigation metadata', () => {
     const manifest = workspacePresentation({ id: 'accounts', pages: [{ id: 'whatsapp-accounts-providers', path: '/platform/whatsapp-accounts-providers' }] } as OperatorConsoleModuleManifest);
-    expect(manifest.pages[0]).toMatchObject({ title: 'Accounts & devices', navHidden: false, runtimeContext: 'hidden', accountNavigation: {
+    expect(manifest.pages[0]).toMatchObject({ title: 'Accounts & Devices', navHidden: false, runtimeContext: 'hidden', accountNavigation: {
       label: 'Accounts', connectLabel: 'Connect account', icon: 'qr-code', tabs: [
         { id: 'telephony', label: 'Telephony' }, { id: 'primary', label: 'Primary device' }, { id: 'linked', label: 'Linked devices' }
       ]

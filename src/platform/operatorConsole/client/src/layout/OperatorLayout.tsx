@@ -13,7 +13,7 @@ import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
-import { navIcon } from '../components/NavigationIcon';
+import { WorkspaceMenu } from './WorkspaceMenu';
 
 const { Header, Sider, Content } = Layout;
 
@@ -127,16 +127,20 @@ export function OperatorLayout(props: {
     navigate(hrefFor(page, reopen));
     setMobileNav(false);
   };
-  const groups = [...new Map(visiblePages.flatMap(page => page.workspace ? [[page.workspace.id, page.workspace] as const] : [])).values()].sort((a, b) => a.order - b.order);
-  const menuItems = groups.length ? groups.map(group => {
-    const target = visiblePages.find(page => page.workspace?.id === group.id)!;
-    return { key: group.id, icon: navIcon(group.icon), label: group.label, onClick: () => navigateToPage(target, true) };
-  }) : visiblePages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }));
+  const groups = visiblePages.flatMap(page => page.workspace ? [page.workspace] : []);
+  const storageKey = 'wabp.workspaceOrder.v1.' + JSON.stringify([props.session?.provider, props.session?.operatorId]);
+  const collapsed = !isMobile && sectionsCollapsed;
   const sections = <>
-    <div className="operator-brand"><WabpMark size={30} />{!sectionsCollapsed || isMobile ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}</div>
-    <Menu className="operator-nav-menu" theme="dark" mode="inline" inlineCollapsed={!isMobile && sectionsCollapsed}
-      selectedKeys={[workspaceId ?? activePageId]} items={machineRead ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs')
-        .map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) })) : menuItems} />
+    <div className="operator-brand"><WabpMark size={30} />{!collapsed ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}</div>
+    {!machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={collapsed}
+      selected={workspaceId ?? activePageId} groups={groups} onSelect={id => {
+        const target = visiblePages.find(page => page.workspace?.id === id);
+        if (target) navigateToPage(target, true);
+      }} /> :
+      <Menu className="operator-nav-menu" theme="dark" mode="inline" inlineCollapsed={collapsed}
+        selectedKeys={[workspaceId ?? activePageId]} items={(machineRead
+          ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs') : visiblePages)
+          .map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }))} />}
   </>;
   const crewPicker = activePage?.contextPicker === 'crew';
   const bots = props.runtimeContext.state?.bots ?? [];
