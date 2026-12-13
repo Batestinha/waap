@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Button, List, Modal, Radio, Space, Tag, Typography } from 'antd';
-import { structuredGet, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
+import { structuredBranches, structuredGet, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
+import { parseTemplatePredicate, templatePredicateUsesValue } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import {
   applyRemoval, capabilityKey, fieldSites, findUses, removeItemRow, removalFor, setAtDataPath, siteLabel,
   type FieldSite, type Item, type Path, type RemovalTarget, type RowRef, type Use
@@ -19,7 +20,26 @@ export function planRemoval(request: RemoveRowRequest, layout: StructuredListLay
   if (!target) return { request, uses: [] };
   const sites = fieldSites(layout, item, itemIndex, configPath).filter((site) => !siteInsideRow(site, request));
   const rowValue = request.listName ? String(structuredGet(request.row, request.item.idPath) ?? '') : undefined;
-  return { request, target, uses: findUses(sites, target, { sourceLocale, storedItem, rowList: request.listName, rowValue }) };
+  const uses = findUses(sites, target, { sourceLocale, storedItem, rowList: request.listName, rowValue });
+  if (layout.view.kind !== 'timeline') return { request, target, uses };
+  for (const stage of layout.view.stages) {
+    const spec = stage.steps?.branches;
+    if (!spec) continue;
+    const matches = (rule: string) => {
+      try { return templatePredicateUsesValue(parseTemplatePredicate(rule), target.token, target.kind === 'option' ? target.value : undefined); }
+      catch { return false; }
+    };
+    for (const [index, branch] of structuredBranches(structuredGet(item, spec.path)).entries()) {
+      const referencing = branch.arms.some(arm => arm.when === undefined
+        ? branch.on === target.token && (target.kind === 'variable' || arm.values.some(value => String(value) === target.value))
+        : matches(arm.when));
+      if (!referencing) continue;
+      const site: FieldSite = { field: { label: 'Branch rule', path: spec.path, kind: 'condition' }, dataPath: [configPath, itemIndex, ...spec.path.split('.'), index],
+        group: stage.id, branch: branch.id, owner: item, rows: [], visible: true };
+      uses.push({ kind: 'select', site, locales: [] });
+    }
+  }
+  return { request, target, uses };
 }
 
 /** The removed row's own fields do not count as uses: they go with it. */
@@ -74,7 +94,7 @@ export function SafeDeleteDialog(props: {
   const fixable = plan.uses.filter((use) => use.kind !== 'select').length;
   const ownerNoun = (use: Use) => use.site.rows.at(-1)?.item.noun.toLowerCase() ?? 'item';
   const describe = (use: Use): ReactElement => {
-    if (use.kind === 'select') return <Typography.Text type="danger">Points at this {noun}. Choose another one first.</Typography.Text>;
+    if (use.kind === 'select') return <Typography.Text type="danger">{use.site.branch ? 'This branch uses the answer. Update its rule before removing it.' : `Points at this ${noun}. Choose another one first.`}</Typography.Text>;
     if (use.kind === 'condition' && use.alwaysFalse) return <Space direction="vertical" size={4}>
       <Typography.Text type="warning">This condition can only hold for “{name}”, so it could never hold again.</Typography.Text>
       <Radio.Group value={decisions.get(capabilityKey(use.site.dataPath))} onChange={(event) => setDecisions(new Map(decisions).set(capabilityKey(use.site.dataPath), event.target.value as ConditionDecision))}

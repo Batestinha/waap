@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseStructuredListLayout, structuredBranchTree, structuredBranches, type StructuredListLayout, type StructuredStage } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import type { Item } from './model';
-import { branchInfo, copyRows, moveRowsTogether, orderedRowIds, placeRowsInArm, removeRowsPlan, stepsSequence, wrapRowsInBranch } from './timeline';
+import { branchInfo, copyRows, moveBranchBlock, moveRowsTogether, orderedRowIds, placeRowsInArm, removeRowsPlan, stepsSequence, wrapRowsInBranch } from './timeline';
 
 // 12-11 (USER): move, copy, put in a path and delete several questions at once.
 const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', orderable: true, newItem: { key: '', prompt: 'New question', type: 'text', askWhen: '' },
@@ -42,6 +42,24 @@ describe('several questions at once', () => {
     expect(treeIssues(wrapped.item)).toEqual([]);
     expect(wrapRowsInBranch(stage, input, new Set(['a', 'c']))).toBeUndefined();
     expect(wrapRowsInBranch(stage, input, new Set(['c', 'd']))).toBeUndefined();
+  });
+
+  it('moves an entire branch together with its nested paths', () => {
+    const wrapped = wrapRowsInBranch(stage, branched(), new Set(['b', 'c']))!;
+    const moved = moveBranchBlock(stage, wrapped.item, 'len', 1)!;
+    expect(keys(moved)).toEqual(['a', 'e', 'b', 'c', 'd']);
+    expect(moved.branches).toEqual(wrapped.item.branches);
+    expect(treeIssues(moved)).toEqual([]);
+    expect(moveBranchBlock(stage, moved, 'len', 1)).toBeUndefined();
+  });
+
+  it('finds compound branch rules before deleting an answer they read', () => {
+    const item = branched();
+    item.branches = [{ id: 'len', on: '', arms: [
+      { id: 'one', values: [], when: 'available(a) && none(a == "skip")' }, { id: 'many', values: [], when: 'a == "many"' }
+    ] }];
+    const plan = removeRowsPlan(layout, stage, item, 0, 'profiles', new Set(['a']))!;
+    expect(plan.blocked).toEqual([{ row: 'A', uses: ['The bot asks · Branch rule'] }]);
   });
 
   it('moves the chosen questions together, or not at all', () => {

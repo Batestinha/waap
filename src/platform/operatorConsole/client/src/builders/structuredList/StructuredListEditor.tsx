@@ -336,7 +336,20 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const presentedVariables = waitingForScope ? pendingAnswers : variables;
 
   const savingRequest = useRef<{ draft: Item[]; shared: Item; result: Promise<boolean> } | undefined>(undefined);
-  const save = (): Promise<boolean> => {
+  const reviewSwitches = allFields.filter(field => field.reviewSwitch);
+  const savedById = new Map(source.map(row => [structuredGet(row, idPath), row]));
+  const effectsToReview = draft.flatMap(row => {
+    const original = savedById.get(structuredGet(row, idPath));
+    if (!original) return [];
+    const label = String(structuredGet(row, layout.item.labelPath) || structuredGet(row, idPath));
+    return reviewSwitches.flatMap(field => {
+      const value = structuredGet(row, field.path);
+      if (typeof value !== 'boolean' || value === structuredGet(original, field.path)) return [];
+      return [{ label, action: field.label, impact: field.reviewSwitch![value ? 'on' : 'off'] }];
+    });
+  });
+  const save = (reviewed = false): Promise<boolean> => {
+    if (effectsToReview.length && !reviewed) return Promise.resolve(false);
     const pending = savingRequest.current;
     if (pending) return pending.draft === draft && pending.shared === sharedDraft ? pending.result : Promise.resolve(false);
     const next = prepareListForSave(draft, source, stored, idPath, allFields);
@@ -368,7 +381,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     return result;
   };
   // Field edits save on their own once typing pauses; new entries, refused drafts and drafts the check holds wait.
-  const ready = dirty && !saving && !error && !newEntries && !blocking.length;
+  const ready = dirty && !saving && !error && !newEntries && !blocking.length && !effectsToReview.length;
   useEffect(() => {
     if (!ready) return;
     const timer = window.setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
@@ -419,7 +432,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     const candidates = flag && draft[index] ? fieldSites(layout, draft[index]!, index, configPath) : [];
     const target = candidates.find(s => s.group === site.group && s.field.path === flag && s.visible &&
       s.rows[0]?.list === site.field.optionsFrom?.list && rowRoleEligible(site.field, s.owner)) ?? site;
-    if (layout.view.kind === 'timeline') { if (!isSettingsGroup(target.group)) setSelection({ stage: target.group, step: target.step }); }
+    if (layout.view.kind === 'timeline') { if (!isSettingsGroup(target.group)) setSelection({ stage: target.group, step: target.step, branch: target.branch }); }
     else setOpenSections((open) => open.includes(target.group) ? open : [...open, target.group]);
     setFocus((current) => ({ key: capabilityKey(target.dataPath), nonce: (current?.nonce ?? 0) + 1 }));
   };
@@ -494,11 +507,13 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
           <Button danger icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
       </Space>
       <StructuredListSaveStrip dirty={dirty} saving={saving} failed={Boolean(error)} blocked={blocking.length > 0}
-        onSave={() => void save()} onDiscard={() => {
+        onSave={() => void save(true)} onDiscard={() => {
           edit(() => source); setSharedDraft(sharedSource);
           setSelected(discardSelection(source, idPath, itemId, origins.current, selected));
         }}
         newEntries={newEntries > 0} onReview={showFeedback} />
+      {effectsToReview.length ? <Alert type="warning" showIcon message="Review changes to automatic actions before saving"
+        description={<ul>{effectsToReview.map(({ label, action, impact }, index) => <li key={index}><strong>{label} · {action}.</strong> {impact}</li>)}</ul>} /> : null}
       {body}
       {error || blocking.length > 0 || newEntries > 0 ? <div ref={feedback} tabIndex={-1} aria-label="Save details">
         {error ? <Alert type="error" showIcon message="Not saved. Your changes are kept."

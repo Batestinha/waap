@@ -16,9 +16,9 @@ export function TemplatePredicateInput(props: {
   const { value, fields } = props;
   const first = fields[0];
   if (!first) return <Typography.Text>No condition fields are available.</Typography.Text>;
-  if (value.kind === 'all' || value.kind === 'any') return <div className="template-rule-group">
-    <Select aria-label="Match rules" value={value.kind} options={[{ value: 'all', label: 'All rules (AND)' }, { value: 'any', label: 'Any rule (OR)' }]}
-      onChange={(kind: 'all' | 'any') => props.onChange({ ...value, kind })} />
+  if (value.kind === 'all' || value.kind === 'any' || value.kind === 'none') return <div className="template-rule-group">
+    <Select aria-label="Match rules" value={value.kind} options={[{ value: 'all', label: 'All rules (AND)' }, { value: 'any', label: 'Any rule (OR)' }, { value: 'none', label: 'None of the rules' }]}
+      onChange={(kind: 'all' | 'any' | 'none') => props.onChange({ ...value, kind })} />
     {value.rules.map((rule, index) => <div className="template-rule" key={index}>
       <TemplatePredicateInput value={rule} fields={fields} depth={(props.depth ?? 0) + 1}
         onChange={next => props.onChange({ ...value, rules: value.rules.map((item, position) => position === index ? next : item) })} />

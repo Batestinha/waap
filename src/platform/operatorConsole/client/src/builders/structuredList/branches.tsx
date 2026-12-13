@@ -1,12 +1,13 @@
 import type { ReactElement } from 'react';
 import { Button, Popconfirm, Select, Space, Switch, Typography } from 'antd';
-import { GitBranch, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GitBranch, Plus, Trash2 } from 'lucide-react';
 import {
   STRUCTURED_BRANCH_LIMITS, structuredBranchArmIds, structuredBranchPath, structuredSlug,
   type StructuredBranch
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import type { TemplateScalar } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import { StringListInput } from '../../components/SchemaForm';
+import { ConditionField } from './fields';
 import type { CapabilityVariable } from './model';
 
 /**
@@ -24,6 +25,8 @@ export function BranchInspector(props: {
   noun: string;
   onChange(next: StructuredBranch): void;
   onRemove(): void;
+  onMoveUp?: (() => void) | undefined;
+  onMoveDown?: (() => void) | undefined;
 }): ReactElement {
   const { branch } = props;
   const subject = props.variables.find((variable) => variable.token === branch.on);
@@ -46,7 +49,7 @@ export function BranchInspector(props: {
     <header className="structured-inspector-head">
       <div>
         <div className="structured-question-kicker"><Typography.Text type="secondary"><GitBranch size={14} aria-hidden /> Branch{depth ? ` (inside another, level ${depth + 1})` : ''}</Typography.Text></div>
-        <Typography.Title level={5}>{subject ? `Depends on ${subject.label}` : 'Choose the answer it depends on'}</Typography.Title>
+        <Typography.Title level={5}>If / Else If / Else</Typography.Title>
       </div>
       <Popconfirm title="Remove this branch?" description={`Its ${noun}s stay where they are and are asked whatever the answer.`}
         okText="Remove branch" okButtonProps={{ danger: true }} onConfirm={props.onRemove}>
@@ -54,10 +57,10 @@ export function BranchInspector(props: {
       </Popconfirm>
     </header>
     <Typography.Paragraph type="secondary" className="structured-branch-help">
-      {`Each path's ${noun}s are asked only when the answer matches it. After a path's last ${noun}, the conversation goes on after the branch.`}
+      {`The conversation takes the first path whose conditions match, then continues after End If.`}
     </Typography.Paragraph>
     <label className="structured-branch-field">
-      <Typography.Text strong>Depends on the answer to</Typography.Text>
+      <Typography.Text strong>Answer used by simple comparisons</Typography.Text>
       <Select showSearch value={branch.on || null} placeholder="Choose an earlier answer" aria-label="Depends on the answer to" optionFilterProp="search"
         options={props.variables.map((variable) => ({ value: variable.token, search: `${variable.label} ${variable.token}`,
           label: <span className="structured-branch-option">{variable.label} <Typography.Text type="secondary">{`{${variable.token}}`}</Typography.Text></span> }))}
@@ -65,19 +68,24 @@ export function BranchInspector(props: {
     </label>
     <ol className="structured-branch-paths">
       {branch.arms.map((arm, index) => {
-        const count = props.rowCount(arm.id);
+      const count = props.rowCount(arm.id);
+      const when = arm.when;
+      const update = (when: string) => props.onChange({ ...branch, arms: branch.arms.map((candidate, at) => at === index ? { ...candidate, when } : candidate) });
         return <li key={arm.id} className="structured-branch-path" data-tone={String(index % 4)}>
           <div className="structured-branch-path-head">
-            <label htmlFor={`branch-${branch.id}-${arm.id}`}><Typography.Text strong>{`${index ? 'Else If' : 'If'} the answer is`}</Typography.Text></label>
+            <label htmlFor={`branch-${branch.id}-${arm.id}`}><Typography.Text strong>{index ? 'Else If' : 'If'}</Typography.Text></label>
             <Typography.Text type="secondary">{count ? `${count} ${count === 1 ? noun : `${noun}s`}` : 'Empty'}</Typography.Text>
             <Button size="small" type="text" danger icon={<Trash2 size={14} />} aria-label={`Remove path ${index + 1}`}
               title={count ? `Move or delete its ${noun}s first` : 'Remove path'} disabled={count > 0 || branch.arms.length <= 1}
               onClick={() => props.onChange({ ...branch, arms: branch.arms.filter((_arm, at) => at !== index) })} />
           </div>
-          <StringListInput id={`branch-${branch.id}-${arm.id}`} value={arm.values.map(String)} disabled={!branch.on}
+          {when === undefined ? <><StringListInput id={`branch-${branch.id}-${arm.id}`} value={arm.values.map(String)} disabled={!branch.on}
             placeholder={branch.on ? (options.length ? 'Choose the answers' : 'Type the answers') : 'Choose the answer it depends on first'}
             {...(options.length ? { options: options.map((option) => ({ value: option.value, label: option.label })), mode: 'multiple' as const } : { mode: 'tags' as const })}
             onChange={(values) => setValues(index, values)} />
+            <Button size="small" onClick={() => update(branch.on && arm.values.length
+              ? `(${arm.values.map(value => `${branch.on} == ${JSON.stringify(value)}`).join(' || ')})` : '')}>Use rule builder</Button></>
+            : <ConditionField label="Match this path when" value={when} variables={props.variables} onChange={update} alwaysLabel="No rule yet" />}
         </li>;
       })}
       {branch.otherwise ? <li className="structured-branch-path" data-tone="otherwise">
@@ -85,12 +93,14 @@ export function BranchInspector(props: {
           <Typography.Text strong>Else</Typography.Text>
           <Typography.Text type="secondary">{(() => { const count = props.rowCount(branch.otherwise!.id); return count ? `${count} ${count === 1 ? noun : `${noun}s`}` : 'Empty'; })()}</Typography.Text>
         </div>
-        <Typography.Text type="secondary">Any other answer, or none.</Typography.Text>
+        <Typography.Text type="secondary">When none of the earlier paths match.</Typography.Text>
       </li> : null}
     </ol>
     <Space wrap>
+      <Button icon={<ArrowUp size={14} />} onClick={props.onMoveUp} disabled={!props.onMoveUp}>Move branch up</Button>
+      <Button icon={<ArrowDown size={14} />} onClick={props.onMoveDown} disabled={!props.onMoveDown}>Move branch down</Button>
       <Button icon={<Plus size={14} />} disabled={branch.arms.length >= STRUCTURED_BRANCH_LIMITS.arms}
-        onClick={() => props.onChange({ ...branch, arms: [...branch.arms, { id: structuredSlug(`${branch.id} path`, taken), values: [] }] })}>Add Else If</Button>
+        onClick={() => props.onChange({ ...branch, arms: [...branch.arms, { id: structuredSlug(`${branch.id} path`, taken), values: [], when: '' }] })}>Add Else If</Button>
       <Space>
         <Switch aria-label="Otherwise path" checked={Boolean(branch.otherwise)} disabled={Boolean(branch.otherwise && props.rowCount(branch.otherwise.id))}
           onChange={(on) => props.onChange(on ? { ...branch, otherwise: { id: structuredSlug(`${branch.id} otherwise`, taken) } }
@@ -114,7 +124,8 @@ export function RowPathSelect(props: {
   const options = [{ value: '', label: 'Not in a branch' }, ...props.branches.flatMap((branch) => {
     const subject = props.variables.find((variable) => variable.token === branch.on);
     const prefix = structuredBranchPath(props.branches, branch.in).map(() => '· ').join('');
-    return [...branch.arms.map((arm, index) => ({ value: arm.id, label: `${prefix}${labelOf(branch)} → ${arm.values.length ? props.describe(arm.values, subject) : `Path ${index + 1}`}` })),
+    return [...branch.arms.map((arm, index) => ({ value: arm.id, label: arm.when !== undefined ? `${prefix}${index ? 'Else If' : 'If'} · ${arm.when || 'No rule yet'}`
+      : `${prefix}${labelOf(branch)} → ${arm.values.length ? props.describe(arm.values, subject) : `Path ${index + 1}`}` })),
       ...(branch.otherwise ? [{ value: branch.otherwise.id, label: `${prefix}${labelOf(branch)} → Otherwise` }] : [])];
   })];
   return <label className="structured-row-path">

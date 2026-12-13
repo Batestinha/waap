@@ -224,6 +224,7 @@ export interface FieldSite {
   group: string;
   /** The timeline step (row index of the stage's steps list) drawing it, if any. */
   step?: number | undefined;
+  branch?: string | undefined;
   visible: boolean;
   /** Core API 0.3.80: a `shared` field (the same for every item): `dataPath` is from the configuration root, `owner` the root. */
   shared?: boolean | undefined;

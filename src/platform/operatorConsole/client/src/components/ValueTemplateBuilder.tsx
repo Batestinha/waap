@@ -227,5 +227,5 @@ function paletteGroups(variables: readonly TemplateConditionVariable[]): Array<[
   return [...groups.entries()].sort(([a], [b]) => a ? b ? 0 : 1 : -1);
 }
 function predicateFields(predicate: TemplatePredicate): string[] {
-  return predicate.kind === 'all' || predicate.kind === 'any' ? predicate.rules.flatMap(predicateFields) : [predicate.token];
+  return predicate.kind === 'all' || predicate.kind === 'any' || predicate.kind === 'none' ? predicate.rules.flatMap(predicateFields) : [predicate.token];
 }
