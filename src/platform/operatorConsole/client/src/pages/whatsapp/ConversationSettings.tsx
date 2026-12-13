@@ -31,7 +31,6 @@ export function ConversationSettings(props: {
   runtimeBindingId: string;
   chatId: string;
   isDirect: boolean;
-  isCommunity?: boolean | undefined;
 }) {
   const { message, modal } = App.useApp();
   const [pinnedMessages, setPinnedMessages] = useState<{ id: string; body: string }[]>();
@@ -44,7 +43,6 @@ export function ConversationSettings(props: {
   const { runtimeBindingId, chatId } = props;
 
   useEffect(() => {
-    if (props.isCommunity) return;
     const controller = new AbortController();
     void api<ConversationDetails>('/api/v1/whatsapp/chat-actions', {
       method: 'POST', signal: controller.signal,
@@ -60,7 +58,7 @@ export function ConversationSettings(props: {
       ) ?? false);
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [runtimeBindingId, chatId, revision, props.isCommunity]);
+  }, [runtimeBindingId, chatId, revision]);
 
   async function apply(operation: Record<string, unknown>, after?: () => void, confirm = false) {
     setBusy(true);
@@ -86,18 +84,16 @@ export function ConversationSettings(props: {
     : detail?.muted === false ? 'Notifications on' : 'Mute status unknown';
 
   const nativeLink = (panel: string) => withQueryParams('/native-ui', { runtimeBindingId, chatId, nativePanel: panel });
-  const panels = props.isCommunity ? [
-    ['info', 'Community info'], ['report', 'Report to WhatsApp']
-  ] : [
+  const panels = [
     ['call', 'Voice or video call'], ['search', 'Search this chat'], ['media', 'Media, links and documents'],
     ['starred', 'Starred messages'], ['security', 'Encryption'],
     ['lock', 'Chat lock'], ['report', 'Report to WhatsApp']
   ];
 
-  return <Section title={props.isCommunity ? 'Native UI' : 'Notifications and chat settings'}>
+  return <Section title="Notifications and chat settings">
     <Space wrap>{panels.map(([panel, label]) => <Button key={panel} href={nativeLink(panel!)}>{label}</Button>)}</Space>
     {error ? <Alert type="error" showIcon message={error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} /> : null}
-    {!props.isCommunity ? <div className="m-setting-rows">
+    <div className="m-setting-rows">
       <SettingRow label="Mute notifications" help={muteLabel}>
         <Select aria-label="Mute notifications for" placeholder="Mute for…" loading={busy} disabled={busy}
           options={MUTE_OPTIONS} onChange={(choice: string) => {
@@ -132,8 +128,8 @@ export function ConversationSettings(props: {
             ? <Typography.Text type="secondary">Some chat settings are unknown</Typography.Text> : null}
         </Space>
       </SettingRow>
-    </div> : null}
-    {!props.isCommunity ? <Space direction="vertical" className="full-width">
+    </div>
+    <Space direction="vertical" className="full-width">
       <Button disabled={busy} onClick={() => {
         setBusy(true);
         setError('');
@@ -143,20 +139,20 @@ export function ConversationSettings(props: {
       }}>View pinned messages</Button>
       {pinnedMessages?.length === 0 ? <Typography.Text type="secondary">No pinned messages</Typography.Text> : null}
       {pinnedMessages?.map(item => <div key={item.id} className="m-row">{item.body || 'Pinned media'}</div>)}
-    </Space> : null}
-    {!props.isCommunity ? <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} /> : null}
+    </Space>
+    <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} />
     {canLabel ? <Button disabled={busy} onClick={() => {
       let labelIds: string[] = [];
       modal.confirm({ title: 'WhatsApp Business labels', content: <StringListInput placeholder="Label IDs" onChange={values => { labelIds = values; }} />,
         okText: 'Save labels', onOk: () => apply({ kind: 'labels', labelIds }) });
     }}>Business labels</Button> : null}
-    {!props.isCommunity ? <Space wrap>
+    <Space wrap>
       {(['clear', 'delete'] as const).map(kind => <Button danger key={kind} disabled={busy} onClick={() => modal.confirm({
         title: kind === 'clear' ? 'Clear WhatsApp messages?' : 'Delete WhatsApp chat?',
         content: 'This changes the chat on this WhatsApp account. Retained archive data is managed in Archive management.',
         okButtonProps: { danger: true },
         onOk: () => apply({ kind }, undefined, true)
       })}>{kind === 'clear' ? 'Clear chat' : 'Delete chat'}</Button>)}
-    </Space> : null}
+    </Space>
   </Section>;
 }

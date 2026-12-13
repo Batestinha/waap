@@ -25,17 +25,6 @@ export interface CrewPerson { savedBy: string[]; privateInboundTo: string[]; ide
 export type Distribution = 'crewOrder' | 'synergetic';
 export interface CrewChats { crewId: string; distribution: Distribution; bots: CrewBot[]; communities: CrewUnit[]; groups: CrewChat[];
   people: { total: number; rows: CrewPerson[] } }
-export interface UnitDetail {
-  unit: { id: string; kind: 'COMMUNITY' | 'GROUP'; name: string; rootChatId: string | null; fixture: boolean };
-
-  bots: CrewBot[];
-  chats: CrewChat[];
-  layout: Record<string, Array<{ botProfileId: string; name: string; chats: string[] }>>;
-  plugins: Array<{ pluginId: string; profiles: string[] }>;
-  members: { total: number; admins: number; inSeveralChats: number };
-  roles: Array<{ role: string; people: number }>;
-}
-
 export async function runAction<T>(id: string, body: Record<string, unknown>): Promise<T> {
   return (await api<{ result: T }>(`/api/v1/operator-console/actions/${id}`, { method: 'POST', bodyJson: body })).result;
 }
@@ -60,11 +49,6 @@ export function useCrew(props: Pick<RoutedPageProps, 'runtimeContext'>, override
 export const ORIGIN_LABEL: Record<string, string> = {
   ROOT: 'Main group', GOVERNOR_DERIVED: 'Linked group', GOVERNOR_ADOPTED: 'Adopted group', DIRECT: 'Group'
 };
-export const ORIGIN_REASON: Record<string, string> = {
-  ROOT: 'Main group of the community', GOVERNOR_DERIVED: 'Linked in WhatsApp', GOVERNOR_ADOPTED: 'Associated by a plugin',
-  DIRECT: 'A group of its own'
-};
-
 /** What one crew bot does in one chat, as a pill: its profile, "Follows" the community, "Doesn't act" or absent. */
 export function ProfileCell(props: { cell: ChatCell | undefined; unitName?: string | undefined }): ReactElement {
   const cell = props.cell;

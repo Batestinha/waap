@@ -93,9 +93,8 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
   const allChats = [...data.communities.flatMap(unit => unit.chats.map(chat => ({ chat, unit }))), ...data.groups.map(chat => ({ chat, unit: null as CrewUnit | null }))];
   const selectedChat = allChats.find(entry => entry.chat.chatId === selectedId);
   const selectedPerson = data.people.rows.find(person => person.chatId === selectedId);
-  // USER 12-11: a community's page is its main group's Settings in Chats.
   const chatsPath = pagePath(props, 'chat-archive', '/chats');
-  const communityLink = (unitId: string) => withQueryParams(chatsPath, { unit: unitId, panel: 'settings', info: 'community', runtimeBindingId: crew.bindingId });
+  const communityLink = (unitId: string) => withQueryParams(chatsPath, { unit: unitId, panel: 'settings', info: 'groups', runtimeBindingId: crew.bindingId });
 
   const answers = (chat: CrewChat): ReactElement => {
     const acting = data.bots.filter(bot => chat.cells[bot.bindingId]?.acts);

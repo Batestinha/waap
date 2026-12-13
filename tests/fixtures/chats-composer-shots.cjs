@@ -1,9 +1,10 @@
-// Run from /app: node tests/fixtures/crew-console-shots.cjs <outdir>. Offline: every request is answered locally.
-const fs = require('node:fs'), path = require('node:path');
+// Run from the repository root: node tests/fixtures/chats-composer-shots.cjs <outdir>. All requests are answered locally.
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const puppeteer = require('puppeteer');
 const out = process.argv[2] || '/out/shots';
 fs.mkdirSync(out, { recursive: true });
-const root = fs.mkdtempSync('/tmp/chats-shots-');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chats-shots-'));
 require('esbuild').buildSync({ entryPoints: ['tests/fixtures/chats-composer-shots.tsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic',
   define: { 'process.env.NODE_ENV': process.env.SHOTS_DEV ? '"development"' : '"production"' }, sourcemap: process.env.SHOTS_DEV ? 'inline' : false, outfile: path.join(root, 'client.js'), logLevel: 'error', loader: { '.svg': 'dataurl', '.png': 'dataurl' } });
 const bundledCss = fs.existsSync(path.join(root, 'client.css')) ? fs.readFileSync(path.join(root, 'client.css'), 'utf8') : '';
@@ -17,7 +18,7 @@ const shots = [
   ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.crew-bar-all']],
   ['04-settings-group', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings', 1440, 1250],
   ['05-settings-bots-and-profiles', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=bots', 1440, 1000],
-  ['06-settings-community', '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us') + '&panel=settings&info=community', 1440, 1250],
+  ['06-settings-community', '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us') + '&panel=settings', 1440, 1250],
   ['07-person-settings-bots', '/chats?runtimeBindingId=mara&chatId=' + W('351910000412@s.whatsapp.net') + '&panel=settings&info=bots', 1440, 1000],
   ['08-sort-menu', '/chats?runtimeBindingId=mara&inbox=list&sort=az', 1440, 1000, ['.chat-list-toolbar button']],
   ['09-filters-people', '/chats?runtimeBindingId=mara&inbox=list&filter=people', 1440, 1000, ['.chat-list-toolbar button:nth-of-type(2)']],
@@ -58,6 +59,21 @@ const shots = [
       await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: width < 768, hasTouch: width < 768 });
       await page.goto('http://127.0.0.1:18765' + url, { waitUntil: 'networkidle0' });
       await new Promise(resolve => setTimeout(resolve, 900));
+      if (name === '04-settings-group' || name === '06-settings-community') {
+        await page.waitForSelector('.whatsapp-info-row[data-info-page="bots"]', { visible: true });
+        const settingsPages = await page.$$eval('.whatsapp-info-row[data-info-page]', rows => rows.map(row => row.dataset.infoPage));
+        assert.ok(!settingsPages.includes('community') && !settingsPages.includes('fixture'));
+        if (name === '06-settings-community') {
+          assert.ok(settingsPages.includes('groups'));
+          assert.ok(!settingsPages.includes('chat-settings'));
+        } else {
+          assert.ok(settingsPages.includes('chat-settings'));
+        }
+      }
+      if (name === '12-old-communities-link') {
+        await page.waitForSelector('.whatsapp-info-detail-header h2', { visible: true });
+        assert.equal(await page.$eval('.whatsapp-info-detail-header h2', heading => heading.textContent), 'Groups');
+      }
       for (const target of click ?? []) {
         // 'text/X' clicks the innermost visible element whose own text is X (menu items, buttons).
         const done = target.startsWith('text/') ? await page.evaluate(label => {

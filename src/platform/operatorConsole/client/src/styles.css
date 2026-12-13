@@ -4157,9 +4157,6 @@ button.m-row-main { cursor:pointer; }
 .crew-unit-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:16px; }
 .crew-unit-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,340px); gap:16px; align-items:start; }
 .crew-unit-main, .crew-unit-side { display:flex; flex-direction:column; gap:16px; min-width:0; }
-.crew-layout-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
-.crew-layout-bot { display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid var(--m-border); border-radius:10px; background:var(--m-raised); }
-.crew-layout-group { display:flex; flex-direction:column; gap:4px; padding:8px 10px; border:1px solid var(--m-border-strong); border-radius:8px; }
 .crew-note.ant-typography { margin:12px 0 0; font-size:12.5px; }
 @media (max-width: 1100px) {
   .crew-chats-layout.has-panel, .crew-unit-layout { grid-template-columns:minmax(0,1fr); }
@@ -4333,7 +4330,6 @@ button.m-row-main { cursor:pointer; }
 .serving-profile-via { color:var(--m-text-faint); }
 .serving-choices { display:block; margin-top:4px; font-size:12px; }
 .crew-pill.is-acts.ant-tag { color:var(--m-accent); border-color:var(--m-accent); background:transparent; }
-.community-plugins { margin:6px 0 0; padding-left:18px; }
 
 /* USER 12-11 (round 2): groups and private chats must not look alike. Groups: blue band, tint, square tile, member pill.
    People: round initials on a name colour, no tint. */

@@ -151,7 +151,6 @@ export function ConversationsPage(props: RoutedPageProps) {
   const paths: ServingPaths = {
     roster: stringValue(options.rosterPath, pagePath(props, 'crews', '/bot/crews')),
     profiles: stringValue(options.sharedSettingsPath, '/settings/bot-profiles'),
-    chats: props.page.path,
     personAccess: pagePath(props, 'person-access', '/chats/person-access')
   };
   const isGroup = Boolean(selected && selected.kind !== 'personal');
@@ -252,12 +251,11 @@ export function ConversationsPage(props: RoutedPageProps) {
     const current = (linked ?? children).filter(row => !loaded.find(entry => entry.chat.id === row.chatId)?.chat.dismantled);
     return <List<(typeof current)[number]> loading={panel === 'chat' && communityDirectory.loading} dataSource={current} renderItem={child => renderChild(child, linked !== undefined)} />;
   };
-  const chatSettings = selected && reader ? <ConversationSettings runtimeBindingId={reader} chatId={chatId}
-    isDirect={selected.kind === 'personal'} isCommunity={selected.kind === 'community'} /> : null;
+  const chatSettings = selected && selected.kind !== 'community' && reader
+    ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} /> : null;
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filterChips = asArray(options.conversationFilters).map(asRecord).map(item => ({ id: stringValue(item.id), label: stringValue(item.label) }));
-  const extraPages = selected ? [...wabpSettingsPages({ chatId, kind: selected.kind, crewId, bindingId: employer, serving, paths,
-    refreshKey: props.refreshKey, onAuthLost: props.onAuthLost }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [], {
+  const extraPages = selected ? [...wabpSettingsPages({ chatId, person: selected.kind === 'personal', serving, paths }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [], {
       runtimeBindingId: surfaceBot, chatId, returnTo: location.pathname + location.search,
       refreshKey: props.refreshKey, onAuthLost: props.onAuthLost
     })] : [];

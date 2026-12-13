@@ -60,7 +60,7 @@ export function PageRouter(props: {
     const next = new URLSearchParams(location.search);
     const unitId = next.get('unitId');
     next.delete('unitId');
-    if (unitId) { next.set('unit', unitId); next.set('panel', 'settings'); next.set('info', 'community'); } else next.set('filter', 'community');
+    if (unitId) { next.set('unit', unitId); next.set('panel', 'settings'); next.set('info', 'groups'); } else next.set('filter', 'community');
     return <Navigate replace to={'/chats?' + next} />;
   }
   if (page.rendererOptions?.directory === 'people') {

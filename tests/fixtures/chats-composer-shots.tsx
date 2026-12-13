@@ -155,17 +155,6 @@ function draft(body: any) {
   return { draft: { kind: 'text', text: `*Forecast for ${body.input.place ?? 'Sintra'}, Saturday*\n☀️ Sunny, 9–14 °C, light wind from the north. Good walking weather.` },
     note: 'Weather data from the profile\'s forecast source.' };
 }
-const cell = (profileValue: any, extra = {}) => ({ present: true, standsAside: false, acts: true, profile: profileValue, departure: null, ...extra });
-const walk = { id: 'p-walk', name: 'Walking club', follows: true };
-const unitDetail = { unit: { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', rootChatId: 'walk-root@g.us', fixture: false },
-  bots: [{ bindingId: 'mara', name: 'Mara', standing: 'employer' }, { bindingId: 'gil', name: 'Gil', standing: 'worker' }],
-  chats: walking.community.children.map(c => ({ chatId: c.id, displayName: c.title, origin: c.role === 'adopted' ? 'GOVERNOR_ADOPTED' : 'GOVERNOR_DERIVED', members: c.members ?? 0,
-    cells: { mara: cell(walk), gil: c.id === 'walk-trail@g.us' ? cell(null, { standsAside: true, acts: false }) : cell({ id: 'p-quiet', name: 'Quiet helper', follows: false }) },
-    distribution: null, former: false, dismantled: null, fixture: { fixture: false, reason: null, source: null } })),
-  layout: { mara: [{ botProfileId: 'p-walk', name: 'Walking club', chats: ['Walking club', 'Saturday walks', 'Sunday hikes', 'Trail runners', 'Car sharing'] }],
-    gil: [{ botProfileId: 'p-walk', name: 'Walking club', chats: ['Walking club'] }, { botProfileId: 'p-quiet', name: 'Quiet helper', chats: ['Saturday walks', 'Sunday hikes', 'Car sharing'] }] },
-  plugins: [{ pluginId: 'official.event-manager', profiles: ['Walking club'] }, { pluginId: 'official.weather', profiles: ['Walking club', 'Quiet helper'] }],
-  members: { total: 214, admins: 6, inSeveralChats: 97 }, roles: [{ role: 'organiser', people: 4 }, { role: 'moderator', people: 2 }] };
 const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAD0lEQVR4nGNgyPREIGQOAEYiBZHhm6FNAAAAAElFTkSuQmCC';
 const transcript = `<!doctype html><meta charset="utf-8"><style>body{font:14px system-ui;background:#0b1410;color:#e8efe9;margin:0;padding:16px}
 .m{max-width:420px;margin:8px 0;padding:8px 12px;border-radius:10px;background:#1c2e25}.m.me{margin-left:auto;background:#1f5240}.a{color:#58c59d;font-size:12px}.t{color:#93ab9f;font-size:11px;margin-left:8px}</style>
@@ -198,12 +187,13 @@ const accountsData = (() => {
   const action = path.startsWith('/api/v1/operator-console/actions/') ? path.split('/').pop() : null;
   if (action === 'crew.inbox') return ok({ result: inbox(body) });
   if (action === 'chat.serving') return ok({ result: serving(body) });
-  if (action === 'unit.detail') return ok({ result: unitDetail });
   if (path === '/api/v1/operator-console/chat-surfaces') return ok(surfaces(u.searchParams.get('chatId') ?? ''));
   if (path === '/api/v1/operator-console/chat-surfaces/draft') return ok(draft(body));
   if (path === '/api/v1/chat/archive/view') return ok({ schemaVersion: 1, html: transcript, total: 3, pageInfo: { nextCursor: null, hasNextPage: false } });
   if (path === '/api/v1/chat/archive/messages') return ok({ items: [] });
   if (path === '/api/v1/groups/tree') return ok({ ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings: [], selectedBinding: null, lifecycle: [], historicalRelationships: [] });
+  if (path === '/api/v1/groups/walk-root%40g.us/live') return ok({ status: null, metadata: { displayName: 'Walking club' },
+    participants: [], nativeControls: { targetKind: 'community', controls: [], role: { evidence: [] } } });
   if (path.startsWith('/api/v1/groups/') && path.endsWith('/live')) return ok({ status: null, metadata: { displayName: 'Saturday walks', raw: { description: 'Walks every Saturday. Meeting points in the pinned message.' } },
     participants: Array.from({ length: 88 }, (_, i) => ({ wid: `p${i}@s.whatsapp.net`, isAdmin: i < 3 })), nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
   if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [] });
