@@ -1,4 +1,4 @@
-import { NATIVE_CONTROL_IDS, TRAFFIC_CONTROL_LAYOUT } from './trafficPolicy';
+import { NATIVE_CONTROL_IDS, TRAFFIC_CONTROL_GROUPS } from './trafficControlLayout';
 import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorConsolePageDescriptor } from './types';
 
 const workspaces = {
@@ -53,7 +53,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'operator-overview' ? { title: 'Diagnostics', description: 'Health of the bots, their WhatsApp connections, the database and plugins.' } : {}),
       ...(page.id === 'group-control-traffic' ? { title: 'Pacing', path: '/platform/pacing', navHidden: false,
         runtimeContext: 'hidden' as const, routeAliases: [...(page.routeAliases ?? []), { path: page.path }],
-        controlFilter: { ids: TRAFFIC_CONTROL_LAYOUT.groups.flatMap(group => group.ids) },
+        controlFilter: { ids: TRAFFIC_CONTROL_GROUPS.flatMap(group => group.ids) },
         description: 'One policy for all bots. Each account keeps its own counters and cooldowns.' } : {}),
       ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),

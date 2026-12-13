@@ -286,7 +286,7 @@ A plugin can implement `authorizeAction` to decide its own protected actions. Th
 
 ### Upgrading from account settings and central grants
 
-The cutover copies Assistant and Event Manager allow rules into their plugin settings by community unit and preserves expiration dates. The migrated lists take precedence over member-wide settings in those units. Migration stops if an access list has no matching plugin instance. Install a compatible Event Manager package that reads those settings before starting the new core.
+The cutover copies Assistant and Event Manager allow rules into their plugin settings by community unit and preserves expiration dates. The migrated lists take precedence over member-wide settings in those units. Migration stops if an access list has no matching plugin instance. Install Event Manager 0.70.0 or a compatible later version before applying the migration that copies access lists. Earlier versions reject the new Event Manager setting.
 
 Verify the new binaries and the previous release's rollback path before retiring the legacy tables. The initial cutover keeps the old records available to the previous binaries. The final cleanup drops the former role, permission, override, suspension, owner onboarding and subowner tables. Take a verified backup before the final cleanup. Rolling back an image after cleanup requires restoring the compatible database state.
 
