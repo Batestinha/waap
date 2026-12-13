@@ -5,7 +5,7 @@ import {
   parseValueTemplate, templateDirectiveEnd, serializeTemplatePredicate, describeTemplatePredicate,
   type TemplateConditionVariable
 } from '../../../../templates/conditionalTemplate';
-import { TemplatePredicateInput } from './TemplatePredicateInput';
+import { defaultTemplatePredicate, TemplatePredicateInput } from './TemplatePredicateInput';
 
 
 type Range = { start: number; end: number };
@@ -99,6 +99,13 @@ export function ConditionalTemplateEditor(props: Props): ReactElement {
             <div className="template-branch-actions">
               {!block.otherwise && <Button size="small" icon={<Plus size={14} />} disabled={props.disabled}
                 onClick={() => apply(block.closingStart, block.closingStart, '{{else}}')}>Add else</Button>}
+              {props.fields[0] && <Button size="small" icon={<Plus size={14} />} disabled={props.disabled} onClick={() => {
+                const end = block.closingStart;
+                const at = block.otherwise?.end ?? end;
+                const rest = props.source.slice(at, end);
+                const condition = serializeTemplatePredicate(defaultTemplatePredicate(props.fields[0]!));
+                apply(at, end, (block.otherwise ? '' : '{{else}}') + '{{#if ' + condition + '}}' + (rest ? '{{else}}' + rest : '') + '{{/if}}');
+              }}>Add else if</Button>}
               {!block.thenBlocks.length && !block.elseBlocks.length &&
                 <Button size="small" onClick={() => props.onInline(block)}>Show inline</Button>}
             <Space wrap>

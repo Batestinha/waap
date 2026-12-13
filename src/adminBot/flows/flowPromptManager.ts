@@ -1205,7 +1205,7 @@ export class FlowPromptManager {
       return { handled: true, locked: false, reason: 'help_handled' };
     }
     if (!parsed.ok) {
-      if (options.some(option => option.id === textReplyChoiceId(option.number))) return { handled: false };
+      if (options.some(option => /^flow-text-reply-[1-9]\d*$/u.test(option.id))) return { handled: false };
       if (message.flowPrompt.purpose === ASSISTANT_PROPOSAL_PURPOSE
         && message.flowPrompt.status === FlowPromptStatus.OPEN
         && isEligibleVoterIdentity(message.flowPrompt, voter.identityId)) {
@@ -1322,7 +1322,7 @@ export class FlowPromptManager {
         return { handled: true, locked: false, reason: 'help_handled' };
       }
       if (!parsed.ok) {
-        if (options.some(option => option.id === textReplyChoiceId(option.number))) return { handled: false };
+        if (options.some(option => /^flow-text-reply-[1-9]\d*$/u.test(option.id))) return { handled: false };
         return this.rejectInvalidReply({
           flowPrompt: message.flowPrompt,
           message,

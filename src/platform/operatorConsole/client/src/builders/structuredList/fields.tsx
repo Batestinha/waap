@@ -578,7 +578,7 @@ function ActionRules(props: { field: StructuredField; current: unknown; variable
   const groupOf = (value: string) => rules.groups.findIndex(group => group.then.includes(value) || group.otherwise.includes(value));
   const invalid = rules.groups.some(group => !group.when.trim() || !(group.then.length || group.otherwise.length));
   const close = () => setDraft(undefined);
-  return <Card size="small" title={props.field.label} extra={<Button disabled={props.held} onClick={() => setDraft(saved)}>Edit rules</Button>}>
+  return <Card size="small" title={props.field.label} extra={<Button disabled={Boolean(props.held)} onClick={() => setDraft(saved)}>Edit rules</Button>}>
     <Space wrap>{options.map(({ value, label }) => <Tag key={value} color={saved.disabled.includes(value) ? 'default' : 'blue'}>
       {label} · {saved.disabled.includes(value) ? 'Off' : saved.only[value] || saved.groups.some(g => g.then.includes(value) || g.otherwise.includes(value)) ? 'Conditional' : 'As configured'}
     </Tag>)}</Space>
@@ -586,7 +586,7 @@ function ActionRules(props: { field: StructuredField; current: unknown; variable
       footer={<Space wrap><Button onClick={close}>Cancel</Button>
         <Popconfirm title="Apply these rules to the draft?" description="Once saved, these limits also affect pending work and existing events. They cannot grant permissions or enable a disabled feature."
           okText="Apply rules" onConfirm={() => { props.onChange(rules); close(); }}>
-          <Button type="primary" disabled={invalid || props.held}>Review changes</Button>
+          <Button type="primary" disabled={invalid || Boolean(props.held)}>Review changes</Button>
         </Popconfirm>{invalid && 'Choose a condition and at least one action for each group.'}</Space>}>
       <Space direction="vertical" className="full-width">
         <Typography.Text>These limits apply wherever the action is enabled in settings.</Typography.Text>

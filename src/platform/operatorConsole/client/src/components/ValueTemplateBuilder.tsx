@@ -163,7 +163,8 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
     try {
       block = valueTemplateConditionBlock({ predicate: draft.predicate, truthySource: draft.truthySource, ...(draft.hasElse ? { falsySource: draft.falsySource } : {}) });
       draftIssue = validateValueTemplate(block, definition)[0]?.message ?? '';
-      const next = props.value.slice(0, Math.max(0, props.value.length - (editor.current?.selectedText().length ?? 0))) + block;
+      const replaced = draft.range ? draft.range.end - draft.range.start : editor.current?.selectedText().length ?? 0;
+      const next = props.value.slice(0, Math.max(0, props.value.length - replaced)) + block;
       if (props.maxLength !== undefined && next.length > props.maxLength) draftIssue = `Template must be ${props.maxLength} characters or fewer.`;
     } catch (error) { draftIssue = error instanceof Error ? error.message : String(error); }
   }
