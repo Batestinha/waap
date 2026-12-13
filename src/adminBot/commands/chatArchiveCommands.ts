@@ -137,18 +137,17 @@ async function readableArchiveInventory(
   ctx: CommandContext,
   services: ChatArchiveCommandServices
 ): Promise<{ chats: ChatArchiveChatSummary[]; scopeChoices: ChatArchiveFlowScopeChoice[] }> {
-  const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
-  const readable = await services.access.readableChatsForActor(actorWid(ctx), policy);
-  if (readable.kind === 'some' && readable.chatIds.length === 0) {
+  const readable = await services.access.readableChatsForActor(actorWid(ctx));
+  if (readable.chatIds.length === 0) {
     return { chats: [], scopeChoices: [] };
   }
   const chats = await services.archive.listChats(
-    readable.kind === 'some' ? { chatIds: readable.chatIds } : {}
+    { chatIds: readable.chatIds }
   );
   if (chats.length === 0) {
     return { chats: [], scopeChoices: [] };
   }
-  const readableScopes = await services.access.readableScopesForActor(actorWid(ctx), policy);
+  const readableScopes = await services.access.readableScopesForActor(actorWid(ctx));
   return { chats, scopeChoices: buildScopeChoices(chats, readableScopes, ctx) };
 }
 

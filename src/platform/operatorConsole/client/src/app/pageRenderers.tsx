@@ -6,7 +6,6 @@ import { PluginSettingsWorkspace } from '../pages/runtime/PluginSettingsWorkspac
 import type { ReactElement } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { ArchivePage } from '../pages/archive/ArchivePage';
-import { AccessPage } from '../pages/access/AccessPage';
 import { NotificationCenterPage } from '../pages/notifications/NotificationCenterPage';
 import { OverviewPage } from '../pages/overview/OverviewPage';
 import { ScopesPage } from '../pages/groups/ScopesPage';
@@ -49,7 +48,7 @@ const PAGE_RENDERERS = {
   // USER 12-11: communities open in Chats (the router redirects before this renders).
   units: () => <Navigate replace to="/chats?filter=community" />,
   pluginCatalog: (props) => <PluginsPage {...props} mode={props.page.rendererOptions?.installed ? 'installed' : 'catalog'} />,
-  permissions: (props) => <AccessPage {...props} />,
+  permissions: () => <Navigate to="/chats" replace />,
   language: (props) => <LanguagePage {...props} />,
   chatArchive: (props) => <ArchivePage {...props} />,
   whatsAppWeb: (props) => <WhatsAppWebPage {...props} />,

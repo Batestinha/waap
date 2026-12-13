@@ -1,6 +1,5 @@
 import { PermissionEffect, BotProfileKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
 import {
   ScopeDuplicationGlobalSourceError,
   ScopeDuplicationRateLimitError,
@@ -72,17 +71,11 @@ describe('ScopeDuplicationService', () => {
         languagePackInstallations: 1,
         localePreferences: 1,
         scopeGroups: 0,
-        roleAssignments: 0,
-        permissionOverrides: 0,
-        archiveScopePolicies: 1,
-        archiveScopeEnrollments: 0
       }
     });
     expect(harness.committedScopes).toHaveLength(1);
     expect(harness.tx.pluginIdentityConfig.findMany).not.toHaveBeenCalled();
     expect(harness.tx.chatProfile.findMany).not.toHaveBeenCalled();
-    expect(harness.tx.roleAssignment.findMany).not.toHaveBeenCalled();
-    expect(harness.tx.permissionOverride.findMany).not.toHaveBeenCalled();
     expect(harness.forbiddenCalls()).toEqual([]);
 
     expect(harness.tx.languagePackInstallation.createMany.mock.calls[0]?.[0].data).toMatchObject([{
@@ -174,61 +167,13 @@ describe('ScopeDuplicationService', () => {
     expect(result.counts.pluginIdentityConfigs).toBe(1);
   });
 
-  it('copies only profile archive settings and preserves unit enrollment', async () => {
-    const harness = createHarness();
-    const policy = {
-      archiveAllManagedGroups: false,
-      archivePrivateChats: false,
-      communityMemberAccess: false,
-      retentionDays: 91,
-      scopeIds: ['unrelated', SOURCE_ID],
-      scopePolicies: {
-        unrelated: { includeCommands: true },
-        [SOURCE_ID]: {
-          includePrivateChats: true,
-          includeBotMessages: true
-        }
-      }
-    } satisfies ChatArchivePolicy;
-
-    harness.tx.runtimeSetting.findUnique.mockResolvedValue({ valueJson: policy });
+  it('duplicates receipt choices without writing any account archive settings', async () => {
+    const source = { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID, parentScopeId: null, kind: BotProfileKind.SINGLE_GROUP,
+      name: 'Source', timezone: null, groupReadReceipts: true, privateReadReceipts: false };
+    const harness = createHarness({ source });
     await harness.service.duplicate(defaultInput(), defaultContext());
-
-    const archivePolicy = harness.tx.runtimeSetting.update.mock.calls[0]?.[0].data.valueJson;
-    expect(archivePolicy).toEqual({
-      ...policy,
-      scopeIds: ['unrelated', SOURCE_ID],
-      scopePolicies: {
-        ...policy.scopePolicies,
-        [DESTINATION_ID]: {
-          includePrivateChats: true,
-          includeBotMessages: true
-        }
-      }
-    });
-    expect(archivePolicy).toMatchObject({
-      archiveAllManagedGroups: false,
-      archivePrivateChats: false,
-      communityMemberAccess: false,
-      retentionDays: 91
-    });
-  });
-
-  it('does not enroll the destination when the source is absent from scopeIds', async () => {
-    const harness = createHarness();
-
-    harness.tx.runtimeSetting.findUnique.mockResolvedValue({ valueJson: {
-      scopeIds: ['unrelated'],
-      scopePolicies: {
-        [SOURCE_ID]: { includeCommands: true }
-      }
-    } });
-    const result = await harness.service.duplicate(defaultInput(), defaultContext());
-
-    const archivePolicy = harness.tx.runtimeSetting.update.mock.calls[0]?.[0].data.valueJson;
-    expect(archivePolicy?.scopeIds).toEqual(['unrelated']);
-    expect(result.counts.archiveScopeEnrollments).toBe(0);
-    expect(result.counts.archiveScopePolicies).toBe(1);
+    expect(harness.tx.botProfile.create.mock.calls[0]?.[0].data).toMatchObject({ groupReadReceipts: true, privateReadReceipts: false });
+    expect(harness.tx.runtimeSetting.update).not.toHaveBeenCalled();
   });
 
   it('rolls back the destination and every copy when the transaction fails', async () => {
@@ -291,8 +236,6 @@ interface HarnessOptions {
   languagePackInstallations?: Array<Record<string, unknown>> | undefined;
   localePreferences?: Array<Record<string, unknown>> | undefined;
   scopeGroups?: Array<Record<string, unknown>> | undefined;
-  roleAssignments?: Array<Record<string, unknown>> | undefined;
-  permissionOverrides?: Array<Record<string, unknown>> | undefined;
   failAudit?: boolean | undefined;
   rateLimitAllowed?: boolean | undefined;
 }
@@ -353,14 +296,12 @@ function createHarness(options: HarnessOptions = {}) {
     languagePackInstallation: createMany(options.languagePackInstallations),
     localePreference: createMany(options.localePreferences),
     chatProfile: createMany(options.scopeGroups),
-    roleAssignment: createMany(options.roleAssignments),
-    permissionOverride: createMany(options.permissionOverrides),
     $executeRaw: vi.fn(async () => 1),
     $queryRaw: vi.fn(async () => []),
     runtimeSetting: {
-      findUnique: vi.fn(async (): Promise<{ valueJson: ChatArchivePolicy } | null> => null),
-      update: vi.fn(async ({ data }: { data: { valueJson: ChatArchivePolicy } }) => data),
-      upsert: vi.fn(async ({ create }: { create: { valueJson: ChatArchivePolicy } }) => create)
+      findUnique: vi.fn(async (): Promise<{ valueJson: Record<string, unknown> } | null> => null),
+      update: vi.fn(async ({ data }: { data: { valueJson: Record<string, unknown> } }) => data),
+      upsert: vi.fn(async ({ create }: { create: { valueJson: Record<string, unknown> } }) => create)
     },
     auditLog: {
       create: vi.fn(async () => {
@@ -430,21 +371,18 @@ function defaultInput(): ScopeDuplicationInput {
     name: 'Source copy',
     copyPlugins: true,
     copyLanguage: true,
-    copyArchivePolicy: true,
     copyGroups: false,
     copyAccess: false,
     copyIdentityPluginConfig: false
   };
 }
 
-function defaultContext(policy: ChatArchivePolicy = {}): {
+function defaultContext(): {
   actorIdentityId: string;
   actorWid: string;
-  archivePolicy: ChatArchivePolicy;
 } {
   return {
     actorIdentityId: 'operator-identity',
     actorWid: 'operator-console@system',
-    archivePolicy: policy
   };
 }

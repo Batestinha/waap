@@ -45,9 +45,6 @@ export class KnownAccountService {
       groupId: input.groupId
     });
 
-    if (accessPlanes.includes('bot_admin')) {
-      return { known: true, type: 'bot_admin', accessPlanes };
-    }
 
     if (accessPlanes.includes('group_admin') || accessPlanes.includes('group_member')) {
       return { known: true, type: 'bot_group', accessPlanes };
@@ -86,9 +83,6 @@ export class KnownAccountService {
       ...(input.scopeId ? { scopeId: input.scopeId } : {}),
       ...(input.groupId ? { groupId: input.groupId } : {})
     });
-    if (accessPlanes.includes('bot_admin')) {
-      return { known: true, type: 'bot_admin', accessPlanes };
-    }
     if (accessPlanes.includes('group_admin') || accessPlanes.includes('group_member')) {
       return { known: true, type: 'bot_group', accessPlanes };
     }

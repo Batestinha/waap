@@ -1,6 +1,6 @@
 import type { PluginCommunitySubgroupOperations } from './community-operations';
 import type { CreatedGroup } from './transport';
-import type { ChatArchivePolicy, ChatArchiveReplayResult } from './archive-policy';
+import type { ChatArchiveReplayResult } from './archive-policy';
 import type { DismantleManagedGroupStep } from './group-lifecycle';
 export interface CommunitySuggestionTargetInput {
   scopeId: string;
@@ -18,7 +18,6 @@ export interface PluginCommunityOperations extends PluginCommunitySubgroupOperat
   resolveCommunitySuggestionTarget(input: CommunitySuggestionTargetInput): Promise<CommunitySuggestionTarget>;
   communityParentGroupWidForGroup(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup(groupWid: string): Promise<boolean>;
-  ensureChatArchivePolicyForScope(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup(input: {
     title: string;
     participantWids: string[];

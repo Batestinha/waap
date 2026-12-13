@@ -20,8 +20,9 @@ export class UnitResolver {
     });
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED || group.standsAside) return null;
     // A direct choice wins over a profile Community Governor derived for the chat.
-    const ordered = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached));
-    return ordered[0]?.botProfileId ?? null;
+    const direct = group.chatProfiles.filter(link => link.directlyAttached);
+    const applicable = direct.length ? direct : group.chatProfiles;
+    return applicable.length === 1 ? applicable[0]!.botProfileId : null;
   }
 
   /** The unit a chat belongs to (whichever bot asks), or null when it belongs to none. */

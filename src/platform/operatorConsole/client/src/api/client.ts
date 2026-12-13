@@ -300,8 +300,6 @@ function blockerSummary(value: unknown): string {
     ['pluginInstances', 'plugin instances'],
     ['pluginIdentityConfigs', 'plugin identity config'],
     ['pluginDataRecords', 'plugin data'],
-    ['roleAssignments', 'role assignments'],
-    ['permissionOverrides', 'permission overrides'],
     ['languagePackInstallations', 'language packs'],
     ['localePreferences', 'locale preferences'],
     ['actionRateLimits', 'action rate limits'],

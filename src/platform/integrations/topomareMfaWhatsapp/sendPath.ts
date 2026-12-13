@@ -72,7 +72,6 @@ export async function assertMfaSendPathIsolated(): Promise<void> {
   const sealed = sealMfaTransport(router);
   bindMessageSlotDelivery(createChatArchiveTransport(router, {
     archive: { archiveMessageIfEligible: async () => { throw new Error('MFA send path reached the archive.'); } } as never,
-    policy: async () => { throw new Error('MFA send path reached archive policy.'); }
   }), {
     db: {} as PrismaClient,
     runtimeBindingId: 'mfa-send-path',

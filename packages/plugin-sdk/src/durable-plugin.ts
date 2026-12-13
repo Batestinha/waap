@@ -1,3 +1,4 @@
+import type { PluginAuthorization } from './access-types';
 import type { PluginCommandContext } from './command-plugin';
 import type { PluginStateContext } from './stateful-plugin';
 import { requirePluginStateContext } from './stateful-plugin';
@@ -96,7 +97,7 @@ export function pluginWorkflowGroupCapabilities(context: DurablePluginServiceCon
   return context.platform.transport.getGroupCapabilities(groupWid);
 }
 
-export interface DurablePlugin<Configuration = unknown> {
+export interface DurablePlugin<Configuration = unknown> extends PluginAuthorization {
   lifecycle?: import('./plugin-lifecycle').PluginLifecycleHooks | undefined;
   manifest: PluginManifest;
   /**

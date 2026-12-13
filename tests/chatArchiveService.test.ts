@@ -109,36 +109,19 @@ describe('ChatArchiveService', () => {
       .toMatchObject({ searchDocumentIds: ['hit', 'a', 'b'], coversFullConversation: true, omittedBefore: false, omittedAfter: false });
   });
 
-  it('skips bot, command, and unmanaged group messages by default', async () => {
-    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-      groupRegistry: {
-        findUnique: vi.fn(async () => ({
-          id: 'group-1',
-          chatId: 'group@g.us',
-          enrollmentStatus: EnrollmentStatus.ENROLLED,
-          communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
-        }))
-      }
-    } as never);
-
-    await expect(service.archiveMessageIfEligible(
-      message({ fromMe: true, body: 'hello' }),
-      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
-    ))
-      .resolves.toMatchObject({ archived: false, reason: 'bot-message' });
-    await expect(service.archiveMessageIfEligible(
-      message({ body: '/help' }),
-      { scopeIds: ['scope-1'], scopePolicies: { 'scope-1': {} } }
-    ))
-      .resolves.toMatchObject({ archived: false, reason: 'command-message' });
-    const unmanagedService = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-      groupRegistry: {
-        findUnique: vi.fn(async () => null)
-      }
-    } as never);
-    await expect(unmanagedService.archiveMessageIfEligible(message({ body: 'hello' }), { scopeIds: ['scope-1'] }))
-      .resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
+  it.each([
+    { fromMe: true }, { body: '/help' }, { context: 'private' as const, chatId: 'private@lid' },
+    { chatId: 'unknown@g.us' }
+  ])('archives without enrollment, account settings or profile selection %j', async overrides => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: { findUnique: vi.fn(async () => null) },
+      $transaction: vi.fn(async callback => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    await expect(service.archiveMessageIfEligible(message(overrides))).resolves.toMatchObject({ archived: true });
+    expect(tx.waMessage.upsert).toHaveBeenCalledOnce();
   });
 
   it('retains technical rows in the ledger while projecting semantic system activity', async () => {
@@ -168,18 +151,18 @@ describe('ChatArchiveService', () => {
       id: 'e2e-msg',
       type: 'e2e_notification',
       body: ''
-    }), policy)).resolves.toMatchObject({ archived: true });
+    }))).resolves.toMatchObject({ archived: true });
     await expect(service.archiveMessageIfEligible(message({
       id: 'disappearing-msg',
       type: 'disappearing_messages',
       body: 'Disappearing messages were turned off'
-    }), policy)).resolves.toMatchObject({ archived: true });
+    }))).resolves.toMatchObject({ archived: true });
     await expect(service.archiveMessageIfEligible(message({
       id: 'protocol-msg',
       type: 'protocol',
       fromMe: true,
       body: ''
-    }), policy)).resolves.toMatchObject({ archived: true });
+    }))).resolves.toMatchObject({ archived: true });
 
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(3);
     expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledTimes(1);
@@ -901,69 +884,10 @@ describe('ChatArchiveService', () => {
       senderWid: 'bot@c.us',
       fromMe: true,
       body: 'hello from the bot'
-    }), {
-      archivePrivateChats: true,
-      scopePolicies: {}
-    })).resolves.toMatchObject({
+    }))).resolves.toMatchObject({
       archived: true,
       chatId: 'alice@c.us'
     });
-  });
-
-  it('skips private chats when private capture is explicitly disabled', async () => {
-    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },} as never);
-
-    await expect(service.archiveMessageIfEligible(
-      message({ context: 'private', chatId: 'user@c.us', body: 'hello' }),
-      { archivePrivateChats: false }
-    ))
-      .resolves.toMatchObject({ archived: false, reason: 'private-chat' });
-  });
-
-  it('requires chat archive policy to be bound to a matching scope', async () => {
-    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-      groupRegistry: {
-        findUnique: vi.fn(async () => ({
-          id: 'group-1',
-          chatId: 'group@g.us',
-          enrollmentStatus: EnrollmentStatus.ENROLLED,
-          communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
-        }))
-      },
-      botProfile: {
-        findFirst: vi.fn(async () => null)
-      }
-    } as never);
-
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { archiveAllManagedGroups: false }))
-      .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), { archiveAllManagedGroups: false, scopeIds: ['scope-2'] }))
-      .resolves.toMatchObject({ archived: false, reason: 'unbound-scope' });
-  });
-
-  it('skips CommunityRootGroup archive capture', async () => {
-    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-      groupRegistry: {
-        findUnique: vi.fn(async () => ({
-          id: 'community-root',
-          chatId: 'community@g.us',
-          displayName: 'Launch Community',
-          enrollmentStatus: EnrollmentStatus.ENROLLED,
-          communityMetadata: {
-            linkedParentChatId: null,
-            isCommunity: true
-          },
-          chatProfiles: [{ botProfileId: 'scope-1' }]
-        }))
-      }
-    } as never);
-
-    await expect(service.archiveMessageIfEligible(message({
-      chatId: 'community@g.us',
-      body: 'root container message'
-    }), { scopeIds: ['scope-1'] }))
-      .resolves.toMatchObject({ archived: false, reason: 'community-root-group' });
   });
 
   it('archives enrolled managed group messages by default without manual scope bindings', async () => {
@@ -1010,41 +934,6 @@ describe('ChatArchiveService', () => {
     }));
   });
 
-  it('requires enrolled managed groups and scopes as invariants', async () => {
-    const unmanagedService = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-      groupRegistry: {
-        findUnique: vi.fn(async () => ({
-          id: 'group-1',
-          chatId: 'group@g.us',
-          enrollmentStatus: EnrollmentStatus.DISCOVERED,
-          communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
-        }))
-      }
-    } as never);
-
-    await expect(unmanagedService.archiveMessageIfEligible(message({ body: 'hello' }), {
-      scopeIds: ['scope-1']
-    })).resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
-
-    const unscopedService = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-      groupRegistry: {
-        findUnique: vi.fn(async () => ({
-          id: 'group-1',
-          chatId: 'group@g.us',
-          enrollmentStatus: EnrollmentStatus.ENROLLED,
-          communityMetadata: null,
-          chatProfiles: []
-        }))
-      }
-    } as never);
-
-    await expect(unscopedService.archiveMessageIfEligible(message({ body: 'hello' }), {
-      archiveAllManagedGroups: false,
-      scopeIds: ['scope-1']
-    })).resolves.toMatchObject({ archived: false, reason: 'unmanaged-group' });
-  });
-
   it('archives eligible group messages with searchable text, retention, and mentions', async () => {
     const tx = transactionHarness();
     const groupRegistryFindUnique = vi.fn(async () => ({
@@ -1067,8 +956,7 @@ describe('ChatArchiveService', () => {
           { wid: 'alice@c.us', token: '@alice' },
           { wid: 'bob@c.us', token: '@bob' }
         ]
-      }),
-      { scopeIds: ['scope-1'], retentionDays: 7 }
+      })
     );
 
     expect(result).toMatchObject({
@@ -1100,8 +988,7 @@ describe('ChatArchiveService', () => {
         waMessageId: 'wa-message-row-1',
         runtimeBindingId: 'test-bot',
         bodyText: '  hello   archive  ',
-        bodyLength: 19,
-        expiresAt: new Date('2026-06-19T10:00:00.000Z')
+        bodyLength: 19
       })
     }));
     expect(tx.waMessageMention.createMany).toHaveBeenCalledWith({
@@ -1194,7 +1081,7 @@ describe('ChatArchiveService', () => {
           hasMedia: false
         }
       }
-    }), { scopeIds: ['scope-1'] });
+    }));
 
     expect(tx.waMessageReply.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({
@@ -1213,7 +1100,7 @@ describe('ChatArchiveService', () => {
         emoji: '👍',
         removed: false
       }
-    }), { scopeIds: ['scope-1'] });
+    }));
 
     expect(reaction).toMatchObject({ archived: true, waMessageId: 'wa-message-row-1' });
     expect(reaction).not.toHaveProperty('searchDocumentId');
@@ -1258,7 +1145,7 @@ describe('ChatArchiveService', () => {
       body: 'porque a rocha tem este aspeto',
       hasMedia: true,
       media: { mimeType: 'image/jpeg' }
-    }), { scopeIds: ['scope-1'] }, {
+    }), {
       downloadMedia: vi.fn(async () => null)
     });
 
@@ -1297,7 +1184,7 @@ describe('ChatArchiveService', () => {
       body: '',
       hasMedia: true,
       media: { filename: 'photo.jpg', mimeType: 'image/jpeg' }
-    }), { scopeIds: ['scope-1'] }, { downloadMedia: smallDownload }))
+    }), { downloadMedia: smallDownload }))
       .resolves.toMatchObject({ archived: true });
 
     const smallCreate = lastMediaCreate(tx);
@@ -1321,14 +1208,14 @@ describe('ChatArchiveService', () => {
       body: '',
       hasMedia: true,
       media: { filename: 'clip.mp4', mimeType: 'video/mp4' }
-    }), { scopeIds: ['scope-1'] }, { downloadMedia: bulkyDownload }))
+    }), { downloadMedia: bulkyDownload }))
       .resolves.toMatchObject({ archived: true });
     expect(lastMediaCreate(tx)).toMatchObject({
       filename: 'clip.mp4',
       mimeType: 'video/mp4',
       sizeBytes: 6 * 1024 * 1024,
-      retentionClass: 'BULKY_90_DAYS',
-      expiresAt: new Date('2026-09-10T10:00:00.000Z')
+      retentionClass: 'INDEFINITE',
+      expiresAt: null
     });
 
     const oversizedDownload = vi.fn();
@@ -1338,7 +1225,7 @@ describe('ChatArchiveService', () => {
       body: '',
       hasMedia: true,
       media: { filename: 'backup.zip', mimeType: 'application/zip', sizeBytes: 26 * 1024 * 1024 }
-    }), { scopeIds: ['scope-1'] }, { downloadMedia: oversizedDownload }))
+    }), { downloadMedia: oversizedDownload }))
       .resolves.toMatchObject({ archived: true });
     expect(oversizedDownload).not.toHaveBeenCalled();
     expect(lastMediaCreate(tx)).toMatchObject({
@@ -1351,37 +1238,7 @@ describe('ChatArchiveService', () => {
     });
   });
 
-  it('applies include flags only from the matched scope policy', async () => {
-    const tx = transactionHarness();
-    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-      groupRegistry: {
-        findUnique: vi.fn(async () => ({
-          id: 'group-1',
-          chatId: 'group@g.us',
-          enrollmentStatus: EnrollmentStatus.ENROLLED,
-          communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
-        }))
-      },
-      $transaction: vi.fn(async (callback) => callback(tx))
-    } as never, 'test-bot');
-
-    await expect(service.archiveMessageIfEligible(message({ body: '/deploy' }), {
-      scopeIds: ['scope-1'],
-      scopePolicies: {
-        'scope-2': { includeCommands: true }
-      }
-    })).resolves.toMatchObject({ archived: false, reason: 'command-message' });
-
-    await expect(service.archiveMessageIfEligible(message({ body: '/deploy' }), {
-      scopeIds: ['scope-1'],
-      scopePolicies: {
-        'scope-1': { includeCommands: true }
-      }
-    })).resolves.toMatchObject({ archived: true, scopeIds: ['scope-1'] });
-  });
-
-  it('archives group messages when policy is bound to an inherited parent scope', async () => {
+  it('attributes captured messages only to the attached profile', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
@@ -1407,12 +1264,10 @@ describe('ChatArchiveService', () => {
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never);
 
-    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }), {
-      scopeIds: ['scope-global']
-    })).resolves.toMatchObject({
+    await expect(service.archiveMessageIfEligible(message({ body: 'hello' }))).resolves.toMatchObject({
       archived: true,
       groupId: 'group-1',
-      scopeIds: ['scope-global', 'scope-child']
+      scopeIds: ['scope-child']
     });
   });
 
@@ -1443,7 +1298,6 @@ describe('ChatArchiveService', () => {
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
       'group@g.us',
-      { scopeIds: ['scope-1'] },
       {
         since: new Date('2026-06-12T09:15:00.000Z'),
         until: new Date('2026-06-12T10:00:00.000Z'),
@@ -1453,9 +1307,9 @@ describe('ChatArchiveService', () => {
       chatId: 'group@g.us',
       fetched: 6,
       considered: 4,
-      archived: 3,
-      skipped: 1,
-      skippedReasons: { 'command-message': 1 }
+      archived: 4,
+      skipped: 0,
+      skippedReasons: {}
     });
     expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('group@g.us', {
       syncHistory: undefined,
@@ -1463,7 +1317,7 @@ describe('ChatArchiveService', () => {
       syncMessageCount: 25
     });
     expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
-    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(3);
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(4);
   });
 
   it('reconciles complete poll readback during replay so exports have a current vote snapshot', async () => {
@@ -1527,7 +1381,6 @@ describe('ChatArchiveService', () => {
         getPollVotes
       } as never,
       'group@g.us',
-      { scopeIds: ['scope-1'] },
       { limit: 25 }
     );
 
@@ -1580,7 +1433,6 @@ describe('ChatArchiveService', () => {
         }))
       } as never,
       'group@g.us',
-      { scopeIds: ['scope-1'] },
       { limit: 25 }
     );
 
@@ -1658,7 +1510,7 @@ describe('ChatArchiveService', () => {
       })),
       acknowledgeObjectStateUpdates,
       downloadMedia: vi.fn(async () => null)
-    } as never, 'group@g.us', { scopeIds: ['scope-1'] }, {
+    } as never, 'group@g.us', {
       since: new Date('2026-08-04T10:00:00.000Z'),
       limit: 25
     });
@@ -1966,7 +1818,7 @@ describe('ChatArchiveService', () => {
       })),
       acknowledgeObjectStateUpdates,
       downloadMedia: vi.fn(async () => null)
-    } as never, 'group@g.us', { scopeIds: ['scope-1'] }, { until, limit: 25 });
+    } as never, 'group@g.us', { until, limit: 25 });
 
     expect(sequence).toEqual([
       'message:event-origin-1',
@@ -1995,7 +1847,6 @@ describe('ChatArchiveService', () => {
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
       '100000000000018@lid',
-      {},
       { limit: 25, chatDisplayName: 'Readable Contact' }
     )).resolves.toMatchObject({
       chatId: '100000000000018@lid',
@@ -2067,7 +1918,6 @@ describe('ChatArchiveService', () => {
         downloadProfilePicture
       } as never,
       'group@g.us',
-      {},
       { limit: 25, syncHistory: false }
     )).resolves.toMatchObject({
       fetched: 0,
@@ -2240,7 +2090,6 @@ describe('ChatArchiveService', () => {
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
       '10000000000025@lid',
-      { archivePrivateChats: true },
       { limit: 25 }
     )).resolves.toMatchObject({
       chatId: '10000000000025@lid',
@@ -2294,7 +2143,6 @@ describe('ChatArchiveService', () => {
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
       'unmanaged@g.us',
-      { archiveAllManagedGroups: true },
       { limit: 25, allowUnmanagedGroupChats: true }
     )).resolves.toMatchObject({
       chatId: 'unmanaged@g.us',
@@ -2354,7 +2202,6 @@ describe('ChatArchiveService', () => {
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
       'group@g.us',
-      { scopeIds: ['scope-1'] },
       { limit: 25, syncWaitMs: 1 }
     )).resolves.toMatchObject({
       chatId: 'group@g.us',
@@ -2403,7 +2250,6 @@ describe('ChatArchiveService', () => {
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
       'group@g.us',
-      { scopeIds: ['scope-1'] },
       { limit: 60, syncWaitMs: 1 }
     )).resolves.toMatchObject({
       chatId: 'group@g.us',
@@ -2451,7 +2297,6 @@ describe('ChatArchiveService', () => {
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
       'group@g.us',
-      { scopeIds: ['scope-1'] },
       { limit: 25 }
     )).resolves.toMatchObject({
       historySync: { requested: true, started: false, error: 'sync unavailable' },
@@ -3735,7 +3580,7 @@ describe('ChatArchiveService', () => {
     expect(deleteArchiveShadows).toHaveBeenCalledWith({ chatIds: ['group@g.us'] });
   });
 
-  it('redacts and prunes searchable documents without deleting the metadata ledger', async () => {
+  it('redacts individual searchable documents without deleting the metadata ledger', async () => {
     const deleteManyMentions = vi.fn(async () => ({ count: 2 }));
     const updateDocument = vi.fn(async () => ({ id: 'search-doc-1' }));
     const updateManyDocuments = vi.fn(async () => ({ count: 2 }));
@@ -3802,23 +3647,7 @@ describe('ChatArchiveService', () => {
     });
     expect(deleteArchiveShadows).toHaveBeenNthCalledWith(1, { messageIds: ['msg-1'] });
 
-    await expect(service.pruneExpired(new Date('2026-06-12T12:00:00.000Z'), 10)).resolves.toBe(2);
-    expect(updateManyDocuments).toHaveBeenCalledWith({
-      where: {
-        id: {
-          in: ['search-doc-1', 'search-doc-2']
-        }
-      },
-      data: {
-        bodyText: '',
-        searchText: '',
-        bodyLength: 0,
-        nativeContentJson: Prisma.DbNull,
-        redactedAt: new Date('2026-06-12T12:00:00.000Z')
-      }
-    });
-    expect(deleteObjectStateEvents).toHaveBeenCalledTimes(2);
-    expect(deleteArchiveShadows).toHaveBeenNthCalledWith(2, { messageIds: ['msg-1', 'msg-2'] });
+    expect(updateManyDocuments).not.toHaveBeenCalled();
   });
 
   it('does not redact the archive ledger when provider shadow deletion fails', async () => {

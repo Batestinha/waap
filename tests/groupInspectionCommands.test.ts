@@ -1,6 +1,5 @@
 import { EnrollmentStatus, ManagementMode, BotProfileKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
 import {
   GroupManager,
   type GroupInspectionSummary
@@ -30,40 +29,6 @@ function inheritingCoverage(): TopologyCoverageProvider {
 }
 
 describe('group inspection commands', () => {
-  it('registers visible bot-admin help entries only for eligible callers', () => {
-    const router = new CommandRouter();
-    registerGroupCommands(router, {} as never);
-
-    const adminHelp = buildHelpMessages(router.listCommands(), {
-      knownType: 'bot_admin',
-      accessPlanes: ['bot_admin']
-    }, testTranslator()).join('\n');
-    const contactHelp = buildHelpMessages(router.listCommands(), {
-      knownType: 'bot_contact',
-      accessPlanes: []
-    }, testTranslator()).join('\n');
-
-    expect(adminHelp).toContain('/gm status [chatId] - Show group status.');
-    expect(adminHelp).toContain('/gm ignored - List ignored groups.');
-    expect(contactHelp).not.toContain('/gm status');
-    expect(contactHelp).not.toContain('/gm ignored');
-  });
-
-  it('does not execute inspection handlers when central authorization denies access', async () => {
-    const getGroupStatus = vi.fn(async () => null);
-    const router = new CommandRouter({
-      authorize: async () => ({ allowed: false, reason: 'denied' }),
-      enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
-    } as never);
-    registerGroupCommands(router, { getGroupStatus } as unknown as GroupManager);
-
-    await expect(route(router, `/gm status ${GROUP_CHAT_ID}`, privateMessage())).resolves.toMatchObject({
-      handled: true,
-      response: { kind: 'text', text: 'denied' }
-    });
-    expect(getGroupStatus).not.toHaveBeenCalled();
-  });
-
   it('deletes vanished WhatsApp groups from the management registry', async () => {
     const group = {
       id: 'group-1',
@@ -122,89 +87,6 @@ describe('group inspection commands', () => {
       }
     });
     expect(db.groupRegistry.delete).toHaveBeenCalledWith({ where: { id: 'group-1' } });
-  });
-
-  it('shows current group status, explicit status, private usage, and not-found responses', async () => {
-    const getGroupStatus = vi.fn(async (chatId: string) =>
-      chatId === GROUP_CHAT_ID
-        ? groupSummary({
-            displayName: 'Ops Group',
-            enrollmentStatus: EnrollmentStatus.ENROLLED,
-            managementMode: ManagementMode.ASSIST,
-            scopes: [
-              { id: 'scope-child', name: 'Team', kind: BotProfileKind.SINGLE_GROUP, parentScopeId: 'scope-parent', parentName: 'Ops', directlyAttached: true }
-            ],
-            latestCapability: {
-              botIsMember: true,
-              botIsAdmin: false,
-              botIsSuperAdmin: false,
-              checkedAt: new Date('2026-06-10T02:00:00.000Z')
-            },
-            communityMetadata: {
-              linkedParentChatId: '120363111111111111@g.us',
-              isCommunity: false,
-              isCommunityAnnounce: true,
-              metadataSource: 'chat.groupMetadata',
-              observedAt: new Date('2026-06-10T03:00:00.000Z')
-            }
-          })
-        : null
-    );
-    const router = groupRouter({ getGroupStatus });
-
-    await expect(route(router, '/gm status', privateMessage())).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Usage: /gm status chatId' }
-    });
-
-    await expect(route(router, '/gm status', groupMessage())).resolves.toMatchObject({
-      response: {
-        kind: 'text',
-        text: [
-          'chatId=120363427548927966@g.us',
-          'name=Ops Group',
-          'status=ENROLLED',
-          'managed=yes',
-          'ignored=no',
-          'community=parent=120363111111111111@g.us,isCommunity=false,announce=true,source=chat.groupMetadata,observed=2026-06-10T03:00:00.000Z',
-          'scopes=Team(scope-child, kind=SINGLE_GROUP parent=Ops(scope-parent))',
-          'createdAt=2026-06-10T00:00:00.000Z',
-          'updatedAt=2026-06-10T01:00:00.000Z',
-          'botLastKnown=member=true admin=false checkedAt=2026-06-10T02:00:00.000Z'
-        ].join('\n')
-      }
-    });
-    expect(getGroupStatus).toHaveBeenLastCalledWith(GROUP_CHAT_ID);
-
-    await route(router, `/gm status ${GROUP_CHAT_ID}`, privateMessage());
-    expect(getGroupStatus).toHaveBeenLastCalledWith(GROUP_CHAT_ID);
-
-    await expect(route(router, '/gm status 120363000000000000@g.us', privateMessage())).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Group not found: 120363000000000000@g.us' }
-    });
-  });
-
-  it('lists ignored groups and reports when none exist', async () => {
-    const listIgnoredGroups = vi.fn(async () => [
-      groupSummary({
-        displayName: 'Ignored Group',
-        enrollmentStatus: EnrollmentStatus.IGNORED,
-        managementMode: ManagementMode.OBSERVE,
-        scopes: []
-      })
-    ]);
-    const router = groupRouter({ listIgnoredGroups });
-
-    await expect(route(router, '/gm ignored', privateMessage())).resolves.toMatchObject({
-      response: {
-        kind: 'text',
-        text: 'Ignored Group (120363427548927966@g.us) status=IGNORED managed=no ignored=yes community=unknown scopes=none updated=2026-06-10T01:00:00.000Z ignoredReason=not stored'
-      }
-    });
-
-    listIgnoredGroups.mockResolvedValueOnce([]);
-    await expect(route(router, '/gm ignored', privateMessage())).resolves.toMatchObject({
-      response: { kind: 'text', text: 'No ignored groups found.' }
-    });
   });
 
   it('disables community inheritance by removing inherited-only links and preserving direct links', async () => {
@@ -790,6 +672,7 @@ describe('group inspection commands', () => {
     const upsertedMetadata: unknown[] = [];
     const db = {
       groupRegistry: {
+        findMany: vi.fn(async () => []),
         upsert: vi.fn(async () => ({ id: 'group-1' })),
         findUnique: vi.fn(async ({ where }: { where: { id?: string; runtimeBindingId_chatId?: { chatId: string } } }) => {
           if (where.id === 'group-1') {
@@ -891,6 +774,7 @@ describe('group inspection commands', () => {
   it('does not rediscover chats suppressed after deletion from management', async () => {
     const db = {
       groupRegistry: {
+        findMany: vi.fn(async () => []),
         upsert: vi.fn()
       },
       groupDiscoverySuppression: {
@@ -971,6 +855,7 @@ describe('group inspection commands', () => {
     const upsertedMetadata: unknown[] = [];
     const db = {
       groupRegistry: {
+        findMany: vi.fn(async () => []),
         upsert: vi.fn(async (input: {
           where: { runtimeBindingId_chatId: { chatId: string } };
           create: { chatId: string; displayName: string; enrollmentStatus: EnrollmentStatus };
@@ -1106,7 +991,9 @@ describe('group inspection commands', () => {
     const communityChatId = '120363111111111111@g.us';
     const audit = { record: vi.fn(async () => undefined) };
     const db = {
+      unitChat: { findUnique: vi.fn(async () => null) },
       groupRegistry: {
+        findMany: vi.fn(async () => []),
         upsert: vi.fn(async () => ({ id: 'child-group' })),
         findUnique: vi.fn(async ({ where }: {
           where: {
@@ -1227,6 +1114,7 @@ describe('group inspection commands', () => {
     const actorIdentity = persistedIdentity('actor-1', 'admin@c.us', observedAt);
     const audit = { record: vi.fn(async () => undefined) };
     const db = {
+      unitChat: { findUnique: vi.fn(async () => null) },
       $executeRaw: vi.fn(async () => 1),
       waIdentity: {
         findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string } }) =>
@@ -1478,6 +1366,7 @@ describe('group inspection commands', () => {
     const communityChatId = '120363111111111111@g.us';
     const audit = { record: vi.fn(async () => undefined) };
     const db = {
+      unitChat: { findUnique: vi.fn(async () => null) },
       groupRegistry: {
         upsert: vi.fn(async () => ({ id: 'child-from-parent' })),
         findMany: vi.fn(async () => [{ chatId: communityChatId, displayName: 'Ops Community' }]),
@@ -1553,32 +1442,6 @@ describe('group inspection commands', () => {
     });
   });
 });
-
-function groupRouter(overrides: Partial<GroupManager>): CommandRouter {
-  const router = new CommandRouter({
-    authorize: async () => ({ allowed: true }),
-    enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
-  } as never);
-  registerGroupCommands(router, {
-    getGroupStatus: vi.fn(async () => null),
-    listIgnoredGroups: vi.fn(async () => []),
-    ...overrides
-  } as unknown as GroupManager);
-  return router;
-}
-
-async function route(router: CommandRouter, body: string, message: NormalizedMessage) {
-  const command = parseCommand(body);
-  if (!command) {
-    throw new Error('expected command');
-  }
-  return router.route({
-    message: { ...message, body },
-    command,
-    transport: new MockTransportAdapter(),
-    actor: testMessageActor(message.senderWid, [message.senderWid], { fromMe: message.fromMe })
-  });
-}
 
 function groupSummary(input: Partial<GroupInspectionSummary>): GroupInspectionSummary {
   return {

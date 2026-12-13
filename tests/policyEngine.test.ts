@@ -1,197 +1,56 @@
 import { describe, expect, it, vi } from 'vitest';
-import { KnownAccessPlane } from '@prisma/client';
-import { evaluatePolicySnapshot, PolicyEngine } from '../src/platform/governance/authz/policyEngine';
 import { IdentityAccessService } from '../src/platform/governance/authz/accessPlanes';
-import { canActorTarget, highestRoleLevel } from '../src/platform/governance/authz/roleHierarchy';
+import { PolicyEngine } from '../src/platform/governance/authz/policyEngine';
+import type { BotPlugin } from '../src/platform/pluginRuntime/types';
 
-describe('policy engine', () => {
-  it('allows an action granted by role permission', () => {
-    const decision = evaluatePolicySnapshot({
-      actorWid: 'user@c.us',
-      action: 'permission.inspect',
-      actorRoles: ['scope_admin'],
-      actorPermissionEffects: [],
-      rolePermissionEffects: ['ALLOW']
-    });
-    expect(decision.allowed).toBe(true);
+const request = { pluginId: 'company.owner', actorIdentityId: 'member', action: 'edit', groupId: 'chat', scopeId: 'unit' };
+function setup(plugins: Partial<BotPlugin>[], enabled = true, config: unknown = {}) {
+  const db = { identityAccessRecord: { findMany: vi.fn(async () => [{sourceKind: 'MANAGED_GROUP_ADMIN'}]) } };
+  const providers = { plugins: plugins.map(p => ({ manifest: { pluginId: request.pluginId }, ...p })) as BotPlugin[],
+    enabledConfig: async () => enabled ? { config } : null, databases: () => undefined };
+  return new PolicyEngine(db as never, 'account', 'runtime', providers);
+}
+describe('Plugin action decisions', () => {
+  it('requires a current membership or verified resource for the matching declared operation', async () => {
+    const member = vi.spyOn(IdentityAccessService.prototype, 'hasCurrentManagedGroupMembershipForIdentity').mockResolvedValue(false);
+    const plugin = (defaultAccess: string, allowScopeMembersConfigPath?: string) => ({
+      manifest: { pluginId: request.pluginId, operationPermissions: [{ action: request.action, defaultAccess, allowScopeMembersConfigPath }] }
+    } as unknown as BotPlugin);
+    try {
+      expect((await setup([plugin('scope-member')]).explainIdentity(request)).allowed).toBe(false);
+      member.mockResolvedValue(true);
+      expect((await setup([plugin('scope-member')]).explainIdentity(request)).allowed).toBe(true);
+      expect((await setup([plugin('bot-admin')]).explainIdentity(request)).allowed).toBe(false);
+      expect((await setup([plugin('explicit', 'access.member')]).explainIdentity(request)).allowed).toBe(false);
+      expect((await setup([plugin('explicit', 'access.member')], true, { access: { member: true } }).explainIdentity(request)).allowed).toBe(true);
+      const resource = setup([plugin('resource-visibility')]);
+      expect((await resource.explainIdentity(request)).allowed).toBe(false);
+      expect((await resource.explainIdentity({ ...request, resourceVisibilityGrantsAccess: true })).allowed).toBe(true);
+      const veto = setup([{ ...plugin('scope-member'), authorizeAction: () => false }]);
+      expect((await veto.explainIdentity(request)).allowed).toBe(false);
+    } finally { member.mockRestore(); }
   });
 
-  it('ignores a retired bot-admin grant', () => {
-    const decision = evaluatePolicySnapshot({
-      actorWid: 'admin@c.us',
-      action: 'permission.inspect',
-      actorRoles: [],
-      ...{ actorHasBotAdminAccessPlane: true },
-      actorPermissionEffects: [],
-      rolePermissionEffects: []
-    });
-    expect(decision.allowed).toBe(false);
+  it('only accepts an explicit decision by the owning, enabled plugin', async () => {
+    const authorizeAction = vi.fn(async () => true);
+    expect((await setup([{authorizeAction}]).explainIdentity(request)).allowed).toBe(true);
+    expect(authorizeAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'edit', groupAdmin: true, groupMember: true }));
+    expect((await setup([{authorizeAction}]).explainIdentity({ ...request, pluginId: 'someone.else' })).allowed).toBe(false);
+    expect((await setup([{authorizeAction}], false).explainIdentity(request)).allowed).toBe(false);
+    expect((await setup([{authorizeAction}, {authorizeAction}]).explainIdentity(request)).allowed).toBe(false);
+    expect(authorizeAction).toHaveBeenCalledOnce();
   });
-
-  it('denies when a plugin is disabled', () => {
-    const decision = evaluatePolicySnapshot({
-      actorWid: 'user@c.us',
-      action: 'permission.inspect',
-      pluginId: 'example.plugin',
-      pluginEnabled: false,
-      actorRoles: ['scope_admin'],
-      actorPermissionEffects: [],
-      rolePermissionEffects: ['ALLOW']
-    });
-    expect(decision.allowed).toBe(false);
-    expect(decision.reasons.join(' ')).toContain('disabled');
+  it('never promotes an old grant or an error to an allow decision', async () => {
+    for (const owner of [{}, { authorizeAction: () => false }, { authorizeAction: () => { throw Error('offline'); } }]) {
+      const result = await setup([owner]).explainIdentity({ ...request, permissionAllowedByDefault: true, resourceVisibilityGrantsAccess: true });
+      expect(result.allowed).toBe(false);
+    }
   });
-
-  it('denies when current managed group membership is required but absent', () => {
-    const decision = evaluatePolicySnapshot({
-      actorWid: 'user@c.us',
-      action: 'events.create.climbing',
-      currentManagedGroupMembershipRequired: true,
-      currentManagedGroupMembershipOk: false,
-      actorRoles: ['scope_admin'],
-      actorPermissionEffects: [],
-      rolePermissionEffects: ['ALLOW']
-    });
-    expect(decision.allowed).toBe(false);
-    expect(decision.reasons).toContain('Current managed group membership is required for this action.');
-  });
-
-  it('can allow a current managed group member without a per-user permission override', () => {
-    const decision = evaluatePolicySnapshot({
-      actorWid: 'member@c.us',
-      action: 'events.create.climbing',
-      currentManagedGroupMembershipRequired: true,
-      currentManagedGroupMembershipOk: true,
-      allowCurrentManagedGroupMember: true,
-      actorRoles: [],
-      actorPermissionEffects: [],
-      rolePermissionEffects: []
-    });
-    expect(decision.allowed).toBe(true);
-  });
-
-  it('honors explicit deny overrides', () => {
-    const decision = evaluatePolicySnapshot({
-      actorWid: 'user@c.us',
-      action: 'permission.inspect',
-      actorRoles: ['scope_admin'],
-      actorPermissionEffects: ['DENY'],
-      rolePermissionEffects: ['ALLOW']
-    });
-    expect(decision.allowed).toBe(false);
-  });
-
-  it('rejects a retired bot-admin access record for private permissions', async () => {
-    const db = identityReadDb({
-      waIdentity: {
-        findUnique: async ({ where }: { where: { wid?: string; id?: string } }) => {
-          if (where.wid === 'admin@c.us' || where.id === 'identity-admin') {
-            return {
-              id: 'identity-admin',
-              wid: 'admin@c.us',
-              displayName: null,
-              firstSeenAt: new Date('2026-06-10T00:00:00.000Z'),
-              lastSeenAt: new Date('2026-06-10T00:00:00.000Z'),
-              aliases: [],
-              subowner: null
-            };
-          }
-          return null;
-        }
-      },
-      waIdentityAlias: {
-        findUnique: async () => null
-      },
-      permission: {
-        findUnique: async ({ where }: { where: { action: string } }) => ({ id: `permission-${where.action}`, action: where.action })
-      },
-      pluginInstance: {
-        findUnique: async () => null
-      },
-      permissionOverride: {
-        findFirst: async () => null,
-        findMany: async () => []
-      },
-      roleAssignment: {
-        findMany: async () => []
-      },
-      whatsAppAccount: {
-        findFirst: async () => null
-      },
-      identityAccessRecord: {
-        findMany: async () => [{ id: 'access-1', plane: KnownAccessPlane.BOT_ADMIN }]
-      }
-    });
-    const policy = new PolicyEngine(db as never);
-
-    await expect(policy.explain({
-      actorWid: 'admin@c.us',
-      action: 'plugin.enable',
-      scopeId: 'scope-1'
-    })).resolves.toMatchObject({
-      allowed: false
-    });
-  });
-
-  it('passes effective-scope membership mode through permission explanations', async () => {
-    const hasPlane = vi.spyOn(IdentityAccessService.prototype, 'hasPlaneForIdentity').mockResolvedValue(false);
-    const hasMembership = vi.spyOn(IdentityAccessService.prototype, 'hasCurrentManagedGroupMembershipForIdentity').mockResolvedValue(true);
-    const db = identityReadDb({
-      waIdentity: {
-        findUnique: vi.fn(async ({ where }: { where: { wid?: string; id?: string } }) =>
-          where.wid === 'member@c.us' || where.id === 'identity-member'
-            ? {
-                id: 'identity-member',
-                wid: 'member@c.us',
-                displayName: null,
-                aliases: [],
-                subowners: []
-              }
-            : null
-        )
-      },
-      waIdentityAlias: { findUnique: vi.fn(async () => null) },
-      permission: {
-        findUnique: vi.fn(async () => ({ id: 'permission-events-create', action: 'events.create.climbing' }))
-      },
-      permissionOverride: { findMany: vi.fn(async () => []) },
-      roleAssignment: { findMany: vi.fn(async () => []) },
-      whatsAppSession: { findFirst: vi.fn(async () => null) }
-    });
-    const policy = new PolicyEngine(db as never, 'account-1', 'runtime-1');
-
-    await expect(policy.explain({
-      actorWid: 'member@c.us',
-      action: 'events.create.climbing',
-      scopeId: 'scope-community',
-      groupId: 'group-current',
-      groupWid: 'current@g.us',
-      requiresCurrentManagedGroupMembership: true,
-      currentManagedGroupMembershipMode: 'effective_scope',
-      allowCurrentManagedGroupMember: true
-    })).resolves.toMatchObject({ allowed: true });
-    expect(hasMembership).toHaveBeenCalledWith({
-      identityId: 'identity-member',
-      scopeId: 'scope-community',
-      groupId: 'group-current',
-      groupWid: 'current@g.us',
-      mode: 'effective_scope'
-    });
-
-    hasPlane.mockRestore();
-    hasMembership.mockRestore();
-  });
-
-  it('protects equal or higher role targets unless actor is subowner', () => {
-    expect(canActorTarget({ actorRoles: ['member'], targetRoles: ['scope_admin'] })).toBe(false);
-    expect(canActorTarget({ actorRoles: ['member'], targetRoles: ['scope_admin'], actorIsSubowner: true })).toBe(true);
-    expect(highestRoleLevel(['member'])).toBeLessThan(highestRoleLevel(['scope_admin']));
+  it('checks required bot capabilities and membership before invoking the owner', async () => {
+    const authorizeAction = vi.fn(async () => true);
+    const policy = setup([{authorizeAction}]);
+    expect((await policy.explainIdentity({...request, requiredBotCapability: 'send'})).allowed).toBe(false);
+    expect((await policy.explainIdentity({...request, requiresCurrentManagedGroupMembership: true})).allowed).toBe(false);
+    expect(authorizeAction).not.toHaveBeenCalled();
   });
 });
-
-function identityReadDb<T extends object>(db: T): T {
-  return Object.assign(db, {
-    $executeRaw: vi.fn(async () => 1),
-    $transaction: vi.fn(async (operation: (tx: T) => Promise<unknown>) => operation(db))
-  });
-}

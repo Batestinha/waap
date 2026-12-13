@@ -153,7 +153,6 @@ export function ConversationsPage(props: RoutedPageProps) {
   const paths: ServingPaths = {
     roster: stringValue(options.rosterPath, pagePath(props, 'crews', '/bot/crews')),
     profiles: stringValue(options.sharedSettingsPath, '/settings/bot-profiles'),
-    personAccess: pagePath(props, 'person-access', '/chats/person-access')
   };
   const isGroup = Boolean(selected && selected.kind !== 'personal');
   const settingsOpen = panel === 'settings';

@@ -2228,7 +2228,7 @@ describe('ChatArchiveExportService', () => {
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('background: #101b17'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('one'));
     expect(pdfRenderer).toHaveBeenCalledWith(expect.stringContaining('two'));
-    expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
+    expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us');
     expect(archive.listMessages.mock.calls[0]?.[0]).not.toHaveProperty('limit');
   });
 
@@ -2388,7 +2388,7 @@ describe('ChatArchiveExportService', () => {
     expect(document.buffer.toString('utf8')).not.toContain('alice-device@lid');
     expect(document.buffer.toString('utf8')).toContain('one');
     expect(document.buffer.toString('utf8')).toContain('two');
-    expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us', undefined);
+    expect(access.canReadChat).toHaveBeenCalledWith('member@c.us', 'group@g.us');
     expect(archive.listMessages.mock.calls[0]?.[0]).not.toHaveProperty('limit');
   });
 

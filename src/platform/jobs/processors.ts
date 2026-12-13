@@ -12,6 +12,7 @@ import { knownGroupSettingsStore } from '../pluginRuntime/runtime/groupSettingsI
 import { archiveView } from '../chatArchive/chatArchiveLineage';
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../governance/access/accessRestrictionService';
 import { hostChatReadConfinements } from '../governance/access/chatReadConfinements';
+import { archiveMemberReader } from '../chatArchive/archiveMemberReader';
 import { ChatArchiveAccessService } from '../chatArchive/chatArchiveAccessService';
 import { authorizeArrivalArchive, deliveryPlanner } from '../chatArchive/archiveCourier';
 import { pluginTextReceipt } from '../outbox/pluginTextReceipt';
@@ -34,14 +35,8 @@ import {
 import { createRuntimeTransport } from '../transport/factory';
 import { archivedPrivateContactLookup, persistedPrivateChatAliases } from '../transport/privateMessageSafety';
 import type { TransportAdapter } from '../transport/transportTypes';
-import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
-import { PermissionManager } from '../governance/permissions/permissionManager';
-import {
-  loadedPermissionOwnerManifests,
-  PermissionSuspensionService,
-  pluginPermissionSuspensionsReader,
-  pluginSuspendablePermissionsReader
-} from '../governance/permissions/permissionSuspensionService';
+import { AccountSessionBinding } from '../governance/accounts/accountSessionBinding';
+
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { createDurablePluginRemovalCoordinator } from '../pluginRuntime/manager/pluginRemovalState';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
@@ -127,7 +122,6 @@ async function main(): Promise<void> {
     runtimeTransport,
     {
       archive: chatArchive,
-      policy: () => runtimeConfig.cachedChatArchivePolicy(config)
     }
   ), {
     db: prisma,
@@ -138,14 +132,12 @@ async function main(): Promise<void> {
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
     profileForScope: runtimeProfileForScope(prisma, config.RUNTIME_BINDING_ID),
     onPackEnabled: () => scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue) });
-  const ownerManager = new OwnerManager(
+  const accountSession = new AccountSessionBinding(
     config,
     prisma,
     new PrismaAuditLogger(prisma),
-    i18n,
     identityAddresses
   );
-  const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   await migrateOfficialPluginIds(prisma, {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
@@ -167,12 +159,6 @@ async function main(): Promise<void> {
     bundledPlugins: BUNDLED_PLUGIN_SOURCES,
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
-  // Core API 0.3.77: plugins pause people's permissions; the loaded manifests say who owns each permission.
-  const permissionOwnerManifests = loadedPermissionOwnerManifests(pluginRuntime.pluginRecords);
-  const permissionSuspensions = new PermissionSuspensionService({
-    manifests: () => permissionOwnerManifests,
-    ownerIdentityId: () => ownerManager.getOwnerIdentityId()
-  }, prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   for (const plugin of pluginRuntime.plugins) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);
   }
@@ -198,7 +184,15 @@ async function main(): Promise<void> {
   await pluginManager.prepareSourceBackedDatabases();
   // Plugins name a unit (community or group); settings belong to the Bot Profile this bot uses there.
   const scopeSettings = new PluginScopeSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
-  const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, {
+    plugins: pluginRuntime.plugins,
+    enabledConfig: async (pluginId, scopeId, groupWid) => {
+      const profile = await scopeSettings.profileFor(scopeId, groupWid);
+      if (!profile || !await pluginManager.isEnabled(pluginId, profile)) return null;
+      return pluginManager.resolveConfig(pluginId, profile);
+    },
+    databases: plugin => databaseRegistryFor(plugin)
+  });
   const explainPluginPermission = async (
     input: Parameters<NonNullable<PluginServiceRegistrationContext['explainPermission']>>[0]
   ) => {
@@ -314,7 +308,12 @@ async function main(): Promise<void> {
     onGroupUnreadable: groupWid => logger.warn({ groupWid }, 'Scope membership left out a group the bot is not a member of'),
   });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, undefined,
-    hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID));
+    hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID),
+    archiveMemberReader(prisma, config.RUNTIME_BINDING_ID, pluginRuntime.plugins.map(plugin => plugin.manifest),
+      (id, unit) => scopeSettings.isEnabled(id, unit),
+      (id, serviceId, scopeId, groups) => pluginServiceRegistry.forPlugin(id).call<{chatIds: string[]}>({
+        serviceId, scopeId, method: 'readableGroups', input: { groups }
+      })));
   const hostPollsFor = (plugin: (typeof pluginRuntime.plugins)[number]) => createHostPollCapabilities({
     pluginId: plugin.manifest.pluginId, manifest: plugin.manifest,
     platform: { transport }, audit: new PrismaAuditLogger(prisma),
@@ -347,8 +346,6 @@ async function main(): Promise<void> {
       memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => scopeSettings.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: freshScopeMembers,
       accessRestrictionsForScope: pluginAccessRestrictionsReader({ pluginId, restrictions: accessRestrictions, enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId) }),
-      permissionSuspensionsForScope: pluginPermissionSuspensionsReader({ pluginId, suspensions: permissionSuspensions, enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId) }),
-      suspendablePermissionsForScope: pluginSuspendablePermissionsReader({ suspensions: permissionSuspensions, enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId) }),
       privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
       identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
       queue,
@@ -382,7 +379,6 @@ async function main(): Promise<void> {
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
-      ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
       detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
@@ -410,7 +406,7 @@ async function main(): Promise<void> {
   const admissionAuthority = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, undefined, crewDataHome?.admissionReceipt);
   const pluginEvents = new PluginEventDispatcher({
     admissionAuthority,
-    exportChatArchiveSet: async input => queuedArchive.exportChatSet({ ...input, policy: await runtimeConfig.chatArchivePolicy(config) }),
+    exportChatArchiveSet: async input => queuedArchive.exportChatSet(input),
     privateDeliveryStatusFor: pluginId => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID,
       sharedBindingIds: pluginRuntime.plugins.find(p => p.manifest.pluginId === pluginId)?.crewSharedData ? crewDataHome?.bindingIds : undefined,
       pluginId, enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId) }),
@@ -421,7 +417,6 @@ async function main(): Promise<void> {
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
     hostPollsFor,
     accessRestrictions,
-    permissionSuspensions,
     identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: pluginRuntime.plugins,
     config: { ...config, WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: false },
@@ -433,7 +428,7 @@ async function main(): Promise<void> {
         covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
         identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
         memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => scopeSettings.isEnabled(historyCourierId(pluginRuntime.plugins.map((plugin) => plugin.manifest)) ?? '', id)),
-        canRead: async (wid, chatId) => chatArchiveAccess.canReadChat(wid, chatId, await runtimeConfig.chatArchivePolicy(config)),
+        canRead: async (wid, chatId) => chatArchiveAccess.canReadChat(wid, chatId),
         planner: deliveryPlanner(() => deliveryEvents) }),
       transport,
       queue,
@@ -441,7 +436,6 @@ async function main(): Promise<void> {
       audit: new PrismaAuditLogger(prisma),
       knownGroupSettings: knownGroupSettingsStore(prisma, config.RUNTIME_BINDING_ID),
       accessRestrictions,
-      permissionSuspensions,
       outbox,
       groups: groupManager,
       identityAddresses
@@ -501,7 +495,6 @@ async function main(): Promise<void> {
       transport.rejectCommunityGroupSuggestion(suggestion, joinedSubgroupHintJid),
     communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
     isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
-    ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
     createGroup: pluginCommunityOperations.createGroup,
     registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
     detachManagedGroup: pluginCommunityOperations.detachManagedGroup,
@@ -511,14 +504,9 @@ async function main(): Promise<void> {
     explainPermission: explainPluginPermission
   });
   deliveryEvents = pluginEvents;
-  flowEngine.registerPromptHandler(OWNER_ONBOARDING_DECISION_PURPOSE, (lock, activeTransport) =>
-    ownerManager.handleFlowPromptLock(lock, activeTransport)
-  );
-
   const handleTransportReady = async (botWid: string): Promise<void> => {
     flowEngine.markTransportReady();
-    await ownerManager.handleBotReady(botWid);
-    await permissionManager.seedDefaults();
+    await accountSession.handleBotReady(botWid);
     await pluginManager.syncDefinitions();
     await scheduleContactRefresh(queue);
   };

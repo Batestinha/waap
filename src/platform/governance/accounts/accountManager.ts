@@ -13,8 +13,8 @@ import { IdentityAddressService } from '../../identity/identityAddressService';
 import { ContactCacheService } from '../authz/contactCache';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
-export const KNOWN_TYPES = ['bot_admin', 'bot_group', 'bot_contact'] as const;
-export const ACCESS_PLANES = ['bot_admin', 'group_admin', 'group_member'] as const;
+export const KNOWN_TYPES = ['bot_group', 'bot_contact'] as const;
+export const ACCESS_PLANES = ['group_admin', 'group_member'] as const;
 export const ACCESS_INVENTORY_HEADER = 'displayname|lid|knowntype|access-plane';
 
 export type KnownTypeFilter = (typeof KNOWN_TYPES)[number];
@@ -42,13 +42,12 @@ export interface AccessProfile {
   isBotContact: boolean;
 }
 
-export interface KnownAccountScopeRole {
+export interface KnownAccountGroup {
   scopeId: string;
   scopeName: string;
   groupId: string;
   groupWid: string;
   groupDisplayName: string;
-  roleName?: string | undefined;
 }
 
 export interface KnownAccountInventoryRow {
@@ -60,7 +59,7 @@ export interface KnownAccountInventoryRow {
   knownType: KnownAccountType;
   accessPlane: InventoryAccessPlane;
   accessPlanes: AccessPlane[];
-  scopesAndRoles: KnownAccountScopeRole[];
+  groups: KnownAccountGroup[];
   botContact: boolean;
 }
 
@@ -77,7 +76,6 @@ export interface GroupParticipantSyncSummary {
 export interface KnownAccountInventory {
   knownTypes: KnownAccountType[];
   accessPlanes: InventoryAccessPlane[];
-  roles: string[];
   groupParticipantSync: GroupParticipantSyncSummary[];
   rows: KnownAccountInventoryRow[];
 }
@@ -110,9 +108,6 @@ export class AccountManager {
     ]);
 
     const knownTypes: KnownAccountType[] = [];
-    if (classification.accessPlanes.includes('bot_admin')) {
-      knownTypes.push('bot_admin');
-    }
     if (await this.hasBotGroupRelationship(input.wid, classification.accessPlanes, input.groupId)) {
       knownTypes.push('bot_group');
     }
@@ -145,7 +140,7 @@ export class AccountManager {
     const sources = await this.sourceLines(input.wid);
     return [
       formatProfile(profile),
-      'precedence=bot_admin > bot_group > bot_contact',
+      'precedence=bot_group > bot_contact',
       sources.length > 0 ? ['sources:', ...sources.map((line) => `- ${line}`)].join('\n') : 'sources=none'
     ].join('\n');
   }
@@ -156,25 +151,12 @@ export class AccountManager {
       ? await this.db.waIdentity.findUnique({
           where: { id: identityAddress.identityId },
           include: {
-            subowners: {
-              where: { whatsAppAccountId: this.whatsAppAccountId },
-              take: 1
-            },
             accessRecords: {
               where: { runtimeBindingId: this.runtimeBindingId, sourceKind: { in: MANAGED_GROUP_SOURCES } },
               include: { unit: true, group: true },
               orderBy: [{ active: 'desc' }, { lastSeenAt: 'desc' }]
             },
-            roleAssignments: {
-              where: { unit: { whatsAppAccountId: this.whatsAppAccountId } },
-              include: { role: true, unit: true },
-              orderBy: { createdAt: 'desc' }
-            },
-            permissionOverrides: {
-              where: { unit: { whatsAppAccountId: this.whatsAppAccountId } },
-              include: { permission: true, unit: true },
-              orderBy: { createdAt: 'desc' }
-            }
+
           }
         })
       : null;
@@ -184,15 +166,6 @@ export class AccountManager {
     }
 
     const lines: string[] = [];
-    const owner = await this.boundOwnerSessionForIdentity(identity.id);
-    if (owner) {
-      lines.push(`active account ownership via session whatsAppAccount=${owner.id}`);
-    }
-    const subowner = identity.subowners[0];
-    if (subowner) {
-      lines.push(`${subowner.status === 'ACTIVE' ? 'active' : 'inactive'} account delegation via subowner since=${subowner.createdAt.toISOString()}`);
-    }
-
     for (const record of identity.accessRecords) {
       lines.push(
         [
@@ -203,32 +176,6 @@ export class AccountManager {
           record.unit ? `scope=${record.unit.name}(${record.unit.id})` : record.scopeId ? `scope=${record.scopeId}` : undefined,
           record.group ? `group=${record.group.displayName}(${record.group.chatId})` : record.groupId ? `group=${record.groupId}` : undefined,
           `lastSeen=${record.lastSeenAt.toISOString()}`
-        ].filter(Boolean).join(' ')
-      );
-    }
-
-    const now = new Date();
-    for (const assignment of identity.roleAssignments) {
-      const active = !assignment.revokedAt && (!assignment.expiresAt || assignment.expiresAt > now);
-      lines.push(
-        [
-          active ? 'active' : 'inactive',
-          `role=${assignment.role.name}`,
-          `scope=${assignment.unit.name}(${assignment.unit.id})`,
-          assignment.expiresAt ? `expires=${assignment.expiresAt.toISOString()}` : undefined
-        ].filter(Boolean).join(' ')
-      );
-    }
-
-    for (const override of identity.permissionOverrides) {
-      const active = !override.expiresAt || override.expiresAt > now;
-      lines.push(
-        [
-          active ? 'active' : 'inactive',
-          `override=${override.effect.toLowerCase()}`,
-          `permission=${override.permission.action}`,
-          `scope=${override.unit.name}(${override.unit.id})`,
-          override.expiresAt ? `expires=${override.expiresAt.toISOString()}` : undefined
         ].filter(Boolean).join(' ')
       );
     }
@@ -262,7 +209,6 @@ export class AccountManager {
       isKnownContact: async (wid: string) => contactWids.has(wid)
     } as TransportAdapter;
     const candidates = [
-      ...(await this.knownTypeCandidates('bot_admin', cachedContactTransport)),
       ...(await this.knownTypeCandidates('bot_group', cachedContactTransport)),
       ...contacts.map((contact) => ({ wid: contact.wid }))
     ];
@@ -300,16 +246,16 @@ export class AccountManager {
   /** Resolve governance only for the contact the operator is inspecting. */
   async contactAccessDetail(wid: string, transport: TransportAdapter) {
     const address = await this.identityAddresses.resolve(wid);
-    const [profile, sources, scopesAndRoles] = await Promise.all([
+    const [profile, sources, groups] = await Promise.all([
       this.profile({ wid, transport }),
       this.sourceLines(wid),
-      address.identityId ? this.scopesAndRoles(address.identityId) : Promise.resolve([])
+      address.identityId ? this.groupsForIdentity(address.identityId) : Promise.resolve([])
     ]);
     return {
       ...profile,
       ...(address.phoneNumber ? { phoneNumber: address.phoneNumber } : {}),
       sources,
-      scopesAndRoles
+      groups
     };
   }
 
@@ -330,15 +276,9 @@ export class AccountManager {
       isKnownContact: async (wid: string) => contactWids.has(wid)
     } as TransportAdapter;
     const candidateWids = [...new Set([
-      ...(await this.knownTypeCandidates('bot_admin', cachedContactTransport)),
       ...(await this.knownTypeCandidates('bot_group', cachedContactTransport)),
       ...contacts.map((contact) => ({ wid: contact.wid }))
     ].map((candidate) => candidate.wid).filter(Boolean))];
-    const roles = await this.db.role.findMany({
-      where: { builtIn: false },
-      select: { name: true },
-      orderBy: { name: 'asc' }
-    });
     const groupParticipantSync = await this.groupParticipantSyncSummary();
     const concurrency = Math.max(1, Math.min(options.concurrency ?? 6, 16));
 
@@ -376,14 +316,13 @@ export class AccountManager {
       knownType: profile.strongestKnownType!,
       accessPlane: strongestAccessPlane(profile.accessPlanes),
       accessPlanes: profile.accessPlanes,
-      scopesAndRoles: await this.scopesAndRoles(identityAddress.identityId!),
+      groups: await this.groupsForIdentity(identityAddress.identityId!),
       botContact: profile.isBotContact
     }));
 
     return {
       knownTypes: [...KNOWN_TYPES],
       accessPlanes: ['none', 'group_admin', 'group_member'],
-      roles: roles.map((role) => role.name),
       groupParticipantSync,
       rows: rows.sort(compareInventoryRows)
     };
@@ -465,24 +404,6 @@ export class AccountManager {
       return (await this.contacts.activeContacts(transport)).map((contact) => ({ wid: contact.wid }));
     }
 
-    if (type === 'bot_admin') {
-      const [owners, subowners] = await Promise.all([
-        this.db.whatsAppSession.findMany({
-          where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { not: null } },
-          select: { wid: true }
-        }),
-        this.db.subowner.findMany({
-          where: { whatsAppAccountId: this.whatsAppAccountId, status: 'ACTIVE' },
-          include: { identity: true }
-        }),
-
-      ]);
-      return [
-        ...owners.flatMap((owner) => owner.wid ? [{ wid: owner.wid }] : []),
-        ...subowners.map((subowner) => ({ wid: subowner.identity.wid })),
-      ];
-    }
-
     const records = await this.db.identityAccessRecord.findMany({
       where: { active: true, runtimeBindingId: this.runtimeBindingId, sourceKind: { in: MANAGED_GROUP_SOURCES },
         group: { is: { enrollmentStatus: EnrollmentStatus.ENROLLED } } },
@@ -492,7 +413,6 @@ export class AccountManager {
   }
 
   private async accessPlaneIdentities(plane: AccessPlaneFilter, scopeId?: string | undefined): Promise<Array<{ wid: string; displayName: string | null }>> {
-    if (plane !== 'bot_admin') {
       return this.db.waIdentity.findMany({
         where: { accessRecords: { some: { runtimeBindingId: this.runtimeBindingId, active: true,
           sourceKind: plane === 'group_admin' ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : { in: MANAGED_GROUP_SOURCES },
@@ -500,25 +420,6 @@ export class AccountManager {
         } } },
         select: { wid: true, displayName: true }
       });
-    }
-    const [owners, subowners] = await Promise.all([
-      this.db.whatsAppSession.findMany({
-        where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { not: null } },
-        select: { wid: true }
-      }),
-      this.db.subowner.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, status: 'ACTIVE' },
-        include: { identity: true }
-      })
-    ]);
-
-    return [
-      ...owners.flatMap((owner) => owner.wid ? [{ wid: owner.wid, displayName: null }] : []),
-      ...subowners.map((subowner) => ({
-        wid: subowner.identity.wid,
-        displayName: subowner.identity.displayName
-      }))
-    ];
   }
 
   private async hasBotGroupRelationship(wid: string, accessPlanes: AccessPlane[], groupId?: string | undefined): Promise<boolean> {
@@ -544,21 +445,8 @@ export class AccountManager {
     );
   }
 
-  private async boundOwnerSessionForIdentity(identityId: string): Promise<{ id: string } | null> {
-    const session = await this.db.whatsAppSession.findFirst({
-      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { not: null } },
-      select: { id: true, wid: true }
-    });
-    if (!session?.wid) {
-      return null;
-    }
-    const ownerIdentity = await this.identityAddresses.findByWid(session.wid);
-    return ownerIdentity?.id === identityId ? { id: session.id } : null;
-  }
-
-  private async scopesAndRoles(identityId: string): Promise<KnownAccountScopeRole[]> {
-    const [records, assignments] = await Promise.all([
-      this.db.identityAccessRecord.findMany({
+  private async groupsForIdentity(identityId: string): Promise<KnownAccountGroup[]> {
+    const records = await this.db.identityAccessRecord.findMany({
         where: {
           identityId,
           runtimeBindingId: this.runtimeBindingId,
@@ -578,41 +466,19 @@ export class AccountManager {
           }
         },
         orderBy: { lastSeenAt: 'desc' }
-      }),
-      this.db.roleAssignment.findMany({
-        where: {
-          identityId,
-          revokedAt: null,
-          unit: { whatsAppAccountId: this.whatsAppAccountId },
-          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
-        },
-        include: {
-          role: { select: { name: true } },
-          unit: { select: { id: true, name: true } }
-        },
-        orderBy: { createdAt: 'desc' }
-      })
-    ]);
-    const roleByScope = new Map<string, string>();
-    for (const assignment of assignments) {
-      if (!roleByScope.has(assignment.scopeId)) {
-        roleByScope.set(assignment.scopeId, assignment.role.name);
-      }
-    }
-
-    const rows = new Map<string, KnownAccountScopeRole>();
+      });
+    const rows = new Map<string, KnownAccountGroup>();
     for (const record of records) {
       if (!record.group) {
         continue;
       }
       for (const link of record.group.chatProfiles) {
-        rows.set(link.botProfile.id, {
+        rows.set(JSON.stringify([link.botProfile.id, record.group.id]), {
           scopeId: link.botProfile.id,
           scopeName: link.botProfile.name,
           groupId: record.group.id,
           groupWid: record.group.chatId,
           groupDisplayName: record.group.displayName,
-          roleName: roleByScope.get(link.botProfile.id)
         });
       }
     }
@@ -697,9 +563,6 @@ function isGroupChatWid(wid: string): boolean {
 }
 
 function strongestAccessPlane(accessPlanes: AccessPlane[]): InventoryAccessPlane {
-  if (accessPlanes.includes('bot_admin')) {
-    return 'bot_admin';
-  }
   if (accessPlanes.includes('group_admin')) {
     return 'group_admin';
   }
@@ -729,8 +592,6 @@ function isAccessPlane(value: string): value is AccessPlaneFilter {
 
 function fromDbPlane(plane: KnownAccessPlane): AccessPlane {
   switch (plane) {
-    case KnownAccessPlane.BOT_ADMIN:
-      return 'bot_admin';
     case KnownAccessPlane.GROUP_ADMIN:
       return 'group_admin';
     case KnownAccessPlane.GROUP_MEMBER:

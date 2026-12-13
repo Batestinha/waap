@@ -40,7 +40,7 @@ export class IdentityAccessService {
 
   async isDirectlyKnown(wid: string): Promise<boolean> {
     const planes = await this.getAccessPlanes({ wid });
-    return planes.includes('bot_admin') || planes.includes('group_admin');
+    return planes.includes('group_admin');
   }
 
   async mayReceivePrivateMessage(wid: string): Promise<boolean> {
@@ -49,7 +49,7 @@ export class IdentityAccessService {
 
   async mayReceivePrivateMessageForIdentity(identityId: string): Promise<boolean> {
     const planes = await this.getAccessPlanesForIdentity({ identityId });
-    return planes.includes('bot_admin') || planes.includes('group_admin');
+    return planes.includes('group_admin');
   }
 
   async hasPlane(input: { wid: string; plane: AccessPlane; scopeId?: string | undefined; groupId?: string | undefined }): Promise<boolean> {
@@ -77,23 +77,6 @@ export class IdentityAccessService {
       return [];
     }
     const planes = new Set<AccessPlane>();
-    const identity = await this.db.waIdentity.findUnique({
-      where: { id: identityId },
-      include: {
-        subowners: {
-          where: { whatsAppAccountId: this.whatsAppAccountId },
-          take: 1
-        }
-      }
-    });
-    if (!identity) {
-      return [];
-    }
-
-    if (await this.isBoundOwnerIdentity(identityId) || activeSubownerStatus(identity) === 'ACTIVE') {
-      planes.add('bot_admin');
-    }
-
     // Command checks with a group must use that group's WhatsApp roster.
     // Scope-only checks can prove membership but cannot confer Admin across groups.
     const scopeGroups = input.scopeId && !input.groupId
@@ -503,22 +486,6 @@ export class IdentityAccessService {
     });
   }
 
-  private async isBoundOwnerIdentity(identityId: string): Promise<boolean> {
-    const whatsAppSession = (this.db as PrismaClient & { whatsAppSession?: PrismaClient['whatsAppSession'] }).whatsAppSession;
-    if (!whatsAppSession?.findFirst) {
-      return false;
-    }
-    const session = await whatsAppSession.findFirst({
-      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { not: null } },
-      select: { wid: true }
-    });
-    if (!session?.wid) {
-      return false;
-    }
-    const ownerIdentity = await this.identityAddresses.findByWid(session.wid);
-    return ownerIdentity?.id === identityId;
-  }
-
   private async ensureAccessRuntimeBinding(): Promise<void> {
     const bindingId = this.assertAccessRuntimeBindingConfigured();
 
@@ -569,12 +536,4 @@ function uniqueStrings(values: string[]): string[] {
 
 function unique(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
-}
-
-function activeSubownerStatus(identity: unknown): string | undefined {
-  const shaped = identity as {
-    subowner?: { status?: string } | null;
-    subowners?: Array<{ status?: string }>;
-  } | null | undefined;
-  return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
 }

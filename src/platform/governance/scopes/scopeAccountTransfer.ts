@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { HOST_CONTRACTS, LEGACY_PROVIDERS, type HostContractManifest } from '../../pluginRuntime/hostContracts';
-import { moveScopeArchivePolicy, restoreScopeArchivePolicy, type ArchivePolicyTransferReceipt } from '../../chatArchive/archivePolicyTransfer';
+import { HOST_CONTRACTS, type HostContractManifest } from '../../pluginRuntime/hostContracts';
 import { EnrollmentStatus, ManagementMode, Prisma, type PrismaClient } from '@prisma/client';
 
 /** Transfer responsibility for one group or community unit. Preserve the reviewed chat list,
@@ -73,19 +72,17 @@ export interface ScopeTransferReceipt {
   droppedAccessRecords: number;
   /** Plugins enabled for the scope at apply: from now on they act through the target bot. */
   enabledPlugins: string[];
-  /** The scope's archive settings (chatArchive.policy entry) carried to the target account; absent before 12-01. */
-  archivePolicy?: ArchivePolicyTransferReceipt | undefined;
 }
 
 type Db = PrismaClient;
 
-/** A scope where a workspace-registration owner (declared host contract, else the legacy owners) is enabled. */
+/** A scope where a workspace-registration owner (declared host contract) is enabled. */
 async function isRegistrationScope(db: Prisma.TransactionClient, profileIds: string[]): Promise<boolean> {
   const installations = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, select: { pluginId: true, packageManifestJson: true } });
   const manifests = installations.map((row) => ({ pluginId: row.pluginId,
     hostContracts: ((row.packageManifestJson as { hostContracts?: unknown } | null)?.hostContracts ?? []) as HostContractManifest['hostContracts'] }));
   const declared = manifests.filter((manifest) => (manifest.hostContracts ?? []).some((entry) => entry.contract === HOST_CONTRACTS.workspaceRegistration));
-  const owners = declared.length ? declared.map((manifest) => manifest.pluginId) : LEGACY_PROVIDERS.workspaceRegistration.map((entry) => entry.pluginId);
+  const owners = declared.map((manifest) => manifest.pluginId);
   return (await db.pluginInstance.count({ where: { botProfileId: { in: profileIds }, pluginId: { in: owners }, enabled: true } })) > 0;
 }
 
@@ -329,7 +326,6 @@ export async function applyScopeAccountTransfer(db: Db, input: {
     await tx.actionRateLimit.updateMany({ where: { id: { in: await ids('ActionRateLimit', tx.actionRateLimit.findMany({ where: bindingScoped, select: { id: true } })) } }, data: rebind });
     receipt.droppedAccessRecords = (await tx.identityAccessRecord.deleteMany({ where: bindingScoped })).count;
     // The scope's archive settings (bot messages, commands, member access, website notice) go with it.
-    receipt.archivePolicy = await moveScopeArchivePolicy(tx, { scopeId: plan.scopeId, fromAccountId: plan.from.accountId, toAccountId: plan.to.accountId });
     // 5. Archive: the ScopeGroup triggers closed the source's archive links and opened the target's
     await tx.scopeAccountTransfer.update({ where: { id: record.id }, data: {
       status: 'applied', appliedAt: now, receiptJson: receipt as unknown as Prisma.InputJsonValue
@@ -390,7 +386,6 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
     for (const row of receipt.remappedGroupIdFields) {
       await tx.accessRestriction.update({ where: { id: row.id }, data: { runtimeBindingId: record.fromBindingId, allowedGroupIds: row.previous as Prisma.InputJsonValue } });
     }
-    await restoreScopeArchivePolicy(tx, { scopeId: record.scopeId, toAccountId: record.toAccountId, receipt: receipt.archivePolicy });
     if (receipt.voiceAssignment) {
       const { assignedAt, ...key } = receipt.voiceAssignment;
       await tx.assistantVoiceAssignment.deleteMany({ where: { ...key, assignedAt: new Date(assignedAt) } });

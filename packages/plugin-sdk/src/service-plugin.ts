@@ -1,3 +1,4 @@
+import type { PluginAuthorization } from './access-types';
 import type { ScopeClock, ScopeClockContext } from './clock';
 import type { PluginManifest } from './manifest';
 import type { PluginEphemeralStore } from './ephemeral-store';
@@ -13,7 +14,7 @@ export interface ServicePluginContext {
   configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor(scopeId: string): Promise<boolean>;
 }
-export interface ServicePlugin {
+export interface ServicePlugin extends PluginAuthorization {
   manifest: PluginManifest;
   registerServices(context: ServicePluginContext): PluginServiceRegistration[] | void;
 }

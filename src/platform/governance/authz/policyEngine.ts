@@ -1,66 +1,16 @@
-import type { PrismaClient } from '@prisma/client';
-import { UnitResolver } from '../units/unitResolver';
-import { prisma } from '../../db/prisma';
-
-import { IdentityAddressService } from '../../identity/identityAddressService';
 import { IdentityAccessService, type CurrentManagedGroupMembershipMode } from './accessPlanes';
-import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
-import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
-import { activePermissionSuspensions, installedPermissionTitle, type ActivePermissionSuspension } from '../permissions/permissionSuspensionService';
+import type { BotPlugin } from '../../pluginRuntime/types';
+import type { PluginDatabaseRegistry } from '../../../../packages/plugin-sdk/src/database';
+import type { PrismaClient } from '@prisma/client';
+import type { MessageParams } from '../../i18n/types';
 
+export interface PolicyDecision {
+  allowed: boolean;
+  reasons: string[];
+  reasonMessages?: Array<{ key: string; params?: MessageParams | undefined }> | undefined;
+}
 
-export { evaluatePolicySnapshot, type PolicySnapshot, type PolicyDecision, type PolicyReasonMessage } from './policySnapshot';
-import { evaluatePolicySnapshot, type PolicyDecision } from './policySnapshot';
-
-export class PolicyEngine {
-  private readonly identityAddresses: IdentityAddressService;
-  private readonly access: IdentityAccessService;
-  private readonly scopeResolver: PluginScopeResolver;
-
-  private readonly units: UnitResolver;
-
-  constructor(
-    private readonly db: PrismaClient = prisma,
-    private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
-  ) {
-    this.identityAddresses = new IdentityAddressService(db);
-    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
-    this.units = new UnitResolver(db, this.runtimeBindingId);
-    this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId, this.units);
-  }
-
-  async explain(input: {
-    actorWid: string;
-    action: string;
-    scopeId: string;
-    pluginId?: string | undefined;
-    requiredBotCapability?: string | undefined;
-    botCapabilityOk?: boolean | undefined;
-    groupId?: string | undefined;
-    groupWid?: string | undefined;
-    requiresCurrentManagedGroupMembership?: boolean | undefined;
-    allowCurrentManagedGroupMember?: boolean | undefined;
-    /** Core API 0.3.77: the command declares `permissionDefault: 'allow'`; only denials (exceptions, suspensions) stop it. */
-    permissionAllowedByDefault?: boolean | undefined;
-    currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
-    targetWid?: string | undefined;
-  }): Promise<PolicyDecision> {
-    const actorBase = await this.identityAddresses.findByWid(input.actorWid);
-    if (!actorBase) {
-      return {
-        allowed: false,
-        reasons: ['Sender identity is unknown to the bot.'],
-        reasonMessages: [{ key: 'core.guard.senderIdentityUnknown' }]
-      };
-    }
-    return this.explainIdentity({
-      ...input,
-      actorIdentityId: actorBase.id
-    });
-  }
-
-  async explainIdentity(input: {
+export type PluginAccessRequest = {
     resourceVisibilityGrantsAccess?: boolean | undefined;
     actorIdentityId: string;
     action: string;
@@ -72,204 +22,73 @@ export class PolicyEngine {
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
-    /** Core API 0.3.77: the command declares `permissionDefault: 'allow'`; only denials (exceptions, suspensions) stop it. */
     permissionAllowedByDefault?: boolean | undefined;
     currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     targetWid?: string | undefined;
-  }): Promise<PolicyDecision> {
-    const actorIdentityId = input.actorIdentityId.trim();
-    if (!actorIdentityId) {
-      return {
-        allowed: false,
-        reasons: ['Sender identity is unknown to the bot.'],
-        reasonMessages: [{ key: 'core.guard.senderIdentityUnknown' }]
-      };
-    }
-    let actorWid: string;
+  };
+
+interface Providers {
+  plugins: readonly BotPlugin[];
+  enabledConfig(pluginId: string, scopeId: string, groupWid?: string): Promise<{ config: unknown } | null>;
+  databases(plugin: BotPlugin): PluginDatabaseRegistry | undefined;
+}
+
+/** Missing, disabled or incompatible plugins cannot grant permissions. */
+export class PolicyEngine {
+  private readonly access: IdentityAccessService;
+  constructor(db: PrismaClient, account: string, runtime: string, private readonly providers?: Providers) {
+    this.access = new IdentityAccessService(db, account, runtime);
+  }
+
+  async explainIdentity(input: PluginAccessRequest): Promise<PolicyDecision> {
+    const denied: PolicyDecision = { allowed: false, reasons: ['The plugin did not authorize this action.'],
+      reasonMessages: [{ key: 'core.router.notAuthorized' }] };
+    const { pluginId, actorIdentityId, scopeId, groupWid, groupId, action, targetWid } = input;
+    if (!this.providers || !pluginId || !actorIdentityId || !scopeId || !action ||
+        (input.requiredBotCapability && input.botCapabilityOk !== true)) return denied;
     try {
-      actorWid = (await this.identityAddresses.resolveStableIdentityById(actorIdentityId)).canonicalWid;
-    } catch {
-      return {
-        allowed: false,
-        reasons: ['Sender identity is unknown to the bot.'],
-        reasonMessages: [{ key: 'core.guard.senderIdentityUnknown' }]
-      };
-    }
-    const actor = await this.db.waIdentity.findUnique({
-        where: { id: actorIdentityId },
-        include: {
-          subowners: {
-            where: { whatsAppAccountId: this.whatsAppAccountId },
-            take: 1
-          }
+      const owners = this.providers.plugins.filter(plugin => plugin.manifest.pluginId === pluginId);
+      const owner = owners[0];
+      if (owners.length !== 1 || !owner) return denied;
+      const declarations = owner.manifest.operationPermissions?.filter(operation => operation.action === action) ?? [];
+      if (declarations.length > 1 || (!owner.authorizeAction && !declarations.length)) return denied;
+      const operation = declarations[0];
+      const settings = await this.providers.enabledConfig(pluginId, scopeId, groupWid);
+      if (!settings) return denied;
+      const actor = { identityId: actorIdentityId, scopeId, groupId, groupWid };
+      if ((input.requiresCurrentManagedGroupMembership || operation?.requiresScopeMembership) &&
+          !await this.access.hasCurrentManagedGroupMembershipForIdentity({ ...actor, mode: input.currentManagedGroupMembershipMode })) return denied;
+      if (!owner.authorizeAction) {
+        // Only a plugin's own declared operation may use a roster or a separately verified resource.
+        // An administrative or explicit grant from the retired host catalog is never sufficient.
+        if (operation?.defaultAccess === 'resource-visibility' && input.resourceVisibilityGrantsAccess === true) {
+          return { allowed: true, reasons: [] };
         }
+        if (operation?.defaultAccess !== 'scope-member' && !(operation?.defaultAccess === 'explicit'
+            && operation.allowScopeMembersConfigPath && configuredMemberAccess(settings.config, operation.allowScopeMembersConfigPath))) return denied;
+        const member = await this.access.hasCurrentManagedGroupMembershipForIdentity({ ...actor, mode: 'effective_scope' });
+        return member ? { allowed: true, reasons: [] } : denied;
+      }
+      const planes = await this.access.getAccessPlanesForIdentity(actor);
+      const allowed = await owner.authorizeAction({
+        actorIdentityId, action, scopeId, groupId, groupWid, targetWid,
+        profileConfig: settings.config,
+        groupMember: planes.includes('group_member'), groupAdmin: Boolean(groupId) && planes.includes('group_admin'),
+        databases: this.providers.databases(owner)
       });
-    if (!actor) {
-      return {
-        allowed: false,
-        reasons: ['Sender identity is unknown to the bot.'],
-        reasonMessages: [{ key: 'core.guard.senderIdentityUnknown' }]
-      };
-    }
-
-    const permission = await this.db.permission.findUnique({ where: { action: input.action } });
-    if (!permission) {
-      return {
-        allowed: false,
-        reasons: [`Unknown permission action: ${input.action}.`],
-        reasonMessages: [{
-          key: 'core.guard.unknownPermissionAction',
-          params: { action: input.action }
-        }]
-      };
-    }
-    const targetBase = input.targetWid ? await this.identityAddresses.findByWid(input.targetWid) : null;
-    const [pluginInstance, overrides, assignments, target, ownerBinding, currentManagedGroupMembershipOk, suspensions] = await Promise.all([
-      input.pluginId
-        ? this.findEnabledPluginInstance(input.pluginId, input.scopeId)
-        : Promise.resolve(null),
-      actor
-        ? this.db.permissionOverride.findMany({
-            where: {
-              identityId: actorIdentityId,
-              scopeId: input.scopeId,
-              permissionId: permission.id,
-              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
-            }
-          })
-        : Promise.resolve([]),
-      actor
-        ? this.db.roleAssignment.findMany({
-            where: {
-              identityId: actorIdentityId,
-              scopeId: input.scopeId,
-              revokedAt: null,
-              AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
-              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
-            },
-            include: {
-              role: {
-                include: {
-                  permissions: { where: { permissionId: permission.id } }
-                }
-              }
-            }
-          })
-        : Promise.resolve([]),
-      targetBase
-        ? this.db.waIdentity.findUnique({
-            where: { id: targetBase.id },
-            include: {
-              subowners: {
-                where: { whatsAppAccountId: this.whatsAppAccountId },
-                take: 1
-              },
-              roleAssignments: {
-                where: {
-                  scopeId: input.scopeId,
-                  revokedAt: null,
-                  AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
-                  OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
-                },
-                include: { role: true }
-              }
-            }
-          })
-        : Promise.resolve(null),
-      this.isBoundOwnerIdentity(actorIdentityId),
-      input.requiresCurrentManagedGroupMembership
-        ? this.access.hasCurrentManagedGroupMembershipForIdentity({
-            identityId: actorIdentityId,
-            scopeId: input.scopeId,
-            ...(input.groupId ? { groupId: input.groupId } : {}),
-            ...(input.groupWid ? { groupWid: input.groupWid } : {}),
-            ...(input.currentManagedGroupMembershipMode
-              ? { mode: input.currentManagedGroupMembershipMode }
-              : {})
-          })
-        : Promise.resolve(undefined),
-      this.permissionSuspensionsFor(actorIdentityId, input.scopeId, permission.action)
-    ]);
-
-    // Only a refusal needs the permission's readable name; owners and subowners are never refused for a suspension.
-    const actionTitle = suspensions.length > 0 && !ownerBinding && activeSubownerStatus(actor) !== 'ACTIVE'
-      ? await installedPermissionTitle(this.db, permission.action).catch(() => undefined)
-      : undefined;
-    return evaluatePolicySnapshot({
-      actorWid,
-      action: input.action,
-      pluginId: input.pluginId,
-      pluginEnabled: input.pluginId ? Boolean(pluginInstance?.enabled) : undefined,
-      requiredBotCapability: input.requiredBotCapability,
-      botCapabilityOk: input.botCapabilityOk,
-      currentManagedGroupMembershipRequired: input.requiresCurrentManagedGroupMembership,
-      currentManagedGroupMembershipOk,
-      actorRoles: assignments.map((assignment) => assignment.role.name),
-      actorIsOwner: ownerBinding,
-      actorIsSubowner: activeSubownerStatus(actor) === 'ACTIVE',
-      actorPermissionEffects: overrides.map((override) => override.effect),
-      actorPermissionSuspensions: suspensions.map((suspension) => ({ pluginId: suspension.pluginId, endsAt: suspension.endsAt })),
-      ...(actionTitle ? { actionTitle } : {}),
-      rolePermissionEffects: assignments.flatMap((assignment) =>
-        assignment.role.permissions.map((permissionRow) => permissionRow.effect)
-      ),
-      allowCurrentManagedGroupMember: input.allowCurrentManagedGroupMember,
-      permissionAllowedByDefault: input.permissionAllowedByDefault,
-      resourceVisibilityGrantsAccess: input.resourceVisibilityGrantsAccess,
-      targetWid: input.targetWid,
-      targetRoles: target?.roleAssignments.map((assignment) => assignment.role.name),
-      targetIsSubowner: activeSubownerStatus(target) === 'ACTIVE'
-    });
-  }
-
-  /**
-   * Core API 0.3.77: plugin-recorded suspensions in force for an identity, recorded in the scope's lineage
-   * (a suspension in a community scope covers its groups). With `permission`, only those naming it.
-   */
-  async permissionSuspensionsFor(identityId: string, scopeId: string, permission?: string | undefined): Promise<ActivePermissionSuspension[]> {
-    return activePermissionSuspensions(this.db, {
-      runtimeBindingId: this.runtimeBindingId,
-      identityIds: [identityId],
-      scopeIds: await this.effectiveScopeIds(scopeId),
-      ...(permission ? { permission } : {})
-    });
-  }
-
-  private async findEnabledPluginInstance(pluginId: string, scopeId: string) {
-    // The unit's settings are the profile this bot uses in the chat the check is about.
-    const profile = await this.units.profileInContext(scopeId);
-    return profile ? this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile } }) : null;
-  }
-
-  private async effectiveScopeIds(scopeId: string): Promise<string[]> {
-    try {
-      return await this.scopeResolver.resolveEffectiveScopeIds(scopeId);
+      if (allowed === true) return { allowed: true, reasons: [] };
     } catch {
-      return [scopeId];
+      // Invalid roster evidence or a failed plugin cannot grant a right.
     }
-  }
-
-  private async isBoundOwnerIdentity(identityId: string): Promise<boolean> {
-    const whatsAppSession = (this.db as PrismaClient & { whatsAppSession?: PrismaClient['whatsAppSession'] }).whatsAppSession;
-    if (!whatsAppSession?.findFirst) {
-      return false;
-    }
-    const session = await whatsAppSession.findFirst({
-      where: { runtimeBindings: { some: { id: this.runtimeBindingId } }, wid: { not: null } },
-      select: { wid: true }
-    });
-    if (!session?.wid) {
-      return false;
-    }
-    const ownerIdentity = await this.identityAddresses.findByWid(session.wid);
-    return ownerIdentity?.id === identityId;
+    return denied;
   }
 }
 
-function activeSubownerStatus(identity: unknown): string | undefined {
-  const shaped = identity as {
-    subowner?: { status?: string } | null;
-    subowners?: Array<{ status?: string }>;
-  } | null | undefined;
-  return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
+function configuredMemberAccess(config: unknown, path: string): boolean {
+  let value = config;
+  for (const key of path.split('.')) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) return false;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value === true;
 }

@@ -11,7 +11,6 @@ import type {
   ChatArchiveExportDocumentSet,
   ChatArchiveExportFormat,
   ChatArchiveExportOverflowStrategy,
-  ChatArchivePolicy,
   ChatArchiveReplayResult
 } from '../../chatArchive';
 import type { AppConfig } from '../../config/runtimeConfig';
@@ -182,9 +181,6 @@ export interface PluginRuntimeContext {
   /** Community or standalone scope that owns member preferences and editions. */
   memberScopeFor?: import('../../../../packages/plugin-sdk/src/hook-plugin').PluginMemberScopeFor | undefined;
   accessRestrictionsForScope?: import('../../../../packages/plugin-sdk/src/access-restrictions').PluginAccessRestrictionsForScope | undefined;
-  permissionHoldersForScope?: import('../../../../packages/plugin-sdk/src/permission-holders').PluginPermissionHoldersForScope | undefined;
-  permissionSuspensionsForScope?: import('../../../../packages/plugin-sdk/src/permission-suspensions').PluginPermissionSuspensionsForScope | undefined;
-  suspendablePermissionsForScope?: import('../../../../packages/plugin-sdk/src/permission-suspensions').PluginSuspendablePermissionsForScope | undefined;
   privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor | undefined;
   currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
@@ -199,7 +195,6 @@ export interface PluginRuntimeContext {
   countNativeHistory?(input: PluginNativeHistoryCountInput): Promise<ChatArchiveNativeHistoryCount>;
   archivedStickers?: import('../../../../packages/plugin-sdk/src/chat-archive').PluginArchivedStickers;
   accountStickers?: import('../../../../packages/plugin-sdk/src/integration-plugin').PluginAccountStickers;
-  ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup?(input: {
     title: string;
     participantWids: string[];

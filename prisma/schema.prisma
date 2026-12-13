@@ -73,25 +73,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum SubownerStatus {
-  ACTIVE
-  REVOKED
-}
-
-enum OtpPurpose {
-  NEW_SUBOWNER
-}
-
-enum OwnerOtpSessionStatus {
-  ACTIVE
-  ACCEPTED
-  COMPLETED
-  REFUSED
-  BLOCKED
-  EXPIRED
-  FAILED
-}
-
 /// Labels only (a Bot Profile is settings); kept for listEnabledScopes/listEnabledProfiles.
 enum BotProfileKind {
   GLOBAL
@@ -119,11 +100,6 @@ enum ManagementMode {
   OBSERVE
   ASSIST
   MANAGE
-}
-
-enum PermissionEffect {
-  ALLOW
-  DENY
 }
 
 enum FlowSessionStatus {
@@ -171,7 +147,6 @@ enum JobRecordStatus {
 }
 
 enum KnownAccessPlane {
-  BOT_ADMIN
   GROUP_ADMIN
   GROUP_MEMBER
 }
@@ -180,10 +155,6 @@ enum KnownAccessPlane {
 /// means for them (for example, read-only history for SUSPENDED, nothing for EXPELLED).
 
 enum KnownAccessSourceKind {
-  OWNER
-  SUBOWNER
-  ROLE_ASSIGNMENT
-  PERMISSION_OVERRIDE
   MANAGED_GROUP_MEMBER
   MANAGED_GROUP_ADMIN
   MANUAL
@@ -311,9 +282,6 @@ model WhatsAppAccount {
   runtimeSettings           RuntimeSetting[]
   botProfiles               BotProfile[]
   units                     Unit[]
-  ownerOtpSessions          OwnerOtpSession[]
-  ownerOnboardingBlocks     OwnerOnboardingBlock[]
-  subowners                 Subowner[]
   pluginIdentityConfigs     PluginIdentityConfig[]
   languagePackInstallations LanguagePackInstallation[]
   localePreferences         LocalePreference[]
@@ -406,7 +374,6 @@ model RuntimeBinding {
   crewWorkClaims             CrewWorkClaim[]
   accessRecords              IdentityAccessRecord[]
   accessRestrictions         AccessRestriction[]
-  permissionSuspensions      PermissionSuspension[]
   pluginQuotaUsages          PluginQuotaUsage[]
   groupDiscoverySuppressions GroupDiscoverySuppression[]
   waMessages                 WaMessage[]
@@ -571,23 +538,12 @@ model WaIdentity {
   lastSeenAt                  DateTime                    @default(now())
   aliases                     WaIdentityAlias[]
   federatedSubjectLinks       FederatedSubjectLink[]
-  subowners                   Subowner[]
-  subownersGranted            Subowner[]                  @relation("SubownerGrantedBy")
-  otpTokensCreated            OtpToken[]                  @relation("OtpCreatedBy")
-  otpTokensClaimed            OtpToken[]                  @relation("OtpClaimedBy")
-  ownerOtpSessions            OwnerOtpSession[]
-  ownerOnboardingBlocks       OwnerOnboardingBlock[]      @relation("OwnerOnboardingBlocked")
-  ownerOnboardingBlocksIssued OwnerOnboardingBlock[]      @relation("OwnerOnboardingBlockedBy")
   botProfilesCreated          BotProfile[]                @relation("ScopeCreatedBy")
-  roleAssignments             RoleAssignment[]            @relation("RoleAssignedTo")
-  roleAssignmentsGranted      RoleAssignment[]            @relation("RoleGrantedBy")
-  permissionOverrides         PermissionOverride[]
   pluginIdentityConfigs       PluginIdentityConfig[]
   pluginQuotaUsages           PluginQuotaUsage[]
   auditLogs                   AuditLog[]                  @relation("AuditActor")
   accessRecords               IdentityAccessRecord[]
   accessRestrictions          AccessRestriction[]
-  permissionSuspensions       PermissionSuspension[]
   privateChatProfiles         PrivateChatProfile[]
   privateContextChoices       PrivateContextChoice[]
   actionRateLimits            ActionRateLimit[]
@@ -766,92 +722,12 @@ model WhatsAppAccountContact {
   @@index([whatsAppAccountId, active, lastRefreshAt])
 }
 
-model OwnerOtpSession {
-  id                  String                 @id @default(cuid())
-  whatsAppAccountId   String
-  requesterIdentityId String
-  status              OwnerOtpSessionStatus  @default(ACTIVE)
-  purpose             OtpPurpose
-  otpHash             String?
-  attempts            Int                    @default(0)
-  maxAttempts         Int                    @default(3)
-  expiresAt           DateTime
-  acceptedAt          DateTime?
-  completedAt         DateTime?
-  createdAt           DateTime               @default(now())
-  account             WhatsAppAccount        @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  requester           WaIdentity             @relation(fields: [requesterIdentityId], references: [id], onDelete: Cascade)
-  onboardingBlocks    OwnerOnboardingBlock[]
-
-  @@index([whatsAppAccountId])
-  @@index([whatsAppAccountId, requesterIdentityId, status, expiresAt])
-  @@index([whatsAppAccountId, status, expiresAt])
-  @@index([requesterIdentityId, status, expiresAt])
-  @@index([status, expiresAt])
-}
-
-model OwnerOnboardingBlock {
-  id                  String           @id @default(cuid())
-  whatsAppAccountId   String
-  identityId          String
-  blockedByIdentityId String?
-  sessionId           String?
-  reason              String?
-  active              Boolean          @default(true)
-  createdAt           DateTime         @default(now())
-  updatedAt           DateTime         @updatedAt
-  account             WhatsAppAccount  @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  identity            WaIdentity       @relation("OwnerOnboardingBlocked", fields: [identityId], references: [id], onDelete: Cascade)
-  blockedBy           WaIdentity?      @relation("OwnerOnboardingBlockedBy", fields: [blockedByIdentityId], references: [id], onDelete: SetNull)
-  session             OwnerOtpSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
-
-  @@unique([whatsAppAccountId, identityId])
-  @@index([whatsAppAccountId, active, createdAt])
-  @@index([active, createdAt])
-  @@index([blockedByIdentityId])
-  @@index([sessionId])
-}
-
-model Subowner {
-  id                  String          @id @default(cuid())
-  whatsAppAccountId   String
-  identityId          String
-  grantedByIdentityId String?
-  status              SubownerStatus  @default(ACTIVE)
-  createdAt           DateTime        @default(now())
-  revokedAt           DateTime?
-  account             WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  identity            WaIdentity      @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  grantedBy           WaIdentity?     @relation("SubownerGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
-
-  @@unique([whatsAppAccountId, identityId])
-  @@index([whatsAppAccountId, status])
-  @@index([whatsAppAccountId, createdAt])
-  @@index([status])
-  @@index([createdAt])
-}
-
-model OtpToken {
-  id                  String      @id @default(cuid())
-  codeHash            String
-  purpose             OtpPurpose
-  createdByIdentityId String
-  expiresAt           DateTime
-  maxAttempts         Int         @default(5)
-  attempts            Int         @default(0)
-  claimedByIdentityId String?
-  consumedAt          DateTime?
-  createdAt           DateTime    @default(now())
-  createdBy           WaIdentity  @relation("OtpCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: Restrict)
-  claimedBy           WaIdentity? @relation("OtpClaimedBy", fields: [claimedByIdentityId], references: [id], onDelete: SetNull)
-
-  @@index([purpose, expiresAt])
-  @@index([consumedAt])
-}
-
 /// A Bot Profile (formerly "scope", shown as "Shared Settings"): the settings a bot uses in a chat.
 /// Stored in the "Scope" table; units (communities/groups) still share these ids until release B splits them.
 model BotProfile {
+  groupReadReceipts       Boolean @default(false)
+  privateReadReceipts     Boolean @default(false)
+  settingsReview          String[] @default([])
   voiceAssignments AssistantVoiceAssignment[]
   assistantPersonalities  AssistantScopePersonality[]
   assistantAiPolicy       AssistantProfileAiPolicy?
@@ -1044,11 +920,8 @@ model Unit {
   updatedAt             DateTime               @updatedAt
   account               WhatsAppAccount?       @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
   chats                 UnitChat[]
-  roleAssignments       RoleAssignment[]
-  permissionOverrides   PermissionOverride[]
   accessRecords         IdentityAccessRecord[]
   accessRestrictions    AccessRestriction[]
-  permissionSuspensions PermissionSuspension[]
   privateContextChoices PrivateContextChoice[]
 
   @@index([whatsAppAccountId, kind])
@@ -1290,34 +1163,6 @@ model AccessRestriction {
   @@unique([runtimeBindingId, pluginId, capability, ref])
   @@index([runtimeBindingId, identityId, capability, active], map: "AccessRestriction_identity_capability_active_idx")
   @@index([runtimeBindingId, pluginId, capability, scopeId, active], map: "AccessRestriction_plugin_capability_scope_active_idx")
-}
-
-/// A plugin's pause on one person's use of permissions inside its scope tree (Core API 0.3.77).
-/// Kept apart from PermissionOverride so that a pause never replaces an operator's exception
-/// and restoring it gives back exactly what the person had. endedBy: plugin | operator.
-model PermissionSuspension {
-  id               String         @id @default(cuid())
-  runtimeBindingId String
-  pluginId         String
-  ref              String
-  scopeId          String
-  identityId       String
-  permissions      String[]
-  reason           String
-  startedAt        DateTime       @default(now())
-  endsAt           DateTime?
-  endedAt          DateTime?
-  endedBy          String?
-  active           Boolean        @default(true)
-  updatedAt        DateTime       @updatedAt
-  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  /// The community or group (unit) the suspension applies in; scopeId is the stored name of the unit id.
-  unit             Unit           @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "PermissionSuspension_scopeId_fkey")
-  identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
-
-  @@unique([runtimeBindingId, pluginId, ref])
-  @@index([runtimeBindingId, identityId, active], map: "PermissionSuspension_identity_active_idx")
-  @@index([runtimeBindingId, pluginId, scopeId, active], map: "PermissionSuspension_plugin_scope_active_idx")
 }
 
 /// Root changes made outside the account runtime (operator console, worker)
@@ -1858,73 +1703,6 @@ model LocalePreference {
   @@unique([whatsAppAccountId, subjectKind, subjectId])
   @@index([whatsAppAccountId, locale])
   @@index([locale])
-}
-
-model Role {
-  id          String           @id @default(cuid())
-  name        String           @unique
-  description String
-  builtIn     Boolean          @default(false)
-  humanOnly   Boolean          @default(false)
-  permissions RolePermission[]
-  assignments RoleAssignment[]
-}
-
-model Permission {
-  id              String               @id @default(cuid())
-  action          String               @unique
-  description     String
-  rolePermissions RolePermission[]
-  overrides       PermissionOverride[]
-}
-
-model RolePermission {
-  id           String           @id @default(cuid())
-  roleId       String
-  permissionId String
-  effect       PermissionEffect
-  role         Role             @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permission   Permission       @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-
-  @@unique([roleId, permissionId])
-  @@index([permissionId])
-}
-
-model RoleAssignment {
-  id                  String      @id @default(cuid())
-  identityId          String
-  roleId              String
-  scopeId             String
-  grantedByIdentityId String?
-  expiresAt           DateTime?
-  createdAt           DateTime    @default(now())
-  revokedAt           DateTime?
-  identity            WaIdentity  @relation("RoleAssignedTo", fields: [identityId], references: [id], onDelete: Cascade)
-  role                Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  /// The community or group (unit) the role is held in; scopeId is the stored name of the unit id.
-  unit                Unit        @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "RoleAssignment_scopeId_fkey")
-  grantedBy           WaIdentity? @relation("RoleGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
-
-  @@index([identityId, scopeId])
-  @@index([roleId, scopeId])
-  @@index([revokedAt, expiresAt])
-}
-
-model PermissionOverride {
-  id           String           @id @default(cuid())
-  identityId   String
-  permissionId String
-  scopeId      String
-  effect       PermissionEffect
-  expiresAt    DateTime?
-  createdAt    DateTime         @default(now())
-  identity     WaIdentity       @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  permission   Permission       @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-  /// The unit the override applies in; scopeId is the stored name of the unit id.
-  unit         Unit             @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "PermissionOverride_scopeId_fkey")
-
-  @@unique([identityId, permissionId, scopeId])
-  @@index([scopeId, effect])
 }
 
 model CommandConversation {

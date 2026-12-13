@@ -1,3 +1,4 @@
+import type { PluginAuthorization } from './access-types';
 import type { PluginCommandContext, PluginDiagnosticLogger } from './command-plugin';
 import type { PluginStateContext } from './stateful-plugin';
 import { requirePluginStateContext } from './stateful-plugin';
@@ -41,7 +42,6 @@ export interface IntegrationCommandContext<Configuration> extends PluginCommandC
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
-  permissionHoldersForScope?: import('./permission-holders').PluginPermissionHoldersForScope | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
 }
@@ -65,7 +65,6 @@ export interface IntegrationRuntimeContext<Configuration> extends IntegrationSer
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
-  permissionHoldersForScope?: import('./permission-holders').PluginPermissionHoldersForScope | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;
@@ -84,7 +83,7 @@ export function requireIntegrationCommandContext<Configuration>(context: Integra
   return { ...state, config: context.config, enqueuePluginJob: context.enqueuePluginJob };
 }
 
-export interface IntegrationPlugin<Configuration> {
+export interface IntegrationPlugin<Configuration> extends PluginAuthorization {
   manifest: PluginManifest;
   /**
    * Core API 0.3.78 (Bot Profiles): this plugin's databases can be shared by the bots of a crew. Set it once the plugin

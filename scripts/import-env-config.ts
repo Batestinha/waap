@@ -5,9 +5,7 @@ import { loadRuntimeEnv } from '../src/platform/config/env';
 import { parseAppConfigEnv } from '../src/platform/config/runtimeConfig';
 import {
   RUNTIME_BINDING_BOOTSTRAP_KEYS,
-  CHAT_ARCHIVE_POLICY_SETTING_KEY,
   runtimeBindingBootstrapConfigFromAppConfig,
-  chatArchivePolicyFromAppConfig
 } from '../src/platform/config/configModel';
 import {
   BotSettingsService,
@@ -57,29 +55,6 @@ async function main(): Promise<void> {
     });
   }
 
-  await prisma.runtimeSetting.upsert({
-    where: {
-      whatsAppAccountId_key: {
-        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
-        key: CHAT_ARCHIVE_POLICY_SETTING_KEY
-      }
-    },
-    create: {
-      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
-      key: CHAT_ARCHIVE_POLICY_SETTING_KEY,
-      valueJson: chatArchivePolicyFromAppConfig(config),
-      restartRequirement: ConfigRestartRequirement.NO_RESTART,
-      description: 'Live chat archive policy for this account.',
-      importedFromEnvAt: importedAt
-    },
-    update: {
-      valueJson: chatArchivePolicyFromAppConfig(config),
-      restartRequirement: ConfigRestartRequirement.NO_RESTART,
-      description: 'Live chat archive policy for this account.',
-      importedFromEnvAt: importedAt
-    }
-  });
-
   const settings = new BotSettingsService(prisma);
   if (loaded.env.OPENAI_API_KEY) {
     await settings.setSecret(
@@ -97,7 +72,6 @@ async function main(): Promise<void> {
     );
   }
   console.log(`Imported ${RUNTIME_BINDING_BOOTSTRAP_KEYS.length} runtime-binding bootstrap key(s) from ${loaded.envFile}${whatsAppSessionId ? '.' : ' when a WhatsApp session is configured.'}`);
-  console.log(`Imported runtime setting: ${CHAT_ARCHIVE_POLICY_SETTING_KEY}.`);
   console.log('Imported DB-backed bot settings where env migration values were present.');
   console.log('Platform bootstrap keys stayed in the environment or configured secret provider.');
 }

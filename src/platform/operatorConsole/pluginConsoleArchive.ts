@@ -1,5 +1,4 @@
 import type { PluginConsoleArchive } from '../../../packages/plugin-sdk/src/console-operations';
-import type { ChatArchivePolicy } from '../../../packages/plugin-sdk/src/archive-policy';
 import type { ChatArchiveService } from '../chatArchive/chatArchiveService';
 import type { ChatArchiveExportService } from '../chatArchive/chatArchiveExportService';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../transport/transportFileLoader';
@@ -9,8 +8,6 @@ import type { PluginConsoleGroupDirectory } from './pluginConsoleGroupDirectory'
 
 export interface PluginConsoleArchiveDependencies {
   status: PluginConsoleArchive['status'];
-  readPolicy(): Promise<ChatArchivePolicy>;
-  setPolicy(policy: ChatArchivePolicy): Promise<ChatArchivePolicy>;
   archive: Pick<ChatArchiveService, 'listChats' | 'summarizeMessageTypes' | 'groupHistoryShareCandidates'>;
   exporter: Pick<ChatArchiveExportService, 'exportChatSet'>;
 }
@@ -28,22 +25,6 @@ export function createPluginConsoleArchive(input: PluginConsoleArchiveDependenci
   };
   return {
     async status() { input.assertOperator(); return input.status(); },
-    async policy() { input.assertOperator(); return input.readPolicy(); },
-    async ensureScopeCapture(scopeId) {
-      input.assertMutation();
-      const lineage = await input.scopes.lineage(scopeId);
-      const previous = await input.readPolicy();
-      const configured = new Set((previous.scopeIds ?? []).map(id => id.trim()).filter(Boolean));
-      if (previous.archiveAllManagedGroups !== false || lineage.some(id => configured.has(id))) {
-        return { changed: false, previous, policy: previous };
-      }
-      // The capability can only add this account's selected scope to capture.
-      // It cannot remove existing coverage or change retention or privacy policy.
-      const scopeIds = [...new Set([...(previous.scopeIds ?? []), scopeId].map(id => id.trim()).filter(Boolean))]
-        .sort((left, right) => left.localeCompare(right));
-      const policy = await input.setPolicy({ ...previous, scopeIds });
-      return { changed: true, previous, policy };
-    },
     async groups(scopeId, since) {
       const groups = await coveredGroups(scopeId);
       if (!groups.length) return [];

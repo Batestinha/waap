@@ -190,9 +190,6 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
         {forAccount && <ConversationLanguage key={forAccount.bindingId + selectedId} runtimeBindingId={forAccount.bindingId}
           subjectKind={selectedPerson ? 'IDENTITY' : 'GROUP'} subjectId={selectedPerson?.identityId ?? selectedId}
           name={selectedPerson?.name ?? selectedChat!.chat.displayName} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />}</Space> },
-      ...(selectedPerson ? [{ key: 'access', label: 'Access', children: <Space direction="vertical">{accountChoice}
-        {forAccount && <Button onClick={() => navigate(withQueryParams('/chats/person-access', { runtimeBindingId: forAccount.bindingId, person: selectedId }))}>
-          Open access for {selectedPerson.name} on {forAccount.name}</Button>}</Space> }] : []),
       { key: 'conversation', label: 'Conversation', children: <OpenAs bots={data.bots} chat={selectedChat?.chat}
         onOpen={(bindingId, panelName) => navigate(withQueryParams(chatsPath,
           { runtimeBindingId: crew.bindingId, as: bindingId, chatId: selectedId, ...(panelName ? { panel: panelName } : {}) }))} /> }

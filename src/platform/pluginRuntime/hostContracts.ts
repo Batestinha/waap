@@ -1,9 +1,7 @@
 /**
  * Host contracts (Core API 0.3.47, neutral host): the host finds the plugin that fulfils a contract from the
  * manifests (`hostContracts`), not by plugin id. Among loaded plugins declaring a contract the highest `priority`
- * wins; a tie at the top is ambiguous and nobody provides it (fail closed). Until plugins declare their contracts, each caller passes the
- * plugin ids it used before, as an ordered legacy fallback, so nothing changes for installations whose plugins
- * predate the declaration.
+ * wins; a tie at the top is ambiguous and nobody provides it (fail closed).
  */
 export const HOST_CONTRACTS = {
   /** Owns workspace registration (scope policies, connector installation). */
@@ -22,34 +20,9 @@ export function workflowCallerContract(source: 'assistant' | 'poll_outcome'): st
   return `host.workflow-caller.${source.replace(/_/g, '-')}.v1`;
 }
 
-/**
- * Transition only (listed as a migration adapter in the neutral-host boundary check): the providers each contract
- * had before plugins declared it. Delete an entry once every supported release of its plugins declares the contract.
- */
-export const LEGACY_PROVIDERS = {
-  workspaceRegistration: [{ pluginId: 'official.integration-manager' }, { pluginId: 'official.workspace-connector' }],
-  /** Only behind the manager: a bare connector decides archive access itself. */
-  chatArchiveAccess: (registrationOwnerId: string | undefined) => registrationOwnerId === 'official.integration-manager'
-    ? [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }] : [],
-  /** WABP's own archive site with no registration owner: Chat Archive decides access itself. */
-  standaloneChatArchiveAccess: [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }],
-  historyCourier: [{ pluginId: 'official.archive-courier' }, { pluginId: 'official.send-group-history' }],
-  /** By workflow source (workflowCallerContract). */
-  workflowCaller: {
-    assistant: [{ pluginId: 'official.nl-assistant' }],
-    poll_outcome: [{ pluginId: 'official.poll-assistant' }]
-  },
-  /** Registration owners that hold the Workspace machine credential. */
-  registrationCredential: new Set(['official.integration-manager', 'official.workspace-connector']),
-  /** The registration owner whose catalog holds the OTP explanation texts. */
-  otpExplanationNamespace: 'official.integration-manager',
-  /** Registration owners that delegate archive access to an archive-access provider. */
-  delegatesArchiveAccess: (registrationOwnerId: string | undefined) => registrationOwnerId === 'official.integration-manager'
-} as const;
-
 /** The history courier's plugin id. */
 export function historyCourierId(manifests: readonly HostContractManifest[]): string | undefined {
-  return hostContractProvider(manifests, HOST_CONTRACTS.historyCourier, LEGACY_PROVIDERS.historyCourier)?.pluginId;
+  return hostContractProvider(manifests, HOST_CONTRACTS.historyCourier)?.pluginId;
 }
 
 export interface HostContractManifest {
@@ -60,14 +33,12 @@ export interface HostContractManifest {
 export interface HostContractProvider {
   pluginId: string;
   serviceId?: string | undefined;
-  /** Found through a declaration (true) or the legacy plugin-id fallback (false). */
   declared: boolean;
 }
 
 export function hostContractProvider(
   manifests: readonly HostContractManifest[],
-  contract: string,
-  legacy: ReadonlyArray<{ pluginId: string; serviceId?: string | undefined }> = []
+  contract: string
 ): HostContractProvider | undefined {
   const declared = manifests.flatMap((manifest) => (manifest.hostContracts ?? [])
     .filter((entry) => entry.contract === contract)
@@ -79,7 +50,5 @@ export function hostContractProvider(
     const { priority: _priority, ...winner } = winners[0]!;
     return { ...winner, declared: true };
   }
-  const loaded = new Set(manifests.map((manifest) => manifest.pluginId));
-  const fallback = legacy.find((candidate) => loaded.has(candidate.pluginId));
-  return fallback ? { ...fallback, declared: false } : undefined;
+  return undefined;
 }

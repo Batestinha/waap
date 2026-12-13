@@ -17,15 +17,6 @@ export async function commandDiscoveryRevision(
     ), groups AS MATERIALIZED (
       SELECT id, "chatId", "displayName", "enrollmentStatus", "managementMode"
       FROM "GroupRegistry" WHERE "runtimeBindingId" = ${bindingId}
-    ), roles AS MATERIALIZED (
-      SELECT r."scopeId", r."roleId", r."expiresAt", role.name
-      FROM "RoleAssignment" r JOIN scopes s ON s.id = r."scopeId"
-      JOIN "Role" role ON role.id = r."roleId"
-      WHERE r."identityId" = ${actorId} AND r."revokedAt" IS NULL
-        AND (r."expiresAt" IS NULL OR r."expiresAt" > statement_timestamp())
-    ), owner AS MATERIALIZED (
-      SELECT w.wid FROM "RuntimeBinding" b JOIN "WhatsAppSession" w ON w.id = b."whatsAppSessionId"
-      WHERE b.id = ${bindingId}
     ), facts AS (
       SELECT 'scope' category, to_jsonb(s) value FROM scopes s
       UNION ALL SELECT 'group', to_jsonb(g) FROM groups g
@@ -39,21 +30,11 @@ export async function commandDiscoveryRevision(
       UNION ALL SELECT 'restriction', jsonb_build_array(x."pluginId", x.capability, x."scopeId", x."allowedGroupIds", x."endsAt")
         FROM "AccessRestriction" x WHERE x."runtimeBindingId" = ${bindingId} AND x."identityId" = ${actorId} AND x.active
         AND (x."endsAt" IS NULL OR x."endsAt" > statement_timestamp())
-      UNION ALL SELECT 'role', to_jsonb(r) FROM roles r
-      UNION ALL SELECT 'role-grant', jsonb_build_array(x."roleId", x."permissionId", x.effect)
-        FROM "RolePermission" x JOIN (SELECT DISTINCT "roleId" FROM roles) r ON r."roleId" = x."roleId"
-      UNION ALL SELECT 'override', jsonb_build_array(x."scopeId", x."permissionId", x.effect, x."expiresAt")
-        FROM "PermissionOverride" x JOIN scopes s ON s.id = x."scopeId"
-        WHERE x."identityId" = ${actorId} AND (x."expiresAt" IS NULL OR x."expiresAt" > statement_timestamp())
-      UNION ALL SELECT 'permission', jsonb_build_array(id, action) FROM "Permission"
-      UNION ALL SELECT 'owner', to_jsonb(x) FROM owner x
       UNION ALL SELECT 'account', jsonb_build_array(x."identityId", x.wid) FROM "WhatsAppAccount" x WHERE id = ${accountId}
-      UNION ALL SELECT 'subowner', jsonb_build_array(x.status) FROM "Subowner" x
-        WHERE x."whatsAppAccountId" = ${accountId} AND x."identityId" = ${actorId}
       UNION ALL SELECT 'identity', jsonb_build_array(x.id, x.wid) FROM "WaIdentity" x
-        WHERE x.id = ${actorId} OR x.wid = (SELECT wid FROM owner)
+        WHERE x.id = ${actorId}
       UNION ALL SELECT 'alias', jsonb_build_array(x."identityId", x.wid, x.kind, x.source)
-        FROM "WaIdentityAlias" x WHERE x."identityId" = ${actorId} OR x.wid = (SELECT wid FROM owner)
+        FROM "WaIdentityAlias" x WHERE x."identityId" = ${actorId}
       UNION ALL SELECT 'plugin', jsonb_build_array(x."scopeId", x."pluginId", x.enabled, x."configJson")
         FROM "PluginInstance" x JOIN scopes s ON s.id = x."scopeId"
       UNION ALL SELECT 'plugin-member', jsonb_build_array(x."scopeId", x."pluginId", x."configJson")

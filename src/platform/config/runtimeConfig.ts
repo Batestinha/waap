@@ -101,7 +101,6 @@ export const appConfigSchema = z.object({
   PLUGIN_ALLOW_LOCAL_DEV: booleanValue(false),
   PLUGIN_ALLOW_UNVERIFIED_LOAD: booleanValue(false),
   PLUGIN_MAX_PACKAGE_BYTES: z.coerce.number().int().positive().default(52428800),
-  CHAT_ARCHIVE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info')
 });
 

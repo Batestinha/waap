@@ -7,7 +7,6 @@ import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError, isGro
 export { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../packages/plugin-sdk/src/chat-archive';
 import {
   type ChatArchiveMediaSummary,
-  type ChatArchivePolicy,
   type ChatArchiveSearchResult,
   type ChatArchiveService
 } from './chatArchiveService';
@@ -104,7 +103,6 @@ export interface ChatArchiveExportInput {
   actorWid: string;
   viewerIdentityIds?: readonly string[] | undefined;
   chatId: string;
-  policy?: ChatArchivePolicy | undefined;
   format?: ChatArchiveExportFormat | undefined;
   since?: Date | undefined;
   until?: Date | undefined;
@@ -376,10 +374,10 @@ export class ChatArchiveExportService {
   }
 
   async exportSearchSnippet(input: {
-    actorWid: string; chatId: string; policy?: ChatArchivePolicy | undefined;
+    actorWid: string; chatId: string;
     query: string; snapshotAt: Date; format: 'pdf' | 'html'; locale?: ArchiveLocale | undefined;
   }): Promise<ChatArchiveExportDocument> {
-    if (!await this.access.canReadChat(input.actorWid, input.chatId, input.policy)) {
+    if (!await this.access.canReadChat(input.actorWid, input.chatId)) {
       throw new Error('You do not have access to that archived chat.');
     }
     const selection = await this.archive.searchSnippetSelection(input);
@@ -524,7 +522,7 @@ export class ChatArchiveExportService {
     }
   ): Promise<PreparedChatArchiveExport> {
     if (!input.skipAuthorization) {
-      const allowed = await this.access.canReadChat(input.actorWid, input.chatId, input.policy);
+      const allowed = await this.access.canReadChat(input.actorWid, input.chatId);
       if (!allowed) {
         throw new Error('You do not have access to that archived chat.');
       }

@@ -7,7 +7,7 @@ describe('chat archive transport capture', () => {
   it('never captures explicitly sensitive authentication messages or their explanations', async () => {
     const archiveMessageIfEligible = vi.fn();
     const base = transportMock();
-    const transport = createChatArchiveTransport(base, { archive: { archiveMessageIfEligible } as never, policy: async () => ({}) });
+    const transport = createChatArchiveTransport(base, { archive: { archiveMessageIfEligible } as never });
     await transport.sendText('recipient@c.us', '01234567', { sensitiveContent: 'authentication-code' } as never);
     expect(base.sendText).toHaveBeenCalledOnce();
     expect(archiveMessageIfEligible).not.toHaveBeenCalled();
@@ -23,7 +23,6 @@ describe('chat archive transport capture', () => {
     const base = transportMock();
     const transport = createChatArchiveTransport(base, {
       archive: { archiveMessageIfEligible } as never,
-      policy: async () => ({ scopeIds: ['scope-1'] }),
       now: () => new Date('2026-07-27T10:41:16.000Z')
     });
 
@@ -53,7 +52,7 @@ describe('chat archive transport capture', () => {
         messageId: 'question-1'
       },
       context: 'group'
-    }), { scopeIds: ['scope-1'] }, {});
+    }), {});
   });
 
   it('archives the actual private fallback destination and formatted payload', async () => {
@@ -74,7 +73,6 @@ describe('chat archive transport capture', () => {
     });
     const transport = createChatArchiveTransport(base, {
       archive: { archiveMessageIfEligible } as never,
-      policy: async () => ({})
     });
 
     await transport.sendText('alice@c.us', 'hello');
@@ -84,7 +82,7 @@ describe('chat archive transport capture', () => {
       body: expect.stringContaining('hello'),
       mentions: [expect.objectContaining({ wid: 'alice@c.us' })],
       context: 'group'
-    }), {}, {});
+    }), {});
   });
 
   it('does not turn an archive failure into a duplicate outbound send retry', async () => {
@@ -95,7 +93,6 @@ describe('chat archive transport capture', () => {
           throw new Error('archive unavailable');
         })
       } as never,
-      policy: async () => ({})
     });
 
     await expect(transport.sendText('group@g.us', 'sent once')).resolves.toMatchObject({
@@ -115,7 +112,6 @@ describe('chat archive transport capture', () => {
           scopeIds: []
         }))
       } as never,
-      policy: async () => ({})
     });
     const first = 'A'.repeat(TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT - 10);
 
@@ -140,7 +136,6 @@ describe('chat archive transport capture', () => {
     }));
     const transport = createChatArchiveTransport(transportMock(), {
       archive: { archiveMessageIfEligible } as never,
-      policy: async () => ({})
     });
 
     await transport.sendPoll('group@g.us', 'Dinner?', ['Yes', 'No'], { allowMultipleAnswers: true });
@@ -162,12 +157,12 @@ describe('chat archive transport capture', () => {
           hideParticipantName: false
         }
       }
-    }), {}, {});
+    }), {});
   });
 
   it('records whether each of its own sends was view-once', async () => {
     const archiveMessageIfEligible = vi.fn(async () => ({ archived: true as const, waMessageId: 'row-1', chatId: 'group@g.us', scopeIds: [] }));
-    const transport = createChatArchiveTransport(transportMock(), { archive: { archiveMessageIfEligible } as never, policy: async () => ({}) });
+    const transport = createChatArchiveTransport(transportMock(), { archive: { archiveMessageIfEligible } as never });
     const photo = { filename: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') };
     await transport.sendMedia('group@g.us', photo, { caption: 'once', viewOnce: true });
     await transport.sendMedia('group@g.us', photo, { caption: 'kept' });
@@ -192,7 +187,6 @@ describe('chat archive transport capture', () => {
     }));
     const transport = createChatArchiveTransport(transportMock(), {
       archive: { archiveMessageIfEligible } as never,
-      policy: async () => ({})
     });
 
     await transport.sendScheduledEvent('group@g.us', {
@@ -220,7 +214,7 @@ describe('chat archive transport capture', () => {
           extraGuestsAllowed: false
         }
       }
-    }), {}, {});
+    }), {});
   });
 });
 

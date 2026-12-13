@@ -7,7 +7,7 @@ import { MockTransportAdapter, type NormalizedMessage } from './support/transpor
 import { IdentityAddressTestDouble, identityAddressResolution } from './identityAddressTestDouble';
 
 describe('CommandGuard principal authorization', () => {
-  it('allows a bound-owner principal through the authoritative stable identity', async () => {
+  it('rejects a bound-owner principal through the authoritative stable identity', async () => {
     const db = principalDb({
       boundOwner: { id: 'bot-1', wid: 'owner@c.us' },
       activeSubownerIdentity: null
@@ -24,15 +24,12 @@ describe('CommandGuard principal authorization', () => {
       plane: 'system',
       mutation: 'none',
       requiredPrincipal: 'bound_owner'
-    }))).resolves.toMatchObject({ allowed: true });
+    }))).resolves.toMatchObject({ allowed: false, reasonKey: 'core.guard.principalUnauthorized' });
 
-    expect(db.whatsAppSession.findFirst).toHaveBeenCalledWith({
-      where: { runtimeBindings: { some: { id: 'test-bot' } } },
-      select: { wid: true }
-    });
+    expect(db.whatsAppSession.findFirst).not.toHaveBeenCalled();
   });
 
-  it('allows a device address already resolved to the bound-owner identity', async () => {
+  it('rejects a device address already resolved to the bound-owner identity', async () => {
     const db = principalDb({
       boundOwner: { id: 'bot-1', wid: 'owner@c.us' },
       activeSubownerIdentity: null
@@ -49,15 +46,12 @@ describe('CommandGuard principal authorization', () => {
       plane: 'system',
       mutation: 'none',
       requiredPrincipal: 'bound_owner'
-    }))).resolves.toMatchObject({ allowed: true });
+    }))).resolves.toMatchObject({ allowed: false, reasonKey: 'core.guard.principalUnauthorized' });
 
-    expect(db.whatsAppSession.findFirst).toHaveBeenCalledWith({
-      where: { runtimeBindings: { some: { id: 'test-bot' } } },
-      select: { wid: true }
-    });
+    expect(db.whatsAppSession.findFirst).not.toHaveBeenCalled();
   });
 
-  it('allows active-subowner principal through identity aliases', async () => {
+  it('rejects active-subowner principal through identity aliases', async () => {
     const db = principalDb({
       boundOwner: null,
       activeSubownerIdentity: { id: 'identity-subowner', subowner: { status: 'ACTIVE' } }
@@ -70,7 +64,7 @@ describe('CommandGuard principal authorization', () => {
       plane: 'system',
       mutation: 'none',
       requiredPrincipal: 'active_subowner'
-    }))).resolves.toMatchObject({ allowed: true });
+    }))).resolves.toMatchObject({ allowed: false, reasonKey: 'core.guard.principalUnauthorized' });
   });
 
   it('denies when none of the accepted principals match', async () => {
@@ -177,8 +171,7 @@ describe('CommandGuard permission authorization', () => {
     });
     const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
-    // Bot admin comes only from the bound owner or an active subowner; a stored BOT_ADMIN access
-    // record no longer grants it, so a private bot-admin command from that person is ignored.
+    // A retired administrator record cannot grant a private command.
     await expect(guard.authorize(context({
       actor: { wid: 'admin@lid', addresses: ['admin@lid'], fromMe: false }
     }), resolveCommandMetadata(botAdminPermissionMetadata())))
@@ -206,11 +199,8 @@ describe('CommandGuard permission authorization', () => {
     await expect(guard.authorize(context(), resolveCommandMetadata(permissionMetadata())))
       .resolves.toEqual({
         allowed: false,
-        reason: 'No role or override grants permission.inspect.',
-        reasonMessages: [{
-          key: 'core.guard.policyNoGrant',
-          params: { action: 'permission.inspect' }
-        }],
+        reason: 'The plugin did not authorize this action.',
+        reasonMessages: [{ key: 'core.router.notAuthorized' }],
         scopeId: 'scope-global',
         targets: {},
         remainingArgs: []
@@ -663,7 +653,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
           groupId: 'group-child',
           scopeId: 'scope-1',
           plane: KnownAccessPlane.GROUP_MEMBER,
-          sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT
+          sourceKind: 'ROLE_ASSIGNMENT' as KnownAccessSourceKind
         })
       ],
       groups: [
@@ -879,10 +869,10 @@ function permissionDb(input: {
     },
     identityAccessRecord: {
       findMany: vi.fn(async () =>
-        input.botAdminAccessRecord ? [{ id: 'access-1', plane: KnownAccessPlane.BOT_ADMIN }] : []
+        input.botAdminAccessRecord ? [{ id: 'access-1', plane: 'BOT_ADMIN' }] : []
       ),
       findFirst: vi.fn(async () =>
-        input.botAdminAccessRecord ? { id: 'access-1', plane: KnownAccessPlane.BOT_ADMIN } : null
+        input.botAdminAccessRecord ? { id: 'access-1', plane: 'BOT_ADMIN' } : null
       )
     },
     permission: {

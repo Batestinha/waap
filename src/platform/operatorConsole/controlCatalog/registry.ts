@@ -1,7 +1,6 @@
 import { usableProfileWhere } from '../../governance/units/sharedProfiles';
 import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
 import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from '../../../../packages/plugin-sdk/src/controls';
-import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
 import { trafficPresetPolicy, trafficPresetPrivatePolicy } from '../trafficPolicy';
 import { existsSync, readFileSync } from 'node:fs';
@@ -15,7 +14,7 @@ import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
 import { BINDING_CONFIG_DRIFT_DEFAULTS } from '../../config/bindingConfigDrift';
-import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, PRIVATE_MESSAGE_SAFETY_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
+import { isPlatformTransportSetting, GROUP_CONTROL_GOVERNOR_SETTING_KEY, PRIVATE_MESSAGE_SAFETY_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { I18nService } from '../../i18n/i18nService';
 import { CORE_EN_MESSAGES, CORE_PT_PT_SECURITY_MESSAGES } from '../../i18n/defaultCatalog';
@@ -327,7 +326,7 @@ export class ControlCatalogService {
     const patch = controlPatchSchema.parse(body) satisfies PatchControlInput;
     // 12-08: a traffic setting or traffic limit is checked against this account's limits, not the catalog's defaults.
     if (descriptor.storage.kind === 'runtime-setting' && isTrafficLimitedKey(descriptor.storage.key)) {
-      descriptor = (await this.limitedDescriptor(descriptor, (await this.runtimeControlContext(patch)).whatsAppAccountId)).descriptor;
+      descriptor = (await this.limitedDescriptor(descriptor, '')).descriptor;
     }
     if (patch.translateFromSource && !patch.fieldPath) throw httpError(400, 'Automatic translation requires a source text field edit.');
     if (patch.sourceLocale && (!patch.translateFromSource || !patch.fieldPath || descriptor.storage.kind !== 'plugin-scope-config')) {
@@ -375,12 +374,11 @@ export class ControlCatalogService {
   }
 
   async applyTrafficPreset(body: unknown): Promise<{ controls: ControlValueResponse[] }> {
-    const input = z.object({ runtimeBindingId: z.string().min(1), presetId: z.string().min(1) }).strict().parse(body);
+    const input = z.object({ runtimeBindingId: z.string().min(1).optional(), presetId: z.string().min(1) }).strict().parse(body);
     const policy = trafficPresetPolicy(input.presetId);
     const privatePolicy = trafficPresetPrivatePolicy(input.presetId);
-    const runtime = await this.runtimeControlContext(input);
     // One transaction: a preset applies its group pacing and its private message limits together or not at all.
-    await this.writeRuntimeSettings(runtime, [
+    await this.writeRuntimeSettings(undefined, [
       { key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, update: () => ({ ...policy }) },
       { key: PRIVATE_MESSAGE_SAFETY_SETTING_KEY, update: () => ({ ...privatePolicy }) }
     ]);
@@ -412,8 +410,8 @@ export class ControlCatalogService {
         return mutationState(isRecord(row?.configJson) ? row.configJson : {}, descriptor.storage.key);
       }
       case 'runtime-setting': {
-        const runtime = await this.runtimeControlContext(context);
-        const row = await this.findRuntimeSetting(descriptor.storage.key, runtime.whatsAppAccountId);
+        const account = isPlatformTransportSetting(descriptor.storage.key) ? '' : (await this.runtimeControlContext(context)).whatsAppAccountId;
+        const row = await this.findRuntimeSetting(descriptor.storage.key, account);
         const configured = isRecord(row?.valueJson) ? row.valueJson : {};
         return mutationStateAtPath(configured, descriptor.storage.path);
       }
@@ -454,13 +452,6 @@ export class ControlCatalogService {
       }
       default:
         return { configurable: false };
-    }
-  }
-
-  private async syncConfigurationPermissions(manifest: PluginManifest, config: unknown): Promise<void> {
-    for (const action of pluginConfigurationPermissionActions(manifest.configuration, config)) {
-      await this.db.permission.upsert({ where: { action },
-        create: { action, description: `Allows ${action} for ${manifest.pluginId}.` }, update: {} });
     }
   }
 
@@ -554,19 +545,19 @@ export class ControlCatalogService {
     if (descriptor.storage.kind !== 'runtime-setting') {
       throw new Error(`Control ${descriptor.id} is not backed by a runtime setting.`);
     }
-    const runtime = await this.runtimeControlContext(context);
-    const setting = await this.findRuntimeSetting(descriptor.storage.key, runtime.whatsAppAccountId);
+    const account = isPlatformTransportSetting(descriptor.storage.key) ? '' : (await this.runtimeControlContext(context)).whatsAppAccountId;
+    const setting = await this.findRuntimeSetting(descriptor.storage.key, account);
     const configured = isRecord(setting?.valueJson) ? setting.valueJson : {};
     const dbOverride = getPath(configured, descriptor.storage.path);
     const fallback = descriptor.defaultValue;
     const saved = dbOverride ?? fallback;
     // 12-08: the value the bot uses is the saved one moved into this account's traffic limits.
     const limited = isTrafficLimitedKey(descriptor.storage.key)
-      ? await this.limitedDescriptor(descriptor, runtime.whatsAppAccountId) : { descriptor };
+      ? await this.limitedDescriptor(descriptor, account) : { descriptor };
     const shown = limited.descriptor;
     const effective = limited.bounds && typeof saved === 'number' ? Math.min(limited.bounds.max, Math.max(limited.bounds.min, saved)) : saved;
     const outside = effective !== saved
-      ? [`Saved as ${String(saved)}; this account’s traffic limits make it ${String(effective)} until they change.`] : [];
+      ? [`Saved as ${String(saved)}; platform pacing limits make it ${String(effective)} until they change.`] : [];
     return this.valueResponse(shown, effective, dbOverride !== undefined ? 'db' : 'default', {
       validationWarnings: [...validationWarnings(shown, effective), ...outside],
       dbOverride,
@@ -995,54 +986,43 @@ export class ControlCatalogService {
       throw new Error(`Control ${descriptor.id} is not backed by a runtime setting.`);
     }
     const { key, path } = descriptor.storage;
-    const runtime = await this.runtimeControlContext(context);
+    const runtime = isPlatformTransportSetting(key) ? undefined : await this.runtimeControlContext(context);
     await this.writeRuntimeSetting(runtime, key, (current) => {
       setPath(current, path, value);
       return current;
     });
   }
 
-  private async writeRuntimeSetting(runtime: RuntimeControlContext, key: string, update: (current: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+  private async writeRuntimeSetting(runtime: RuntimeControlContext | undefined, key: string, update: (current: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
     await this.writeRuntimeSettings(runtime, [{ key, update }]);
   }
 
   /** Writes several runtime settings in one transaction, locking them in key order. */
   private async writeRuntimeSettings(
-    runtime: RuntimeControlContext,
+    runtime: RuntimeControlContext | undefined,
     entries: ReadonlyArray<{ key: string; update: (current: Record<string, unknown>) => Record<string, unknown> }>
   ): Promise<void> {
     await this.db.$transaction(async (tx) => {
       for (const { key, update } of [...entries].sort((left, right) => left.key.localeCompare(right.key))) {
-        const lockKey = `operator-console:runtime-setting:${runtime.whatsAppAccountId}:${key}`;
+        const account = isPlatformTransportSetting(key) ? null : runtime?.whatsAppAccountId;
+        if (account === undefined) throw httpError(400, 'Select an account.');
+        const lockKey = `operator-console:runtime-setting:${account ?? 'platform'}:${key}`;
         await tx.$executeRaw(
           Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 6912473::bigint))`
         );
-        const existing = await this.findRuntimeSetting(key, runtime.whatsAppAccountId, tx);
+        const existing = await this.findRuntimeSetting(key, account ?? '', tx);
         const nextRecord = update({ ...(isRecord(existing?.valueJson) ? existing.valueJson : {}) });
         validateRuntimeSettingValue(key, nextRecord);
-        await tx.runtimeSetting.upsert({
-          where: {
-            whatsAppAccountId_key: {
-              whatsAppAccountId: runtime.whatsAppAccountId,
-              key
-            }
-          },
-          create: {
-            whatsAppAccountId: runtime.whatsAppAccountId,
-            key,
-            valueJson: nextRecord as Prisma.InputJsonObject,
-            restartRequirement: ConfigRestartRequirement.NO_RESTART,
-            description: runtimeSettingDescription(key)
-          },
-          update: {
-            valueJson: nextRecord as Prisma.InputJsonObject,
-            restartRequirement: ConfigRestartRequirement.NO_RESTART
-          }
-        });
+        const data = { valueJson: nextRecord as Prisma.InputJsonObject, restartRequirement: ConfigRestartRequirement.NO_RESTART };
+        if (existing && existing.whatsAppAccountId === account) {
+          await tx.runtimeSetting.update({ where: { id: existing.id }, data });
+        } else {
+          await tx.runtimeSetting.create({ data: { ...data, whatsAppAccountId: account, key, description: runtimeSettingDescription(key) } });
+        }
       }
     });
     // After the commit, so the next read can't keep the limits from before it.
-    if (entries.some((entry) => entry.key === TRAFFIC_LIMITS_SETTING_KEY)) this.trafficLimitsCache.delete(runtime.whatsAppAccountId);
+    if (entries.some((entry) => entry.key === TRAFFIC_LIMITS_SETTING_KEY)) this.trafficLimitsCache.delete('');
   }
 
   private async patchBotSetting(descriptor: ControlDescriptor, value: unknown): Promise<void> {
@@ -1199,7 +1179,6 @@ export class ControlCatalogService {
       return { parsed, enabled: existing?.enabled === true };
     });
     const parsed = saved.parsed;
-    await this.syncConfigurationPermissions(manifest, parsed);
     // The settings page writes config directly. Plugins such as the group
     // administration assistant apply that config from scope.configuration.changed,
     // which PluginManager.configure queues and this path otherwise skipped.
@@ -1452,7 +1431,7 @@ export class ControlCatalogService {
     whatsAppAccountId: string,
     client: Pick<PrismaClient, 'runtimeSetting'> = this.db
   ) {
-    const accountSetting = await client.runtimeSetting.findUnique({
+    const accountSetting = isPlatformTransportSetting(key) ? null : await client.runtimeSetting.findUnique({
       where: {
         whatsAppAccountId_key: {
           whatsAppAccountId,

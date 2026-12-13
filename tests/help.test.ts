@@ -31,19 +31,6 @@ const commands = [
       hidden: true
     }
   }, 0),
-  command('om', 'new-owner', {
-    plane: 'system',
-    interaction: 'private_same_chat',
-    mutation: 'durable',
-    help: {
-      familyKey: 'test.family.ownerOnboarding',
-      familyOrder: 10,
-      order: 10,
-      usage: '/om new-owner',
-      descriptionKey: 'test.description.ownerNewOwner',
-      knownTypes: ['bot_admin', 'bot_group', 'bot_contact']
-    }
-  }, 1),
   command('om', 'list', {
     plane: 'bot_admin',
     requiredAccessPlane: 'bot_admin',
@@ -112,12 +99,10 @@ const commands = [
 
 const messages: Record<string, string> = {
   'test.family.system': 'System',
-  'test.family.ownerOnboarding': 'Owner onboarding',
   'test.family.ownerManagement': 'Owner management',
   'test.family.access': 'Access',
   'test.family.groups': 'Groups',
   'test.description.help': 'Show help.',
-  'test.description.ownerNewOwner': 'Ask the owner to approve new subowner access.',
   'test.description.ownerList': 'List owner state.',
   'test.description.whoami': 'Show your WhatsApp ID and current access classification.',
   'test.description.accessMe': 'Show your known type, access planes, and contact state.',
@@ -138,40 +123,27 @@ function helpFor(
 }
 
 describe('help renderer', () => {
-  it('shows only owner onboarding to bot-contact accounts', () => {
-    expect(helpFor('bot_contact', [])).toEqual([
-      'Owner onboarding\n1. /om new-owner - Ask the owner to approve new subowner access.'
-    ]);
+  it('shows the empty state when no commands are available', () => {
+    expect(helpFor('bot_contact', [])).toEqual([messages['core.help.noneAvailable']]);
   });
 
   it('numbers entries across family messages for group members', () => {
     expect(helpFor('bot_group', ['group_member'])).toEqual([
-      'Owner onboarding\n1. /om new-owner - Ask the owner to approve new subowner access.',
-      'Access\n2. /whoami - Show your WhatsApp ID and current access classification.\n3. /am me - Show your known type, access planes, and contact state.',
-      'Groups\n4. /gm health - Show group health.'
+      'Access\n1. /whoami - Show your WhatsApp ID and current access classification.\n2. /am me - Show your known type, access planes, and contact state.',
+      'Groups\n3. /gm health - Show group health.'
     ]);
   });
 
   it('includes group-admin commands when the caller has that access plane', () => {
     expect(helpFor('bot_group', ['group_admin'])).toEqual([
-      'Owner onboarding\n1. /om new-owner - Ask the owner to approve new subowner access.',
-      'Access\n2. /whoami - Show your WhatsApp ID and current access classification.\n3. /am me - Show your known type, access planes, and contact state.',
-      'Groups\n4. /gm health - Show group health.\n5. /gm leave - Leave the managed group. [dangerous]'
+      'Access\n1. /whoami - Show your WhatsApp ID and current access classification.\n2. /am me - Show your known type, access planes, and contact state.',
+      'Groups\n3. /gm health - Show group health.\n4. /gm leave - Leave the managed group. [dangerous]'
     ]);
   });
 
-  it('hides principal-specific bot-admin commands from generic bot admins', () => {
-    expect(helpFor('bot_admin', ['bot_admin'])).toEqual([
-      'Owner onboarding\n1. /om new-owner - Ask the owner to approve new subowner access.',
-      'Access\n2. /whoami - Show your WhatsApp ID and current access classification.\n3. /am me - Show your known type, access planes, and contact state.'
-    ]);
-  });
-
-  it('includes principal-specific bot-admin command families for bound owners', () => {
-    expect(helpFor('bot_admin', ['bot_admin'], ['bound_owner'])).toEqual([
-      'Owner onboarding\n1. /om new-owner - Ask the owner to approve new subowner access.',
-      'Owner management\n2. /om list - List owner state.',
-      'Access\n3. /whoami - Show your WhatsApp ID and current access classification.\n4. /am me - Show your known type, access planes, and contact state.'
-    ]);
+  it('keeps retired principal commands hidden even if the caller supplies that principal', () => {
+    const visible = helpFor('bot_admin', ['bot_admin'], ['bound_owner']);
+    expect(visible).toEqual(helpFor('bot_admin', ['bot_admin']));
+    expect(visible.join(' ')).not.toContain('/om list');
   });
 });

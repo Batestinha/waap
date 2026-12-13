@@ -1,4 +1,4 @@
-import { SubownerStatus, type PrismaClient } from '@prisma/client';
+import { type PrismaClient } from '@prisma/client';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../platform/governance/units/privateContextResolver';
 import { currentScopeClockContext, withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import { UnitResolver } from '../../platform/governance/units/unitResolver';
@@ -9,7 +9,7 @@ import { IdentityAccessService } from '../../platform/governance/authz/accessPla
 import { requireStableIdentityAddress } from '../../platform/identity/messageActor';
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import type { CommandContext } from './commandRouter';
-import type { CommandPrincipal, ResolvedCommandMetadata } from './commandMetadata';
+import type { ResolvedCommandMetadata } from './commandMetadata';
 import { ActionRateLimiter } from '../../platform/security/actionRateLimiter';
 import type { GroupCapabilities } from '../../platform/transport/transportTypes';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
@@ -91,12 +91,13 @@ export class CommandGuard {
     identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'> = new IdentityAddressService(db),
     pluginManager?: Pick<PluginManager, 'resolveConfig'>,
     reach?: PrivateCommandReachSource,
-    privateContexts?: Pick<PrivateContextResolver, 'contextsFor' | 'rememberedChoice' | 'remember'>
+    privateContexts?: Pick<PrivateContextResolver, 'contextsFor' | 'rememberedChoice' | 'remember'>,
+    policy?: PolicyEngine
   ) {
     this.identityAddresses = identityAddresses;
     this.privateContexts = privateContexts;
     this.reach = reach ?? hostPrivateCommandReach(db, whatsAppAccountId, this.runtimeBindingId);
-    this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
+    this.policy = policy ?? new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.rateLimiter = new ActionRateLimiter(db, 60_000, this.runtimeBindingId);
     this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
@@ -290,20 +291,9 @@ export class CommandGuard {
       }
     }
 
+    // A package expecting a retired host principal must upgrade before it can serve this command.
     if (metadata.requiredPrincipal) {
-      const allowedByPrincipal = await this.hasAnyRequiredPrincipal(
-        actor,
-        metadata.requiredPrincipal,
-        scopeId,
-        groupId
-      );
-      if (!allowedByPrincipal) {
-        return {
-          allowed: false,
-          reason: context.t('core.guard.principalUnauthorized'),
-          reasonKey: 'core.guard.principalUnauthorized'
-        };
-      }
+      return { allowed: false, reason: context.t('core.guard.principalUnauthorized'), reasonKey: 'core.guard.principalUnauthorized' };
     }
 
     if (metadata.pluginId && scopeId && !handlerAuthorizesPrivateScope) {
@@ -430,61 +420,6 @@ export class CommandGuard {
       return nestedConfigBoolean(resolved.config, metadata.allowCurrentManagedGroupMemberConfigPath) === true;
     } catch {
       return false;
-    }
-  }
-
-  private async hasAnyRequiredPrincipal(
-    actor: CommandActorPrincipal,
-    requiredPrincipal: CommandPrincipal | readonly CommandPrincipal[],
-    scopeId: string | undefined,
-    groupId: string | undefined
-  ): Promise<boolean> {
-    const principals = Array.isArray(requiredPrincipal) ? requiredPrincipal : [requiredPrincipal];
-    for (const principal of principals) {
-      if (await this.hasPrincipal(actor, principal, scopeId, groupId)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private async hasPrincipal(
-    actor: CommandActorPrincipal,
-    principal: CommandPrincipal,
-    scopeId: string | undefined,
-    groupId: string | undefined
-  ): Promise<boolean> {
-    switch (principal) {
-      case 'bot_admin':
-        return this.access.hasPlaneForIdentity({
-          identityId: actor.identityId,
-          plane: 'bot_admin',
-          ...(scopeId ? { scopeId } : {}),
-          ...(groupId ? { groupId } : {})
-        });
-      case 'bound_owner':
-        {
-          const session = await this.db.whatsAppSession.findFirst({
-            where: { runtimeBindings: { some: { id: this.runtimeBindingId } } },
-            select: { wid: true }
-          });
-          const ownerIdentity = session?.wid
-            ? await this.identityAddresses.resolveStableIdentity(session.wid).catch(() => null)
-            : null;
-          return ownerIdentity?.identityId === actor.identityId;
-        }
-      case 'active_subowner': {
-        const identity = await this.db.waIdentity.findUnique({
-          where: { id: actor.identityId },
-          include: {
-            subowners: {
-              where: { whatsAppAccountId: this.whatsAppAccountId },
-              take: 1
-            }
-          }
-        });
-        return activeSubownerStatus(identity) === SubownerStatus.ACTIVE;
-      }
     }
   }
 
@@ -804,12 +739,4 @@ function commandActorPrincipal(context: CommandContext): CommandActorPrincipal |
   } catch {
     return undefined;
   }
-}
-
-function activeSubownerStatus(identity: unknown): string | undefined {
-  const shaped = identity as {
-    subowner?: { status?: string } | null;
-    subowners?: Array<{ status?: string }>;
-  } | null | undefined;
-  return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
 }

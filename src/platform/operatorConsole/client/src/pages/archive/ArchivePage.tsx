@@ -163,7 +163,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
     }
     navigate(target, { state: navigationState });
   }, [navigate, location.pathname, location.hash, location.state, props.conversation?.id]);
-  if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse chat archive data and retention policy." />;
+  if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse the archive." />;
   const conversationId = new URLSearchParams(location.search).get('chatId') ?? '';
   const management = !props.conversation && (options.management === true || new URLSearchParams(location.search).has('manage') || new URLSearchParams(location.search).get('tab') === 'policy');
   return <>
@@ -211,7 +211,7 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
   const rendererOptions = asRecord(props.page.rendererOptions);
   const archiveView = stringValue(rendererOptions.archiveView);
   const showPolicy = archiveView !== 'management';
-  const showManagement = archiveView !== 'policy';
+  const showManagement = true;
   const exportApiPath = normalizeArchiveExportApiPath(rendererOptions.exportApiPath);
   const historyConversations = useMemo(
     () => archiveHistoryCandidates(archive.data?.historyCandidates, groupTree.data),
@@ -290,23 +290,6 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
         return (
           <div className="m-page m-page-narrow archive-policy-page">
             <ArchiveSummary data={data} onRefresh={() => { archive.reload(); groupTree.reload(); }} />
-            {showPolicy ? <>
-            <ArchivePolicy key={runtimeBindingId + JSON.stringify(data.policy)} policy={data.policy} runtimeBindingId={runtimeBindingId} onChanged={archive.reload}
-              scopes={asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Bot Profile') }))} />
-            <Section title="Policy for a Bot Profile">
-              <ProfilePicker className="full-width" aria-label="Bot Profile" placeholder="Choose a Bot Profile"
-                value={scopeId} options={asArray(scopes.data).map(asRecord).map(entry => ({
-                  value: stringValue(entry.id), label: stringValue(entry.name, 'Unnamed Bot Profile')
-                }))} onChange={id => {
-                  const next = new URLSearchParams(policyParams);
-                  next.set('scopeId', id);
-                  setPolicyParams(next);
-                }} />
-              {scopeId && asArray(scopes.data).some(entry => asRecord(entry).id === scopeId)
-                ? <ArchiveEntryPolicy key={scopeId} scopeId={scopeId} name={stringValue(asRecord(asArray(scopes.data).find(row => asRecord(row).id === scopeId)).name, scopeId)} policy={asRecord(data.policy)}
-                  runtimeBindingId={runtimeBindingId} onChanged={archive.reload} /> : null}
-            </Section>
-            </> : null}
             {showManagement ? <><ArchiveHistoryBackfillCard
               groups={historyConversations}
               loading={groupTree.loading}
@@ -871,148 +854,6 @@ function archiveExportOverflowStrategy(mode: ChatArchiveDownloadMode): 'reject' 
   if (mode === 'newest') return 'truncate_oldest';
   if (mode === 'oldest') return 'truncate_newest';
   return 'reject';
-}
-
-// The API replaces the complete policy, including per-profile exceptions and the notice.
-async function writeReviewedPolicy(binding: string, before: JsonRecord, after: JsonRecord, reload: () => void) {
-  const { policy } = await api<{ policy: JsonRecord }>(withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId: binding }));
-  if (JSON.stringify(policy) !== JSON.stringify(before)) {
-    reload();
-    throw new Error('Archive settings changed. Review the current policy and try again.');
-  }
-  await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: { ...policy, ...after, runtimeBindingId: binding } });
-  reload();
-}
-
-function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onChanged: () => void; scopes: Array<{ value: string; label: string }> }): ReactElement {
-  const { message } = App.useApp();
-  const account = useAccountContext().selectedAccount?.displayLabel ?? props.runtimeBindingId;
-  const [form] = Form.useForm();
-  const [proposal, setProposal] = useState<JsonRecord>();
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState('');
-  const record = asRecord(props.policy);
-  const scopeIds = asArray(record.scopeIds).map(String);
-  const scopeOptions = [...props.scopes, ...scopeIds.filter(id => !props.scopes.some(scope => scope.value === id)).map(id => ({ value: id, label: 'A Bot Profile that no longer exists' }))];
-  const fields: Record<string, string> = {
-    archiveAllManagedGroups: 'Capture all managed groups, overriding profile exclusions',
-    archivePrivateChats: 'Capture both sides of private chats',
-    communityMemberAccess: 'Let members read their groups, overriding profile restrictions',
-    retentionDays: 'Message retention', scopeIds: 'Additional profiles'
-  };
-  function display(key: string, value: unknown) {
-    if (key === 'retentionDays') return value ? `${value} days` : 'Forever';
-    if (key === 'scopeIds') return asArray(value).map(id => scopeOptions.find(scope => scope.value === id)?.label ?? String(id)).join(', ') || 'None';
-    return value !== false ? 'On' : 'Off';
-  }
-  const initial = {
-    archiveAllManagedGroups: record.archiveAllManagedGroups !== false,
-    archivePrivateChats: record.archivePrivateChats !== false,
-    communityMemberAccess: record.communityMemberAccess !== false,
-    retentionDays: typeof record.retentionDays === 'number' ? record.retentionDays : null,
-    scopeIds
-  } as JsonRecord;
-  const changes = proposal ? Object.keys(fields).filter(key => JSON.stringify(initial[key] ?? null) !== JSON.stringify(proposal[key] ?? null)) : [];
-  return (
-    <Section title="What the bot keeps" description="Review account-wide access, capture and retention changes before applying them.">
-      <Modal open={Boolean(proposal)} title={`Change archive policy for ${account}?`} okText="Apply changes"
-        okButtonProps={{ danger: true, disabled: !changes.length }} confirmLoading={saving}
-        onCancel={() => { if (!saving) { setProposal(undefined); form.resetFields(); } }}
-        onOk={async () => {
-          if (!proposal || saving) return;
-          setSaving(true); setFailure('');
-          try {
-            await writeReviewedPolicy(props.runtimeBindingId, record, proposal, props.onChanged);
-            setProposal(undefined); message.success('Archive settings saved.');
-          } catch (error) { setFailure(errorMessage(error)); }
-          finally { setSaving(false); }
-        }}>
-        <p>These settings affect the whole account. Shorter retention can permanently remove older messages.</p>
-        {!changes.length && <p>No changes to apply.</p>}
-        <ul>{changes.map(key => <li key={key}>{fields[key]} · {display(key, initial[key])} → <strong>{display(key, proposal?.[key])}</strong></li>)}</ul>
-        {failure && <Alert type="error" message={failure} />}
-      </Modal>
-      <Form
-        layout="vertical"
-        form={form} disabled={saving}
-        className="settings-form archive-policy-form"
-        initialValues={initial}
-        onFinish={values => { setFailure(''); setProposal(values); }}
-      >
-        <Form.Item className="schema-form-item schema-form-item-inline" name="archiveAllManagedGroups" label="Archive every managed group" valuePropName="checked"
-          extra="Keeps messages from every group the bot manages, even when a Bot Profile has archiving turned off.">
-          <Checkbox />
-        </Form.Item>
-        <Form.Item className="schema-form-item schema-form-item-inline" name="archivePrivateChats" label="Archive private chats" valuePropName="checked"
-          extra="Keeps both sides of private conversations with the bot. Commands follow their own setting.">
-          <Checkbox />
-        </Form.Item>
-        <Form.Item className="schema-form-item schema-form-item-inline" name="communityMemberAccess" label="Let community members read their groups" valuePropName="checked"
-          extra="Community members can read the archives of the community's groups, even where a Bot Profile turns this off.">
-          <Checkbox />
-        </Form.Item>
-        <Form.Item className="schema-form-item schema-form-item-inline" name="retentionDays" label="Keep messages for" rules={[{ type: 'integer', min: 1, max: 3650, message: 'Enter 1 to 3650 whole days.' }]}
-          extra="Leave empty to keep messages forever. Large media follows its own, shorter rule.">
-          <InputNumber min={1} max={3650} addonAfter="days" placeholder="Forever" />
-        </Form.Item>
-        <Form.Item className="schema-form-item schema-form-item-inline" name="scopeIds" label="Also archive these Bot Profiles"
-          extra="Groups in these Bot Profiles are archived even when account-wide capture is off.">
-          <StringListInput mode="multiple" allowClear placeholder="None" options={scopeOptions} optionFilterProp="label" />
-        </Form.Item>
-        <Button type="primary" htmlType="submit">Review changes</Button>
-      </Form>
-    </Section>
-  );
-}
-
-function ArchiveEntryPolicy(props: { name: string; scopeId: string; policy: JsonRecord; runtimeBindingId: string; onChanged: () => void }): ReactElement {
-  const { message, modal } = App.useApp();
-  const { scopeId } = props;
-  const [saving, setSaving] = useState(false);
-  const communityAccessAllScopes = props.policy.communityMemberAccess !== false;
-  const scopePolicy = asRecord(asRecord(props.policy.scopePolicies)[scopeId]);
-  const communityMemberAccess = communityAccessAllScopes || scopePolicy.communityMemberAccess === true;
-  const save = async (nextPolicy: JsonRecord) => {
-    setSaving(true);
-    try {
-      await writeReviewedPolicy(props.runtimeBindingId, props.policy, nextPolicy, props.onChanged);
-      message.success('Archive policy saved.');
-    } catch (error) {
-      message.error(errorMessage(error));
-    } finally {
-      setSaving(false);
-    }
-  };
-  const saveScopeKey = (key: string, value: unknown) => {
-    const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, [key]: value } } };
-    if (['includeCommands', 'includeBotMessages', 'communityMemberAccess'].includes(key)) {
-      const isAccessChange = key === 'communityMemberAccess';
-      modal.confirm({
-        title: `${value ? 'Enable' : 'Disable'} ${isAccessChange ? 'member access' : key === 'includeCommands' ? 'command capture' : 'bot message capture'} for ${props.name}?`,
-        okText: value ? 'Enable' : 'Disable',
-        content: isAccessChange
-          ? 'This changes whether community members can read child-group archives for this Bot Profile when account-wide access is off.'
-          : 'This changes what content is captured into the archive.',
-        okButtonProps: { danger: true },
-        onOk: () => save(nextPolicy)
-      });
-      return;
-    }
-    void save(nextPolicy);
-  };
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      {[
-        { key: 'communityMemberAccess', label: 'Community member archive access', enabled: communityMemberAccess, inherited: communityAccessAllScopes },
-        { key: 'includeCommands', label: 'Command capture', enabled: Boolean(scopePolicy.includeCommands) },
-        { key: 'includeBotMessages', label: 'Bot message capture', enabled: Boolean(scopePolicy.includeBotMessages) }
-      ].map(row => <Space wrap key={row.key}>
-        <strong>{row.label}</strong><span>{row.enabled ? 'On' : 'Off'}</span>
-        {row.inherited ? <Typography.Text type="secondary">Enabled by the account policy</Typography.Text> :
-          <Button disabled={saving} aria-label={`Change ${row.label}`} onClick={() => saveScopeKey(row.key, !row.enabled)}>Change</Button>}
-      </Space>)}
-    </Space>
-  );
 }
 
 function archiveCursorStack(value: unknown): string[] {

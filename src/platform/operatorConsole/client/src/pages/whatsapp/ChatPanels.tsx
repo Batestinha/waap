@@ -13,7 +13,6 @@ import { AsyncBoundary } from '../../components/AsyncState';
 import { OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
 import { PluginConfigEditor } from '../plugins/PluginConfigEditor';
 import { ProfileUsagePanel } from '../groups/ProfileUsagePanel';
-import { RevokedByPlugins } from '../access/AccessPage';
 
 export type PanelHost = { chatId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; panels: ChatPlacement[] };
 export const ChatPanelsContext = createContext<PanelHost | null>(null);
@@ -70,14 +69,6 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
   }}</AsyncBoundary>}</AsyncBoundary>;
 }
 
-function Restrictions({ host, wid }: { host: PanelHost; wid: string }) {
-  const state = useOptionalPageData<Record<string, unknown>>(withQueryParams('/api/v1/permissions', {
-    runtimeBindingId: host.runtimeBindingId, locale: navigator.language
-  }), host.refreshKey, host.onAuthLost);
-  const actions = useOperatorActionRunner(state.reload, host.runtimeBindingId);
-  return <AsyncBoundary state={state}>{data => <RevokedByPlugins data={data} wid={wid} runAction={actions.runAction} />}</AsyncBoundary>;
-}
-
 export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots: ChatPlacement[]; member?: Member }) {
   const location = useLocation();
   const open = new URLSearchParams(location.search).get('pluginSection');
@@ -105,13 +96,8 @@ export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots:
 export function MemberPanels({ member }: { member: Member }) {
   const host = useContext(ChatPanelsContext);
   if (!host) return null;
-  const slots = host.panels.flatMap(slot => {
-    if (slot.placement === 'member') return [slot];
-    const roles = slot.controlIds.filter(id => id === `plugin.${slot.pluginId}.peopleAndRoles`);
-    return roles.length ? [{...slot, title: 'Roles', controlIds: roles}] : [];
-  });
+  const slots = host.panels.filter(slot => slot.placement === 'member');
   return <Space direction="vertical" className="full-width">
-    <Restrictions host={host} wid={member.wid} />
     {slots.length > 0 && <ChatPanelList host={host} slots={slots} member={member} />}
   </Space>;
 }

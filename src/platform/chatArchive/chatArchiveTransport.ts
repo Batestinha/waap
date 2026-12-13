@@ -18,11 +18,10 @@ import {
   type TransportAdapter,
   type TransportFile
 } from '../transport/transportTypes';
-import type { ChatArchivePolicy, ChatArchiveService } from './chatArchiveService';
+import type { ChatArchiveService } from './chatArchiveService';
 
 export interface ChatArchiveTransportOptions {
   archive: ChatArchiveService;
-  policy: () => Promise<ChatArchivePolicy>;
   now?: (() => Date) | undefined;
 }
 
@@ -228,7 +227,6 @@ class ChatArchiveTransportCapture {
       };
       await this.options.archive.archiveMessageIfEligible(
         message,
-        await this.options.policy(),
         {
           ...(downloadMedia ? { downloadMedia } : {}),
           ...(this.transport.downloadProfilePicture

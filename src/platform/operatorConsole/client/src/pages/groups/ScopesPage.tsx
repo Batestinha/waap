@@ -23,7 +23,7 @@ import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringVal
 import type { OperatorConsoleActionDescriptor } from '../../types';
 
 type ScopeActionDrawer = 'create' | 'duplicate' | 'rename' | 'delete';
-type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'ai' | 'usage' | 'archive' | 'replies';
+type ScopeConfigDrawer = 'plugins' | 'language' | 'ai' | 'usage' | 'receipts' | 'replies';
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
@@ -37,18 +37,14 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   const scopeDetail = useOptionalPageData<JsonRecord>(runtimeBindingId && selectedScopeId
     ? withQueryParams('/api/v1/scopes/detail', { runtimeBindingId, scopeId: selectedScopeId })
     : null, props.refreshKey, props.onAuthLost);
-  const duplicateArchivePolicy = useOptionalPageData<JsonRecord>(runtimeBindingId && scopeActionDrawer === 'duplicate'
-    ? withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId })
-    : null, props.refreshKey, props.onAuthLost);
   const reloadAll = () => {
     scopes.reload();
     tree.reload();
     scopeDetail.reload();
-    duplicateArchivePolicy.reload();
   };
   const actions = useOperatorActionRunner(reloadAll, runtimeBindingId);
-  const scopeRows = useMemo(() => asArray(scopes.data).map(asRecord), [scopes.data]);
-  const treeRows = useMemo(() => flattenScopeTreeRecords(asArray(tree.data?.roots)), [tree.data]);
+  const scopeRows = useMemo(() => asArray(scopes.data).map(asRecord).filter(row => row.kind !== 'GLOBAL'), [scopes.data]);
+  const treeRows = useMemo(() => flattenScopeTreeRecords(asArray(tree.data?.roots)).filter(row => row.kind !== 'GLOBAL'), [tree.data]);
   const selectedScope = selectedScopeId
     ? scopeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? treeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? {}
     : {};
@@ -112,7 +108,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
               <AsyncBoundary state={scopeDetail}>
                 {(data) => (
                   <>
-                  <ScopeDetail
+                  <ScopeDetail key={stringValue(data.id)}
                     settingsPaths={props.manifest.modules.flatMap(module => module.pages.filter(page => page.renderer === 'pluginSettings').map(page => page.path))}
                     scope={asRecord(data)}
                     actions={props.actions}
@@ -131,7 +127,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                   action={<Button danger icon={<Trash2 size={15} />} onClick={() => setScopeActionDrawer('delete')}>Delete</Button>} />
               </DangerZone> : null}
             </DetailBody>
-          </> : <EmptyState icon={<Settings size={22} />} title="Choose a Bot Profile" description="Each Bot Profile holds the plugins, access, language and archive rules for a set of chats." />}
+          </> : <EmptyState icon={<Settings size={22} />} title="Choose a Bot Profile" description="Choose plugins, replies, language and read receipts for the chats that use this profile." />}
         />
       </div>
       <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} onCreated={setSelectedScopeId} />
@@ -144,7 +140,6 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
       <DuplicateScopeDrawer
         open={scopeActionDrawer === 'duplicate'}
         source={selectedScope}
-        archivePolicy={asRecord((duplicateArchivePolicy.data ?? {}).policy ?? duplicateArchivePolicy.data)}
         onClose={() => setScopeActionDrawer(null)}
         runAction={actions.runAction}
         onCreated={setSelectedScopeId}
@@ -250,14 +245,12 @@ interface DuplicateScopeFormValues {
   name: string;
   copyPlugins: boolean;
   copyLanguage: boolean;
-  copyArchivePolicy: boolean;
   copyIdentityPluginConfig: boolean;
 }
 
 const DEFAULT_DUPLICATE_SCOPE_OPTIONS: Omit<DuplicateScopeFormValues, 'name'> = {
   copyPlugins: true,
   copyLanguage: true,
-  copyArchivePolicy: true,
   copyIdentityPluginConfig: false
 };
 
@@ -322,7 +315,6 @@ function RenameScopeDrawer(props: {
 function DuplicateScopeDrawer(props: {
   open: boolean;
   source: JsonRecord;
-  archivePolicy: JsonRecord;
   onClose: () => void;
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
   onCreated: (scopeId: string) => void;
@@ -336,7 +328,7 @@ function DuplicateScopeDrawer(props: {
     stringValue(props.source.parentName),
     stringValue(props.source.parentScopeId)
   ].filter(Boolean).join(' / ') || 'None (top level)';
-  const summary = duplicateScopeSummary(props.source, props.archivePolicy, options);
+  const summary = duplicateScopeSummary(props.source, options);
 
   useEffect(() => {
     if (!props.open) {
@@ -384,7 +376,6 @@ function DuplicateScopeDrawer(props: {
         onValuesChange={(_changed, values) => setOptions({
           copyPlugins: values.copyPlugins === true,
           copyLanguage: values.copyLanguage === true,
-          copyArchivePolicy: values.copyArchivePolicy === true,
           copyIdentityPluginConfig: values.copyIdentityPluginConfig === true
         })}
         onFinish={submit}
@@ -401,9 +392,6 @@ function DuplicateScopeDrawer(props: {
         </Form.Item>
         <Form.Item name="copyLanguage" valuePropName="checked">
           <Checkbox>Language-pack installations, locale and timezone</Checkbox>
-        </Form.Item>
-        <Form.Item name="copyArchivePolicy" valuePropName="checked">
-          <Checkbox>Archive settings</Checkbox>
         </Form.Item>
         <Form.Item name="copyIdentityPluginConfig" valuePropName="checked">
           <Checkbox>Identity-specific plugin configuration</Checkbox>
@@ -446,18 +434,14 @@ function DuplicateScopeDrawer(props: {
 
 function duplicateScopeSummary(
   scope: JsonRecord,
-  archivePolicy: JsonRecord,
   options: Omit<DuplicateScopeFormValues, 'name'>
 ): Array<{ key: string; label: string; count: number; selected: boolean }> {
   const scopeId = stringValue(scope.id);
-  const sourceArchivePolicy = asRecord(asRecord(archivePolicy.scopePolicies)[scopeId]);
-  const archivePolicyCount = Object.keys(sourceArchivePolicy).length > 0 ? 1 : 0;
   return [
     { key: 'plugins', label: 'Plugin instances', count: asArray(scope.pluginInstances).length, selected: options.copyPlugins },
     { key: 'identity-plugin-config', label: 'Identity plugin configurations', count: asArray(scope.pluginIdentityConfigs).length, selected: options.copyIdentityPluginConfig },
     { key: 'language-packs', label: 'Language-pack installations', count: asArray(scope.languagePacks).length, selected: options.copyLanguage },
     { key: 'locale-preferences', label: 'Locale preferences', count: asArray(scope.localePreferences).length, selected: options.copyLanguage },
-    { key: 'archive-policy', label: 'Archive policy entries', count: archivePolicyCount, selected: options.copyArchivePolicy },
   ];
 }
 
@@ -548,8 +532,6 @@ function formatScopeDeleteBlockers(blockers: JsonRecord): string {
     ['pluginInstances', 'plugin instances'],
     ['pluginIdentityConfigs', 'plugin identity config'],
     ['pluginDataRecords', 'plugin data'],
-    ['roleAssignments', 'role assignments'],
-    ['permissionOverrides', 'permission overrides'],
     ['languagePackInstallations', 'language packs'],
     ['localePreferences', 'locale preferences']
   ];
@@ -573,9 +555,10 @@ export function ScopeDetail(props: {
   const [params] = useSearchParams();
   const scopeId = stringValue(props.scope.id);
   const requestedTab = params.get('scopeTab');
-  const linkedTab = params.get('scopeId') === scopeId && (requestedTab === 'ai' || requestedTab === 'language' || requestedTab === 'replies')
+  const linkedTab = params.get('scopeId') === scopeId && (requestedTab === 'receipts' || requestedTab === 'ai' || requestedTab === 'language' || requestedTab === 'replies')
     ? requestedTab : 'plugins';
   const lifecycle = useOperatorActionRunner(props.onChanged, props.runtimeBindingId);
+  const [reviewed, setReviewed] = useState(false);
   const [activeDrawer, setActiveDrawer] = useState<ScopeConfigDrawer>(linkedTab);
   const pluginStore = useOptionalPageData<JsonRecord>(activeDrawer === 'plugins'
     ? withQueryParams('/api/v1/plugin-store/installed', { runtimeBindingId: props.runtimeBindingId })
@@ -591,16 +574,22 @@ export function ScopeDetail(props: {
 
   return <Space direction="vertical" size="large" className="full-width">
     <ScopeSummaryPanel scope={props.scope} />
-    {!isGlobal ? <Typography.Text type="secondary">Settings only: any bot of any crew can use it in any chat. Members, archive access and roles
-      belong to communities and groups (Communities &amp; groups).</Typography.Text> : null}
-    {isGlobal ? <Typography.Text type="secondary">Bot defaults: this bot's own replies and settings wherever no profile applies.</Typography.Text>
-      : null}
+    <Typography.Text type="secondary">Editing this profile changes every chat that uses it.</Typography.Text>
+    {!reviewed && asArray(props.scope.settingsReview).length > 0 && <Alert type="warning" message="Review migrated settings"
+      description={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
+      action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { scopeId },
+        refreshOnSuccess: false, onSuccess: () => setReviewed(true), successMessage: 'Review complete.' })}>Mark reviewed</Button>} />}
     <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={[
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel settingsPaths={props.settingsPaths} runAction={lifecycle.runAction} scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
       ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<Button href={withQueryParams('/bots/profile-replies', {
         scopeId, runtimeBindingId: props.runtimeBindingId
       })}>Edit profile replies and notices</Button> }] : []),
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
+      { key:'receipts', label:'Read receipts', children:<Space direction="vertical">
+        <Typography.Text type="secondary">Send a read receipt after the bot processes a message.</Typography.Text>
+        {(['groupReadReceipts', 'privateReadReceipts'] as const).map(field =>
+          <ReceiptSetting key={field} field={field} scopeId={scopeId} enabled={props.scope[field] === true} runAction={props.runAction} />)}
+      </Space> },
       { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
       ...(isGlobal ? [] : [{ key:'usage', label:'Used in', children:<ProfileUsagePanel key={scopeId} botProfileId={scopeId} /> }]),
     ]} />
@@ -768,6 +757,26 @@ function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<
 }
 
 /** Keeps every AI task for the scope and its children on local models; saves on change. */
+function ReceiptSetting(props: {
+  field: 'groupReadReceipts' | 'privateReadReceipts';
+  scopeId: string;
+  enabled: boolean;
+  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
+}): ReactElement {
+  const [checked, setChecked] = useState(props.enabled);
+  const [saving, setSaving] = useState(false);
+  const label = props.field === 'groupReadReceipts' ? 'Groups' : 'Private chats';
+  return <Space><Switch aria-label={label} checked={checked} loading={saving} disabled={saving}
+    onChange={enabled => {
+      setChecked(enabled);
+      setSaving(true);
+      void props.runAction({ actionId: 'scope.receipts', body: { scopeId: props.scopeId, field: props.field, enabled },
+        refreshOnSuccess: false, successMessage: 'Read receipts saved.' })
+        .then(result => { if (!result) setChecked(!enabled); })
+        .finally(() => setSaving(false));
+    }} />{label}</Space>;
+}
+
 function ScopeAiLocalitySetting(props: { scope: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
   const [own, setOwn] = useState(stringValue(props.scope.aiLocality) === 'local-only');
   const [effective, setEffective] = useState(stringValue(props.scope.effectiveAiLocality ?? props.scope.aiLocality) === 'local-only');

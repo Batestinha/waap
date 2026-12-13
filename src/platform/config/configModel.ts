@@ -6,7 +6,6 @@ import { prisma } from '../db/prisma';
 import { loadRuntimeEnv } from './env';
 import { withCurrentSettingNames } from './formerSettingNames';
 import { type AppConfig, parseAppConfigEnv, parseAppConfigInput } from './runtimeConfig';
-import type { ChatArchivePolicy } from '../chatArchive';
 import {
   DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY,
   GROUP_CONTROL_BUDGET_KEYS,
@@ -36,24 +35,14 @@ import {
 } from '../transport/trafficLimits';
 import { nativeControlPolicyFromSetting, type NativeControlPolicy } from '../whatsappControls/nativeControlPolicy';
 
-export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
 export const GROUP_CONTROL_GOVERNOR_SETTING_KEY = 'transport.groupControlGovernor';
 export const PRIVATE_MESSAGE_SAFETY_SETTING_KEY = 'transport.privateMessageSafety';
-export const READ_RECEIPT_POLICY_SETTING_KEY = 'transport.readReceipts';
 export const NATIVE_CONTROL_POLICY_SETTING_KEY = 'transport.nativeControls';
 
-export type GroupReadReceiptMode = 'none' | 'scoped' | 'all';
-export type PrivateReadReceiptMode = 'none' | 'scoped-members' | 'all';
-
-export interface ReadReceiptPolicy {
-  groups: GroupReadReceiptMode;
-  privateChats: PrivateReadReceiptMode;
+export function isPlatformTransportSetting(key: string): boolean {
+  return [GROUP_CONTROL_GOVERNOR_SETTING_KEY, PRIVATE_MESSAGE_SAFETY_SETTING_KEY,
+    TRAFFIC_LIMITS_SETTING_KEY, NATIVE_CONTROL_POLICY_SETTING_KEY].includes(key);
 }
-
-export const DEFAULT_READ_RECEIPT_POLICY: Readonly<ReadReceiptPolicy> = Object.freeze({
-  groups: 'scoped',
-  privateChats: 'scoped-members'
-});
 
 export const TOPOMARE_MFA_RUNTIME_BINDING_CONFIG_KEYS = [
   'TOPOMARE_MFA_WHATSAPP_CONFIG_GID',
@@ -132,30 +121,6 @@ export const PLATFORM_BOOTSTRAP_KEYS = [
   'SECRET_ENCRYPTION_KEY',
 ] as const satisfies readonly (keyof AppConfig)[];
 
-const chatArchiveScopePolicySchema = z.object({
-  noticeTemplate: chatArchiveNoticeTemplateSchema.optional(),
-  includePrivateChats: z.boolean().optional(),
-  includeBotMessages: z.boolean().optional(),
-  includeCommands: z.boolean().optional(),
-  communityMemberAccess: z.boolean().optional()
-}).strict();
-
-const optionalRetentionDaysSchema = z.preprocess((value) => (
-  value === null || value === '' ? undefined : value
-), z.number().int().positive().optional());
-
-const chatArchivePolicySchema = z.object({
-  noticeTemplate: chatArchiveNoticeTemplateSchema.optional(),
-  archiveAllManagedGroups: z.boolean().optional(),
-  archivePrivateChats: z.boolean().optional(),
-  communityMemberAccess: z.boolean().optional(),
-  scopeIds: z.array(z.string().trim().min(1)).optional(),
-  scopePolicies: z.record(z.string().trim().min(1), chatArchiveScopePolicySchema).optional(),
-  retentionDays: optionalRetentionDaysSchema
-});
-
-const chatArchivePolicyInputSchema = chatArchivePolicySchema.strict();
-
 // 12-08: only what keeps a value meaningful is checked here; how far each may go is the account's traffic limits
 // (`transport.trafficLimits`), which every policy read clamps into.
 function structuralPolicySchema<K extends string>(bounds: Record<K, { min: number; max: number }>) {
@@ -188,11 +153,6 @@ export function privateMessageSafetyPolicyFromSetting(value: unknown, limits: Tr
   clamped.maxThrottlePauseMs = Math.max(clamped.maxThrottlePauseMs, clamped.throttlePauseMs);
   return validatePrivateMessageSafetyPolicy(clamped);
 }
-
-const readReceiptPolicySchema = z.object({
-  groups: z.enum(['none', 'scoped', 'all']).optional(),
-  privateChats: z.enum(['none', 'scoped-members', 'all']).optional()
-}).strict();
 
 const DEFAULT_RUNTIME_CONFIG_HOT_CACHE_TTL_MS = 5_000;
 
@@ -239,20 +199,9 @@ function withoutKeys(value: Record<string, unknown>, keys: readonly string[]): R
   return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 }
 
-export function readReceiptPolicyFromSetting(value: unknown): ReadReceiptPolicy {
-  const configured = isRecord(value)
-    ? readReceiptPolicySchema.parse(value)
-    : {};
-  return {
-    groups: configured.groups ?? DEFAULT_READ_RECEIPT_POLICY.groups,
-    privateChats: configured.privateChats ?? DEFAULT_READ_RECEIPT_POLICY.privateChats
-  };
-}
-
 /** Validates aggregate invariants for settings edited as individual controls. */
 export function validateRuntimeSettingValue(key: string, value: unknown): void {
   if (key === 'chatArchive.notice') z.object({ archiveUrl: chatArchiveNoticeUrlSchema }).strict().parse(value);
-  if (key === CHAT_ARCHIVE_POLICY_SETTING_KEY) chatArchivePolicyInputSchema.parse(value);
   // The policies are checked as saved (no clamping); the console checks each value against the account's limits.
   if (key === GROUP_CONTROL_GOVERNOR_SETTING_KEY) {
     groupControlGovernorPolicyFromSetting(value, STRUCTURAL_TRAFFIC_LIMITS);
@@ -261,9 +210,6 @@ export function validateRuntimeSettingValue(key: string, value: unknown): void {
     privateMessageSafetyPolicyFromSetting(value, STRUCTURAL_TRAFFIC_LIMITS);
   }
   if (key === TRAFFIC_LIMITS_SETTING_KEY) validateTrafficLimitsSetting(value);
-  if (key === READ_RECEIPT_POLICY_SETTING_KEY) {
-    readReceiptPolicyFromSetting(value);
-  }
   if (key === NATIVE_CONTROL_POLICY_SETTING_KEY) nativeControlPolicyFromSetting(value);
 }
 
@@ -294,9 +240,6 @@ export async function loadConfigWithDbOverrides(
       }
     }
 
-    const runtimeConfig = new RuntimeConfigService(db, base.WHATSAPP_ACCOUNT_ID, base.RUNTIME_BINDING_ID);
-    const chatArchivePolicy = await runtimeConfig.chatArchivePolicy(base);
-    configInput.CHAT_ARCHIVE_RETENTION_DAYS = chatArchivePolicy.retentionDays ?? base.CHAT_ARCHIVE_RETENTION_DAYS;
   } catch (error) {
     if (!isMissingConfigTableError(error)) {
       throw error;
@@ -307,8 +250,6 @@ export async function loadConfigWithDbOverrides(
 }
 
 export class RuntimeConfigService {
-  private chatArchivePolicyCache: { value: ChatArchivePolicy; expiresAtMs: number } | undefined;
-  private chatArchivePolicyLoad: Promise<ChatArchivePolicy> | undefined;
   private groupControlGovernorPolicyCache: {
     value: GroupControlGovernorPolicy;
     expiresAtMs: number;
@@ -317,8 +258,6 @@ export class RuntimeConfigService {
   private privateMessageSafetyPolicyCache: { value: PrivateMessageSafetyPolicy; expiresAtMs: number } | undefined;
   private privateMessageSafetyPolicyLoad: Promise<PrivateMessageSafetyPolicy> | undefined;
   private pluginQueuePriorityCache: { value: unknown; expiresAtMs: number } | undefined;
-  private readReceiptPolicyCache: { value: ReadReceiptPolicy; expiresAtMs: number } | undefined;
-  private readReceiptPolicyLoad: Promise<ReadReceiptPolicy> | undefined;
   private nativeControlPolicyCache: { value: Promise<NativeControlPolicy>; expiresAtMs: number } | undefined;
 
   constructor(
@@ -329,92 +268,9 @@ export class RuntimeConfigService {
   ) {}
 
   async chatArchiveNoticeSettings(): Promise<{ archiveUrl: string; template: string; scopeTemplates: Record<string, string> }> {
-    const [notice, policySetting] = await Promise.all([this.findSetting('chatArchive.notice'), this.findSetting(CHAT_ARCHIVE_POLICY_SETTING_KEY)]);
-    const policy = chatArchivePolicySchema.parse(policySetting?.valueJson ?? {});
+    const notice = await this.findSetting('chatArchive.notice');
     const settings = z.object({ archiveUrl: chatArchiveNoticeUrlSchema.default('') }).parse(notice?.valueJson ?? {});
-    return { archiveUrl: settings.archiveUrl, template: policy.noticeTemplate ?? '',
-      scopeTemplates: Object.fromEntries(Object.entries(policy.scopePolicies ?? {}).map(([id, value]) => [id, value.noticeTemplate ?? ''])) };
-  }
-
-  async chatArchivePolicy(fallback: Pick<
-    AppConfig,
-    | 'CHAT_ARCHIVE_RETENTION_DAYS'
-  >): Promise<ChatArchivePolicy> {
-    const setting = await this.findSetting(CHAT_ARCHIVE_POLICY_SETTING_KEY);
-    if (setting && isRecord(setting.valueJson)) {
-      return normalizeChatArchivePolicy(chatArchivePolicySchema.parse(setting.valueJson));
-    }
-    return normalizeChatArchivePolicy({
-      archiveAllManagedGroups: true,
-      archivePrivateChats: true,
-      communityMemberAccess: true,
-      scopeIds: [],
-      scopePolicies: {},
-      retentionDays: fallback.CHAT_ARCHIVE_RETENTION_DAYS
-    });
-  }
-
-  async cachedChatArchivePolicy(fallback: Pick<
-    AppConfig,
-    | 'CHAT_ARCHIVE_RETENTION_DAYS'
-  >): Promise<ChatArchivePolicy> {
-    const ttlMs = this.hotCacheTtlMs();
-    if (ttlMs <= 0) {
-      return this.chatArchivePolicy(fallback);
-    }
-    const now = this.now();
-    if (this.chatArchivePolicyCache && this.chatArchivePolicyCache.expiresAtMs > now) {
-      return this.chatArchivePolicyCache.value;
-    }
-    if (this.chatArchivePolicyLoad) {
-      return this.chatArchivePolicyLoad;
-    }
-    const load = this.chatArchivePolicy(fallback)
-      .then((policy) => {
-        this.chatArchivePolicyCache = {
-          value: policy,
-          expiresAtMs: this.now() + ttlMs
-        };
-        return policy;
-      })
-      .finally(() => {
-        if (this.chatArchivePolicyLoad === load) {
-          this.chatArchivePolicyLoad = undefined;
-        }
-      });
-    this.chatArchivePolicyLoad = load;
-    return load;
-  }
-
-  clearChatArchivePolicyCache(): void {
-    this.chatArchivePolicyCache = undefined;
-    this.chatArchivePolicyLoad = undefined;
-  }
-
-  async reloadChatArchivePolicy(fallback: Pick<
-    AppConfig,
-    | 'CHAT_ARCHIVE_RETENTION_DAYS'
-  >): Promise<ChatArchivePolicy> {
-    this.clearChatArchivePolicyCache();
-    return this.cachedChatArchivePolicy(fallback);
-  }
-
-  async setChatArchivePolicy(policy: ChatArchivePolicy): Promise<ChatArchivePolicy> {
-    const parsed = normalizeChatArchivePolicy(chatArchivePolicyInputSchema.parse(policy));
-    await this.upsertSetting({
-      key: CHAT_ARCHIVE_POLICY_SETTING_KEY,
-      valueJson: parsed,
-      restartRequirement: ConfigRestartRequirement.NO_RESTART,
-      description: 'Live chat archive policy for this account.'
-    });
-    if (this.hotCacheTtlMs() > 0) {
-      this.chatArchivePolicyCache = {
-        value: parsed,
-        expiresAtMs: this.now() + this.hotCacheTtlMs()
-      };
-      this.chatArchivePolicyLoad = undefined;
-    }
-    return parsed;
+    return { archiveUrl: settings.archiveUrl, template: '', scopeTemplates: {} };
   }
 
   async privateMessageSafetyPolicy(): Promise<PrivateMessageSafetyPolicy> {
@@ -494,40 +350,6 @@ export class RuntimeConfigService {
     return load;
   }
 
-  async readReceiptPolicy(): Promise<ReadReceiptPolicy> {
-    const setting = await this.findSetting(READ_RECEIPT_POLICY_SETTING_KEY);
-    return readReceiptPolicyFromSetting(setting?.valueJson);
-  }
-
-  async cachedReadReceiptPolicy(): Promise<ReadReceiptPolicy> {
-    const ttlMs = this.hotCacheTtlMs();
-    if (ttlMs <= 0) {
-      return this.readReceiptPolicy();
-    }
-    const now = this.now();
-    if (this.readReceiptPolicyCache && this.readReceiptPolicyCache.expiresAtMs > now) {
-      return this.readReceiptPolicyCache.value;
-    }
-    if (this.readReceiptPolicyLoad) {
-      return this.readReceiptPolicyLoad;
-    }
-    const load = this.readReceiptPolicy()
-      .then((policy) => {
-        this.readReceiptPolicyCache = {
-          value: policy,
-          expiresAtMs: this.now() + ttlMs
-        };
-        return policy;
-      })
-      .finally(() => {
-        if (this.readReceiptPolicyLoad === load) {
-          this.readReceiptPolicyLoad = undefined;
-        }
-      });
-    this.readReceiptPolicyLoad = load;
-    return load;
-  }
-
   async nativeControlPolicy(): Promise<NativeControlPolicy> {
     const setting = await this.findSetting(NATIVE_CONTROL_POLICY_SETTING_KEY);
     return nativeControlPolicyFromSetting(setting?.valueJson);
@@ -549,34 +371,6 @@ export class RuntimeConfigService {
     return value;
   }
 
-  clearReadReceiptPolicyCache(): void {
-    this.readReceiptPolicyCache = undefined;
-    this.readReceiptPolicyLoad = undefined;
-  }
-
-  async reloadReadReceiptPolicy(): Promise<ReadReceiptPolicy> {
-    this.clearReadReceiptPolicyCache();
-    return this.cachedReadReceiptPolicy();
-  }
-
-  async setReadReceiptPolicy(policy: ReadReceiptPolicy): Promise<ReadReceiptPolicy> {
-    const parsed = readReceiptPolicyFromSetting(readReceiptPolicySchema.parse(policy));
-    await this.upsertSetting({
-      key: READ_RECEIPT_POLICY_SETTING_KEY,
-      valueJson: parsed,
-      restartRequirement: ConfigRestartRequirement.NO_RESTART,
-      description: 'Live read receipt policy for this account.'
-    });
-    if (this.hotCacheTtlMs() > 0) {
-      this.readReceiptPolicyCache = {
-        value: parsed,
-        expiresAtMs: this.now() + this.hotCacheTtlMs()
-      };
-      this.readReceiptPolicyLoad = undefined;
-    }
-    return parsed;
-  }
-
   async upsertSetting(input: {
     key: string;
     valueJson: unknown;
@@ -589,7 +383,7 @@ export class RuntimeConfigService {
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.importedFromEnvAt !== undefined ? { importedFromEnvAt: input.importedFromEnvAt } : {})
     };
-    if (!this.whatsAppAccountId) {
+    if (!this.whatsAppAccountId || isPlatformTransportSetting(input.key)) {
       const existing = await this.db.runtimeSetting.findFirst({
         where: { whatsAppAccountId: null, key: input.key },
         select: { id: true }
@@ -639,7 +433,7 @@ export class RuntimeConfigService {
   }
 
   private async findSetting(key: string) {
-    if (this.whatsAppAccountId) {
+    if (this.whatsAppAccountId && !isPlatformTransportSetting(key)) {
       const instanceSetting = await this.db.runtimeSetting.findUnique({
         where: {
           whatsAppAccountId_key: {
@@ -669,47 +463,6 @@ export class RuntimeConfigService {
 
 export function runtimeBindingBootstrapConfigFromAppConfig(config: AppConfig): Record<string, unknown> {
     return Object.fromEntries(RUNTIME_BINDING_BOOTSTRAP_KEYS.map((key) => [key, config[key]]));
-}
-
-export function chatArchivePolicyFromAppConfig(config: AppConfig): ChatArchivePolicy {
-  return {
-    archiveAllManagedGroups: true,
-    archivePrivateChats: true,
-    communityMemberAccess: true,
-    scopeIds: [],
-    scopePolicies: {},
-    retentionDays: config.CHAT_ARCHIVE_RETENTION_DAYS
-  };
-}
-
-function normalizeChatArchivePolicy(policy: ChatArchivePolicy): ChatArchivePolicy {
-  return {
-    ...(policy.noticeTemplate !== undefined ? { noticeTemplate: policy.noticeTemplate } : {}),
-    archiveAllManagedGroups: policy.archiveAllManagedGroups !== false,
-    archivePrivateChats: policy.archivePrivateChats !== false,
-    communityMemberAccess: policy.communityMemberAccess !== false,
-    scopeIds: uniqueStrings(policy.scopeIds ?? []),
-    scopePolicies: normalizeChatArchiveScopePolicies(policy.scopePolicies),
-    ...(policy.retentionDays !== undefined ? { retentionDays: policy.retentionDays } : {})
-  };
-}
-
-function normalizeChatArchiveScopePolicies(
-  scopePolicies: ChatArchivePolicy['scopePolicies']
-): NonNullable<ChatArchivePolicy['scopePolicies']> {
-  const normalized: NonNullable<ChatArchivePolicy['scopePolicies']> = {};
-  for (const [scopeId, policy] of Object.entries(scopePolicies ?? {})) {
-    const normalizedScopeId = scopeId.trim();
-    if (!normalizedScopeId) continue;
-    normalized[normalizedScopeId] = {
-      ...(policy.noticeTemplate !== undefined ? { noticeTemplate: policy.noticeTemplate } : {}),
-      includePrivateChats: policy.includePrivateChats === true,
-      includeBotMessages: policy.includeBotMessages === true,
-      includeCommands: policy.includeCommands === true,
-      communityMemberAccess: policy.communityMemberAccess === true
-    };
-  }
-  return normalized;
 }
 
 function uniqueStrings(values: string[]): string[] {

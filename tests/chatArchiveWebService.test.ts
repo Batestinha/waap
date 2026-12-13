@@ -9,6 +9,7 @@ const request = (extra: object) => ({ schemaVersion: 1, actor, ...extra });
 function harness(
   currentMemberIdentityIdsForScope?: (scopeId: string) => Promise<readonly string[]>,
   access: {
+    readable?: string[];
     windows?: Array<Record<string, unknown>>;
     groups?: Array<Record<string, unknown>>;
     now?: Date;
@@ -36,7 +37,10 @@ function harness(
     avatarDataUrlsForMessages: vi.fn(async () => new Map<string, string>())
   };
   const exporter = { exportAuthorizedMessages: vi.fn() };
-  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}) });
+  const service = new ChatArchiveWebService({
+    externalAccess: async () => true,
+    memberReader: async () => new Set(access.readable ?? (access.windows ?? [{chatId:'retired@g.us'}]).map(row => String(row.chatId))),
+    allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
@@ -280,7 +284,7 @@ describe('archive web service authorization', () => {
     expect(membership).not.toHaveBeenCalled();
     expect(JSON.stringify(db.groupRegistry.findMany.mock.calls)).not.toContain('accessRecords');
   });
-  it('requires fresh exact membership for hidden community subgroup windows', async () => {
+  it('enforces the provider decision before loading hidden subgroup windows', async () => {
     const now = new Date('2026-10-01T12:00:00.000Z');
     const window = {
       chatId: 'retired@g.us', linkedParentChatId: 'community@g.us', isHidden: true,
@@ -291,7 +295,7 @@ describe('archive web service authorization', () => {
       communityMetadata: { linkedParentChatId: 'community@g.us', isHidden: true, visibilityObservedAt: now },
       accessRecords: [] as Array<{ id: string }>
     };
-    const denied = harness(undefined, { windows: [window], groups: [group], now });
+    const denied = harness(undefined, { windows: [window], groups: [group], readable: [], now });
     await expect(denied.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
       .rejects.toMatchObject({ statusCode: 404 });
     expect(denied.db.waMessageSearchDocument.count).not.toHaveBeenCalled();
@@ -301,7 +305,7 @@ describe('archive web service authorization', () => {
       .resolves.toMatchObject({ body: { total: 0, items: [] } });
   });
 
-  it('keeps explicitly visible and unclassified subgroups shared regardless of observation age', async () => {
+  it('only opens provider-approved windows regardless of observation age', async () => {
     const now = new Date('2026-10-01T12:00:00.000Z');
     const visible = {
       chatId: 'retired@g.us', linkedParentChatId: 'community@g.us', isHidden: false,
@@ -315,9 +319,9 @@ describe('archive web service authorization', () => {
     await expect(stale.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
       .resolves.toMatchObject({ body: { total: 0 } });
 
-    const unclassified = harness(undefined, { windows: [{ ...visible, isHidden: null, visibilityObservedAt: null }], groups: [], now });
+    const unclassified = harness(undefined, { windows: [{ ...visible, isHidden: null, visibilityObservedAt: null }], groups: [], readable: [], now });
     await expect(unclassified.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
-      .resolves.toMatchObject({ body: { total: 0 } });
+      .rejects.toMatchObject({ statusCode: 404 });
   });
   it('rechecks local links after rendering centrally authorized history', async () => {
     const membership = vi.fn();

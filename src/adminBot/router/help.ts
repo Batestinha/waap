@@ -508,20 +508,6 @@ export class HelpCommand {
           privateManagedTargetSelection: privateManagedTargetSelection(explicitTarget.targets)
         };
       }
-      // A platform administrator keeps the platform catalog as the default,
-      // but may explicitly prefix a human group/community name to inspect the
-      // same scoped catalog that ingress and execution use for that target.
-      if (classification.accessPlanes.includes('bot_admin')) {
-        return {
-          classification,
-          accessPlanes: classification.accessPlanes,
-          principals: await this.resolvePrincipals(actor, classification.accessPlanes),
-          surface: 'private',
-          ...actorVisibility,
-          query,
-          ...(context.scopeId ? { scopeId: context.scopeId } : {})
-        };
-      }
       if (targets.length === 1) {
         return this.privateManagedTargetVisibility(context, actor, targets[0]!, query);
       }
@@ -712,46 +698,7 @@ export async function resolveHelpPrincipals(input: {
   actorIdentityId: string;
   accessPlanes: AccessPlane[];
 }): Promise<CommandPrincipal[]> {
-  const actorIdentityId = input.actorIdentityId.trim();
-  const principals = new Set<CommandPrincipal>();
-  if (input.accessPlanes.includes('bot_admin')) {
-    principals.add('bot_admin');
-  }
-  const boundSession = await input.db.whatsAppSession.findFirst({
-    where: {
-      runtimeBindings: { some: { id: input.runtimeBindingId } }
-    },
-    select: { wid: true }
-  });
-  const boundIdentity = boundSession?.wid
-    ? await new IdentityAddressService(input.db).resolveStableIdentity(boundSession.wid).catch(() => null)
-    : null;
-  if (boundIdentity?.identityId === actorIdentityId) {
-    principals.add('bound_owner');
-  }
-  const identity = actorIdentityId
-    ? await input.db.waIdentity.findUnique({
-        where: { id: actorIdentityId },
-        include: {
-          subowners: {
-            where: { whatsAppAccountId: input.whatsAppAccountId },
-            take: 1
-          }
-        }
-      })
-    : null;
-  if (activeSubownerStatus(identity) === 'ACTIVE') {
-    principals.add('active_subowner');
-  }
-  return [...principals];
-}
-
-function activeSubownerStatus(identity: unknown): string | undefined {
-  const shaped = identity as {
-    subowner?: { status?: string } | null;
-    subowners?: Array<{ status?: string }>;
-  } | null | undefined;
-  return shaped?.subowners?.[0]?.status ?? shaped?.subowner?.status;
+  return [];
 }
 
 function selectionForAssistantReference(

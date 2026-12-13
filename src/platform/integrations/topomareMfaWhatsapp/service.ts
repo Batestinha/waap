@@ -1,5 +1,4 @@
 import { hostAuthenticationCodeSend } from '../../transport/privateMessageSafety';
-import { LEGACY_PROVIDERS } from '../../pluginRuntime/hostContracts';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { markPrivateMessageRequester } from '../../transport/privateMessageSafety';
 import { z } from 'zod';
@@ -422,10 +421,11 @@ export class TopomareMfaWhatsappService {
       if (settings.otpCodeSeparate) {
         const purpose = request.purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE ? 'login'
           : request.purpose === TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE ? 'registration' : 'recovery';
-        const key = `${this.options.explanationNamespace?.() ?? LEGACY_PROVIDERS.otpExplanationNamespace}.otp.${purpose}Explanation`;
+        const namespace = this.options.explanationNamespace?.();
+        const key = namespace ? `${namespace}.otp.${purpose}Explanation` : '';
         const configured = purpose === 'login' ? settings.otpLoginExplanation
           : purpose === 'registration' ? settings.otpRegistrationExplanation : settings.otpRecoveryExplanation;
-        explanation = configured || translate(key);
+        explanation = configured || (key ? translate(key) : '');
         if (!explanation || explanation === key || explanation.includes(request.code)
           || Buffer.byteLength(explanation, 'utf8') > TOPOMARE_MFA_WHATSAPP_MESSAGE_LIMIT_BYTES || /[\0\r]/u.test(explanation)) {
           throw new Error('OTP explanation is unavailable.');

@@ -1,3 +1,4 @@
+import { isPlatformTransportSetting } from '../config/configModel';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../pluginRuntime/manager/pluginIntegrationSettings';
 import type { Readable } from 'node:stream';
 import { WHATSAPP_WEB_FILE_LIMIT } from './whatsappWebFiles';
@@ -161,11 +162,6 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
             counts: { total: 1, running: bot.running ? 1 : 0 } });
         }
         if (pathname === '/api/v1/scopes/list') return reply.send([]);
-        if (pathname === '/api/v1/permissions') {
-          const query = z.object({ runtimeBindingId: z.string(), locale: z.string().optional() }).parse(request.query);
-          if (query.runtimeBindingId !== runtimeBindingId) return reply.code(403).send({ error: 'Machine browser reader runtime mismatch.' });
-          return reply.send(await deps.operations.machineReadRoles(runtimeBindingId, query.locale ?? 'en'));
-        }
         if (pathname === '/api/v1/plugin-store') {
           const query = z.object({ scopeId: z.string().min(1).max(160).optional(), pluginId: z.string().min(1).max(160).optional() }).parse(request.query);
           return reply.send(machineReadPluginStore(await deps.operations.pluginStoreOverview({ runtimeBindingId }), query.scopeId, query.pluginId));
@@ -570,7 +566,7 @@ function requestHeaderValue(request: FastifyRequest, name: string): string {
 
 function controlRequiresRuntime(control: ControlDescriptor): boolean {
   return control.storage.kind === 'message-catalog' || control.storage.kind === 'runtime-binding-config' ||
-    control.storage.kind === 'runtime-setting' ||
+    (control.storage.kind === 'runtime-setting' && !isPlatformTransportSetting(control.storage.key)) ||
     control.storage.kind === 'plugin-scope-config';
 }
 

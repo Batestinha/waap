@@ -1,4 +1,3 @@
-export * from '../../../adminBot/commands/pluginCommands';
 export * from './pluginConfig';
 export * from './pluginDataStore';
 export * from './pluginManager';

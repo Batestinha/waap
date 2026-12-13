@@ -121,7 +121,6 @@ function AccountDetail(props: {
   const toolProfiles = accountProfiles.data?.filter(profile => profile.kind !== 'GLOBAL') ?? [];
   const activeProfile = toolProfiles.find(profile => profile.id === params.get('toolProfile'))?.id;
   const accountPath = lifecycleDestination(props.routed.page.path, props.account);
-  const settings = props.routed.manifest.modules.flatMap(module => module.pages).filter(page => page.rendererOptions?.accountSetting === true);
   return <>
     <DetailHeader
       onBack={accountHome ? props.onBack : () => navigate(accountPath)}
@@ -156,8 +155,6 @@ function AccountDetail(props: {
       </> : null}
       {web ? <WhatsAppWebConnectionPanel runtimeBindingId={runtime?.runtimeBindingId} whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
-      {accountHome && runtime && <Section title="Sender settings"><div className="account-settings-links">{settings.map(page =>
-        <Link key={page.id} to={lifecycleDestination(page.path, props.account)}>{page.navLabel}</Link>)}</div></Section>}
       {accountHome && runtime && props.account.whatsAppAccountId ? <>
         <CloudConnectionPanel binding={runtime.runtimeBindingId} onChanged={props.onChanged} />
         <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} />

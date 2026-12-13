@@ -14,7 +14,7 @@ const SOURCE: Record<ServingProfile['source'], string> = { direct: 'Assigned her
 const LANGUAGE_SOURCE: Record<NonNullable<ServingMember['language']>['source'], string> = {
   chat: 'set for this chat', person: 'the person\'s choice', profile: 'from the Bot Profile', account: 'the bot\'s fallback'
 };
-export interface ServingPaths { roster: string; profiles: string; personAccess: string }
+export interface ServingPaths { roster: string; profiles: string }
 
 /** Where to change what Settings shows: the Roster's editor for this chat (USER 12-11: Settings only shows it). */
 function rosterLink(paths: ServingPaths, crew: ServingCrew, chatId: string, person: boolean): ReactElement {
@@ -102,14 +102,6 @@ export function wabpSettingsPages(props: {
         <strong>{member.name}</strong>: {member.language ? `${member.language.code} (${LANGUAGE_SOURCE[member.language.source]})` : 'unknown'}
       </Typography.Text>))}
       {data.crews[0] ? rosterLink(props.paths, data.crews[0], props.chatId, person) : null}
-    </Space>)
-  });
-  if (person) pages.push({
-    id: 'access', title: 'Access', icon: KeyRound, origin: 'wabp',
-    content: wrap(data => <Space direction="vertical">
-      <Typography.Text type="secondary">Rights and restrictions are kept per bot.</Typography.Text>
-      {data.crews.flatMap(crew => crew.members).map(member => <Link key={member.bindingId}
-        to={withQueryParams(props.paths.personAccess, { runtimeBindingId: member.bindingId, person: props.chatId })}>Open access on {member.name}</Link>)}
     </Space>)
   });
   return pages;

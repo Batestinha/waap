@@ -8,7 +8,9 @@ const CONNECTOR = 'official.workspace-connector';
 function setup(input: { loaded: string[]; nativeSite: boolean; enabled?: Record<string, boolean>; managerEnabledConfig?: boolean }) {
   const callAccessService = vi.fn(async () => ({ allowed: true, noticeTemplate: 'tpl' }));
   const resolved = resolveArchiveAccess({
-    manifests: input.loaded.map((pluginId) => ({ pluginId })),
+    manifests: input.loaded.map((pluginId) => ({ pluginId, hostContracts: pluginId === ARCHIVE
+      ? [{ contract: 'host.chat-archive.access.v1', serviceId: ARCHIVE + '.access.v1' }]
+      : [{ contract: 'host.workspace-registration.v1' }] })),
     loadedPluginIds: new Set(input.loaded),
     nativeSite: input.nativeSite,
     allowedScopeIds: () => ['s1'],
@@ -48,13 +50,13 @@ describe('archive access resolution', () => {
     expect(off.callAccessService).not.toHaveBeenCalled();
   });
 
-  it('keeps the bare connector path and the external site without an owner', async () => {
+  it('requires the declared provider behind a connector and rejects an unowned external site', async () => {
     const connector = setup({ loaded: [CONNECTOR, ARCHIVE], nativeSite: false });
-    expect(connector.archiveOwnerId).toBe(CONNECTOR);
-    await expect(connector.archiveAccess('s1', 'browserLinks')).resolves.toEqual({ allowed: true, noticeTemplate: '' });
-    expect(connector.callAccessService).not.toHaveBeenCalled();
+    expect(connector.archiveOwnerId).toBe(ARCHIVE);
+    await expect(connector.archiveAccess('s1', 'browserLinks')).resolves.toEqual({ allowed: true, noticeTemplate: 'tpl' });
+    expect(connector.callAccessService).toHaveBeenCalledOnce();
     const external = setup({ loaded: [ARCHIVE], nativeSite: false });
-    expect(external.archiveOwnerId).toBe(CONNECTOR);
+    expect(external.archiveOwnerId).toBe(ARCHIVE);
     await expect(external.archiveAccess('s1', 'browserLinks')).resolves.toMatchObject({ allowed: false });
   });
 });

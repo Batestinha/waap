@@ -3,16 +3,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRouter, type RegisteredCommand } from '../src/adminBot/router/commandRouter';
 import { buildHelpMessages, registerHelpCommand } from '../src/adminBot/router/help';
-import { registerAccountCommands } from '../src/adminBot/commands/accountCommands';
-import { registerAuditCommands } from '../src/platform/audit';
 import { registerChatArchiveCommands } from '../src/adminBot/commands/chatArchiveCommands';
-import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
-import { I18nService, registerLanguageCommands } from '../src/platform/i18n';
-import { registerOpsCommands } from '../src/platform/operations';
-import { registerOwnerCommands } from '../src/adminBot/commands/ownerCommands';
-import { registerPermissionCommands } from '../src/adminBot/commands/permissionCommands';
-import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
-import { registerSubownerCommands } from '../src/adminBot/commands/subownerCommands';
 import { registerSubscriptions } from '../src/adminBot/commands/subscriptions';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { operatorConsoleActionsByCommand } from '../src/platform/operatorConsole/actionDefinitions';
@@ -23,22 +14,10 @@ describe('command inventory', () => {
   it('keeps the core runtime command family inventory intentional', () => {
     const commands = registeredCoreRouter().listCommands();
 
-    expect(commands).toHaveLength(68);
-    expect(namespaceCounts(commands)).toEqual({
-      am: 7,
-      audit: 3,
-      chatarchive: 1,
-      gm: 7,
-      help: 1,
-      language: 9,
-      om: 7,
-      ops: 3,
-      plugin: 17,
-      pm: 8,
-      so: 3,
-      subscriptions: 1,
-      whoami: 1
-    });
+    expect(namespaceCounts(commands)).toEqual({ chatarchive: 1, help: 1, subscriptions: 1 });
+    for (const { metadata } of commands) {
+      if (metadata.mutation !== 'none') expect(metadata.auditAction).toBeTruthy();
+    }
     expect(commands.some((command) => command.namespace === 'archive')).toBe(false);
     expect(commands.some((command) => command.namespace === 'history')).toBe(false);
   });
@@ -64,6 +43,7 @@ describe('command inventory', () => {
     const transport = new MockTransportAdapter();
     const actor = testMessageActor('owner@c.us');
     const retired = [
+      '/om new-owner', '/so list', '/whoami', '/am list', '/audit recent', '/ops outbox', '/plugin list', '/pm roles', '/language list',
       '/gm add-group', '/gm mode', '/gm new-scope', '/gm list', '/gm discover', '/gm attach', '/gm detach',
       '/gm community-policy', '/gm community-inherit',
       '/scope list', '/scope dump', '/scope tree', '/scope delete',
@@ -92,16 +72,8 @@ describe('command inventory', () => {
 });
 
 function registeredCoreRouter(router = new CommandRouter()): CommandRouter {
-  const i18n = new I18nService();
 
   registerHelpCommand(router);
-  registerOwnerCommands(router, {} as never, {} as never, async () => undefined);
-  registerSubownerCommands(router, {} as never);
-  registerAccountCommands(router, {} as never);
-  registerAuditCommands(router, {} as never);
-  registerPermissionCommands(router, {} as never);
-  registerGroupCommands(router, {} as never);
-  registerOpsCommands(router, {} as never, {} as never);
   registerSubscriptions(router);
   registerChatArchiveCommands(router, {
     archive: {} as never,
@@ -114,8 +86,6 @@ function registeredCoreRouter(router = new CommandRouter()): CommandRouter {
       registerPromptHandler: () => undefined
     } as never
   });
-  registerPluginCommands(router, {} as never, {} as never);
-  registerLanguageCommands(router, i18n);
   return router;
 }
 

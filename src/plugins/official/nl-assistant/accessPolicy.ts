@@ -23,11 +23,7 @@ export type ExplainManagedAssistantPermission = (
   input: ManagedAssistantPermissionInput
 ) => Promise<ManagedAssistantPermissionDecision>;
 
-/**
- * Current managed-group membership is necessary but does not grant assistant access by itself.
- * A member is admitted only through a normal role/override or when the scope explicitly enables
- * its existing member-assistant allowance. The schema default is false, so missing config fails closed.
- */
+/** The plugin checks membership and the active profile’s member allowance. */
 export function managedAssistantPermissionInput(input: {
   actorIdentityId: string;
   scopeId: string;

@@ -21,21 +21,9 @@ import {
 import { useRowKeys } from '../../components/rowKeys';
 import { endpointUrl } from './endpoints';
 
-export type PermissionRenderer = (props: { pluginId: string; action: string; savedAction: string; label: string; itemKey: string;
-  context: JsonRecord; refreshKey: number; onAuthLost: () => void; onBeforeApply: () => Promise<boolean>;
-  memberAccess?: boolean | undefined; onMemberAccessChange?: ((enabled: boolean) => Promise<void>) | undefined }) => ReactElement;
-
-let permissionRenderer: PermissionRenderer | undefined;
-/** The builder host registers its permission editor here (it owns the permission inventory components). */
-export function registerStructuredPermissionRenderer(renderer: PermissionRenderer): void { permissionRenderer = renderer; }
-
 export function controlPluginId(props: OperatorControlBuilderProps): string {
   return stringValue(asRecord((props.control.descriptor as unknown as JsonRecord).storage).pluginId);
 }
-
-/** Where the plugin has a Permissions page, a list item's permission is managed there and only linked from the item. */
-export const hasPermissionsPage = (props: OperatorControlBuilderProps): boolean =>
-  props.controls.some((control) => control.descriptor.ui.builderId === 'generic.operation-permissions.v1');
 
 /** A request to remove a row that may be used elsewhere: the editor looks for its uses first (safe delete). */
 export interface RemoveRowRequest {
@@ -303,21 +291,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
   if (field.kind === 'option-values' && field.variablePath) {
     return wrap(<OptionValuesEditor {...props} dataPath={dataPath} label={label} help={help} held={held} />);
   }
-  if (field.kind === 'permission' && field.action) {
-    const action = structuredTemplate(field.action, value);
-    const savedAction = props.savedItem ? structuredTemplate(field.action, props.savedItem) : undefined;
-    if (!permissionRenderer) return null;
-    // Only while its action is being changed does the grant editor stay here: it moves the grants along.
-    if (props.value === props.root && hasPermissionsPage(editor.builder) && action === savedAction && action) return wrap(<PermissionsLink label={field.label} />);
-    return wrap(<Space direction="vertical" className="full-width">{label}{help}
-      {action && props.saved && savedAction ? permissionRenderer({ pluginId: controlPluginId(editor.builder), action, savedAction, label: field.label,
-        itemKey: props.parentIds.join('/'), context: editor.builder.context, refreshKey: editor.builder.refreshKey, onAuthLost: editor.builder.onAuthLost,
-        onBeforeApply: props.onBeforeApply,
-        ...(field.memberAccessPath ? { memberAccess: structuredGet(value, field.memberAccessPath) === true,
-          onMemberAccessChange: async (enabled: boolean) => { props.onChange(structuredSet(value, field.memberAccessPath!, enabled)); } } : {}) })
-        : <Typography.Text type="secondary">Save first to manage who has {action ?? 'this permission'}.</Typography.Text>}
-    </Space>);
-  }
+  if (field.kind === 'permission') return null;
   let input: ReactElement;
   switch (field.kind) {
     case 'textarea': input = <Input.TextArea aria-label={field.label} autoSize={{ minRows: 2, maxRows: 10 }} value={stringValue(current)} disabled={fixed}
@@ -383,12 +357,6 @@ export function ConditionField(props: { label: string; help?: string | undefined
     </Space> : null}
     {props.help ? <Typography.Text type="secondary">{props.help}</Typography.Text> : null}
   </Space>;
-}
-
-function PermissionsLink({ label }: { label: string }): ReactElement {
-  const [params] = useSearchParams();
-  const next = new URLSearchParams(params); next.set('section', 'Permissions'); next.delete('text');
-  return <Typography.Text><Typography.Text strong>{label}: </Typography.Text><Link to={`?${next}`}>set in Permissions</Link></Typography.Text>;
 }
 
 function RenameValue(props: FieldProps & { from: string }): ReactElement {

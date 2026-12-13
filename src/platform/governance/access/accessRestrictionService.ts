@@ -225,7 +225,7 @@ export function applyConfinements(
     new Set(confinement.allowedGroupIds.flatMap((id) => chatIdByGroupId.get(id) ?? [])));
   const governed = confinements.map((confinement) =>
     new Set(confinement.scopeIds.flatMap((scopeId) => linkedChatsByScope.get(scopeId) ?? [])));
-  allowed.forEach((chats) => chats.forEach((chatId) => readable.add(chatId)));
+
   for (const chatId of [...readable]) {
     if (governed.some((chats, index) => chats.has(chatId) && !allowed[index]!.has(chatId))) readable.delete(chatId);
   }

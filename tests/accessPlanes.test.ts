@@ -110,7 +110,7 @@ describe('IdentityAccessService', () => {
         id: 'access-role',
         identityId: 'identity-1',
         plane: KnownAccessPlane.GROUP_MEMBER,
-        sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
+        sourceKind: 'ROLE_ASSIGNMENT' as KnownAccessSourceKind,
         scopeId: 'scope-1',
         groupId: 'group-1',
         active: true
@@ -232,9 +232,7 @@ describe('IdentityAccessService', () => {
             runtimeBindingId: 'runtime-1',
             enrollmentStatus: EnrollmentStatus.ENROLLED,
             chatProfiles: {
-              some: {
-                botProfile: { whatsAppAccountId: 'account-1' }
-              }
+              some: {}
             }
           }
         }

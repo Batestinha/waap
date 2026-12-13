@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import type { ScopeClock } from './clock';
 import type { PluginDatabaseRegistry } from './database';
-import type { ChatArchivePolicy } from './archive-policy';
 import type { ChatArchiveExportDocumentSet, ChatArchiveNativeHistoryCount, PluginChatArchiveExportInput } from './chat-archive';
 import { PLUGIN_EXTERNAL_ACTION_ID_PATTERN } from './external-actions';
 import type { PluginStoredMedia } from './media-store';
@@ -72,8 +71,6 @@ export interface PluginConsoleArchivedGroup {
 /** Available only through authenticated operator routes; never through a resource token. */
 export interface PluginConsoleArchive {
   status(): Promise<{ ok: boolean; connected?: boolean | undefined; migrated?: boolean | undefined; reason?: string | undefined; message?: string | undefined; missingTables?: string[] | undefined }>;
-  policy(): Promise<ChatArchivePolicy>;
-  ensureScopeCapture(scopeId: string): Promise<{ changed: boolean; previous: ChatArchivePolicy; policy: ChatArchivePolicy }>;
   groups(scopeId: string, since?: Date): Promise<PluginConsoleArchivedGroup[]>;
   group(scopeId: string, chatId: string): Promise<{ chatId: string; displayName: string } | undefined>;
   exportChatSet(input: Omit<PluginChatArchiveExportInput, 'actorWid' | 'skipAuthorization'>): Promise<ChatArchiveExportDocumentSet>;

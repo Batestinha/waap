@@ -74,18 +74,17 @@ export function accessPlaneAvailable(
   plane: RegisteredCommand['metadata']['plane'] | undefined,
   accessPlanes: readonly AccessPlane[]
 ): boolean {
-  const hasBotAdmin = accessPlanes.includes('bot_admin');
   const hasGroupAdmin = accessPlanes.includes('group_admin');
   const hasGroupMember = hasGroupAdmin || accessPlanes.includes('group_member');
   switch (required) {
     case 'bot_admin':
-      return hasBotAdmin;
+      return false;
     case 'group_admin':
       return hasGroupAdmin;
     case 'group_member':
       return hasGroupMember;
     case undefined:
-      return plane === 'bot_admin' ? hasBotAdmin : plane === 'group_operation' ? hasGroupMember : true;
+      return plane === 'bot_admin' ? false : plane === 'group_operation' ? hasGroupMember : true;
   }
 }
 
@@ -97,12 +96,7 @@ export function requiredPrincipalAvailable(
   if (!required) {
     return true;
   }
-  const available = new Set(principals);
-  if (accessPlanes.includes('bot_admin')) {
-    available.add('bot_admin');
-  }
-  const choices = Array.isArray(required) ? required : [required];
-  return choices.some((principal) => available.has(principal));
+  return false;
 }
 
 export function botCapabilitiesSatisfy(

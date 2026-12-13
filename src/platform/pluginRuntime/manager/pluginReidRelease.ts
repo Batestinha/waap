@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { digest, type DatabaseAccount, type DatabaseMove, type Tx } from './communityAdminMigration';
+import { digest, type DatabaseAccount, type DatabaseMove, type Tx } from './databaseMoves';
 import {
   PLUGIN_REIDS, backward, finishDatabaseMoves, forward, occupiedTargets, reidDatabaseMoves, renameStoredIds
 } from './pluginReidMigration';

@@ -9,16 +9,12 @@ export const PRIVATE_MESSAGE_CONTROL_PREFIX = 'runtime.transport.privateMessageS
 export const TRAFFIC_LIMIT_CONTROL_PREFIX = 'runtime.transport.trafficLimits.';
 const limitIds = (policy: 'groupControlGovernor' | 'privateMessageSafety', keys: readonly string[]) =>
   keys.flatMap((key) => ['max', 'min'].map((end) => `${TRAFFIC_LIMIT_CONTROL_PREFIX}${policy}.${key}.${end}`));
-const LIMITS_DESCRIPTION = 'How far each setting above may go for this account. Beyond the defaults, WABP may use WhatsApp faster than a person would; every change asks first.';
-export const READ_RECEIPT_CONTROL_IDS = [
-  'runtime.transport.readReceipts.groups',
-  'runtime.transport.readReceipts.privateChats'
-] as const;
+const LIMITS_DESCRIPTION = 'How far each setting above may go for all bots. Beyond the defaults, WABP may use WhatsApp faster than a person would; every change asks first.';
 export const NATIVE_CONTROL_IDS = NATIVE_CONTROL_TYPES.map((type) => 'runtime.transport.nativeControls.' + type);
 export const TRAFFIC_PRESETS = [
   { id: 'standard', label: 'Standard', description: 'The platform defaults: a lookup every 5 seconds, a group change every 10 seconds, a group message every 6 seconds and a private message every 3 seconds in the long run, with small bursts; a new person who never wrote every 90 minutes. After a WhatsApp rate limit, everything pauses 5 minutes, doubling up to an hour.', multiplier: 1 },
   { id: 'cautious', label: 'Cautious', description: 'Twice the waits and smaller bursts: a group change every 20 seconds, a group message every 12 seconds, a new person every 3 hours, and longer pauses after rate limits.', multiplier: 2 },
-  { id: 'extra-cautious', label: 'Extra cautious', description: 'Four times the waits and the smallest bursts: a group change every 40 seconds, a new person every 6 hours, and the longest pauses. Useful when this account repeatedly encounters rate limits or was restricted.', multiplier: 4 }
+  { id: 'extra-cautious', label: 'Extra cautious', description: 'Four times the waits and the smallest bursts: a group change every 40 seconds, a new person every 6 hours, and the longest pauses. Useful when bots repeatedly encounter rate limits.', multiplier: 4 }
 ].map(({ multiplier, ...preset }) => ({
   ...preset,
   values: Object.fromEntries(Object.entries(DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY)
@@ -43,8 +39,6 @@ export function trafficPresetPrivatePolicy(id: string): PrivateMessageSafetyPoli
 
 export const TRAFFIC_CONTROL_LAYOUT = {
   groups: [
-    { title: 'Read receipts', ids: [...READ_RECEIPT_CONTROL_IDS] },
-    { title: 'Native WhatsApp controls', ids: NATIVE_CONTROL_IDS },
     { title: 'Lookups and group changes', ids: ['readSpacingMs', 'lookupIntervalMs', 'lookupBurst', 'mutationSpacingMs', 'changeIntervalMs', 'changeBurst',
       'contactSaveIntervalMs', 'contactSaveBurst', 'createSpacingMs', 'createIntervalMs', 'createBurst', 'baseCooldownMs'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
     { title: 'Downloads, read receipts and typing', ids: ['mediaIntervalMs', 'mediaBurst', 'receiptIntervalMs', 'receiptBurst', 'presenceIntervalMs',

@@ -4,7 +4,7 @@
  * and keep the former ID, as do the calendar UIDs inside Event Manager's own database.
  */
 import { Prisma } from '@prisma/client';
-import { finishDatabaseMoves, type DatabaseAccount, type DatabaseMove, type Tx } from './communityAdminMigration';
+import { finishDatabaseMoves, type DatabaseAccount, type DatabaseMove, type Tx } from './databaseMoves';
 import { pluginDatabaseDirectory } from '../runtime/pluginDatabase';
 import { lstat } from 'node:fs/promises';
 
@@ -48,11 +48,11 @@ const idColumns: ReadonlyArray<readonly [table: string, column: string]> = [
 ];
 
 /**
- * Text and JSON that embed plugin IDs: role and permission names, saved bot texts (both the setting key and the message
+ * Text and JSON that embed plugin IDs: saved bot texts (both the setting key and the message
  * keys inside it), and outbox dedupe keys. Missing a dedupe key would let a plugin send an old announcement again.
  */
 const textColumns: ReadonlyArray<readonly [table: string, column: string, json: boolean]> = [
-  ['Role', 'name', false], ['Permission', 'action', false], ['OutboxMessage', 'dedupeKey', false],
+  ['OutboxMessage', 'dedupeKey', false],
   ['RuntimeSetting', 'key', false], ['RuntimeSetting', 'valueJson', true], ['BotSetting', 'valueJson', true],
   ['PluginInstance', 'configJson', true], ['PluginIdentityConfig', 'configJson', true],
   ['LanguagePackInstallation', 'catalogsJson', true], ['LanguagePackInstallation', 'sourceCatalogsJson', true],
@@ -97,8 +97,6 @@ export async function occupiedTargets(tx: Tx, map: RenameMap): Promise<string[]>
       const rows = await tx.$queryRaw<unknown[]>`SELECT 1 FROM ${name(table)} WHERE ${name(column)} = ${to} LIMIT 1`;
       if (rows.length) found.push(`${table}:${to}`);
     }
-    const roles = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "Role" WHERE starts_with(name, ${`${to}:`}) LIMIT 1`;
-    if (roles.length) found.push(`Role:${to}`);
   }
   return found;
 }

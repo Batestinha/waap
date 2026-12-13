@@ -1,320 +1,85 @@
-import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { ChatArchiveAccessService } from '../src/platform/chatArchive';
-import { IdentityAddressTestDouble } from './identityAddressTestDouble';
+import { ChatArchiveAccessService } from '../src/platform/chatArchive/chatArchiveAccessService';
+import { archiveMemberReader } from '../src/platform/chatArchive/archiveMemberReader';
 
-describe('ChatArchiveAccessService', () => {
-  it('allows bot admins to read every archived chat', async () => {
-    const db = accessDbHarness();
-    const service = accessService(db);
+const provider = { pluginId: 'vendor.archive', hostContracts: [{ contract: 'host.chat-archive.access.v1', serviceId: 'archive' }] };
+const group = (chatId: string, member: boolean, hidden: boolean | null = false) => ({
+  chatId, participantSyncStatus: 'success', participantsSyncedAt: new Date(), communityMetadata: { isHidden: hidden },
+  chatProfiles: [{ botProfileId: 'profile', directlyAttached: true }], accessRecords: member ? [{ id: 'm' }] : []
+});
 
-    await expect(service.readableChatsForActor('admin@c.us')).resolves.toEqual({
-      kind: 'all',
-      reason: 'bot-admin'
-    });
-  });
+function fixture(groups: ReturnType<typeof group>[], manifests = [provider], enabled = true) {
+  const db = {
+    groupRegistry: { findMany: vi.fn().mockResolvedValueOnce([{ chatId: 'own' }]).mockResolvedValue(groups) },
+    unit: { findMany: vi.fn(async () => [{ id: 'unit', chats: groups }]) },
+    pluginInstance: { findMany: vi.fn(async () => [{ botProfileId: 'profile' }]) }
+  };
+  const query = vi.fn(async () => ({ chatIds: [...groups.map(row => row.chatId), 'outside'] }));
+  const read = archiveMemberReader(db as never, 'binding', manifests, async () => enabled, query);
+  return { db, read, query };
+}
 
-  it('allows current community members to read child group archives by default', async () => {
-    const db = accessDbHarness({
-      memberships: [membership('community@g.us')],
-      communityChildren: [{ chatId: 'child@g.us' }, { chatId: 'retired-child@g.us' }]
-    });
-    const service = accessService(db);
-
-    await expect(service.readableChatsForActor('member@c.us')).resolves.toEqual({
-      kind: 'some',
-      chatIds: ['child@g.us', 'community@g.us', 'retired-child@g.us']
-    });
-    expect(db.groupRegistry.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        enrollmentStatus: { in: [EnrollmentStatus.ENROLLED, EnrollmentStatus.LEFT] }
-      })
-    }));
-    expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ identityId: 'identity-member' })
-    }));
-  });
-
-  it('hides hidden community children unless exact membership is freshly synchronized', async () => {
-    const fresh = new Date();
-    const hiddenChild = {
-      chatId: 'hidden@g.us', parentChatId: 'community@g.us', isHidden: true,
-      participantsSyncedAt: fresh, participantSyncStatus: 'success'
-    };
-    const nonMember = accessService(accessDbHarness({
-      memberships: [membership('community@g.us')],
-      communityChildren: [hiddenChild]
-    }));
-    await expect(nonMember.readableChatsForActor('member@c.us')).resolves.toEqual({
-      kind: 'some', chatIds: ['community@g.us']
-    });
-
-    const member = accessService(accessDbHarness({
-      memberships: [
-        membership('community@g.us'),
-        membership('hidden@g.us', [], {
-          linkedParentChatId: 'community@g.us', isHidden: true,
-          participantsSyncedAt: fresh, participantSyncStatus: 'success'
-        })
-      ],
-      communityChildren: [hiddenChild]
-    }));
-    await expect(member.readableChatsForActor('member@c.us')).resolves.toEqual({
-      kind: 'some', chatIds: ['community@g.us', 'hidden@g.us']
-    });
-  });
-
-  it('can disable community child archive access without removing direct access', async () => {
-    const db = accessDbHarness({
-      memberships: [membership('community@g.us')],
-      communityChildren: [{ chatId: 'child@g.us' }]
-    });
-    const service = accessService(db);
-
-    await expect(service.readableChatsForActor('member@c.us', { communityMemberAccess: false })).resolves.toEqual({
-      kind: 'some',
-      chatIds: ['community@g.us']
-    });
-    expect(db.groupRegistry.findMany).not.toHaveBeenCalled();
-  });
-
-  it('allows community child access for opted-in scopes when global member access is off', async () => {
-    const db = accessDbHarness({
-      memberships: [
-        membership('community@g.us', ['scope-community']),
-        membership('other-community@g.us', ['scope-other'])
-      ],
-      communityChildren: [
-        { chatId: 'child@g.us', parentChatId: 'community@g.us' },
-        { chatId: 'other-child@g.us', parentChatId: 'other-community@g.us' }
-      ]
-    });
-    const service = accessService(db);
-
-    await expect(service.readableChatsForActor('member@c.us', {
-      communityMemberAccess: false,
-      scopePolicies: {
-        'scope-community': { communityMemberAccess: true }
-      }
-    })).resolves.toEqual({
-      kind: 'some',
-      chatIds: ['child@g.us', 'community@g.us', 'other-community@g.us']
-    });
-    expect(db.groupRegistry.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        communityMetadata: {
-          is: {
-            linkedParentChatId: { in: ['community@g.us'] }
-          }
-        }
-      })
+describe('archive membership', () => {
+  it('bounds a provider answer to the authorized unit, active profile and visibility evidence', async () => {
+    const disabled = group('disabled', false);
+    disabled.chatProfiles[0]!.botProfileId = 'other';
+    const ambiguous = group('ambiguous', false);
+    ambiguous.chatProfiles.push({ botProfileId: 'duplicate', directlyAttached: true });
+    const h = fixture([group('own', true), group('shared', false), group('hidden', false, true),
+      group('private', true, true), group('unknown', false, null), ambiguous, disabled]);
+    expect(await h.read(['member'], 'unit')).toEqual(new Set(['own', 'shared', 'private']));
+    expect(h.db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'unit' }) }));
+    expect(h.db.groupRegistry.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ runtimeBindingId: 'binding', standsAside: false, enrollmentStatus: 'ENROLLED' })
     }));
   });
 
-  it('fails closed before authorization queries when the authoritative identity is unavailable', async () => {
-    const db = accessDbHarness({ memberships: [membership('community@g.us')] });
-    const service = new ChatArchiveAccessService(db as never, 'bot-a', 'bot-a', {
-      resolveStableIdentity: vi.fn(async () => {
-        throw new Error('identity unavailable');
-      })
-    });
-
-    await expect(service.readableChatsForActor('unknown@lid')).resolves.toEqual({
-      kind: 'some',
-      chatIds: []
-    });
-    expect(db.identityAccessRecord.findMany).not.toHaveBeenCalled();
-    expect(db.groupRegistry.findMany).not.toHaveBeenCalled();
+  it('denies stale or failed membership checks before consulting the plugin', async () => {
+    const h = fixture([{ ...group('own', true), participantsSyncedAt: new Date(0) },
+      { ...group('hidden', true, true), participantSyncStatus: 'error' }, group('visible', false)]);
+    expect(await h.read(['member'])).toEqual(new Set());
+    expect(h.query).not.toHaveBeenCalled();
   });
 
-  it('keeps a suspended member reading the groups held when the suspension started', async () => {
-    const db = accessDbHarness({
-      memberships: [],
-      registry: [{ id: 'group-hidden', chatId: 'hidden@g.us' }, { id: 'group-main', chatId: 'main@g.us' }]
-    });
-    const service = accessService(db, [{ scopeId: 'scope-a', standing: 'suspended', retainedGroupIds: ['group-hidden', 'group-main'] }]);
-
-    await expect(service.readableChatsForActor('member@c.us')).resolves.toEqual({
-      kind: 'some', chatIds: ['hidden@g.us', 'main@g.us']
-    });
+  it('honors provider exclusions, including for previously visible groups', async () => {
+    const h = fixture([group('own', true), group('restricted', false)]);
+    h.query.mockResolvedValueOnce({ chatIds: ['own'] });
+    expect(await h.read(['member'])).toEqual(new Set(['own']));
+    h.query.mockRejectedValueOnce(Error('unavailable'));
+    expect(await h.read(['member'])).toEqual(new Set());
   });
 
-  it('limits an active suspension to retained chats even if a wider membership still exists', async () => {
-    const db = accessDbHarness({ memberships: [membership('wide@g.us'), membership('outside@g.us')],
-      registry: [{ id: 'retained', chatId: 'held@g.us' }],
-      scopeLinks: [{ scopeId: 'scope-a', groupId: 'retained', chatId: 'held@g.us' }, { scopeId: 'scope-a', groupId: 'wide', chatId: 'wide@g.us' }] });
-    const service = accessService(db, [{ scopeId: 'scope-a', standing: 'suspended', retainedGroupIds: ['retained'] }]);
-    await expect(service.readableChatsForActor('member@c.us')).resolves.toEqual({ kind: 'some', chatIds: ['held@g.us', 'outside@g.us'] });
-  });
-
-  it('hides every chat of a scope from an expelled member, including groups the bot has left', async () => {
-    const db = accessDbHarness({
-      memberships: [membership('left-event@g.us'), membership('other-scope@g.us')],
-      scopeLinks: [{ scopeId: 'scope-a', chatId: 'left-event@g.us' }]
-    });
-    const service = accessService(db, [{ scopeId: 'scope-a', standing: 'expelled', retainedGroupIds: [] }]);
-
-    await expect(service.readableChatsForActor('member@c.us')).resolves.toEqual({
-      kind: 'some', chatIds: ['other-scope@g.us']
-    });
-  });
-
-  it('returns human-readable scopes for the chats the caller can read', async () => {
-    const db = accessDbHarness({
-      memberships: [membership('alpha@g.us'), membership('beta@g.us')],
-      scopedGroups: [
-        scopedGroup('alpha@g.us', [['scope-a', 'Alpha']]),
-        scopedGroup('beta@g.us', [['scope-a', 'Alpha']])
-      ]
-    });
-    const service = accessService(db);
-
-    await expect(service.readableScopesForActor('member@c.us')).resolves.toEqual([
-      { scopeId: 'scope-a', scopeName: 'Alpha', chatIds: ['alpha@g.us', 'beta@g.us'] },
-    ]);
+  it('rejects missing, ambiguous or disabled providers even for a direct member', async () => {
+    for (const h of [fixture([group('own', true)], []), fixture([group('own', true)], [provider, provider]),
+      fixture([group('own', true)], [provider], false)]) {
+      expect(await h.read(['member'])).toEqual(new Set());
+      expect(h.query).not.toHaveBeenCalled();
+    }
   });
 });
 
-function accessService(
-  db: ReturnType<typeof accessDbHarness>,
-  standings: Array<{ scopeId: string; standing: 'suspended' | 'expelled'; retainedGroupIds: string[] }> = []
-): ChatArchiveAccessService {
-  return new ChatArchiveAccessService(db as never, 'bot-a', 'bot-a', new IdentityAddressTestDouble([
-    { wid: 'admin@c.us', identityId: 'identity-admin' },
-    { wid: 'member@c.us', identityId: 'identity-member' }
-  ]), {
-    // What a moderation plugin records through access.restrict: a suspension keeps the groups held
-    // when it started, an expulsion keeps nothing of the scope.
-    confinementsFor: async () => standings.map((standing) => ({
-      scopeId: standing.scopeId,
-      scopeIds: [standing.scopeId],
-      identityId: 'identity-member',
-      allowedGroupIds: standing.standing === 'suspended' ? [...standing.retainedGroupIds] : [],
-      pluginId: 'test.moderation',
-      ref: 'case'
-    }))
+describe('ChatArchiveAccessService', () => {
+  function service(allowedGroupIds: string[], known = true) {
+    const db = {
+      unitChat: { findMany: async () => ['own', 'excluded', 'other'].map(chatId => ({ unitId: 'unit', chatId, unit: { id: 'unit', name: 'Community' } })) },
+      groupRegistry: { findMany: async () => allowedGroupIds.map(id => ({ id, chatId: id })) }
+    };
+    const reader = vi.fn(async () => new Set(['own', 'other']));
+    const identity = { resolveStableIdentity: async () => known ? { identityId: 'id' } : null };
+    const restrictions = { confinementsFor: async () => [{ scopeIds: ['unit'], allowedGroupIds }] };
+    return { reader, access: new ChatArchiveAccessService(db as never, 'account', 'binding', identity as never, restrictions as never, reader) };
+  }
+
+  it('does not grant a privileged bypass or restore groups excluded by the provider', async () => {
+    const { access } = service(['own','excluded']);
+    expect(await access.readableChatsForActor('admin')).toEqual({ kind: 'some', chatIds: ['own'] });
+    expect(await access.canReadChat('admin', 'excluded')).toBe(false);
   });
-}
 
-function accessDbHarness(input: {
-  memberships?: unknown[] | undefined;
-  communityChildren?: Array<{
-    chatId: string;
-    parentChatId?: string;
-    isHidden?: boolean;
-    visibilityObservedAt?: Date;
-    participantsSyncedAt?: Date;
-    participantSyncStatus?: string;
-  }> | undefined;
-  scopedGroups?: Array<ReturnType<typeof scopedGroup>> | undefined;
-  registry?: Array<{ id: string; chatId: string }> | undefined;
-  scopeLinks?: Array<{ scopeId: string; chatId: string; groupId?: string }> | undefined;
-} = {}) {
-  const identities = new Map([
-    ['admin@c.us', { id: 'identity-admin', wid: 'admin@c.us' }],
-    ['member@c.us', { id: 'identity-member', wid: 'member@c.us' }]
-  ]);
-  return {
-    waIdentity: {
-      findUnique: vi.fn(async ({ where }: { where: { wid?: string; id?: string } }) => {
-        if (where.wid) return identities.get(where.wid) ?? null;
-        const identity = [...identities.values()].find((candidate) => candidate.id === where.id);
-        if (!identity) return null;
-        return {
-          ...identity,
-          aliases: [],
-          subowners: identity.id === 'identity-admin' ? [{ status: 'ACTIVE' }] : []
-        };
-      })
-    },
-    waIdentityAlias: {
-      findUnique: vi.fn(async () => null)
-    },
-    whatsAppSession: {
-      findFirst: vi.fn(async () => null)
-    },
-    roleAssignment: {
-      findMany: vi.fn(async () => [])
-    },
-    permissionOverride: {
-      findFirst: vi.fn(async () => null)
-    },
-    identityAccessRecord: {
-      findMany: vi.fn(async (args: { include?: unknown }) => args.include ? input.memberships ?? [] : [])
-    },
-    groupRegistry: {
-      findMany: vi.fn(async (args: {
-        where?: {
-          chatId?: { in?: string[] };
-          communityMetadata?: { is?: { linkedParentChatId?: { in?: string[] } } };
-        };
-        select?: { chatProfiles?: unknown };
-      }) => {
-        const ids = (args.where as { id?: { in?: string[] } } | undefined)?.id?.in;
-        if (ids) {
-          return (input.registry ?? []).filter((group) => ids.includes(group.id)).map((group) => ({ id: group.id, chatId: group.chatId }));
-        }
-        if (args.select?.chatProfiles || args.where?.chatId?.in) {
-          const readableChatIds = args.where?.chatId?.in;
-          return (input.scopedGroups ?? []).filter((group) =>
-            !readableChatIds || readableChatIds.includes(group.chatId));
-        }
-        const parentChatIds = args.where?.communityMetadata?.is?.linkedParentChatId?.in;
-        return (input.communityChildren ?? [])
-          .filter((child) => !parentChatIds || !child.parentChatId || parentChatIds.includes(child.parentChatId))
-          .map((child) => ({
-            chatId: child.chatId,
-            participantsSyncedAt: child.participantsSyncedAt ?? new Date(),
-            participantSyncStatus: child.participantSyncStatus ?? 'success',
-            communityMetadata: {
-              linkedParentChatId: child.parentChatId ?? 'community@g.us',
-              isHidden: child.isHidden ?? false,
-              visibilityObservedAt: child.visibilityObservedAt ?? new Date()
-            }
-          }));
-      })
-    },
-    unitChat: {
-      findMany: vi.fn(async (args: { where: { unitId?: { in: string[] }; chatId?: { in: string[] } } }) => {
-        if (args.where.unitId) return (input.scopeLinks ?? []).filter(link => args.where.unitId!.in.includes(link.scopeId))
-          .map(link => ({ unitId: link.scopeId, chatId: link.chatId }));
-        return (input.scopedGroups ?? []).filter(group => args.where.chatId?.in.includes(group.chatId))
-          .flatMap(group => group.chatProfiles.map(link => ({ chatId: group.chatId, unit: link.botProfile })));
-      })
-    }
-  };
-}
-
-function scopedGroup(chatId: string, scopes: Array<[scopeId: string, scopeName: string]>) {
-  return {
-    chatId,
-    chatProfiles: scopes.map(([scopeId, scopeName]) => ({
-      botProfile: { id: scopeId, name: scopeName }
-    }))
-  };
-}
-
-function membership(chatId: string, scopeIds: string[] = [], evidence?: {
-  linkedParentChatId?: string;
-  isHidden?: boolean;
-  visibilityObservedAt?: Date;
-  participantsSyncedAt?: Date;
-  participantSyncStatus?: string;
-}) {
-  return {
-    id: `access-${chatId}`,
-    group: {
-      id: `group-${chatId}`,
-      chatId,
-      whatsAppAccountId: 'bot-a',
-      participantsSyncedAt: evidence?.participantsSyncedAt ?? null,
-      participantSyncStatus: evidence?.participantSyncStatus ?? null,
-      communityMetadata: evidence ? {
-        linkedParentChatId: evidence.linkedParentChatId ?? null,
-        isHidden: evidence.isHidden ?? null,
-        visibilityObservedAt: evidence.visibilityObservedAt ?? new Date()
-      } : null,
-      chatProfiles: scopeIds.map((scopeId) => ({ botProfileId: scopeId }))
-    }
-  };
-}
+  it('blocks expelled members and unresolved identities', async () => {
+    expect(await service([]).access.canReadChat('member', 'own')).toBe(false);
+    const { access, reader } = service(['own'], false);
+    expect(await access.canReadChat('unknown', 'own')).toBe(false);
+    expect(reader).not.toHaveBeenCalled();
+  });
+});

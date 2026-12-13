@@ -1,6 +1,5 @@
 import type { RegisteredCommand } from './commandRouter';
 import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
-import { DEFAULT_PERMISSION_ACTIONS } from '../../platform/governance/authz/permissions';
 
 export function commandOperationId(command: RegisteredCommand, manifest?: PluginManifest): string {
   const permission = manifest?.operationPermissions?.find(operation => operation.action === command.metadata.permission);
@@ -23,8 +22,7 @@ export function collectCommandOperationProblems(commands: RegisteredCommand[], m
       add(manifest.pluginId, `${manifest.pluginId} ${route} requires a declared route and localized operation description`);
     }
     const action = command.metadata.permission;
-    if (action && !manifest.requiredPermissions.includes(action)
-        && !(DEFAULT_PERMISSION_ACTIONS as readonly string[]).includes(action)) {
+    if (action && !manifest.requiredPermissions.includes(action)) {
       add(manifest.pluginId, `${manifest.pluginId} ${route} uses an undeclared permission ${action}`);
     }
   }

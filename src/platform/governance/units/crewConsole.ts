@@ -5,7 +5,7 @@ import { canaryFixtureChats, chatFixtureStatus, readChatFixtureMarks, type ChatF
 import type { PrivateContextSource } from './privateContextResolver';
 
 type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'unit' | 'identityAccessRecord'
-  | 'privateChatProfile' | 'privateContextChoice' | 'botProfile' | 'waIdentity' | 'pluginInstance' | 'roleAssignment'
+  | 'privateChatProfile' | 'privateContextChoice' | 'botProfile' | 'waIdentity' | 'pluginInstance'
   | 'auditLog' | 'dismantledChat' | 'groupCommunityMetadata' | 'whatsAppAccountContact' | '$queryRaw'>;
 
 const MEMBER_SOURCES = [KnownAccessSourceKind.MANAGED_GROUP_MEMBER, KnownAccessSourceKind.MANAGED_GROUP_ADMIN];
@@ -375,7 +375,6 @@ export interface UnitDetail {
   /** Plugins the unit's profiles turn on, with the profiles that do. */
   plugins: Array<{ pluginId: string; profiles: string[] }>;
   members: { total: number; admins: number; inSeveralChats: number };
-  roles: Array<{ role: string; people: number }>;
 }
 
 /** Bot Profiles console, the Community/Group page: one unit's chats, profiles per crew bot, plugins, members and roles. */
@@ -386,14 +385,12 @@ export async function unitDetail(db: Db, input: { crewId: string; unitId: string
     chats: { select: { chatId: true, origin: true } } } });
   if (!unit) throw new Error('Unknown community or group.');
   const chatIds = unit.chats.map((chat) => chat.chatId);
-  const [groups, memberRows, roles] = await Promise.all([
+  const [groups, memberRows] = await Promise.all([
     db.groupRegistry.findMany({ where: { runtimeBindingId: { in: ids }, chatId: { in: chatIds } }, select: GROUP_ROW_SELECT }),
     chatIds.length ? db.identityAccessRecord.findMany({
       where: { active: true, sourceKind: { in: MEMBER_SOURCES }, runtimeBindingId: { in: ids }, group: { is: { chatId: { in: chatIds } } } },
       select: { identityId: true, sourceKind: true, group: { select: { chatId: true } } }
     }) : [],
-    db.roleAssignment.findMany({ where: { scopeId: unit.id, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
-      select: { identityId: true, role: { select: { name: true } } } })
   ]);
   const membersOf = new Map<string, Set<string>>();
   for (const row of memberRows) if (row.group) {
@@ -435,8 +432,6 @@ export async function unitDetail(db: Db, input: { crewId: string; unitId: string
   const everyone = new Map<string, number>();
   for (const set of membersOf.values()) for (const identityId of set) everyone.set(identityId, (everyone.get(identityId) ?? 0) + 1);
   const admins = new Set(memberRows.filter((row) => row.sourceKind === KnownAccessSourceKind.MANAGED_GROUP_ADMIN).map((row) => row.identityId));
-  const roleCounts = new Map<string, Set<string>>();
-  for (const row of roles) roleCounts.set(row.role.name, (roleCounts.get(row.role.name) ?? new Set<string>()).add(row.identityId));
 
   return {
     unit: { id: unit.id, kind: String(unit.kind) as UnitDetail['unit']['kind'], name: unit.name, rootChatId: unit.rootChatId,
@@ -447,6 +442,5 @@ export async function unitDetail(db: Db, input: { crewId: string; unitId: string
     layout,
     plugins: [...plugins].map(([pluginId, names]) => ({ pluginId, profiles: [...names].sort() })).sort((left, right) => left.pluginId.localeCompare(right.pluginId)),
     members: { total: everyone.size, admins: admins.size, inSeveralChats: [...everyone.values()].filter((count) => count > 1).length },
-    roles: [...roleCounts].map(([role, people]) => ({ role, people: people.size })).sort((left, right) => left.role.localeCompare(right.role))
   };
 }

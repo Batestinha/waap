@@ -1,6 +1,4 @@
-import { ManagementMode } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import type { ReadReceiptPolicy } from '../src/platform/config/configModel';
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 import {
   AccountReadReceiptService,
@@ -9,35 +7,17 @@ import {
 } from '../src/runtime/accountRuntime/readReceiptPolicy';
 
 describe('AccountReadReceiptService', () => {
-  it.each([
-    ['group off', message('group'), { groups: 'none', privateChats: 'all' }, true, true, false],
-    ['group scoped', message('group'), { groups: 'scoped', privateChats: 'all' }, true, true, true],
-    ['group unscoped', message('group'), { groups: 'scoped', privateChats: 'all' }, false, true, false],
-    ['group all', message('group'), { groups: 'all', privateChats: 'none' }, false, false, true],
-    ['private off', message('private'), { groups: 'all', privateChats: 'none' }, true, true, false],
-    ['private scoped member', message('private'), { groups: 'none', privateChats: 'scoped-members' }, true, true, true],
-    ['private non-member', message('private'), { groups: 'none', privateChats: 'scoped-members' }, true, false, false],
-    ['private all', message('private'), { groups: 'none', privateChats: 'all' }, false, false, true]
-  ] as const)(
-    '%s',
-    async (_name, incoming, policy, scopedGroup, scopedMember, expectedMarked) => {
-      const fixture = serviceFixture(policy, scopedGroup, scopedMember);
-
-      await expect(fixture.service.markProcessedMessageRead(candidate(incoming))).resolves.toBe(
-        expectedMarked ? 'marked' : 'ineligible'
-      );
-      expect(fixture.markMessageRead).toHaveBeenCalledTimes(expectedMarked ? 1 : 0);
-      if (expectedMarked) {
-        expect(fixture.markMessageRead).toHaveBeenCalledWith(
-          incoming.id,
-          new Date('2026-10-04T10:11:12.345Z')
-        );
-      }
-    }
-  );
+  it.each(['group', 'private'] as const)('uses the active profile decision for %s', async context => {
+    const fixture = serviceFixture();
+    const incoming = message(context);
+    expect(await fixture.service.markProcessedMessageRead({ message: incoming, sendReceipt: false })).toBe('ineligible');
+    expect(fixture.markMessageRead).not.toHaveBeenCalled();
+    expect(await fixture.service.markProcessedMessageRead(candidate(incoming))).toBe('marked');
+    expect(fixture.markMessageRead).toHaveBeenCalledWith(incoming.id, new Date('2026-10-04T10:11:12.345Z'));
+  });
 
   it('never marks outgoing messages', async () => {
-    const fixture = serviceFixture({ groups: 'all', privateChats: 'all' }, true, true);
+    const fixture = serviceFixture();
     const outgoing = message('private', { fromMe: true });
 
     await expect(fixture.service.markProcessedMessageRead(candidate(outgoing))).resolves.toBe('ineligible');
@@ -45,7 +25,7 @@ describe('AccountReadReceiptService', () => {
   });
 
   it('logs failures without rejecting or retrying', async () => {
-    const fixture = serviceFixture({ groups: 'all', privateChats: 'all' }, true, true);
+    const fixture = serviceFixture();
     fixture.markMessageRead.mockRejectedValue(new Error('receipt failed'));
 
     await expect(fixture.service.markProcessedMessageRead(candidate(message('group')))).resolves.toBe('failed');
@@ -57,7 +37,7 @@ describe('AccountReadReceiptService', () => {
   });
 
   it('warns only once when the transport capability is unavailable', async () => {
-    const fixture = serviceFixture({ groups: 'all', privateChats: 'all' }, true, true, false);
+    const fixture = serviceFixture(false);
 
     await expect(fixture.service.markProcessedMessageRead(candidate(message('group')))).resolves.toBe('unsupported');
     await expect(fixture.service.markProcessedMessageRead(candidate(message('private')))).resolves.toBe('unsupported');
@@ -92,26 +72,10 @@ describe('markReadAfterAdmission', () => {
   });
 });
 
-function serviceFixture(
-  policy: ReadReceiptPolicy,
-  scopedGroup: boolean,
-  scopedMember: boolean,
-  capability = true
-) {
+function serviceFixture(capability = true) {
   const markMessageRead = vi.fn(async () => undefined);
   const warn = vi.fn();
   const service = new AccountReadReceiptService({
-    runtimeConfig: {
-      cachedReadReceiptPolicy: vi.fn(async () => policy)
-    },
-    identityAccess: {
-      hasCurrentScopedGroupMembershipForIdentity: vi.fn(async () => scopedMember)
-    },
-    scopeResolver: {
-      resolveGroupScopes: vi.fn(async () => scopedGroup
-        ? [{ scopeId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: ManagementMode.MANAGE }]
-        : [])
-    },
     transport: capability ? { markMessageRead } : {},
     logger: { warn } as never,
     now: () => new Date('2026-10-04T10:11:12.345Z')
@@ -122,7 +86,7 @@ function serviceFixture(
 function candidate(incoming: NormalizedMessage): ReadReceiptCandidate {
   return {
     message: incoming,
-    actorIdentityId: 'identity-1'
+    sendReceipt: true
   };
 }
 

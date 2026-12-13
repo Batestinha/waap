@@ -13,7 +13,6 @@ export function createPluginOperatorCapabilities(input: {
   manifest: PluginManifest;
   scopeResolver: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'>;
   archive: Pick<ChatArchiveExportService, 'exportChat' | 'exportChatSet'>;
-  archivePolicy?: (() => Promise<import('../../chatArchive/chatArchiveService').ChatArchivePolicy>) | undefined;
   canReadArchive?: ((recipientWid: string, chatId: string) => Promise<boolean>) | undefined;
   actions: Pick<PluginActionExecutor, 'executeMany'>;
   transport: PluginOperatorCapabilities['transport'];
@@ -47,7 +46,7 @@ export function createPluginOperatorCapabilities(input: {
     if (!(await resolveCoveredGroup(request.scopeId, request.chatId))) {
       throw Object.assign(new Error('Archive chat is not covered by the selected scope.'), { statusCode: 403 });
     }
-    return { scopeId: request.scopeId, policy: await input.archivePolicy?.(), actorWid: request.actorWid, chatId: request.chatId, format: request.format,
+    return { scopeId: request.scopeId, actorWid: request.actorWid, chatId: request.chatId, format: request.format,
       since: request.since, until: request.until, overflowStrategy: request.overflowStrategy,
       maxBytes: Math.min(request.maxBytes ?? OUTBOUND_DOCUMENT_MAX_BYTES, OUTBOUND_DOCUMENT_MAX_BYTES),
       skipAuthorization: false };

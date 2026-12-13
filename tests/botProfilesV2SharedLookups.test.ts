@@ -6,9 +6,7 @@ import { PluginScopeSettings } from '../src/platform/governance/units/pluginScop
 import { withScopeClockContext } from '../src/platform/governance/scopes/scopeClockContext';
 import { ScopeClockService } from '../src/platform/governance/scopes/scopeClock';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
-import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
 import { AccessRestrictionService } from '../src/platform/governance/access/accessRestrictionService';
-import { PermissionSuspensionService } from '../src/platform/governance/permissions/permissionSuspensionService';
 import { PluginScopeResolver } from '../src/platform/pluginRuntime/runtime/pluginScopeResolver';
 import { chatArchiveScopeName } from '../src/platform/chatArchive/chatArchiveNotice';
 import { createPluginConsoleContext } from '../src/platform/operatorConsole/pluginConsoleContext';
@@ -186,16 +184,6 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
     await expect(resolveAssistantScopeLocality(fakeDb({ v2: false }) as never, 'walking', 'acct-b')).resolves.toBe('any');
   });
 
-  it('finds the unit for role and permission grants, whichever bot set it up', async () => {
-    const db = fakeDb({ v2: true });
-    const permissions = new PermissionManager(db as never, { record: async () => undefined }, 'acct-b', 'bind-b');
-    const reconcile = (scopeId: string) => permissions.reconcileAllows({ actorWid: 'operator@c.us', action: 'acme.moderation.post', scopeId, identityIds: [] });
-    await expect(reconcile('walking')).resolves.toMatchObject({ ok: true, scopeId: 'walking', scopeName: 'Walking club' });
-    await expect(reconcile('unit-0123abcd')).resolves.toMatchObject({ ok: true, scopeId: 'unit-0123abcd', scopeName: 'Choir' });
-    await expect(reconcile('global-b')).resolves.toMatchObject({ ok: true, scopeId: 'global-b' });
-    await expect(reconcile('global-a')).resolves.toEqual({ ok: false, reason: 'scope-not-found', scopeId: 'global-a' });
-  });
-
   it('records access restrictions in the unit, its chats as this bot registered them', async () => {
     const db = fakeDb({ v2: true });
     const restrictions = new AccessRestrictionService(db as never, 'acct-b', 'bind-b');
@@ -211,24 +199,6 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
     await expect(restrict('global-a', [])).rejects.toThrow('not part of this WhatsApp account');
   });
 
-  it("records permission suspensions in the unit for the plugins of this bot's profile there", async () => {
-    const db = fakeDb({ v2: true });
-    const suspensions = new PermissionSuspensionService({
-      manifests: () => [{ pluginId: 'acme.moderation', name: 'Moderation', requiredPermissions: ['acme.moderation.post'] }],
-      ownerIdentityId: async () => 'owner'
-    }, db as never, 'acct-b', 'bind-b');
-    const suspend = (scopeId: string) => suspensions.suspend({ pluginId: 'acme.moderation', scopeId, identityId: 'member',
-      ref: `case-${scopeId}`, permissions: ['acme.moderation.post'], reason: 'spam' });
-    await expect(suspend('walking')).resolves.toBe('recorded');
-    await expect(suspend('unit-0123abcd')).resolves.toBe('recorded');
-    expect(db.permissionSuspension.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ scopeId: 'unit-0123abcd', permissions: ['acme.moderation.post'] }) }));
-    expect(db.pluginInstance.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { enabled: true, botProfileId: 'walking' } }));
-    // Nothing of acme.moderation is on where B acts in no chat, and another bot's own level is no scope for B.
-    await expect(suspend('unit-elsewhere')).rejects.toThrow('not enabled here');
-    await expect(suspend('global-a')).rejects.toThrow('not part of this WhatsApp account');
-  });
-
   it('names the archive workspace by its unit', async () => {
     const db = fakeDb({ v2: true });
     await expect(chatArchiveScopeName(db as never, 'acct-b', 'walking')).resolves.toBe('Walking club');
@@ -239,6 +209,7 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
   it('opens plugin console operations on a shared profile and on a unit', async () => {
     const db = fakeDb({ v2: true });
     const { context, close } = createPluginConsoleContext({ db: db as never,
+      tool: { target: 'group', profileId: 'walking', targetId: 'choir@g.us', domainId: 'unit-0123abcd' },
       manifest: { pluginId: 'acme.moderation', databases: [] } as never,
       declaration: { operationId: 'acme.moderation.read', authorization: 'operator', access: 'read' } as never,
       runtime: { runtimeBindingId: 'bind-b', whatsAppAccountId: 'acct-b' }, databaseRoot: tmpdir(), publicOrigin: 'https://console.example.test',
@@ -250,7 +221,7 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
       await expect(context.scopes.lineage('unit-0123abcd')).resolves.toEqual(['unit-0123abcd']);
       await expect(context.scopes.descendants('walking')).resolves.toEqual(['walking']);
       // A unit that is no profile keeps the time of the profile B uses there.
-      await expect(context.clockFor('unit-0123abcd')).resolves.toMatchObject({ scopeId: 'unit-0123abcd', timezone: 'Europe/Lisbon' });
+      await expect(context.clockFor('unit-0123abcd')).resolves.toMatchObject({ scopeId: 'walking', timezone: 'Europe/Lisbon' });
       await expect(context.configuration.enabled('unit-0123abcd')).resolves.toBe(true);
       await expect(context.assertScope('global-a')).rejects.toMatchObject({ statusCode: 404 });
       await expect(context.groups.communityForScope('global-a')).rejects.toMatchObject({ statusCode: 404 });

@@ -1,8 +1,8 @@
 import { nativeContentSchema, type NativeContent } from '../whatsappControls/nativeContent';
 import { publicMessageText } from './chatArchiveMessagePreview';
 import type { ArchivedStickerMessage } from './archivedStickerSend';
-import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
-export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchivePolicy, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
+import { ChatArchiveSkipReason, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
+export { type ChatArchiveSkipReason, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 import { createHash, randomUUID } from 'node:crypto';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, BotProfileKind, type PrismaClient, type BotProfile } from '@prisma/client';
@@ -65,10 +65,7 @@ export interface ChatArchiveMessageOptions {
   chatDisplayName?: string | undefined;
   groupId?: string | undefined;
   receivedAt?: Date | undefined;
-  expiresAt?: Date | undefined;
-  retentionDays?: number | undefined;
   language?: string | undefined;
-  allowUnmanagedGroupChats?: boolean | undefined;
   downloadMedia?: ((messageId: string) => Promise<DownloadedMedia | null>) | undefined;
   downloadProfilePicture?: ((wid: string) => Promise<DownloadedMedia | null>) | undefined;
 }
@@ -475,7 +472,6 @@ export interface ChatArchiveReplayOptions {
   chatDisplayName?: string | undefined;
   syncHistory?: boolean | undefined;
   syncWaitMs?: number | undefined;
-  allowUnmanagedGroupChats?: boolean | undefined;
 }
 
 
@@ -502,12 +498,10 @@ const GROUP_HISTORY_DELETE_TYPES = ['message_deleted', 'revoked'];
 const GROUP_HISTORY_DISAPPEARING_TYPES = [
   'disappearing', 'disappearing_message', 'disappearing_messages', 'disappearing_mode', 'ephemeral_setting', 'ephemeral_setting_change'
 ];
-const MEDIA_BULKY_THRESHOLD_BYTES = 5 * 1024 * 1024;
 const MAX_ARCHIVE_AVATAR_BYTES = 2 * 1024 * 1024;
 const ARCHIVE_AVATAR_REFRESH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const ARCHIVE_AVATAR_DOWNLOAD_CONCURRENCY = 4;
 const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
-const BULKY_MEDIA_RETENTION_DAYS = 90;
 const MAX_OBJECT_STATE_RECOVERY_BATCH = 1_000;
 const MISSING_OBJECT_STATE_TARGET_RETRY_MS = 24 * 60 * 60 * 1_000;
 
@@ -533,56 +527,21 @@ export class ChatArchiveService {
 
   async archiveMessageIfEligible(
     message: NormalizedMessage,
-    policy: ChatArchivePolicy = {},
     options: ChatArchiveMessageOptions = {}
   ): Promise<ChatArchiveEligibleWriteResult> {
     if (!await this.sensitiveMessages.sanitize(message)) return skipped(message, 'redacted-message');
-    const archiveAllManagedGroups = policy.archiveAllManagedGroups !== false;
-    const boundScopeIds = uniqueStrings(policy.scopeIds ?? []);
-    if (message.context === 'group' && boundScopeIds.length === 0 && !archiveAllManagedGroups) {
-      return skipped(message, 'unbound-scope');
-    }
-
-    let groupContext: EligibleGroupContext | null = null;
-    let matchedScopeIds: string[] = [];
-    if (message.context === 'group') {
-      const groupResolution = await this.resolveEligibleGroup(message.chatId, {
-        requireManagedGroup: options.allowUnmanagedGroupChats !== true,
-        allowUnknownGroup: options.allowUnmanagedGroupChats === true,
-        requireScope: !archiveAllManagedGroups,
-        boundScopeIds,
-        archiveAllManagedGroups
-      });
-      if (!groupResolution.eligible) {
-        return skipped(message, groupResolution.reason);
-      }
-      groupContext = groupResolution;
-      matchedScopeIds = groupResolution.matchedScopeIds;
-    } else {
-      matchedScopeIds = boundScopeIds.length > 0
-        ? await this.privateChatMatchedScopeIds(boundScopeIds)
-        : [];
-      if (policy.archivePrivateChats === false) {
-        return skipped(message, 'private-chat');
-      }
-    }
-
-    if (
-      message.context === 'group'
-      && message.fromMe
-      && !scopePolicyAllows(policy, matchedScopeIds, 'includeBotMessages')
-    ) {
-      return skipped(message, 'bot-message');
-    }
-    if (!scopePolicyAllows(policy, matchedScopeIds, 'includeCommands') && isCommandBody(message.body)) {
-      return skipped(message, 'command-message');
-    }
-
+    const group = message.context === 'group' ? await this.db.groupRegistry.findUnique({
+      where: this.groupChatWhere(message.chatId),
+      select: { id: true, chatId: true, displayName: true, chatProfiles: { select: { botProfileId: true } } }
+    }) : null;
+    const groupContext = group ? {
+      groupId: group.id, displayName: archiveChatDisplayName(group.displayName, group.chatId),
+      scopeIds: uniqueStrings(group.chatProfiles.map(link => link.botProfileId))
+    } : undefined;
     const result = await this.archiveMessage(message, {
       ...options,
       groupId: groupContext?.groupId,
       chatDisplayName: options.chatDisplayName ?? groupContext?.displayName ?? privateChatDisplayName(message),
-      retentionDays: policy.retentionDays
     });
     return result.archived
       ? {
@@ -596,7 +555,6 @@ export class ChatArchiveService {
   async replayChatHistoryIfEligible(
     transport: TransportAdapter,
     chatId: string,
-    policy: ChatArchivePolicy = {},
     options: ChatArchiveReplayOptions = {}
   ): Promise<ChatArchiveReplayResult> {
     const replayLimit = normalizeReplayLimit(options.limit);
@@ -652,9 +610,8 @@ export class ChatArchiveService {
         continue;
       }
       considered += 1;
-      const result = await this.archiveMessageIfEligible(message, policy, {
+      const result = await this.archiveMessageIfEligible(message, {
         chatDisplayName: options.chatDisplayName,
-        allowUnmanagedGroupChats: options.allowUnmanagedGroupChats,
         downloadMedia: (messageId) => transport.downloadMedia(messageId),
         ...(transport.downloadProfilePicture
           ? { downloadProfilePicture: (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null) }
@@ -956,7 +913,7 @@ export class ChatArchiveService {
     const bodyText = archiveBodyText(message);
     const searchText = archiveSearchText(message, bodyText);
 
-    const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
+
     const groupId = options.groupId ?? (message.context === 'group' ? await this.resolveGroupId(message.chatId) : undefined);
     const context = toPrismaChatContext(message.context);
     const mentions = normalizedArchiveMentions(message.mentions);
@@ -1200,7 +1157,7 @@ export class ChatArchiveService {
             }, select: { reactedAt: true, removed: true } });
             if (previous && (previous.reactedAt > reactedAt || (+previous.reactedAt === +reactedAt && previous.removed && !message.reaction.removed))) {
               return { archived: true as const, waMessageId: waMessage.id, chatId: message.chatId,
-                archiveDisposition: archiveMetadata.disposition, ...(expiresAt ? { expiresAt } : {}) };
+                archiveDisposition: archiveMetadata.disposition };
             }
           }
           await tx.waMessageReaction.deleteMany({
@@ -1231,7 +1188,6 @@ export class ChatArchiveService {
             waMessageId: waMessage.id,
             chatId: message.chatId,
             archiveDisposition: archiveMetadata.disposition,
-            ...(expiresAt ? { expiresAt } : {})
           };
         }
 
@@ -1271,7 +1227,6 @@ export class ChatArchiveService {
             waMessageId: waMessage.id,
             chatId: message.chatId,
             archiveDisposition: archiveMetadata.disposition,
-            ...(expiresAt ? { expiresAt } : {})
           };
         }
 
@@ -1291,7 +1246,6 @@ export class ChatArchiveService {
             bodyLength: Array.from(mergedBodyText).length,
             ...nativeData,
             ...(options.language ? { language: options.language } : {}),
-            ...(expiresAt ? { expiresAt } : {})
           },
           update: {
             runtimeBindingId: this.runtimeBindingId,
@@ -1305,7 +1259,7 @@ export class ChatArchiveService {
             bodyLength: Array.from(mergedBodyText).length,
             ...nativeData,
             language: options.language ?? existingMessage?.searchDocument?.language ?? null,
-            expiresAt: expiresAt ?? existingMessage?.searchDocument?.expiresAt ?? null,
+            expiresAt: null,
             redactedAt: null,
             storedAt: new Date()
           },
@@ -1352,7 +1306,7 @@ export class ChatArchiveService {
                   sha256: plan.sha256 ?? null,
                   storageKey: storageKeyByPlanId.get(plan.id) ?? null,
                   retentionClass: plan.retentionClass,
-                  expiresAt: plan.expiresAt ?? null,
+                  expiresAt: null,
                   ...(plan.storedAt ? { storedAt: plan.storedAt } : {})
                 }
               });
@@ -1366,7 +1320,6 @@ export class ChatArchiveService {
           searchDocumentId: document.id,
           chatId: message.chatId,
           archiveDisposition: archiveMetadata.disposition,
-          ...(expiresAt ? { expiresAt } : {})
         };
       });
       const retainedKeys = new Set(writtenStorageKeys);
@@ -2671,84 +2624,6 @@ export class ChatArchiveService {
     };
   }
 
-  async pruneExpired(now: Date = new Date(), limit: number = 1000): Promise<number> {
-    const expired = await this.db.waMessageSearchDocument.findMany({
-      where: {
-        runtimeBindingId: this.runtimeBindingId,
-        expiresAt: {
-          lte: now
-        }
-      },
-      select: {
-        id: true,
-        waMessageId: true,
-        message: { select: { waMsgId: true } }
-      },
-      take: clampPositiveInt(limit, 1000, 5000)
-    });
-    let deletedSearchDocuments = 0;
-    if (expired.length > 0) {
-      const expiredMessageIds = expired.map((row) => row.waMessageId);
-      const expiredWaMsgIds = expired.map((row) => row.message.waMsgId);
-      await this.deleteArchiveShadowsInMessageBatches(expiredWaMsgIds);
-      const redacted = await this.db.$transaction(async (tx) => {
-        await tx.waObjectStateEvent.deleteMany({
-          where: {
-            runtimeBindingId: this.runtimeBindingId,
-            targetWaMessageId: { in: expiredMessageIds }
-          }
-        });
-        await tx.waMessage.updateMany({
-          where: {
-            runtimeBindingId: this.runtimeBindingId,
-            id: { in: expiredMessageIds }
-          },
-          data: { payloadJson: Prisma.DbNull }
-        });
-        await tx.waMessageMention.deleteMany({
-          where: {
-            searchDocumentId: { in: expired.map((row) => row.id) }
-          }
-        });
-        await tx.waMessageReply.deleteMany({
-          where: { waMessageId: { in: expiredMessageIds } }
-        });
-        await tx.waMessageReaction.deleteMany({
-          where: {
-            OR: [
-              { sourceWaMessageId: { in: expiredMessageIds } },
-              {
-                runtimeBindingId: this.runtimeBindingId,
-                targetWaMsgId: { in: expiredWaMsgIds }
-              }
-            ]
-          }
-        });
-        return tx.waMessageSearchDocument.updateMany({
-          where: {
-            id: { in: expired.map((row) => row.id) }
-          },
-          data: {
-            bodyText: '',
-            searchText: '',
-            bodyLength: 0,
-            nativeContentJson: Prisma.DbNull,
-            redactedAt: now
-          }
-        });
-      });
-      deletedSearchDocuments = redacted.count;
-    }
-    const mediaPruned = await this.pruneExpiredMedia(now, limit);
-    return deletedSearchDocuments + mediaPruned;
-  }
-
-  private async deleteArchiveShadowsInMessageBatches(messageIds: string[]): Promise<void> {
-    for (let offset = 0; offset < messageIds.length; offset += 1000) {
-      await this.deleteArchiveShadows({ messageIds: messageIds.slice(offset, offset + 1000) });
-    }
-  }
-
   private async deleteArchiveShadows(
     input: { messageIds?: string[] | undefined; chatIds?: string[] | undefined }
   ): Promise<void> {
@@ -3274,142 +3149,12 @@ export class ChatArchiveService {
       }];
     }
 
-    const expiresAt = resolveMediaExpiresAt(message.timestamp, sizeBytes);
     return [{
       id: randomUUID(),
       ...media,
-      retentionClass: expiresAt ? 'BULKY_90_DAYS' : 'INDEFINITE',
-      ...(expiresAt ? { expiresAt } : {}),
+      retentionClass: 'INDEFINITE',
       buffer: downloaded.buffer
     }];
-  }
-
-  private async pruneExpiredMedia(now: Date, limit: number): Promise<number> {
-    const expired = await this.db.waMessageMedia.findMany({
-      where: {
-        runtimeBindingId: this.runtimeBindingId,
-        redactedAt: null,
-        storageKey: { not: null },
-        expiresAt: { lte: now }
-      },
-      select: {
-        id: true,
-        storageKey: true
-      },
-      take: clampPositiveInt(limit, 1000, 5000)
-    });
-    if (expired.length === 0) {
-      return 0;
-    }
-    await this.db.waMessageMedia.updateMany({
-      where: {
-        id: { in: expired.map((row) => row.id) }
-      },
-      data: {
-        storageKey: null,
-        redactedAt: now
-      }
-    });
-    await Promise.all(expired.flatMap((row) => row.storageKey ? [this.mediaStore.delete(row.storageKey)] : []));
-    return expired.length;
-  }
-
-  private async resolveEligibleGroup(
-    chatId: string,
-    options: {
-      requireManagedGroup: boolean;
-      allowUnknownGroup?: boolean | undefined;
-      requireScope: boolean;
-      boundScopeIds: string[];
-      archiveAllManagedGroups?: boolean | undefined;
-    }
-  ): Promise<EligibleGroupResolution> {
-    const group = await this.db.groupRegistry.findUnique({
-      where: this.groupChatWhere(chatId),
-      select: {
-        id: true,
-        chatId: true,
-        displayName: true,
-        enrollmentStatus: true,
-        communityMetadata: {
-          select: {
-            linkedParentChatId: true,
-            isCommunity: true
-          }
-        },
-        chatProfiles: {
-          select: {
-            botProfileId: true
-          }
-        }
-      }
-    });
-    if (options.requireManagedGroup && (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED)) {
-      return { eligible: false, reason: 'unmanaged-group' };
-    }
-    if (!group) {
-      if (options.allowUnknownGroup === true) {
-        return {
-          eligible: true,
-          scopeIds: [],
-          matchedScopeIds: []
-        };
-      }
-      return { eligible: false, reason: 'unbound-scope' };
-    }
-    if (await this.isCommunityRootGroup(group.chatId, group.communityMetadata)) {
-      return { eligible: false, reason: 'community-root-group' };
-    }
-    const groupScopeIds = uniqueStrings(group.chatProfiles.map((scope) => scope.botProfileId));
-    if (options.requireScope && groupScopeIds.length === 0) {
-      return { eligible: false, reason: 'unmanaged-group' };
-    }
-    const directlyMatchedScopeIds = orderedIntersection(groupScopeIds, options.boundScopeIds);
-    if (directlyMatchedScopeIds.length > 0) {
-      const displayName = archiveChatDisplayName(group.displayName, group.chatId);
-      return {
-        eligible: true,
-        groupId: group.id,
-        ...(displayName ? { displayName } : {}),
-        scopeIds: groupScopeIds,
-        matchedScopeIds: directlyMatchedScopeIds
-      };
-    }
-    const effectiveScopeIds = groupScopeIds.length > 0 ? await this.resolveEffectiveScopeIds(groupScopeIds) : [];
-    const matchedScopeIds = orderedIntersection(effectiveScopeIds, options.boundScopeIds);
-    if (matchedScopeIds.length === 0) {
-      if (options.archiveAllManagedGroups) {
-        const displayName = archiveChatDisplayName(group.displayName, group.chatId);
-        return {
-          eligible: true,
-          groupId: group.id,
-          ...(displayName ? { displayName } : {}),
-          scopeIds: effectiveScopeIds,
-          matchedScopeIds: effectiveScopeIds
-        };
-      }
-      return { eligible: false, reason: 'unbound-scope' };
-    }
-    const displayName = archiveChatDisplayName(group.displayName, group.chatId);
-    return {
-      eligible: true,
-      groupId: group.id,
-      ...(displayName ? { displayName } : {}),
-      scopeIds: effectiveScopeIds,
-      matchedScopeIds
-    };
-  }
-
-  private async privateChatMatchedScopeIds(boundScopeIds: string[]): Promise<string[]> {
-    const globalScopes = await this.db.botProfile.findMany({
-      where: {
-        id: { in: boundScopeIds },
-        whatsAppAccountId: this.whatsAppAccountId,
-        kind: BotProfileKind.GLOBAL
-      },
-      select: { id: true }
-    });
-    return orderedIntersection(globalScopes.map((scope) => scope.id), boundScopeIds);
   }
 
   private async resolveEffectiveScopeIds(scopeIds: string[]): Promise<string[]> {
@@ -3863,21 +3608,6 @@ interface GroupCommunityMetadataShape {
   isCommunity?: boolean | null | undefined;
 }
 
-interface EligibleGroupContext {
-  eligible: true;
-  groupId?: string | undefined;
-  displayName?: string | undefined;
-  scopeIds: string[];
-  matchedScopeIds: string[];
-}
-
-type EligibleGroupResolution =
-  | EligibleGroupContext
-  | {
-      eligible: false;
-      reason: Extract<ChatArchiveSkipReason, 'community-root-group' | 'unmanaged-group' | 'unbound-scope'>;
-    };
-
 type SearchChatIdFilter =
   | { kind: 'all' }
   | { kind: 'some'; chatIds: string[] }
@@ -3909,7 +3639,7 @@ interface ArchiveMediaPlan {
   mimeType?: string | undefined;
   sizeBytes?: number | undefined;
   sha256?: string | undefined;
-  retentionClass: 'INDEFINITE' | 'BULKY_90_DAYS' | 'METADATA_ONLY';
+  retentionClass: 'INDEFINITE' | 'METADATA_ONLY';
   expiresAt?: Date | undefined;
   storedAt?: Date | undefined;
   buffer?: Buffer | undefined;
@@ -3945,15 +3675,13 @@ function mediaPlansFromFiles(
       });
       continue;
     }
-    const expiresAt = resolveMediaExpiresAt(timestamp, file.buffer.length);
     plans.push({
       id: randomUUID(),
       ...(filename ? { filename } : {}),
       mimeType: file.mimeType,
       sizeBytes: file.buffer.length,
       sha256: createHash('sha256').update(file.buffer).digest('hex'),
-      retentionClass: expiresAt ? 'BULKY_90_DAYS' : 'INDEFINITE',
-      ...(expiresAt ? { expiresAt } : {}),
+      retentionClass: 'INDEFINITE',
       storedAt,
       buffer: file.buffer
     });
@@ -5003,15 +4731,6 @@ function metadataOnlyMediaPlan(metadata: NonNullable<NormalizedMessage['media']>
   };
 }
 
-function resolveMediaExpiresAt(timestamp: Date, sizeBytes: number): Date | undefined {
-  if (sizeBytes < MEDIA_BULKY_THRESHOLD_BYTES) {
-    return undefined;
-  }
-  const expiresAt = new Date(timestamp);
-  expiresAt.setUTCDate(expiresAt.getUTCDate() + BULKY_MEDIA_RETENTION_DAYS);
-  return expiresAt;
-}
-
 function sanitizeFilename(value: string): string {
   return value.trim().replace(/[/\\\0]+/g, '_').replace(/^\.+/, '') || 'media.bin';
 }
@@ -5126,19 +4845,6 @@ function anonymizedPollState(state: ChatArchivePollState): ChatArchivePollState 
       voterWids: []
     }))
   };
-}
-
-function isCommandBody(value: string): boolean {
-  return value.trim().startsWith('/');
-}
-
-function resolveExpiresAt(timestamp: Date, retentionDays: number | undefined): Date | undefined {
-  if (!Number.isInteger(retentionDays) || retentionDays === undefined || retentionDays <= 0) {
-    return undefined;
-  }
-  const expiresAt = new Date(timestamp);
-  expiresAt.setUTCDate(expiresAt.getUTCDate() + retentionDays);
-  return expiresAt;
 }
 
 function toPrismaChatContext(context: ChatContext): PrismaChatContext {
@@ -5471,15 +5177,6 @@ function uniqueStrings(values: unknown[]): string[] {
 function orderedIntersection(values: string[], selectedValues: string[]): string[] {
   const selected = new Set(selectedValues);
   return uniqueStrings(values.filter((value) => selected.has(value)));
-}
-
-function scopePolicyAllows(
-  policy: ChatArchivePolicy,
-  scopeIds: string[],
-  key: keyof ChatArchiveScopePolicy
-): boolean {
-  const scopePolicies = policy.scopePolicies ?? {};
-  return scopeIds.some((scopeId) => scopePolicies[scopeId]?.[key] === true);
 }
 
 function hashBody(body: string): string {

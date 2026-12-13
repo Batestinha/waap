@@ -124,14 +124,6 @@
       "types": "./dist/host-polls.d.ts",
       "default": "./dist/host-polls.js"
     },
-    "./permission-holders": {
-      "types": "./dist/permission-holders.d.ts",
-      "default": "./dist/permission-holders.js"
-    },
-    "./permission-suspensions": {
-      "types": "./dist/permission-suspensions.d.ts",
-      "default": "./dist/permission-suspensions.js"
-    },
     "./group-lifecycle": {
       "types": "./dist/group-lifecycle.d.ts",
       "default": "./dist/group-lifecycle.js"
@@ -477,12 +469,6 @@
       ],
       "host-polls": [
         "dist/host-polls.d.ts"
-      ],
-      "permission-holders": [
-        "dist/permission-holders.d.ts"
-      ],
-      "permission-suspensions": [
-        "dist/permission-suspensions.d.ts"
       ],
       "group-lifecycle": [
         "dist/group-lifecycle.d.ts"

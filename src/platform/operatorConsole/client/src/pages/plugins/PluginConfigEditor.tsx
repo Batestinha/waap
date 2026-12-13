@@ -25,10 +25,6 @@ export function PluginConfigEditor(props: { inlineIds?: string[]; visibleWhen?: 
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
   const integrations = props.integrations ?? [];
   const integrationControls = new Set(integrations.flatMap(section => section.controlIds));
-  // "Every member may…" switches live with their permission on the Permissions page, nowhere else.
-  const permissionPaths = new Set(pluginControls.filter(row => row.descriptor.ui.builderId === 'generic.operation-permissions.v1')
-    .flatMap(row => asArray(row.descriptor.defaultValue).map(operation => stringValue(asRecord(operation).allowScopeMembersConfigPath)).filter(Boolean)));
-  const permissionToggles = new Set(pluginControls.filter(row => permissionPaths.has(pluginConfigPath(row) ?? '')).map(row => row.descriptor.id));
   // Messages with a Messages page are edited there; only those without one appear beside their feature.
   const ownPage = new Set(pluginSettingsSections(pluginControls.map(row => row.descriptor), props.sections).flatMap(section => section.controlIds));
   const inlineTexts = pluginControls.filter(row => !ownPage.has(row.descriptor.id));
@@ -38,7 +34,7 @@ export function PluginConfigEditor(props: { inlineIds?: string[]; visibleWhen?: 
     controls: pluginControls.map(row => row.descriptor),
     sections: pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(row => row.descriptor), props.sections)
       // The package's sections list every control; a setting an integration owns is shown on the Integrations page only.
-      .map(section => ({ ...section, controlIds: section.controlIds.filter(id => !permissionToggles.has(id) && !integrationControls.has(id)) })).filter(section => section.controlIds.length || hasInlineText(section.id)) });
+      .map(section => ({ ...section, controlIds: section.controlIds.filter(id => !integrationControls.has(id)) })).filter(section => section.controlIds.length || hasInlineText(section.id)) });
   const sections = pages.flatMap(page => page.sections);
   const [search, setSearch] = useState('');
   const phone = useIsPhone();

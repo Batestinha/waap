@@ -11,7 +11,7 @@ import { MAX_CHAT_ARCHIVE_EXPORT_MESSAGES, MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, n
 import { archivedStickerActionLabel, archivedStickerPackActionLabel, decideArchivedSticker, type ArchivedStickerDecision, type ArchivedStickerHost, type ArchivedStickerMessage } from './archivedStickerSend';
 import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema, type ChatArchiveBackendAuthorization, type ChatArchiveWebActor, type ChatArchiveWebChat, type ChatArchiveWebJsonResponse, type ChatArchiveWebMessage, type ChatArchiveWebRequest, type ChatArchiveWebSelection } from './chatArchiveWebContracts';
 import { logger } from '../logging/logger';
-import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
+import type { MemberReader } from './archiveMemberReader';
 import { browserArchivePage } from './chatArchiveBrowserPage';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { confinedScopeGroups } from '../governance/access/accessRestrictionService';
@@ -77,6 +77,7 @@ export class ChatArchiveWebService {
     archive: WebArchiveReader & { forReadBindings?(runtimeBindingIds: readonly string[]): WebArchiveReader };
     exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
     /** The plugin that owns archive scopes (from the declared chat-archive-access host contract); '' = none. */
+    memberReader?: MemberReader;
     scopePluginId: string;
     externalAccess?: (scopeId: string) => Promise<boolean>;
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
@@ -111,11 +112,12 @@ export class ChatArchiveWebService {
     const grants = await this.grants(viewer, now);
     for (const { scopeId, chatIds } of requested) {
       if (!grants.scopes.some(scope => scope.id === scopeId)) continue;
-      const visible = new Set((await this.windows({ scopeId }, grants, now)).map(window => window.chatId));
+      const windows = await this.windows({ scopeId }, grants, now);
+      const visible = new Set(windows.map(window => window.chatId));
       const ids = chatIds.filter(id => visible.has(id));
       if (!ids.length) continue;
       const chats = preferServingBinding(await this.options.db.waChat.findMany({ where: {
-        runtimeBindingId: { in: windowBindings(await this.windows({ scopeId }, grants, now)) }, context: 'GROUP', chatId: { in: ids }
+        runtimeBindingId: { in: windowBindings(windows) }, context: 'GROUP', chatId: { in: ids }
       }, select: { chatId: true, id: true, runtimeBindingId: true } }), this.options.runtimeBindingId);
       result[scopeId] = Object.fromEntries(chats.map(chat => [chat.chatId, chat.id]));
     }
@@ -315,7 +317,7 @@ export class ChatArchiveWebService {
   private async grants(actor: ChatArchiveWebActor, now: Date,
     authorization?: ChatArchiveBackendAuthorization): Promise<Grants> {
     const granted = await this.membershipGrants(actor, now, authorization);
-    const enabled = async (scopeId: string) => !this.options.externalAccess || await this.options.externalAccess(scopeId);
+    const enabled = async (scopeId: string) => await this.options.externalAccess?.(scopeId) === true;
     const grants = { ...granted, scopes: (await Promise.all(granted.scopes.map(async scope => await enabled(scope.id) ? scope : undefined)))
       .filter(scope => scope !== undefined) };
     if (!this.options.confinements || !grants.identityIds.length) return grants;
@@ -389,39 +391,17 @@ export class ChatArchiveWebService {
     });
     // A window never reads without a binding: an unset filter would match every binding.
     for (const window of windows) window.runtimeBindingId ??= this.options.runtimeBindingId;
-    const groups = await this.options.db.groupRegistry.findMany({
-      where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: [...new Set(windows.map(window => window.chatId))] } },
-      select: {
-        id: true,
-        chatId: true,
-        participantsSyncedAt: true,
-        participantSyncStatus: true,
-        communityMetadata: { select: { linkedParentChatId: true, isHidden: true, visibilityObservedAt: true } },
-        accessRecords: {
-          where: {
-            runtimeBindingId: this.options.runtimeBindingId,
-            identityId: { in: grants.identityIds },
-            active: true,
-            sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] }
-          },
-          select: { id: true },
-          take: 1
-        }
-      }
-    });
-    const groupByChatId = new Map(groups.map(group => [group.chatId, group]));
+    const readable = await this.options.memberReader?.(grants.identityIds, selection.scopeId);
+    if (!readable?.size) return [];
     const retained = grants.retainedGroupIds?.get(selection.scopeId);
-    return windows.filter(window => {
-      const group = groupByChatId.get(window.chatId);
-      if (retained) return Boolean(group && retained.has(group.id));
-      return canReadCommunityArchiveGroup({
-        linkedParentChatId: group?.communityMetadata?.linkedParentChatId ?? window.linkedParentChatId,
-        isHidden: group?.communityMetadata?.isHidden ?? window.isHidden,
-        visibilityObservedAt: group?.communityMetadata?.visibilityObservedAt ?? window.visibilityObservedAt,
-        participantsSyncedAt: group?.participantsSyncedAt,
-        participantSyncStatus: group?.participantSyncStatus
-      }, Boolean(group?.accessRecords.length), now);
-    });
+    if (retained) {
+      const groups = await this.options.db.groupRegistry.findMany({
+        where: { runtimeBindingId: this.options.runtimeBindingId, id: { in: [...retained] } }, select: { id: true, chatId: true }
+      });
+      const confined = new Set(groups.filter(group => retained.has(group.id)).map(group => group.chatId));
+      return windows.filter(window => readable.has(window.chatId) && confined.has(window.chatId));
+    }
+    return windows.filter(window => readable.has(window.chatId));
   }
 
   private async personalWindows(grants: Grants): Promise<Window[]> {

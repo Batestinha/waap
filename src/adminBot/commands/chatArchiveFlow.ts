@@ -608,7 +608,6 @@ async function completeChatArchiveFlow(
     await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
     return true;
   }
-  const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
   const failures: string[] = [];
   let sent = 0;
   const savedReceipts = z.record(z.string()).safeParse(snapshot.state.data.deliveryReceipts);
@@ -636,7 +635,6 @@ async function completeChatArchiveFlow(
             actorWid: pending.actorWid,
             chatId: candidate.chatId,
             scopeId: choice,
-            policy,
             format,
             ...(pending.locale ? { locale: pending.locale } : {}),
             ...(search?.snapshotAt ? { snapshotAt: new Date(search.snapshotAt) } : {})
@@ -647,7 +645,7 @@ async function completeChatArchiveFlow(
           const deliveredVariant = document.filename.endsWith(`-archive-snippet.${format}`) ? 'snippet' : 'full';
           const key = keyFor(deliveredVariant);
           if (sentKeys.has(key)) continue;
-          const current = await services.access.readableChatsForActor(pending.actorWid, await services.runtimeConfig.chatArchivePolicy(services.config));
+          const current = await services.access.readableChatsForActor(pending.actorWid);
           if (current.kind === 'some' && !current.chatIds.includes(candidate.chatId)) throw new Error('Archive access changed before delivery.');
           const receipt = await transport.sendDocument(responseChatId, {
             filename: document.filename,
@@ -887,9 +885,8 @@ async function searchArchives(
   services: ChatArchiveFlowServices, pending: PendingArchiveFlow, chatIds: string[], query: string
 ): Promise<z.infer<typeof searchValueSchema>> {
   const snapshotAt = new Date();
-  const policy = await services.runtimeConfig.chatArchivePolicy(services.config);
-  const readable = await services.access.readableChatsForActor(pending.actorWid, policy);
-  const authorized = chatIds.filter(id => readable.kind === 'all' || readable.chatIds.includes(id));
+  const readable = await services.access.readableChatsForActor(pending.actorWid);
+  const authorized = chatIds.filter(id => readable.chatIds.includes(id));
   if (!query.trim() || !authorized.length) return { query, snapshotAt: snapshotAt.toISOString(), matches: [] };
   const allowed = new Set(authorized);
   const counts = await services.archive.messageCountsByChat({ query, chatIds: authorized, snapshotAt });

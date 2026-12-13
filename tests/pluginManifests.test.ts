@@ -1,15 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { DEFAULT_PERMISSION_ACTIONS } from '../src/platform/governance/authz/permissions';
 import { BUNDLED_PLUGINS, PLUGIN_MANIFESTS } from '../src/platform/pluginRuntime/registry';
 import { validatePluginManifest, type PluginManifest } from '../src/platform/pluginRuntime/manifest';
-import { registerAccountCommands } from '../src/adminBot/commands/accountCommands';
-import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
-import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
-import { registerOwnerCommands } from '../src/adminBot/commands/ownerCommands';
-import { registerPermissionCommands } from '../src/adminBot/commands/permissionCommands';
-import { registerSubownerCommands } from '../src/adminBot/commands/subownerCommands';
-import { I18nService, registerLanguageCommands } from '../src/platform/i18n';
+import { I18nService } from '../src/platform/i18n';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { registerHelpCommand } from '../src/adminBot/router/help';
 import { assertHelpCoverage } from '../src/adminBot/router/helpCoverage';
@@ -26,12 +19,11 @@ describe('plugin manifests', () => {
     }
   });
 
-  it('references built-in or seedable plugin permissions', () => {
-    const builtIn = new Set<string>(DEFAULT_PERMISSION_ACTIONS);
+  it('uses qualified plugin action names', () => {
     for (const manifest of PLUGIN_MANIFESTS) {
       for (const permission of manifest.requiredPermissions) {
         expect(
-          builtIn.has(permission) || /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(permission),
+          /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(permission),
           `${manifest.pluginId} references ${permission}`
         ).toBe(true);
       }
@@ -103,13 +95,6 @@ describe('plugin manifests', () => {
     const i18n = new I18nService();
 
     registerHelpCommand(router);
-    registerOwnerCommands(router, {} as never, {} as never, async () => undefined);
-    registerSubownerCommands(router, {} as never);
-    registerAccountCommands(router, {} as never);
-    registerPermissionCommands(router, {} as never);
-    registerGroupCommands(router, {} as never);
-    registerPluginCommands(router, {} as never, {} as never);
-    registerLanguageCommands(router, i18n);
     for (const plugin of BUNDLED_PLUGINS) {
       plugin.registerCommands?.({
         router,

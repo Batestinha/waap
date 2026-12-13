@@ -18,7 +18,6 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
   EnrollmentStatus,
-  PermissionEffect,
   PluginInstallationStatus,
   PluginMigrationStatus,
   PluginRuntimeActivationState,
@@ -288,12 +287,7 @@ export interface PluginReloadResult {
   runtimeActivation: PluginRuntimeActivationRequestResult;
 }
 
-/**
- * Permission actions a plugin's manifest needs in the policy catalog: its declared permissions,
- * plus the name of every assistant read that has no method permissions. PluginServiceRegistry
- * authorizes such a read by its own name (members pass through the current-group allowance,
- * and an explicit denial still wins), and the policy engine refuses any action it doesn't know.
- */
+/** Declared action names for diagnostics. They grant no authority. */
 export function pluginPermissionActions(manifest: {
   requiredPermissions?: readonly string[] | undefined;
   services?: readonly {
@@ -417,12 +411,7 @@ export class PluginManager {
           checksumSha256: manifest.package?.checksumSha256 ?? null
         }
       });
-      await this.syncPermissionActions(
-        pluginPermissionActions(manifest),
-        (action) => `Allows ${action} for ${manifest.pluginId}.`
-      );
       await this.syncSourceBackedInstallation(manifest);
-      await this.syncPluginRoles(manifest.pluginId, manifest.roles ?? [], manifest.defaultMessages);
     }
     await this.syncInstalledDefinitions();
   }
@@ -1902,11 +1891,6 @@ export class PluginManager {
         checksumSha256: prepared.checksumSha256,
       }
     });
-    await this.syncPermissionActions(
-      pluginPermissionActions(manifest),
-      (action) => `Allows ${action} for ${manifest.pluginId}.`
-    );
-    await this.syncPluginRoles(manifest.pluginId, manifest.roles, messages);
   }
 
   private async getRegistryIndexes(): Promise<PluginRegistryIndex[]> {
@@ -2196,7 +2180,6 @@ export class PluginManager {
           purgedDatabaseBytes: purge.bytesRemoved
         }
       };
-      const removedRoles = await this.syncPluginRolesLocked(ledger, installation.pluginId, [], {});
       await ledger.pluginInstallation.update({
         where: { id: installation.id },
         data: {
@@ -2205,13 +2188,9 @@ export class PluginManager {
           removalStateJson: toJsonInput(completedRemoval)
         }
       });
-      return { ...purge, didFinalize: true as const, removedRoles };
+      return { ...purge, didFinalize: true as const };
     }, removal.accountIds);
     if (finalized.didFinalize) {
-      for (const item of finalized.removedRoles) await this.audit.record({
-        action: 'plugin.role.removed',
-        targetJson: { pluginId: installation.pluginId, roleName: item.name, assignmentsRemoved: item.assignmentsRemoved }
-      });
       await this.recordLifecycleAudit({
         actorIdentityId,
         action: 'plugin.removed',
@@ -2636,11 +2615,6 @@ export class PluginManager {
           checksumSha256: installation.checksumSha256,
         }
       });
-      await this.syncPermissionActions(
-        pluginPermissionActions(packageManifest.data),
-        (action) => `Allows ${action} for ${packageManifest.data.pluginId}.`
-      );
-      await this.syncPluginRoles(packageManifest.data.pluginId, packageManifest.data.roles, {});
     }
   }
 
@@ -2785,109 +2759,6 @@ export class PluginManager {
       action: input.action,
       targetJson: input.targetJson
     });
-  }
-
-  private async syncPermissionActions(
-    actions: string[],
-    descriptionFor: (action: string) => string
-  ): Promise<void> {
-    for (const action of actions) {
-      await this.db.permission.upsert({
-        where: { action },
-        create: {
-          action,
-          description: descriptionFor(action)
-        },
-        update: {}
-      });
-    }
-  }
-
-  private async syncPluginRoles(
-    pluginId: string,
-    roles: NonNullable<PluginManifest['roles']>,
-    messages: PluginManifest['defaultMessages']
-  ): Promise<void> {
-    const removed = await this.db.$transaction(async (tx) =>
-      this.syncPluginRolesLocked(tx as PrismaClient, pluginId, roles, messages));
-    for (const item of removed) await this.audit.record({
-      action: 'plugin.role.removed',
-      targetJson: { pluginId, roleName: item.name, assignmentsRemoved: item.assignmentsRemoved }
-    });
-  }
-
-  private async syncPluginRolesLocked(
-    db: PrismaClient,
-    pluginId: string,
-    roles: NonNullable<PluginManifest['roles']>,
-    messages: PluginManifest['defaultMessages']
-  ): Promise<Array<{ name: string; assignmentsRemoved: number }>> {
-    await db.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`plugin-role:${pluginId}`}, 8357291::bigint))`);
-    const installed = await db.pluginInstallation.findFirst({
-      where: { pluginId, status: PluginInstallationStatus.INSTALLED },
-      orderBy: [{ installedAt: 'desc' }]
-    });
-    if (!installed) roles = [];
-    else {
-      const stored = installed.manifestJson;
-      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-        const manifest = stored as Record<string, unknown>;
-        if (Array.isArray(manifest.roles)) roles = manifest.roles as NonNullable<PluginManifest['roles']>;
-        if (manifest.defaultMessages && typeof manifest.defaultMessages === 'object' && !Array.isArray(manifest.defaultMessages)) {
-          messages = manifest.defaultMessages as PluginManifest['defaultMessages'];
-        }
-      }
-    }
-    const prefix = `${pluginId}:`;
-    const desired = new Set(roles.map((role) => `${prefix}${role.key}`));
-    const existing = await db.role.findMany({
-      where: { name: { startsWith: prefix }, builtIn: false },
-      select: { id: true, name: true, description: true, builtIn: true, humanOnly: true,
-        permissions: { select: { id: true, permissionId: true, effect: true } } }
-    });
-    const existingByName = new Map(existing.map((role) => [role.name, role]));
-    for (const role of roles) {
-      const name = `${prefix}${role.key}`;
-      if (role.permissions.some((action) => !pluginOwnsRolePermission(pluginId, action))) {
-        throw new Error(`Role ${name} grants a permission outside its owner namespace`);
-      }
-      const previous = existingByName.get(name);
-      const description = messages[role.descriptionKey] ?? previous?.description ?? role.descriptionKey;
-      const humanOnly = role.humanOnly === true;
-      const record = previous && previous.description === description && previous.humanOnly === humanOnly ? previous : await db.role.upsert({
-        where: { name }, create: { name, description, builtIn: false, humanOnly }, update: { description, humanOnly }
-      });
-      if (record.builtIn) throw new Error(`Role ${name} collides with a built-in role`);
-      const grants = await db.permission.findMany({
-        where: { action: { in: role.permissions } }, select: { id: true, action: true }
-      });
-      if (grants.length !== role.permissions.length) throw new Error(`Role ${name} has an unknown permission`);
-      const grantIds = grants.map((grant) => grant.id);
-      const oldGrants = new Map(previous?.permissions.map((permission) => [permission.permissionId, permission]) ?? []);
-      const staleGrants = [...oldGrants.values()].filter((permission) => !grantIds.includes(permission.permissionId));
-      if (staleGrants.length) await db.rolePermission.deleteMany({ where: { id: { in: staleGrants.map((permission) => permission.id) } } });
-      for (const grant of grants) {
-        const old = oldGrants.get(grant.id);
-        if (old?.effect !== PermissionEffect.ALLOW) await db.rolePermission.upsert({
-          where: { roleId_permissionId: { roleId: record.id, permissionId: grant.id } },
-          create: { roleId: record.id, permissionId: grant.id, effect: PermissionEffect.ALLOW },
-          update: { effect: PermissionEffect.ALLOW }
-        });
-      }
-    }
-    const removed: Array<{ name: string; assignmentsRemoved: number }> = [];
-    for (const old of existing) {
-      if (desired.has(old.name)) continue;
-      const assignments = await db.roleAssignment.findMany({ where: { roleId: old.id, revokedAt: null }, select: { id: true } });
-      const assignmentsRemoved = assignments.length;
-      if (assignments.length) await db.identityAccessRecord.updateMany({
-        where: { sourceKind: 'ROLE_ASSIGNMENT', sourceId: { in: assignments.map((assignment) => assignment.id) } },
-        data: { active: false }
-      });
-      await db.role.delete({ where: { id: old.id } });
-      removed.push({ name: old.name, assignmentsRemoved });
-    }
-    return removed;
   }
 
   private async auditPluginIdentityConfigMutation(input: {

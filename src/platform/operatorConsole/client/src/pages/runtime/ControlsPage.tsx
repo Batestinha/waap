@@ -18,7 +18,7 @@ type ControlLayout = {
 };
 
 export function ControlsPage(props: RoutedPageProps): ReactElement {
-  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
+  const runtimeBindingId = props.page.runtimeContext === 'hidden' ? undefined : props.runtimeContext.selectedRuntimeBindingId || undefined;
   const requiresRuntime = props.page.runtimeContext === 'single-required';
   const controlsPath = requiresRuntime && !runtimeBindingId ? null
     : withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId });

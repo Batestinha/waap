@@ -1,6 +1,6 @@
 import type { PluginManifest } from '../pluginRuntime/manifest';
 import { assertWorkflowBindings } from './schemaValidation';
-import { LEGACY_PROVIDERS, hostContractProvider, workflowCallerContract } from '../pluginRuntime/hostContracts';
+import { hostContractProvider, workflowCallerContract } from '../pluginRuntime/hostContracts';
 import type { PluginServiceRegistryProvider } from '../pluginRuntime/pluginServices';
 import {
   preparedActionSchema, workflowActionDeclarationSchema, workflowActionResultSchema,
@@ -102,8 +102,9 @@ export class WorkflowActionCatalog {
       if (action.pluginId !== principal.ownerPluginId) throw new WorkflowActionUnavailableError('Flow action owner changed.');
       caller = action.pluginId;
     } else {
-      const legacy = LEGACY_PROVIDERS.workflowCaller[principal.source];
-      caller = hostContractProvider(this.deps.manifests(), workflowCallerContract(principal.source), legacy)?.pluginId ?? legacy[0]!.pluginId;
+      const provider = hostContractProvider(this.deps.manifests(), workflowCallerContract(principal.source));
+      if (!provider) throw new WorkflowActionUnavailableError('No unique workflow caller is installed.');
+      caller = provider.pluginId;
     }
     const result = await this.deps.services.forPlugin(caller).call({
       serviceId: action.serviceId,

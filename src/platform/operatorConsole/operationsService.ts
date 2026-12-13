@@ -54,7 +54,6 @@ import {
   KnownAccessPlane,
   KnownAccessSourceKind,
   OutboxStatus,
-  PermissionEffect,
   Prisma,
   BotProfileKind,
   type PrismaClient
@@ -71,25 +70,10 @@ import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
 import { registerHelpCommand } from '../../adminBot/router/help';
 import { isCommandEligibleForNewcomerGuide, registeredCommandName } from '../../adminBot/router/scopeGuide';
-import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
-import { OwnerManager } from '../governance/owners/ownerManager';
-import { SubownerManager } from '../governance/subowners/subownerManager';
-import { registerSubownerCommands } from '../../adminBot/commands/subownerCommands';
-import { PermissionManager } from '../governance/permissions/permissionManager';
-import {
-  liftPermissionSuspension,
-  listPermissionSuspensionsForConsole,
-  permissionSuspensionsAllowed,
-  setPermissionSuspensionsAllowed
-} from '../governance/permissions/permissionSuspensionService';
 import { usableUnitWhere } from '../governance/units/sharedProfiles';
-import { scopePermissionInventory } from '../governance/permissions/scopePermissionInventory';
-import { registerPermissionCommands } from '../../adminBot/commands/permissionCommands';
 import { AccountManager, type AccessPlaneFilter, type KnownTypeFilter } from '../governance/accounts/accountManager';
-import { registerAccountCommands } from '../../adminBot/commands/accountCommands';
 import { GroupManager } from '../governance/groups/groupManager';
-import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
 import { ScopeManager, ScopeRenameGlobalScopeError } from '../governance/scopes/scopeManager';
 import {
   ScopeDuplicationGlobalSourceError,
@@ -97,15 +81,14 @@ import {
   ScopeDuplicationService,
   ScopeDuplicationSourceNotFoundError
 } from '../governance/scopes/scopeDuplicationService';
-import { AuditService, registerAuditCommands } from '../audit';
-import { OpsService, registerOpsCommands } from '../operations';
+import { AuditService } from '../audit';
+import { OpsService } from '../operations';
 import { OutboxService } from '../outbox/outboxService';
 import {
   createOutboxDeliveryQueue,
   createOutboxWakeCallback
 } from '../outbox/outboxDeliveryQueue';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
-import { registerPluginCommands } from '../../adminBot/commands/pluginCommands';
 import { registerSubscriptions } from '../../adminBot/commands/subscriptions';
 import { registerChatArchiveCommands } from '../../adminBot/commands/chatArchiveCommands';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
@@ -119,7 +102,6 @@ import {
   generateLanguagePack,
   normalizeLocale,
   readLanguagePackDirectory,
-  registerLanguageCommands
 } from '../i18n';
 import type {
   GenerateLanguagePackTranslationOptions,
@@ -138,7 +120,6 @@ import {
   LocalChatArchiveMediaStore,
   isSafeInlineArchiveMediaMimeType,
   normalizedArchiveMediaMimeType,
-  type ChatArchivePolicy,
   type ChatArchiveExportFormat
 } from '../chatArchive';
 import { loadConfig, type AppConfig } from '../config/runtimeConfig';
@@ -453,12 +434,6 @@ const actionSchemas = {
   scopeTransferApply: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   scopeTransferJobs: z.object({ transferId: z.string().trim().min(1), drop: z.array(z.string().trim().min(1)).max(50).default([]) }),
   scopeTransferRollback: z.object({ transferId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
-  subownerTargets: z.object({
-    targetWids: z.array(z.string().trim().min(1)).min(1)
-  }).transform((input) => ({
-    targetWids: uniqueStrings(input.targetWids)
-  })),
-  subownerAudit: z.object({ limit: z.number().int().positive().optional() }),
   accountTarget: z.object({
     wid: z.string().trim().min(1),
     scopeId: z.string().trim().min(1).optional(),
@@ -468,42 +443,6 @@ const actionSchemas = {
     mode: z.enum(['known-type', 'access-plane']).optional(),
     value: z.string().trim().min(1).optional(),
     scopeId: z.string().trim().min(1).optional()
-  }),
-  permissionRole: z.object({
-    targetWid: z.string().trim().min(1),
-    roleName: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1).optional()
-  }),
-  permissionOverride: z.object({
-    targetWid: z.string().trim().min(1),
-    action: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1).optional(),
-    reason: z.string().trim().min(1).optional()
-  }),
-  permissionAllowReconcile: z.object({
-    action: z.string().trim().min(1),
-    previousAction: z.string().trim().min(1).optional(),
-    scopeId: z.string().trim().min(1),
-    identityIds: z.array(z.string().trim().min(1)).max(10_000),
-    reason: z.string().trim().min(1).optional()
-  }).transform((input) => ({
-    ...input,
-    identityIds: uniqueStrings(input.identityIds).sort(),
-    previousAction: input.previousAction === input.action ? undefined : input.previousAction
-  })),
-  permissionEffective: z.object({
-    targetWid: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1).optional()
-  }),
-  permissionWhoCan: z.object({
-    action: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1).optional()
-  }),
-  permissionWhy: z.object({
-    actorWid: z.string().trim().min(1),
-    action: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1).optional(),
-    targetWid: z.string().trim().min(1).optional()
   }),
   auditRecent: z.object({
     action: z.string().trim().min(1).optional(),
@@ -622,7 +561,6 @@ const actionSchemas = {
     name: z.string().trim().min(1),
     copyPlugins: z.boolean(),
     copyLanguage: z.boolean(),
-    copyArchivePolicy: z.boolean(),
     copyGroups: z.literal(false).default(false),
     copyAccess: z.literal(false).default(false),
     copyIdentityPluginConfig: z.boolean(),
@@ -801,9 +739,6 @@ export class OperatorConsoleOperationsService {
   private menuCapabilities?: Map<string,{at:number;value:unknown;refreshing?:boolean}>;
   private readonly groups: GroupManager;
   private readonly scopes: ScopeManager;
-  private readonly permissions: PermissionManager;
-  private readonly ownerManager: OwnerManager;
-  private readonly subownerManager: SubownerManager;
   private readonly accountManager: AccountManager;
   private readonly audit: AuditService;
   private readonly ops: OpsService;
@@ -918,12 +853,6 @@ export class OperatorConsoleOperationsService {
     this.assistantPersonality = new AssistantPersonalityService(db);
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.scopes = new ScopeManager(db, config.WHATSAPP_ACCOUNT_ID);
-    this.permissions = new PermissionManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-    this.ownerManager = new OwnerManager(config, db, new PrismaAuditLogger(db), new I18nService({
-      db,
-      whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
-    }));
-    this.subownerManager = new SubownerManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.accountManager = new AccountManager(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.audit = new AuditService(db);
     this.ops = new OpsService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
@@ -2148,7 +2077,7 @@ export class OperatorConsoleOperationsService {
     const result = action.runtime === 'bot'
       ? await this.executeRuntimeBridgeActionForBinding(actionId, runtimeBody, (await this.resolveRuntimeContext(envelope)).runtimeBindingId)
       : await this.executeImplementedOperatorConsoleAction(actionId, actionBody);
-    if (action.mutation !== 'none' && !isIdempotentPermissionReconcileNoop(actionId, result)) {
+    if (action.mutation !== 'none') {
       await this.auditOperatorConsoleAction(actionId, actionBody);
     }
     return {
@@ -2239,11 +2168,10 @@ export class OperatorConsoleOperationsService {
         if (!copyName) return this.db.$transaction(tx => assignChatProfile(tx, target, profileId, this.crewActor));
         if (!profileId) throw httpError(400, 'Choose a source profile.');
         const context = await this.runtimeContextFromBody({ runtimeBindingId: target.bindingId });
-        const archivePolicy = await this.runtimeConfigForRuntime(context).chatArchivePolicy(this.configForRuntime(context));
         return new ScopeDuplicationService(this.db, context.whatsAppAccountId, target.bindingId).duplicate({
           sourceScopeId: profileId, name: copyName, assignTo: target, copyPlugins: true, copyLanguage: true,
-          copyArchivePolicy: true, copyGroups: false, copyAccess: false, copyIdentityPluginConfig: false
-        }, { actorIdentityId: await this.ensureOperatorConsoleActorIdentityId(), actorWid: this.operatorConsoleActorWid, archivePolicy });
+          copyGroups: false, copyAccess: false, copyIdentityPluginConfig: false
+        }, { actorIdentityId: await this.ensureOperatorConsoleActorIdentityId(), actorWid: this.operatorConsoleActorWid });
       }
       case 'chat.crew.stand-aside':
         return setChatStandsAside(this.db, { ...actionSchemas.crewChatStandAside.parse(body), actor: this.crewActor });
@@ -2332,36 +2260,6 @@ export class OperatorConsoleOperationsService {
         const context = await this.runtimeContextFromBody(body);
         return this.groupManagerForRuntime(context).getCommunityInheritancePolicy(actionSchemas.groupChat.parse(body).chatId);
       }
-      case 'subowner.list': {
-        const context = await this.runtimeContextFromBody(body);
-        return this.subownerManagerForRuntime(context).listSubowners();
-      }
-      case 'subowner.grant': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.subownerTargets.parse(body);
-        const results = [];
-        const ownerManager = this.ownerManagerForRuntime(context);
-        const ownerIdentityId = await this.boundOwnerIdentityId(ownerManager);
-        for (const targetWid of input.targetWids) {
-          results.push({ targetWid, granted: await ownerManager.grantSubownerByOwner(ownerIdentityId, targetWid) });
-        }
-        return { results };
-      }
-      case 'subowner.revoke': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.subownerTargets.parse(body);
-        const results = [];
-        const ownerManager = this.ownerManagerForRuntime(context);
-        const ownerIdentityId = await this.boundOwnerIdentityId(ownerManager);
-        for (const targetWid of input.targetWids) {
-          results.push({ targetWid, revoked: await ownerManager.revokeSubownerByOwner(ownerIdentityId, targetWid) });
-        }
-        return { results };
-      }
-      case 'subowner.audit': {
-        const context = await this.runtimeContextFromBody(body);
-        return this.subownerManagerForRuntime(context).recentAudit(boundedLimit(actionSchemas.subownerAudit.parse(body).limit, 10, 100));
-      }
       case 'account.inspect': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.accountTarget.parse(body);
@@ -2400,13 +2298,13 @@ export class OperatorConsoleOperationsService {
         if (input.mode === 'known-type') {
           const value = parseKnownType(input.value);
           if (!value) {
-            throw httpError(400, 'Expected value to be one of bot_admin, bot_group, or bot_contact.');
+            throw httpError(400, 'Expected value to be bot_group or bot_contact.');
           }
           return accountManager.listKnownType(value, this.cachedContactTransport(context.whatsAppAccountId));
         }
         const accessPlane = parseAccessPlane(input.value);
         if (!accessPlane) {
-          throw httpError(400, 'Expected value to be one of bot_admin, group_admin, or group_member.');
+          throw httpError(400, 'Expected value to be group_admin or group_member.');
         }
         return accountManager.listAccessPlane(accessPlane, input.scopeId);
       }
@@ -2423,7 +2321,6 @@ export class OperatorConsoleOperationsService {
         const context = await this.runtimeContextFromBody(input);
         const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
         const runtimeConfig = this.runtimeConfigForRuntime(context);
-        const archivePolicy = await runtimeConfig.chatArchivePolicy(this.configForRuntime(context));
         try {
           return await new ScopeDuplicationService(
             this.db,
@@ -2434,14 +2331,12 @@ export class OperatorConsoleOperationsService {
             name: input.name,
             copyPlugins: input.copyPlugins,
             copyLanguage: input.copyLanguage,
-            copyArchivePolicy: input.copyArchivePolicy,
             copyGroups: input.copyGroups,
             copyAccess: input.copyAccess,
             copyIdentityPluginConfig: input.copyIdentityPluginConfig
           }, {
             actorIdentityId,
             actorWid: this.operatorConsoleActorWid,
-            archivePolicy
           });
         } catch (error) {
           if (error instanceof ScopeDuplicationSourceNotFoundError) {
@@ -2462,6 +2357,21 @@ export class OperatorConsoleOperationsService {
         const result = await this.scopeManagerForRuntime(context).setTimezone(input.scopeId, input.timezone);
         if (!result) throw httpError(404, `Bot Profile not found: ${input.scopeId}`);
         return result;
+      }
+      case 'scope.reviewSettings': {
+        const input = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema, scopeId: z.string().min(1) }).strict().parse(body);
+        const context = await this.runtimeContextFromBody(input);
+        const result = await this.scopeManagerForRuntime(context).markSettingsReviewed(input.scopeId);
+        if (!result.count) throw httpError(404, 'Bot Profile unavailable.');
+        return { changed: true };
+      }
+      case 'scope.receipts': {
+        const input = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema, scopeId: z.string().min(1),
+          field: z.enum(['groupReadReceipts', 'privateReadReceipts']), enabled: z.boolean() }).strict().parse(body);
+        const context = await this.runtimeContextFromBody(input);
+        const result = await this.scopeManagerForRuntime(context).setReceipts(input.scopeId, input.field, input.enabled);
+        if (!result.count) throw httpError(404, 'Bot Profile unavailable.');
+        return { changed: true };
       }
       case 'scope.aiLocality': {
         const input = actionSchemas.scopeAiLocality.parse(body);
@@ -2490,113 +2400,6 @@ export class OperatorConsoleOperationsService {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.scopeDelete.parse(body);
         return this.scopeManagerForRuntime(context).deleteScope(input.scopeId, input);
-      }
-
-      case 'permission.roles': {
-        const context = await this.runtimeContextFromBody(body);
-        const permissions = this.permissionManagerForRuntime(context);
-        await permissions.seedDefaults();
-        return permissions.listRoles();
-      }
-      case 'permission.assignments':
-        return (await this.permissionsView({ ...z.object({ filter: z.string().optional() }).parse(body), ...selectedRuntimeSchema.parse(body) })).assignments;
-      case 'permission.overrides':
-        return (await this.permissionsView({ ...z.object({ filter: z.string().optional() }).parse(body), ...selectedRuntimeSchema.parse(body) })).overrides;
-      case 'permission.grant': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.permissionRole.parse(body);
-        await this.permissionManagerForRuntime(context).grantRole({ actorWid: this.operatorConsoleActorWid, ...input });
-        return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId };
-      }
-      case 'permission.revoke': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.permissionRole.parse(body);
-        const count = await this.permissionManagerForRuntime(context).revokeRole({ actorWid: this.operatorConsoleActorWid, ...input });
-        return { ok: true, targetWid: input.targetWid, roleName: input.roleName, scopeId: input.scopeId, count };
-      }
-      case 'permission.allow': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.permissionOverride.parse(body);
-        return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).setOverride({
-          actorWid: this.operatorConsoleActorWid,
-          targetWid: input.targetWid,
-          action: input.action,
-          effect: PermissionEffect.ALLOW,
-          ...(input.scopeId ? { scopeId: input.scopeId } : {}),
-          ...(input.reason ? { reason: input.reason } : {})
-        }));
-      }
-      case 'permission.reconcileAllows': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.permissionAllowReconcile.parse(body);
-        return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).reconcileAllows({
-          actorWid: this.operatorConsoleActorWid,
-          action: input.action,
-          ...(input.previousAction ? { previousAction: input.previousAction } : {}),
-          scopeId: input.scopeId,
-          identityIds: input.identityIds,
-          ...(input.reason ? { reason: input.reason } : {})
-        }));
-      }
-      case 'permission.deny': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.permissionOverride.parse(body);
-        return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).setOverride({
-          actorWid: this.operatorConsoleActorWid,
-          targetWid: input.targetWid,
-          action: input.action,
-          effect: PermissionEffect.DENY,
-          ...(input.scopeId ? { scopeId: input.scopeId } : {}),
-          ...(input.reason ? { reason: input.reason } : {})
-        }));
-      }
-      case 'permission.clearOverride': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.permissionOverride.parse(body);
-        return permissionActionResultOrThrow(await this.permissionManagerForRuntime(context).clearOverride({
-          actorWid: this.operatorConsoleActorWid,
-          targetWid: input.targetWid,
-          action: input.action,
-          ...(input.scopeId ? { scopeId: input.scopeId } : {})
-        }));
-      }
-      case 'permission.suspensions.allow': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = z.object({ enabled: z.boolean() }).parse(body);
-        await setPermissionSuspensionsAllowed(this.db, context.whatsAppAccountId, input.enabled);
-        return { ok: true, enabled: input.enabled };
-      }
-      case 'permission.suspension.lift': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = z.object({ id: z.string().trim().min(1).max(64) }).parse(body);
-        if (!await liftPermissionSuspension(this.db, { runtimeBindingId: context.runtimeBindingId, id: input.id })) {
-          throw httpError(404, 'That revocation has already ended.');
-        }
-        return { ok: true, id: input.id };
-      }
-      case 'permission.effective': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.permissionEffective.parse(body);
-        return this.permissionManagerForRuntime(context).effectivePermissions(input.targetWid, input.scopeId);
-      }
-      case 'permission.matrix': {
-        const context = await this.runtimeContextFromBody(body);
-        const permissions = this.permissionManagerForRuntime(context);
-        await permissions.seedDefaults();
-        return { text: await permissions.permissionMatrix() };
-      }
-      case 'permission.whoCan': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.permissionWhoCan.parse(body);
-        return this.permissionManagerForRuntime(context).whoCan(input.action, input.scopeId);
-      }
-      case 'permission.why':
-      case 'permission.simulate': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.permissionWhy.parse(body);
-        return {
-          text: await this.permissionManagerForRuntime(context).why(input.actorWid, input.action, input.scopeId, input.targetWid)
-        };
       }
 
       case 'audit.recent':
@@ -2857,23 +2660,8 @@ export class OperatorConsoleOperationsService {
     return new ScopeManager(this.db, context.whatsAppAccountId);
   }
 
-  private permissionManagerForRuntime(context: SelectedRuntimeContext): PermissionManager {
-    return new PermissionManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId);
-  }
-
-  private subownerManagerForRuntime(context: SelectedRuntimeContext): SubownerManager {
-    return new SubownerManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId);
-  }
-
   private accountManagerForRuntime(context: SelectedRuntimeContext): AccountManager {
     return new AccountManager(this.db, context.whatsAppAccountId, context.runtimeBindingId);
-  }
-
-  private ownerManagerForRuntime(context: SelectedRuntimeContext): OwnerManager {
-    return new OwnerManager(this.configForRuntime(context), this.db, new PrismaAuditLogger(this.db), new I18nService({
-      db: this.db,
-      whatsAppAccountId: context.whatsAppAccountId
-    }));
   }
 
   private opsForRuntime(context: SelectedRuntimeContext): OpsService {
@@ -3234,52 +3022,6 @@ export class OperatorConsoleOperationsService {
     }
   }
 
-  async permissionsView(input: unknown = {}) {
-    const parsed = selectedRuntimeSchema.extend({
-      domains: z.boolean().optional(),
-      filter: z.string().optional(),
-      rolePluginId: z.string().trim().min(1).optional(),
-      scopeId: z.string().trim().min(1).optional(),
-      locale: z.string().trim().min(2).max(20).optional()
-    }).parse(input ?? {});
-    const context = await this.resolveRuntimeContext(parsed);
-    const database = await this.databaseStatus();
-    if (!database.ok) {
-      if (parsed.scopeId) throw httpError(503, 'Membership and permission data are unavailable.');
-      return { roles: [], assignments: [], overrides: [], database };
-    }
-    const permissions = this.permissionManagerForRuntime(context);
-    const parsedFilter = parsed.filter ? { kind: 'query' as const, value: parsed.filter } : undefined;
-    const [roles, assignments, overrides, permissionCatalog, suspensions, suspensionsAllowed] = await Promise.all([
-      permissions.listRoles(parsed.locale),
-      permissions.listAssignments(parsedFilter),
-      permissions.listOverrides(parsedFilter),
-      permissions.listPermissionCatalog(),
-      listPermissionSuspensionsForConsole(this.db, { runtimeBindingId: context.runtimeBindingId }),
-      permissionSuspensionsAllowed(this.db, context.whatsAppAccountId)
-    ]);
-    const pluginRoles = roles.filter(role => role.ownerPluginId === parsed.rolePluginId);
-    const scopeAccess = parsed.scopeId ? await scopePermissionInventory(this.db, {
-      peopleOnly: Boolean(parsed.rolePluginId && pluginRoles.length && pluginRoles.every(role => role.humanOnly)),
-      scopeId: parsed.scopeId,
-      whatsAppAccountId: context.whatsAppAccountId,
-      runtimeBindingId: context.runtimeBindingId
-    }) : undefined;
-    const domains = parsed.domains ? (await this.db.unit.findMany({ where: usableUnitWhere(context.whatsAppAccountId), select: { id: true, name: true }, orderBy: { name: 'asc' } })) : undefined;
-    return { roles, assignments, overrides, permissionCatalog, suspensions, suspensionsAllowed, ...(domains ? { domains } : {}), ...(scopeAccess ? { scopeAccess } : {}) };
-  }
-
-  /** Browser acceptance projection: role labels and permission catalog only. */
-  async machineReadRoles(runtimeBindingId: string, locale: string) {
-    const context = await this.resolveRuntimeContext({ runtimeBindingId });
-    const permissions = this.permissionManagerForRuntime(context);
-    const [roles, permissionCatalog] = await Promise.all([
-      permissions.listRoles(locale), permissions.listPermissionCatalog()
-    ]);
-    return { machineRead: true, roles, permissionCatalog, assignments: [], overrides: [] };
-  }
-
-
   async auditRecent(input: { action?: string | undefined; limit?: number | undefined }) {
     const database = await this.databaseStatus();
     if (!database.ok) {
@@ -3475,17 +3217,16 @@ export class OperatorConsoleOperationsService {
     const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
-      return { policy: null, chats: [], historyCandidates: [], results: [], database };
+      return { chats: [], historyCandidates: [], results: [], database };
     }
     const selectedConfig = this.configForRuntime(context);
     const archive = this.chatArchiveForRuntime(context);
-    const [policy, chats, historyCandidates, results] = await Promise.all([
-      this.runtimeConfigForRuntime(context).chatArchivePolicy(selectedConfig),
+    const [chats, historyCandidates, results] = await Promise.all([
       archive.listChats(),
       this.archiveHistoryCandidatesForRuntime(context),
       parsed.query?.trim() ? this.chatSearch(parsed) : Promise.resolve([])
     ]);
-    return { policy, chats, historyCandidates, results, database };
+    return { chats, historyCandidates, results, database };
   }
 
   async chatArchiveChats(input: unknown = {}) {
@@ -3831,10 +3572,6 @@ export class OperatorConsoleOperationsService {
           contexts: choices.map(({key, label, profileId, target, parentChatId}) => ({key, label, profileId, target, ...(parentChatId ? {parentChatId} : {})})),
           ...(preferred && choices.includes(preferred) ? { preferredKey: preferred.key } : {}) });
       }
-      const shared = [...(manifest.roles.length ? ['peopleAndRoles'] : []), ...(manifest.operationPermissions?.length ? ['operationPermissions'] : [])];
-      if (shared.length && available[0]?.target !== 'person') panels.push({pluginId, pluginName, id: 'sharedRules', placement: 'permissions',
-        title: 'Manage plugin permissions', order: 90, controlIds: shared.map(id => `plugin.${pluginId}.${id}`), panelIds: [],
-        contexts: available.map(({key, label, profileId, target}) => ({key, label, profileId, target})) });
       for (const section of metadata.chatSettings ?? []) {
         const choices = available.filter(ctx => section.targets.includes(ctx.target));
         if (!choices.length) continue;
@@ -4007,8 +3744,6 @@ export class OperatorConsoleOperationsService {
         databaseRoot: config.PLUGIN_DATABASE_DIR, publicOrigin: this.operatorConsolePublicOrigin(), manager: loaded.manager,
         archive: {
           status: () => this.databaseStatus(),
-          readPolicy: () => this.runtimeConfigForRuntime(runtime).chatArchivePolicy(config),
-          setPolicy: policy => this.runtimeConfigForRuntime(runtime).setChatArchivePolicy(policy),
           archive: {
             listChats: input => this.chatArchiveForRuntime(runtime).listChats(input),
             summarizeMessageTypes: input => this.chatArchiveForRuntime(runtime).summarizeMessageTypes(input),
@@ -4053,14 +3788,6 @@ export class OperatorConsoleOperationsService {
       await this.invokeLoadedPluginConsoleOperation(loaded, runtime, operation.operationId, { params: documentParams, query }, 'resource-token'));
   }
 
-  async chatArchivePolicy(input: unknown = {}) {
-    const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
-    return {
-      restartRequirement: 'no restart',
-      policy: await this.runtimeConfigForRuntime(context).chatArchivePolicy(this.configForRuntime(context))
-    };
-  }
-
   async pluginStagedImage(input: unknown = {}) {
     const parsed = pluginStagedImageParamsSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
@@ -4073,35 +3800,6 @@ export class OperatorConsoleOperationsService {
 
   private operatorConsolePublicOrigin(): string {
     return this.deps.publicOrigin ?? WABP_CONSOLE_CANONICAL_ORIGIN;
-  }
-
-  async setChatArchivePolicy(input: unknown) {
-    const scopePolicySchema = z.object({
-      noticeTemplate: chatArchiveNoticeTemplateSchema.optional(),
-      includePrivateChats: z.boolean().optional(),
-      includeBotMessages: z.boolean().optional(),
-      includeCommands: z.boolean().optional(),
-      communityMemberAccess: z.boolean().optional()
-    }).strict();
-    const optionalRetentionDays = z.preprocess((value) => (
-      value === null || value === '' ? undefined : value
-    ), z.number().int().positive().optional());
-    const policy = z.object({
-      runtimeBindingId: requiredRuntimeBindingIdSchema,
-      noticeTemplate: chatArchiveNoticeTemplateSchema.optional(),
-      archiveAllManagedGroups: z.boolean().optional(),
-      archivePrivateChats: z.boolean().optional(),
-      communityMemberAccess: z.boolean().optional(),
-      scopeIds: z.array(z.string().trim().min(1)).optional(),
-      scopePolicies: z.record(z.string().trim().min(1), scopePolicySchema).optional(),
-      retentionDays: optionalRetentionDays
-    }).strict().parse(input);
-    const context = await this.resolveRuntimeContext(policy);
-    const { runtimeBindingId: _runtimeBindingId, ...nextPolicy } = policy;
-    return {
-      restartRequirement: 'no restart',
-      policy: await this.runtimeConfigForRuntime(context).setChatArchivePolicy(nextPolicy)
-    };
   }
 
   /**
@@ -4129,8 +3827,6 @@ export class OperatorConsoleOperationsService {
     const loadedPlugins = await this.loadedPluginsForCommandInventory(selectedConfig);
     const router = new CommandRouter(new CommandGuard(this.db, context.whatsAppAccountId, context.runtimeBindingId));
     const i18n = new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId });
-    const ownerManager = new OwnerManager(selectedConfig, this.db, new PrismaAuditLogger(this.db), i18n);
-    const permissionManager = new PermissionManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId);
     const pluginManager = new PluginManager(
       this.db,
       loadedPlugins.map((plugin) => plugin.manifest),
@@ -4140,17 +3836,6 @@ export class OperatorConsoleOperationsService {
     const flowEngine = new FlowEngine({} as TransportAdapter, this.db, undefined, undefined, context.runtimeBindingId);
 
     registerHelpCommand(router, { db: this.db, whatsAppAccountId: context.whatsAppAccountId, runtimeBindingId: context.runtimeBindingId });
-    registerOwnerCommands(router, ownerManager, flowEngine, async () => false);
-    registerSubownerCommands(router, new SubownerManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId));
-    registerAccountCommands(router, new AccountManager(this.db, context.whatsAppAccountId, context.runtimeBindingId));
-    registerPermissionCommands(router, permissionManager);
-    registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId));
-    registerAuditCommands(router, new AuditService(this.db));
-    registerOpsCommands(
-      router,
-      new OpsService(this.db, context.whatsAppAccountId, context.runtimeBindingId),
-      new OutboxService(this.db, new PrismaAuditLogger(this.db), context.runtimeBindingId)
-    );
     const archive = this.chatArchiveForRuntime(context);
     const access = this.chatArchiveAccessForRuntime(context);
     registerSubscriptions(router);
@@ -4163,8 +3848,6 @@ export class OperatorConsoleOperationsService {
       flowEngine,
       audit: new PrismaAuditLogger(this.db)
     });
-    registerPluginCommands(router, pluginManager, permissionManager);
-    registerLanguageCommands(router, i18n);
     for (const plugin of loadedPlugins) {
       await plugin.registerCommands?.(this.pluginCommandContextForInventory({
         plugin,
@@ -4335,14 +4018,6 @@ export class OperatorConsoleOperationsService {
       targetJson: { operation, ...target },
       metadataJson: { source: 'operator-console-machine' }
     });
-  }
-
-  private async boundOwnerIdentityId(ownerManager: OwnerManager = this.ownerManager): Promise<string> {
-    const ownerIdentityId = await ownerManager.getOwnerIdentityId();
-    if (!ownerIdentityId) {
-      throw httpError(409, 'No bound owner is available for this operator-console action.');
-    }
-    return ownerIdentityId;
   }
 
   private cachedContactTransport(whatsAppAccountId: string): TransportAdapter {
@@ -4580,31 +4255,7 @@ export class OperatorConsoleOperationsService {
           accessRecords: Array<{ plane: KnownAccessPlane; sourceKind: KnownAccessSourceKind }>;
         }>>;
       };
-      whatsAppSession?: {
-        findMany(args: PrismaClient['whatsAppSession']['findMany'] extends (args: infer Args) => unknown ? Args : never): Promise<Array<{ wid: string | null }>>;
-      };
     };
-
-    const ownerSessions = db.whatsAppSession?.findMany
-      ? await db.whatsAppSession.findMany({
-        where: {
-          runtimeBindings: { some: { id: context.runtimeBindingId } },
-          wid: { not: null }
-        },
-        select: { wid: true }
-      }).catch(() => [])
-      : [];
-    await Promise.all(ownerSessions.map(async (session) => {
-      if (!session.wid) return;
-      try {
-        const identity = await resolve(session.wid);
-        for (const chatId of requestedByIdentityId.get(identity.identityId) ?? []) {
-          knownTypes.set(chatId, 'bot_admin');
-        }
-      } catch {
-        // A session without an authoritative identity is not a safe candidate.
-      }
-    }));
 
     const identities = db.waIdentity?.findMany
       ? await db.waIdentity.findMany({
@@ -4967,7 +4618,7 @@ function waitForDurableOperationBridgeRetry(): Promise<void> {
 }
 
 function parseKnownType(value: string | undefined): KnownTypeFilter | undefined {
-  return value === 'bot_admin' || value === 'bot_group' || value === 'bot_contact' ? value : undefined;
+  return value === 'bot_group' || value === 'bot_contact' ? value : undefined;
 }
 
 function knownTypeFromAccessRecords(
@@ -4988,8 +4639,6 @@ function strongerKnownType(current: KnownTypeFilter | undefined, next: KnownType
 
 function knownTypeRank(value: KnownTypeFilter | undefined): number {
   switch (value) {
-    case 'bot_admin':
-      return 3;
     case 'bot_group':
       return 2;
     case 'bot_contact':
@@ -5000,7 +4649,7 @@ function knownTypeRank(value: KnownTypeFilter | undefined): number {
 }
 
 function parseAccessPlane(value: string | undefined): AccessPlaneFilter | undefined {
-  return value === 'bot_admin' || value === 'group_admin' || value === 'group_member' ? value : undefined;
+  return value === 'group_admin' || value === 'group_member' ? value : undefined;
 }
 
 function runtimeBridgeActionBody(body: unknown): unknown {
@@ -5036,7 +4685,7 @@ function operatorConsoleCommandStatus(
   if (actions.length > 0) {
     return 'implemented';
   }
-  return plane === 'bot_admin' ? 'missing' : 'intentionally_excluded';
+  return 'intentionally_excluded';
 }
 
 function constantTimeEqual(left: string, right: string): boolean {
@@ -5062,40 +4711,6 @@ function groupStateMutationOrThrow<T extends { kind: string; chatId?: string }>(
     throw httpError(409, `Group state transition rejected: ${reason}.`);
   }
   return result;
-}
-
-function permissionActionResultOrThrow<T extends { ok: boolean }>(result: T): T {
-  if (result.ok) {
-    return result;
-  }
-  const failure = result as T & {
-    reason?: string | undefined;
-    action?: string | undefined;
-    scopeId?: string | undefined;
-    targetWid?: string | undefined;
-    identityIds?: string[] | undefined;
-  };
-  switch (failure.reason) {
-    case 'unknown-permission':
-      throw httpError(404, `Unknown permission action: ${failure.action ?? 'unknown'}.`);
-    case 'scope-not-found':
-      throw httpError(404, `Bot Profile not found: ${failure.scopeId ?? 'global'}.`);
-    case 'principal-not-found':
-      throw httpError(404, `Unknown identity: ${failure.targetWid ?? 'unknown'}.`);
-    case 'identity-not-found':
-      throw httpError(404, `Unknown identities: ${(failure.identityIds ?? []).join(', ') || 'unknown'}.`);
-    case 'unsafe-owner-deny':
-      throw httpError(
-        409,
-        `Refusing to deny owner-critical permission ${failure.action ?? 'unknown'} for bound owner ${failure.targetWid ?? 'unknown'}.`
-      );
-    default:
-      throw httpError(409, `Permission action rejected: ${failure.reason ?? 'unknown failure'}.`);
-  }
-}
-
-function isIdempotentPermissionReconcileNoop(actionId: string, result: unknown): boolean {
-  return actionId === 'permission.reconcileAllows' && isRecord(result) && result.changed === false;
 }
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {

@@ -9,7 +9,7 @@ import type { PrismaClient } from '@prisma/client';
 import { EnrollmentStatus, UnitKind } from '@prisma/client';
 import { createAuditRow } from '../../audit/auditLog';
 import { usableUnitWhere } from '../../governance/units/sharedProfiles';
-import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
+import type { ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
 import { dismantleManagedGroupWithArchiveReplay } from '../../governance/groups/groupDismantleRunner';
@@ -227,18 +227,6 @@ export function createPluginCommunityOperations(
     throw new Error(`Community ${communityJid} has no verified live joined subgroup query hint.`);
   };
 
-  const ensureChatArchivePolicyForScope = async (scopeId: string): Promise<ChatArchivePolicy> => {
-    const current = await deps.runtimeConfig.chatArchivePolicy(deps.config);
-    const scopeIds = uniqueStrings([...(current.scopeIds ?? []), scopeId]);
-    const next: ChatArchivePolicy = {
-      ...current,
-      scopeIds
-    };
-    return sameStringSet(current.scopeIds ?? [], scopeIds)
-      ? current
-      : deps.runtimeConfig.setChatArchivePolicy(next);
-  };
-
   return {
     communityGroupWidForScope(scopeId) {
       return communityGroupWidForScope(scopeId);
@@ -280,10 +268,6 @@ export function createPluginCommunityOperations(
     async isCommunityChildGroup(groupWid) {
       const metadata = await deps.transport.getGroupMetadataSnapshot(groupWid).catch(() => undefined);
       return Boolean(metadata?.linkedParent && metadata.linkedParent !== groupWid && metadata.isCommunity !== true);
-    },
-
-    ensureChatArchivePolicyForScope(scopeId) {
-      return ensureChatArchivePolicyForScope(scopeId);
     },
 
     async createGroup(input) {

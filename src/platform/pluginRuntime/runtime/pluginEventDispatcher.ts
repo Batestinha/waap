@@ -17,7 +17,7 @@ import { withScopeClockContext } from '../../governance/scopes/scopeClockContext
 import { botSendOriginForPlugin, withBotSendOrigin } from '../../delivery/sendOrigin';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
-import type { ChatArchiveExportDocument, ChatArchiveExportDocumentSet, ChatArchivePolicy } from '../../chatArchive';
+import type { ChatArchiveExportDocument, ChatArchiveExportDocumentSet } from '../../chatArchive';
 import { pluginAi } from './pluginAi';
 import { pluginLanguageService, type I18nService } from '../../i18n/i18nService';
 import type { MessageActor } from '../../identity/messageActor';
@@ -84,7 +84,6 @@ import {
 } from './pluginParticipantIdentity';
 import { projectPluginPollVote } from './pluginPollVoteIdentity';
 import { pluginAccessRestrictionsReader } from '../../governance/access/accessRestrictionService';
-import { pluginPermissionSuspensionsReader, pluginSuspendablePermissionsReader } from '../../governance/permissions/permissionSuspensionService';
 import type {
   PluginTopologyCoverageEnvelope,
   PluginTopologyCoveragePolicyChange,
@@ -258,13 +257,10 @@ export interface PluginEventDispatcherDeps {
   isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
   accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'ownForScope'> | undefined;
-  /** Core API 0.3.77: the readers behind permissionSuspensionsForScope and suspendablePermissionsForScope. */
-  permissionSuspensions?: Pick<import('../../governance/permissions/permissionSuspensionService').PermissionSuspensionService, 'ownForScope' | 'allowed' | 'suspendable'> | undefined;
   /** Builds the newcomer guide for one plugin; the plugin id limits it to the plugin's enabled scopes. */
   privateTextReceipt?: (pluginId: string) => NonNullable<PluginRuntimeContext['privateTextReceipt']>;
   newcomerGuideFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor) | undefined;
   /** Lists who holds one of a plugin's own declared permissions in a scope where it is enabled. */
-  permissionHoldersFor?: ((pluginId: string, declaredPermissions: readonly string[]) => import('../../../../packages/plugin-sdk/src/permission-holders').PluginPermissionHoldersForScope) | undefined;
   currentMemberIdentityIdsForScope?: NonNullable<PluginRuntimeContext['currentMemberIdentityIdsForScope']> | undefined;
   archivedCoveredGroup?: NonNullable<PluginRuntimeContext['archivedCoveredGroup']> | undefined;
   recordedScopeMember?: NonNullable<PluginRuntimeContext['recordedScopeMember']> | undefined;
@@ -279,7 +275,6 @@ export interface PluginEventDispatcherDeps {
   listFavoriteStickerIds?: (() => Promise<string[]>) | undefined;
   /** Host archive source for the scope-checked `archivedStickers` plugin capability. */
   archivedStickers?: ArchivedStickerSource | undefined;
-  ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
   createGroup?: ((input: {
     title: string;
     participantWids: string[];
@@ -1675,22 +1670,8 @@ export class PluginEventDispatcher {
           enabledFor: scopeId => this.settings.isEnabled(pluginId, scopeId)
         }) }
         : {}),
-      ...(this.deps.permissionSuspensions ? {
-        permissionSuspensionsForScope: pluginPermissionSuspensionsReader({
-          pluginId,
-          suspensions: this.deps.permissionSuspensions,
-          enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId)
-        }),
-        suspendablePermissionsForScope: pluginSuspendablePermissionsReader({
-          suspensions: this.deps.permissionSuspensions,
-          enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId)
-        })
-      } : {}),
       ...(this.deps.privateTextReceipt ? { privateTextReceipt: this.deps.privateTextReceipt(pluginId) } : {}),
       ...(this.deps.newcomerGuideFor ? { newcomerGuideFor: this.deps.newcomerGuideFor(pluginId) } : {}),
-      ...(this.deps.permissionHoldersFor
-        ? { permissionHoldersForScope: this.deps.permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []) }
-        : {}),
       ...(this.deps.getGroupInviteCode ? { getGroupInviteCode: this.deps.getGroupInviteCode } : {}),
       ...(exportChatArchive ? {
         exportChatArchive: async (input: PluginChatArchiveExportInput) => {
@@ -1723,7 +1704,6 @@ export class PluginEventDispatcher {
       } : {}),
       ...(this.deps.archivedStickers ? { archivedStickers: this.archivedStickersFor(pluginId, this.deps.archivedStickers) } : {}),
       ...(this.deps.setFavoriteStickers ? { accountStickers: this.accountStickersFor(pluginId, this.deps.setFavoriteStickers, this.deps.listFavoriteStickerIds) } : {}),
-      ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
       ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
       ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),
       ...(this.deps.detachManagedGroup ? { detachManagedGroup: this.deps.detachManagedGroup } : {}),

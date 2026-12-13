@@ -36,8 +36,6 @@ import {
 } from '../src/platform/operatorConsole/envFile';
 import { AccountManager } from '../src/platform/governance/accounts/accountManager';
 import { loadRuntimeEnv } from '../src/platform/config/env';
-import { PermissionManager } from '../src/platform/governance/permissions/permissionManager';
-import { OwnerManager } from '../src/platform/governance/owners/ownerManager';
 import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
 import { ScopeDuplicationService } from '../src/platform/governance/scopes/scopeDuplicationService';
 import { createPluginDatabaseRegistry, migratePluginDatabases } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
@@ -2261,33 +2259,10 @@ describe('operator console', () => {
     expect(explicit.settings.startOnOperatorConsoleBoot).toBe(true);
   });
 
-  it('renders access permissions as Ant resource surfaces', () => {
-    const app = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/access/AccessPage.tsx'), 'utf8');
-    const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
-
-    expect(app).toContain('AccessPage');
-    expect(app).toContain("useOptionalPageData<JsonRecord>");
-    expect(app).not.toContain('Roles in shared settings');
-    expect(app).toContain('Exceptions');
-    expect(app).toContain('Check access');
-    expect(app).toContain('What can they do?');
-    expect(app).toContain('readableDisplayNameForRecord(account)');
-    expect(app).not.toContain('Raw Inventory');
-    expect(app).not.toContain('<ActionRunner actions={props.actions}');
-    expect(actions).toContain("id: 'subowner.list'");
-    expect(actions).toContain("id: 'subowner.grant'");
-    expect(actions).toContain("id: 'subowner.revoke'");
-    expect(actions).not.toContain("id: 'account.setKnownType'");
-    expect(actions).not.toContain("id: 'account.setAccessPlane'");
-    expect(actions).not.toContain("id: 'account.setScopedRole'");
-    expect(actions).not.toContain("id: 'owner.accept'");
-  });
-
   it('serves structured known accounts and rejects the retired role overwrite', async () => {
     const accountList = vi.spyOn(AccountManager.prototype, 'listKnownAccountInventory').mockResolvedValue({
-      knownTypes: ['bot_admin', 'bot_group', 'bot_contact'],
-      accessPlanes: ['none', 'bot_admin', 'group_admin', 'group_member'],
-      roles: ['member', 'scope_admin'],
+      knownTypes: ['bot_group', 'bot_contact'],
+      accessPlanes: ['none', 'group_admin', 'group_member'],
       groupParticipantSync: [],
       rows: [{
         identityId: 'identity-1',
@@ -2297,7 +2272,7 @@ describe('operator console', () => {
         knownType: 'bot_group',
         accessPlane: 'group_member',
         accessPlanes: ['group_member'],
-        scopesAndRoles: [{
+        groups: [{
           scopeId: 'scope-1',
           scopeName: 'Grupo de ensaio',
           groupId: 'group-1',
@@ -2308,17 +2283,6 @@ describe('operator console', () => {
         botContact: true
       }]
     });
-    const listAssignments = vi.spyOn(PermissionManager.prototype, 'listAssignments').mockResolvedValue([{
-      id: 'assignment-1',
-      principalWid: '351900000001@c.us',
-      principalDisplayName: 'Bruno Lopes',
-      roleName: 'member',
-      scopeId: 'scope-1',
-      scopeName: 'Grupo de ensaio',
-      createdAt: new Date('2026-06-24T00:00:00.000Z')
-    }]);
-    const revokeRole = vi.spyOn(PermissionManager.prototype, 'revokeRole').mockResolvedValue(1);
-    const grantRole = vi.spyOn(PermissionManager.prototype, 'grantRole').mockResolvedValue();
     const db = {
       ...runtimeBindingDb(),
       waIdentity: {
@@ -2346,78 +2310,7 @@ describe('operator console', () => {
       wid: '351900000001@c.us', scopeId: 'scope-1', roleName: 'scope_admin', runtimeBindingId: 'docker-local', confirm: true
     })).rejects.toThrow();
     expect(accountList).toHaveBeenCalledOnce();
-    expect(listAssignments).not.toHaveBeenCalled();
-    expect(revokeRole).not.toHaveBeenCalled();
-    expect(grantRole).not.toHaveBeenCalled();
   });
-
-  it('grants and revokes selected subowners without legacy owner action paths', async () => {
-    const getOwnerIdentityId = vi.spyOn(OwnerManager.prototype, 'getOwnerIdentityId').mockResolvedValue('identity-owner');
-    const grantSubowner = vi.spyOn(OwnerManager.prototype, 'grantSubownerByOwner').mockResolvedValue(true);
-    const revokeSubowner = vi.spyOn(OwnerManager.prototype, 'revokeSubownerByOwner')
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(false);
-    const db = {
-      ...runtimeBindingDb(),
-      waIdentity: {
-        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
-      },
-      auditLog: {
-        create: vi.fn(async () => ({}))
-      }
-    };
-    const operations = new OperatorConsoleOperationsService(db as never, {} as never, process.cwd(), {
-      identityAddresses: operatorConsoleIdentityAddresses()
-    });
-
-    await expect(operations.executeOperatorConsoleAction('subowner.grant', {
-      targetWids: ['b@c.us', 'a@c.us', 'a@c.us'],
-      runtimeBindingId: 'docker-local',
-      confirm: true
-    })).resolves.toMatchObject({
-      ok: true,
-      result: {
-        results: [
-          { targetWid: 'a@c.us', granted: true },
-          { targetWid: 'b@c.us', granted: true }
-        ]
-      }
-    });
-    await expect(operations.executeOperatorConsoleAction('subowner.revoke', {
-      targetWids: ['c@c.us', 'd@c.us'],
-      runtimeBindingId: 'docker-local',
-      confirm: true
-    })).resolves.toMatchObject({
-      ok: true,
-      result: {
-        results: [
-          { targetWid: 'c@c.us', revoked: true },
-          { targetWid: 'd@c.us', revoked: false }
-        ]
-      }
-    });
-    await expect(operations.executeOperatorConsoleAction('subowner.revoke', {
-      targetWid: 'c@c.us',
-      runtimeBindingId: 'docker-local',
-      confirm: true
-    })).rejects.toThrow();
-    await expect(operations.executeOperatorConsoleAction('owner.accept', {
-      sessionId: 'session-1',
-      confirm: true
-    })).rejects.toMatchObject({ statusCode: 404 });
-    await expect(operations.executeOperatorConsoleAction('owner.revoke', {
-      targetWid: 'c@c.us',
-      confirm: true
-    })).rejects.toMatchObject({ statusCode: 404 });
-
-    expect(getOwnerIdentityId).toHaveBeenCalledTimes(2);
-    expect(grantSubowner).toHaveBeenNthCalledWith(1, 'identity-owner', 'a@c.us');
-    expect(grantSubowner).toHaveBeenNthCalledWith(2, 'identity-owner', 'b@c.us');
-    expect(revokeSubowner).toHaveBeenNthCalledWith(1, 'identity-owner', 'c@c.us');
-    expect(revokeSubowner).toHaveBeenNthCalledWith(2, 'identity-owner', 'd@c.us');
-  });
-
-
 
   it('restores runtime env files with live shared runtime infra instead of example placeholders', async () => {
     const repoRoot = makeTempDir();

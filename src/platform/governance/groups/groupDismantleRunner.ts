@@ -1,4 +1,4 @@
-import type { ChatArchivePolicy, ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
+import type { ChatArchiveReplayResult, ChatArchiveService } from '../../chatArchive';
 import type { RuntimeConfigService } from '../../config/configModel';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { TransportAdapter } from '../../transport/transportTypes';
@@ -20,7 +20,7 @@ export interface DismantleManagedGroupWithArchiveReplayResult extends DismantleM
 }
 
 export async function dismantleManagedGroupWithArchiveReplay(input: {
-  config: Pick<AppConfig, 'CHAT_ARCHIVE_RETENTION_DAYS'>;
+  config: Partial<AppConfig>;
   runtimeConfig: RuntimeConfigService;
   chatArchive: ChatArchiveService;
   groups: DismantleGroupManagementRegistry;
@@ -46,7 +46,7 @@ export async function dismantleManagedGroupWithArchiveReplay(input: {
 }
 
 export async function dismantleCommunityWithArchiveReplay(input: {
-  config: Pick<AppConfig, 'CHAT_ARCHIVE_RETENTION_DAYS'>;
+  config: Partial<AppConfig>;
   runtimeConfig: RuntimeConfigService;
   chatArchive: ChatArchiveService;
   groups: DismantleGroupManagementRegistry;
@@ -72,7 +72,7 @@ export async function dismantleCommunityWithArchiveReplay(input: {
 }
 
 async function replayContext(input: {
-  config: Pick<AppConfig, 'CHAT_ARCHIVE_RETENTION_DAYS'>;
+  config: Partial<AppConfig>;
   runtimeConfig: RuntimeConfigService;
   chatArchive: ChatArchiveService;
   transport: TransportAdapter;
@@ -81,16 +81,12 @@ async function replayContext(input: {
   archiveReplays: Map<string, ChatArchiveReplayResult>;
   replayBeforeMutation(chatId: string): Promise<void>;
 }> {
-  const archivePolicy = input.scopeId
-    ? await ensureChatArchivePolicyForScope(input.runtimeConfig, input.config, input.scopeId)
-    : await input.runtimeConfig.chatArchivePolicy(input.config);
   const archiveReplays = new Map<string, ChatArchiveReplayResult>();
   const replayBeforeMutation = async (chatId: string): Promise<void> => {
     const now = new Date();
     const replay = await input.chatArchive.replayChatHistoryIfEligible(
       input.transport,
       chatId,
-      archivePolicy,
       {
         since: new Date(now.getTime() - DISMANTLE_ARCHIVE_REPLAY_LOOKBACK_MS),
         until: now,
@@ -100,22 +96,6 @@ async function replayContext(input: {
     archiveReplays.set(chatId, replay);
   };
   return { archiveReplays, replayBeforeMutation };
-}
-
-async function ensureChatArchivePolicyForScope(
-  runtimeConfig: RuntimeConfigService,
-  config: Pick<AppConfig, 'CHAT_ARCHIVE_RETENTION_DAYS'>,
-  scopeId: string
-): Promise<ChatArchivePolicy> {
-  const current = await runtimeConfig.chatArchivePolicy(config);
-  const scopeIds = uniqueStrings([...(current.scopeIds ?? []), scopeId]);
-  const next: ChatArchivePolicy = {
-    ...current,
-    scopeIds
-  };
-  return sameStringSet(current.scopeIds ?? [], scopeIds)
-    ? current
-    : runtimeConfig.setChatArchivePolicy(next);
 }
 
 function attachArchiveReplays(

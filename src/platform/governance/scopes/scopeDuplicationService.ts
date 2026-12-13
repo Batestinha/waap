@@ -1,5 +1,4 @@
 import { usableProfileWhere } from '../units/sharedProfiles';
-import { copyProfileArchiveSettings } from '../../chatArchive/archivePolicyTransfer';
 import { assignChatProfile, type ChatSelection } from '../crews/chatAssignments';
 import {
   LocalePreferenceSubjectKind,
@@ -7,14 +6,12 @@ import {
   BotProfileKind,
   type PrismaClient
 } from '@prisma/client';
-import type { ChatArchivePolicy } from '../../chatArchive/chatArchiveService';
 import { prisma } from '../../db/prisma';
 import { ActionRateLimiter } from '../../security/actionRateLimiter';
 
 export interface ScopeDuplicationOptions {
   copyPlugins: boolean;
   copyLanguage: boolean;
-  copyArchivePolicy: boolean;
   copyGroups: boolean;
   copyAccess: boolean;
   copyIdentityPluginConfig: boolean;
@@ -32,10 +29,6 @@ export interface ScopeDuplicationCounts {
   languagePackInstallations: number;
   localePreferences: number;
   scopeGroups: number;
-  roleAssignments: number;
-  permissionOverrides: number;
-  archiveScopePolicies: number;
-  archiveScopeEnrollments: number;
 }
 
 export interface ScopeDuplicationResult {
@@ -54,7 +47,6 @@ export interface ScopeDuplicationResult {
 export interface ScopeDuplicationContext {
   actorIdentityId: string;
   actorWid: string;
-  archivePolicy: ChatArchivePolicy;
 }
 
 interface ScopeDuplicationServiceDeps {
@@ -147,6 +139,8 @@ export class ScopeDuplicationService {
           parentScopeId: true,
           whatsAppAccountId: true,
           timezone: true,
+          groupReadReceipts: true,
+          privateReadReceipts: true,
           kind: true
         }
       });
@@ -170,6 +164,8 @@ export class ScopeDuplicationService {
           parentScopeId: transactionSource.parentScopeId,
           timezone: input.copyLanguage ? transactionSource.timezone : null,
           kind: transactionSource.kind,
+          groupReadReceipts: transactionSource.groupReadReceipts,
+          privateReadReceipts: transactionSource.privateReadReceipts,
           name: input.name,
           createdByIdentityId: transactionActor.id
         },
@@ -298,11 +294,6 @@ export class ScopeDuplicationService {
         }
       }
 
-      if (input.copyArchivePolicy) {
-        counts.archiveScopePolicies = Number(await copyProfileArchiveSettings(tx, transactionSource.whatsAppAccountId,
-          transactionSource.id, this.whatsAppAccountId, destination.id));
-      }
-
       if (input.assignTo) {
         await assignChatProfile(tx, input.assignTo, destination.id, context.actorWid);
       }
@@ -338,7 +329,6 @@ function duplicationOptions(input: ScopeDuplicationInput): ScopeDuplicationOptio
   return {
     copyPlugins: input.copyPlugins,
     copyLanguage: input.copyLanguage,
-    copyArchivePolicy: input.copyArchivePolicy,
     copyGroups: input.copyGroups,
     copyAccess: input.copyAccess,
     copyIdentityPluginConfig: input.copyIdentityPluginConfig
@@ -352,10 +342,6 @@ function emptyCounts(): ScopeDuplicationCounts {
     languagePackInstallations: 0,
     localePreferences: 0,
     scopeGroups: 0,
-    roleAssignments: 0,
-    permissionOverrides: 0,
-    archiveScopePolicies: 0,
-    archiveScopeEnrollments: 0
   };
 }
 

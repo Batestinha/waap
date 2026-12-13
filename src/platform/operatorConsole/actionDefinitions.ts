@@ -191,14 +191,14 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'chat.profile.select', title: 'Choose a chat profile', domain: 'groups',
     description: 'Assign an existing profile, follow an inherited profile, or make and assign a named copy of the settings.',
-    commands: [], mutation: 'durable', permission: 'group.scope.manage', runtime: 'operator-console', status: 'implemented',
+    commands: [], mutation: 'durable', permission: 'bot.runtime.manage', runtime: 'operator-console', status: 'implemented',
     inputSchema: { type: 'object', properties: { bindingId: { type: 'string', required: true }, chatId: { type: 'string', required: true },
       expectedProfileId: { type: 'string' }, profileId: { type: 'string' }, copyName: { type: 'string' } } }
   }),
   action({
     id: 'operational.route.move', title: 'Change the serving crew or solo bot', domain: 'groups',
     description: 'Move a duty and its pending work to another crew or solo bot.',
-    commands: [], mutation: 'durable', permission: 'group.scope.manage', runtime: 'operator-console', status: 'implemented',
+    commands: [], mutation: 'durable', permission: 'bot.runtime.manage', runtime: 'operator-console', status: 'implemented',
     inputSchema: { type: 'object', properties: { assignmentId: { type: 'string', required: true },
       revision: { type: 'number', required: true }, routeKind: { type: 'string', required: true }, routeId: { type: 'string', required: true } } }
   }),
@@ -540,7 +540,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Inspect group',
     description: 'Read one managed group status record.',
     domain: 'groups',
-    commands: ['/gm status'],
+    commands: [],
     mutation: 'none',
     runtime: 'operator-console',
     status: 'implemented'
@@ -550,7 +550,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'List ignored groups',
     description: 'Read ignored group inventory.',
     domain: 'groups',
-    commands: ['/gm ignored'],
+    commands: [],
     mutation: 'none',
     runtime: 'operator-console',
     status: 'implemented'
@@ -606,7 +606,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Snapshot group health',
     description: 'Read live bot capability state for a group.',
     domain: 'groups',
-    commands: ['/gm health'],
+    commands: [],
     mutation: 'cache',
     runtime: 'bot',
     status: 'implemented'
@@ -616,7 +616,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Mark group left',
     description: 'Mark a group as left in persisted management state.',
     domain: 'groups',
-    commands: ['/gm leave'],
+    commands: [],
     mutation: 'durable',
     dangerous: true,
     runtime: 'operator-console',
@@ -628,7 +628,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Restore group',
     description: 'Restore a left group to discovered state.',
     domain: 'groups',
-    commands: ['/gm restore'],
+    commands: [],
     mutation: 'durable',
     dangerous: true,
     runtime: 'operator-console',
@@ -640,7 +640,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Ignore group',
     description: 'Mark a group ignored.',
     domain: 'groups',
-    commands: ['/gm ignore'],
+    commands: [],
     mutation: 'durable',
     dangerous: true,
     runtime: 'operator-console',
@@ -652,7 +652,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Unignore group',
     description: 'Restore an ignored group to discovered state.',
     domain: 'groups',
-    commands: ['/gm unignore'],
+    commands: [],
     mutation: 'durable',
     dangerous: true,
     runtime: 'operator-console',
@@ -707,51 +707,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented',
     confirmation: { required: true }
   }),
-  action({
-    id: 'subowner.list',
-    title: 'List subowners',
-    description: 'Read active subowners.',
-    domain: 'subowners',
-    commands: ['/so list'],
-    mutation: 'none',
-    runtime: 'operator-console',
-    status: 'implemented'
-  }),
-  action({
-    id: 'subowner.grant',
-    title: 'Grant subowner',
-    description: 'Directly grant subowner access to one or more known accounts.',
-    domain: 'subowners',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'subowner.revoke',
-    title: 'Revoke subowner',
-    description: 'Revoke subowner access from one or more accounts.',
-    domain: 'subowners',
-    commands: ['/so revoke'],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'subowner.audit',
-    title: 'Subowner audit',
-    description: 'Read recent subowner audit events.',
-    domain: 'subowners',
-    commands: ['/so audit'],
-    mutation: 'none',
-    runtime: 'operator-console',
-    status: 'implemented'
-  }),
-
   ...([
     ['account.inspect', '/am inspect', 'Read one account access profile.'],
     ['account.sources', '/am sources', 'Read access source lines for an account.'],
@@ -762,9 +717,9 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: command.replace('/am ', ''),
     description,
     domain: 'accounts',
-    commands: [command],
+    commands: [],
     mutation: 'none',
-    permission: 'permission.inspect',
+    permission: 'bot.runtime.manage',
     runtime: 'operator-console',
     status: 'implemented'
   })),
@@ -773,9 +728,9 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Refresh contacts',
     description: 'Refresh contact inventory from the live WhatsApp runtime.',
     domain: 'accounts',
-    commands: ['/am refresh-contacts'],
+    commands: [],
     mutation: 'cache',
-    permission: 'permission.inspect',
+    permission: 'bot.runtime.manage',
     runtime: 'bot',
     status: 'implemented'
   }),
@@ -786,7 +741,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     domain: 'accounts',
     commands: [],
     mutation: 'cache',
-    permission: 'permission.inspect',
+    permission: 'bot.runtime.manage',
     runtime: 'bot',
     status: 'implemented'
   }),
@@ -880,7 +835,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     commands: [],
     mutation: 'durable',
     dangerous: true,
-    permission: 'group.scope.manage',
+    permission: 'bot.runtime.manage',
     runtime: 'operator-console',
     status: 'implemented',
     inputSchema: {
@@ -891,7 +846,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         name: { type: 'string', min: 1, required: true },
         copyPlugins: { type: 'boolean', required: true },
         copyLanguage: { type: 'boolean', required: true },
-        copyArchivePolicy: { type: 'boolean', required: true },
         copyIdentityPluginConfig: { type: 'boolean', required: true },
         confirm: { type: 'boolean', required: true }
       }
@@ -899,7 +853,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     defaultInput: {
       copyPlugins: true,
       copyLanguage: true,
-      copyArchivePolicy: true,
       copyIdentityPluginConfig: false
     },
     confirmation: { required: true }
@@ -912,7 +865,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     commands: [],
     mutation: 'durable',
     dangerous: false,
-    permission: 'group.scope.manage',
+    permission: 'bot.runtime.manage',
     runtime: 'operator-console',
     status: 'implemented',
     inputSchema: {
@@ -925,6 +878,27 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'scope.reviewSettings',
+    title: 'Mark migrated settings reviewed',
+    description: 'Dismiss the reminder after checking this profile’s settings.',
+    domain: 'scopes', commands: [], mutation: 'durable', dangerous: false,
+    permission: 'bot.runtime.manage', runtime: 'operator-console', status: 'implemented',
+    inputSchema: { type: 'object', properties: {
+      runtimeBindingId: { type: 'string', required: true }, scopeId: { type: 'string', required: true }
+    } }
+  }),
+  action({
+    id: 'scope.receipts',
+    title: 'Read receipts',
+    description: 'Mark processed messages as read for chats using this Bot Profile.',
+    domain: 'scopes', commands: [], mutation: 'durable', dangerous: false,
+    permission: 'bot.runtime.manage', runtime: 'operator-console', status: 'implemented',
+    inputSchema: { type: 'object', properties: {
+      runtimeBindingId: { type: 'string', required: true }, scopeId: { type: 'string', required: true },
+      field: { type: 'string', required: true }, enabled: { type: 'boolean', required: true }
+    } }
+  }),
+  action({
     id: 'scope.aiLocality',
     title: 'Keep AI local',
     description: 'Keep every AI task for this Bot Profile and its children on local models, or return each task to its own rule. A task that needs the cloud then fails instead of sending group content out.',
@@ -932,7 +906,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     commands: [],
     mutation: 'durable',
     dangerous: false,
-    permission: 'group.scope.manage',
+    permission: 'bot.runtime.manage',
     runtime: 'operator-console',
     status: 'implemented',
     inputSchema: {
@@ -959,7 +933,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     commands: [],
     mutation: 'durable',
     dangerous: false,
-    permission: 'group.scope.manage',
+    permission: 'bot.runtime.manage',
     runtime: 'operator-console',
     status: 'implemented',
     inputSchema: {
@@ -984,139 +958,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
 
-  action({
-    id: 'permission.roles',
-    title: 'List roles',
-    description: 'Read role inventory.',
-    domain: 'permissions',
-    commands: ['/pm roles'],
-    mutation: 'cache',
-    runtime: 'operator-console',
-    status: 'implemented'
-  }),
-  action({
-    id: 'permission.grant',
-    title: 'Grant role',
-    description: 'Grant a role to an identity.',
-    domain: 'permissions',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'permission.revoke',
-    title: 'Revoke role',
-    description: 'Revoke a role from an identity.',
-    domain: 'permissions',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.revoke',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'permission.allow',
-    title: 'Allow permission',
-    description: 'Create or update an explicit allow override.',
-    domain: 'permissions',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'permission.reconcileAllows',
-    title: 'Reconcile allowed identities',
-    description: 'Replace the explicit allow overrides for one permission in this Bot Profile.',
-    domain: 'permissions',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'permission.deny',
-    title: 'Deny permission',
-    description: 'Create or update an explicit deny override.',
-    domain: 'permissions',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'permission.clearOverride',
-    title: 'Clear permission override',
-    description: 'Remove an explicit permission override.',
-    domain: 'permissions',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'permission.suspensions.allow',
-    title: 'Let plugins revoke permissions',
-    description: "Allow or stop plugins that declare it revoking people's permissions on this bot. Revocations already in force stay until they end or are restored.",
-    domain: 'permissions',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'permission.suspension.lift',
-    title: 'Restore revoked permissions',
-    description: 'End, at once, a revocation a plugin put on a person\'s permissions.',
-    domain: 'permissions',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  ...([
-    ['permission.assignments', '/pm assignments', 'Read role assignments.'],
-    ['permission.overrides', '/pm overrides', 'Read permission overrides.'],
-    ['permission.effective', '/pm effective', 'Read effective permissions.'],
-    ['permission.matrix', '/pm matrix', 'Read role permission matrix.'],
-    ['permission.whoCan', '/pm who-can', 'Read who can perform a permission action.'],
-    ['permission.why', '/pm why', 'Explain a permission decision.'],
-    ['permission.simulate', '/pm simulate', 'Simulate a permission decision.']
-  ] as const).map(([id, command, description]) => action({
-    id,
-    title: command.replace('/pm ', ''),
-    description,
-    domain: 'permissions',
-    commands: [command],
-    mutation: 'none',
-    runtime: 'operator-console',
-    status: 'implemented'
-  })),
-
   ...([
     ['audit.recent', '/audit recent', 'Read recent audit events.'],
     ['audit.search', '/audit search', 'Search audit events.'],
@@ -1126,7 +967,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: command.replace('/audit ', ''),
     description,
     domain: 'audit',
-    commands: [command],
+    commands: [],
     mutation: 'none',
     runtime: 'operator-console',
     status: 'implemented'
@@ -1137,7 +978,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'List outbox',
     description: 'Read persisted outbox rows.',
     domain: 'outbox',
-    commands: ['/ops outbox'],
+    commands: [],
     mutation: 'none',
     runtime: 'operator-console',
     status: 'implemented'
@@ -1147,7 +988,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Inspect outbox message',
     description: 'Read one outbox row.',
     domain: 'outbox',
-    commands: ['/ops outbox-show'],
+    commands: [],
     mutation: 'none',
     runtime: 'operator-console',
     status: 'implemented'
@@ -1157,10 +998,10 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Retry outbox message',
     description: 'Move a failed outbox message back to pending.',
     domain: 'outbox',
-    commands: ['/ops outbox-retry'],
+    commands: [],
     mutation: 'durable',
     dangerous: true,
-    permission: 'ops.retry',
+    permission: 'bot.runtime.manage',
     runtime: 'operator-console',
     status: 'implemented',
     confirmation: { required: true }
@@ -1184,7 +1025,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: command.replace('/language ', ''),
     description,
     domain: 'language',
-    commands: [command],
+    commands: [],
     mutation: mutation as OperatorConsoleActionDescriptor['mutation'],
     dangerous: mutation === 'durable',
     runtime: 'operator-console',
@@ -1213,7 +1054,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     commands: [],
     mutation: 'durable',
     dangerous: false,
-    permission: 'plugin.configure',
+    permission: 'bot.runtime.manage',
     runtime: 'bot',
     status: 'implemented',
     inputSchema: {
@@ -1232,7 +1073,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     commands: [],
     mutation: 'durable',
     dangerous: true,
-    permission: 'plugin.configure',
+    permission: 'bot.runtime.manage',
     runtime: 'bot',
     status: 'implemented',
     inputSchema: {
@@ -1267,7 +1108,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: command.replace('/plugin ', ''),
     description,
     domain: 'plugins',
-    commands: [command],
+    commands: [],
     mutation: 'none',
     runtime: 'operator-console',
     status: 'implemented'
@@ -1289,7 +1130,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: command.replace('/plugin ', ''),
     description,
     domain: 'plugins',
-    commands: [command],
+    commands: [],
     mutation: 'durable',
     dangerous: true,
     permission,
@@ -1302,10 +1143,10 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Abandon a removal consumer',
     description: 'Explicitly abandon one exact runtime process that cannot provide its plugin-removal drain acknowledgement.',
     domain: 'plugins',
-    commands: ['/plugin removal-abandon'],
+    commands: [],
     mutation: 'durable',
     dangerous: true,
-    permission: 'plugin.remove',
+    permission: 'bot.runtime.manage',
     runtime: 'operator-console',
     status: 'implemented',
     inputSchema: {
@@ -1323,10 +1164,10 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     title: 'Recycle plugin runtimes',
     description: 'Request a coordinated process recycle so running bots and workers load the durable plugin inventory.',
     domain: 'plugins',
-    commands: ['/plugin reload'],
+    commands: [],
     mutation: 'durable',
     dangerous: true,
-    permission: 'plugin.update',
+    permission: 'bot.runtime.manage',
     runtime: 'operator-console',
     status: 'implemented',
     confirmation: { required: true }

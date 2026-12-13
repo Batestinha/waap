@@ -139,14 +139,15 @@ export class MessageCatalogService {
     const row = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key } } });
     const stored = row ? savedMessageCatalogSchema.parse(row.valueJson) : undefined;
     if (stored && stored.scopeId !== (scopeId ?? null)) throw new Error('Saved message scope does not match its owner.');
-    const inherited = scopeId ? mergeMessageCatalogSeeds((await this.read(namespace, seeds)).messages.catalogs, scopeSeeds) : seeds;
+    const inherited = mergeMessageCatalogSeeds(seeds, scopeSeeds);
     return { row, messages: seedMessageCatalog(namespace, inherited, stored?.messages) };
   }
 
   /** Materialize current wording without translating or replacing operator edits. */
   async initialize(namespace: string, seeds: MessageCatalogSeeds, scopeId?: string, scopeSeeds: MessageCatalogSeeds = {}): Promise<void> {
+    if (!scopeId) return;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const effectiveSeeds = scopeId ? mergeMessageCatalogSeeds((await this.read(namespace, seeds)).messages.catalogs, scopeSeeds) : seeds;
+      const effectiveSeeds = mergeMessageCatalogSeeds(seeds, scopeSeeds);
       const sourceKey = sourceMessageCatalogSettingKey(namespace, scopeId);
       const sourceRow = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key: sourceKey } } });
       const previousSeeds = sourceRow ? z.record(z.record(z.string())).parse(sourceRow.valueJson) : undefined;
@@ -194,6 +195,7 @@ export class MessageCatalogService {
     namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; scopeId?: string | undefined;
     fieldPath: Array<string | number>; expectedValue: unknown; value: unknown; scopeLocale: string;
   }): Promise<{ messages: ConfiguredMessages; pending: string[] }> {
+    if (!input.scopeId) throw new Error('Choose a Bot Profile for replies.');
     const { row, messages } = await this.read(input.namespace, input.seeds, input.scopeId, input.scopeSeeds);
     const [catalogs, locale, key] = input.fieldPath;
     if (input.fieldPath.length !== 3 || catalogs !== 'catalogs' || locale !== messages.defaultLocale || typeof key !== 'string'
@@ -232,6 +234,7 @@ export class MessageCatalogService {
     namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; scopeId?: string | undefined;
     translated: ConfiguredMessages; fieldIds: readonly string[];
   }): Promise<string[]> {
+    if (!input.scopeId) throw new Error('Choose a Bot Profile for replies.');
     const { row, messages } = await this.read(input.namespace, input.seeds, input.scopeId, input.scopeSeeds);
     if (!row) return [...input.fieldIds];
     const done = applyTranslatedConfiguredText({ config: { messages }, translated: { messages: input.translated }, namespace: input.namespace, fieldIds: input.fieldIds });

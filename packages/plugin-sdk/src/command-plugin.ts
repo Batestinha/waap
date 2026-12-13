@@ -1,3 +1,4 @@
+import type { PluginAuthorization } from './access-types';
 import type { PluginTranslationService } from './i18n';
 import type { PluginCommandRouter } from './commands';
 import type { ScopeClock, ScopeClockContext } from './clock';
@@ -20,7 +21,7 @@ export interface PluginCommandContext {
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
 }
 
-export interface CommandPlugin<C extends PluginCommandContext = PluginCommandContext, S extends ServicePluginContext = ServicePluginContext> {
+export interface CommandPlugin<C extends PluginCommandContext = PluginCommandContext, S extends ServicePluginContext = ServicePluginContext> extends PluginAuthorization {
   manifest: PluginManifest;
   registerCommands?(context: C): void | Promise<void>;
   registerAssistantTools?(context: C): AssistantTool[] | void;

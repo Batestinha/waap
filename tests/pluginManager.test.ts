@@ -37,7 +37,7 @@ const TEST_PLUGIN_MANIFESTS = [
 ];
 
 describe('PluginManager', () => {
-  it('seeds plugin roles without rewriting unchanged grants and audits removed assignments', async () => {
+  it('does not create host roles from legacy plugin role declarations', async () => {
     const store = createPluginDb();
     const audit = { record: vi.fn().mockResolvedValue(undefined) };
     const role = { key: 'group-admin', labelKey: 'example.plugin.role.group.label',
@@ -48,25 +48,12 @@ describe('PluginManager', () => {
         [role.labelKey]: 'Group Admin', [role.descriptionKey]: 'Moderates this scope' } });
     const manager = new PluginManager(store.db, [manifest], audit);
     await manager.syncDefinitions();
-    expect(store.roles).toMatchObject([{ name: 'example.plugin:group-admin', builtIn: false }]);
-    expect(store.rolePermissions).toHaveLength(1);
-    const rolePermissionUpsert = (store.db as any).rolePermission.upsert;
-    const roleUpsert = (store.db as any).role.upsert;
-    await manager.syncDefinitions();
-    expect(rolePermissionUpsert).toHaveBeenCalledTimes(1);
-    expect(roleUpsert).toHaveBeenCalledTimes(1);
-    store.roleAssignments.push({ id: 'assignment-1', roleId: store.roles[0]!.id, revokedAt: null });
-    const withoutRole = new PluginManager(store.db, [{ ...manifest, version: '0.1.2', roles: [] }], audit);
-    await withoutRole.syncDefinitions();
     expect(store.roles).toHaveLength(0);
+    expect(store.rolePermissions).toHaveLength(0);
     expect(store.roleAssignments).toHaveLength(0);
-    expect((store.db as any).identityAccessRecord.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { sourceKind: 'ROLE_ASSIGNMENT', sourceId: { in: ['assignment-1'] } }, data: { active: false }
-    }));
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.role.removed',
-      targetJson: expect.objectContaining({ assignmentsRemoved: 1 }) }));
   });
-  it('seeds manifest-required permissions during definition sync', async () => {
+
+  it('does not seed central permissions during definition sync', async () => {
     const store = createPluginDb();
     const permissionUpsert = (store.db as any).permission.upsert;
     const manifest = validatePluginManifest({
@@ -77,14 +64,7 @@ describe('PluginManager', () => {
 
     await manager.syncDefinitions();
 
-    expect(permissionUpsert).toHaveBeenCalledWith({
-      where: { action: 'example.plugin.publish' },
-      create: {
-        action: 'example.plugin.publish',
-        description: 'Allows example.plugin.publish for example.plugin.'
-      },
-      update: {}
-    });
+    expect(permissionUpsert).not.toHaveBeenCalled();
   });
 
   it('preserves existing active installations during definition sync', async () => {

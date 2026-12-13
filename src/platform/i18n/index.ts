@@ -1,4 +1,3 @@
-export * from '../../adminBot/commands/languageCommands';
 export * from './defaultCatalog';
 export * from './i18nService';
 export * from './languagePackGenerator';

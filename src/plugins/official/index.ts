@@ -3,7 +3,6 @@ import { registerPluginConfigControls } from '../../platform/pluginRuntime/runti
 import type { BotPlugin } from '../../platform/pluginRuntime/types';
 import type { PluginRuntimeSource } from '../../platform/pluginRuntime/manager/pluginRuntimeLoader';
 import type { PluginConfigInternalPath } from '../../platform/operatorConsole/controlCatalog/pluginControlCoverage';
-import { operationPermissionDescriptors } from '../../platform/operatorConsole/controlCatalog/installedPluginPanels';
 import { defineOfficialPlugins } from './languageCatalog';
 import { nlAssistantControls } from './nl-assistant/controls';
 import { nlAssistantPlugin } from './nl-assistant';
@@ -15,7 +14,7 @@ export const BUNDLED_OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = BUNDLED_OF
   packageDir: path.join(process.cwd(), 'src/plugins/official', plugin.manifest.pluginId.slice('official.'.length)),
   lifecycleAuthority: 'platform'
 }));
-export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = [...nlAssistantControls, ...operationPermissionDescriptors(nlAssistantPlugin.manifest)];
+export const BUNDLED_OFFICIAL_PLUGIN_CONTROLS = [...nlAssistantControls];
 export const OFFICIAL_PLUGINS = BUNDLED_OFFICIAL_PLUGINS;
 export const OFFICIAL_PLUGIN_SOURCES = BUNDLED_OFFICIAL_PLUGIN_SOURCES;
 export const OFFICIAL_PLUGIN_CONTROLS = BUNDLED_OFFICIAL_PLUGIN_CONTROLS;

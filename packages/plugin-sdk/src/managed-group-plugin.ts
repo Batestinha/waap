@@ -1,3 +1,4 @@
+import type { PluginAuthorization } from './access-types';
 import type { DurablePluginCommandContext, DurablePluginRuntimeContext, DurablePluginServiceContext, DurableCommandRuntime } from './durable-plugin';
 import { requireDurableCommandRuntime } from './durable-plugin';
 import type { PluginCoveredGroup } from './hook-plugin';
@@ -12,7 +13,6 @@ import type { PluginServiceRegistration } from './services';
 import type { AssistantTool } from './assistant-tools';
 import type { PluginWhatsAppAdministration } from './whatsapp-administration';
 export type { PluginWhatsAppAdministration, WhatsAppAdministrationOperation, WhatsAppAdministrationResult } from './whatsapp-administration';
-import type { ChatArchivePolicy } from './archive-policy';
 import type { PluginChatArchiveExportInput, ChatArchiveExportDocument, ChatArchiveExportDocumentSet } from './chat-archive';
 import type { CommunitySuggestionTargetInput, CommunitySuggestionTarget, PluginGroupDismantleResult, PluginCommunityOperations } from './managed-group-operations';
 import type { GroupCapabilities, GroupParticipant, WhatsAppUserProfileNames, CommunityGroupSuggestion, CommunityGroupSuggestionRejectionResult,
@@ -67,7 +67,6 @@ export interface ManagedGroupCapabilities {
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;
-  ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
   createGroup?(input: {
     title: string;
     participantWids: string[];
@@ -102,11 +101,8 @@ export interface ManagedGroupCapabilities {
   /** Community or standalone scope that owns member preferences and editions. */
   memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
-  permissionHoldersForScope?: import('./permission-holders').PluginPermissionHoldersForScope | undefined;
   /** Core API 0.3.77: the plugin's own active permission suspensions in an enabled scope. */
-  permissionSuspensionsForScope?: import('./permission-suspensions').PluginPermissionSuspensionsForScope | undefined;
   /** Core API 0.3.77: what the plugin could suspend in an enabled scope, and whether the operator allows it. */
-  suspendablePermissionsForScope?: import('./permission-suspensions').PluginSuspendablePermissionsForScope | undefined;
   /** Durable outbox status for a private text sent with this plugin, scope and idempotency key. */
   privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
@@ -130,13 +126,12 @@ export interface ManagedGroupServiceContext<Configuration = unknown> extends Dur
 export function requireManagedGroupCommandRuntime<Configuration>(context: ManagedGroupOperationContext<Configuration>): ManagedGroupCommandRuntime<Configuration> {
   return { ...requireDurableCommandRuntime(context),
     ...(context.communityGroupWidForScope ? { communityGroupWidForScope: context.communityGroupWidForScope } : {}),
-    ...(context.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: context.ensureChatArchivePolicyForScope } : {}),
     ...(context.sendAssistantStatusText ? { sendAssistantStatusText: context.sendAssistantStatusText } : {}) };
 }
 export type ManagedGroupCommandRuntime<Configuration = unknown> =
   Omit<DurableCommandRuntime<Configuration>, 'databases' | 'mediaStore' | 'services'>
   & Partial<Pick<DurableCommandRuntime<Configuration>, 'databases' | 'mediaStore' | 'services'>>
-  & Pick<ManagedGroupCapabilities, 'communityGroupWidForScope' | 'ensureChatArchivePolicyForScope' | 'sendAssistantStatusText'>;
+  & Pick<ManagedGroupCapabilities, 'communityGroupWidForScope' | 'sendAssistantStatusText'>;
 export function pluginWorkflowOperationContext<Configuration>(context: ManagedGroupServiceContext<Configuration>): ManagedGroupOperationContext<Configuration> {
   if (!context.flowEngine || !context.enqueuePluginJob) throw new Error('Plugin workflow runtime is unavailable');
   return { ...context, flowEngine: context.flowEngine,
@@ -145,7 +140,7 @@ export function pluginWorkflowOperationContext<Configuration>(context: ManagedGr
       return context.platform.transport.releasePollSendReceipt(chatId, key, context.pluginId, { requiredProviderId: 'whatsmeow' });
     } };
 }
-export interface ManagedGroupPlugin<Configuration = unknown> {
+export interface ManagedGroupPlugin<Configuration = unknown> extends PluginAuthorization {
   registerConsoleOperations?: import('./console-operations').ConsolePlugin['registerConsoleOperations'];
   manifest: PluginManifest;
   resolveGroupTimezone?(context: { scopeId: string; groupWid: string; databases?: PluginDatabaseRegistry | undefined }):

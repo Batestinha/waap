@@ -4,11 +4,9 @@ import { defineControl } from './define';
 import { DEPLOYMENT_BOOTSTRAP_ENV } from '../../integrations/deploymentControls';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from './types';
 import {
-  DEFAULT_READ_RECEIPT_POLICY,
   GROUP_CONTROL_GOVERNOR_SETTING_KEY,
   NATIVE_CONTROL_POLICY_SETTING_KEY,
   PRIVATE_MESSAGE_SAFETY_SETTING_KEY,
-  READ_RECEIPT_POLICY_SETTING_KEY
 } from '../../config/configModel';
 import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY, GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS } from '../../transport/groupControlGovernor';
 import { DEFAULT_TRAFFIC_LIMITS, TRAFFIC_LIMITS_SETTING_KEY, type TrafficLimitPolicy } from '../../transport/trafficLimits';
@@ -127,7 +125,7 @@ function runtimeSetting(input: {
     dangerous: input.dangerous ?? false,
     confirmation: input.dangerous ? {
       required: true,
-      message: input.confirmationMessage ?? 'This changes live runtime policy for this account.'
+      message: input.confirmationMessage ?? 'This changes live runtime policy for all bots.'
     } : undefined,
     auditAction: 'operator_console.runtime_setting.update'
   });
@@ -308,15 +306,6 @@ export const RUNTIME_BINDING_CONFIG_CONTROL_KEYS = [
   'START_ON_OPERATOR_CONSOLE_BOOT'
 ] as const;
 
-export const CHAT_ARCHIVE_CONTROL_PATHS = [
-  'noticeTemplate',
-  'archiveAllManagedGroups',
-  'archivePrivateChats',
-  'communityMemberAccess',
-  'scopeIds',
-  'retentionDays'
-] as const;
-
 export const GROUP_CONTROL_GOVERNOR_CONTROL_PATHS = [
   'mutationSpacingMs',
   'readSpacingMs',
@@ -328,10 +317,7 @@ export const GROUP_CONTROL_GOVERNOR_CONTROL_PATHS = [
   'maxEligibilityWaitMs'
 ] as const;
 
-export const READ_RECEIPT_POLICY_CONTROL_PATHS = [
-  'groups',
-  'privateChats'
-] as const;
+
 
 const baseControls: ControlDescriptor[] = [
   bootstrap({ key: 'NODE_ENV', description: 'Node runtime mode used during container bootstrap.', order: 10, schema: { type: 'enum', enum: enumOptions(['development', 'test', 'production']) }, ui: { widget: 'segmented' }, defaultValue: 'development' }),
@@ -393,15 +379,7 @@ const baseControls: ControlDescriptor[] = [
   runtimeBindingConfigControl({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this account when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),
 
   runtimeSetting({ id: 'runtime.chatArchive.noticeUrl', key: 'chatArchive.notice', path: 'archiveUrl', domain: 'chat-archive', section: 'Private archive notice', label: 'Archive application URL', description: 'Canonical HTTPS address included in the private /chatarchive notice.', order: 1, schema: { type: 'string', format: 'url' }, ui: { widget: 'text' }, defaultValue: '' }),
-  runtimeSetting({ id: 'runtime.chatArchive.noticeTemplate', key: 'chatArchive.policy', path: 'noticeTemplate', domain: 'chat-archive', section: 'Private archive notice', label: 'Private archive notice', description: 'Account default. Leave blank for localized text. Bot Profile overrides use the same template variables; the archive URL is always included.', order: 2, schema: { type: 'string', max: 4000 }, ui: CHAT_ARCHIVE_NOTICE_TEMPLATE_UI, defaultValue: '' }),
-  runtimeSetting({ id: 'runtime.chatArchive.archiveAllManagedGroups', key: 'chatArchive.policy', path: 'archiveAllManagedGroups', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Archive all covered groups', description: 'Automatically archive every enrolled managed group. When enabled, this overrides capture overrides set in a Bot Profile.', order: 10, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  runtimeSetting({ id: 'runtime.chatArchive.archivePrivateChats', key: 'chatArchive.policy', path: 'archivePrivateChats', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Turn on chat archiving for private chats', description: 'Automatically archive eligible private chats with the bot. Bot messages and commands still follow their separate include flags.', order: 12, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  runtimeSetting({ id: 'runtime.chatArchive.communityMemberAccess', key: 'chatArchive.policy', path: 'communityMemberAccess', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Let community members read their groups’ archives', description: 'Allow current community members to view and export child-group archives. When enabled, this overrides access overrides set in a Bot Profile.', order: 15, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
-  runtimeSetting({ id: 'runtime.chatArchive.scopeIds', key: 'chatArchive.policy', path: 'scopeIds', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Included Bot Profiles', description: 'Capture these conversations when account-wide group archiving is off.', order: 20, schema: { type: 'array', items: { type: 'string' } }, ui: { widget: 'entity-picker', label: 'Bot Profiles' }, defaultValue: [] }),
-  runtimeSetting({ id: 'runtime.chatArchive.retentionDays', key: 'chatArchive.policy', path: 'retentionDays', domain: 'chat-archive', section: 'Chat Archive Policy', label: 'Retention', description: 'Retain archived chat documents for this many days. Leave blank for indefinite message/search retention; bulky media still follows its separate large-media retention rule.', order: 80, schema: { type: 'number', unit: 'days', min: 1, max: 3650 }, ui: { widget: 'number' }, defaultValue: 90 }),
 
-  runtimeSetting({ id: 'runtime.transport.readReceipts.groups', key: READ_RECEIPT_POLICY_SETTING_KEY, path: 'groups', domain: 'whatsapp-accounts-providers', section: 'Read Receipts', label: 'Group messages', description: 'Choose which successfully processed incoming group messages are marked as read. Covered groups are linked to a Bot Profile.', order: 280, schema: { type: 'enum', enum: [{ value: 'none', label: 'Leave unread' }, { value: 'scoped', label: 'Groups with a Bot Profile' }, { value: 'all', label: 'All groups' }] }, ui: { widget: 'select' }, defaultValue: DEFAULT_READ_RECEIPT_POLICY.groups }),
-  runtimeSetting({ id: 'runtime.transport.readReceipts.privateChats', key: READ_RECEIPT_POLICY_SETTING_KEY, path: 'privateChats', domain: 'whatsapp-accounts-providers', section: 'Read Receipts', label: 'Private messages', description: 'Choose which successfully processed incoming private messages are marked as read. Group members must currently belong to an enrolled group covered by a Bot Profile.', order: 290, schema: { type: 'enum', enum: [{ value: 'none', label: 'Leave unread' }, { value: 'scoped-members', label: 'Members of groups with a Bot Profile' }, { value: 'all', label: 'All private chats' }] }, ui: { widget: 'select' }, defaultValue: DEFAULT_READ_RECEIPT_POLICY.privateChats }),
 
   runtimeSetting({ id: 'runtime.transport.groupControlGovernor.mutationSpacingMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'mutationSpacingMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Delay between group/community changes', description: 'Wait after each group or community change before another operation starts. Longer delays reduce bursts and make changes slower. Default: 2 seconds.', order: 300, schema: { type: 'number', unit: 'milliseconds', min: GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS.mutationSpacingMs.min, max: GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS.mutationSpacingMs.max }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs }),
   runtimeSetting({ id: 'runtime.transport.groupControlGovernor.readSpacingMs', key: GROUP_CONTROL_GOVERNOR_SETTING_KEY, path: 'readSpacingMs', domain: 'whatsapp-accounts-providers', section: 'Group Control Traffic', label: 'Delay between group/community reads', description: 'Wait after reading group or community information. Longer delays reduce read traffic and make lookups slower. Default: 1 second.', order: 310, schema: { type: 'number', unit: 'milliseconds', min: GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS.readSpacingMs.min, max: GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS.readSpacingMs.max }, ui: { widget: 'duration' }, defaultValue: DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.readSpacingMs }),
@@ -490,7 +468,6 @@ const baseControls: ControlDescriptor[] = [
   ...DEPLOYMENT_BOOTSTRAP_ENV.map(internalBootstrapEnv),
   internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
   internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
-  internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Bootstrap default for chatArchive.policy retention; normal edits use RuntimeSetting.', 1010)
 ];
 
 /** The runtime settings whose values the traffic limits bound, and the policy each belongs to. */
@@ -521,7 +498,7 @@ function trafficLimitControls(controls: readonly ControlDescriptor[]): ControlDe
       domain: control.domain,
       section: 'Traffic Limits',
       label: `${control.label}: ${end === 'min' ? 'lowest' : 'highest'} allowed`,
-      description: `The ${end === 'min' ? 'lowest' : 'highest'} value “${control.label}” may be set to for this account. `
+      description: `The ${end === 'min' ? 'lowest' : 'highest'} value “${control.label}” may be set to for all bots. `
         + `Default: ${limitText(defaults[end], control.schema.unit)}.`,
       order: 1_000 + control.order * 2 + index,
       schema: { type: 'number', ...(control.schema.unit ? { unit: control.schema.unit } : {}), min: trafficLimitFloor(defaults), max: TRAFFIC_LIMIT_CEILING },

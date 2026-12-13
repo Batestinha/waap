@@ -1,3 +1,4 @@
+import type { PluginAuthorization } from './access-types';
 import type { ServicePluginContext } from './service-plugin';
 import type { PluginManifest } from './manifest';
 import type { PluginRuntimeHooks } from './hooks';
@@ -43,11 +44,8 @@ export interface PluginHookContext extends ServicePluginContext {
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
   /** Core API 0.3.36: the plugin's own active access restrictions in an enabled scope. */
   accessRestrictionsForScope?: import('./access-restrictions').PluginAccessRestrictionsForScope | undefined;
-  permissionHoldersForScope?: import('./permission-holders').PluginPermissionHoldersForScope | undefined;
   /** Core API 0.3.77: the plugin's own active permission suspensions in an enabled scope. */
-  permissionSuspensionsForScope?: import('./permission-suspensions').PluginPermissionSuspensionsForScope | undefined;
   /** Core API 0.3.77: what the plugin could suspend in an enabled scope, and whether the operator allows it. */
-  suspendablePermissionsForScope?: import('./permission-suspensions').PluginSuspendablePermissionsForScope | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
   getUserProfileNames?: ((wids: string[]) => Promise<WhatsAppUserProfileNames[]>) | undefined;
@@ -56,7 +54,7 @@ export interface PluginHookContext extends ServicePluginContext {
   resolveStableIdentityById?: ((identityId: string) => Promise<StableIdentityAddressResolution>) | undefined;
 }
 
-export interface HookPlugin<C extends PluginHookContext = PluginHookContext> {
+export interface HookPlugin<C extends PluginHookContext = PluginHookContext> extends PluginAuthorization {
   registerConsoleOperations?: import('./console-operations').ConsolePlugin['registerConsoleOperations'];
   /** Shared only after a crew has completed its storage migration. */
   crewSharedData?: boolean;

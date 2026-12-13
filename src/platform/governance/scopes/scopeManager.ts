@@ -181,6 +181,9 @@ export interface ScopeChildSummary {
 }
 
 export interface ScopeSummary {
+  groupReadReceipts?: boolean;
+  privateReadReceipts?: boolean;
+  settingsReview?: string[];
   /** This scope's own AI rule; `effectiveAiLocality` also counts its ancestors. */
   aiLocality?: AssistantScopeLocality | undefined;
   effectiveAiLocality?: AssistantScopeLocality | undefined;
@@ -196,7 +199,6 @@ export interface ScopeSummary {
   parentName?: string | undefined;
   groupCount: number;
   pluginCount: number;
-  roleAssignmentCount: number;
   createdAt: Date;
 }
 
@@ -277,23 +279,6 @@ export interface ScopeDumpPluginDataRecord {
   valueJson: Prisma.JsonValue;
   createdAt: Date;
   updatedAt: Date;
-}
-
-export interface ScopeDumpRoleAssignment {
-  identity: ScopeDumpIdentitySummary;
-  roleName: string;
-  grantedBy?: ScopeDumpIdentitySummary | undefined;
-  expiresAt?: Date | null | undefined;
-  createdAt: Date;
-  revokedAt?: Date | null | undefined;
-}
-
-export interface ScopeDumpPermissionOverride {
-  identity: ScopeDumpIdentitySummary;
-  permissionAction: string;
-  effect: string;
-  expiresAt?: Date | null | undefined;
-  createdAt: Date;
 }
 
 export interface ScopeDumpLanguagePack {
@@ -379,8 +364,6 @@ export interface ScopeDump extends ScopeSummary {
   pluginIdentityConfigs: ScopeDumpPluginIdentityConfig[];
   pluginQuotaUsages: ScopeDumpPluginQuotaUsage[];
   pluginDataRecords: ScopeDumpPluginDataRecord[];
-  roleAssignments: ScopeDumpRoleAssignment[];
-  permissionOverrides: ScopeDumpPermissionOverride[];
   languagePacks: ScopeDumpLanguagePack[];
   localePreferences: ScopeDumpLocalePreference[];
   accessRecords: ScopeDumpAccessRecord[];
@@ -409,8 +392,6 @@ export interface ScopeDeleteBlockers {
   pluginInstances: number;
   pluginIdentityConfigs: number;
   pluginDataRecords: number;
-  roleAssignments: number;
-  permissionOverrides: number;
   languagePackInstallations: number;
   localePreferences: number;
   actionRateLimits: number;
@@ -470,6 +451,20 @@ export class ScopeManager {
     });
     if (updated.count !== 1) return null;
     return this.clock().resolve(scopeId);
+  }
+
+  async markSettingsReviewed(id: string) {
+    return this.db.botProfile.updateMany({
+      where: { id, kind: { not: BotProfileKind.GLOBAL }, ...usableProfileWhere(this.whatsAppAccountId) },
+      data: { settingsReview: [] }
+    });
+  }
+
+  async setReceipts(id: string, field: 'groupReadReceipts' | 'privateReadReceipts', enabled: boolean) {
+    return this.db.botProfile.updateMany({
+      where: { id, kind: { not: BotProfileKind.GLOBAL }, ...usableProfileWhere(this.whatsAppAccountId) },
+      data: { [field]: enabled }
+    });
   }
 
   /** Keeps AI for this scope and its children on local models, or returns it to the task's own rule. */
@@ -800,8 +795,6 @@ export class ScopeManager {
       pluginInstances,
       pluginIdentityConfigs,
       pluginDataRecords: 0,
-      roleAssignments: 0,
-      permissionOverrides: 0,
       languagePackInstallations,
       localePreferences,
       actionRateLimits: 0,
@@ -851,7 +844,6 @@ export class ScopeManager {
   }
 
   private optionalModels(): PrismaClient & {
-    roleAssignment?: PrismaClient['roleAssignment'] | undefined;
     unit?: PrismaClient['unit'] | undefined;
     pluginDataRecord?: PrismaClient['pluginDataRecord'] | undefined;
     languagePackInstallation?: PrismaClient['languagePackInstallation'] | undefined;
@@ -859,7 +851,6 @@ export class ScopeManager {
     actionRateLimit?: PrismaClient['actionRateLimit'] | undefined;
   } {
     return this.db as PrismaClient & {
-    roleAssignment?: PrismaClient['roleAssignment'] | undefined;
     unit?: PrismaClient['unit'] | undefined;
       pluginDataRecord?: PrismaClient['pluginDataRecord'] | undefined;
       languagePackInstallation?: PrismaClient['languagePackInstallation'] | undefined;
@@ -897,12 +888,14 @@ function toSummary(scope: ScopeRecord | ScopeDumpRecord): ScopeSummary {
     name: scope.name,
     timezone: scope.timezone ?? null,
     configuredTimezone: scope.timezone ?? null,
+    groupReadReceipts: scope.groupReadReceipts,
+    privateReadReceipts: scope.privateReadReceipts,
+    settingsReview: scope.settingsReview,
     aiLocality: scope.assistantAiPolicy?.locality === 'local-only' ? 'local-only' : 'any',
     parentScopeId: scope.parentScopeId ?? undefined,
     parentName: scope.parent?.name,
     groupCount: scope._count.chats,
     pluginCount: scope._count.pluginInstances,
-    roleAssignmentCount: 0,
     createdAt: scope.createdAt
   };
 }
@@ -945,8 +938,6 @@ function toDump(scope: ScopeDumpRecord, languagePacks: LanguagePackInstallationR
       updatedAt: usage.updatedAt
     })),
     pluginDataRecords: [],
-    roleAssignments: [],
-    permissionOverrides: [],
     languagePacks: languagePacks.map((pack) => ({
       packId: pack.packId,
       version: pack.version,

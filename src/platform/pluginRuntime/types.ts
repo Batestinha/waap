@@ -4,7 +4,7 @@ import type { PluginRuntimeHooks } from '../../../packages/plugin-sdk/src/hooks'
 import type { ScopeClock, ScopeClockContext } from '../governance/scopes/scopeClock';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../audit/auditLog';
-import type { ChatArchivePolicy, ChatArchiveReplayResult } from '../chatArchive';
+import type { ChatArchiveReplayResult } from '../chatArchive';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { DismantleManagedGroupResult, DismantleManagedGroupStep } from '../governance/groups/groupLifecycle';
 import type { CurrentManagedGroupMembershipMode } from '../governance/authz/accessPlanes';
@@ -116,15 +116,11 @@ export interface PluginCommandContext {
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   listEnabledScopes?: PluginRuntimeContext['listEnabledScopes'] | undefined;
   accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
-  permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
-  permissionSuspensionsForScope?: PluginRuntimeContext['permissionSuspensionsForScope'] | undefined;
-  suspendablePermissionsForScope?: PluginRuntimeContext['suspendablePermissionsForScope'] | undefined;
   memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
   privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
   currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
-  ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup?(input: {
     title: string;
     participantWids: string[];
@@ -255,15 +251,11 @@ export interface PluginServiceRegistrationContext {
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
-  permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
-  permissionSuspensionsForScope?: PluginRuntimeContext['permissionSuspensionsForScope'] | undefined;
-  suspendablePermissionsForScope?: PluginRuntimeContext['suspendablePermissionsForScope'] | undefined;
   memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
   privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
   currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
-  ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;
   createGroup?(input: {
     title: string;
     participantWids: string[];
@@ -363,7 +355,9 @@ export interface PluginGroupDismantleResult {
   managementMarkLeftFailed?: string | undefined;
 }
 
-export interface BotPlugin {
+import type { PluginAuthorization } from '../../../packages/plugin-sdk/src/access-types';
+
+export interface BotPlugin extends PluginAuthorization {
   registerConsoleOperations?: import('../../../packages/plugin-sdk/src/console-operations').ConsolePlugin['registerConsoleOperations'];
   manifest: PluginManifest;
   /** Read the explicit resource clock for this group, using only this plugin's account database. */

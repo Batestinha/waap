@@ -383,8 +383,6 @@ function platformSettingsModule(): OperatorConsoleModule {
         reply.header('Referrer-Policy', 'no-referrer');
         return reply.send(document.buffer);
       });
-      server.get('/api/v1/chat/archive-policy', async (request) => deps.operations.chatArchivePolicy(request.query ?? {}));
-      server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
       server.get('/api/v1/plugins/:pluginId/calendar/:runtimeBindingId/:scopeId/:calendarId.ics', async (request, reply) => {
         const params = request.params as Record<string, unknown> & { pluginId: string };
         const document = await deps.operations.pluginCalendarSubscriptionDocument(params.pluginId, params, request.query);
@@ -706,36 +704,12 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
 function accessPermissionsModule(): OperatorConsoleModule {
   return dataModule({
     id: 'access-permissions',
-    title: 'Access & Permissions',
-    description: 'Bot-admin access, roles, assignments, overrides, identities, and permissions.',
-    navOrder: 43,
-    path: '/bot/access',
-    apiPath: '/api/v1/permissions',
-    renderer: 'permissions',
-    navGroup: NAV_GROUPS.platform,
-    navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
-    navSection: NAV_SECTIONS.accountBot,
-    permissions: ['operator_console.read', 'permission.inspect'],
-    runtimeContext: 'single-required',
-    actions: [
-      ...operatorConsoleActionsForDomain('permissions'),
-      ...operatorConsoleActionsForDomain('owners'),
-      ...operatorConsoleActionsForDomain('subowners'),
-      ...operatorConsoleActionsForDomain('accounts')
-    ],
-    register(server, deps) {
-      server.get('/api/v1/permissions', async (request) => {
-        const query = request.query as { filter?: string | undefined; scopeId?: string | undefined; runtimeBindingId?: string | undefined; locale?: string | undefined; rolePluginId?: string; domains?: string };
-        return deps.operations.permissionsView({
-          runtimeBindingId: runtimeBindingQuerySchema.parse(query).runtimeBindingId,
-          ...(query.domains === 'true' ? { domains: true } : {}),
-          ...(query.filter ? { filter: query.filter } : {}),
-          ...(query.rolePluginId ? { rolePluginId: query.rolePluginId } : {}),
-          ...(query.scopeId ? { scopeId: query.scopeId } : {}),
-          ...(query.locale ? { locale: query.locale } : {})
-        });
-      });
-    }
+    title: 'People',
+    description: 'Contacts and conversations.',
+    navOrder: 43, path: '/bot/access', apiPath: '/api/v1/scopes/list', renderer: 'crewChats',
+    navGroup: NAV_GROUPS.platform, permissions: ['operator_console.read'], runtimeContext: 'single-required',
+    actions: operatorConsoleActionsForDomain('accounts'),
+    register() {}
   });
 }
 

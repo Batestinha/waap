@@ -7,7 +7,6 @@ import { historyCourierId } from '../pluginRuntime/hostContracts';
 export function archiveCourier(input: {
   plugins: Pick<PluginManager, 'listManifests'>;
   actions: Pick<PluginExternalActionRegistry, 'execute' | 'handles'>;
-  isBotAdmin(identityId: string): Promise<boolean>;
   explainAccess(input: {
     actorIdentityId: string; action: string; scopeId: string; pluginId?: string | undefined;
     resourceVisibilityGrantsAccess?: boolean;
@@ -25,10 +24,10 @@ export function archiveCourier(input: {
     const courierId = courier();
     const declared = input.plugins.listManifests().find(manifest => manifest.pluginId === courierId)
       ?.operationPermissions?.find(row => row.id === courierId + '.' + operation);
-    if (!scopeId || !declared) return operation === 'get' || await input.isBotAdmin(identityId);
+    if (!scopeId || !declared) return operation === 'get';
     return (await input.explainAccess({
       actorIdentityId: identityId, action: declared.action, scopeId,
-      ...(operation === 'get' ? { pluginId: courierId, resourceVisibilityGrantsAccess: true } : {})
+      pluginId: courierId, resourceVisibilityGrantsAccess: operation === 'get'
     })).allowed;
   };
   return {

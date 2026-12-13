@@ -3,7 +3,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const GOVERNANCE_ROOT = join(process.cwd(), 'src/platform/governance');
-const GOVERNANCE_IDENTITY_DIRS = ['accounts', 'authz', 'groups', 'owners', 'permissions', 'subowners'];
+const GOVERNANCE_IDENTITY_DIRS = ['accounts', 'authz', 'groups'];
 
 describe('governance identity architecture', () => {
   it('keeps identity persistence and alias mapping behind IdentityAddressService', () => {

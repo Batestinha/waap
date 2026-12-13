@@ -8,6 +8,7 @@ import { assistantMessages } from './messages';
 export const assistantManifest: PluginManifest = {
   pluginId: 'official.nl-assistant',
   name: 'AI Assistant',
+  hostContracts: [{ contract: 'host.workflow-caller.assistant.v1' }],
   author: WABP_OFFICIAL_AUTHOR,
   kind: 'managed_group',
   version: '0.6.1',
