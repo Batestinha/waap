@@ -7369,9 +7369,8 @@ describe('official.community-events', () => {
         const secondDeferralJobId = queueAdd.mock.calls.find((call) =>
           call[1]?.payload?.jobName === EVENTS_JOBS.provisioningRecovery
         )?.[2]?.jobId;
-        expect(secondDeferralJobId).toContain(encodeURIComponent(
-          secondDeferred.provisioningRecoveryNextRunAt!
-        ));
+        // Job ids are stored as given (DBOS); BullMQ needed them URL-encoded.
+        expect(secondDeferralJobId).toContain(secondDeferred.provisioningRecoveryNextRunAt!);
 
         const recoveredAt = new Date(secondDeferred.provisioningRecoveryNextRunAt!);
         vi.setSystemTime(recoveredAt);
