@@ -4,8 +4,6 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import type { OperatorConsoleActionDescriptor, OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath } from './paths';
 import { renderOperatorConsolePage } from './pageRenderers';
-import { pluginPageOwner } from './pluginPageOwner';
-import { PluginContribution } from '../components/PluginContribution';
 import { useAccountContext } from './AccountContext';
 
 export interface RoutedPageProps {
@@ -92,14 +90,12 @@ export function PageRouter(props: {
   // A new account must not inherit local dialogs, recipients, or reply drafts.
   // Shared operations keep their state because their scope spans all accounts.
   const accountKey = page.runtimeContext === 'single-required' ? props.runtimeContext.selectedRuntimeBindingId : '';
-  const owner = pluginPageOwner(props.manifest, page);
-  const content = renderOperatorConsolePage(routedProps);
   return <Fragment key={`${page.id}:${accountKey}`}>
     {accountSetting && accounts.settingsPage && accounts.selectedAccount && <Link className="account-settings-back"
       to={accounts.settingsPage.path + '?' + new URLSearchParams({ account: accounts.selectedAccount.id })}>
       ‹ {accounts.selectedAccount.displayLabel} · Account overview
     </Link>}
-    {owner ? <PluginContribution name={owner}>{content}</PluginContribution> : content}
+    {renderOperatorConsolePage(routedProps)}
   </Fragment>;
 }
 
