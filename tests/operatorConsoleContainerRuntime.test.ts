@@ -227,6 +227,19 @@ describe('operator console container runtime catalog', () => {
     expect(repeatedClear.changed).toBe(false);
   });
 
+  it('reads plugin controls for a shared profile and preserves account-default isolation', async () => {
+    const db = fakeDb({ scopes: [
+      { id: 'shared', whatsAppAccountId: 'other-account', kind: 'GROUP_BUNDLE' },
+      { id: 'other-defaults', whatsAppAccountId: 'other-account', kind: 'GLOBAL' }
+    ] });
+    const { service } = fixture({ db });
+    const control = 'plugin.official.nl-assistant.enabled';
+    await expect(service.controlValue(control, { ...SELECTED_RUNTIME, scopeId: 'shared' }))
+      .resolves.toMatchObject({ effectiveValue: false });
+    await expect(service.controlValue(control, { ...SELECTED_RUNTIME, scopeId: 'other-defaults' }))
+      .rejects.toMatchObject({ statusCode: 404 });
+  });
+
   it('reads and patches plugin scope config controls for a selected scope', async () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
@@ -3053,7 +3066,7 @@ function fakeDb(seed: {
     phoneNumberVerifiedAt?: Date | null | undefined;
     lastReadyAt?: Date | null | undefined;
   }> | undefined;
-  scopes?: Array<{ id: string; whatsAppAccountId: string | null; parentScopeId?: string | null | undefined }> | undefined;
+  scopes?: Array<{ id: string; whatsAppAccountId: string | null; kind?: 'GROUP_BUNDLE' | 'GLOBAL'; parentScopeId?: string | null | undefined }> | undefined;
   groups?: Array<{
     id?: string | undefined;
     runtimeBindingId?: string | undefined;
@@ -3127,7 +3140,7 @@ function fakeDb(seed: {
       desiredRunning?: boolean | undefined;
     }>;
     deletedRuntimeBindingIds: string[];
-    scopes: Array<{ id: string; whatsAppAccountId: string | null; parentScopeId?: string | null | undefined }>;
+    scopes: Array<{ id: string; whatsAppAccountId: string | null; kind?: 'GROUP_BUNDLE' | 'GLOBAL'; parentScopeId?: string | null | undefined }>;
     groups: Array<{
       id: string;
       runtimeBindingId: string;
@@ -3556,8 +3569,12 @@ function fakeDb(seed: {
       }
     },
     botProfile: {
-      findFirst: async (input: { where: { id: string; whatsAppAccountId: string }; select?: unknown }) =>
-        state.scopes.find((scope) => scope.id === input.where.id && scope.whatsAppAccountId === input.where.whatsAppAccountId) ?? null,
+      findFirst: async ({ where }: { where: { id: string; whatsAppAccountId?: string;
+        OR?: Array<{ whatsAppAccountId?: string; kind?: { not: string } }> }; select?: unknown }) =>
+        state.scopes.find(scope => scope.id === where.id
+          && (!where.whatsAppAccountId || scope.whatsAppAccountId === where.whatsAppAccountId)
+          && (!where.OR || where.OR.some(clause => clause.kind
+            ? scope.kind !== clause.kind.not : scope.whatsAppAccountId === clause.whatsAppAccountId))) ?? null,
       findUnique: async (input: { where: { id: string }; select?: unknown }) =>
         state.scopes.find((scope) => scope.id === input.where.id) ?? null
     },

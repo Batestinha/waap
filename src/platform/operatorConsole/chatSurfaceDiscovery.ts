@@ -126,5 +126,8 @@ export function validateChatDraftInput(
       : z.string().trim().min(1).max(field.max ?? 1000);
     return [name, field.required ? accepted : z.preprocess(value => value === '' ? undefined : value, accepted.optional())];
   }));
-  return z.object(validation).strict().parse(supplied) as Record<string, string>;
+  const parsed = z.object(validation).strict().parse(supplied);
+  // Plugin operations receive a string record. Explicit blank optional fields
+  // parse as undefined and must be omitted before a plugin validates that record.
+  return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => entry[1] !== undefined));
 }

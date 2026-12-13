@@ -90,7 +90,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           />
           {sideloadQuery ? <Button icon={<Plus size={16} />} onClick={() => updateQuery({ [sideloadQuery]:'1' })}>Sideload</Button> : null}
         </div>
-        {filtered.length ? <div className={view === 'store' ? 'plugin-store-grid' : 'plugin-version-list'}>{filtered.map(plugin => {
+        {filtered.length ? <div className={view === 'updates' ? 'plugin-version-list' : 'plugin-store-grid'}>{filtered.map(plugin => {
           const pluginId = stringValue(plugin.pluginId);
           const settingsPage = settingsPageOf(pluginId);
           const openQuery = new URLSearchParams(settingsPage ? {} : search);
@@ -100,7 +100,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           } else openQuery.set('plugin', pluginId);
           return <Card className="plugin-store-card" key={pluginId}>
             <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{pluginTitle(plugin)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
-            {view === 'store' && <><Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
+            {view !== 'updates' && <><Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
             <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} /></>}
             {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
             <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update to {stringValue(plugin.latestCompatibleVersion, 'latest compatible')}</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>

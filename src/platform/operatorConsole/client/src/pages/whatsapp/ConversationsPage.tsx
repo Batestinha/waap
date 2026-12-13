@@ -6,7 +6,7 @@ import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { Alert, App, AutoComplete, Button, Dropdown, Input, List, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Dropdown, Input, List, Select, Space, Typography } from 'antd';
 import { ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
@@ -18,6 +18,7 @@ import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDraw
 import { ContactSettingsPanel } from './ContactsPage';
 import { ConversationSettings } from './ConversationSettings';
 import { MessageComposer } from './MessageComposer';
+import { NewConversationDialog } from './NewConversationDialog';
 import { SyncChatsAndContacts } from './SyncChatsAndContacts';
 import { groupDeparture, readableChatTitle, type ConversationEntry } from './conversationDirectory';
 import { ChatList, type ChatListFilters } from './ChatList';
@@ -175,20 +176,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   };
   const showList = () => update({ inbox: 'list' }, false, ['chatId', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit']);
   const selectPanel = (value: string) => update({ panel: value }, false, ['pluginSection', 'info']);
-  const newConversation = () => {
-    let value = '';
-    const choices = loaded.filter(row => row.chat.kind !== 'community' && !row.chat.former).map(row => ({ value: row.chat.id, label: readableChatTitle(row.chat.title, row.chat.id) }));
-    modal.confirm({ title: 'New conversation', content: <><p>Suggestions cover loaded chats only. Enter a full WhatsApp number to start a new chat.</p><AutoComplete autoFocus className="full-width"
-      aria-label="Contact, group or WhatsApp number" placeholder="Search people and groups, or enter a WhatsApp number"
-      options={choices} filterOption={(text, option) => [option?.value, option?.label].some(part => part?.toLowerCase().includes(text.toLowerCase()))}
-      onChange={text => { value = text.trim(); }} /></>, okText: 'Open chat', onOk: () => {
-      const known = choices.find(option => option.value === value);
-      if (known) { select(known.value); return; }
-      const id = value.includes('@') ? value : /^[+()0-9 .-]+$/.test(value) ? `${value.replace(/\D/g, '')}@s.whatsapp.net` : '';
-      if (!/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid)$/.test(id)) throw new Error('Choose a person or group, or enter a WhatsApp number with country code.');
-      select(id);
-    }});
-  };
+  const [creatingConversation, setCreatingConversation] = useState(false);
+  const newConversation = () => setCreatingConversation(true);
   const shareContact = (name: string, phone: string) => {
     let destination = '';
     modal.confirm({
@@ -281,7 +270,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     value={sendAs} onChange={setSendAs} popupMatchSelectWidth={false}
     options={senders.map(bot => ({ value: bot.bindingId, label: `${bot.name}${bot.standing === 'employer' ? ' · employer' : ''}` }))} /> : <strong>{senderName}</strong>;
 
-  return <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={340} storageKey="wabp-conversation-list-width">
+  return <><ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={340} storageKey="wabp-conversation-list-width">
     <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
@@ -356,5 +345,11 @@ export function ConversationsPage(props: RoutedPageProps) {
     <CreateGroupDrawer open={dialog?.kind === 'group'} runtimeBindingId={dialog?.bindingId ?? employer} scopes={profileOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityDrawer open={dialog?.kind === 'community'} runtimeBindingId={dialog?.bindingId ?? employer} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityChildGroupDrawer open={dialog?.kind === 'child'} parentCommunity={selectedGroup?.kind === 'community' ? selectedGroup.group : undefined} runtimeBindingId={dialog?.bindingId ?? reader} scopes={profileOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
-  </ConversationSplitPane>;
+  </ConversationSplitPane>
+    <NewConversationDialog open={creatingConversation}
+      choices={loaded.filter(({ chat }) => chat.kind !== 'community' && !chat.former)
+        .map(({ chat }) => ({ id: chat.id, label: readableChatTitle(chat.title, chat.id) }))}
+      onClose={() => setCreatingConversation(false)}
+      onOpen={id => { setCreatingConversation(false); select(id); }} />
+  </>;
 }

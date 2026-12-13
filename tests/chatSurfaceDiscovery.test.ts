@@ -41,6 +41,19 @@ describe('chat plugin context', () => {
     expect((await discoverChatSurfaces(api, runtime, '123@g.us')).plugins).toEqual([]);
   });
 
+  it('omits empty optional fields before handing the input to a plugin', () => {
+    const fields = {
+      title: { type: 'string' as const, label: 'Title', required: true },
+      place: { type: 'string' as const, label: 'Place', required: false },
+      description: { type: 'string' as const, label: 'Description', required: false }
+    };
+    const result = validateChatDraftInput(fields, { title: 'Hike', place: '', description: '' });
+    expect(result).toStrictEqual({ title: 'Hike' });
+    expect(validateChatDraftInput(fields, { title: 'Hike', place: ' Lisbon ' })).toStrictEqual({ title: 'Hike', place: 'Lisbon' });
+    expect(() => validateChatDraftInput(fields, { title: '', place: '' })).toThrow();
+    expect(() => validateChatDraftInput(fields, { title: 'Hike', unexpected: '' })).toThrow();
+  });
+
   it('validates supplied draft choices and refuses a draft with undeclared fields or bad dates', () => {
     const fields = { day: { type: 'enum' as const, label: 'Day', required: true, enum: [{ value: '1', label: 'Tomorrow' }] } };
     expect(validateChatDraftInput(fields, { day: '1' })).toEqual({ day: '1' });
