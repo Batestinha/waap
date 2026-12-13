@@ -105,6 +105,21 @@ async function run(browser,width,lang){
       submit:{label:'Publish poll',endpoint:'create',confirm:{title:'Publish to this group?'}}},{type:'text',text:'Previous polls'}]};
     fixtures.agenda = {kind:'console-view.v1',blocks:[{type:'text',text:'Riverside walk · 20 Dec'}]};
   }
+  const checkCommunity = process.env.COMMUNITY_REFRESH === '1';
+  const communityChatId = 'community@g.us';
+  const communityLivePath = 'api/v1/groups/' + encodeURIComponent(communityChatId) + '/live';
+  if (checkCommunity) {
+    manifest.modules[0].pages.find(page => page.id === 'chat-archive').refreshIntervalMs = 400;
+    const inbox = fixtures['crew.inbox'].result;
+    const example = inbox.items.find(item => item.type === 'chat' && item.chat.id === 'club@g.us').chat;
+    if (!inbox.items.some(item => item.type === 'community')) {
+      inbox.items.unshift({type:'community',community:{
+        root:{...example,id:communityChatId,title:'Riverside community',kind:'community',role:'root'},
+        children:[{...example,parentId:communityChatId}],former:[]
+      }});
+    }
+  }
+  let inboxReads = 0, communityReads = 0;
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
@@ -120,6 +135,11 @@ async function run(browser,width,lang){
       return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
     let status=200;
+    if (checkCommunity && key === 'crew.inbox') inboxReads++;
+    if (checkCommunity && f === communityLivePath) {
+      communityReads++;
+      payload = { linkedGroups:[{chatId:'club@g.us',displayName:'Riverside club'}] };
+    }
     if(process.env.CONTEXTUAL && f === 'api/v1/operator-console/chat-surfaces/draft') {
       const provided = JSON.parse(req.postData());
       assert.equal(provided.runtimeBindingId, 'b1');
@@ -183,6 +203,23 @@ async function run(browser,width,lang){
     return text;
   };
   const cancel=async()=>{await page.keyboard.press('Escape');await wait(400)};
+  if (checkCommunity) {
+    await go('/chats?chatId=' + encodeURIComponent(communityChatId));
+    await page.waitForSelector('#panel-chat .community-chat-link', {visible:true});
+    await page.$eval('#panel-chat .community-chat-link', row => { window.communityRow = row; });
+    const firstInboxRead = inboxReads;
+    const deadline = Date.now() + 5000;
+    while (inboxReads < firstInboxRead + 3 && Date.now() < deadline) await wait(50);
+    assert(inboxReads >= firstInboxRead + 3, 'Background inbox refresh must continue');
+    assert.equal(communityReads, 1, 'Only the initial opening should query the live group list');
+    assert(await page.$eval('#panel-chat .community-chat-link', row => row === window.communityRow));
+    await button('Refresh groups');
+    assert.equal(communityReads, 2, 'The explicit action should request a fresh live group list');
+    assert.deepEqual(errors,[]);
+    await browserContext.close();
+    console.log('Community directory stayed stable at',width);
+    return;
+  }
   if(!process.env.PAGES_ONLY){
   await go('/chats?chatId=club%40g.us');
   await page.waitForFunction(()=>document.body.innerText.includes('Riverside club'),{timeout:5000});

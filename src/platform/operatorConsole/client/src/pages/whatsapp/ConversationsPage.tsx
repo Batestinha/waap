@@ -9,7 +9,7 @@ import { ConversationAvatar, ConversationSplitPane } from "@topomare/archive-ui"
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Dropdown, Input, List, Select, Space, Typography } from 'antd';
-import { ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Users } from 'lucide-react';
+import { ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Users, RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { api, withQueryParams } from '../../api/client';
@@ -165,9 +165,10 @@ export function ConversationsPage(props: RoutedPageProps) {
   const profileList = useOptionalPageData<JsonRecord[]>(employer && (filtersOpen || dialog || filters.profileId || params.get('filters')) ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId: employer }) : null, props.refreshKey, props.onAuthLost);
   const profileOptions = namedProfiles(profileList.data);
   const selectedGroup = groups.data && isGroup ? groupSelectionForChatId(groups.data, chatId) : null;
+  // A directory opened here needs one live lookup. Inbox polling reads stored rows without querying WhatsApp again.
   const communityDirectory = useOptionalPageData<{ linkedGroups?: Array<{ chatId: string; displayName: string; isCommunityAnnounce?: boolean; isGeneralSubgroup?: boolean }> }>(
     reader && selected?.kind === 'community' && panel === 'chat' ? withQueryParams(`/api/v1/groups/${encodeURIComponent(chatId)}/live`, { runtimeBindingId: reader }) : null,
-    props.refreshKey, props.onAuthLost);
+    0, props.onAuthLost);
   const contact = contacts.data?.rows.find(row => row.wid === chatId || row.chatId === chatId || asArray(row.aliases).includes(chatId));
   const reload = () => { setEarlier([]); setCursor(''); page.reload(); groups.reload(); communityDirectory.reload(); serving.reload(); };
 
@@ -254,7 +255,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   };
   const renderGroupDirectory = (linked: typeof liveChildren) => {
     const current = (linked ?? children).filter(row => !loaded.find(entry => entry.chat.id === row.chatId)?.chat.dismantled);
-    return <List<(typeof current)[number]> loading={panel === 'chat' && communityDirectory.loading} dataSource={current} renderItem={child => renderChild(child, linked !== undefined)} />;
+    return <List<(typeof current)[number]> rowKey="chatId" loading={panel === 'chat' && communityDirectory.loading && !current.length}
+      dataSource={current} renderItem={child => renderChild(child, linked !== undefined)} />;
   };
   const chatSettings = selected && selected.kind !== 'community' && reader
     ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} /> : null;
@@ -309,7 +311,10 @@ export function ConversationsPage(props: RoutedPageProps) {
           <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" className="conversation-chat" hidden={panel !== 'chat'}>
             {selected.kind === 'community' ? (panel === 'chat' ? <div className="conversation-settings">
               <Typography.Title level={4}>Community conversations</Typography.Title>
-              <Button icon={<Plus size={16}/>} onClick={() => update({ panel: 'settings', info: 'groups' })}>Manage groups</Button>
+              <Space wrap>
+                <Button icon={<Plus size={16}/>} onClick={() => update({ panel: 'settings', info: 'groups' })}>Manage groups</Button>
+                {reader && <Button icon={<RefreshCw size={16}/>} loading={communityDirectory.loading} onClick={communityDirectory.reload}>Refresh groups</Button>}
+              </Space>
               {!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}
               {renderGroupDirectory(liveChildren)}
             </div> : null) : <>
