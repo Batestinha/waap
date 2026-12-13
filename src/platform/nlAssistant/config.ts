@@ -74,7 +74,8 @@ export const assistantConfigSchema = z.object({
   requireConfirmation: z.boolean().default(true),
   allowCommandExecution: z.boolean().default(true),
   access: z.object({
-    allowScopeMemberMentions: z.boolean().default(false)
+    allowScopeMemberMentions: z.boolean().default(false),
+    allowedPeopleByUnit: z.record(z.record(z.number().int().nullable())).optional()
   }).default({}),
   replyStyle: assistantReplyStyleSchema.default({}),
   acknowledgement: z.object({

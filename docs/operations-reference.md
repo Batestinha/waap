@@ -286,7 +286,7 @@ A plugin can implement `authorizeAction` to decide its own protected actions. Th
 
 ### Upgrading from account settings and central grants
 
-Back up the database before applying the profile and grant migrations. The second migration drops the former role, permission, override, suspension, owner onboarding and subowner tables. Rolling back the executable cannot recover these records. Check every installed package for dependencies on these APIs, including operations that required bot administrators. Upgrade affected packages before enabling their workflows.
+Back up the database before applying the profile and grant migrations. The second migration drops the former role, permission, override, suspension, owner onboarding and subowner tables. Rolling back the executable cannot recover these records. Active Assistant and Event Manager allow rules are copied into their plugin settings by community unit and retain their expiration dates. The migrated lists take precedence over member-wide settings in those units. The migration stops if an access list has no matching plugin instance. Install Event Manager 0.66.2 or a compatible package that reads those settings before starting the new core. Check every installed package for dependencies on these APIs, including operations that required bot administrators. Upgrade affected packages before enabling their workflows.
 
 The migration copies matching account defaults to profiles. A shared profile with conflicting defaults shows which settings need review under **Bots → Bot Profiles**. Verify the language, replies and both receipt switches before dismissing the review. Check **Platform → Pacing** and **Platform → Message formats** for the combined transport settings.
 
