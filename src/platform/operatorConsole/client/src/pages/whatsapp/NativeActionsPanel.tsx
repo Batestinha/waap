@@ -1,9 +1,10 @@
+import { PluginAttribution } from '../../components/PluginContribution';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Collapse, Dropdown, Input, Modal, Select, Space, Typography } from 'antd';
 import { api, errorMessage } from '../../api/client';
 import type { ControlSchemaMetadata } from '../../types';
 import { SchemaValueInput, defaultForSchema } from '../../components/SchemaForm';
-import { Paperclip, Puzzle } from 'lucide-react';
+import { Paperclip } from 'lucide-react';
 import type { ChatSurfaceComposerTool } from '../../../../chatSurfacesContract';
 import { ComposerToolIconView } from './PluginComposerTool';
 import { authoredInlineForm, newInlineForm, InlineFormEditor } from './InlineFormEditor';
@@ -272,9 +273,10 @@ export function NativeActionsPanel(props: {
       items: pluginTools.length ? [
         { type: 'group' as const, key: 'native', label: <span className="composer-tools-group is-native">WhatsApp</span>, children: native },
         ...pluginTools.filter(tool => tool.placement === 'paperclip').map(tool => ({ key: toolKey(tool),
-          icon: <ComposerToolIconView icon={tool.icon} size={15} />, label: <span title={tool.pluginName}>{tool.label}</span> })),
+          icon: <span className="composer-tools-icon"><ComposerToolIconView icon={tool.icon} size={15} /></span>,
+          label: <span className="plugin-menu-label">{tool.label}<PluginAttribution name={tool.pluginName} /></span> })),
         ...pluginNames.map(([pluginId, name]) => ({ type: 'group' as const, key: `plugin:${pluginId}`,
-          label: <span className="composer-tools-group is-plugin"><Puzzle size={12} aria-hidden /> {name}</span>,
+          label: <PluginAttribution name={name} />,
           children: pluginTools.filter(tool => tool.pluginId === pluginId && tool.placement !== 'paperclip').map(tool => ({ key: toolKey(tool),
             icon: <span className="composer-tools-icon"><ComposerToolIconView icon={tool.icon} size={15} /></span>,
             label: <span className="composer-tools-item"><span>{tool.label}</span>{tool.description ? <small>{tool.description}</small> : null}</span> })) }))

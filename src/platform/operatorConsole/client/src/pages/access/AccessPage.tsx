@@ -1,3 +1,4 @@
+import { PluginAttribution } from '../../components/PluginContribution';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, AutoComplete, Avatar, Button, Form, Input, Select, Skeleton, Space, Switch, Typography } from 'antd';
@@ -122,9 +123,10 @@ export function RevokedByPlugins(props: { data: Record<string, unknown>; runActi
     {props.wid && rows.length ? <div className="m-list">{rows.map((row, index) => {
       const permissions = asArray(row.permissions).map(asRecord).map(permission => stringValue(permission.title) || stringValue(permission.action)).join(', ');
       const until = row.endsAt ? `until ${formatWhen(stringValue(row.endsAt))}` : 'until restored';
-      return <EntityRow key={rowKey(row, index)} leading={<RowIcon tone="critical"><ShieldAlert size={16} /></RowIcon>}
-        title={permissions}
-        subtitle={[stringValue(row.scopeName), `by ${stringValue(row.pluginName, stringValue(row.pluginId))}`, until, stringValue(row.reason)].filter(Boolean).join(' · ')}
+      return <EntityRow key={rowKey(row, index)} className="plugin-frame"
+        leading={<RowIcon tone="critical"><ShieldAlert size={16} /></RowIcon>}
+        title={<span className="plugin-menu-label">{permissions}<PluginAttribution name={stringValue(row.pluginName, stringValue(row.pluginId))} /></span>}
+        subtitle={[stringValue(row.scopeName), until, stringValue(row.reason)].filter(Boolean).join(' · ')}
         meta={<Button size="small" onClick={() => restore(row)}>Restore</Button>} />;
     })}</div> : null}
   </Section>;

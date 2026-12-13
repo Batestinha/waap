@@ -1,3 +1,4 @@
+import { PluginAttribution } from '../../components/PluginContribution';
 import { InlinePanel, type PanelHost } from './ChatPanels';
 import { loadComposerCapabilities, type ConversationCapabilities as Capability } from "./conversationCapabilities";
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
@@ -254,10 +255,14 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}
       {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={()=>fileInput.current?.click()}>Choose file</Button>)}
       {kind === 'event' && availableTools.filter(tool => tool.placement === 'event').map(tool =>
-        <Button key={identifyTool(tool)} onClick={() => setPluginToolKey(identifyTool(tool))}>{tool.label}</Button>)}
+        <Button className="plugin-frame plugin-tool-button" key={identifyTool(tool)} onClick={() => setPluginToolKey(identifyTool(tool))}>
+          {tool.label}<PluginAttribution name={tool.pluginName} />
+        </Button>)}
       {kind === 'poll' && pollTool && props.panelHost && <>
-        <Button onClick={() => setManaged(true)}>Managed poll</Button>
-        <Modal open={managed} title={pollTool.pluginName} destroyOnHidden onCancel={() => setManaged(false)} footer={null}>
+        <Button className="plugin-frame plugin-tool-button" onClick={() => setManaged(true)}>
+          Managed poll<PluginAttribution name={pollTool.pluginName} />
+        </Button>
+        <Modal open={managed} title={pollTool.title} destroyOnHidden onCancel={() => setManaged(false)} footer={null}>
           <InlinePanel host={props.panelHost} slot={pollTool} />
         </Modal></>}
       {kind==='poll'&&<><StringListInput value={options} onChange={setOptions} placeholder="Poll option"/><Checkbox checked={multipleAnswers} onChange={event=>setMultipleAnswers(event.target.checked)}>Allow multiple answers</Checkbox></>}

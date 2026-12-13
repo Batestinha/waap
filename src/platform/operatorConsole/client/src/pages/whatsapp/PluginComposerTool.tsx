@@ -1,5 +1,6 @@
+import { PluginAttribution } from '../../components/PluginContribution';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Modal, Select, Tag, Typography } from 'antd';
+import { Alert, Button, Modal, Select, Typography } from 'antd';
 import { Bell, Calendar, CloudSun, FileText, ListChecks, MapPin, Newspaper, Puzzle, Sparkles } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
@@ -82,7 +83,7 @@ export function PluginComposerTool(props: {
     title={<div className="plugin-tool-head">
       <span className="plugin-tool-icon"><ComposerToolIconView icon={tool.icon} size={18} /></span>
       <span className="plugin-tool-title"><strong>{tool.label}</strong>{tool.description ? <span>{tool.description}</span> : null}</span>
-      <Tag className="plugin-badge"><Puzzle size={11} aria-hidden /> {tool.pluginName}</Tag>
+      <PluginAttribution name={tool.pluginName} />
     </div>}
     width={720} styles={{ body: { padding: '4px' } }}
     footer={result ? [
@@ -94,7 +95,7 @@ export function PluginComposerTool(props: {
         disabled={!contextKey || Boolean(optionState.error) || !hasChoices || missingRequired}
         onClick={() => void prepare()}>Prepare message</Button>
     ]}>
-    <section className="plugin-tool-panel" aria-label={`${tool.pluginName}: ${tool.label}`}>
+    <section className="plugin-tool-panel plugin-frame" aria-label={`${tool.pluginName}: ${tool.label}`}>
       {tool.contextChoices?.length ? <Select aria-label="Community or Bot Profile" placeholder="Choose a community or Bot Profile"
         showSearch optionFilterProp="label" value={contextKey || null} onChange={selectContext}
         options={tool.contextChoices.map(({ key, label }) => ({ value: key, label }))} /> : null}
