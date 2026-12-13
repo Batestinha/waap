@@ -3822,7 +3822,7 @@ export class OperatorConsoleOperationsService {
           ...(preferred && choices.includes(preferred) ? { preferredKey: preferred.key } : {}) });
       }
       const shared = [...(manifest.roles.length ? ['peopleAndRoles'] : []), ...(manifest.operationPermissions?.length ? ['operationPermissions'] : [])];
-      if (shared.length && available[0]?.target !== 'person') panels.push({pluginId, pluginName, id: 'sharedRules', placement: 'members',
+      if (shared.length && available[0]?.target !== 'person') panels.push({pluginId, pluginName, id: 'sharedRules', placement: 'permissions',
         title: 'Manage plugin permissions', order: 90, controlIds: shared.map(id => `plugin.${pluginId}.${id}`), panelIds: [],
         contexts: available.map(({key, label, profileId, target}) => ({key, label, profileId, target})) });
       for (const section of metadata.chatSettings ?? []) {
