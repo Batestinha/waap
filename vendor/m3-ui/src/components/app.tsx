@@ -54,7 +54,8 @@ export interface ConfigProviderProps {
 }
 /**
  * Scopes the colour scheme (data-theme="dark"|"light", which the app's palette file keys on), disables controls,
- * and sets where popups render. `token` overrides are ignored on purpose: colours come from the palette file.
+ * and sets where popups render and their z-index base (`token.zIndexPopupBase`). Other `token` overrides are ignored on
+ * purpose: colours come from the palette file.
  */
 export function ConfigProvider({ theme: themeConfig, componentDisabled, getPopupContainer, children }: ConfigProviderProps) {
   const algorithms = themeConfig?.algorithm === undefined ? [] : Array.isArray(themeConfig.algorithm) ? themeConfig.algorithm : [themeConfig.algorithm];
@@ -63,7 +64,10 @@ export function ConfigProvider({ theme: themeConfig, componentDisabled, getPopup
   const portal = React.useContext(PortalTargetContext);
   let content = children;
   if (componentDisabled !== undefined) content = <DisabledContext.Provider value={componentDisabled || inheritedDisabled}>{content}</DisabledContext.Provider>;
-  if (getPopupContainer) content = <PortalTargetContext.Provider value={{ ...portal, container: () => getPopupContainer() }}>{content}</PortalTargetContext.Provider>;
+  const zBase = typeof themeConfig?.token?.zIndexPopupBase === "number" ? themeConfig.token.zIndexPopupBase : undefined;
+  if (getPopupContainer || zBase !== undefined) content = (
+    <PortalTargetContext.Provider value={{ ...portal, ...(getPopupContainer ? { container: () => getPopupContainer() } : {}), ...(zBase !== undefined ? { zBase } : {}) }}>{content}</PortalTargetContext.Provider>
+  );
   if (scheme) content = <div data-theme={scheme} className="contents">{content}</div>;
   return <>{content}</>;
 }

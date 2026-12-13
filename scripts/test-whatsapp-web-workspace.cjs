@@ -9,7 +9,7 @@ if (out)
     const firefox = process.argv.includes('--firefox');
     try {
         require('esbuild').buildSync({ entryPoints: ['tests/fixtures/whatsapp-web-workspace.tsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(root, 'client.js'), loader: { '.svg': 'dataurl' } });
-        fs.writeFileSync(path.join(root, 'client.css'), require('../tests/fixtures/consoleCss.cjs').consoleCss());
+        fs.writeFileSync(path.join(root, 'client.css'), require('node:child_process').execFileSync(process.execPath, ['scripts/console-css.mjs'], { maxBuffer: 64 * 1024 * 1024 }));
         fs.copyFileSync('tests/fixtures/whatsapp-web-workspace-api.js', path.join(root, 'client-fixture.js'));
         fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
@@ -55,7 +55,7 @@ if (out)
                 await page.waitForSelector('.operator-mobile-nav [role="menuitem"]', { visible: true });
                 const menus = await page.$$eval('.operator-mobile-nav [role="menuitem"]', items => items.map(item => item.textContent.trim()));
                 assert.deepEqual(menus, ['Chats', 'Native UI', 'Accounts & devices', 'Operations']);
-                await page.waitForFunction(() => [...document.querySelectorAll('[data-ui=drawer] [data-ui=drawer]')].some(node => node.getBoundingClientRect().x >= -0.1));
+                await page.waitForFunction(() => [...document.querySelectorAll('[data-ui=drawer]')].some(node => node.getBoundingClientRect().x >= -0.1));
                 await page.tap('.operator-mobile-nav [data-ui=drawer-close] button');
                 await page.waitForSelector('.ui-backdrop', { hidden: true });
                 const layout = await page.evaluate(() => ({

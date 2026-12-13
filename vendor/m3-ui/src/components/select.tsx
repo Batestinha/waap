@@ -3,7 +3,7 @@ import { Combobox } from "@base-ui/react/combobox";
 import { Check, ChevronDown, X } from "lucide-react";
 import { cn } from "../lib/cn.js";
 import { useFormItemControl } from "./form-context.js";
-import { PortalTargetContext } from "./overlays.js";
+import { PortalTargetContext, usePopupZ } from "./overlays.js";
 
 export interface SelectOption {
   label?: React.ReactNode;
@@ -86,6 +86,7 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
   const filterOption = control.filterOption as boolean | ((input: string, option?: SelectOption) => boolean) | undefined;
   const optionRender = control.optionRender as ((option: { data: SelectOption; label: React.ReactNode; value: any }, info: { index: number }) => React.ReactNode) | undefined;
   const container = React.useContext(PortalTargetContext).container?.();
+  const popupZ = usePopupZ(50);
   const fieldRef = React.useRef<HTMLDivElement>(null);
   const multiple = mode === "multiple" || mode === "tags";
   const flat = React.useMemo(() => flatten(options), [options]);
@@ -238,7 +239,7 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
         </Combobox.Trigger>
       </div>
       <Combobox.Portal container={container}>
-        <Combobox.Positioner anchor={fieldRef} sideOffset={4} align="start" className="z-[1050]">
+        <Combobox.Positioner anchor={fieldRef} sideOffset={4} align="start" style={{ zIndex: popupZ }}>
           <Combobox.Popup
             data-ui="select-menu"
             className="ui-menu outline-none"

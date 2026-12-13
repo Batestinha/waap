@@ -1547,6 +1547,10 @@ select {
    shrink to single letters, so a word may only break when it cannot fit on a line of its own. */
 
 /* Names of things stay whole words, whatever surrounds them. */
+[data-ui=descriptions-label],
+[data-ui=form-item-label],
+[data-ui=tab],
+[data-ui=button],
 th,
 dt {
   overflow-wrap: break-word;
@@ -3929,4 +3933,94 @@ button.conversation-preview-message {
   .template-rule-draft { max-height: none; }
   .template-local-tools button, .template-chip-actions button, .template-branch-actions button { min-height: 40px; }
   .template-condition-body .template-rule-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* App styles that antd rules carried as compound selectors (.x.ant-btn): the kit puts className on its root. */
+.whatsapp-web-alert { padding: 6px 10px; border-radius: 8px; }
+.whatsapp-web-remote.compact .whatsapp-web-alert { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.whatsapp-web-window-control { width: 30px; height: 30px; border-radius: 8px; color: var(--m-text-soft); }
+.whatsapp-web-window-control:hover { color: var(--m-text) !important; background: var(--m-hover) !important; }
+.whatsapp-web-window-control.close:hover { color: #ffffff !important; background: #c94141 !important; }
+.structured-branch-taken { margin: 0; font-size: 11px; }
+.structured-branch-help { margin: 0; }
+.configured-messages-back { display: none; }
+.events-question-drag-handle { width: 32px; height: 32px; color: rgba(255, 255, 255, 0.55); cursor: grab; }
+.events-question-drag-handle:active { cursor: grabbing; }
+.events-question-drag-handle:hover, .events-question-drag-handle:focus-visible { color: rgba(255, 255, 255, 0.88); }
+.guided-token-button { display: inline-grid; grid-template-columns: minmax(0, 1fr); align-items: center; max-width: 100%; height: auto; min-height: 34px; padding: 5px 8px; cursor: pointer; text-align: left; }
+.conversation-dialog { --conversation-dialog-top:clamp(8px, 4dvh, 36px); top:var(--conversation-dialog-top); padding-bottom:0; }
+.compact-composer { flex-shrink:0; border-radius:0; border:0; border-top:1px solid var(--m-border-raised); background:var(--m-raised); max-height:46%; overflow:auto; }
+.compact-composer [data-ui=card-body] { padding:10px 16px; }
+.personality-settings { border-top:1px solid var(--m-divider); }
+.operator-account-settings { position:absolute; top:10px; right:4px; }
+.operator-account-resume { margin:0 8px 8px 58px; }
+.operator-account-context-settings { flex-shrink:0; margin-left:auto; width:40px; height:40px; }
+.operator-accounts-back { margin:8px; }
+.operator-account-rail.is-collapsed .operator-account-settings { top:auto; bottom:0; right:0; }
+.operator-mobile-account { display:inline-flex; align-items:center; gap:6px; max-width:160px; }
+.plugin-config-tabs [role=tablist] { min-width:200px; max-width:240px; }
+.plugin-config-tabs [role=tablist] [data-ui=tab] { margin:2px 0 !important; padding:9px 16px !important; border-radius:8px 0 0 8px; text-align:left; white-space:normal; }
+.plugin-config-tabs [role=tablist] [data-ui=tab][aria-selected=true] { background:var(--m-accent-soft); }
+.plugin-config-tabs > [data-ui=tab-panel] { padding:4px 4px 4px 20px; }
+.whatsapp-web-mode-button, .native-ui-place-button { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; padding-inline:7px; color:var(--m-text); background:var(--m-bg); border-radius:8px; }
+.runtime-details > [data-ui=collapse-item] > [data-ui=collapse-header] { padding:8px 0 0; color:var(--m-text-muted); font-size:12px; }
+.runtime-details [data-ui=collapse-panel] { padding-inline:0; }
+.whatsapp-info-editors { background: transparent; border-color: var(--info-line); }
+.crew-pill { border-radius:999px; margin-inline-end:4px; background:var(--m-accent-soft); color:#a6ecce; border-color:#2f5a47; }
+.crew-pill.is-follow { background:transparent; color:var(--m-text-soft); border-style:dashed; border-color:#4a6b5c; }
+.crew-pill.is-none { background:#1b2521; color:#a3b2aa; border-color:#2c3833; }
+.crew-pill.is-gone { background:transparent; color:#93a39b; border-color:#34423c; }
+.crew-pill.is-gone.is-removed { color:#d7b27a; border-color:#5a4a2f; }
+.crew-pill.is-gone.is-dismantled { color:#e59a8f; border-color:#5f3a35; }
+.crew-former { margin-top:4px; }
+.crew-note { margin:12px 0 0; font-size:12.5px; }
+.crew-distribution-option { align-items:flex-start; padding:8px 10px; border:1px solid var(--m-border); border-radius:10px; margin:0; }
+.crew-distribution-option:has(input:checked) { border-color:var(--m-accent); background:var(--m-raised); }
+.workspace-drag-handle { flex-shrink: 0; width: 32px; min-height: 44px; height: auto; color: var(--m-text-soft); cursor: grab; touch-action: none; }
+.workspace-drag-handle:active { cursor: grabbing; }
+.workspace-nav-row > a:focus-visible, .workspace-drag-handle:focus-visible { outline: 2px solid var(--m-accent); outline-offset: -2px; }
+.workspace-navigation.is-collapsed .workspace-drag-handle { width: 25px; }
+.context-standing { margin:0; font-size:11px; line-height:18px; background:transparent; border-color:var(--m-border-strong); color:var(--m-text-soft); }
+.context-standing.is-employer { color:var(--m-accent); border-color:var(--m-accent); }
+.crew-pill.is-acts { color:var(--m-accent); border-color:var(--m-accent); background:transparent; }
+.crew-bar-all { flex:none; margin-left:auto; display:inline-flex; align-items:center; gap:6px; }
+.plugin-frame, .plugin-frame[data-ui=collapse-item] { --plugin-border:color-mix(in srgb, var(--m-warning) 60%, transparent); border:1px dashed var(--plugin-border); border-radius:12px; background:transparent; min-width:0; }
+.plugin-attribution svg { flex:none; }
+.plugin-tool-link, .plugin-tool-button { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 8px; height:auto; white-space:normal; }
+.plugin-collapse > [data-ui=collapse-item] { border-block-end:0; }
+.plugin-collapse > [data-ui=collapse-item] > [data-ui=collapse-panel] { background:transparent; }
+.plugin-collapse > [data-ui=collapse-item] > [data-ui=collapse-header] { color:var(--m-warning); }
+.crew-bar-all { position:sticky; right:0; box-shadow:-14px 0 12px -4px var(--m-surface); }
+.history-toggle { display:none; }
+@media (max-width: 991px) {
+  .configured-messages-back { display: inline-flex; margin-bottom: 16px; }
+  .workspace-drag-handle { width: 44px; }
+}
+@media (max-width: 767px) {
+  .events-question-drag-handle { width: 28px; height: 28px; }
+}
+@media (max-width:760px) {
+  .compact-composer { max-height:48%; }
+  .compact-composer [data-ui=card-body] { padding:8px 12px; }
+  .crew-bar-all { position:static; box-shadow:none; }
+  .crew-bar .crew-bar-all { margin-left:0; }
+  .conversation-history:has(.history-pagination) .history-toggle { display:inline-flex; position:absolute; right:50%; transform:translateX(50%); top:50px; z-index:3; }
+}
+@media (max-width:991px) {
+  .operator-mobile-nav .operator-account-settings { min-width:40px; min-height:40px; top:4px; right:3px; }
+}
+@media (max-width:480px) {
+  .operator-mobile-account { max-width:120px; }
+}
+@container whatsapp-floating (max-width: 380px) {
+  .whatsapp-web-floating-tools .whatsapp-web-mode-button, .whatsapp-web-floating-tools .native-ui-place-button { gap:2px; padding-inline:3px; }
+}
+@media (max-width: 460px) {
+  .conversation-history:has(.history-pagination) .history-toggle { right:8px; top:6px; height:32px; transform:none; }
+}
+/* The floating window's title bar is a dense toolbar: its icon buttons keep antd's small size on every pointer. */
+.whatsapp-web-floating-tools [data-ui=button]:not(:has(.whatsapp-web-tool-label)) { width:24px; height:24px; min-width:0; min-height:0; }
+.whatsapp-web-floating-tools [data-ui=button]:has(.whatsapp-web-tool-label) { height:24px; min-height:0; }
+@container whatsapp-floating (max-width: 480px) {
+  .whatsapp-web-floating-tools [data-ui=button]:has(.whatsapp-web-tool-label) { gap:2px; padding-inline:4px; }
 }

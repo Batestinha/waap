@@ -11,11 +11,16 @@ import { Button, type ButtonProps } from "./button.js";
 
 /* Shared -------------------------------------------------------------------------------------- */
 
-export interface PortalTargetValue { container?: (() => HTMLElement) | undefined }
+/** Where popups render, and the z-index their layers start from (antd's zIndexPopupBase, set by ConfigProvider). */
+export interface PortalTargetValue { container?: (() => HTMLElement) | undefined; zBase?: number | undefined }
 export const PortalTargetContext = React.createContext<PortalTargetValue>({});
 function usePortalContainer(): HTMLElement | undefined {
   const { container } = React.useContext(PortalTargetContext);
   return container?.();
+}
+/** The z-index of a popup layer: the base (1000 unless a ConfigProvider raises it) plus the layer's offset. */
+export function usePopupZ(offset = 0): number {
+  return (React.useContext(PortalTargetContext).zBase ?? 1000) + offset;
 }
 
 function CloseButton({ onClick, label = "Close" }: { onClick: () => void; label?: string }) {
@@ -63,6 +68,8 @@ export interface ModalProps {
 export function Modal({ open = false, title, onOk, onCancel, okText = "OK", cancelText = "Cancel", okButtonProps, cancelButtonProps, confirmLoading, footer,
   width = 520, closable = true, maskClosable = true, destroyOnClose, destroyOnHidden, forceRender, afterClose, className, rootClassName, zIndex, styles, okType = "primary", children }: ModalProps) {
   const container = usePortalContainer();
+  const base = usePopupZ();
+  const layer = zIndex ?? base;
   const keepMounted = !!forceRender || !(destroyOnClose || destroyOnHidden);
   const OkBtn: React.FC = () => <Button type={okType === "danger" ? "primary" : okType} danger={okType === "danger" || undefined} loading={confirmLoading} onClick={(e) => onOk?.(e as React.MouseEvent<HTMLElement>)} {...okButtonProps}>{okText}</Button>;
   const CancelBtn: React.FC = () => <Button type="text" onClick={(e) => onCancel?.(e as React.MouseEvent<HTMLElement>)} {...cancelButtonProps}>{cancelText}</Button>;
@@ -79,7 +86,7 @@ export function Modal({ open = false, title, onOk, onCancel, okText = "OK", canc
       onOpenChangeComplete={(isOpen) => { if (!isOpen) afterClose?.(); }}
     >
       <Dialog.Portal keepMounted={keepMounted} container={container}>
-        <Dialog.Backdrop className={cn("ui-backdrop", rootClassName)} style={zIndex ? { zIndex } : undefined} />
+        <Dialog.Backdrop className={cn("ui-backdrop", rootClassName)} style={{ zIndex: layer }} />
         <Dialog.Popup
           data-ui="modal"
           className={cn(
@@ -89,7 +96,7 @@ export function Modal({ open = false, title, onOk, onCancel, okText = "OK", canc
             "outline-none",
             rootClassName, className,
           )}
-          style={{ maxWidth: typeof width === "number" ? `${width}px` : width, zIndex: (zIndex ?? 1000) + 1 }}
+          style={{ maxWidth: typeof width === "number" ? `${width}px` : width, zIndex: layer + 1 }}
         >
           <div className={cn("flex items-start gap-2 px-6 pt-6 max-sm:px-4 max-sm:pt-2", closable && "pe-16 max-sm:pe-14")}>
             {title ? <Dialog.Title data-ui="modal-title" className="m-0 min-w-0 flex-1 text-headline-sm max-sm:pt-2 max-sm:text-title-lg">{title}</Dialog.Title> : <span className="flex-1" />}
@@ -354,6 +361,8 @@ export interface DrawerProps {
 export function Drawer({ open = false, onClose, title, extra, footer, placement = "right", width = 378, height, snapPoints, destroyOnClose, destroyOnHidden, forceRender,
   maskClosable = true, mask = true, closable = true, zIndex, className, rootClassName, id, styles, children }: DrawerProps) {
   const container = usePortalContainer();
+  const base = usePopupZ();
+  const layer = zIndex ?? base;
   const phone = useMediaQuery("(max-width: 599px)");
   const side = placement === "left" || placement === "right" ? (phone ? "bottom" : placement) : placement;
   const keepMounted = !!forceRender || !(destroyOnClose || destroyOnHidden);
@@ -372,8 +381,8 @@ export function Drawer({ open = false, onClose, title, extra, footer, placement 
       }}
     >
       <BaseDrawer.Portal keepMounted={keepMounted} container={container}>
-        {mask ? <BaseDrawer.Backdrop className={cn("ui-backdrop", rootClassName)} style={zIndex ? { zIndex } : undefined} /> : null}
-        <BaseDrawer.Viewport className="fixed inset-0 pointer-events-none" style={{ zIndex: (zIndex ?? 1000) + 1 }}>
+        {mask ? <BaseDrawer.Backdrop className={cn("ui-backdrop", rootClassName)} style={{ zIndex: layer }} /> : null}
+        <BaseDrawer.Viewport className="fixed inset-0 pointer-events-none" style={{ zIndex: layer + 1 }}>
           <BaseDrawer.Popup
             id={id}
             data-ui="drawer"
@@ -428,6 +437,7 @@ export interface TooltipProps { title?: React.ReactNode | undefined; placement?:
 /** M3 plain tooltip: small inverse-surface label. Wraps a single focusable child. */
 export function Tooltip({ title, placement, children, className, open }: TooltipProps) {
   const container = usePortalContainer();
+  const z = usePopupZ(100);
   if (title === undefined || title === null || title === "") return <>{children}</>;
   const { side, align } = splitPlacement(placement);
   const child = React.isValidElement(children) ? children : <span>{children}</span>;
@@ -436,7 +446,7 @@ export function Tooltip({ title, placement, children, className, open }: Tooltip
       <BaseTooltip.Root {...(open !== undefined ? { open } : {})}>
         <BaseTooltip.Trigger render={child as React.ReactElement<Record<string, unknown>>} />
         <BaseTooltip.Portal container={container}>
-          <BaseTooltip.Positioner side={side} align={align} sideOffset={6} className="z-[1100]">
+          <BaseTooltip.Positioner side={side} align={align} sideOffset={6} style={{ zIndex: z }}>
             <BaseTooltip.Popup data-ui="tooltip" className={cn("max-w-xs rounded-xs bg-on-surface px-2 py-1 text-body-sm text-surface", className)}>{title}</BaseTooltip.Popup>
           </BaseTooltip.Positioner>
         </BaseTooltip.Portal>
@@ -461,6 +471,7 @@ export interface PopoverProps {
 }
 export function Popover({ content, title, trigger = "hover", open, onOpenChange, placement = "bottom", overlayClassName, classNames, children }: PopoverProps) {
   const container = usePortalContainer();
+  const z = usePopupZ(50);
   const { side, align } = splitPlacement(placement);
   const hover = trigger === "hover" || (Array.isArray(trigger) && trigger.includes("hover"));
   const child = React.isValidElement(children) ? children : <span>{children}</span>;
@@ -468,7 +479,7 @@ export function Popover({ content, title, trigger = "hover", open, onOpenChange,
     <BasePopover.Root {...(open !== undefined ? { open } : {})} onOpenChange={(next) => onOpenChange?.(next)}>
       <BasePopover.Trigger openOnHover={hover} render={child as React.ReactElement<Record<string, unknown>>} nativeButton={false} />
       <BasePopover.Portal container={container}>
-        <BasePopover.Positioner side={side} align={align} sideOffset={8} className="z-[1050]">
+        <BasePopover.Positioner side={side} align={align} sideOffset={8} style={{ zIndex: z }}>
           <BasePopover.Popup data-ui="popover" className={cn("ui-popup max-w-[min(420px,calc(100vw-16px))] rounded-md p-4 outline-none", overlayClassName, classNames?.root)}>
             {title ? <BasePopover.Title data-ui="popover-title" className="m-0 mb-2 text-title-sm">{title}</BasePopover.Title> : null}
             <div className={cn("text-body-md", classNames?.body)}>{content}</div>
@@ -499,6 +510,7 @@ export function Popconfirm({ title, description, onConfirm, onCancel, okText = "
   const [open, setOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const container = usePortalContainer();
+  const z = usePopupZ(50);
   const { side, align } = splitPlacement(placement);
   const child = React.isValidElement(children) ? children : <span>{children}</span>;
   if (disabled) return <>{children}</>;
@@ -506,7 +518,7 @@ export function Popconfirm({ title, description, onConfirm, onCancel, okText = "
     <BasePopover.Root open={open} onOpenChange={setOpen}>
       <BasePopover.Trigger render={child as React.ReactElement<Record<string, unknown>>} nativeButton={false} />
       <BasePopover.Portal container={container}>
-        <BasePopover.Positioner side={side} align={align} sideOffset={8} className="z-[1050]">
+        <BasePopover.Positioner side={side} align={align} sideOffset={8} style={{ zIndex: z }}>
           <BasePopover.Popup data-ui="popconfirm" className="ui-popup max-w-[min(360px,calc(100vw-16px))] rounded-md p-4 outline-none">
             <div className="flex gap-3">
               <AlertTriangle aria-hidden className="mt-0.5 size-5 shrink-0 text-warning" />
@@ -556,7 +568,7 @@ export interface DropdownProps {
   autoAdjustOverflow?: boolean | undefined;
   children?: React.ReactNode;
 }
-function renderMenuItems(items: Array<MenuItem | null | false | undefined>, onClick: (key: string, item: MenuItem, event: React.SyntheticEvent) => void): React.ReactNode {
+function renderMenuItems(items: Array<MenuItem | null | false | undefined>, onClick: (key: string, item: MenuItem, event: React.SyntheticEvent) => void, z = 1060): React.ReactNode {
   return items.map((item, index) => {
     if (!item) return null;
     if (item.type === "divider") return <BaseMenu.Separator key={`d-${index}`} className="my-2 h-px bg-outline-variant" />;
@@ -564,7 +576,7 @@ function renderMenuItems(items: Array<MenuItem | null | false | undefined>, onCl
       return (
         <BaseMenu.Group key={item.key}>
           <BaseMenu.GroupLabel className="px-3 py-1 text-label-md text-on-surface-variant">{item.label}</BaseMenu.GroupLabel>
-          {renderMenuItems(item.children ?? [], onClick)}
+          {renderMenuItems(item.children ?? [], onClick, z)}
         </BaseMenu.Group>
       );
     }
@@ -573,7 +585,7 @@ function renderMenuItems(items: Array<MenuItem | null | false | undefined>, onCl
         <BaseMenu.SubmenuRoot key={item.key}>
           <BaseMenu.SubmenuTrigger className="ui-menu-item">{item.icon}<span className="flex-1">{item.label}</span></BaseMenu.SubmenuTrigger>
           <BaseMenu.Portal>
-            <BaseMenu.Positioner sideOffset={4} className="z-[1060]"><BaseMenu.Popup className="ui-menu outline-none">{renderMenuItems(item.children, onClick)}</BaseMenu.Popup></BaseMenu.Positioner>
+            <BaseMenu.Positioner sideOffset={4} style={{ zIndex: z }}><BaseMenu.Popup className="ui-menu outline-none">{renderMenuItems(item.children, onClick, z + 10)}</BaseMenu.Popup></BaseMenu.Positioner>
           </BaseMenu.Portal>
         </BaseMenu.SubmenuRoot>
       );
@@ -589,6 +601,7 @@ function renderMenuItems(items: Array<MenuItem | null | false | undefined>, onCl
 }
 export function Dropdown({ menu, trigger = ["hover"], open, onOpenChange, disabled, placement = "bottomLeft", overlayClassName, children }: DropdownProps) {
   const container = usePortalContainer();
+  const z = usePopupZ(50);
   const { side, align } = splitPlacement(placement);
   const child = React.isValidElement(children) ? children : <span>{children}</span>;
   if (disabled) return <>{children}</>;
@@ -596,9 +609,9 @@ export function Dropdown({ menu, trigger = ["hover"], open, onOpenChange, disabl
     <BaseMenu.Root {...(open !== undefined ? { open } : {})} onOpenChange={(next) => onOpenChange?.(next)}>
       <BaseMenu.Trigger openOnHover={trigger.includes("hover") && !trigger.includes("click")} render={child as React.ReactElement<Record<string, unknown>>} nativeButton={false} />
       <BaseMenu.Portal container={container}>
-        <BaseMenu.Positioner side={side} align={align} sideOffset={4} className="z-[1050]">
+        <BaseMenu.Positioner side={side} align={align} sideOffset={4} style={{ zIndex: z }}>
           <BaseMenu.Popup data-ui="dropdown" className={cn("ui-menu outline-none", overlayClassName)}>
-            {renderMenuItems(menu?.items ?? [], (key, item, event) => { item.onClick?.({ key }); menu?.onClick?.({ key, domEvent: event }); })}
+            {renderMenuItems(menu?.items ?? [], (key, item, event) => { item.onClick?.({ key }); menu?.onClick?.({ key, domEvent: event }); }, z + 10)}
           </BaseMenu.Popup>
         </BaseMenu.Positioner>
       </BaseMenu.Portal>

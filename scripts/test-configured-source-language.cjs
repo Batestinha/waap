@@ -10,7 +10,7 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-source-
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.setRequestInterception(true);
-    const css = require('../tests/fixtures/consoleCss.cjs').consoleCss();
+    const css = require('node:child_process').execFileSync(process.execPath, ['scripts/console-css.mjs'], { maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
     page.on('request', request => { const pathname = new URL(request.url()).pathname; void request.respond(pathname === '/client.js'
       ? { contentType: 'application/javascript', body: fs.readFileSync(path.join(root, 'client.js')) }
       : pathname === '/client.css' ? { contentType: 'text/css', body: css }

@@ -27,10 +27,11 @@ const base =
   "aria-disabled:cursor-default aria-disabled:opacity-38 no-underline";
 
 const sizes: Record<ButtonSize, string> = {
-  small: "h-8 px-3 text-label-lg [&_svg]:size-4",
-  middle: "h-10 px-6 [&_svg]:size-[18px]",
-  large: "h-12 px-6 text-title-md [&_svg]:size-5",
+  small: "h-8 px-3 text-label-lg [&_svg[width='24']]:size-4",
+  middle: "h-10 px-6 [&_svg[width='24']]:size-[18px]",
+  large: "h-12 px-6 text-title-md [&_svg[width='24']]:size-5",
 };
+// Icons the app sized itself keep that size (as in antd); lucide's default 24 px icons take the button's M3 size.
 const iconOnly: Record<ButtonSize, string> = { small: "w-8 px-0", middle: "w-10 px-0", large: "w-12 px-0" };
 
 function variant(type: ButtonType, danger: boolean, ghost: boolean): string {

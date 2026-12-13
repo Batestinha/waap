@@ -40,7 +40,7 @@ export function Card({ title, extra, size, hoverable, loading, bordered = true, 
           {extra ? <div className="flex shrink-0 items-center gap-2">{extra}</div> : null}
         </div>
       ) : null}
-      <div className={cn("min-w-0 flex-1", small ? "p-3" : "p-4")} style={{ ...bodyStyle, ...styles?.body }}>
+      <div data-ui="card-body" className={cn("min-w-0 flex-1", small ? "p-3" : "p-4")} style={{ ...bodyStyle, ...styles?.body }}>
         {loading ? <Skeleton /> : children}
       </div>
       {actions?.length ? <div className="flex items-center justify-end gap-2 border-t border-outline-variant px-4 py-2">{actions}</div> : null}
