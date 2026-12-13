@@ -17,6 +17,7 @@ import {
 
 export interface ValueTemplateBuilderProps {
   fragment?: boolean;
+  hidePreview?: boolean;
   label: string; value: string; variables: TemplateConditionVariable[]; conditionVariables?: TemplateConditionVariable[] | undefined;
   templateActivation?: 'always' | 'when-used' | 'when-condition-used' | undefined;
   emptyResult?: 'reject' | 'suppress' | undefined; multiline?: boolean | undefined; disabled?: boolean | undefined;
@@ -111,6 +112,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       falsySource: range.otherwise ? props.value.slice(range.otherwise.end, range.closingStart) : '', hasElse: Boolean(range.otherwise) });
   }
   const used = new Set(conditions.flatMap(condition => predicateFields(condition.predicate)));
+  if (draft) for (const token of predicateFields(draft.predicate)) used.add(token);
   const displayValues: Record<string, string | undefined> = {};
   const conditionValues: Record<string, TemplateScalar | undefined> = {};
   for (const field of [...variables, ...fields]) {
@@ -135,8 +137,11 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       displayValues[token] = undefined; conditionValues[token] = undefined;
     }
   }
+  const renderSample = (source: string) => previewTemplateFragment(renderValueTemplate(source, definition, {
+    displayValues, conditionValues, defaultSource: props.defaultSource ?? props.preview ?? 'Default message'
+  }));
   let preview = '';
-  try { preview = previewTemplateFragment(renderValueTemplate(props.allowDefault && !props.value.trim() ? '{{default}}' : props.value, definition, { displayValues, conditionValues, defaultSource: props.defaultSource ?? props.preview ?? 'Default message' })); } catch { /* Validation renders the error above. */ }
+  try { preview = renderSample(props.allowDefault && !props.value.trim() ? '{{default}}' : props.value); } catch { /* Validation renders the error above. */ }
   // The surface's limit: the text WhatsApp gets, not the template. Its own words (every field empty, the preview's branches)
   // must fit, or no value could make it fit; a longer preview only warns, since the plugin shortens what it sends.
   const fixedLength = (value: string): number | undefined => {
@@ -159,6 +164,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const commit = (value: string) => { if (!validateValueTemplate(value, definition).length && (props.maxLength === undefined || value.length <= props.maxLength) && !surfaceIssue(value)) props.onCommit?.(value); };
   let draftIssue = '';
   let block = '';
+  let rulePreview = '';
   if (draft) {
     try {
       block = valueTemplateConditionBlock({ predicate: draft.predicate, truthySource: draft.truthySource, ...(draft.hasElse ? { falsySource: draft.falsySource } : {}) });
@@ -166,6 +172,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       const replaced = draft.range ? draft.range.end - draft.range.start : editor.current?.selectedText().length ?? 0;
       const next = props.value.slice(0, Math.max(0, props.value.length - replaced)) + block;
       if (props.maxLength !== undefined && next.length > props.maxLength) draftIssue = `Template must be ${props.maxLength} characters or fewer.`;
+      if (!draftIssue) rulePreview = renderSample(block);
     } catch (error) { draftIssue = error instanceof Error ? error.message : String(error); }
   }
   const paletteCount = props.variables.length + offeredVariables.length;
@@ -187,13 +194,18 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
           onMouseDown={event => event.preventDefault()} onClick={() => { editor.current?.insert(`{${field.token}}`); setChip(undefined); setPaletteOpen(false); }}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>)}</div>
       </div>)}
   </>;
+  const draftMatches = draft && evaluateTemplatePredicate(draft.predicate, conditionValues, displayValues);
   const conditionForm = draft ? <div className="guided-builder-card template-rule-draft"><Space direction="vertical" className="full-width">
       <Typography.Text strong>Add conditional text</Typography.Text>
       <TemplatePredicateInput fields={fields} value={draft.predicate} onChange={predicate => setDraft({ ...draft, predicate })} />
-      <ValueTemplateBuilder {...props} fragment={false} surface={undefined} label="Then show" value={draft.truthySource} multiline onChange={truthySource => setDraft({ ...draft, truthySource })} onCommit={undefined} />
+      <ValueTemplateBuilder {...props} fragment={false} hidePreview surface={undefined} label="Then show" value={draft.truthySource} multiline onChange={truthySource => setDraft({ ...draft, truthySource })} onCommit={undefined} />
       <Checkbox checked={draft.hasElse} onChange={event => setDraft({ ...draft, hasElse: event.target.checked })}>Add otherwise text</Checkbox>
-      {draft.hasElse ? <ValueTemplateBuilder {...props} fragment={false} surface={undefined} label="Otherwise show" value={draft.falsySource} multiline onChange={falsySource => setDraft({ ...draft, falsySource })} onCommit={undefined} /> : null}
-      {draftIssue ? <Alert type="error" message={draftIssue} /> : null}
+      {draft.hasElse ? <ValueTemplateBuilder {...props} fragment={false} hidePreview surface={undefined} label="Otherwise show" value={draft.falsySource} multiline onChange={falsySource => setDraft({ ...draft, falsySource })} onCommit={undefined} /> : null}
+      {draftIssue ? <Alert type="error" message={draftIssue} /> : <div className="guided-template-preview" aria-live="polite">
+        <Typography.Text strong>Condition preview</Typography.Text>
+        <Typography.Text type="secondary">{draftMatches ? 'Sample follows Then' : draft.hasElse ? 'Sample follows Otherwise' : 'Sample skips this condition'}</Typography.Text>
+        <div className="template-preview-output">{rulePreview ? <StandInText text={rulePreview} /> : 'No text from this condition'}</div>
+      </div>}
       {draft.original !== props.value ? <Alert type="warning" message="The text changed. Reopen this rule." /> : null}
       <Space wrap className="template-rule-buttons"><Button type="primary" disabled={Boolean(draftIssue) || draft.original !== props.value} onClick={() => {
         if (draft.range) {
@@ -259,7 +271,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
     </div> : null}
     {issues[0] ? <Alert type="error" showIcon message="Template needs attention" description={issues[0].message} /> : null}
     {draft && phone ? <Drawer open placement="bottom" height="85dvh" onClose={() => setDraft(undefined)}>{conditionForm}</Drawer> : conditionForm}
-    {!props.fragment && <div className="guided-template-preview"><Typography.Text strong>Preview</Typography.Text>
+    {!props.fragment && !props.hidePreview && <div className="guided-template-preview"><Typography.Text strong>Preview</Typography.Text>
       {fields.filter(field => used.has(field.token)).map(field => <div key={field.token} className="template-preview-field">
         <Typography.Text>{field.label}</Typography.Text>
         <TemplateComparisonValue field={field} value={conditionValues[field.token] ?? field.conditionSampleValue ?? field.sampleValue ?? (field.valueType === 'boolean' ? true : field.valueType === 'number' ? 0 : '')}
