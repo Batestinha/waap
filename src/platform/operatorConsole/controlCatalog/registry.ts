@@ -1,3 +1,4 @@
+import { usableProfileWhere } from '../../governance/units/sharedProfiles';
 import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
 import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from '../../../../packages/plugin-sdk/src/controls';
 import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
@@ -251,7 +252,7 @@ export class ControlCatalogService {
 
   async scopeLocale(context: ControlReadContext): Promise<string> {
     const runtime = await this.runtimeControlContext(context);
-    if (context.scopeId) await this.assertScopeBelongsToInstance(context.scopeId, runtime.whatsAppAccountId);
+    if (context.scopeId) await this.assertUsableProfile(context.scopeId, runtime.whatsAppAccountId);
     const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
     await i18n.loadInstalledLanguagePacks();
     return (context.scopeId ? await i18n.resolveScopeLocale(context.scopeId) : await i18n.resolveGlobalLocale()).locale;
@@ -429,7 +430,7 @@ export class ControlCatalogService {
         if (!scopeId) {
           throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
         }
-        await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
+        await this.assertUsableProfile(scopeId, runtime.whatsAppAccountId);
         const row = await this.db.pluginInstance.findUnique({
           where: {
             pluginId_botProfileId: {
@@ -589,7 +590,7 @@ export class ControlCatalogService {
     if (descriptor.storage.kind !== 'message-catalog') throw httpError(400, 'Not a message catalog.');
     const runtime = await this.runtimeControlContext(context);
     const accountId = await this.catalogAccount(runtime.whatsAppAccountId, context.scopeId);
-    if (context.scopeId) await this.assertScopeBelongsToInstance(context.scopeId, accountId);
+    if (context.scopeId) await this.assertUsableProfile(context.scopeId, accountId);
     const { namespace, pluginId } = descriptor.storage;
     const manifest = pluginId ? await this.pluginManifest(pluginId, session) : undefined;
     if (pluginId && (!manifest || manifest.messageNamespace !== namespace)) throw httpError(503, 'The installed plugin message catalog is unavailable.');
@@ -695,7 +696,7 @@ export class ControlCatalogService {
 
   private async textTranslationTarget(descriptor: ControlDescriptor, context: ControlReadContext): Promise<TextTranslationTarget> {
     const runtime = await this.runtimeControlContext(context);
-    if (context.scopeId) await this.assertScopeBelongsToInstance(context.scopeId, runtime.whatsAppAccountId);
+    if (context.scopeId) await this.assertUsableProfile(context.scopeId, runtime.whatsAppAccountId);
     if (descriptor.storage.kind === 'plugin-scope-config') {
       if (!context.scopeId) throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
       return { kind: 'plugin-scope-config', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
@@ -723,7 +724,7 @@ export class ControlCatalogService {
         validationWarnings: ['Choose a Bot Profile to view or change plugin configuration.']
       });
     }
-    await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
+    await this.assertUsableProfile(scopeId, runtime.whatsAppAccountId);
     const [contextualDefault, dynamicOptions] = await Promise.all([
       this.contextualPluginDefaultValue(descriptor, runtime, scopeId, staticDefaultValue),
       this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId)
@@ -1069,7 +1070,7 @@ export class ControlCatalogService {
     if (!scopeId) {
       throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
     }
-    await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
+    await this.assertUsableProfile(scopeId, runtime.whatsAppAccountId);
     const manifest = await this.pluginManifest(descriptor.storage.pluginId);
     if (!manifest) {
       throw httpError(400, `Unknown plugin: ${descriptor.storage.pluginId}`);
@@ -1275,30 +1276,12 @@ export class ControlCatalogService {
     void recover();
   }
 
-  private async assertScopeBelongsToInstance(scopeId: string, whatsAppAccountId: string): Promise<void> {
-    const scopeModel = this.db.botProfile as PrismaClient['botProfile'] & {
-      findFirst?: PrismaClient['botProfile']['findFirst'];
-      findUnique?: PrismaClient['botProfile']['findUnique'];
-    };
-    if (scopeModel.findFirst) {
-      const scope = await scopeModel.findFirst({
-        where: { id: scopeId, whatsAppAccountId },
-        select: { id: true }
-      });
-      if (scope) {
-        return;
-      }
-    }
-    if (scopeModel.findUnique) {
-      const scope = await scopeModel.findUnique({
-        where: { id: scopeId },
-        select: { id: true, whatsAppAccountId: true }
-      });
-      if (scope && (!('whatsAppAccountId' in scope) || !scope.whatsAppAccountId || scope.whatsAppAccountId === whatsAppAccountId)) {
-        return;
-      }
-    }
-    throw httpError(404, `Bot Profile not found: ${scopeId}`);
+  private async assertUsableProfile(scopeId: string, whatsAppAccountId: string): Promise<void> {
+    const scope = await this.db.botProfile.findFirst({
+      where: { id: scopeId, ...usableProfileWhere(whatsAppAccountId) },
+      select: { id: true }
+    });
+    if (!scope) throw httpError(404, `Bot Profile not found: ${scopeId}`);
   }
 
   /** A default shown or stored for a scope starts in the scope's language when the plugin ships it. */

@@ -66,6 +66,7 @@ describe('machine reader plugin catalog', () => {
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`/plugins/wabs?${query}`]}>
       <PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} />
     </MemoryRouter>);
+    expect(html).toContain(query === 'view=updates' ? 'plugin-version-list' : 'plugin-store-grid');
     expect(Array.from(html.matchAll(/<h4\b[^>]*>([^<]+)<\/h4>/g), match => match[1])).toEqual(expected);
   });
 
