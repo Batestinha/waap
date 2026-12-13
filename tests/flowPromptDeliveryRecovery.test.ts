@@ -106,12 +106,12 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
 
     expect(fixture.row?.stateJson).toMatchObject({
       promptDelivery: {
-        prefaceText: 'To leave this guided setup before it finishes, send /cancel.\n\n  Exact operator text.\n',
+        prefaceText: '  Exact operator text.\n',
         status: 'delivered'
       }
     });
     expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
-      prefaceText: 'To leave this guided setup before it finishes, send /cancel.\n\n  Exact operator text.\n'
+      prefaceText: '  Exact operator text.\n'
     }), expect.anything());
 
     const directFixture = flowDbFixture();
@@ -515,7 +515,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       stateJson: {
         promptDelivery: {
           status: 'dispatching',
-          prefaceText: 'To leave this guided setup before it finishes, send /cancel.\n\nThe suggestion was declined.'
+          prefaceText: 'The suggestion was declined.'
         }
       }
     });
@@ -527,7 +527,7 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     });
     expect(promptChoice).toHaveBeenCalledTimes(2);
     expect(promptChoice.mock.calls[1]?.[0]).toMatchObject({
-      prefaceText: 'To leave this guided setup before it finishes, send /cancel.\n\nThe suggestion was declined.'
+      prefaceText: 'The suggestion was declined.'
     });
     expect(fixture.row?.stateJson).toMatchObject({
       promptDelivery: { status: 'delivered' }
@@ -877,6 +877,23 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
       questionSendOptions: { idempotencyKey: 'flow-step:choice-key' }
     }), transport);
     expect(transport.sentMessages).toEqual([]);
+  });
+
+  it('pages a new private menu and records the page before dispatch', async () => {
+    const fixture = flowDbFixture();
+    const engine = new FlowEngine(new MockTransportAdapter(), fixture.db as never, undefined, undefined,
+      'runtime-1', undefined, undefined, identityAddresses);
+    const prompt = vi.spyOn(engine, 'promptChoice').mockResolvedValue({
+      flowPromptId: 'paged', messageIds: ['page-1'], hasPollMessages: false, deliveryCompletedNow: true
+    });
+    const options = Array.from({ length: 13 }, (_, index) => ({ label: 'Option ' + index, value: 'value-' + index }));
+    await engine.startFlow({ definition: { ...definition, initialStepId: 'choice',
+      steps: { choice: { id: 'choice', kind: 'choice', prompt: 'Choose', options } } }, message: privateMessage('/start') });
+    expect(fixture.row?.stateJson).toMatchObject({ promptDelivery: { status: 'delivered', menuPage: 0 } });
+    const sent = prompt.mock.calls[0]![0];
+    expect(sent.options).toHaveLength(10);
+    expect(sent.options.at(-1)).toMatchObject({ id: 'core-flow-page-next', suppressLockNotice: true });
+    expect(sent.options[8]).toMatchObject({ id: 'option-9', flowValue: 'value-8' });
   });
 
   it('resumes an incomplete durable choice prompt without a count-or-delete recovery path', async () => {

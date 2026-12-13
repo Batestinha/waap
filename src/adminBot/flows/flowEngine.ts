@@ -2483,6 +2483,9 @@ export class FlowEngine {
     if (
       state.currentStepId !== lock.stepId
       || !rawCurrentStep
+      // A text-only prompt can carry a Back button but cannot own a choice menu from a previous recipe.
+      || (rawCurrentStep.kind === 'text' && !currentDelivery?.replyChoices?.length &&
+        (!Array.isArray(prompt.optionsJson) || prompt.optionsJson.length !== 1))
       || currentDelivery?.deliveryKey !== deliveryKey
       || currentDelivery.status !== 'delivered'
     ) {
@@ -3735,7 +3738,8 @@ export class FlowEngine {
         }
       }
       const deliveryState = dispatchingState.promptDelivery!;
-      if (deliveryState.menuPage === undefined && (step.kind === 'choice' || deliveryState.replyChoices?.length) &&
+      // A dispatch in progress before paging was introduced may already have sent its original poll.
+      if (delivery.status !== 'dispatching' && deliveryState.menuPage === undefined && (step.kind === 'choice' || deliveryState.replyChoices?.length) &&
           !assistantFlowOwner(state.data) && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId) &&
           (step.maxSelections ?? 1) === 1 && !step.carousel && !optionImageCards(step, definition.t, state) &&
           menuOptions(step, dispatchingState, definition.t).length > 10) {
