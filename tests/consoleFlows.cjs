@@ -261,6 +261,9 @@ async function run(browser,width,lang){
     assert.deepEqual(writes.filter(row=>row.key==='plugin.sample0.notices').map(row=>JSON.parse(row.data)),
       [{runtimeBindingId:'b1',scopeId:'club',expectedValue:false,value:true}]);
     assert.equal(writes.filter(request=>['messages','create'].includes(request.key)).length,0);
+    await go('/sample-settings?runtimeBindingId=b1&scopeId=club');
+    await page.waitForSelector('.plugin-config-scope', { visible: true });
+    assert.equal(await page.$('.plugin-contribution'),null,'Plugin settings must keep the standard workspace layout');
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('Inline panels verified at', width);
@@ -301,8 +304,8 @@ async function run(browser,width,lang){
     await page.click('a[data-chat-return][href*="sample-tool"]');
     await page.waitForFunction(() => location.pathname === '/sample-tool');
     assert.equal(new URL(page.url()).searchParams.get('runtimeBindingId'), 'b1');
-    await page.waitForSelector('.plugin-contribution', { visible: true });
-    await pluginFrame('.plugin-contribution','Club Calendar');
+    await page.waitForFunction(() => document.body.innerText.includes('Bot Profile · Club profile'));
+    assert.equal(await page.$('.plugin-contribution'),null,'The plugin workspace must use the standard page layout');
     await page.goBack();
     await page.waitForSelector('a[data-chat-return][href*="sample-tool"]', { visible: true });
     assert.match(new URL(page.url()).searchParams.get('info'), /events/);

@@ -282,7 +282,7 @@ function OperatorConsoleApp(): ReactElement {
 
 function allPages(manifest: OperatorConsoleManifest | null): OperatorConsolePageDescriptor[] {
   return (manifest?.modules ?? [])
-    .flatMap((module) => module.pages)
+    .flatMap((module) => module.pages.map((page) => ({ ...page })))
     .sort((left, right) => left.order - right.order || left.title.localeCompare(right.title));
 }
 

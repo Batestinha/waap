@@ -18,7 +18,7 @@ Custom renderers are first-party exceptions for workflows that need substantial 
 
 Plugins extend the console through declarations in `operatorConsole`. They can declare pages, settings, panels, tools, work queues, chat placements and composer drafts. WABP validates the declarations, checks applicability and permissions, then renders them with its own components. A plugin supplies labels, fields, data and declared operations through those contracts.
 
-WABP identifies plugin contributions with a transparent surface, a yellow dashed outline, and a tag showing the plugin name from the installed manifest. This applies to plugin workspaces and to contributions inside native pages. When several plugins share a panel, the console identifies each contributor. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
+When a plugin adds a tool outside its own workspace, WABP gives that contribution a transparent surface, a yellow dashed outline, and a tag showing the name from the installed manifest. These tools include panels embedded in native settings, composer tools and work queues. When several plugins share a panel, the console identifies each contributor. A plugin’s own pages use the standard workspace layout. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
 
 ## Placing plugin tools in a chat
 
