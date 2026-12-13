@@ -139,11 +139,14 @@ hand works as before.
      keeps the newest 8. Its destination and window are set in the unit.
    - Take one by hand after a registration you want covered at once: `systemctl start wabp-primary-backup`
      (without `--if-changed` from a shell: `wabp-primary-backup snapshot`). `--dry-run` shows what it would do.
-6. **Graphics watch.** Copy `host/wabp-primary-graphics-watch` to `/usr/local/libexec/` (mode 0755), and
+6. **Android recovery watchdog.** Copy `host/wabp-primary-graphics-watch` to `/usr/local/libexec/` (mode 0755), and
    `wabp-primary-graphics-watch.service` and `.timer` to `/etc/systemd/system/`; then
    `systemctl enable --now wabp-primary-graphics-watch.timer`. Every two minutes it reads the sidecar's
-   `GET /graphics` and restarts Android (about 20 s, the sidecar stopped around it, as a backup does) when the sidecar
-   reports that Android's graphics buffers keep failing (see Pitfalls, 12-08). It waits while the sidecar is stopped
+   `GET /graphics` and restarts Android when its graphics buffers keep failing (see Pitfalls, 12-08).
+   When the graphics check cannot read Android, `GET /hello` confirms whether ADB is offline. The watchdog also
+   restarts Android after at least four minutes of consecutive offline observations in the same Waydroid session.
+   Recovery restarts the sidecar around Android. WhatsApp apps can take up to ten minutes to start after Android boots.
+   It waits while the sidecar is stopped
    or runs a step, a backup runs or the host is under I/O pressure; an operator's viewer does not hold it up (its
    screen is black). At most one restart an hour and 4 a day: one that did not cure it leaves a WARNING in
    `journalctl -u wabp-primary-graphics-watch` for a person. `wabp-primary-graphics-watch --dry-run` shows what it

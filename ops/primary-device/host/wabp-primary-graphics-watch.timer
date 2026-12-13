@@ -1,5 +1,5 @@
 [Unit]
-Description=WABP primary device: check every two minutes whether Android's graphics buffers keep failing
+Description=WABP primary device: check Android recovery conditions every two minutes
 
 [Timer]
 OnBootSec=10min

@@ -1,7 +1,7 @@
 [Unit]
-Description=WABP primary device: restart Android when its graphics buffers keep failing
-# Reads the sidecar's GET /graphics; restarts Android (about 20 s, sidecar stopped around it; linked devices, and so
-# the bots, keep running) only when it reports failing buffers, at most once an hour. See the script's header.
+Description=WABP primary device: recover Android from persistent graphics or ADB failures
+# Reads the sidecar's /graphics and, on a read failure, /hello. Recovery restarts Android and the
+# sidecar at most once an hour. Linked devices and bots keep running. See the script's header.
 After=wabp-primary-session.service topomare-wabp-primary-device.service
 
 [Service]
