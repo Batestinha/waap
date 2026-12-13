@@ -275,7 +275,7 @@ export function moveBranchBlock(stage: StructuredStage, item: Item, branchId: st
   const pair = findPair(tree.nodes);
   if (!pair || tree.issues.length) return undefined;
   const peer = pair[1].kind === 'entry' ? pair[1].entry : undefined;
-  if (peer?.kind === 'builtin' && sequence.builtIns.entries.some(entry => entry.id === peer.id && entry.fixed)) return undefined;
+  if (peer?.kind === 'builtIn' && sequence.builtIns.entries.some(entry => entry.id === peer.id && entry.fixed)) return undefined;
   const [left, right] = (delta < 0 ? [pair[1], pair[0]] : pair).map(positions);
   if (!left?.length || !right?.length || left.at(-1)! + 1 !== right[0]) return undefined;
   const entries = [...sequence.entries.slice(0, left[0]), ...right.map(pos => sequence.entries[pos]!),

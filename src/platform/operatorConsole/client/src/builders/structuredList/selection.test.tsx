@@ -53,6 +53,14 @@ describe('several questions at once', () => {
     expect(moveBranchBlock(stage, moved, 'len', 1)).toBeUndefined();
   });
 
+  it('keeps an entire branch on its side of a fixed confirmation step', () => {
+    const stageWithConfirmation = { ...stage, steps: { ...stage.steps!,
+      builtIns: { orderPath: 'order', entries: [{ id: 'summary', stage: 'summary' as const, fixed: true }] }
+    } };
+    const item = { ...branched(), order: ['*', '*', '*', '*', 'summary', '*'] };
+    expect(moveBranchBlock(stageWithConfirmation, item, 'len', 1)).toBeUndefined();
+  });
+
   it('finds compound branch rules before deleting an answer they read', () => {
     const item = branched();
     item.branches = [{ id: 'len', on: '', arms: [
