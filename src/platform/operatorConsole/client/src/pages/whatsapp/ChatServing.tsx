@@ -1,26 +1,24 @@
 import { useState, type ReactElement } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Alert, Descriptions, Empty, Select, Button, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd';
-import { Bot, FlaskConical, KeyRound, Languages, Network, Puzzle } from 'lucide-react';
+import { Alert, Empty, Select, Button, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Bot, KeyRound, Languages, Puzzle } from 'lucide-react';
 import { withQueryParams } from '../../api/client';
-import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
+import { useOptionalPageData } from '../../app/hooks';
 import type { WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
 import type { ChatServing, ServingCrew, ServingMember, ServingProfile } from '../../../../chatServingContract';
 import type { ChatSurfaceSettingsSection } from '../../../../chatSurfacesContract';
-import { DepartureTag, ORIGIN_REASON, ProfileCell, pluginName, type CrewChat, type UnitDetail } from '../crew/crewModel';
+import { DepartureTag, pluginName } from '../crew/crewModel';
 
 const STANDING: Record<ServingMember['standing'], string> = { employer: 'Employer', worker: 'Worker', solo: 'Solo bot' };
 const SOURCE: Record<ServingProfile['source'], string> = { direct: 'Assigned here', community: 'From the community', group: 'From a group', private: 'Private only' };
 const LANGUAGE_SOURCE: Record<NonNullable<ServingMember['language']>['source'], string> = {
   chat: 'set for this chat', person: 'the person\'s choice', profile: 'from the Bot Profile', account: 'the bot\'s fallback'
 };
-const FIXTURE_REASON: Record<string, string> = { marked: 'Marked on this chat', community: 'Follows its community', canary: 'A WhatsApp Web canary group' };
-
-export interface ServingPaths { roster: string; profiles: string; chats: string; personAccess: string }
+export interface ServingPaths { roster: string; profiles: string; personAccess: string }
 
 /** Where to change what Settings shows: the Roster's editor for this chat (USER 12-11: Settings only shows it). */
-function rosterLink(paths: ServingPaths, crew: ServingCrew, chatId: string, person: boolean, label = 'Change in Roster'): ReactElement {
-  return <Link to={withQueryParams(paths.roster, { crewId: crew.key, tab: person ? 'people' : 'chats', chatId })}>{label}</Link>;
+function rosterLink(paths: ServingPaths, crew: ServingCrew, chatId: string, person: boolean): ReactElement {
+  return <Link to={withQueryParams(paths.roster, { crewId: crew.key, tab: person ? 'people' : 'chats', chatId })}>Change in Roster</Link>;
 }
 
 function ProfilePill(props: { profile: ServingProfile; bindingId: string; paths: ServingPaths }): ReactElement {
@@ -78,68 +76,15 @@ export function ServingView(props: { serving: ChatServing; paths: ServingPaths }
   </div>;
 }
 
-/** The community the chat belongs to, read only (was the Communities & groups page; USER 12-11: in the root's Settings). */
-export function CommunitySummary(props: { crewId: string; bindingId: string; unitId: string; refreshKey: number; onAuthLost: () => void; paths: ServingPaths }): ReactElement {
-  const { data: detail, error } = useDirectoryRead<UnitDetail>('unit.detail', { crewId: props.crewId, unitId: props.unitId }, props.refreshKey, props.onAuthLost);
-  if (error) return <Alert type="error" showIcon message={error} />;
-  if (!detail) return <Spin />;
-  const community = detail.unit.kind === 'COMMUNITY';
-  return <Space direction="vertical" size="middle" className="full-width community-summary">
-    <Descriptions size="small" column={1} items={[
-      { key: 'chats', label: 'Chats', children: `${detail.chats.length}` },
-      { key: 'members', label: 'Members', children: `${detail.members.total}${detail.members.inSeveralChats ? ` · ${detail.members.inSeveralChats} in several chats` : ''}` },
-      { key: 'admins', label: 'Group admins', children: String(detail.members.admins) },
-      { key: 'roles', label: 'Roles', children: detail.roles.length ? detail.roles.map(role => `${role.role} ${role.people}`).join(' · ') : 'None given' }
-    ]} />
-    <div>
-      <Typography.Text strong>{community ? 'Chats the community owns' : 'Chat'}</Typography.Text>
-      {community ? <Typography.Paragraph type="secondary" className="crew-note">They share its members, archive, roles and plugin data.</Typography.Paragraph> : null}
-      <Table<CrewChat> size="small" rowKey="chatId" dataSource={detail.chats} pagination={detail.chats.length > 10 ? { pageSize: 10, size: 'small' } : false}
-        scroll={{ x: 'max-content' }} columns={[
-          { title: 'Chat', key: 'chat', render: (_, chat) => <Link to={withQueryParams(props.paths.chats, { chatId: chat.chatId })}>{chat.displayName}</Link> },
-          ...(community ? [{ title: 'Belongs because', key: 'origin', render: (_: unknown, chat: CrewChat) => <Typography.Text type="secondary">{ORIGIN_REASON[chat.origin ?? ''] ?? '—'}</Typography.Text> }] : []),
-          ...detail.bots.map(bot => ({ title: bot.name, key: bot.bindingId, render: (_: unknown, chat: CrewChat) => <ProfileCell cell={chat.cells[bot.bindingId]} unitName={detail.unit.name} /> }))
-        ]} />
-    </div>
-    {community ? <div>
-      <Typography.Text strong>Profile layout</Typography.Text>
-      <Typography.Paragraph type="secondary" className="crew-note">Each bot's profiles here. Members get all of them in their private chats.</Typography.Paragraph>
-      <div className="crew-layout-grid">
-        {detail.bots.map(bot => {
-          const groups = detail.layout[bot.bindingId] ?? [];
-          return <div key={bot.bindingId} className="crew-layout-bot">
-            <Typography.Text strong>{bot.name}</Typography.Text>
-            <Typography.Text type="secondary">{!groups.length ? 'No profile assigned here' : groups.length === 1 ? 'One profile for the whole community' : `${groups.length} profile groups`}</Typography.Text>
-            {groups.map(group => <div key={group.botProfileId} className="crew-layout-group">
-              <Link className="serving-profile is-direct" to={withQueryParams(props.paths.profiles, { scopeId: group.botProfileId, runtimeBindingId: bot.bindingId })}>{group.name}</Link>
-              <Typography.Text type="secondary">{group.chats.join(', ')}</Typography.Text>
-            </div>)}
-          </div>;
-        })}
-      </div>
-    </div> : null}
-    <div>
-      <Typography.Text strong>Plugins turned on here</Typography.Text>
-      {detail.plugins.length ? <ul className="community-plugins">{detail.plugins.map(plugin => <li key={plugin.pluginId}>
-        <Typography.Text>{pluginName(plugin.pluginId)}</Typography.Text> <Typography.Text type="secondary">· {plugin.profiles.join(', ')}</Typography.Text></li>)}</ul>
-        : <Typography.Paragraph type="secondary">No profile here turns on a plugin.</Typography.Paragraph>}
-    </div>
-    <Space wrap>
-      <Link to={withQueryParams(props.paths.roster, { tab: 'move', unitId: props.unitId, runtimeBindingId: props.bindingId })}>Transfer responsibility</Link>
-      <Link to={withQueryParams(props.paths.roster, { crewId: props.crewId, tab: 'chats' })}>Change profiles in Roster</Link>
-    </Space>
-  </Space>;
-}
-
 /**
  * WABP's pages in a chat's Settings (USER 12-11): read only, after WhatsApp's own. `serving` is the `chat.serving` read.
  */
 export function wabpSettingsPages(props: {
-  chatId: string; kind: 'personal' | 'group' | 'community'; crewId: string; bindingId: string;
-  serving: { data: ChatServing | null; error: string | null }; paths: ServingPaths; refreshKey: number; onAuthLost: () => void;
+  chatId: string; person: boolean;
+  serving: { data: ChatServing | null; error: string | null }; paths: ServingPaths;
 }): WhatsAppInfoPage[] {
   const serving = props.serving.data;
-  const person = props.kind === 'personal';
+  const { person } = props;
   const loading = !serving && !props.serving.error;
   const wrap = (content: (data: ChatServing) => ReactElement) => props.serving.error ? <Alert type="error" showIcon message={props.serving.error} />
     : serving ? content(serving) : <Spin />;
@@ -150,32 +95,13 @@ export function wabpSettingsPages(props: {
     detail: loading ? undefined : `${acting.length} ${acting.length === 1 ? 'bot' : 'bots'} · ${profileCount} ${profileCount === 1 ? 'profile' : 'profiles'}`,
     content: wrap(data => <ServingView serving={data} paths={props.paths} />)
   }];
-  const unit = serving?.unit;
-  if (unit?.kind === 'COMMUNITY') pages.push({
-    id: 'community', title: unit.rootChatId === props.chatId ? 'Community' : `Community · ${unit.name}`, icon: Network, origin: 'wabp',
-    detail: unit.rootChatId === props.chatId ? undefined : 'Part of it',
-    content: <Space direction="vertical" className="full-width">
-      {unit.rootChatId && unit.rootChatId !== props.chatId ? <Typography.Text>This group is part of {' '}
-        <Link to={withQueryParams(props.paths.chats, { chatId: unit.rootChatId, panel: 'settings', info: 'community' })}>{unit.name}</Link>.</Typography.Text> : null}
-      <CommunitySummary crewId={props.crewId} bindingId={props.bindingId} unitId={unit.id} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} paths={props.paths} />
-    </Space>
-  });
-  if (!person) pages.push({
-    id: 'fixture', title: 'Test or production', icon: FlaskConical, origin: 'wabp',
-    detail: serving ? serving.fixture.fixture ? 'Test' : 'Production' : undefined,
-    content: wrap(data => <Space direction="vertical">
-      <Typography.Text>{data.fixture.fixture ? 'A test chat (WABP fixture flag).' : 'A production chat.'}</Typography.Text>
-      {data.fixture.reason ? <Typography.Text type="secondary">{FIXTURE_REASON[data.fixture.reason]}{data.fixture.source ? ` · ${data.fixture.source}` : ''}</Typography.Text> : null}
-      {data.crews[0] ? rosterLink(props.paths, data.crews[0], props.chatId, false, 'Change in Roster') : null}
-    </Space>)
-  });
   pages.push({
     id: 'language', title: 'Language', icon: Languages, origin: 'wabp',
     content: wrap(data => <Space direction="vertical" className="full-width">
       {data.crews.flatMap(crew => crew.members.filter(member => member.present).map(member => <Typography.Text key={member.bindingId}>
         <strong>{member.name}</strong>: {member.language ? `${member.language.code} (${LANGUAGE_SOURCE[member.language.source]})` : 'unknown'}
       </Typography.Text>))}
-      {data.crews[0] ? rosterLink(props.paths, data.crews[0], props.chatId, person, 'Change in Roster') : null}
+      {data.crews[0] ? rosterLink(props.paths, data.crews[0], props.chatId, person) : null}
     </Space>)
   });
   if (person) pages.push({

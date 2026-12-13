@@ -598,7 +598,7 @@ export function ScopeDetail(props: {
       })}>Edit profile replies and notices</Button> }] : []),
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
-      ...(isGlobal ? [] : [{ key:'usage', label:'Used in', children:<ProfileUsagePanel botProfileId={scopeId} /> }]),
+      ...(isGlobal ? [] : [{ key:'usage', label:'Used in', children:<ProfileUsagePanel key={scopeId} botProfileId={scopeId} /> }]),
     ]} />
   </Space>;
 }

@@ -4,6 +4,7 @@ import { NativeOperationStatus } from './NativeOperationStatus';
 import { GroupMembershipActivity } from './GroupMembershipActivity';
 import { GroupPhotoInput, NativeTargetPicker } from './nativeControlInputs';
 import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
+import { CollectionPreview } from '../../components/CollectionPreview';
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Avatar, Badge, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tag, Tooltip, Typography } from 'antd';
@@ -606,6 +607,7 @@ function EmbeddedGroupSettings(props: {
   const parent = typeof live?.metadata?.linkedParent === 'string'
     ? live.metadata.linkedParent : group.communityMetadata?.linkedParentChatId;
   const participants = live?.participants;
+  const [memberQuery, setMemberQuery] = useState('');
   const admins = participants?.filter(person => person.isAdmin || person.isSuperAdmin).length;
   const count = participants ? `${participants.length} ${participants.length === 1 ? 'member' : 'members'}` : undefined;
   const groupType = props.kind === 'child' && live?.metadata?.isHidden === true ? 'Hidden group' : kindLabel(props.kind);
@@ -628,7 +630,12 @@ function EmbeddedGroupSettings(props: {
       content: <NativeControlsPanel {...controlProps} sections={IDENTITY_SECTIONS} /> },
     { id: 'members', title: 'Members', icon: Users,
       detail: count ? `${count}${admins ? ` · ${admins} ${admins === 1 ? 'admin' : 'admins'}` : ''}` : undefined,
-      content: <MembersTab {...props} /> },
+      toolbar: participants?.length ? <Input.Search allowClear aria-label="Search members" placeholder="Search members"
+        value={memberQuery} onChange={event => {
+          setMemberQuery(event.target.value);
+          event.currentTarget.closest('.conversation-settings')?.scrollTo({ top: 0 });
+        }} /> : null,
+      content: <MembersTab {...props} query={memberQuery} /> },
     ...(isCommunity ? [{ id: 'groups', title: 'Groups', icon: GitBranch,
       detail: live?.linkedGroups?.length,
       content: <Space direction="vertical" className="full-width">
@@ -647,11 +654,11 @@ function EmbeddedGroupSettings(props: {
       </Space> },
     { id: 'invite', title: 'Invite link', icon: Link2,
       content: <NativeControlsPanel {...controlProps} ids={INVITE_CONTROLS} /> },
-    { id: 'chat-settings', title: isCommunity ? 'Native UI' : 'Notifications, privacy and media', icon: Bell,
+    ...(!isCommunity ? [{ id: 'chat-settings', title: 'Notifications, privacy and media', icon: Bell,
       content: <Space direction="vertical" className="full-width">
         {props.chatSettings}
-        {!isCommunity ? <NativeControlsPanel {...controlProps} sections={['Retention & Privacy']} /> : null}
-      </Space> },
+        <NativeControlsPanel {...controlProps} sections={['Retention & Privacy']} />
+      </Space> }] : []),
     ...(props.kind === 'announcement' ? [{ id: 'announcements', title: 'Announcements', icon: MessageSquare,
       content: <NativeControlsPanel {...controlProps} sections={['Announcements']} /> }] : []),
     ...(props.extraPages ?? [])
@@ -681,6 +688,7 @@ function EmbeddedGroupSettings(props: {
 }
 
 function MembersTab(props: {
+  query: string;
   group: GroupSummary;
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
@@ -689,19 +697,17 @@ function MembersTab(props: {
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
-  const [query, setQuery] = useState('');
   const participants = props.live?.participants ?? [];
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = props.query.trim().toLocaleLowerCase();
   const matches = participants.filter(participant =>
     [memberDisplayName(participant, props.live?.contacts), participant.wid, participant.identityId]
       .some(value => value.toLocaleLowerCase().includes(needle))
   );
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      {participants.length ? <Input.Search allowClear aria-label="Search members" placeholder="Search members" value={query} onChange={event => setQuery(event.target.value)} /> : null}
       {matches.length ? (
-        <div className="m-list member-list">
-          {matches.map((participant) => {
+        <CollectionPreview key={needle} rows={matches} label="members">
+          {rows => <div className="m-list member-list">{rows.map((participant) => {
             const displayName = memberDisplayName(participant, props.live?.contacts);
             const phone = /@(s\.whatsapp\.net|c\.us)$/.test(participant.wid) ? `+${participant.wid.split('@')[0]?.split(':')[0]}` : '';
             const named = displayName !== participant.wid;
@@ -712,8 +718,8 @@ function MembersTab(props: {
                 subtitle={[participant.memberTag, named && phone ? phone : ''].filter(Boolean).join(' · ') || undefined}
                 meta={participant.isSuperAdmin ? <StatusLabel tone="warning">Owner</StatusLabel> : participant.isAdmin ? <StatusLabel tone="ok">Admin</StatusLabel> : null} />
             );
-          })}
-        </div>
+          })}</div>}
+        </CollectionPreview>
       ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.loading ? 'Loading members…' : needle ? 'No matching members' : 'WhatsApp did not send the member list'} />}
       {props.runtimeBindingId && props.live?.capabilities?.botIsMember === true && !props.group.communityMetadata?.isCommunity ? (
         <GroupMembershipActivity runtimeBindingId={props.runtimeBindingId} chatId={props.group.chatId}

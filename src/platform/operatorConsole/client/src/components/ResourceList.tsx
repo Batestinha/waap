@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
 import { Button, Empty, Input, Space, Typography } from 'antd';
 import { Eye } from 'lucide-react';
+import { CollectionPreview } from './CollectionPreview';
 import { asRecord, displayNameForRecord, formatCell, referenceIdsForRecord, rowKey, searchableText, shortCell, titleCase } from './value';
 
 export function ResourceList(props: {
@@ -39,31 +40,12 @@ export function ResourceList(props: {
         />
       ) : null}
       {filteredRows.length ? (
-        scalarRows ? (
-          <div className="resource-scalar-list">
-            {filteredRows.map((row, index) => (
-              <article className="resource-scalar-item" key={scalarRowKey(row, index)}>
-                <Typography.Text className="resource-scalar-value">{formatCell(row)}</Typography.Text>
-                {props.actions || props.onInspect ? (
-                  <Space size={4} wrap>
-                    {props.onInspect ? (
-                      <Button type="text" size="small" icon={<Eye size={16} />} aria-label="Inspect row" onClick={() => props.onInspect?.(row)} />
-                    ) : null}
-                    {props.actions?.(row)}
-                  </Space>
-                ) : null}
-              </article>
-            ))}
-          </div>
-        ) : (
-          <div className="resource-list">
-            {filteredRows.map((row, index) => (
-              <article className="resource-list-item" key={rowKey(row, index)}>
-                <div className="resource-list-heading">
-                  <div className="resource-list-title">
-                    <Typography.Text strong>{resourceTitle(row, index)}</Typography.Text>
-                    <Typography.Text type="secondary">{resourceSubtitle(row)}</Typography.Text>
-                  </div>
+        <CollectionPreview key={query.trim().toLowerCase()} rows={filteredRows} label="results" previewSize={6} pageSize={12}>
+          {(rows, offset) => scalarRows ? (
+            <div className="resource-scalar-list">
+              {rows.map((row, index) => (
+                <article className="resource-scalar-item" key={scalarRowKey(row, offset + index)}>
+                  <Typography.Text className="resource-scalar-value">{formatCell(row)}</Typography.Text>
                   {props.actions || props.onInspect ? (
                     <Space size={4} wrap>
                       {props.onInspect ? (
@@ -72,19 +54,40 @@ export function ResourceList(props: {
                       {props.actions?.(row)}
                     </Space>
                   ) : null}
-                </div>
-                <dl className="resource-list-fields">
-                  {fields.map((field) => (
-                    <div className="resource-list-field" key={field}>
-                      <dt>{titleCase(field)}</dt>
-                      <dd>{formatCell(asRecord(row)[field])}</dd>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="resource-list">
+              {rows.map((row, index) => (
+                <article className="resource-list-item" key={rowKey(row, offset + index)}>
+                  <div className="resource-list-heading">
+                    <div className="resource-list-title">
+                      <Typography.Text strong>{resourceTitle(row, offset + index)}</Typography.Text>
+                      <Typography.Text type="secondary">{resourceSubtitle(row)}</Typography.Text>
                     </div>
-                  ))}
-                </dl>
-              </article>
-            ))}
-          </div>
-        )
+                    {props.actions || props.onInspect ? (
+                      <Space size={4} wrap>
+                        {props.onInspect ? (
+                          <Button type="text" size="small" icon={<Eye size={16} />} aria-label="Inspect row" onClick={() => props.onInspect?.(row)} />
+                        ) : null}
+                        {props.actions?.(row)}
+                      </Space>
+                    ) : null}
+                  </div>
+                  <dl className="resource-list-fields">
+                    {fields.map((field) => (
+                      <div className="resource-list-field" key={field}>
+                        <dt>{titleCase(field)}</dt>
+                        <dd>{formatCell(asRecord(row)[field])}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </article>
+              ))}
+            </div>
+          )}
+        </CollectionPreview>
       ) : (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching rows" />
       )}

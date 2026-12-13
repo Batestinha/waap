@@ -9,6 +9,7 @@ export interface WhatsAppInfoPage {
   title: string;
   icon: LucideIcon;
   detail?: ReactNode;
+  toolbar?: ReactNode;
   content: ReactNode;
   href?: string;
   /** USER 12-11: Settings tells WhatsApp's own settings apart from WABP's and from plugins'. Default: native. */
@@ -162,12 +163,13 @@ export function WhatsAppInfoPane(props: {
       })}
       {props.footer ? <div className="whatsapp-info-footer">{props.footer}</div> : null}
     </div>
-    {active ? <div className="whatsapp-info-detail-header">
+    {active ? <header className="whatsapp-info-detail-header">
       <Button type="text" aria-label="Back to Settings" onClick={() => open()} icon={<ArrowLeft size={20} />} />
       <h2 tabIndex={-1} ref={heading}>{active.title}</h2>
       {active.origin && active.origin !== 'native' ? <span className={`whatsapp-info-origin is-${active.origin}`}>{blockIcon(active.origin)}
         {active.origin === 'wabp' ? 'WABP · read only' : active.pluginName ?? 'Plugin'}</span> : null}
-    </div> : null}
+      {active.toolbar ? <div className="whatsapp-info-detail-toolbar">{active.toolbar}</div> : null}
+    </header> : null}
     {pages.filter(page => page.id === active?.id || visited.includes(page.id)).map(page =>
       <section key={page.id} hidden={page.id !== active?.id}>{page.content}
         {addons(page.id).map(addon => <section key={addon.id} className="whatsapp-info-addon" aria-label={`${addon.pluginName ?? 'Plugin'}: ${addon.title}`}>
