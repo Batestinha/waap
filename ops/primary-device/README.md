@@ -224,14 +224,14 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
     chooses what the composer shows: the whole of Android still runs, and an app that WhatsApp opens
     shows as the next window.
 - **Resizing.** The display takes the size of the viewer's box, as WhatsApp Web's window does:
-  - The console asks for device pixels and a density at which one dp is one CSS pixel, so WhatsApp
-    lays out for the box. A box up to 760 CSS px wide gets twice the pixels (320 dpi), a larger one
-    one pixel each (160 dpi). Past 2.3 MP the box gets fewer pixels of the same shape, and below
-    120 dpi the layout is a little smaller than the box. A window being dragged sends the size it
-    settles on (400 ms), and touches wait for a frame of the new size.
+  - The console reads Android's fixed density when a viewer opens. For desktop it reserves 688 dp
+    along the shorter side for WhatsApp's tablet layout and the system bars. It keeps the viewer's
+    aspect ratio where the 2.3 MP cap allows. For phone view it keeps the box's aspect ratio and
+    limits its width to 560 dp. A window being dragged sends the size it settles on (400 ms), and
+    touches wait for a frame of the new size.
   - The sidecar (`POST /viewport/sessions/:id/display`) never changes Android's density: it asks
-    the bridge for the same size in dp at Android's own density (180 on strongsidecar), so a box
-    asked for as 1280x900 at 160 dpi becomes 1440x1012 pixels. The module calls
+    the bridge for the same size in dp at Android's own density. The session unit sets 240 dpi
+    at boot with `GRID_UNIT_PX=12`. The module calls
     `weston_output_mode_set_native`, kiosk-shell reconfigures Waydroid's window, and Waydroid's
     composer hotplugs Android to the new size. A density change followed at once by a size change
     crashed SystemUI and system_server live (12-06; see the pitfalls); size changes alone held.

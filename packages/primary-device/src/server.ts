@@ -93,7 +93,10 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
           }
           if (method === 'POST' && action === 'cancel') return send(response, 200, service.cancel(id!));
         }
-        if (viewport && method === 'GET' && path === '/viewport') return send(response, 200, viewport.status());
+        if (viewport && method === 'GET' && path === '/viewport') {
+          const status = url.searchParams.get('density') === '1' ? await viewport.statusWithDensity() : viewport.status();
+          return send(response, 200, status);
+        }
         if (viewport && method === 'POST' && path === '/viewport/sessions') {
           const input = parse(viewportOpenRequestSchema, await body(request));
           return send(response, 200, await viewport.open(input.number));

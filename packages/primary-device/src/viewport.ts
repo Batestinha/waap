@@ -562,6 +562,11 @@ export class Viewport {
     };
   }
 
+  async statusWithDensity(): Promise<ViewportStatus> {
+    const density = await this.device.displayDensity.read().then(({ own }) => own, () => undefined);
+    return { ...this.status(), density };
+  }
+
   private view(session: Session): ViewportSession {
     return { id: session.id, slot: session.slot, state: session.state, control: session.control, detail: session.detail };
   }

@@ -8,7 +8,8 @@ BindsTo=wabp-primary-compositor.service
 User=wabp-primary
 Group=wabp-primary
 Slice=wabpdevice.slice
-Environment=XDG_RUNTIME_DIR=/run/wabp-primary WAYLAND_DISPLAY=wayland-wabp
+# Waydroid converts GRID_UNIT_PX to dpi at boot, at 20 dpi per unit.
+Environment=XDG_RUNTIME_DIR=/run/wabp-primary WAYLAND_DISPLAY=wayland-wabp GRID_UNIT_PX=12
 ExecStart=/usr/bin/dbus-run-session -- /usr/local/libexec/wabp-primary-session.sh
 ExecStop=/usr/bin/waydroid session stop
 TimeoutStopSec=60
