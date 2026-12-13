@@ -90,8 +90,8 @@ npx vitest run tests/operatorConsoleWhatsAppWebSessionService.test.ts \
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-compact.ts
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-touch.ts
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium npx tsx scripts/test-whatsapp-web-files.ts
-PUPPETEER_EXECUTABLE_PATH=/path/to/chromium node scripts/test-whatsapp-web-workspace.cjs
-PUPPETEER_EXECUTABLE_PATH=/path/to/firefox node scripts/test-whatsapp-web-workspace.cjs --firefox
+PUPPETEER_EXECUTABLE_PATH=/path/to/chromium node src/platform/webCompatibility/workspaceBrowser.cjs
+PUPPETEER_EXECUTABLE_PATH=/path/to/firefox node src/platform/webCompatibility/workspaceBrowser.cjs --firefox
 PUPPETEER_EXECUTABLE_PATH=/path/to/chromium node scripts/test-whatsapp-web-back.cjs
 PUPPETEER_EXECUTABLE_PATH=/path/to/firefox node scripts/test-whatsapp-web-back.cjs --firefox
 ```
