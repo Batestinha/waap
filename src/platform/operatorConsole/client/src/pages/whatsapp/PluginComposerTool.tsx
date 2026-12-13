@@ -78,14 +78,13 @@ export function PluginComposerTool(props: {
   };
   const missingRequired = fields.some(([name, schema]) =>
     schema.required && (typeof values[name] !== 'string' || !values[name].trim()));
-  return <Modal open onCancel={props.onClose}
+  return <Modal className="conversation-dialog" open onCancel={props.onClose}
     title={<div className="plugin-tool-head">
       <span className="plugin-tool-icon"><ComposerToolIconView icon={tool.icon} size={18} /></span>
       <span className="plugin-tool-title"><strong>{tool.label}</strong>{tool.description ? <span>{tool.description}</span> : null}</span>
       <Tag className="plugin-badge"><Puzzle size={11} aria-hidden /> {tool.pluginName}</Tag>
     </div>}
-    style={{ top: 'max(12px, 6dvh)' }} width={720}
-    styles={{ body: { maxHeight: 'min(60dvh, 30rem)', overflowY: 'auto', padding: '4px' } }}
+    width={720} styles={{ body: { padding: '4px' } }}
     footer={result ? [
       <Button key="answers" onClick={() => setResult(null)}>Change answers</Button>,
       <Button key="use" type="primary" onClick={() => props.onUse(result.draft)}>Put in message box</Button>
