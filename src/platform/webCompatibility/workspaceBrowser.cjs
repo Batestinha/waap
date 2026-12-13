@@ -41,6 +41,13 @@ if (out)
             });
         }
 
+        const workspaceLinks = '.workspace-navigation a';
+        const workspaceLabels = () => page.$$eval(workspaceLinks, links => links.map(link => link.textContent.trim()));
+        const defaultOrder = ['Chats', 'Accounts & Devices', 'Native UI', 'Operations'];
+        const expectOrder = labels => page.waitForFunction((selector, expected) =>
+            JSON.stringify([...document.querySelectorAll(selector)].map(link => link.textContent.trim())) === JSON.stringify(expected),
+        {}, workspaceLinks, labels);
+
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
         await page.setRequestInterception(true);
         page.on('request', r => { const url = new URL(r.url()); const asset = ['/client.js', '/client-fixture.js', '/client.css'].includes(url.pathname); const file = path.join(root, asset ? url.pathname : 'index.html'); void r.respond({ status: 200, contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(file) }); });
@@ -52,9 +59,10 @@ if (out)
                 // Touch navigation must not leave a tooltip floating over the
                 // page after its source drawer has closed.
                 await page.tap('[aria-label="Toggle navigation"]');
-                await page.waitForSelector('.operator-mobile-nav [role="menuitem"]', { visible: true });
-                const menus = await page.$$eval('.operator-mobile-nav [role="menuitem"]', items => items.map(item => item.textContent.trim()));
-                assert.deepEqual(menus, ['Chats', 'Accounts & Devices', 'Native UI', 'Operations']);
+                await page.waitForSelector('.operator-mobile-nav .workspace-navigation a', { visible: true });
+                const menus = await page.$$eval('.operator-mobile-nav .workspace-navigation a', items => items.map(item => item.textContent.trim()));
+                assert.deepEqual(menus, defaultOrder);
+                assert.equal(await page.$$('.operator-mobile-nav .workspace-drag-handle').then(handles => handles.length), menus.length);
                 await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(node => node.getBoundingClientRect().x >= -0.1));
                 await page.tap('.operator-mobile-nav .ant-drawer-close');
                 await page.waitForSelector('.ant-drawer-mask', { hidden: true });
@@ -68,6 +76,33 @@ if (out)
             if (width === 1440) {
                 assert.equal(await page.$$eval('.operator-sider', rails => rails.length), 1);
                 assert.equal(await page.$('.operator-context-picker'), null, 'the account detail provides its own context');
+                assert.deepEqual(await workspaceLabels(), defaultOrder);
+                assert.equal(await page.$('[aria-label="Reorder workspaces"]'), null);
+                const chatsGrip = '[aria-label="Drag Chats"]';
+                const accountsGrip = '[aria-label="Drag Accounts & Devices"]';
+                const from = await page.$eval(chatsGrip, button => button.getBoundingClientRect().toJSON());
+                const to = await page.$eval(accountsGrip, button => button.getBoundingClientRect().toJSON());
+                const dragX = from.x + from.width / 2;
+                const dragY = from.y + from.height / 2;
+                const startUrl = page.url();
+                await page.mouse.move(dragX, dragY);
+                await page.mouse.down();
+                await page.mouse.move(dragX, dragY + 8);
+                await page.waitForSelector('.workspace-nav-row.is-dragging');
+                await page.mouse.move(dragX, to.y + to.height / 2, { steps: 8 });
+                await page.mouse.up();
+                const reordered = ['Accounts & Devices', 'Chats', 'Native UI', 'Operations'];
+                await expectOrder(reordered);
+                assert.equal(page.url(), startUrl, 'dragging a handle does not open the workspace');
+                await page.reload({ waitUntil: 'networkidle0' });
+                await expectOrder(reordered);
+                await page.focus(chatsGrip);
+                await page.keyboard.press('Space');
+                await page.waitForSelector('.workspace-nav-row.is-dragging');
+                await page.keyboard.press('ArrowUp');
+                await page.keyboard.press('Space');
+                await expectOrder(defaultOrder);
+                assert.equal(page.url(), startUrl, 'keyboard reordering keeps the current workspace open');
                 const info = '[aria-label="Native UI information"]';
                 const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
                 await page.click(info);

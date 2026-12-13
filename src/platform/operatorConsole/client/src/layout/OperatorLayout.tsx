@@ -117,26 +117,28 @@ export function OperatorLayout(props: {
   }, [workspaceId, location.pathname, location.search]);
   const hrefFor = (page: OperatorConsolePageDescriptor, reopen = false) => {
     if (page.accountNavigation) return routeForPage(page);
-    const saved = page.workspace && visited.current.get(page.workspace.id);
+    const saved = page.workspace && (page.workspace.id === workspaceId ? url : visited.current.get(page.workspace.id));
     const query = new URLSearchParams();
     if (page.contextPicker && selected) query.set('account', selected.id);
     if (page.contextPicker && props.runtimeContext.selectedRuntimeBindingId) query.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
     return reopen && page.workspace?.id !== 'whatsapp' && saved ? saved : routeForPage(page) + (query.size ? `?${query}` : '');
   };
-  const navigateToPage = (page: OperatorConsolePageDescriptor, reopen = false) => {
-    navigate(hrefFor(page, reopen));
+  const navigateToPage = (page: OperatorConsolePageDescriptor) => {
+    navigate(hrefFor(page));
     setMobileNav(false);
   };
-  const groups = visiblePages.flatMap(page => page.workspace ? [page.workspace] : []);
+  const workspaceTargets = new Map<string, OperatorConsolePageDescriptor>();
+  for (const page of visiblePages) {
+    if (page.workspace && !workspaceTargets.has(page.workspace.id)) workspaceTargets.set(page.workspace.id, page);
+  }
+  const groups = [...workspaceTargets.values()].flatMap(page => page.workspace ? [page.workspace] : []);
   const storageKey = 'wabp.workspaceOrder.v1.' + JSON.stringify([props.session?.provider, props.session?.operatorId]);
   const collapsed = !isMobile && sectionsCollapsed;
   const sections = <>
     <div className="operator-brand"><WabpMark size={30} />{!collapsed ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}</div>
     {!machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={collapsed}
-      selected={workspaceId ?? activePageId} groups={groups} onSelect={id => {
-        const target = visiblePages.find(page => page.workspace?.id === id);
-        if (target) navigateToPage(target, true);
-      }} /> :
+      selected={workspaceId ?? activePageId} groups={groups}
+      hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)} onNavigate={() => setMobileNav(false)} /> :
       <Menu className="operator-nav-menu" theme="dark" mode="inline" inlineCollapsed={collapsed}
         selectedKeys={[workspaceId ?? activePageId]} items={(machineRead
           ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs') : visiblePages)
@@ -168,7 +170,7 @@ export function OperatorLayout(props: {
     } else accounts.selectAccount(employer, false, sender ? { as: sender } : undefined);
   };
   return <Layout className="operator-shell">
-    {!isMobile ? <Sider width={224} collapsedWidth={64} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider> : null}
+    {!isMobile ? <Sider width={224} collapsedWidth={80} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider> : null}
     <Drawer className="operator-mobile-nav" placement="left" title="Workspaces" open={mobileNav}
       onClose={() => setMobileNav(false)} width="min(320px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>{sections}</Drawer>
     <Layout>
