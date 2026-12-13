@@ -20,10 +20,25 @@ if (out)
         }
         async function interactionMode(label) {
             await page.locator('.whatsapp-web-mode-button').click();
-            const option = await page.waitForFunction(label => [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"]')]
-                .find(item => item.getClientRects().length && item.querySelector('.whatsapp-web-mode-menu-item strong')?.textContent === label), {}, label);
-            try { await option.asElement().click(); }
-            finally { await option.dispose(); }
+            // The portal is replaced while the floating toolbar settles after a resize. Hit-test and click the same row.
+            await page.waitForFunction(label => {
+                const menu = '.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"]';
+                const item = [...document.querySelectorAll(menu)].find(item => item.getClientRects().length
+                    && item.querySelector('.whatsapp-web-mode-menu-item strong')?.textContent === label);
+                if (!item || item.getAttribute('aria-disabled') === 'true') return false;
+                const bounds = item.getBoundingClientRect();
+                const target = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+                if (!item.contains(target)) return false;
+                item.click();
+                return true;
+            }, { timeout: 15_000 }, label).catch(async error => {
+                const state = await page.evaluate(() => ({ viewport: [innerWidth, innerHeight],
+                    triggers: [...document.querySelectorAll('.whatsapp-web-mode-button')]
+                        .filter(button => button.getClientRects().length).map(button => button.getAttribute('aria-label')),
+                    options: [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .whatsapp-web-mode-menu-item strong')]
+                        .filter(option => option.getClientRects().length).map(option => option.textContent) }));
+                throw new Error(`Could not select ${label} in workspace: ${JSON.stringify(state)}`, { cause: error });
+            });
         }
 
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
