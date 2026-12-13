@@ -5,12 +5,29 @@ import { parseStructuredListLayout, type StructuredStepBuiltIns } from '../../..
 import { ApiError } from '../../api/client';
 import { ValueTemplateBuilder, TemplateSampleContext } from '../../components/ValueTemplateBuilder';
 import { StructuredListSaveStrip, refusedIssues } from './StructuredListEditor';
-import { capabilityKey, type Capabilities, type Item } from './model';
+import { capabilityKey, sampleVariableLabeler, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
 import { ConditionField, rowFieldSections, StructuredEditorContext, type StructuredEditorContextValue } from './fields';
 import { preserveRowAnchor, rowScrollPositions } from './rowPage';
 import { duplicateTimelineRow, unchangedTimelineAnswers, sampleQuestions, inspectorGroups, TimelineView, moveSequenceEntry, previewSource, selectedStage } from './timeline';
+
+it('shows sampled question wording on earlier-answer chips while keeping the insertion token', () => {
+  const prompt = '{{#if length == "day_trip"}}Em que dia?{{else}}Em que dia é a viagem?{{/if}}';
+  const start = { token: 'startDate', label: prompt, group: 'Earlier answers', sampleValue: '2026-07-18' };
+  const length = { token: 'length', label: 'É um evento de:', options: [
+    { value: 'day_trip', label: 'Um dia' }, { value: 'multi_day', label: 'Mais que um dia' }
+  ], valueType: 'enum' as const };
+  const fields = [length, start];
+  const singleDay = sampleVariableLabeler(fields, {});
+  expect(singleDay(start)).toEqual({ ...start, label: 'Em que dia?' });
+  const multiDay = sampleVariableLabeler(fields, { length: { value: 'multi_day', available: true } });
+  const html = renderToStaticMarkup(<ValueTemplateBuilder label="Prompt" value="Em que dia acaba a viagem?"
+    variables={[multiDay(start)]} onChange={() => {}} />);
+  expect(html).toMatch(/Em que dia é a viagem\?[\s\S]*\{startDate\}/u);
+  expect(html).not.toContain('{{#if');
+  expect(multiDay({ token: 'notes', label: '{{#if', sampleValue: '{{#if' })).toMatchObject({ label: 'notes', sampleValue: 'notes' });
+});
 
 it('restores a phone question through its scrollable panel and document, skipping overflowing visible wrappers', () => {
   const doc = { scrollingElement: null as HTMLElement | null, defaultView: { getComputedStyle: (node: { overflowY: string }) => node } };

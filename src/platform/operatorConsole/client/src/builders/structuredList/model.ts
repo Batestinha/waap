@@ -469,6 +469,27 @@ export function renderSample(source: string, variables: readonly TemplateConditi
   } catch { return undefined; }
 }
 
+/** A capability can use an authored question as its label. Show the sampled wording in pickers and chips. */
+export function sampleVariableLabeler(variables: readonly CapabilityVariable[], sample: SampleEvent) {
+  const context = sampleContext(variables, sample);
+  const hasTemplate = (text: string) => /\{(?:\{|[A-Za-z][A-Za-z0-9_-]*\})/u.test(text);
+  const labels = new Map<string, string | undefined>();
+  const display = (source: string): string | undefined => {
+    if (!hasTemplate(source)) return source;
+    if (!labels.has(source)) {
+      const rendered = renderSample(source, variables, context)?.replace(/\s+/gu, ' ').trim();
+      labels.set(source, rendered && !hasTemplate(rendered) ? rendered : undefined);
+    }
+    return labels.get(source);
+  };
+  return (variable: CapabilityVariable): CapabilityVariable => {
+    const label = display(variable.label) ?? variable.token;
+    const group = variable.group ? display(variable.group) : variable.group;
+    if (label === variable.label && group === variable.group) return variable;
+    return { ...variable, label, group, ...(variable.sampleValue === variable.label ? { sampleValue: label } : {}) };
+  };
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Steps and branches: a row whose item has a condition field is asked only when the condition holds.
 

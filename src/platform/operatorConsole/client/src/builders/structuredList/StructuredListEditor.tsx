@@ -20,7 +20,7 @@ import { controlConfigPath, endpointUrl, sharedFieldControlPath } from './endpoi
 import { FieldGroup, StructuredEditorContext, type RemoveRowRequest, type StructuredEditorContextValue } from './fields';
 import {
   capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, prepareListForSave, rebaseItems,
-  rebaseShared, rowRoleEligible, sharedValues, siteLabel, storedSourceLocale, structureSignature, unsavedEntries,
+  rebaseShared, rowRoleEligible, sampleVariableLabeler, sharedValues, siteLabel, storedSourceLocale, structureSignature, unsavedEntries,
   preserveSourceTextTree, type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
 } from './model';
 import { applyPlan, planRemoval, SafeDeleteDialog, type RemovalPlan } from './safeDelete';
@@ -89,6 +89,7 @@ export function refusedIssues(reason: unknown): ServerIssue[] {
 }
 
 const emptyCapabilities: Capabilities = new Map();
+const emptySample: SampleEvent = {};
 
 /**
  * 12-11: the field data to hold on screen while a refresh is pending: the last answer this item had, for each field that is
@@ -200,7 +201,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const item = draft[selected];
   const itemId = item ? String(structuredGet(item, idPath) ?? '') : '';
   const sampleOwner = JSON.stringify([draftKey, selected, itemId]);
-  const sample = samples.owner === sampleOwner ? samples.values : {};
+  const sample = samples.owner === sampleOwner ? samples.values : emptySample;
   const setSample = (values: SampleEvent) => setSamples({ owner: sampleOwner, values,
     lastEdited: Object.keys(values).find(key => sample[key] !== values[key]) });
   const savedIndex = source.findIndex((row) => String(structuredGet(row, idPath) ?? '') === itemId);
@@ -333,7 +334,16 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     }
     return texts;
   }, [waitingForScope, priorItem, pendingAnswers, layout, selected, configPath, sites, priorCaps]);
-  const presentedVariables = waitingForScope ? pendingAnswers : variables;
+  const availableVariables = waitingForScope ? pendingAnswers : variables;
+  const display = useMemo(() => {
+    const sampleFields = sampleVariables.length ? sampleVariables : availableVariables;
+    const label = sampleVariableLabeler(sampleFields, sample);
+    const labelMap = (map: Capabilities): Capabilities => new Map([...map].map(([key, text]) =>
+      [key, { ...text, variables: text.variables.map(label) }]));
+    return { capabilities: labelMap(capabilities), heldFields: labelMap(heldFields), pendingFields: labelMap(pendingFields),
+      pendingAnswers: pendingAnswers.map(label), variables: availableVariables.map(label), sampleVariables: sampleFields.map(label),
+      timelineCapabilities: timelineCapabilities ? labelMap(timelineCapabilities) : undefined };
+  }, [sample, sampleVariables, availableVariables, capabilities, heldFields, pendingFields, pendingAnswers, timelineCapabilities]);
 
   const savingRequest = useRef<{ draft: Item[]; shared: Item; result: Promise<boolean> } | undefined>(undefined);
   const reviewSwitches = allFields.filter(field => field.reviewSwitch);
@@ -437,16 +447,16 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     setFocus((current) => ({ key: capabilityKey(target.dataPath), nonce: (current?.nonce ?? 0) + 1 }));
   };
   const describeCondition = (conditionSource: string, own?: readonly CapabilityVariable[]) => {
-    try { return describeTemplatePredicate(parseTemplatePredicate(conditionSource), own ?? presentedVariables).replace(/^\((.*)\)$/su, '$1'); }
+    try { return describeTemplatePredicate(parseTemplatePredicate(conditionSource), own ?? display.variables).replace(/^\((.*)\)$/su, '$1'); }
     catch { return undefined; }
   };
   const removeRow = (request: RemoveRowRequest) => {
     if (item) setPlan(planRemoval(request, layout, item, selected, configPath, sourceLocale, storedItem));
   };
   const variablesList = layout.item.variables;
-  const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities, issues: issueMap, focus,
-    ...(waitingForScope ? { pendingAnswers, pendingFields } : {}),
-    ...(heldFields.size ? { heldFields } : {}),
+  const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities: display.capabilities, issues: issueMap, focus,
+    ...(waitingForScope ? { pendingAnswers: display.pendingAnswers, pendingFields: display.pendingFields } : {}),
+    ...(heldFields.size ? { heldFields: display.heldFields } : {}),
     ...(layout.draftSamples && draftEndpoint && !trusted ? {
       loadingFields: capabilityError !== requestSignature,
       ...(capabilityError === requestSignature ? { retryFields: () => { setCapabilityError(''); setRetry(n => n + 1); } } : {})
@@ -467,7 +477,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   if (!item || !fieldProps) body = <Empty description={`No ${noun} yet.`} />;
   else if (layout.view.kind === 'timeline') {
     body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
-      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} displayCapabilities={timelineCapabilities} variables={presentedVariables} sampleVariables={sampleVariables.length ? sampleVariables : presentedVariables} refreshingSample={Boolean(layout.draftSamples && draftEndpoint && !trusted)}
+      configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={display.capabilities} displayCapabilities={display.timelineCapabilities} variables={display.variables} sampleVariables={display.sampleVariables} refreshingSample={Boolean(layout.draftSamples && draftEndpoint && !trusted)}
       pendingSample={capabilities === emptyCapabilities && sameSampleStructure && samples.owner === sampleOwner ? samples.lastEdited : undefined}
       sample={sample} onSample={setSample}
       issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection}
