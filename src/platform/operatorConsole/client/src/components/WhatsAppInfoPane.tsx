@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Button, Dropdown, Typography } from 'antd';
 import { ArrowLeft, ChevronRight, Ellipsis, Info, Puzzle, RefreshCw, Smartphone, type LucideIcon } from 'lucide-react';
+import { PluginAttribution, PluginContribution } from './PluginContribution';
 import { WabpMark } from './WabpMark';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -146,15 +147,15 @@ export function WhatsAppInfoPane(props: {
       {BLOCKS.map(block => {
         const rows = ownPages.filter(page => (page.origin ?? 'native') === block.origin);
         if (!rows.length) return null;
-        return <section key={block.origin} className={`whatsapp-info-block is-${block.origin}`} aria-label={`${block.label} settings`}>
+        return <section key={block.origin} className={`whatsapp-info-block is-${block.origin}${block.origin === 'plugin' || block.origin === 'contextual' ? ' plugin-frame' : ''}`} aria-label={`${block.label} settings`}>
           <header className="whatsapp-info-block-head">{blockIcon(block.origin)}<strong>{block.label}</strong><span>{block.note}</span></header>
           <div className="whatsapp-info-list">
             {rows.map(({ id, title, icon: Icon, detail, pluginName, href }) => {
               const contents = <>
                 <Icon size={20} aria-hidden />
-                <strong>{title}{pluginName ? <span className="whatsapp-info-plugin">{pluginName}</span> : null}
+                <strong>{title}{pluginName ? <PluginAttribution name={pluginName} /> : null}
                   {[...new Set(addons(id).filter(page => !page.embedded).map(page => page.pluginName ?? 'Plugin'))].map(name =>
-                    <span key={name} className="whatsapp-info-plugin is-addon" title={`${name} adds to this page`}><Puzzle size={10} aria-hidden /> {name}</span>)}</strong>
+                    <PluginAttribution key={name} name={name} />)}</strong>
                 {detail ? <span className="whatsapp-info-value">{detail}</span> : null}
                 <ChevronRight className="whatsapp-info-chevron" size={17} aria-hidden />
               </>;
@@ -169,16 +170,16 @@ export function WhatsAppInfoPane(props: {
     {active ? <header className="whatsapp-info-detail-header">
       <Button type="text" aria-label="Back to Settings" onClick={() => open()} icon={<ArrowLeft size={20} />} />
       <h2 tabIndex={-1} ref={heading}>{active.title}</h2>
-      {active.origin && active.origin !== 'native' ? <span className={`whatsapp-info-origin is-${active.origin}`}>{blockIcon(active.origin)}
-        {active.origin === 'wabp' ? 'WABP · read only' : active.pluginName ?? 'Plugin'}</span> : null}
+      {active.origin === 'wabp' && <span className="whatsapp-info-origin is-wabp">{blockIcon(active.origin)} WABP · read only</span>}
       {active.toolbar ? <div className="whatsapp-info-detail-toolbar">{active.toolbar}</div> : null}
     </header> : null}
     {pages.filter(page => page.id === active?.id || visited.includes(page.id)).map(page =>
-      <section key={page.id} hidden={page.id !== active?.id}>{page.content}
-        {addons(page.id).map(addon => addon.embedded ? <div key={addon.id}>{addon.content}</div> : <section key={addon.id} className="whatsapp-info-addon" aria-label={`${addon.pluginName ?? 'Plugin'}: ${addon.title}`}>
-          <header><Puzzle size={14} aria-hidden /><strong>{addon.title}</strong><span>Added by {addon.pluginName ?? 'a plugin'}</span></header>
-          {addon.content}
-        </section>)}
+      <section key={page.id} hidden={page.id !== active?.id}>
+        {page.origin === 'plugin' && page.pluginName
+          ? <PluginContribution name={page.pluginName}>{page.content}</PluginContribution>
+          : page.content}
+        {addons(page.id).map(addon => addon.embedded || !addon.pluginName ? <div key={addon.id}>{addon.content}</div>
+          : <PluginContribution key={addon.id} name={addon.pluginName} title={addon.title}>{addon.content}</PluginContribution>)}
       </section>
     )}
   </div>;

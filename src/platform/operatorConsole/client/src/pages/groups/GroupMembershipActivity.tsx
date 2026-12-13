@@ -1,3 +1,4 @@
+import { PluginAttribution } from '../../components/PluginContribution';
 import { CollectionPreview } from '../../components/CollectionPreview';
 import { ChatPanelsContext } from '../whatsapp/ChatPanels';
 import { joinRequestRows, type PolicyRequest } from './joinRequestRows';
@@ -86,7 +87,10 @@ export function GroupMembershipActivity(props: {
           <Typography.Text type="secondary">{row.reason === 'REMOVED' ? 'Removed' : row.reason === 'LEFT' ? 'Left' : 'Departed'} · {new Date(row.at).toLocaleString()}</Typography.Text>
         </div>)}</CollectionPreview>}
       </> },
-      ...(props.canApprove || sources.length ? [{ key: 'requests', label: 'Pending join requests', children: <>
+      ...(props.canApprove || sources.length ? [{ key: 'requests', label: 'Pending join requests',
+        ...(sources.length ? { className: 'plugin-frame', extra: <span className="plugin-attributions">
+          {[...new Set(sources.map(slot => slot.pluginName))].map(name => <PluginAttribution key={name} name={name} />)}
+        </span> } : {}), children: <>
         <Button loading={busy} onClick={() => void load('group-requests')}>{requests ? 'Refresh' : 'Load requests'}</Button>
         {requests && !rows.length && !error && !busy ? <Typography.Text type="secondary"> No pending join requests</Typography.Text> : null}
         {rows.length > 8 || query ? <Input.Search allowClear aria-label="Search join requests" placeholder="Search join requests"

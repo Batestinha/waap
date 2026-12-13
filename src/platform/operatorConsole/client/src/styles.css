@@ -4328,13 +4328,11 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-info-block.is-wabp { border-color:color-mix(in srgb, var(--m-info) 40%, transparent); }
 .whatsapp-info-block.is-wabp .whatsapp-info-block-head { color:var(--m-info); background:color-mix(in srgb, var(--m-info) 8%, transparent); }
 .whatsapp-info-block.is-wabp .whatsapp-info-row svg { color:var(--m-info); }
-.whatsapp-info-block.is-plugin { border-color:color-mix(in srgb, var(--m-warning) 45%, transparent); border-style:dashed; }
-.whatsapp-info-block.is-plugin .whatsapp-info-block-head { color:var(--m-warning); background:color-mix(in srgb, var(--m-warning) 7%, transparent); }
-.whatsapp-info-block.is-plugin .whatsapp-info-row svg { color:var(--m-warning); }
-.whatsapp-info-plugin { margin-left:8px; padding:0 6px; border:1px dashed color-mix(in srgb, var(--m-warning) 60%, transparent); border-radius:6px; font-size:11px; font-weight:400; color:var(--m-warning); }
+.whatsapp-info-block.plugin-frame .whatsapp-info-block-head { color:var(--m-warning); background:transparent; }
+.whatsapp-info-block.plugin-frame .whatsapp-info-row svg { color:var(--m-warning); }
+.whatsapp-info-row strong > .plugin-attribution { margin-inline-start:8px; }
 .whatsapp-info-origin { display:inline-flex; align-items:center; gap:6px; margin-left:auto; font-size:12px; }
 .whatsapp-info-origin.is-wabp { color:var(--m-info); }
-.whatsapp-info-origin.is-plugin { color:var(--m-warning); }
 .serving { display:flex; flex-direction:column; gap:12px; }
 .serving-crew { border:1px solid var(--m-border); border-radius:10px; background:var(--m-surface); }
 .serving-crew-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:10px 12px; border-bottom:1px solid var(--m-divider); }
@@ -4387,16 +4385,36 @@ button.m-row-main { cursor:pointer; }
   .crew-bar-other-name { display:none; }
 }
 
-/* Plugin surfaces (R2). Everything a plugin adds is dashed amber with a puzzle mark and the plugin's name. */
-.plugin-badge.ant-tag { display:inline-flex; align-items:center; gap:4px; margin:0; color:var(--m-warning); border:1px dashed color-mix(in srgb, var(--m-warning) 60%, transparent); background:color-mix(in srgb, var(--m-warning) 12%, transparent); }
+/* WABP owns the frame and attribution for declarative plugin contributions. */
+.plugin-frame, .plugin-frame.ant-collapse, .plugin-frame.ant-collapse-item, .plugin-frame.ant-btn {
+  --plugin-border:color-mix(in srgb, var(--m-warning) 60%, transparent);
+  border:1px dashed var(--plugin-border);
+  border-radius:12px;
+  background:transparent;
+  min-width:0;
+}
+.plugin-contribution { padding:clamp(8px, 2vw, 14px); margin-block:12px; }
+.plugin-contribution-header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; color:var(--m-warning); }
+.plugin-contribution-header > strong { flex:1 1 auto; overflow-wrap:anywhere; }
+.plugin-attribution.ant-tag {
+  display:inline-flex; align-items:center; gap:4px; vertical-align:middle; margin:0;
+  max-width:100%; white-space:normal; overflow-wrap:anywhere; font-size:11px; font-weight:400;
+  color:var(--m-warning); background:transparent;
+  border:1px dashed color-mix(in srgb, var(--m-warning) 60%, transparent);
+}
+.plugin-attribution.ant-tag svg { flex:none; }
+.plugin-attributions, .plugin-menu-label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
+.plugin-tool-link, .plugin-tool-button.ant-btn { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 8px; height:auto; white-space:normal; }
+.plugin-collapse.ant-collapse > .ant-collapse-item { border-block-end:0; }
+.plugin-collapse.ant-collapse > .ant-collapse-item > .ant-collapse-content { background:transparent; }
+.plugin-collapse.ant-collapse > .ant-collapse-item > .ant-collapse-header { color:var(--m-warning); }
 .composer-tools-menu .ant-dropdown-menu { min-width:300px; }
 .composer-tools-group { display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:600; letter-spacing:.02em; }
 .composer-tools-group.is-native { color:var(--m-accent); }
-.composer-tools-group.is-plugin { color:var(--m-warning); }
 .composer-tools-icon { display:inline-grid; place-items:center; width:26px; height:26px; border-radius:8px; color:var(--m-warning); background:color-mix(in srgb, var(--m-warning) 15%, transparent); border:1px dashed color-mix(in srgb, var(--m-warning) 60%, transparent); }
 .composer-tools-item { display:flex; flex-direction:column; line-height:1.25; }
 .composer-tools-item small { color:var(--m-text-muted); font-size:11px; }
-.plugin-tool-panel { min-width:0; }
+.plugin-tool-panel { padding:clamp(8px, 2vw, 14px); }
 .plugin-tool-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding-inline-end:32px; }
 .plugin-tool-icon { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; color:var(--m-warning); background:color-mix(in srgb, var(--m-warning) 20%, transparent); flex:none; }
 .plugin-tool-title { display:flex; flex-direction:column; flex:1; min-width:0; line-height:1.25; }
@@ -4411,10 +4429,6 @@ button.m-row-main { cursor:pointer; }
 .plugin-draft p { margin:4px 0 0; }
 .plugin-tool-note { font-size:12px; }
 .plugin-tool-foot { margin-top:10px; font-size:11px; color:var(--m-text-muted); }
-.whatsapp-info-plugin.is-addon { display:inline-flex; align-items:center; gap:3px; color:var(--m-warning); border:1px dashed color-mix(in srgb, var(--m-warning) 60%, transparent); background:transparent; }
-.whatsapp-info-addon { margin:18px 0 0; padding:12px 14px; border:1px dashed color-mix(in srgb, var(--m-warning) 60%, transparent); border-radius:12px; background:color-mix(in srgb, var(--m-warning) 7%, transparent); }
-.whatsapp-info-addon > header { display:flex; align-items:center; gap:8px; margin-bottom:8px; color:var(--m-warning); }
-.whatsapp-info-addon > header span { margin-left:auto; font-size:12px; color:var(--m-text-muted); }
 .plugin-settings-rows { display:grid; gap:0; margin:0 0 10px; }
 .plugin-settings-rows > div { display:grid; grid-template-columns:minmax(120px, 200px) minmax(0, 1fr); gap:12px; padding:8px 0; border-bottom:1px solid var(--m-divider); }
 .plugin-settings-rows dt { color:var(--m-text-muted); }
@@ -4573,7 +4587,7 @@ button.conversation-preview-message {
   border-radius: 0;
 }
 
-.chat-panel-list { margin-block: 12px; }
+.chat-panel-list { display:grid; gap:8px; margin-block:12px; }
 .chat-panel-list .ant-collapse-header { gap: 8px; flex-wrap: wrap; }
 .chat-panel-list .ant-collapse-header-text { overflow-wrap: anywhere; min-width: 7rem; }
 .chat-panel-list .ant-collapse-extra { font-size: .82rem; }

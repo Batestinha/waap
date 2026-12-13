@@ -1,3 +1,5 @@
+import { PluginAttribution, PluginContribution } from '../../components/PluginContribution';
+import { pluginPageOwner } from '../../app/pluginPageOwner';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Button, Empty, Select, Space, Tabs, Typography } from 'antd';
@@ -29,10 +31,15 @@ export function ContextualTools(props: Pick<RoutedPageProps, 'manifest' | 'refre
     props.refreshKey, props.onAuthLost);
   const links = candidates.filter(page => enabledTool(scope.data, stringValue(page.rendererOptions?.pluginId)));
   if (!links.length) return null;
-  return <section aria-label={props.label ?? 'Tools'}><Typography.Title level={5}>{props.label ?? 'Tools'}</Typography.Title><Space wrap>{links.map(page =>
-    <Link key={page.id} to={withQueryParams(page.path, { target: props.target, targetId: props.targetId, scopeId: props.scopeId,
-      runtimeBindingId: props.runtimeBindingId, returnTo: location.pathname + location.search })}>{page.title}</Link>
-  )}</Space></section>;
+  return <section aria-label={props.label ?? 'Tools'}><Typography.Title level={5}>{props.label ?? 'Tools'}</Typography.Title>
+    <Space wrap>{links.map(page => {
+      const owner = pluginPageOwner(props.manifest, page);
+      return <Link key={page.id} className="plugin-frame plugin-tool-link" to={withQueryParams(page.path, {
+        target: props.target, targetId: props.targetId, scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId,
+        returnTo: location.pathname + location.search
+      })}>{page.title}{owner && <PluginAttribution name={owner} />}</Link>;
+    })}</Space>
+  </section>;
 }
 
 const targetLabels: Record<ConsoleToolTarget, string> = {
@@ -182,11 +189,14 @@ function WorkQueue(props: RoutedPageProps & { tool: OperatorConsolePageDescripto
   const state = useOptionalPageData<{ items: Array<{ id: string; label: string; target: string; targetId: string }> }>(
     withQueryParams(`/api/v1/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(props.scopeId)}/operations/${encodeURIComponent(props.operation)}`, { runtimeBindingId: props.runtimeBindingId }),
     props.refreshKey, props.onAuthLost);
-  return <section><Typography.Title level={5}>{props.label}</Typography.Title><AsyncBoundary state={state}>{data => {
+  const owner = pluginPageOwner(props.manifest, props.tool);
+  const queue = <AsyncBoundary state={state}>{data => {
     const items = asArray(data.items).map(asRecord).filter(item => typeof item.id === 'string' && typeof item.label === 'string' && typeof item.targetId === 'string'
       && asArray(props.tool.rendererOptions?.targets).includes(item.target));
     return items.length ? <ul>{items.map(item => <li key={stringValue(item.id)}><Link to={withQueryParams(props.tool.path, {
       scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId, target: stringValue(item.target), targetId: stringValue(item.targetId),
       returnTo: location.pathname + location.search })}>{stringValue(item.label)}</Link></li>)}</ul> : <Typography.Text type="secondary">No pending work</Typography.Text>;
-  }}</AsyncBoundary></section>;
+  }}</AsyncBoundary>;
+  return owner ? <PluginContribution name={owner} title={props.label}>{queue}</PluginContribution>
+    : <section><Typography.Title level={5}>{props.label}</Typography.Title>{queue}</section>;
 }

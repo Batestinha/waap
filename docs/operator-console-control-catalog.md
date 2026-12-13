@@ -14,6 +14,12 @@ Use these generic renderers before adding custom React:
 
 Custom renderers are first-party exceptions for workflows that need substantial bespoke interaction, such as WhatsApp account linking or group management. Plugin-contributed pages may use only safe generic renderers and cannot inject arbitrary plugin JavaScript or React into the console. Installed plugin pages are merged into the authenticated manifest; no manifest API is public.
 
+## Plugin contributions
+
+Plugins extend the console through declarations in `operatorConsole`. They can declare pages, settings, panels, tools, work queues, chat placements and composer drafts. WABP validates the declarations, checks applicability and permissions, then renders them with its own components. A plugin supplies labels, fields, data and declared operations through those contracts.
+
+WABP identifies plugin contributions with a transparent surface, a yellow dashed outline, and a tag showing the plugin name from the installed manifest. This applies to plugin workspaces and to contributions inside native pages. When several plugins share a panel, the console identifies each contributor. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
+
 ## Placing plugin tools in a chat
 
 Core API 0.3.93 adds optional `operatorConsole.chatPanels`. A package can place controls it already owns inside a chat. For example, a plugin with two existing settings can put them under Permissions.

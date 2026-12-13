@@ -1,3 +1,4 @@
+import { PluginAttribution } from '../../components/PluginContribution';
 import { ChatPanelsContext, InlinePanel, integratedPages, type PanelHost } from './ChatPanels';
 import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilters';
 import { resolveChatSender } from './chatSender';
@@ -297,7 +298,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               : <Typography.Text type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
           </Space></div>
           {chatMenu.length > 0 && <Dropdown trigger={['click']} menu={{items: chatMenu.map((slot,i) => ({
-            key: String(i), label: slot.title, onClick: () => modal.info({ title: slot.title, width: 680, closable: true,
+            key: String(i), label: <span className="plugin-menu-label">{slot.title}<PluginAttribution name={slot.pluginName} /></span>, onClick: () => modal.info({ title: slot.title, width: 680, closable: true,
               content: <InlinePanel host={panelHost} slot={slot} /> }) }))}}>
             <Button type="text" aria-label="Chat tools">•••</Button></Dropdown>}
           <PanelTabs label="Conversation"  className="conversation-header-actions" active={panel} onChange={selectPanel}

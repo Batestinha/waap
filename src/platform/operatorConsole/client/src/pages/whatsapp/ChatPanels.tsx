@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from 'react';
 import { Alert, Button, Collapse, Select, Space, Typography } from 'antd';
+import { PluginAttribution, PluginContribution } from '../../components/PluginContribution';
 import { Link, useLocation } from 'react-router-dom';
 import { CalendarDays, ChartColumn, Images, Newspaper, Puzzle } from 'lucide-react';
 import type { ChatPlacement } from '../../../../chatSurfacesContract';
@@ -17,19 +18,20 @@ import { RevokedByPlugins } from '../access/AccessPage';
 export type PanelHost = { chatId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; panels: ChatPlacement[] };
 export const ChatPanelsContext = createContext<PanelHost | null>(null);
 type Member = { wid: string; identityId: string };
-type InlineProps = { host: PanelHost; slot: ChatPlacement; member?: Member | undefined; focusRow?: string | undefined };
+type InlineProps = { host: PanelHost; slot: ChatPlacement; member?: Member | undefined; focusRow?: string | undefined; insideCollapse?: boolean };
 
 export function InlinePanel(props: InlineProps) {
   const { slot } = props;
   const [picked, setPicked] = useState(slot.preferredKey ?? '');
   const context = slot.contexts.find(choice => choice.key === picked)
     ?? (slot.contexts.length === 1 ? slot.contexts[0] : undefined);
-  return <Space direction="vertical" className="full-width">
+  const content = <Space direction="vertical" className="full-width">
     {slot.contexts.length > 1 && <Select className="full-width" aria-label="Community or Bot Profile" showSearch optionFilterProp="label"
       placeholder="Choose a community or Bot Profile" value={picked || null} onChange={setPicked}
       options={slot.contexts.map(choice => ({ value: choice.key, label: choice.label }))} />}
     {context && <ResolvedPanel {...props} key={[props.host.runtimeBindingId, props.host.chatId, context.key, props.member?.identityId].join('|')} selected={context} />}
   </Space>;
+  return props.insideCollapse ? content : <PluginContribution name={slot.pluginName}>{content}</PluginContribution>;
 }
 
 function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps & { selected: ChatPlacement['contexts'][number] }) {
@@ -84,12 +86,20 @@ export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots:
     const list = groups.get(slot.title) ?? [];
     list.push(slot); groups.set(slot.title, list);
   }
-  return <Collapse className="chat-panel-list" defaultActiveKey={open ? [open] : []} items={[...groups].map(([title, list]) => ({
-    key: title, label: title, extra: list.length === 1 ? <Typography.Text type="secondary">{list[0]!.pluginName}</Typography.Text> : list.length,
-    children: list.length === 1 ? <InlinePanel host={host} slot={list[0]!} member={member} />
-      : <Collapse items={list.map(slot => ({key: slot.pluginId + '/' + slot.id, label: slot.pluginName,
-        children: <InlinePanel host={host} slot={slot} member={member} />}))} />
-  }))} />;
+  return <div className="chat-panel-list">
+    {[...groups].map(([title, list]) => <Collapse key={title} className="plugin-frame plugin-collapse"
+      defaultActiveKey={open === title ? [title] : []} items={[{
+        key: title, label: title,
+        extra: <span className="plugin-attributions">
+          {[...new Set(list.map(slot => slot.pluginName))].map(name => <PluginAttribution key={name} name={name} />)}
+        </span>,
+        children: list.length === 1 ? <InlinePanel host={host} slot={list[0]!} member={member} insideCollapse />
+          : <Collapse ghost items={list.map(slot => ({
+            key: slot.pluginId + '/' + slot.id, label: slot.pluginName,
+            children: <InlinePanel host={host} slot={slot} member={member} insideCollapse />
+          }))} />
+      }]} />)}
+  </div>;
 }
 
 export function MemberPanels({ member }: { member: Member }) {
@@ -119,7 +129,7 @@ export function integratedPages(host: PanelHost, community: boolean): WhatsAppIn
   for (const [dest, slots] of byPage) {
     const icon = standalone.get(dest);
     const first = slots[0]!;
-    if (icon) pages.push({ id: dest, title: dest === 'media' ? 'Media' : first.title, icon, origin: 'contextual',
+    if (icon) pages.push({ id: dest, title: dest === 'media' ? 'Media' : first.title, icon, origin: 'contextual', pluginName: slots.length === 1 ? first.pluginName : undefined,
       content: slots.length === 1 && dest !== 'media' ? <InlinePanel host={host} slot={first} /> : <ChatPanelList host={host} slots={slots} /> });
     else pages.push({ id: 'embedded-' + dest, title: 'Tools', icon: Puzzle, joins: dest, embedded: true,
       content: <ChatPanelList host={host} slots={slots} /> });

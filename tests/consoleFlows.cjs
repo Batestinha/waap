@@ -17,7 +17,7 @@ const pages = [
   rendererOptions: id==='plugin-catalog'? {sideload:{queryKey:'sideload'},updates:{policyPath:'/api/update-policy',updateAllPath:'/api/update-all'}}:
     id==='operator-notifications'?{preferencesApiPath:'/api/prefs'}:{}}));
 const manifest={product:{name:'WABP'},modules:[present({id:'demo',pages,permissions:[],actions:[],controls:[]})]};
-manifest.modules.push(present({id:'plugin:sample0',pages:[
+manifest.modules.push(present({id:'plugin:sample0',title:'Club Calendar',pages:[
   {id:'sample-settings',renderer:'pluginSettings',title:'Club Calendar',path:'/sample-settings',apiPath:'/api/sample0',rendererOptions:{pluginId:'sample0'}},
   {id:'sample-tool',renderer:'pluginTool',title:'Schedule',path:'/sample-tool',apiPath:'/api/sample0',rendererOptions:{pluginId:'sample0',toolId:'schedule',targets:['group'],controlIds:[]}}
 ],permissions:[],controls:[],actions:[]}));
@@ -197,23 +197,40 @@ async function run(browser,width,lang){
     await cancel();
     assert(await page.evaluate(()=>document.activeElement.classList.contains('crew-bar-all')));
   }
+  const pluginFrame = async (selector, pluginName) => {
+    const actual = await page.$eval(selector, element => ({
+      border: getComputedStyle(element).borderTopStyle,
+      background: getComputedStyle(element).backgroundColor,
+      names: [...(element.closest('.ant-modal') ?? element).querySelectorAll('.plugin-attribution')].map(tag=>tag.textContent.trim())
+    }));
+    assert.equal(actual.border,'dashed');
+    assert.equal(actual.background,'rgba(0, 0, 0, 0)');
+    assert(actual.names.includes(pluginName),JSON.stringify(actual));
+  };
   if (process.env.INLINE_PANELS) {
-    const pick = async label => {
+    const pick = async (label, pluginName) => {
       await page.click('.whatsapp-composer button[aria-label*="ttach"]');
       await page.waitForSelector('.ant-dropdown-menu-item', {visible:true});
-      const items = await page.evaluate(() => [...document.querySelectorAll('.ant-dropdown-menu-item')].map(e=>e.innerText));
-      assert.equal(items.filter(text=>text===label).length,1);
-      assert(!items.includes('Who is coming?'));
-      await page.evaluate(label=>[...document.querySelectorAll('.ant-dropdown-menu-item')].find(item=>item.innerText===label).click(),label);
+      const items = await page.evaluate(() => [...document.querySelectorAll('.ant-dropdown-menu-item')].map(item => {
+        const tool = item.querySelector('.plugin-menu-label');
+        return { label: tool?.firstChild?.textContent ?? item.innerText,
+          plugin: tool?.querySelector('.plugin-attribution')?.textContent.trim() };
+      }));
+      assert.deepEqual(items.filter(item=>item.label===label).map(item=>item.plugin),[pluginName]);
+      assert(!items.some(item=>item.label==='Who is coming?'));
+      await page.evaluate(label=>[...document.querySelectorAll('.ant-dropdown-menu-item')].find(item=>
+        (item.querySelector('.plugin-menu-label')?.firstChild?.textContent ?? item.innerText)===label).click(),label);
       await wait();
     };
     await pick('Poll'); await button('Managed poll'); await wait();
     const managed = await shot('inline-poll');
     assert.match(managed,/Publish poll/);
     assert.doesNotMatch(managed,/Previous polls/);
+    await pluginFrame('.ant-modal .plugin-contribution','Club Calendar');
     await page.keyboard.press('Escape'); await wait();
-    await pick('Weather forecast'); await button('Prepare message');
+    await pick('Weather forecast','Weather'); await button('Prepare message');
     assert.match(await shot('inline-weather'), /16 °C/);
+    await pluginFrame('.plugin-tool-panel','Weather');
     await page.keyboard.press("Escape"); await wait();
     await pick('Event'); await button('Who is coming?'); await button('Prepare message');
     assert.match(await shot('inline-event'), /Riverside walk RSVP/);
@@ -222,6 +239,7 @@ async function run(browser,width,lang){
     assert(!await page.$('.whatsapp-info-block.is-plugin'));
     await button('Events'); await wait();
     assert.match(await shot('inline-calendar'), /Riverside walk/);
+    await pluginFrame('section:not([hidden]) > .plugin-contribution','Club Calendar');
     await page.click('button[aria-label="Back to Settings"]'); await wait();
     await button('Members'); await wait();
     await page.click('section:not([hidden]) > div > .chat-panel-list .ant-collapse-header'); await wait(500);
@@ -229,11 +247,13 @@ async function run(browser,width,lang){
     await page.click('.member-list button.m-row-main'); await wait();
     await page.click('.member-list .chat-panel-list .ant-collapse-header'); await wait(500);
     assert.match(await shot('inline-participant'), /Alex has confirmed attendance/);
+    await pluginFrame('.member-list .plugin-collapse','Club Calendar');
     await page.click('button[aria-label="Back to Settings"]'); await wait();
     await button('Permissions'); await wait();
     await page.click('section:not([hidden]) > div > .chat-panel-list .ant-collapse-header'); await wait(500);
     const policy = await shot('inline-permissions');
     assert.match(policy,/Send archive notices/);
+    await pluginFrame('section:not([hidden]) .plugin-collapse','Club Calendar');
     assert.match(policy,/See affected chats/);
     assert.doesNotMatch(policy,/Additional notice option/);
     await page.click('[id="control-plugin.sample0.notices"] [role=switch]');
@@ -277,9 +297,12 @@ async function run(browser,width,lang){
     await page.click('#tab-settings'); await wait(500);
     await button('Events');
     assert.match(await shot('plugin-events-settings'), /Riverside walk/);
+    await pluginFrame('section:not([hidden]) > .plugin-contribution','Event Manager');
     await page.click('a[data-chat-return][href*="sample-tool"]');
     await page.waitForFunction(() => location.pathname === '/sample-tool');
     assert.equal(new URL(page.url()).searchParams.get('runtimeBindingId'), 'b1');
+    await page.waitForSelector('.plugin-contribution', { visible: true });
+    await pluginFrame('.plugin-contribution','Club Calendar');
     await page.goBack();
     await page.waitForSelector('a[data-chat-return][href*="sample-tool"]', { visible: true });
     assert.match(new URL(page.url()).searchParams.get('info'), /events/);
