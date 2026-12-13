@@ -5,7 +5,10 @@ import type { BotPlugin } from '../src/platform/pluginRuntime/types';
 
 const request = { pluginId: 'company.owner', actorIdentityId: 'member', action: 'edit', groupId: 'chat', scopeId: 'unit' };
 function setup(plugins: Partial<BotPlugin>[], enabled = true, config: unknown = {}) {
-  const db = { identityAccessRecord: { findMany: vi.fn(async () => [{sourceKind: 'MANAGED_GROUP_ADMIN'}]) } };
+  const db = {
+    identityAccessRecord: { findMany: vi.fn(async () => [{ sourceKind: 'MANAGED_GROUP_ADMIN' }]) },
+    waIdentity: { findUnique: vi.fn(async () => null) }
+  };
   const providers = { plugins: plugins.map(p => ({ manifest: { pluginId: request.pluginId }, ...p })) as BotPlugin[],
     enabledConfig: async () => enabled ? { config } : null, databases: () => undefined };
   return new PolicyEngine(db as never, 'account', 'runtime', providers);
@@ -34,7 +37,7 @@ describe('Plugin action decisions', () => {
   it('only accepts an explicit decision by the owning, enabled plugin', async () => {
     const authorizeAction = vi.fn(async () => true);
     expect((await setup([{authorizeAction}]).explainIdentity(request)).allowed).toBe(true);
-    expect(authorizeAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'edit', groupAdmin: true, groupMember: true }));
+    expect(authorizeAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'edit', groupAdmin: true, groupMember: true, scopeMember: false }));
     expect((await setup([{authorizeAction}]).explainIdentity({ ...request, pluginId: 'someone.else' })).allowed).toBe(false);
     expect((await setup([{authorizeAction}], false).explainIdentity(request)).allowed).toBe(false);
     expect((await setup([{authorizeAction}, {authorizeAction}]).explainIdentity(request)).allowed).toBe(false);

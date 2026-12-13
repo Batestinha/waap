@@ -56,8 +56,17 @@ export class PolicyEngine {
       const settings = await this.providers.enabledConfig(pluginId, scopeId, groupWid);
       if (!settings) return denied;
       const actor = { identityId: actorIdentityId, scopeId, groupId, groupWid };
-      if ((input.requiresCurrentManagedGroupMembership || operation?.requiresScopeMembership) &&
-          !await this.access.hasCurrentManagedGroupMembershipForIdentity({ ...actor, mode: input.currentManagedGroupMembershipMode })) return denied;
+      let effectiveMember: boolean | undefined;
+      const scopeMember = async () => effectiveMember ??= await this.access.hasCurrentManagedGroupMembershipForIdentity({
+        ...actor, mode: 'effective_scope'
+      });
+      if (operation?.requiresScopeMembership && !await scopeMember()) return denied;
+      if (input.requiresCurrentManagedGroupMembership) {
+        const member = input.currentManagedGroupMembershipMode === 'effective_scope'
+          ? await scopeMember()
+          : await this.access.hasCurrentManagedGroupMembershipForIdentity({ ...actor, mode: input.currentManagedGroupMembershipMode });
+        if (!member) return denied;
+      }
       if (!owner.authorizeAction) {
         // Only a plugin's own declared operation may use a roster or a separately verified resource.
         // An administrative or explicit grant from the retired host catalog is never sufficient.
@@ -66,13 +75,12 @@ export class PolicyEngine {
         }
         if (operation?.defaultAccess !== 'scope-member' && !(operation?.defaultAccess === 'explicit'
             && operation.allowScopeMembersConfigPath && configuredMemberAccess(settings.config, operation.allowScopeMembersConfigPath))) return denied;
-        const member = await this.access.hasCurrentManagedGroupMembershipForIdentity({ ...actor, mode: 'effective_scope' });
-        return member ? { allowed: true, reasons: [] } : denied;
+        return await scopeMember() ? { allowed: true, reasons: [] } : denied;
       }
       const planes = await this.access.getAccessPlanesForIdentity(actor);
       const allowed = await owner.authorizeAction({
         actorIdentityId, action, scopeId, groupId, groupWid, targetWid,
-        profileConfig: settings.config,
+        profileConfig: settings.config, scopeMember: await scopeMember(),
         groupMember: planes.includes('group_member'), groupAdmin: Boolean(groupId) && planes.includes('group_admin'),
         databases: this.providers.databases(owner)
       });

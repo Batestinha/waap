@@ -13,6 +13,8 @@ export interface PluginAuthorization {
     targetWid?: string | undefined;
     /** Profile settings of the action owner, without identity overrides. */
     profileConfig: unknown;
+    /** Current membership of at least one group that this bot serves in the unit. */
+    scopeMember: boolean;
     groupMember: boolean;
     groupAdmin: boolean;
     databases?: import('./database').PluginDatabaseRegistry | undefined;

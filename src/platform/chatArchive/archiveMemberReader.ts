@@ -1,9 +1,15 @@
 import { CHAT_ARCHIVE_GROUP_EVIDENCE_MAX_AGE_MS } from './chatArchiveGroupAccess';
-import type { PrismaClient } from '@prisma/client';
+import { KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
 import { HOST_CONTRACTS, hostContractProvider, type HostContractManifest } from '../pluginRuntime/hostContracts';
 
 export type MemberReader = (identityIds: string[], unitId?: string) => Promise<Set<string>>;
 type Evidence = { chatId: string; member: boolean; hidden: boolean | null };
+
+function isRecent(timestamp: Date | null | undefined, now: number): boolean {
+  if (!timestamp) return false;
+  const age = now - timestamp.getTime();
+  return age >= 0 && age <= CHAT_ARCHIVE_GROUP_EVIDENCE_MAX_AGE_MS;
+}
 
 /** A provider may only select chats in its enabled unit. No provider, no member reads. */
 export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, manifests: readonly HostContractManifest[],
@@ -15,7 +21,7 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
     const readable = new Set<string>();
     if (!provider?.serviceId || !identityIds.length) return readable;
     const membership = { runtimeBindingId, identityId: { in: identityIds }, active: true,
-      sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] as ('MANAGED_GROUP_ADMIN' | 'MANAGED_GROUP_MEMBER')[] } };
+      sourceKind: { in: [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER] } };
     const exact = await db.groupRegistry.findMany({ where: { runtimeBindingId, accessRecords: { some: membership } }, select: { chatId: true } });
     if (!exact.length) return readable;
     const units = await db.unit.findMany({ where: { ...(unitId ? { id: unitId } : {}),
@@ -27,20 +33,25 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
         const groups = await db.groupRegistry.findMany({
           where: { runtimeBindingId, chatId: { in: unit.chats.map(link => link.chatId) }, standsAside: false, enrollmentStatus: 'ENROLLED' },
           select: { chatId: true, participantSyncStatus: true, participantsSyncedAt: true,
-            communityMetadata: { select: { isHidden: true } },
+            communityMetadata: { select: { isHidden: true, visibilityObservedAt: true } },
             accessRecords: { where: membership, select: { id: true }, take: 1 },
             chatProfiles: { select: { botProfileId: true, directlyAttached: true } } }
         });
         const instances = await db.pluginInstance.findMany({ where: { pluginId: provider.pluginId, enabled: true,
           botProfileId: { in: groups.flatMap(group => group.chatProfiles.map(link => link.botProfileId)) } }, select: { botProfileId: true } });
         const profiles = new Set(instances.map(instance => instance.botProfileId));
+        const now = Date.now();
         const evidence = groups.flatMap(group => {
           const direct = group.chatProfiles.filter(link => link.directlyAttached);
           const links = direct.length ? direct : group.chatProfiles;
           if (links.length !== 1 || !profiles.has(links[0]!.botProfileId)) return [];
-          const hidden = group.communityMetadata?.isHidden ?? null;
-          const member = group.accessRecords.length > 0 && group.participantSyncStatus === 'success' && Boolean(group.participantsSyncedAt)
-            && Date.now() - group.participantsSyncedAt!.getTime() <= CHAT_ARCHIVE_GROUP_EVIDENCE_MAX_AGE_MS;
+          const visibility = group.communityMetadata;
+          const hidden = visibility?.isHidden === true
+            ? true
+            : visibility?.isHidden === false && visibility.visibilityObservedAt ? false : null;
+          const member = group.accessRecords.length > 0
+            && group.participantSyncStatus === 'success'
+            && isRecent(group.participantsSyncedAt, now);
           return [{ chatId: group.chatId, member, hidden }];
         });
         if (!evidence.some(group => group.member)) continue;

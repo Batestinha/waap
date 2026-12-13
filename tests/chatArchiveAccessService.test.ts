@@ -4,7 +4,7 @@ import { archiveMemberReader } from '../src/platform/chatArchive/archiveMemberRe
 
 const provider = { pluginId: 'vendor.archive', hostContracts: [{ contract: 'host.chat-archive.access.v1', serviceId: 'archive' }] };
 const group = (chatId: string, member: boolean, hidden: boolean | null = false) => ({
-  chatId, participantSyncStatus: 'success', participantsSyncedAt: new Date(), communityMetadata: { isHidden: hidden },
+  chatId, participantSyncStatus: 'success', participantsSyncedAt: new Date(), communityMetadata: { isHidden: hidden, visibilityObservedAt: new Date() as Date | null },
   chatProfiles: [{ botProfileId: 'profile', directlyAttached: true }], accessRecords: member ? [{ id: 'm' }] : []
 });
 
@@ -39,6 +39,21 @@ describe('archive membership', () => {
       { ...group('hidden', true, true), participantSyncStatus: 'error' }, group('visible', false)]);
     expect(await h.read(['member'])).toEqual(new Set());
     expect(h.query).not.toHaveBeenCalled();
+  });
+
+  it('requires a visibility observation before sharing with nonmembers', async () => {
+    const unverified = group('unverified', false);
+    unverified.communityMetadata.visibilityObservedAt = null;
+    const own = group('own', true);
+    own.communityMetadata.visibilityObservedAt = null;
+    const h = fixture([own, unverified, group('visible', false)]);
+    expect(await h.read(['member'])).toEqual(new Set(['own', 'visible']));
+    expect(h.query).toHaveBeenCalledWith(
+      provider.pluginId, 'archive', 'unit', expect.arrayContaining([
+        { chatId: 'unverified', member: false, hidden: null },
+        { chatId: 'own', member: true, hidden: null }
+      ])
+    );
   });
 
   it('honors provider exclusions, including for previously visible groups', async () => {
