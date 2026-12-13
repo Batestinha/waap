@@ -17,7 +17,7 @@ export interface AssistantMessageContent {
 }
 
 export type AssistantFormContent =
-  | { kind: 'form'; title: string; body?: string | undefined; fields: Array<{ label: string; multiple: boolean; ownAnswer: boolean; choices: string[] }> }
+  | { kind: 'form'; title?: string | undefined; body?: string | undefined; fields: Array<{ label: string; multiple: boolean; ownAnswer: boolean; choices: string[] }> }
   | { kind: 'form_answer'; formTitle?: string | undefined; answers: Array<{ question: string; answer: string }> };
 
 export interface AssistantMediaContent {
@@ -137,7 +137,7 @@ function formContent(content: NativeContent): AssistantFormContent | undefined {
   if (content.kind === 'form-offer') {
     return {
       kind: 'form',
-      title: clip(content.prompt.title),
+      ...(content.prompt.title ? { title: clip(content.prompt.title) } : {}),
       ...(content.prompt.body ? { body: clip(content.prompt.body) } : {}),
       fields: content.prompt.fields.slice(0, MAX_ITEMS).map((field) => ({
         label: clip(field.label),

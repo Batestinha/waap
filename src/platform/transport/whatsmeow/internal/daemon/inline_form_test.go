@@ -18,6 +18,20 @@ func TestConsoleFormRoundTrip(t *testing.T) {
 	if offered == nil || offered.Prompt == nil || len(offered.Prompt.Fields) != 1 || offered.Prompt.Fields[0].Choices[0].Title != "Verde" {
 		t.Fatal("missing ordered form projection")
 	}
+	withoutTitle := wire()
+	delete(withoutTitle, "header")
+	untitled, _ := nativeMessageContent(decodedNativeMessage(t, map[string]any{"interactiveMessage": withoutTitle}), 0)
+	if untitled == nil || untitled.Prompt == nil || untitled.Prompt.Title != "" || untitled.Prompt.Body != "Escolhe uma cor" {
+		t.Fatal("missing form without a title")
+	}
+	encoded, err := json.Marshal(untitled.Prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projected map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &projected); err != nil || projected["title"] != nil {
+		t.Fatal("untitled form must omit the title in its RPC projection")
+	}
 	raw, _ := json.Marshal(map[string]any{"body": map[string]string{"text": "Cor — Verde"}, "nativeFlowResponseMessage": map[string]any{"name": "form_message", "version": 3, "paramsJSON": "{\"cor\":\"verde\"}"}, "contextInfo": map[string]any{"stanzaID": "parent", "participant": "123456789@s.whatsapp.net", "quotedMessage": map[string]any{"interactiveMessage": wire()}}})
 	reply, _, err := nativePromptMessage("inline_form_response", raw)
 	if err != nil {

@@ -69,7 +69,7 @@ func inlineFormOffer(message *waE2E.InteractiveMessage) *rpc.InlineForm {
 		return nil
 	}
 	form := &rpc.InlineForm{Kind: "inline-form", Title: message.GetHeader().GetTitle(), Body: message.GetBody().GetText(), Footer: message.GetFooter().GetText()}
-	if !formText(form.Title, 120) || !formText(form.Body, 1024) || utf8.RuneCountInString(form.Footer) > 120 {
+	if (form.Title != "" && !formText(form.Title, 120)) || !formText(form.Body, 1024) || utf8.RuneCountInString(form.Footer) > 120 {
 		return nil
 	}
 	for _, id := range root.Children {

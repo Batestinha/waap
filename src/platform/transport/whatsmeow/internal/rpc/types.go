@@ -757,7 +757,7 @@ type FormField struct {
 }
 type InlineForm struct {
 	Kind   string      `json:"kind"`
-	Title  string      `json:"title"`
+	Title  string      `json:"title,omitempty"`
 	Body   string      `json:"body"`
 	Footer string      `json:"footer,omitempty"`
 	Fields []FormField `json:"fields"`
