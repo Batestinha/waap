@@ -4479,3 +4479,28 @@ a.m-row-main:hover strong, a.m-metric:hover .m-metric-label { color:var(--m-acce
   .conversation-history:not(.history-expanded) .topomare-archive .archive-reading .history-pagination { display:none; }
   .conversation-history.history-expanded .topomare-archive .archive-reading .history-pagination { margin-top:0; }
 }
+
+.template-condition-block {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 0.75rem;
+  margin-block: 0.5rem;
+}
+
+.template-condition-block summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.template-condition-block summary svg {
+  vertical-align: middle;
+}
+
+.template-condition-block[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.template-condition-body {
+  display: grid;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}

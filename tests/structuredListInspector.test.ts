@@ -59,3 +59,21 @@ describe('plugin-declared row editors', () => {
     }
   });
 });
+
+describe('structured timeline pages', () => {
+  const withPages = (pages: unknown) => parseStructuredListLayout({ kind: 'structured-list.v2', item,
+    view: { kind: 'timeline', stages: [{ id: 'conversation', title: 'Conversation', fields: [] },
+      { id: 'poll', title: 'Poll', fields: [] }], settings: [{ title: 'General', fields: [] }], pages }
+  }, []);
+  const pages = [{ id: 'creating', title: 'Creating', presentation: 'timeline', stages: ['conversation'] },
+    { id: 'attendance', title: 'Attendance', presentation: 'form', stages: ['poll'] },
+    { id: 'general', title: 'General', presentation: 'form', settings: [0] }];
+  it('routes each setting and action to exactly one tab and rejects stray references', () => {
+    const result = withPages(pages);
+    expect(result.ok && result.layout.view.kind === 'timeline' && result.layout.view.pages?.map(page => page.id))
+      .toEqual(['creating', 'attendance', 'general']);
+    expect(withPages(pages.slice(0, 2)).ok).toBe(false);
+    expect(withPages([...pages, pages[0]]).ok).toBe(false);
+    expect(withPages([pages[0], { ...pages[1], stages: ['unknown'] }, pages[2]]).ok).toBe(false);
+  });
+});

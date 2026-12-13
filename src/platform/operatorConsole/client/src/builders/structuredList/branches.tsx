@@ -3,7 +3,7 @@ import { Button, Popconfirm, Select, Space, Switch, Typography } from 'antd';
 import { GitBranch, Plus, Trash2 } from 'lucide-react';
 import {
   STRUCTURED_BRANCH_LIMITS, structuredBranchArmIds, structuredBranchPath, structuredSlug,
-  type StructuredBranch, type StructuredBranchArm
+  type StructuredBranch
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import type { TemplateScalar } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import { StringListInput } from '../../components/SchemaForm';
@@ -32,7 +32,6 @@ export function BranchInspector(props: {
     ? [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }] : subject?.options ?? [];
   const toStored = (value: string): TemplateScalar => subject?.valueType === 'boolean' && (value === 'true' || value === 'false') ? value === 'true'
     : subject?.valueType === 'number' && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value;
-  const setArm = (index: number, arm: StructuredBranchArm) => props.onChange({ ...branch, arms: branch.arms.map((candidate, at) => at === index ? arm : candidate) });
   // An answer belongs to one path: picking it in one path takes it out of the others.
   const setValues = (index: number, values: string[]) => {
     const stored = values.map(toStored);
@@ -69,7 +68,7 @@ export function BranchInspector(props: {
         const count = props.rowCount(arm.id);
         return <li key={arm.id} className="structured-branch-path" data-tone={String(index % 4)}>
           <div className="structured-branch-path-head">
-            <label htmlFor={`branch-${branch.id}-${arm.id}`}><Typography.Text strong>{`Path ${index + 1}: answers`}</Typography.Text></label>
+            <label htmlFor={`branch-${branch.id}-${arm.id}`}><Typography.Text strong>{`${index ? 'Else If' : 'If'} the answer is`}</Typography.Text></label>
             <Typography.Text type="secondary">{count ? `${count} ${count === 1 ? noun : `${noun}s`}` : 'Empty'}</Typography.Text>
             <Button size="small" type="text" danger icon={<Trash2 size={14} />} aria-label={`Remove path ${index + 1}`}
               title={count ? `Move or delete its ${noun}s first` : 'Remove path'} disabled={count > 0 || branch.arms.length <= 1}
@@ -83,7 +82,7 @@ export function BranchInspector(props: {
       })}
       {branch.otherwise ? <li className="structured-branch-path" data-tone="otherwise">
         <div className="structured-branch-path-head">
-          <Typography.Text strong>Otherwise</Typography.Text>
+          <Typography.Text strong>Else</Typography.Text>
           <Typography.Text type="secondary">{(() => { const count = props.rowCount(branch.otherwise!.id); return count ? `${count} ${count === 1 ? noun : `${noun}s`}` : 'Empty'; })()}</Typography.Text>
         </div>
         <Typography.Text type="secondary">Any other answer, or none.</Typography.Text>
@@ -91,12 +90,12 @@ export function BranchInspector(props: {
     </ol>
     <Space wrap>
       <Button icon={<Plus size={14} />} disabled={branch.arms.length >= STRUCTURED_BRANCH_LIMITS.arms}
-        onClick={() => setArm(branch.arms.length, { id: structuredSlug(`${branch.id} path`, taken), values: [] })}>Add path</Button>
+        onClick={() => props.onChange({ ...branch, arms: [...branch.arms, { id: structuredSlug(`${branch.id} path`, taken), values: [] }] })}>Add Else If</Button>
       <Space>
         <Switch aria-label="Otherwise path" checked={Boolean(branch.otherwise)} disabled={Boolean(branch.otherwise && props.rowCount(branch.otherwise.id))}
           onChange={(on) => props.onChange(on ? { ...branch, otherwise: { id: structuredSlug(`${branch.id} otherwise`, taken) } }
             : (({ otherwise: _otherwise, ...rest }) => rest)(branch))} />
-        <Typography.Text>Otherwise path</Typography.Text>
+        <Typography.Text>Else</Typography.Text>
       </Space>
     </Space>
   </section>;

@@ -2,18 +2,17 @@ import { createContext, Fragment, useContext, useMemo, useRef, useState, type Re
 import { StandInText } from './StandInText';
 import { markStandIn, standsIn, withoutStandInMarks } from './standIn';
 import { Alert, Button, Checkbox, Input, Space, Typography } from 'antd';
-import { Braces, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Braces, Plus } from 'lucide-react';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { ConfiguredTextContext } from './ConfiguredTextContext';
 import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength, type WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { TemplateMentionEditor, type TemplateChipOptions, type TemplateEditorHandle } from './TemplateMentionEditor';
-import { describeConditionChip } from './templateChips';
+import { ConditionalTemplateEditor, templateConditionRanges } from './ConditionalTemplateEditor';
 import { TemplatePredicateInput, TemplateComparisonValue, defaultTemplatePredicate } from './TemplatePredicateInput';
 import {
-  describeTemplatePredicate, listValueTemplateConditions, valueTemplateConditionBlock, updateValueTemplateCondition,
-  unwrapValueTemplateCondition, validateValueTemplate, renderValueTemplate, previewTemplateFragment,
+  listValueTemplateConditions, valueTemplateConditionBlock, validateValueTemplate, renderValueTemplate, previewTemplateFragment,
   type TemplateConditionVariable, type TemplatePredicate, type TemplateScalar, type TemplateMentionCapabilities,
-  type ValueTemplateConditionPath, type ValueTemplateDefinition
+  type ValueTemplateDefinition
 } from '../../../../templates/conditionalTemplate';
 
 export interface ValueTemplateBuilderProps {
@@ -40,15 +39,14 @@ export interface ValueTemplateBuilderProps {
 export const TemplateSampleContext = createContext<Readonly<Record<string, { value: TemplateScalar; available: boolean }>> | undefined>(undefined);
 const RAW_TEXT_KEY = 'wabp.templateRawText';
 const storedRawText = () => { try { return typeof window !== 'undefined' && window.localStorage.getItem(RAW_TEXT_KEY) === '1'; } catch { return false; } };
-interface Draft { predicate: TemplatePredicate; truthySource: string; falsySource: string; hasElse: boolean; path?: ValueTemplateConditionPath }
+interface Draft { predicate: TemplatePredicate; truthySource: string; falsySource: string; hasElse: boolean }
 export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactElement {
   const editor = useRef<TemplateEditorHandle | null>(null);
   const [draft, setDraft] = useState<Draft>();
-  const [removing, setRemoving] = useState<string>();
   const [focused, setFocused] = useState(false);
   const [samples, setSamples] = useState<Record<string, TemplateScalar>>({});
   const [missing, setMissing] = useState<Record<string, boolean>>({});
-  // 12-09: variables and conditions read as chips; the text as written is one click away, remembered in this browser.
+  // The source view preserves the stored template and remains available for advanced editing.
   const [rawText, setRawText] = useState(storedRawText);
   // 12-09: a long list of fields waits behind "Insert a field", with a search, so the text stays the first thing you see.
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -69,11 +67,12 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const chipsKey = JSON.stringify([...variables, ...fields].map(field => [field.token, field.label, field.options?.map(option => [option.value, option.label])]));
   const chips = useMemo<TemplateChipOptions>(() => ({ key: chipsKey,
     label: token => [...variables, ...fields].find(field => field.token === token)?.label,
-    describe: block => describeConditionChip(block, fields) }), [chipsKey]);
+    describe: block => block }), [chipsKey]);
   const toggleRaw = () => { const next = !rawText; setRawText(next); try { window.localStorage.setItem(RAW_TEXT_KEY, next ? '1' : '0'); } catch { /* private mode */ } };
   const issues = validateValueTemplate(props.value, definition);
   if (props.maxLength !== undefined && props.value.length > props.maxLength) issues.push({ message: `Template must be ${props.maxLength} characters or fewer.` });
   const conditions = useMemo(() => { try { return listValueTemplateConditions(props.value); } catch { return []; } }, [props.value]);
+  const blocks = useMemo(() => { try { return templateConditionRanges(props.value); } catch { return []; } }, [props.value]);
   const used = new Set(conditions.flatMap(condition => predicateFields(condition.predicate)));
   const displayValues: Record<string, string | undefined> = {};
   const conditionValues: Record<string, TemplateScalar | undefined> = {};
@@ -127,7 +126,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
     try {
       block = valueTemplateConditionBlock({ predicate: draft.predicate, truthySource: draft.truthySource, ...(draft.hasElse ? { falsySource: draft.falsySource } : {}) });
       draftIssue = validateValueTemplate(block, definition)[0]?.message ?? '';
-      const next = draft.path ? updateValueTemplateCondition(props.value, draft.path, draft) : props.value.slice(0, Math.max(0, props.value.length - (editor.current?.selectedText().length ?? 0))) + block;
+      const next = props.value.slice(0, Math.max(0, props.value.length - (editor.current?.selectedText().length ?? 0))) + block;
       if (props.maxLength !== undefined && next.length > props.maxLength) draftIssue = `Template must be ${props.maxLength} characters or fewer.`;
     } catch (error) { draftIssue = error instanceof Error ? error.message : String(error); }
   }
@@ -154,19 +153,19 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
   }}>
     <Typography.Text strong>{props.label}</Typography.Text>
-    <TemplateMentionEditor label={props.label} value={props.value} onChange={props.onChange} onCommit={commit} handleRef={editor}
-      mentions={props.mentions} multiline={props.multiline} disabled={Boolean(props.disabled)} placeholder={props.placeholder}
-      chips={rawText ? undefined : chips} onConditionClick={index => {
-        const condition = conditions.filter(entry => entry.depth === 0)[index];
-        if (condition && !props.disabled && !draft) setDraft(condition);
-      }} />
+    {!rawText && blocks.length ? <ConditionalTemplateEditor label={props.label} source={props.value} blocks={blocks}
+      fields={fields} mentions={props.mentions} disabled={Boolean(props.disabled)} chips={chips} editor={editor}
+      onChange={props.onChange} onCommit={commit} />
+      : <TemplateMentionEditor label={props.label} value={props.value} onChange={props.onChange} onCommit={commit} handleRef={editor}
+        mentions={props.mentions} multiline={props.multiline} disabled={Boolean(props.disabled)} placeholder={props.placeholder}
+        chips={rawText ? undefined : chips} />}
     <div className="guided-token-palette">
       {foldPalette ? <Button size="small" icon={<Braces size={14} />} aria-expanded={paletteOpen} disabled={Boolean(props.disabled)}
         onMouseDown={event => event.preventDefault()} onClick={() => setPaletteOpen(!paletteOpen)}>{paletteOpen ? 'Hide fields' : `Insert a field (${paletteCount})`}</Button> : fieldButtons}
       {props.allowDefault ? <Button size="small" disabled={Boolean(props.disabled)} onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert('{{default}}')}>Default message</Button> : null}
       {fields[0] ? <Button size="small" icon={<Plus size={14} />} disabled={props.disabled || Boolean(draft)} onMouseDown={event => event.preventDefault()}
         onClick={() => setDraft({ predicate: defaultTemplatePredicate(fields[0]!), truthySource: editor.current?.selectedText() ?? '', falsySource: '', hasElse: false })}>Add condition</Button> : null}
-      <Button size="small" type="link" onMouseDown={event => event.preventDefault()} onClick={toggleRaw}>{rawText ? 'Show as chips' : 'Edit as text'}</Button>
+      <Button size="small" type="link" onMouseDown={event => event.preventDefault()} onClick={toggleRaw}>{rawText ? 'Visual editor' : 'Edit source'}</Button>
     </div>
     {foldPalette && paletteOpen ? <div className="guided-token-drawer">
       <Input size="small" allowClear placeholder="Find a field" aria-label="Find a field" value={paletteFilter} onChange={event => setPaletteFilter(event.target.value)} />
@@ -174,26 +173,18 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
     </div> : null}
     {issues[0] ? <Alert type="error" showIcon message="Template needs attention" description={issues[0].message} /> : null}
     {draft ? <div className="guided-builder-card"><Space direction="vertical" className="full-width">
-      <Typography.Text strong>{draft.path ? 'Edit conditional text' : 'Add conditional text'}</Typography.Text>
+      <Typography.Text strong>Add conditional text</Typography.Text>
       <TemplatePredicateInput fields={fields} value={draft.predicate} onChange={predicate => setDraft({ ...draft, predicate })} />
       <ValueTemplateBuilder {...props} surface={undefined} label="Then show" value={draft.truthySource} multiline onChange={truthySource => setDraft({ ...draft, truthySource })} onCommit={undefined} />
       <Checkbox checked={draft.hasElse} onChange={event => setDraft({ ...draft, hasElse: event.target.checked })}>Add otherwise text</Checkbox>
       {draft.hasElse ? <ValueTemplateBuilder {...props} surface={undefined} label="Otherwise show" value={draft.falsySource} multiline onChange={falsySource => setDraft({ ...draft, falsySource })} onCommit={undefined} /> : null}
       {draftIssue ? <Alert type="error" message={draftIssue} /> : null}
       <Space><Button type="primary" disabled={Boolean(draftIssue)} onClick={() => {
-        if (draft.path) { const next = updateValueTemplateCondition(props.value, draft.path, draft); props.onChange(next); commit(next); }
-        else editor.current?.insert(block);
+        if (editor.current) editor.current.insert(block, true);
+        else { const value = props.value + block; props.onChange(value); commit(value); }
         setDraft(undefined);
       }}>Apply condition</Button><Button onClick={() => setDraft(undefined)}>Cancel</Button></Space>
     </Space></div> : null}
-    {conditions.map(condition => { const key = JSON.stringify(condition.path); return <div className="guided-condition-row" key={key} style={{ marginInlineStart: condition.depth * 14 }}>
-      <Typography.Text>{describeTemplatePredicate(condition.predicate, fields)}</Typography.Text>
-      {removing === key ? <Space wrap>{(['truthy', ...(condition.hasElse ? ['falsy' as const] : []), 'none'] as const).map(branch => <Button key={branch} size="small" danger={branch === 'none'} onClick={() => {
-        const next = unwrapValueTemplateCondition(props.value, condition.path, branch); props.onChange(next); commit(next); setRemoving(undefined);
-      }}>{branch === 'truthy' ? 'Keep Then' : branch === 'falsy' ? 'Keep Otherwise' : 'Remove all text'}</Button>)}<Button size="small" onClick={() => setRemoving(undefined)}>Cancel</Button></Space>
-        : <Space><Button type="text" size="small" disabled={Boolean(props.disabled)} icon={<Pencil size={14} />} aria-label="Edit condition" onClick={() => setDraft(condition)} />
-          <Button type="text" size="small" disabled={Boolean(props.disabled)} danger icon={<Trash2 size={14} />} aria-label="Remove condition" onClick={() => setRemoving(key)} /></Space>}
-    </div>; })}
     <div className="guided-template-preview"><Typography.Text strong>Preview</Typography.Text>
       {fields.filter(field => used.has(field.token)).map(field => <div key={field.token} className="template-preview-field">
         <Typography.Text>{field.label}</Typography.Text>

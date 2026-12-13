@@ -22,7 +22,7 @@ import { templateChipSegments } from './templateChips';
 export interface TemplateMentionScope { runtimeBindingId?: string | undefined; scopeId?: string | undefined; pluginId?: string | undefined }
 export const TemplateMentionScopeContext = createContext<TemplateMentionScope>({});
 export const TemplateBuilderCapabilitiesContext = createContext<{ dialect?: 'conditional-values-v2' | undefined; mentions?: TemplateMentionCapabilities | undefined }>({});
-export interface TemplateEditorHandle { insert(source: string): void; selectedText(): string }
+export interface TemplateEditorHandle { insert(source: string, commit?: boolean): void; selectedText(): string }
 interface MentionChoice { reference: TemplateMentionReference; label: string; description?: string }
 interface MentionPage { items: MentionChoice[]; nextOffset?: number }
 
@@ -238,13 +238,14 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
   const [manualQuery, setManualQuery] = useState('');
   const choices = useMentionChoices(props.mentions, pickerOpen ? manualQuery : query);
   const trigger = useBasicTypeaheadTriggerMatch('@', { minLength: 0, maxLength: 100 });
-  const insert = (source: string) => {
+  const insert = (source: string, commit?: boolean) => {
     editor.update(() => {
       if (selection.current) $setSelection(selection.current.clone());
       let current = $getSelection();
       if (!$isRangeSelection(current)) { $getRoot().selectEnd(); current = $getSelection(); }
       if ($isRangeSelection(current)) current.insertNodes(templateEditorNodes(source, latest.current.chips));
-    }); editor.focus();
+    }, { onUpdate: () => { if (commit) latest.current.onCommit?.(editor.getEditorState().read(() => templateEditorSource())); } });
+    if (!commit) editor.focus();
   };
   useEffect(() => {
     editor.setEditable(!props.disabled);

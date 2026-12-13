@@ -16,7 +16,7 @@ import { SampleEventBar } from './sampleEvent';
 import { TemplateSampleContext } from '../../components/ValueTemplateBuilder';
 import { ConfiguredTextContext } from '../../components/ConfiguredTextContext';
 import {
-  capabilityKey, fieldVisible, followIdFrom, newRow, predicateTokens, removeItemRow, siteLabel, structuredJson, renderSample, roleConditions, rowRoleFields, sampleContext, sequenceStates, stageVisible,
+  capabilityKey, fieldSites, settingsGroupId, fieldVisible, followIdFrom, newRow, predicateTokens, removeItemRow, siteLabel, structuredJson, renderSample, roleConditions, rowRoleFields, sampleContext, sequenceStates, stageVisible,
   summaryBadges, textDefinition, withVariableSets, type BuiltInStepState, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path,
   type SampleEvent, type VariableSetOffer
 } from './model';
@@ -223,6 +223,26 @@ export function startBranchAt(stage: StructuredStage, item: Item, rowIndex: numb
   const branch: StructuredBranch = { id, on, ...(parent ? { in: parent } : {}), arms: [{ id: first, values }, { id: second, values: [] }] };
   const rows = info.rows.map((candidate, index) => index === rowIndex ? withArm(candidate, info.spec.rowPath, first) : candidate);
   return { item: structuredSet(structuredSet(item, stage.steps!.list, rows), info.spec.path, [...info.branches, branch]), branchId: id };
+}
+
+/** Wrap adjacent questions at the same nesting level without changing their order or references. */
+export function wrapRowsInBranch(stage: StructuredStage, item: Item, ids: ReadonlySet<string>) {
+  const info = branchInfo(stage, item);
+  if (!info || !ids.size) return undefined;
+  const order = orderedRowIds(stage, item, ids);
+  const indices = order.map(id => rowIndexById(stage, item, id));
+  const first = indices[0];
+  if (first === undefined || indices.length !== ids.size) return undefined;
+  const parent = info.rowArm(first);
+  const positions = indices.map(index => positionOfRow(stage, item, index));
+  if (indices.some((index, i) => info.rowArm(index) !== parent || positions[i] !== positions[0]! + i)) return undefined;
+  const started = startBranchAt(stage, item, first);
+  if (!started) return undefined;
+  const updated = branchInfo(stage, started.item)!;
+  const arm = updated.rowArm(first);
+  const selected = new Set(indices);
+  const rows = updated.rows.map((row, i) => selected.has(i) ? withArm(row, updated.spec.rowPath, arm) : row);
+  return { ...started, item: structuredSet(started.item, stage.steps!.list, rows) };
 }
 
 /** A branch replaced (same id) in the stage's list of branches. */
@@ -457,12 +477,32 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
   const { narrow } = props;
   const view = props.layout.view;
   const stages = view.stages;
-  const timelines = view.timelines ?? [{ id: 'timeline', title: '', stages }];
+  const editorContext = useContext(StructuredEditorContext);
+  const pages = view.pages;
+  const [activePageId, setActivePageId] = useState(pages?.[0]?.id);
+  const activePage = pages?.find(page => page.id === activePageId) ?? pages?.[0];
+  const focus = editorContext?.focus;
+  useEffect(() => {
+    if (!pages) return;
+    const site = focus && fieldSites(props.layout, props.item, props.itemIndex, props.configPath)
+      .find(candidate => capabilityKey(candidate.dataPath) === focus.key);
+    const page = site
+      ? pages.find(candidate => candidate.stages.includes(site.group) || candidate.settings.some(index => settingsGroupId(index) === site.group))
+      : pages.find(candidate => candidate.stages.includes(props.selection.stage));
+    if (page) setActivePageId(page.id);
+  }, [focus?.nonce, props.selection.stage, props.selection.step]);
+  const timelines = (view.timelines ?? [{ id: 'timeline', title: '', stages }])
+    .map(timeline => ({ ...timeline, stages: activePage ? timeline.stages.filter(stage => activePage.stages.includes(stage.id)) : timeline.stages }))
+    .filter(timeline => timeline.stages.length);
+  const settings = (view.settings ?? []).filter((_, index) => !activePage || activePage.settings.includes(index));
+  const formStages = activePage?.presentation === 'form' ? timelines.flatMap(timeline => timeline.stages).filter(stage => stageVisible(stage, props.item)) : [];
   const base: Path = [props.configPath, props.itemIndex];
   const sampleVariables = props.sampleVariables ?? props.variables;
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets ?? [];
   const source = previewSource(props.item, base, props.displayCapabilities ?? props.capabilities, props.variables, props.sample, undefined, variableSets);
-  const selected = selectedStage(props.layout, props.item, props.selection);
+  const selected = !activePage || activePage.stages.includes(props.selection.stage)
+    ? selectedStage(props.layout, props.item, props.selection)
+    : timelines.flatMap(timeline => timeline.stages).find(stage => !fixedStage(stage) && stageVisible(stage, props.item));
   const editor = selected ? <TimelineEditor {...props} stage={selected} /> : null;
   const placed = placedStageIds(stages);
   const fieldProps: Omit<FieldProps, 'field'> = { value: props.item, root: props.item, saved: props.saved, onChange: props.onChange,
@@ -470,15 +510,23 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
     savedItem: props.savedItem, onBeforeApply: props.onBeforeApply };
   return <TemplateSampleContext.Provider value={props.sample}>
     <div className="structured-timeline">
-      {view.settings?.length ? <section className="structured-settings" aria-label="Settings">
-        {view.settings.map((section, index) => <div key={index} className="structured-settings-section">
+      {pages && activePage ? <Tabs activeKey={activePage.id} onChange={setActivePageId}
+        items={pages.map(page => ({ key: page.id, label: page.title }))} /> : null}
+      {settings.length || formStages.length ? <section className="structured-settings" aria-label="Settings">
+        {settings.map((section, index) => <div key={`${activePage?.id ?? 'settings'}-${index}`} className="structured-settings-section">
           <Typography.Title level={5}>{section.title}</Typography.Title>
           {section.help ? <Typography.Text type="secondary">{section.help}</Typography.Text> : null}
           <FieldGroup {...fieldProps} fields={section.fields} />
           {props.panel(section.panel)}
         </div>)}
+        {formStages.map(stage => <div key={stage.id} className="structured-settings-section">
+          <Typography.Title level={5}>{stage.title}</Typography.Title>
+          {stage.help ? <Typography.Text type="secondary">{stage.help}</Typography.Text> : null}
+          <FieldGroup {...fieldProps} fields={stage.fields} />
+          {props.panel(stage.panel)}
+        </div>)}
       </section> : null}
-      <SampleEventBar key={JSON.stringify([props.itemIndex, structuredGet(props.item, props.layout.item.idPath)])}
+      {activePage?.presentation === 'form' ? null : <><SampleEventBar key={JSON.stringify([props.itemIndex, structuredGet(props.item, props.layout.item.idPath)])}
         variables={sampleVariables} questions={() => sampleQuestions(stages, props.item, sampleVariables, props.sample)} sample={props.sample} onChange={props.onSample}
         refreshing={props.refreshingSample} pendingSample={props.pendingSample} />
       <div className={`structured-timeline-split${narrow ? ' is-narrow' : ''}`}>
@@ -500,7 +548,7 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
           </section>)}
         </div>
         {narrow || !editor ? null : <section className="structured-timeline-editor" aria-label="Edit">{editor}</section>}
-      </div>
+      </div></>}
     </div>
   </TemplateSampleContext.Provider>;
 }
@@ -738,7 +786,8 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
         {props.narrowEditor && selectedBranch ? <div className="structured-timeline-inline-editor">{props.narrowEditor}</div> : null}
         {node.arms.map((arm, index) => {
           const definition = branch.arms.find((candidate) => candidate.id === arm.id);
-          const label = arm.otherwise ? 'Otherwise' : describeArmValues(definition?.values ?? [], subject);
+          const values = describeArmValues(definition?.values ?? [], subject);
+          const label = arm.otherwise ? 'Else' : index > 0 && values.startsWith('If ') ? `Else If ${values.slice(3)}` : values;
           const condition = branching ? structuredRowBranchCondition(branching.branches, arm.id) : undefined;
           let taken: boolean | undefined;
           if (condition) { try { taken = evaluateTemplatePredicate(parseTemplatePredicate(condition), sampleValues); } catch { taken = undefined; } }
@@ -754,7 +803,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             </ol>
           </section>;
         })}
-        {then ? <div className="structured-branch-end"><CornerDownRight size={14} aria-hidden /><span>{then}</span></div> : null}
+        {then ? <div className="structured-branch-end"><CornerDownRight size={14} aria-hidden /><span>End If · {then}</span></div> : <div className="structured-branch-end">End If</div>}
       </section>
     </li>;
   };
@@ -816,6 +865,15 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
                 ...(branch.otherwise ? [{ value: branch.otherwise.id, label: `${prefix}${head} → Otherwise` }] : [])];
             })]}
             onChange={(arm: string) => { const placed = placeRowsInArm(stage, props.item, chosen, arm || undefined); if (placed) props.onChange(placed); }} /> : null}
+          {branching ? <Button size="small" icon={<GitBranch size={16} />}
+            disabled={!wrapRowsInBranch(stage, props.item, chosen)}
+            onClick={() => {
+              const wrapped = wrapRowsInBranch(stage, props.item, chosen);
+              if (!wrapped) return;
+              props.onChange(wrapped.item);
+              stopChoosing();
+              props.onSelect({ stage: stage.id, branch: wrapped.branchId });
+            }}>Wrap in If</Button> : null}
           <Button size="small" icon={<ContentCopyIcon fontSize="small" />} disabled={!chosen.size}
             onClick={() => { const copied = copyRows(stage, props.item, chosen, reservedTokens(), props.savedItem); if (copied) { props.onChange(copied.item); setChosenIds(new Set(copied.ids)); } }}>Copy</Button>
           <Popconfirm title={`Delete ${chosen.size} ${chosen.size === 1 ? list.noun.toLowerCase() : `${list.noun.toLowerCase()}s`}?`} okText="Delete" okButtonProps={{ danger: true }}

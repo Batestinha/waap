@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseStructuredListLayout, structuredBranchTree, structuredBranches, type StructuredListLayout, type StructuredStage } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import type { Item } from './model';
-import { branchInfo, copyRows, moveRowsTogether, orderedRowIds, placeRowsInArm, removeRowsPlan, stepsSequence } from './timeline';
+import { branchInfo, copyRows, moveRowsTogether, orderedRowIds, placeRowsInArm, removeRowsPlan, stepsSequence, wrapRowsInBranch } from './timeline';
 
 // 12-11 (USER): move, copy, put in a path and delete several questions at once.
 const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', orderable: true, newItem: { key: '', prompt: 'New question', type: 'text', askWhen: '' },
@@ -33,6 +33,17 @@ const treeIssues = (item: Item) => {
 };
 
 describe('several questions at once', () => {
+  it('wraps adjacent questions inside their current path without moving them', () => {
+    const input = branched();
+    const wrapped = wrapRowsInBranch(stage, input, new Set(['b', 'c']))!;
+    expect(keys(wrapped.item)).toEqual(keys(input));
+    const branches = wrapped.item.branches as Item[];
+    expect(branches.find(branch => branch.id === wrapped.branchId)?.in).toBe('one');
+    expect(treeIssues(wrapped.item)).toEqual([]);
+    expect(wrapRowsInBranch(stage, input, new Set(['a', 'c']))).toBeUndefined();
+    expect(wrapRowsInBranch(stage, input, new Set(['c', 'd']))).toBeUndefined();
+  });
+
   it('moves the chosen questions together, or not at all', () => {
     expect(keys(moveRowsTogether(stage, flat(), new Set(['b', 'c']), -1)!)).toEqual(['b', 'c', 'a', 'd']);
     expect(keys(moveRowsTogether(stage, flat(), new Set(['b', 'c']), 1)!)).toEqual(['a', 'd', 'b', 'c']);

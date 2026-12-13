@@ -237,8 +237,16 @@ export interface StructuredTimeline {
  * How one item is drawn. A parsed timeline always has `settings` (possibly empty), `timelines` (one untitled timeline when
  * the plugin sent `stages`) and `stages` (every stage of every timeline, in order).
  */
+export interface StructuredTimelinePage {
+  id: string;
+  title: string;
+  settings: number[];
+  stages: string[];
+  presentation: 'timeline' | 'form';
+}
+
 export type StructuredView = { kind: 'form'; sections: StructuredSection[] }
-  | { kind: 'timeline'; stages: StructuredStage[]; settings?: StructuredSection[] | undefined; timelines?: StructuredTimeline[] | undefined };
+  | { kind: 'timeline'; stages: StructuredStage[]; settings?: StructuredSection[] | undefined; timelines?: StructuredTimeline[] | undefined; pages?: StructuredTimelinePage[] | undefined };
 
 export interface StructuredListLayout {
   /** Allow the draft endpoint to scope provider previews to sampled row answers. */
@@ -601,6 +609,39 @@ function checkVariablesList(layout: StructuredListLayout): void {
   }
 }
 
+function timelinePages(raw: unknown, settings: StructuredSection[], stages: StructuredStage[]): StructuredTimelinePage[] {
+  const usedSections = new Set<number>();
+  const usedStages = new Set<string>();
+  const usedIds = new Set<string>();
+  const stagesById = new Map(stages.map(candidate => [candidate.id, candidate]));
+  const pages = list(raw, 'layout.view.pages', STRUCTURED_LIST_LIMITS.sections).map((entry, index): StructuredTimelinePage => {
+    const where = `layout.view.pages[${index}]`;
+    const page = record(entry, where);
+    if (typeof page.id !== 'string' || !KEY.test(page.id) || usedIds.has(page.id)) throw new LayoutError(`${where}.id must be a unique key`);
+    usedIds.add(page.id);
+    const presentation = page.presentation;
+    if (presentation !== 'timeline' && presentation !== 'form') throw new LayoutError(`${where}.presentation must be timeline or form`);
+    const pageSettings = list(page.settings ?? [], `${where}.settings`, settings.length).map(sectionIndex => {
+      if (typeof sectionIndex !== 'number' || !Number.isInteger(sectionIndex) || !settings[sectionIndex] || usedSections.has(sectionIndex)) {
+        throw new LayoutError(`${where}.settings must reference unique settings sections`);
+      }
+      usedSections.add(sectionIndex);
+      return sectionIndex;
+    });
+    const pageStages = list(page.stages ?? [], `${where}.stages`, stages.length).map(stageId => {
+      const match = typeof stageId === 'string' ? stagesById.get(stageId) : undefined;
+      if (!match || usedStages.has(match.id)) throw new LayoutError(`${where}.stages must reference unique stages`);
+      if (presentation === 'form' && match.steps) throw new LayoutError(`${where}.stages cannot include a sequence on a form page`);
+      usedStages.add(match.id);
+      return match.id;
+    });
+    if (!pageSettings.length && !pageStages.length) throw new LayoutError(`${where} must contain settings or stages`);
+    return { id: page.id, title: text(page.title, `${where}.title`), settings: pageSettings, stages: pageStages, presentation };
+  });
+  if (usedSections.size !== settings.length || usedStages.size !== stages.length) throw new LayoutError('Every setting and stage must belong to a page');
+  return pages;
+}
+
 /** Checks a layout against the control's endpoint keys; anything unknown or oversized is refused whole. */
 export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<string>): StructuredListParseResult {
   try {
@@ -635,7 +676,8 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
       ids.add(entry.id);
     }
     checkStepBuiltIns(timelines);
-    const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, ...(value.draftSamples === true ? { draftSamples: true } : {}), item: layoutItem, sections: [], view: { kind: 'timeline', stages, settings, timelines } };
+    const pages = view.pages === undefined ? undefined : timelinePages(view.pages, settings, stages);
+    const layout: StructuredListLayout = { kind: STRUCTURED_LIST_V2_KIND, ...(value.draftSamples === true ? { draftSamples: true } : {}), item: layoutItem, sections: [], view: { kind: 'timeline', stages, settings, timelines, ...(pages ? { pages } : {}) } };
     checkVariablesList(layout);
     return { ok: true, layout };
   } catch (error) {

@@ -64,6 +64,17 @@ describe('text builders know the WhatsApp surface and other plugins’ variables
     expect(short).toContain('{field7}');
   });
 
+  it('renders nested conditions with editable text runs inside both outcomes', () => {
+    const source = '{{#if available(place)}}One {{#if available(start)}}at {start}{{else}}without a time{{/if}}{{else}}No place{{/if}}';
+    const html = render(<ValueTemplateBuilder label="Group name" value={source}
+      variables={[...own, { token: 'start', label: 'Start time', optional: true }]} onChange={() => {}} />);
+    expect(html.match(/<details[^>]+template-condition-block/g)).toHaveLength(2);
+    expect(html).toContain('aria-label="Else"');
+    expect(html).toContain('aria-label="Then"');
+    expect(html).toContain('Edit source');
+    expect(html).not.toContain('template-condition-chip');
+  });
+
   it('counts a plain text setting with its surface', () => {
     const html = renderToStaticMarkup(<SchemaValueInput schema={{ type: 'string' }} ui={{ widget: 'text', helpText: 'Name', textSurface: 'group-name' }}
       value="Welcome" onChange={() => {}} onCommit={() => {}} />);
