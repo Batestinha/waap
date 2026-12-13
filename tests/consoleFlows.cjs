@@ -105,7 +105,8 @@ async function run(browser,width,lang){
       submit:{label:'Publish poll',endpoint:'create',confirm:{title:'Publish to this group?'}}},{type:'text',text:'Previous polls'}]};
     fixtures.agenda = {kind:'console-view.v1',blocks:[{type:'text',text:'Riverside walk · 20 Dec'}]};
   }
-  const page=await browser.newPage();
+  const browserContext=await browser.createBrowserContext();
+  const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
   await page.setViewport({width,height:width<600?800:940});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
@@ -266,7 +267,7 @@ async function run(browser,width,lang){
     await page.waitForSelector('.plugin-config-scope', { visible: true });
     assert.equal(await page.$('.plugin-contribution'),null,'Plugin settings must keep the standard workspace layout');
     assert.deepEqual(errors,[]);
-    await page.close();
+    await browserContext.close();
     console.log('Inline panels verified at', width);
     return;
   }
@@ -431,7 +432,7 @@ async function run(browser,width,lang){
     }
   }
   console.log('Missing', [...missing].join(', '),'requests',writes.map(x=>x.key));
-  await page.close();
+  await browserContext.close();
   assert.deepEqual(errors,[]);
 }
 (async()=>{
