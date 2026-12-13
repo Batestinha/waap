@@ -184,9 +184,16 @@ const accountsData = (() => {
   if (path === '/api/v1/accounts') return ok(accountsData);
   if (path.includes('/notifications')) return ok({ unread: 0, active: 0, actionable: 0, notifications: [] });
   if (path === '/api/v1/scopes/list') return ok([{ id: 'p-walk', name: 'Walking club' }, { id: 'p-quiet', name: 'Quiet helper' }, { id: 'p-trail', name: 'Trail runners' }]);
+  if (path === '/api/v1/scopes/tree') return ok({ roots: [{ id: 'p-walk', name: 'Walking club', kind: 'GROUP', children: [] }] });
+  if (path === '/api/v1/scopes/detail') return ok({ id: 'p-walk', name: 'Walking club', kind: 'GROUP' });
   const action = path.startsWith('/api/v1/operator-console/actions/') ? path.split('/').pop() : null;
   if (action === 'crew.inbox') return ok({ result: inbox(body) });
   if (action === 'chat.serving') return ok({ result: serving(body) });
+  if (action === 'profile.usage') return ok({ result: { botProfileId: 'p-walk', bots: [
+    { bindingId: 'mara', crewId: 'crew-1', name: 'Mara', standing: 'employer', privatePeople: 1,
+      chats: Array.from({ length: 32 }, (_, i) => ({ chatId: `walk-${i + 1}@g.us`, displayName: `Walk group ${i + 1}`,
+        direct: true, derived: false, acts: true })) }
+  ] } });
   if (path === '/api/v1/operator-console/chat-surfaces') return ok(surfaces(u.searchParams.get('chatId') ?? ''));
   if (path === '/api/v1/operator-console/chat-surfaces/draft') return ok(draft(body));
   if (path === '/api/v1/chat/archive/view') return ok({ schemaVersion: 1, html: transcript, total: 3, pageInfo: { nextCursor: null, hasNextPage: false } });
@@ -195,7 +202,8 @@ const accountsData = (() => {
   if (path === '/api/v1/groups/walk-root%40g.us/live') return ok({ status: null, metadata: { displayName: 'Walking club' },
     participants: [], nativeControls: { targetKind: 'community', controls: [], role: { evidence: [] } } });
   if (path.startsWith('/api/v1/groups/') && path.endsWith('/live')) return ok({ status: null, metadata: { displayName: 'Saturday walks', raw: { description: 'Walks every Saturday. Meeting points in the pinned message.' } },
-    participants: Array.from({ length: 88 }, (_, i) => ({ wid: `p${i}@s.whatsapp.net`, isAdmin: i < 3 })), nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
+    participants: Array.from({ length: 88 }, (_, i) => ({ wid: `p${i}@s.whatsapp.net`, identityId: `member-${i}`, isAdmin: i < 3 })),
+    nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
   if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [] });
   if (path === '/api/v1/whatsapp/delivery') return ok([]);
   if (path === '/api/v1/whatsapp/native-capabilities') return ok({ controls: [] });

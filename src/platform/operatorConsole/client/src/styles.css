@@ -4077,8 +4077,29 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-info-value { max-width: 210px; font-size: 13px; }
 .whatsapp-info-chevron { grid-column: 4; }
 .whatsapp-info-footer { margin-top: 24px; }
-.whatsapp-info-detail-header { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.conversation-settings:has(.whatsapp-info-detail-header) { padding-top: 0; }
+.whatsapp-info-detail-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--info-line);
+  background: var(--m-bg);
+}
 .whatsapp-info-detail-header h2 { margin: 0; font-size: 19px; }
+.whatsapp-info-detail-toolbar { flex: 1 1 160px; max-width: 320px; margin-inline-start: auto; }
+.collection-preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 6px;
+}
 .whatsapp-info-editors.ant-collapse { background: transparent; border-color: var(--info-line); }
 .whatsapp-info-editors .ant-collapse-header { align-items: center; }
 .whatsapp-info-editors .ant-collapse-extra { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--m-text-faint); }

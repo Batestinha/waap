@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { CollectionPreview } from '../components/CollectionPreview';
 import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import {
@@ -88,7 +89,6 @@ function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>;
   const phone = useIsPhone();
   const holder = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [shown, setShown] = useState(CARD_PAGE);
   useLayoutEffect(() => {
     const element = holder.current;
     if (!element) return undefined;
@@ -105,18 +105,18 @@ function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>;
     <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />);
   const empty = <Empty description={block.emptyText ?? 'Nothing here yet.'} />;
   return <div ref={holder} className="full-width"><Space direction="vertical" className="full-width">
-    {cards ? <>
-      {block.rows.length === 0 ? empty : null}
-      {block.rows.slice(0, shown).map((row) => <Card key={row.id} size="small">
-        <Descriptions size="small" column={width >= 560 ? 2 : 1} items={block.columns.map((column) => {
-          const value = cellText(row.cells[column.key]);
-          // Short values such as times never break in the middle; long ones wrap inside the card.
-          return { key: column.key, label: column.label, children: <span style={value.length <= 24 ? { whiteSpace: 'nowrap' } : { overflowWrap: 'anywhere' }}>{value}</span> };
-        })} />
-        {row.actions?.length ? <Space wrap style={{ marginTop: 8 }}>{buttons(row)}</Space> : null}
-      </Card>)}
-      {block.rows.length > shown ? <Button onClick={() => setShown(shown + CARD_PAGE)}>Show more ({block.rows.length - shown} left)</Button> : null}
-    </> : <Table size="small" rowKey="id" pagination={block.rows.length > 20 ? { pageSize: 20 } : false} scroll={{ x: true }}
+    {!block.rows.length ? empty : cards ? (
+      <CollectionPreview rows={block.rows} label="results" previewSize={CARD_PAGE} pageSize={CARD_PAGE}>
+        {rows => <Space direction="vertical" className="full-width">{rows.map((row) => <Card key={row.id} size="small">
+          <Descriptions size="small" column={width >= 560 ? 2 : 1} items={block.columns.map((column) => {
+            const value = cellText(row.cells[column.key]);
+            // Short values such as times never break in the middle; long ones wrap inside the card.
+            return { key: column.key, label: column.label, children: <span style={value.length <= 24 ? { whiteSpace: 'nowrap' } : { overflowWrap: 'anywhere' }}>{value}</span> };
+          })} />
+          {row.actions?.length ? <Space wrap style={{ marginTop: 8 }}>{buttons(row)}</Space> : null}
+        </Card>)}</Space>}
+      </CollectionPreview>
+    ) : <Table size="small" rowKey="id" pagination={block.rows.length > CARD_PAGE ? { pageSize: CARD_PAGE } : false} scroll={{ x: true }}
       locale={{ emptyText: empty }} dataSource={block.rows}
       columns={[
         ...block.columns.map((column) => ({ key: column.key, title: <span style={{ whiteSpace: 'nowrap' }}>{column.label}</span>,

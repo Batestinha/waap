@@ -37,8 +37,62 @@ const shots = [
   ['22-native-ui-workspace-from-bubble', '/native-ui?runtimeBindingId=mara&from=bubble', 1440, 900],
   ['23-bubble-window-open-in-native-ui', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.whatsapp-web-overlay-button']],
   ['24-whatsapp-web-tab', '/platform/whatsapp-accounts-providers?account=mara&tab=linked&device=web', 1440, 1100],
-  ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil', 1440, 800]
+  ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil', 1440, 800],
+  ['26-members-desktop', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 1200, 780],
+  ['27-members-phone', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 390, 780],
+  ['28-profile-usage', '/settings/bot-profiles?runtimeBindingId=mara&scopeId=p-walk', 1200, 780]
 ];
+
+async function checkMembers(page) {
+  const memberRows = '.conversation-settings .member-list .m-row';
+  const search = 'input[aria-label="Search members"]';
+  await page.waitForSelector(search, { visible: true });
+  assert.equal((await page.$$(memberRows)).length, 8);
+  await page.click('[aria-label="Browse all 88 members"]');
+  assert.equal((await page.$$(memberRows)).length, 15);
+  await page.$eval('.conversation-settings', pane => { pane.scrollTop = pane.scrollHeight; });
+  const position = await page.$eval('.conversation-settings', pane => {
+    const header = pane.querySelector('.whatsapp-info-detail-header');
+    return {
+      scrollTop: pane.scrollTop,
+      scrollHeight: pane.scrollHeight,
+      clientHeight: pane.clientHeight,
+      headerOffset: header.getBoundingClientRect().top - pane.getBoundingClientRect().top
+    };
+  });
+  assert.ok(position.scrollTop > 50 && Math.abs(position.headerOffset) < 3,
+    'Keep Back to Settings and member search at the top of the scrolling pane ' + JSON.stringify(position));
+  await page.type(search, 'member-87');
+  assert.equal((await page.$$(memberRows)).length, 1, 'Search a member outside the first page');
+  await page.click('.whatsapp-info-detail-toolbar .ant-input-clear-icon');
+  assert.equal((await page.$$(memberRows)).length, 8);
+  await page.click('[aria-label="Browse all 88 members"]');
+  await page.click('[aria-label="Pagination for members"] .ant-pagination-next');
+  assert.match(await page.$eval('.collection-preview-controls [role="status"]', node => node.textContent), /16–30 of 88/);
+  await page.click('[aria-label="Collapse members"]');
+  assert.equal((await page.$$(memberRows)).length, 8);
+  await page.click('[aria-label="Back to Settings"]');
+  await page.waitForSelector('[data-info-page="members"]', { visible: true });
+  await page.click('[data-info-page="members"]');
+}
+
+async function checkProfileUsage(page) {
+  await page.waitForSelector('[role="tab"][id$="-tab-usage"]', { visible: true });
+  await page.click('[role="tab"][id$="-tab-usage"]');
+  const browse = '[aria-label="Browse all 32 chats for Mara"]';
+  const rows = '.profile-usage-bot .ant-list-item';
+  await page.waitForSelector(browse, { visible: true });
+  assert.equal((await page.$$(rows)).length, 4);
+  await page.click(browse);
+  assert.equal((await page.$$(rows)).length, 15);
+  await page.click('[aria-label="Collapse chats for Mara"]');
+  assert.equal((await page.$$(rows)).length, 4);
+  const search = 'input[aria-label="Search chats using this profile"]';
+  await page.type(search, 'walk-32@g.us');
+  assert.deepEqual(await page.$$eval(rows, items => items.map(item => item.textContent)), ['Walk group 32']);
+  await page.click(`.ant-input-affix-wrapper:has(${search}) .ant-input-clear-icon`);
+}
+
 (async () => {
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'], userDataDir: path.join(root, 'profile'),
     ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {}) });
@@ -74,6 +128,8 @@ const shots = [
         await page.waitForSelector('.whatsapp-info-detail-header h2', { visible: true });
         assert.equal(await page.$eval('.whatsapp-info-detail-header h2', heading => heading.textContent), 'Groups');
       }
+      if (name === '26-members-desktop' || name === '27-members-phone') await checkMembers(page);
+      if (name === '28-profile-usage') await checkProfileUsage(page);
       for (const target of click ?? []) {
         // 'text/X' clicks the innermost visible element whose own text is X (menu items, buttons).
         const done = target.startsWith('text/') ? await page.evaluate(label => {
