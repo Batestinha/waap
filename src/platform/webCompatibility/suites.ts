@@ -19,7 +19,7 @@ export const webCompatibilitySuites: Record<string, string[]> = {
   'compact layout': ['--import', 'tsx', 'scripts/test-whatsapp-web-compact.ts'],
   'touch': ['--import', 'tsx', 'scripts/test-whatsapp-web-touch.ts'],
   'files and clipboard': ['--import', 'tsx', 'scripts/test-whatsapp-web-files.ts'],
-  'workspace': ['scripts/test-whatsapp-web-workspace.cjs'],
+  'workspace': ['src/platform/webCompatibility/workspaceBrowser.cjs'],
   'Back navigation': ['scripts/test-whatsapp-web-back.cjs'],
   'keyboard': ['--test', 'scripts/tests/whatsapp-web-keyboard.test.mjs'],
   'authenticated Chromium viewer': ['scripts/run-whatsapp-web-runtime.cjs', '--journey', '--jpeg']
