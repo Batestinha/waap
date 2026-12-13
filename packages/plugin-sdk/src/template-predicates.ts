@@ -7,7 +7,8 @@ export type TemplatePredicate =
   | { kind: 'unavailable'; token: string }
   | { kind: 'compare'; token: string; operator: TemplateComparisonOperator; value: TemplateScalar | TemplateScalar[] }
   | { kind: 'all'; rules: TemplatePredicate[] }
-  | { kind: 'any'; rules: TemplatePredicate[] };
+  | { kind: 'any'; rules: TemplatePredicate[] }
+  | { kind: 'none'; rules: TemplatePredicate[] };
 
 export interface TemplateConditionVariable {
   token: string;
@@ -37,12 +38,13 @@ export function templateComparisonOperators(field: TemplateConditionVariable): T
 }
 
 export function templatePredicateTokens(predicate: TemplatePredicate): string[] {
-  return predicate.kind === 'all' || predicate.kind === 'any'
+  return predicate.kind === 'all' || predicate.kind === 'any' || predicate.kind === 'none'
     ? [...new Set(predicate.rules.flatMap(templatePredicateTokens))]
     : [predicate.token];
 }
 
 export function serializeTemplatePredicate(predicate: TemplatePredicate): string {
+  if (predicate.kind === 'none') return `none(${predicate.rules.map(serializeTemplatePredicate).join(' || ')})`;
   if (predicate.kind === 'all' || predicate.kind === 'any') {
     if (!predicate.rules.length) throw new Error('A condition group needs at least one rule.');
     return `(${predicate.rules.map(serializeTemplatePredicate).join(predicate.kind === 'all' ? ' && ' : ' || ')})`;
@@ -84,6 +86,11 @@ export function parseTemplatePredicate(source: string): TemplatePredicate {
     const first = field();
     if (peek() === '(') {
       take('(');
+      if (first === 'none') {
+        const inner = any(depth + 1);
+        take(')');
+        return { kind: 'none', rules: inner.kind === 'any' ? inner.rules : [inner] };
+      }
       const token = field();
       if (first === 'available' || first === 'unavailable') { take(')'); return { kind: first, token }; }
       const operator = Object.entries(functions).find(([, name]) => name === first)?.[0] as keyof typeof functions | undefined;
@@ -134,7 +141,7 @@ export function validateTemplatePredicateIssues(predicate: TemplatePredicate, fi
   let count = 0;
   const visit = (node: TemplatePredicate, depth: number): TemplatePredicateIssue[] => {
     if (depth > TEMPLATE_EXPRESSION_MAX_DEPTH || ++count > TEMPLATE_EXPRESSION_MAX_RULES) return [{ code: 'too-complex', message: 'Condition is too complex.' }];
-    if (node.kind === 'all' || node.kind === 'any') return node.rules.length ? node.rules.flatMap(rule => visit(rule, depth + 1))
+    if (node.kind === 'all' || node.kind === 'any' || node.kind === 'none') return node.rules.length ? node.rules.flatMap(rule => visit(rule, depth + 1))
       : [{ code: 'empty-group', message: 'A condition group needs at least one rule.' }];
     const field = metadata.get(node.token);
     if (!field) return [{ code: 'unknown-field', token: node.token, message: `Unknown condition field {${node.token}}.` }];
@@ -169,7 +176,11 @@ export function validateTemplatePredicate(predicate: TemplatePredicate, fields: 
 /** A predicate after a rewrite: still a predicate, or a constant once every rule that decided it is gone. */
 export type TemplatePredicateFold = TemplatePredicate | boolean;
 
-function foldGroup(kind: 'all' | 'any', rules: TemplatePredicateFold[]): TemplatePredicateFold {
+function foldGroup(kind: 'all' | 'any' | 'none', rules: TemplatePredicateFold[]): TemplatePredicateFold {
+  if (kind === 'none') {
+    const any = foldGroup('any', rules);
+    return typeof any === 'boolean' ? !any : { kind: 'none', rules: [any] };
+  }
   const decisive = kind === 'all' ? false : true;
   if (rules.some(rule => rule === decisive)) return decisive;
   const kept = rules.filter((rule): rule is TemplatePredicate => typeof rule !== 'boolean');
@@ -183,7 +194,7 @@ function foldGroup(kind: 'all' | 'any', rules: TemplatePredicateFold[]): Templat
  * lists drop v. Groups fold to a constant when their deciding rules are gone.
  */
 export function simplifyTemplatePredicateForRemovedValue(predicate: TemplatePredicate, token: string, value: TemplateScalar): TemplatePredicateFold {
-  if (predicate.kind === 'all' || predicate.kind === 'any') {
+  if (predicate.kind === 'all' || predicate.kind === 'any' || predicate.kind === 'none') {
     return foldGroup(predicate.kind, predicate.rules.map(rule => simplifyTemplatePredicateForRemovedValue(rule, token, value)));
   }
   if (predicate.kind !== 'compare' || predicate.token !== token) return predicate;
@@ -199,7 +210,7 @@ export function simplifyTemplatePredicateForRemovedValue(predicate: TemplatePred
 
 /** The predicate once `token` never has a value (a removed question): every rule reads it as unavailable. */
 export function simplifyTemplatePredicateForMissingToken(predicate: TemplatePredicate, token: string): TemplatePredicateFold {
-  if (predicate.kind === 'all' || predicate.kind === 'any') {
+  if (predicate.kind === 'all' || predicate.kind === 'any' || predicate.kind === 'none') {
     return foldGroup(predicate.kind, predicate.rules.map(rule => simplifyTemplatePredicateForMissingToken(rule, token)));
   }
   if (predicate.token !== token) return predicate;
@@ -209,7 +220,7 @@ export function simplifyTemplatePredicateForMissingToken(predicate: TemplatePred
 /** Whether the predicate compares `token` with `value` anywhere. */
 /** Whether the condition compares `token` with `value`; without a value, whether any rule reads `token` at all. */
 export function templatePredicateUsesValue(predicate: TemplatePredicate, token: string, value?: TemplateScalar): boolean {
-  if (predicate.kind === 'all' || predicate.kind === 'any') return predicate.rules.some(rule => templatePredicateUsesValue(rule, token, value));
+  if (predicate.kind === 'all' || predicate.kind === 'any' || predicate.kind === 'none') return predicate.rules.some(rule => templatePredicateUsesValue(rule, token, value));
   if (predicate.token !== token) return false;
   if (value === undefined) return true;
   return predicate.kind === 'compare' && (Array.isArray(predicate.value) ? predicate.value.includes(value) : predicate.value === value);
@@ -253,6 +264,7 @@ export function evaluateTemplatePredicate(
 ): boolean {
   if (predicate.kind === 'all') return predicate.rules.every(rule => evaluateTemplatePredicate(rule, values, displayValues));
   if (predicate.kind === 'any') return predicate.rules.some(rule => evaluateTemplatePredicate(rule, values, displayValues));
+  if (predicate.kind === 'none') return !predicate.rules.some(rule => evaluateTemplatePredicate(rule, values, displayValues));
   if (predicate.kind === 'legacy-presence') return Object.hasOwn(displayValues, predicate.token) && (displayValues[predicate.token] ?? '').length > 0;
   const actual = Object.hasOwn(values, predicate.token) ? values[predicate.token] : undefined;
   const present = actual !== undefined && actual !== null && actual !== '' && (typeof actual !== 'number' || Number.isFinite(actual));
@@ -282,12 +294,13 @@ export function evaluateTemplatePredicate(
 
 export function renameTemplatePredicate(predicate: TemplatePredicate, oldToken: string, newToken: string): TemplatePredicate {
   if (!tokenPattern.test(newToken)) throw new Error('Invalid condition field.');
-  return predicate.kind === 'all' || predicate.kind === 'any'
+  return predicate.kind === 'all' || predicate.kind === 'any' || predicate.kind === 'none'
     ? { ...predicate, rules: predicate.rules.map(rule => renameTemplatePredicate(rule, oldToken, newToken)) }
     : { ...predicate, token: predicate.token === oldToken ? newToken : predicate.token };
 }
 
 export function describeTemplatePredicate(predicate: TemplatePredicate, fields: readonly TemplateConditionVariable[]): string {
+  if (predicate.kind === 'none') return `None of (${predicate.rules.map(rule => describeTemplatePredicate(rule, fields)).join(' OR ')})`;
   if (predicate.kind === 'all' || predicate.kind === 'any') return `(${predicate.rules.map(rule => describeTemplatePredicate(rule, fields)).join(predicate.kind === 'all' ? ' AND ' : ' OR ')})`;
   const field = fields.find(candidate => candidate.token === predicate.token);
   const label = field?.label ?? predicate.token;

@@ -63,6 +63,8 @@ export interface StructuredField {
   /** `condition` (v2): a condition over the item's variables in the `{{#if …}}` language; '' means always. */
   kind: StructuredFieldKind;
   help?: string | undefined;
+  /** Show the impact and require an explicit save when an existing item's switch changes. */
+  reviewSwitch?: { on: string; off: string } | undefined;
   placeholder?: string | undefined;
   min?: number | undefined;
   max?: number | undefined;
@@ -318,9 +320,14 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
   const f = record(raw, where);
   const kind = f.kind;
   if (typeof kind !== 'string' || !(v2 ? V2_KINDS : KINDS).has(kind)) throw new LayoutError(`${where}.kind is not a known field`);
-  v2Only(v2, f, ['keepWhenHidden', 'rowRole', 'shared', 'variableTypes', 'variablePath'], where);
+  v2Only(v2, f, ['keepWhenHidden', 'rowRole', 'shared', 'variableTypes', 'variablePath', 'reviewSwitch'], where);
   const out: StructuredField = { path: path(f.path, `${where}.path`), label: text(f.label, `${where}.label`), kind: kind as StructuredFieldKind };
   const help = optText(f.help, `${where}.help`); if (help) out.help = help;
+  if (f.reviewSwitch !== undefined) {
+    if (kind !== 'switch' || depth > 1 || f.shared === true) throw new LayoutError(`${where}.reviewSwitch needs a switch on the item`);
+    const review = record(f.reviewSwitch, `${where}.reviewSwitch`);
+    out.reviewSwitch = { on: text(review.on, `${where}.reviewSwitch.on`), off: text(review.off, `${where}.reviewSwitch.off`) };
+  }
   const placeholder = optText(f.placeholder, `${where}.placeholder`); if (placeholder) out.placeholder = placeholder;
   const min = num(f.min, `${where}.min`); if (min !== undefined) out.min = min;
   const max = num(f.max, `${where}.max`); if (max !== undefined) out.max = max;
@@ -880,7 +887,7 @@ export function structuredSequenceStepsStage(layout: StructuredListLayout, listP
 /** Where a steps list keeps its branches: the item's list at `path`, and each row's arm id at `rowPath`. */
 export interface StructuredStepBranches { path: string; rowPath: string }
 /** One path of a branch: taken when the branch's variable holds one of `values`. */
-export interface StructuredBranchArm { id: string; values: TemplateScalar[] }
+export interface StructuredBranchArm { id: string; values: TemplateScalar[]; when?: string | undefined }
 export interface StructuredBranch {
   id: string;
   /** The variable the branch follows; '' while not chosen. */
@@ -906,7 +913,8 @@ export function structuredBranches(raw: unknown): StructuredBranch[] {
     const arms = Array.isArray(b.arms) ? b.arms.flatMap((arm): StructuredBranchArm[] => {
       if (!arm || typeof arm !== 'object' || typeof (arm as Record<string, unknown>).id !== 'string') return [];
       const a = arm as Record<string, unknown>;
-      return [{ id: String(a.id), values: Array.isArray(a.values) ? a.values.filter(scalarValue) : [] }];
+      return [{ id: String(a.id), values: Array.isArray(a.values) ? a.values.filter(scalarValue) : [],
+        ...(typeof a.when === 'string' ? { when: a.when } : {}) }];
     }) : [];
     const otherwise = b.otherwise && typeof b.otherwise === 'object' && typeof (b.otherwise as Record<string, unknown>).id === 'string'
       ? { id: String((b.otherwise as Record<string, unknown>).id) } : undefined;
@@ -950,6 +958,18 @@ const valuesCondition = (token: string, values: readonly TemplateScalar[], negat
  * values): such an arm is never taken.
  */
 export function structuredBranchArmCondition(branch: StructuredBranch, armId: string): string | undefined {
+  if (branch.arms.some(arm => arm.when !== undefined)) {
+    const index = branch.arms.findIndex(arm => arm.id === armId);
+    if (index < 0 && branch.otherwise?.id !== armId) return undefined;
+    const rule = (arm: StructuredBranchArm) => arm.when === undefined
+      ? branch.on && arm.values.length ? valuesCondition(branch.on, arm.values, false) : ''
+      : arm.when.trim();
+    const previous = branch.arms.slice(0, index < 0 ? branch.arms.length : index).map(rule).filter(Boolean);
+    const excluded = previous.length ? `none(${previous.map(source => `(${source})`).join(' || ')})` : '';
+    if (index < 0) return excluded;
+    const own = rule(branch.arms[index]!);
+    return own ? (excluded ? `(${own}) && ${excluded}` : own) : undefined;
+  }
   if (!branch.on) return undefined;
   const arm = branch.arms.find((candidate) => candidate.id === armId);
   if (arm) return arm.values.length ? valuesCondition(branch.on, arm.values, false) : undefined;
