@@ -28,6 +28,8 @@ export interface SelectProps<V = any, O extends object = SelectOption> {
   maxTagCount?: number | "responsive" | undefined;
   optionLabelProp?: string | undefined;
   autoFocus?: boolean | undefined;
+  /** Shown on hover over the field, as antd's title. */
+  title?: string | undefined;
   open?: boolean | undefined;
   getPopupContainer?: ((trigger: HTMLElement) => HTMLElement) | undefined;
   mode?: "multiple" | "tags" | undefined;
@@ -81,7 +83,7 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
   const control = useFormItemControl(props);
   const { value, defaultValue, onChange, mode, showSearch, allowClear, placeholder, disabled, loading, optionFilterProp = "value",
     onSearch, searchValue, maxCount, size, notFoundContent, onOpenChange, onFocus, onBlur, popupMatchSelectWidth = true, popupRender, dropdownRender,
-    tokenSeparators, prefix, status, className, style, id, labelInValue, onSelect, onDeselect, labelRender, suffixIcon, variant, maxTagCount, autoFocus } = control;
+    tokenSeparators, prefix, status, className, style, id, labelInValue, onSelect, onDeselect, labelRender, suffixIcon, variant, maxTagCount, autoFocus, title } = control;
   const options = (control.options ?? []) as readonly SelectOption[];
   const filterOption = control.filterOption as boolean | ((input: string, option?: SelectOption) => boolean) | undefined;
   const optionRender = control.optionRender as ((option: { data: SelectOption; label: React.ReactNode; value: any }, info: { index: number }) => React.ReactNode) | undefined;
@@ -177,6 +179,7 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
       <div
         ref={fieldRef}
         data-ui="select"
+        title={title}
         className={cn("ui-field relative cursor-pointer gap-1 py-1 pe-1", variant === "borderless" && "border-transparent", variant === "filled" && "border-transparent bg-surface-high", className)}
         data-size={fieldSize}
         data-disabled={disabled || undefined}
@@ -202,17 +205,26 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
           <span className="inline-flex h-6 items-center rounded-sm bg-surface-high px-2 text-label-md">+{selectedValues.length - maxTagCount}</span>
         ) : null}
         {searchable ? (
-          <Combobox.Input
-            data-ui="select-input"
-            autoFocus={autoFocus}
-            id={id}
-            aria-label={control["aria-label"]}
-            aria-labelledby={control["aria-labelledby"]}
-            placeholder={selectedValues.length ? (multiple ? "" : textOf(labelFor(selectedValues[0]))) : typeof placeholder === "string" ? placeholder : undefined}
-            className={cn("min-w-16 flex-1 border-0 bg-transparent py-1 text-inherit outline-none", !multiple && selectedValues.length && !shownQuery && "placeholder:text-on-surface")}
-            onFocus={onFocus as React.FocusEventHandler<HTMLInputElement>}
-            onBlur={onBlur as React.FocusEventHandler<HTMLInputElement>}
-          />
+          // A single choice's label stays drawn (any React node, as antd's selection item) under the search text until
+          // something is typed; the placeholder only says what to choose.
+          <span className="relative flex min-w-16 flex-1">
+            {!multiple && selectedValues.length && !shownQuery ? (
+              <span data-ui="select-selection" aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center truncate py-1">
+                {labelRender ? labelRender({ value: selectedValues[0], label: labelFor(selectedValues[0]) }) : labelFor(selectedValues[0])}
+              </span>
+            ) : null}
+            <Combobox.Input
+              data-ui="select-input"
+              autoFocus={autoFocus}
+              id={id}
+              aria-label={control["aria-label"]}
+              aria-labelledby={control["aria-labelledby"]}
+              placeholder={selectedValues.length ? "" : typeof placeholder === "string" ? placeholder : undefined}
+              className="min-w-16 flex-1 border-0 bg-transparent py-1 text-inherit outline-none"
+              onFocus={onFocus as React.FocusEventHandler<HTMLInputElement>}
+              onBlur={onBlur as React.FocusEventHandler<HTMLInputElement>}
+            />
+          </span>
         ) : (
           <Combobox.Trigger
             autoFocus={autoFocus}

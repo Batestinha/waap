@@ -21,6 +21,17 @@ export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElem
   status?: "error" | "warning" | undefined;
   onPressEnter?: ((event: React.KeyboardEvent<HTMLInputElement>) => void) | undefined;
   showCount?: boolean | undefined;
+  count?: TextCount | undefined;
+}
+
+/** antd's count: a limit and how to measure the text (WhatsApp counts code points, not UTF-16 units). */
+export interface TextCount { max?: number | undefined; strategy?: ((text: string) => number) | undefined; show?: boolean | undefined }
+/** "7 / 100" as antd writes it, or null when nothing is to be shown. */
+function countLabel(text: string, showCount: boolean | undefined, count: TextCount | undefined, maxLength: number | undefined): string | null {
+  if (!(showCount || count?.show)) return null;
+  const length = count?.strategy ? count.strategy(text) : text.length;
+  const max = count?.max ?? maxLength;
+  return max === undefined ? String(length) : `${length} / ${max}`;
 }
 
 function setNativeValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -31,7 +42,7 @@ function setNativeValue(input: HTMLInputElement | HTMLTextAreaElement, value: st
 
 const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, ref) {
   const control = useFormItemControl(props);
-  const { size, prefix, suffix, allowClear, addonBefore, addonAfter, status, onPressEnter, onKeyDown, className, style, disabled, showCount, maxLength, ...rest } = control;
+  const { size, prefix, suffix, allowClear, addonBefore, addonAfter, status, onPressEnter, onKeyDown, className, style, disabled, showCount, count, maxLength, ...rest } = control;
   const inner = React.useRef<HTMLInputElement>(null);
   React.useImperativeHandle(ref, () => ({
     focus: () => inner.current?.focus(),
@@ -64,7 +75,8 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
           <X aria-hidden />
         </button>
       ) : null}
-      {showCount && maxLength ? <span className="shrink-0 text-label-sm text-on-surface-variant">{(value ?? "").length}/{maxLength}</span> : null}
+      {countLabel(String(value ?? ""), showCount, count, maxLength) !== null
+        ? <span data-ui="input-count" className="shrink-0 text-label-sm text-on-surface-variant">{countLabel(String(value ?? ""), showCount, count, maxLength)}</span> : null}
       {suffix ? <span className="flex shrink-0 text-on-surface-variant [&_svg]:size-[18px]">{suffix}</span> : null}
     </span>
   );
@@ -82,6 +94,7 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
 export interface TextAreaProps extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, "size"> {
   autoSize?: boolean | { minRows?: number | undefined; maxRows?: number | undefined } | undefined;
   showCount?: boolean | undefined;
+  count?: TextCount | undefined;
   allowClear?: boolean | undefined;
   status?: "error" | "warning" | undefined;
   size?: Size;
@@ -90,7 +103,7 @@ export interface TextAreaProps extends Omit<React.TextareaHTMLAttributes<HTMLTex
 export interface TextAreaRef { focus: () => void; blur: () => void; resizableTextArea: { textArea: HTMLTextAreaElement } | undefined; nativeElement: HTMLTextAreaElement | null }
 const TextArea = React.forwardRef<TextAreaRef, TextAreaProps>(function TextArea(props, ref) {
   const control = useFormItemControl(props);
-  const { autoSize, showCount, allowClear: _clear, status, size, className, style, disabled, rows, ...rest } = control;
+  const { autoSize, showCount, count, allowClear: _clear, status, size, className, style, disabled, rows, ...rest } = control;
   const inner = React.useRef<HTMLTextAreaElement>(null);
   React.useImperativeHandle(ref, () => ({
     focus: () => inner.current?.focus(),
@@ -113,7 +126,8 @@ const TextArea = React.forwardRef<TextAreaRef, TextAreaProps>(function TextArea(
     <span data-ui="textarea" className={cn("ui-field flex-col items-stretch px-0", className)} data-size={fieldSize(size)}
       data-disabled={disabled || undefined} data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined} style={style}>
       <textarea ref={inner} disabled={disabled} rows={autoSize ? min : rows ?? 4} className="resize-y px-3" {...rest} value={value ?? (rest.value === null ? "" : undefined)} />
-      {showCount ? <span className="self-end px-3 pb-1 text-label-sm text-on-surface-variant">{(value ?? "").length}{rest.maxLength ? `/${rest.maxLength}` : ""}</span> : null}
+      {countLabel(String(value ?? ""), showCount, count, rest.maxLength) !== null
+        ? <span data-ui="input-count" className="self-end px-3 pb-1 text-label-sm text-on-surface-variant">{countLabel(String(value ?? ""), showCount, count, rest.maxLength)}</span> : null}
     </span>
   );
 });

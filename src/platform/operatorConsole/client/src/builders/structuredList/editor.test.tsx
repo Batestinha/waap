@@ -416,7 +416,7 @@ describe('built-in steps among the questions (Core API 0.3.82)', async () => {
     // "Add question" sits after the last question; "here" wherever else a question may go, never after the summary.
     expect(html.match(/Add question here/gu)).toHaveLength(6);
     expect(html.match(/>Add question</gu)).toHaveLength(1);
-    expect(html).toMatch(/Add question<\/span><\/button>[\s\S]*Summary to confirm/u);
+    expect(html).toMatch(/Add question<\/button>[\s\S]*Summary to confirm/u);
   });
 
   it('moves steps with arrows on their cards in the list (USER 12-10), not in the editing panel', () => {
@@ -433,9 +433,11 @@ describe('built-in steps among the questions (Core API 0.3.82)', async () => {
     const lengthSelected = draw(item(), { stage: 'length' });
     expect(lengthSelected.slice(lengthSelected.indexOf('structured-timeline-editor'))).not.toContain('aria-label="Move');
     // The first entry can't go up; a question just above the summary can't go below it.
-    expect(html).toMatch(/aria-label="Move question 1 up"[^>]*disabled/u);
-    expect(html).toMatch(/aria-label="Move question 4 down"[^>]*disabled/u);
-    expect(html).not.toMatch(/aria-label="Move question 4 up"[^>]*disabled/u);
+    // One button tag, whatever the order of its attributes.
+    const disabledButton = (label: string) => new RegExp(`<button(?=[^>]*aria-label="${label}")(?=[^>]*\\sdisabled="")[^>]*>`, 'u');
+    expect(html).toMatch(disabledButton('Move question 1 up'));
+    expect(html).toMatch(disabledButton('Move question 4 down'));
+    expect(html).not.toMatch(disabledButton('Move question 4 up'));
   });
 
   it("shows a question's answer variable at the top of its editor and on its card (USER 12-10)", () => {

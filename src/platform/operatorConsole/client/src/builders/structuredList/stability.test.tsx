@@ -97,8 +97,9 @@ describe('late field data (draftCapabilities)', () => {
     expect(waiting).toMatch(/contentEditable="false"/u);
     expect(fresh).toMatch(/contentEditable="true"/u);
     // Its variables can't be inserted while held.
-    expect(waiting).toMatch(/guided-token-button" disabled=""><span>Nível\?/u);
-    expect(fresh).not.toMatch(/guided-token-button" disabled=""/u);
+    // The token button, disabled, still shows its label (one tag, whatever the order of its attributes).
+    expect(waiting).toMatch(/<button(?=[^>]*\sdisabled="")(?=[^>]*guided-token-button)[^>]*>(<span>)?Nível\?/u);
+    expect(fresh).not.toMatch(/<button(?=[^>]*\sdisabled="")(?=[^>]*guided-token-button)[^>]*>/u);
   });
 });
 
