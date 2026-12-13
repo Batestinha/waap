@@ -280,9 +280,10 @@ describe('operator console', () => {
     expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups', navHidden: true });
     expect(settingsPages.find(page => page.id === 'chat-archive')).toMatchObject({
       routeAliases: expect.arrayContaining([{ path: '/bot/people/groups' }]),
-      rendererOptions: { conversationPanels: expect.arrayContaining([
-        { id: 'scope', label: 'Bot Profile', targets: ['group', 'community'] }
-      ]) }
+      rendererOptions: { conversationPanels: [
+        { id: 'chat', label: 'Chat', targets: ['personal', 'group', 'community'] },
+        { id: 'settings', label: 'Settings', targets: ['personal', 'group', 'community'] }
+      ] }
     });
     expect(settingsPages.find(page => page.id === 'archive-settings')).toMatchObject({ rendererOptions: { archiveView: 'policy' } });
     expect(settingsPages.find(page => page.id === 'archive-management')).toMatchObject({
@@ -340,8 +341,12 @@ describe('operator console', () => {
       contextPicker: 'account'
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([]);
-    const workspaces = [...new Set(manifest.modules.flatMap(module => module.pages).map(page => page.workspace?.label))];
-    expect(workspaces.sort()).toEqual(['Accounts & devices','Bots','Chats','Installation','Native UI','Operations','Plugins']);
+    const workspaces = manifest.modules.flatMap(module => module.pages)
+      .flatMap(page => !page.navHidden && page.workspace ? [page.workspace] : [])
+      .sort((a, b) => a.order - b.order);
+    expect([...new Set(workspaces.map(group => group.label))]).toEqual([
+      'Chats', 'Bots', 'Plugins', 'Accounts & Devices', 'Native UI', 'Platform', 'Operations'
+    ]);
     expect(manifest.modules.flatMap(module => module.pages).filter(page => page.navParentId)).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
@@ -369,14 +374,14 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'official.community-permanent-member-tag.applyScope' })
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-accounts-providers')).toMatchObject({
-      title: 'Accounts & devices',
+      title: 'Accounts & Devices',
       navHidden: false,
       accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' },
       apiPath: '/api/v1/accounts',
       renderer: 'whatsAppAccountsProviders',
       rendererOptions: { mode: 'sessions' },
       path: '/platform/whatsapp-accounts-providers',
-      workspace: {label:'Accounts & devices'},
+      workspace: {label:'Accounts & Devices'},
       defaultPage:false,
       refreshIntervalMs: 5000
     });

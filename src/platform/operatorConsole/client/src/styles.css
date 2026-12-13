@@ -4219,6 +4219,37 @@ button.m-row-main { cursor:pointer; }
 .operator-sections-sider .operator-brand { min-height: 76px; padding-inline: 20px; letter-spacing: -.025em; }
 .operator-sections-sider .operator-nav-menu { padding-inline: 6px; }
 .operator-nav-menu .ant-menu-item.ant-menu-item-selected { background: var(--m-accent-soft); color: var(--m-accent); box-shadow: inset 3px 0 var(--m-accent); }
+
+.workspace-reorder.ant-btn {
+  display: flex;
+  width: calc(100% - 20px);
+  margin: 12px 10px;
+  min-height: 44px;
+  color: var(--m-text-soft);
+}
+.workspace-order-list { padding: 0; margin: 0; list-style: none; }
+.workspace-order-list li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  border-bottom: 1px solid var(--m-border);
+  background: var(--m-surface);
+}
+.workspace-order-list li > span { flex: 1; }
+.workspace-order-list li > button { width: 42px; height: 44px; flex-shrink: 0; }
+.workspace-order-list li > button:first-child {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--m-text-soft);
+  cursor: grab;
+  touch-action: none;
+}
+.workspace-order-list li > button:first-child:active { cursor: grabbing; }
+.workspace-order-footer { display: flex; justify-content: space-between; align-items: center; }
+
 .operator-header { padding-block: 14px; align-items: center; }
 .top-context { display: grid; align-content: center; gap: 2px; min-width: 0; }
 .top-context-workspace { color: var(--m-text-soft); font-size: 12px; line-height: 1.35; font-weight: 500; }

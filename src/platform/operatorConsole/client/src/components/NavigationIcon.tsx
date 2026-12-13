@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
+import HubIcon from '@mui/icons-material/Hub';
 import DevicesIcon from '@mui/icons-material/Devices';
 import PeopleIcon from '@mui/icons-material/People';
 import ExtensionIcon from '@mui/icons-material/Extension';
-import { Activity, Bot, Code2, Database, Home, Package, Server, MessageCircle, Settings } from 'lucide-react';
+import { Activity, Bot, Code2, Database, Home, Package, Server, MessageCircle } from 'lucide-react';
 import type { OperatorConsoleNavIcon } from '../types';
 import { WhatsAppIcon } from './WabpMark';
 import { AccountQrIcon, TransportProvidersIcon, WhatsAppQrIcon } from './AccountConnectionIcons';
@@ -17,7 +18,8 @@ export function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
     case 'extension': return <ExtensionIcon sx={{fontSize:19}}/>;
     case 'activity': return <Activity size={18}/>;
     case 'messages': return <MessageCircle size={18} />;
-    case 'settings': return <Settings size={18} />;
+    // The existing settings navigation token identifies the Platform workspace.
+    case 'settings': return <HubIcon sx={{fontSize:20}}/>;
     case 'home':
       return <Home size={16} />;
     case 'runtime':
