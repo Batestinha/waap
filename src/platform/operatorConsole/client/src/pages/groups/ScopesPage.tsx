@@ -96,9 +96,9 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
             <DetailHeader
               onBack={phone ? () => setSelectedScopeId(null) : undefined}
               backLabel="Back to Bot Profiles"
-              leading={<RowIcon><Settings size={18} /></RowIcon>}
-              title={scopeLabel(selectedScope) || 'Bot Profile'}
-              subtitle={scopeKindLabel(selectedScope.kind)}
+              leading={<span className="profile-avatar" aria-hidden="true">{profileInitials(stringValue(selectedScope.name, 'Bot Profile'))}</span>}
+              title={stringValue(selectedScope.name) || 'Bot Profile'}
+              subtitle={selectedScopeKind === 'GLOBAL' ? 'Account defaults' : profileSentence(selectedScope)}
               actions={<Space size={4} wrap>
                 <Button icon={<Pencil size={15} />} disabled={!selectedScopeIsRenamable} onClick={() => setScopeActionDrawer('rename')} aria-label="Rename"><span className="m-label">Rename</span></Button>
                 <Button icon={<Copy size={15} />} disabled={selectedScopeKind === 'GLOBAL'} onClick={() => setScopeActionDrawer('duplicate')} aria-label="Duplicate"><span className="m-label">Duplicate</span></Button>
@@ -604,11 +604,16 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   return (
     <div className="scope-summary-panel">
+      <p className="profile-summary">{(() => {
+        const on = instances.filter(instance => instance.enabled === true).length;
+        const groups = asArray(props.scope.groups).length;
+        const packs = asArray(props.scope.languagePacks).length;
+        return `${groups ? `Shapes the bot in ${countLabel(groups, 'group')}` : 'Not used in any group yet'}, with ${on ? countLabel(on, 'plugin') + ' turned on' : 'no plugins turned on'}${packs ? ` and ${countLabel(packs, 'language pack')}` : ''}.`;
+      })()}</p>
       <FactList facts={[
-        { label: 'Groups', value: String(asArray(props.scope.groups).length) },
-        { label: 'Plugins on', value: `${instances.filter(instance => instance.enabled === true).length} of ${instances.length}` },
-
-        { label: 'Language packs', value: String(asArray(props.scope.languagePacks).length) },
+        { label: 'Groups', value: String(asArray(props.scope.groups).length), technical: true },
+        { label: 'Plugins on', value: `${instances.filter(instance => instance.enabled === true).length} of ${instances.length}`, technical: true },
+        { label: 'Language packs', value: String(asArray(props.scope.languagePacks).length), technical: true },
         { label: 'Bot Profile ID', value: null, copy: stringValue(props.scope.id), technical: true }
       ]} />
     </div>
@@ -625,13 +630,14 @@ function ScopePluginPanel(props: {
   const scopeId = stringValue(props.scope.id);
   if (props.scope.kind === 'GLOBAL') return <Alert type="info" message="Choose a Bot Profile to enable and configure plugins." />;
   const normalizedQuery = query.trim().toLowerCase();
-  const visiblePluginRows = normalizedQuery
+  const isOn = (plugin: JsonRecord) => instances.some(candidate => stringValue(candidate.pluginId) === stringValue(plugin.pluginId) && candidate.enabled === true);
+  const visiblePluginRows = (normalizedQuery
     ? pluginRows.filter((plugin) => [
       stringValue(plugin.pluginId),
       stringValue(plugin.name),
       stringValue(plugin.description)
     ].join(' ').toLowerCase().includes(normalizedQuery))
-    : pluginRows;
+    : pluginRows).slice().sort((a, b) => Number(isOn(b)) - Number(isOn(a)));
   return (
     <Space direction="vertical" size="middle" className="full-width">
       {pluginRows.length >= 8 ? (
@@ -651,18 +657,17 @@ function ScopePluginPanel(props: {
           const quotaRows = pluginQuotaRows(props.scope, pluginId);
           return (
             <EntityRow key={pluginId || index} className="scope-plugin-row"
-              leading={<RowIcon tone={enabled ? 'neutral' : 'warning'}><Puzzle size={17} /></RowIcon>}
+              leading={<span className={enabled ? 'profile-plugin-icon is-on' : 'profile-plugin-icon'} aria-hidden="true"><Puzzle size={17} /></span>}
               title={pluginName}
               subtitle={stringValue(plugin.description, 'Settings and tools for this Bot Profile.')}
-              meta={<StatusLabel tone={enabled ? 'ok' : 'neutral'}>{enabled ? 'On' : 'Off'}</StatusLabel>}
-              trailing={<Space size={4} wrap>
+              trailing={<Space size={4} wrap className="profile-plugin-controls">
                 {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
                 {pluginId && scopeId && !plugin.removalPending && <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId}
                   pluginName={pluginName} profileName={stringValue(props.scope.name, 'this profile')}
                   active={enabled} runAction={props.runAction} />}
-                {props.settingsPaths.includes(pluginSettingsPath(pluginId)) && <Button size="small" icon={<Settings size={14} />} disabled={!pluginId || !scopeId}
-                  href={withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId })}
-                >Settings</Button>}
+                {props.settingsPaths.includes(pluginSettingsPath(pluginId)) && <Button size="small" type="text" icon={<Settings size={16} />} disabled={!pluginId || !scopeId}
+                  aria-label={`${pluginName} settings`} title="Settings"
+                  href={withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId })} />}
               </Space>}
             />
           );
@@ -943,10 +948,11 @@ function ScopeHierarchyTitle(props: { scope: JsonRecord; selected: boolean }): R
   return (
     <div className={['scope-hierarchy-row', props.selected ? 'selected' : ''].filter(Boolean).join(' ')}>
       <div className="scope-hierarchy-row-main">
+        <span className="profile-avatar is-small" aria-hidden="true">{profileInitials(stringValue(props.scope.name, 'Bot Profile'))}</span>
         <Typography.Text strong>{stringValue(props.scope.name, scopeId || 'Bot Profile')}</Typography.Text>
-        <Tag>{scopeKindLabel(props.scope.kind)}</Tag>
+        {props.scope.kind === 'GLOBAL' ? <Tag>{scopeKindLabel(props.scope.kind)}</Tag> : null}
       </div>
-      <Typography.Text type="secondary" className="scope-hierarchy-row-meta">{meta.join(' / ')}</Typography.Text>
+      <Typography.Text type="secondary" className="scope-hierarchy-row-meta">{meta.join(' · ')}</Typography.Text>
     </div>
   );
 }
@@ -1059,4 +1065,16 @@ function uniqueByLocale(values: Array<{ locale: string; label: string }>): Array
     seen.add(value.locale);
     return true;
   });
+}
+
+function profileInitials(name: string): string {
+  const words = name.replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  return ((words[0]?.[0] ?? '') + (words.length > 1 ? words.at(-1)![0] : (words[0]?.[1] ?? ''))).toUpperCase() || 'BP';
+}
+
+/** A Bot Profile introduced as an identity (USER 12-14): what it shapes, not its kind and ID. */
+function profileSentence(scope: JsonRecord): string {
+  const groups = scopeGroupCount(scope);
+  const plugins = numberValue(scope.pluginCount, asArray(scope.pluginInstances).filter(instance => asRecord(instance).enabled === true).length);
+  return [groups ? `Used in ${countLabel(groups, 'group')}` : 'Not used yet', plugins ? `${countLabel(plugins, 'plugin')} on` : ''].filter(Boolean).join(' · ');
 }
