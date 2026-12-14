@@ -126,13 +126,13 @@ export function ChatList(props: {
     <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={<>
-        {kirigami ? null : <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>}
+        {phone ? null : <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>}
         <Input.Search aria-label="Search chats and people" allowClear placeholder="Search chats, people or groups" value={props.query}
           onChange={event => props.onQuery(event.target.value)} />
       </>}
       chips={{ value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
       sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
-      toolbar={kirigami ? undefined : phone ? trigger : <Popover trigger="click" placement="bottom" open={props.filtersOpen}
+      toolbar={kirigami ? undefined : phone ? <>{trigger}{props.actions}</> : <Popover trigger="click" placement="bottom" open={props.filtersOpen}
         onOpenChange={props.onFiltersOpen} content={filterPanel} title="Filters">{trigger}</Popover>}
       count={props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined}
       rowAside={presence}

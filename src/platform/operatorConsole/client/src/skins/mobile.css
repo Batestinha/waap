@@ -30,7 +30,6 @@
   /* Chat rows: name, last message and time; exceptional states stay, routine detail goes. */
   .conversation-rail .chat-row-size, .conversation-rail .chat-row-role, .conversation-rail .chat-row-bots,
   .conversation-rail .chat-row-tag.is-test, .conversation-rail .chat-row-tag.is-plugin, .conversation-rail .chat-row-tag.is-neutral { display: none !important; }
-  .conversation-rail .chat-list-preview-meta > :not(time):not(:last-child) { display: none; }
   .conversation-rail .chat-community > .chat-row { box-shadow: none; }
   .conversation-rail .chat-community-children { margin-left: 16px; }
   .conversation-rail .chat-community-children::before, .conversation-rail .chat-community-children .chat-row::before { content: none; display: none; }
