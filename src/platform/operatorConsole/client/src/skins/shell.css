@@ -181,3 +181,5 @@
 [data-skin="m3"] .conversation-rail .chat-list-preview-meta time { top: 14px; right: 16px; }
 .scope-hierarchy-row-meta { padding-left: 36px; }
 [data-skin="breeze"] .scope-hierarchy-row-meta { padding-left: 30px; }
+[data-skin="breeze"] .conversation-rail .chat-list-preview-meta time { right: 14px; }
+[data-skin="breeze"] .conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-row-heading { padding-right: 8.25rem; }
