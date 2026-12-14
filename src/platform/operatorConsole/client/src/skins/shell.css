@@ -172,14 +172,23 @@
 [data-skin="breeze"] .object-event-kind { text-transform: none; letter-spacing: 0; }
 [data-skin="breeze"] .object-event-title { font-size: 15px; }
 
-/* Chats read as an inbox (USER 12-14): the time sits beside the name; the message count stays in the chat's details. */
+/* Chats read as an inbox (USER 12-14): the time sits on the row (beside the name on phones, where routine tags are
+   hidden; at the end of the message line on desktop, where the name shares its line with bots and counts). The message
+   count stays in the chat's details. */
 .conversation-rail .chat-row-main { position: relative; }
 .conversation-rail .chat-list-preview-meta { display: contents; }
 .conversation-rail .chat-list-preview-meta > :not(time) { display: none; }
-.conversation-rail .chat-list-preview-meta time { position: absolute; top: 10px; right: 12px; font-size: 12px; line-height: 16px; color: var(--m-text-soft); white-space: nowrap; }
-.conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-row-heading { padding-right: 7.5rem; }
-[data-skin="m3"] .conversation-rail .chat-list-preview-meta time { top: 14px; right: 16px; }
+.conversation-rail .chat-list-preview-meta time { position: absolute; bottom: 8px; right: 12px; font-size: 12px; line-height: 16px; color: var(--m-text-soft); white-space: nowrap; }
+.conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-list-preview-excerpt { padding-right: 7rem; }
+@media (max-width: 760px) {
+  .conversation-rail .chat-list-preview-meta time { top: 10px; bottom: auto; }
+  .conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-list-preview-excerpt { padding-right: 0; }
+  .conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-row-heading { padding-right: 7.5rem; }
+  [data-skin="m3"] .conversation-rail .chat-list-preview-meta time { top: 14px; right: 16px; }
+}
 .scope-hierarchy-row-meta { padding-left: 36px; }
 [data-skin="breeze"] .scope-hierarchy-row-meta { padding-left: 30px; }
-[data-skin="breeze"] .conversation-rail .chat-list-preview-meta time { right: 14px; }
-[data-skin="breeze"] .conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-row-heading { padding-right: 8.25rem; }
+@media (max-width: 760px) {
+  [data-skin="breeze"] .conversation-rail .chat-list-preview-meta time { right: 14px; }
+  [data-skin="breeze"] .conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-row-heading { padding-right: 8.25rem; }
+}
