@@ -30,7 +30,7 @@ describe('archive membership', () => {
     expect(await h.read(['member'], 'unit')).toEqual(new Set(['own', 'shared', 'private']));
     expect(h.db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'unit' }) }));
     expect(h.db.groupRegistry.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ runtimeBindingId: 'binding', standsAside: false, enrollmentStatus: 'ENROLLED' })
+      where: expect.objectContaining({ runtimeBindingId: 'binding', standsAside: false, enrollmentStatus: { in: ['ENROLLED', 'LEFT'] } })
     }));
   });
 
@@ -54,6 +54,21 @@ describe('archive membership', () => {
         { chatId: 'own', member: true, hidden: null }
       ])
     );
+  });
+
+  it('offers retired subgroups as nonmember evidence, visible unless last seen hidden (12-14)', async () => {
+    const retired = (chatId: string, hidden: boolean | null) => ({ ...group(chatId, true, hidden), enrollmentStatus: 'LEFT',
+      participantSyncStatus: 'failed', communityMetadata: { isHidden: hidden, visibilityObservedAt: null } });
+    const h = fixture([group('own', true), retired('ended', null), retired('ended-visible', false), retired('ended-hidden', true)] as never);
+    expect(await h.read(['member'])).toEqual(new Set(['own', 'ended', 'ended-visible']));
+    expect(h.query).toHaveBeenCalledWith(provider.pluginId, 'archive', 'unit', expect.arrayContaining([
+      { chatId: 'ended', member: false, hidden: false },
+      { chatId: 'ended-hidden', member: false, hidden: true }
+    ]));
+    // Retired subgroups alone never make someone a member of the unit.
+    const alone = fixture([retired('ended', null)] as never);
+    expect(await alone.read(['member'])).toEqual(new Set());
+    expect(alone.query).not.toHaveBeenCalled();
   });
 
   it('honors provider exclusions, including for previously visible groups', async () => {
