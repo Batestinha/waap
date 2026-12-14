@@ -79,8 +79,8 @@ export interface TagProps extends React.HTMLAttributes<HTMLSpanElement> {
   bordered?: boolean | undefined;
 }
 
-/** materialcn badge look: 8 px corners, outlined, a tinted container when coloured. Colour names map onto the palette's status roles. */
-export function Tag({ color, icon, closable, closeIcon, onClose, bordered = true, className, style, children, ...rest }: TagProps) {
+/** materialcn badge look: 8 px corners, a tonal container (tinted when coloured). Colour names map onto the palette's status roles. */
+export function Tag({ color, icon, closable, closeIcon, onClose, bordered: _bordered, className, style, children, ...rest }: TagProps) {
   const [closed, setClosed] = React.useState(false);
   if (closed) return null;
   const tint = color ? tagColors[color] ?? color : undefined;
@@ -90,10 +90,10 @@ export function Tag({ color, icon, closable, closeIcon, onClose, bordered = true
       data-color={color}
       className={cn(
         // materialcn badge: 32 px, 8 px corners, label-large; outlined when plain, a tinted container when coloured.
-        "inline-flex h-8 max-w-full items-center gap-2 rounded-sm px-3 align-middle text-label-lg font-medium whitespace-nowrap",
-        "[&_svg[width='24']]:size-[18px]",
-        bordered && !tint ? "border border-outline-variant" : "border border-transparent",
-        !tint && "text-on-surface-variant",
+        // USER 12-14: tonal, not outlined: rows of outlined tags read as table cells.
+        "inline-flex h-7 max-w-full items-center gap-1.5 rounded-sm px-2.5 align-middle text-label-md font-medium whitespace-nowrap",
+        "[&_svg[width='24']]:size-4",
+        !tint && "bg-surface-high text-on-surface-variant",
         className,
       )}
       style={tint ? { color: tint, background: `color-mix(in srgb, ${tint} 16%, var(--ui-surface))`, ...style } : style}
@@ -249,7 +249,8 @@ export function Badge({ count, overflowCount = 99, showZero, dot, status, text, 
     <span
       data-ui="badge-count"
       className={cn(
-        "inline-flex items-center justify-center rounded-full font-medium text-on-primary",
+        // A custom colour is a neutral pill (e.g. the chat list's muted counts): surface text reads on it in both schemes.
+        "inline-flex items-center justify-center rounded-full font-medium", color ? "text-on-surface" : "text-on-primary",
         dot ? "size-1.5" : size === "small" ? "h-4 min-w-4 px-1 text-label-sm" : "h-4 min-w-4 px-1 text-label-sm",
         children !== undefined && "absolute -end-1 -top-1",
       )}

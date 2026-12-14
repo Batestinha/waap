@@ -274,7 +274,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     value={sendAs} onChange={setSendAs} popupMatchSelectWidth={false}
     options={senders.map(bot => ({ value: bot.bindingId, label: `${bot.name}${bot.standing === 'employer' ? ' · employer' : ''}` }))} /> : <strong>{senderName}</strong>;
 
-  return <><ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={340} storageKey="wabp-conversation-list-width">
+  return <><ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={380} storageKey="wabp-conversation-list-width">
     <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
