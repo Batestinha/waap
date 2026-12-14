@@ -82,6 +82,13 @@ const start = async () => {
         if(path === '/api/v1/permissions') return affirmative;
         if(path.includes('/actions/subowner.')) return {result:[]};
         if(path === '/api/v1/scopes/list') return [scope];
+        if(path === '/api/v1/operator-console/actions/crew.overview') return {result:{
+          crews:[{id:'fixture-crew',employerBindingId:bot.runtimeBindingId,
+            employer:{id:bot.runtimeBindingId,displayName:bot.label,linked:true,desiredRunning:true},
+            workers:[{bindingId:'fixture-worker',binding:{id:'fixture-worker',displayName:'Birch',linked:false,desiredRunning:true},
+              readiness:{groups:{gaps:[]}}}]}],
+          available:[{id:'fixture-solo',displayName:'Cedar',linked:true,desiredRunning:false}]
+        }};
         if(path === '/api/v1/operator-console/actions/crew.inbox') return { result: {
           crewId: bot.runtimeBindingId, bots: [{ bindingId: bot.runtimeBindingId, name: bot.label, standing: 'solo' }],
           items: [{ type: 'chat', chat }, { type: 'chat', chat: groupChat }], total: 2, nextCursor: null,
@@ -248,7 +255,14 @@ const start = async () => {
         await page.waitForFunction(() => document.querySelectorAll('.member-list .m-row').length === 1);
         assert.match(await page.$eval('.member-list .m-row-subtitle', el => el.textContent), /Admin/);
         assert.equal(await page.$('.member-list button.m-row-main'), null);
-        console.log(`${skin} at ${width}px: accounts, inventories, chat details and group member directory passed`);
+
+        await go('/bot/crews');
+        await wait('.roster-identities', 'Cedar');
+        await click('.roster-identities button', 'Birch + Giz.ela');
+        await wait('.roster-identities', 'Link required');
+        assert.match(await page.$eval('.roster-identities', el => el.textContent), /Giz\.ela.*Employer/);
+        assert.equal(await page.$$eval('.roster-identities [aria-label^="Remove "]', buttons => buttons.length), 2);
+        console.log(`${skin} at ${width}px: accounts, inventories, chat details, group members and Roster passed`);
       } catch(err) { console.error('Fixture at',new URL(page.url()).pathname, JSON.stringify((await page.$eval('body',e=>e.innerText)).slice(0,1600)),errors,requests.map(r=>r.method+' '+r.path).slice(-20)); throw err; }
       await page.close();
     }

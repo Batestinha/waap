@@ -3642,6 +3642,8 @@ button.m-row-main { cursor:pointer; }
 .operator-sections-sider .operator-brand { justify-content: flex-start; gap: .75rem; }
 
 .bot-roster-workspace { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.5rem; align-items: start; }
+.roster-identities .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
+[data-skin="breeze"] .roster-identities .m-row-main { min-height: 48px; }
 .crew-chat-open { color: inherit; background: transparent; padding: 0; border: 0; text-align: left; font: inherit; font-weight: 600; cursor: pointer; }
 
 .crew-filters, .crew-chats-list { min-width: 0; max-width: 100%; }
