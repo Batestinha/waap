@@ -260,3 +260,6 @@
   [data-skin="breeze"] .ui-menu-item { min-height: 36px; }
   [data-skin="breeze"] [data-ui="segmented"] > button { min-height: 36px; }
 }
+
+/* Count badges on the negative colour: Breeze Dark's #da4453 under white text is 4.15:1, so the pill goes a shade darker. */
+[data-skin="breeze"][data-theme="dark"] [data-ui="badge-count"][style*="--ui-error"] { background: color-mix(in srgb, var(--ui-error) 80%, #000) !important; }
