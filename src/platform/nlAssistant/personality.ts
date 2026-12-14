@@ -11,7 +11,11 @@ export type LocalTerm = z.infer<typeof customSchema>;
 export const learningModes = ['REVIEW', 'ACTIVE', 'PAUSED'] as const;
 export type LearningMode = typeof learningModes[number];
 export interface PersonalityKey { botIdentityId: string; scopeId: string }
-export interface PersonalityAddress extends PersonalityKey { groupWid: string }
+/**
+ * scopeId is the plugin's scope (its unit's id); profileId the Bot Profile this bot links in the chat, which keys the
+ * personality rows (12-14). They are the same for a unit made from a release-A profile; absent, profileId is scopeId.
+ */
+export interface PersonalityAddress extends PersonalityKey { groupWid: string; profileId?: string | undefined }
 export interface PersonalityTicket { id: string; generation: number }
 export interface PracticeSummary { practice: string; people: number; days: number; score: number; span: number }
 export interface PersonalityProfile { moves: PersonalityMove[]; terms: LocalTerm[] }

@@ -766,7 +766,7 @@ async function main(): Promise<void> {
         sent.action.chatId;
       const ticket = sent.action.assistantPersonalityTicket;
       if (ticket && chatId === sent.groupWid && chatId === sourceMessage.chatId) {
-        const address = assistantPersonality.address(sent.scopeId, chatId);
+        const address = await assistantPersonality.address(sent.scopeId, chatId);
         if (address) await assistantPersonality.sent(address, ticket, messageId, sent.action.text).catch(error =>
           logger.warn({ error }, 'Could not record assistant personality reply'));
       }

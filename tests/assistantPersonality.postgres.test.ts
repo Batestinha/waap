@@ -43,6 +43,8 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const store = fresh();
     async function group(chat: string, scopeId?: string) {
       const scope = scopeId ?? (await db.botProfile.create({ data: { kind: 'GROUP_BUNDLE', name: chat, whatsAppAccountId: account.id } })).id;
+      // A plugin's scope id is its unit's: a unit made from a release-A profile shares the profile's id (12-14).
+      if (!scopeId) await db.unit.create({ data: { id: scope, kind: 'GROUP', name: chat, whatsAppAccountId: account.id } });
       const groupWid = chat + '@g.us';
       const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: groupWid, displayName: chat, enrollmentStatus: 'ENROLLED' } });
       const link = await db.chatProfile.create({ data: { botProfileId: scope, groupId: group.id } });
@@ -211,6 +213,35 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await store.configure(a, 'ACTIVE');
     await store.reflect(a, jobs[3], async () => { throw new Error('stale generation'); });
     expect((await store.groupProfile(a))!.summary).toEqual([]);
+  });
+
+  it('keeps a unit\'s personality under the profile this bot links in its chats (12-14)', async () => {
+    const first = await identity(), second = await identity();
+    // The profile has its own id; the plugin names the unit, whose id is no profile's.
+    const { a, group } = await first.group('unit-room');
+    const unit = await db.unit.create({ data: { kind: 'GROUP', name: 'Unit room', whatsAppAccountId: first.accountId } });
+    await db.unitChat.upsert({ where: { chatId: a.groupWid }, update: { unitId: unit.id },
+      create: { unitId: unit.id, chatId: a.groupWid, origin: 'ROOT' } });
+    const elsewhere = await first.group('unit-elsewhere');
+    const member = await first.member(group, unit.id);
+    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: a.scopeId, enabled: true,
+      configJson: { replyStyle: { tone: 'professional', emoji: 'off', warmth: 'default' } } } });
+    const address = await first.store.address(unit.id, a.groupWid);
+    expect(address).toEqual({ botIdentityId: first.bot, scopeId: unit.id, profileId: a.scopeId, groupWid: a.groupWid });
+    // Same-id scope (a unit made from a release-A profile) resolves to itself; chats outside the unit and other bots to none.
+    expect((await first.store.address(a.scopeId, a.groupWid))?.profileId).toBe(a.scopeId);
+    expect(await first.store.address(unit.id, elsewhere.a.groupWid)).toBeUndefined();
+    expect(await second.store.address(unit.id, a.groupWid)).toBeUndefined();
+    const style = { tone: 'professional', emoji: 'off' };
+    expect(await first.store.replyStyle(unit.id, first.bot, { groupWid: a.groupWid })).toEqual(style);
+    expect(await first.store.replyStyle(unit.id, first.bot, { memberIdentityId: member.identityId })).toEqual(style);
+    expect(await first.store.replyStyle(unit.id, first.bot, { groupWid: elsewhere.a.groupWid })).toBeUndefined();
+    // Learning modes are kept for the profile, read back through the unit in the room and in a member PM.
+    expect(await first.store.configure(address!, 'ACTIVE')).toBe(true);
+    expect(await db.assistantScopePersonality.findMany({ where: { botIdentityId: first.bot }, select: { scopeId: true, mode: true } }))
+      .toEqual([{ scopeId: a.scopeId, mode: 'ACTIVE' }]);
+    expect(await first.store.groupProfile(address!)).toMatchObject({ mode: 'ACTIVE' });
+    expect(await first.store.memberProfile(unit.id, member.identityId, first.bot)).toMatchObject({ mode: 'ACTIVE' });
   });
 
   it('reads the same reply style in enrolled rooms and scoped PMs independently of learning', async () => {

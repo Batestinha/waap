@@ -75,7 +75,7 @@ export type AssistantQuotaCheckResult =
     };
 
 export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
-  private readonly fallbackWhatsAppAccountId: string;
+  private readonly whatsAppAccountId: string;
   private readonly runtimeBindingId: string;
 
   constructor(
@@ -83,13 +83,15 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
     whatsAppAccountId?: string | undefined,
     runtimeBindingId?: string | undefined
   ) {
-    this.fallbackWhatsAppAccountId = resolveWhatsAppAccountId(whatsAppAccountId);
-    this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId, this.fallbackWhatsAppAccountId) || this.fallbackWhatsAppAccountId;
+    this.whatsAppAccountId = resolveWhatsAppAccountId(whatsAppAccountId);
+    this.runtimeBindingId = resolveRuntimeBindingId(runtimeBindingId, this.whatsAppAccountId) || this.whatsAppAccountId;
   }
 
   async reserve(input: AssistantQuotaReservationInput): Promise<AssistantQuotaReservation> {
-    const whatsAppAccountId = await this.resolveQuotaWhatsAppAccountId(input.scopeId);
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, whatsAppAccountId);
+    // 12-14: the binding is this bot's, so it is ensured under this bot's own account. It used to take the account
+    // of the profile named by the scope id: a crew bot answering under another bot's profile would have moved its own
+    // binding and session to that account (and a unit id names no profile at all).
+    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     const actorIdentityId = requiredIdentityId(input.actorIdentityId);
     const dimensions = assistantQuotaDimensions(input.scopeId, input.quota, input.now);
 
@@ -145,14 +147,6 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
       }
       throw error;
     }
-  }
-
-  private async resolveQuotaWhatsAppAccountId(scopeId: string): Promise<string> {
-    const scope = await this.db.botProfile.findUnique({
-      where: { id: scopeId },
-      select: { whatsAppAccountId: true }
-    });
-    return scope?.whatsAppAccountId ?? this.fallbackWhatsAppAccountId;
   }
 }
 
