@@ -47,7 +47,7 @@ export async function personalizeReply(input: ReplyInput): Promise<{ text: strin
   const original = { text: input.result.text };
   const { store, botIdentityId, scopeId, audience } = input;
   if (!store || !botIdentityId || !eligibleReply(input.result)) return original;
-  const address = 'groupWid' in audience ? store.address(scopeId, audience.groupWid, botIdentityId) : undefined;
+  const address = 'groupWid' in audience ? await store.address(scopeId, audience.groupWid, botIdentityId) : undefined;
   const read = () => 'memberIdentityId' in audience ? store.memberProfile(scopeId, audience.memberIdentityId, botIdentityId)
     : address ? store.groupProfile(address) : undefined;
   try {

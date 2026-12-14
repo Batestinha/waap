@@ -32,7 +32,7 @@ export function createAssistantHooks(
     async onPluginJob(event) {
       const store = context.assistantPersonality;
       if (event.jobName !== personalityReflectionJob || !store || !event.groupWid) return;
-      const address = store.address(event.scopeId, event.groupWid);
+      const address = await store.address(event.scopeId, event.groupWid);
       const config = parseAssistantConfig(await context.configFor(event.scopeId));
       if (!address || !config.enabled) return;
       await store.reflect(address, event.payload, async input =>
@@ -44,7 +44,7 @@ export function createAssistantHooks(
       const enqueue = context.enqueuePluginJob;
       if (config.enabled && store && enqueue && event.botIdentityId && event.groupWid && !event.isCommandLike
         && !event.message.fromMe && (event.message.replyTo || event.message.reaction)) {
-        const address = store.address(event.scopeId, event.groupWid, event.botIdentityId);
+        const address = await store.address(event.scopeId, event.groupWid, event.botIdentityId);
         if (address) await store.observe(address, event.actorIdentityId, event.message, enqueue)
           .catch(error => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not queue assistant feedback'));
       }
