@@ -37,6 +37,8 @@ const chat = {
   lastMessageAt: null, messageCount: 0, former: false, fixture: false, ignored: false, dismantled: false,
   bots: [{ bindingId: bot.runtimeBindingId, present: true, acts: true }]
 };
+const group = { id: 'walkers@g.us', chatId: 'walkers@g.us', displayName: 'Walking club', enrollmentStatus: 'ACTIVE' };
+const groupChat = { ...chat, id: group.chatId, title: group.displayName, kind: 'group' };
 const start = async () => {
   const browser = await puppeteer.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium-browser', headless:true,
     args:['--disable-dev-shm-usage','--disable-background-networking','--disable-extensions','--no-sandbox'] });
@@ -82,8 +84,8 @@ const start = async () => {
         if(path === '/api/v1/scopes/list') return [scope];
         if(path === '/api/v1/operator-console/actions/crew.inbox') return { result: {
           crewId: bot.runtimeBindingId, bots: [{ bindingId: bot.runtimeBindingId, name: bot.label, standing: 'solo' }],
-          items: [{ type: 'chat', chat }], total: 1, nextCursor: null,
-          counts: { people: 1, communities: 0, groups: 0, fixtures: 0, former: 0 }
+          items: [{ type: 'chat', chat }, { type: 'chat', chat: groupChat }], total: 2, nextCursor: null,
+          counts: { people: 1, communities: 0, groups: 1, fixtures: 0, former: 0 }
         } };
         if(path === '/api/v1/operator-console/actions/chat.serving') return {result:{crews:[],chatId:chat.id,kind:'person'}};
         if(path === '/api/v1/whatsapp/contacts') return {rows:[]};
@@ -93,6 +95,15 @@ const start = async () => {
         if(path === '/api/v1/whatsapp/delivery') return [];
         if(path === '/api/v1/whatsapp/native-capabilities') return {controls:[]};
         if(path === '/api/v1/whatsapp/capabilities') return {canSend:true,refreshIntervalMs:0,mentionOptions:[],messageKinds:['text']};
+        if(path === '/api/v1/groups/tree') return {ok:true,groups:[group],communities:[],standaloneGroups:[group],orphanChildGroups:[],bindings:[],selectedBinding:null};
+        if(path === '/api/v1/groups/' + encodeURIComponent(group.chatId) + '/live') return {
+          status:group, metadata:{displayName:group.displayName}, nativeControls:{targetKind:'standalone',role:{},controls:[]},
+          participants:[
+            {wid:'12025550122@s.whatsapp.net',identityId:'zed',displayName:'Zed',isBot:false,isAdmin:true},
+            {wid:'12025550121@s.whatsapp.net',identityId:'ana',displayName:'Ana',isBot:false,isAdmin:false}
+          ]
+        };
+        if(path === '/api/v1/whatsapp/native-controls') return {controls:[]};
         if(path === '/api/v1/operator-console/chat-surfaces') return {
           chatId: chat.id, runtimeBindingId: bot.runtimeBindingId, panels: [],
           settingsSections: [
@@ -229,7 +240,15 @@ const start = async () => {
         await page.click('button[aria-label="Back to Settings"]');
         await wait(infoRow, 'Contact details');
         assert.equal(new URL(page.url()).searchParams.get('info'), null);
-        console.log(`${skin} at ${width}px: accounts, device and number inventory, and chat details passed`);
+
+        await go('/chats?' + new URLSearchParams({chatId:group.chatId,panel:'settings',info:'members'}));
+        await wait('.member-list .m-row', 'Zed');
+        assert.deepEqual(await page.$$eval('.member-list .m-row-heading strong', names => names.map(name => name.textContent)), ['Ana', 'Zed']);
+        await page.type('input[aria-label="Search members"]', 'zed');
+        await page.waitForFunction(() => document.querySelectorAll('.member-list .m-row').length === 1);
+        assert.match(await page.$eval('.member-list .m-row-subtitle', el => el.textContent), /Admin/);
+        assert.equal(await page.$('.member-list button.m-row-main'), null);
+        console.log(`${skin} at ${width}px: accounts, inventories, chat details and group member directory passed`);
       } catch(err) { console.error('Fixture at',new URL(page.url()).pathname, JSON.stringify((await page.$eval('body',e=>e.innerText)).slice(0,1600)),errors,requests.map(r=>r.method+' '+r.path).slice(-20)); throw err; }
       await page.close();
     }

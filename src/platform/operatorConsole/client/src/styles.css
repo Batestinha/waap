@@ -3985,6 +3985,7 @@ button.conversation-preview-message {
 
 .chat-panel-list { display:grid; gap:8px; margin-block:12px; }
 .conversation-settings .member-list > div:has(.chat-panel-list) { padding-bottom: 8px; }
+.conversation-settings .member-list .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
 
 /* Keep editing actions attached to the focused text, even inside long branches. */
 .template-variable-chip { cursor: pointer; }
