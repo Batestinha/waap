@@ -179,3 +179,5 @@
 .conversation-rail .chat-list-preview-meta time { position: absolute; top: 10px; right: 12px; font-size: 12px; line-height: 16px; color: var(--m-text-soft); white-space: nowrap; }
 .conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-row-heading { padding-right: 7.5rem; }
 [data-skin="m3"] .conversation-rail .chat-list-preview-meta time { top: 14px; right: 16px; }
+.scope-hierarchy-row-meta { padding-left: 36px; }
+[data-skin="breeze"] .scope-hierarchy-row-meta { padding-left: 30px; }

@@ -1072,9 +1072,8 @@ function profileInitials(name: string): string {
   return ((words[0]?.[0] ?? '') + (words.length > 1 ? words.at(-1)![0] : (words[0]?.[1] ?? ''))).toUpperCase() || 'BP';
 }
 
-/** A Bot Profile introduced as an identity (USER 12-14): what it shapes, not its kind and ID. */
+/** A Bot Profile introduced as an identity (USER 12-14): where it is used, not its kind and ID (plugins are in the sentence below). */
 function profileSentence(scope: JsonRecord): string {
   const groups = scopeGroupCount(scope);
-  const plugins = numberValue(scope.pluginCount, asArray(scope.pluginInstances).filter(instance => asRecord(instance).enabled === true).length);
-  return [groups ? `Used in ${countLabel(groups, 'group')}` : 'Not used yet', plugins ? `${countLabel(plugins, 'plugin')} on` : ''].filter(Boolean).join(' · ');
+  return groups ? `Used in ${countLabel(groups, 'group')}` : 'Not used in any group yet';
 }

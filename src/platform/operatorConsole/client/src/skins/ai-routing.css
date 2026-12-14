@@ -111,7 +111,6 @@
 [data-skin="m3"] .ai-service-name { font-size: 16px; line-height: 24px; font-weight: 400; letter-spacing: .5px; }
 [data-skin="m3"] .ai-service-identity, [data-skin="m3"] .ai-service-attention { font-size: 14px; line-height: 20px; letter-spacing: .25px; }
 [data-skin="m3"] .ai-service-state { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: .5px; }
-[data-skin="m3"] .ai-service[data-attention="error"] { background: color-mix(in srgb, var(--m-critical) 10%, var(--ui-surface-container-high)); }
 [data-skin="m3"] .ai-settings-heading { font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: .15px; }
 [data-skin="m3"] .ai-settings-help, [data-skin="m3"] .ai-settings-row { font-size: 14px; line-height: 20px; }
 [data-skin="m3"] .ai-settings-row { min-height: 56px; }
