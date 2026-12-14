@@ -125,6 +125,8 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       await db.botProfile.create({
         data: { id: scopeId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: scopeId }
       });
+      // A plugin's scope id is its unit's (flow sessions reference Unit since 12-14); the account's deletion removes it.
+      await db.unit.create({ data: { id: scopeId, kind: 'GROUP', name: scopeId, whatsAppAccountId: binding } });
       for (const [id, address] of [
         [binding, chat],
         [binding + '-child', child]
