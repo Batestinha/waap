@@ -167,6 +167,8 @@ const start = async () => {
         assert(!requests.some(r=>r.path.includes('/whatsapp-web/viewers')||r.path.includes('/whatsapp-sessions/')||r.path.includes('workspace-link')||r.method!=='GET'));
         await openAccount();
         await wait(connectionLink, 'Registered');
+        assert.equal(await page.$$eval('.m-detail-back', buttons => buttons.length), 1);
+        assert.equal(await page.$('.operator-header button[aria-label^="Back to"]'), null);
         const connections = await page.$$eval(connectionLink, links => links.map(link => link.textContent));
         assert.equal(connections.length, 4);
         assert(connections[0].includes('Dovecote'));

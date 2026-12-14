@@ -83,7 +83,9 @@ export function OperatorLayout(props: {
     if (settings) { fallback.set('tab', 'tools'); if (params.has('scopeId')) fallback.set('scopeId', params.get('scopeId')!); parent = settings.path + '?' + fallback; }
   } else if (activePage?.rendererOptions?.accountSetting && accounts.settingsPage) parent = accounts.settingsPage.path + '?' + fallback;
   else if (activePage && ['unitId','scopeId','chatId','person'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
-  const back = origin || parent;
+  const accountDetailHasBack = activePage?.renderer === 'whatsAppAccountsProviders' && selected &&
+    ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
+  const back = accountDetailHasBack ? '' : origin || parent;
   const backLabel = props.pages.find(page => page.path === back.split('?')[0])?.navLabel ?? 'previous page';
   const focus = useRef(new Map<string, string>());
   const positions = useRef(new Map<string, number>());
