@@ -5,8 +5,9 @@
  * 5 px on views and 8 px on windows, 13 px text, compact controls (26-34 px), hover and focus turn the frame the
  * highlight colour, selection is a highlight tint, tabs carry a 3 px highlight bar. No motion, as in the Material skin.
  *
- * Breeze roles on the palette: window = surface, view = surface-container, header/button = surface-container-high,
- * frame = outline, soft frame = outline-variant, highlight = primary.
+ * Breeze roles on the palette: view = surface, button = surface-container-high, header = --ui-header-colour (the app
+ * palette's, else surface-container-high), frame = outline, soft frame = outline-variant, highlight = --ui-highlight
+ * (the app palette's Breeze highlight, else primary). --ui-primary stays the text accent (links), legible on the view.
  */
 :root[data-skin="breeze"] {
   --m3-shape-xs: 3px;
@@ -48,23 +49,20 @@
   --ui-control-height: 26px;
   --ui-frame: var(--ui-outline);
   --ui-frame-soft: var(--ui-outline-variant);
-  --ui-header: var(--ui-surface-container-high);
-  --ui-view: var(--ui-surface-container);
-  --ui-highlight-tint: color-mix(in srgb, var(--ui-primary) 18%, transparent);
+  --ui-header: var(--ui-header-colour, var(--ui-surface-container-high));
+  --ui-view: var(--ui-surface);
+  --ui-highlight-tint: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 18%, transparent);
   --ui-breeze-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
   --ui-button: var(--ui-surface-container-high);
+  --ui-view-alt: var(--ui-surface-container);
   font-size: 13px;
 }
-/* Light: Breeze draws buttons and views brighter than the window. */
-:root[data-skin="breeze"][data-theme="light"] {
-  --ui-button: var(--ui-surface);
-  --ui-view: var(--ui-surface);
-  --ui-breeze-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
-}
+/* Light: shadows are lighter. */
+:root[data-skin="breeze"][data-theme="light"] { --ui-breeze-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
 
 /* State layers: Breeze tints hover with the highlight, not with the content colour. */
-[data-skin="breeze"] .ui-state:hover:not(:disabled, [data-disabled])::before { background: var(--ui-primary); opacity: 0.1; }
-[data-skin="breeze"] .ui-state:active:not(:disabled, [data-disabled])::before { background: var(--ui-primary); opacity: 0.18; }
+[data-skin="breeze"] .ui-state:hover:not(:disabled, [data-disabled])::before { background: var(--ui-highlight, var(--ui-primary)); opacity: 0.1; }
+[data-skin="breeze"] .ui-state:active:not(:disabled, [data-disabled])::before { background: var(--ui-highlight, var(--ui-primary)); opacity: 0.18; }
 
 /* Push buttons: framed, button colour, 30 px, 3 px corners; hover and focus frame in the highlight. */
 [data-skin="breeze"] [data-ui="button"] {
@@ -83,17 +81,19 @@
   letter-spacing: 0;
 }
 [data-skin="breeze"] [data-ui="button"]:hover:not(:disabled, [aria-disabled="true"]),
-[data-skin="breeze"] [data-ui="button"]:focus-visible { border-color: var(--ui-primary); }
+[data-skin="breeze"] [data-ui="button"]:focus-visible { border-color: var(--ui-highlight, var(--ui-primary)); }
 [data-skin="breeze"] [data-ui="button"][data-icon-only] { width: 30px; min-width: 30px; padding: 0; }
 [data-skin="breeze"] [data-ui="button"] svg[width="24"] { width: 16px; height: 16px; }
 /* The default action: highlight frame and a highlight tint. */
 [data-skin="breeze"] [data-ui="button"][data-type="primary"] {
-  border-color: var(--ui-primary);
-  background: color-mix(in srgb, var(--ui-primary) 22%, var(--ui-button));
+  border-color: var(--ui-highlight, var(--ui-primary));
+  background: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 22%, var(--ui-button));
   color: var(--ui-on-surface);
 }
 [data-skin="breeze"] [data-ui="button"][data-type="tonal"] { background: var(--ui-highlight-tint); }
-[data-skin="breeze"] [data-ui="button"][data-danger] { border-color: var(--ui-error); color: var(--ui-error); }
+[data-skin="breeze"] [data-ui="button"][data-danger] {
+  border-color: var(--ui-error); color: color-mix(in srgb, var(--ui-error) 70%, var(--ui-on-surface));
+}
 [data-skin="breeze"] [data-ui="button"][data-type="primary"][data-danger] {
   background: color-mix(in srgb, var(--ui-error) 20%, var(--ui-button));
   color: var(--ui-on-surface);
@@ -127,8 +127,8 @@
 [data-skin="breeze"] .ui-field[data-size="small"] { min-height: 26px; padding-inline: 6px; font-size: 13px; }
 [data-skin="breeze"] .ui-field[data-size="large"] { min-height: 34px; }
 [data-skin="breeze"] .ui-field:not([data-floating]):not([data-size="large"]) { min-height: 30px; }
-[data-skin="breeze"] .ui-field:hover:not([data-disabled]) { border-color: var(--ui-primary); }
-[data-skin="breeze"] .ui-field:focus-within { border-color: var(--ui-primary); box-shadow: none; }
+[data-skin="breeze"] .ui-field:hover:not([data-disabled]) { border-color: var(--ui-highlight, var(--ui-primary)); }
+[data-skin="breeze"] .ui-field:focus-within { border-color: var(--ui-highlight, var(--ui-primary)); box-shadow: none; }
 [data-skin="breeze"] .ui-field[data-invalid]:focus-within { box-shadow: none; }
 [data-skin="breeze"] .ui-field > input,
 [data-skin="breeze"] .ui-field > textarea { padding-block: 4px; }
@@ -162,7 +162,7 @@
 [data-skin="breeze"] .ui-menu { padding-block: 4px; }
 [data-skin="breeze"] .ui-menu-item { min-height: 26px; padding-inline: 8px; gap: 8px; font-size: 13px; line-height: 18px; }
 [data-skin="breeze"] .ui-menu-item[data-highlighted] { background: var(--ui-highlight-tint); }
-[data-skin="breeze"] .ui-menu-item[data-selected] { background: var(--ui-primary); color: var(--ui-on-primary); }
+[data-skin="breeze"] .ui-menu-item[data-selected] { background: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 30%, transparent); color: var(--ui-on-surface); }
 [data-skin="breeze"] [data-ui="tooltip"] {
   border: 1px solid var(--ui-frame);
   border-radius: 3px;
@@ -174,7 +174,7 @@
 /* Tabs: tab text in the window text colour, the current tab carries a 3 px highlight bar. */
 [data-skin="breeze"] [data-ui="tab"] { height: 32px; padding-inline: 12px; font-size: 13px; font-weight: 400; color: var(--ui-on-surface); }
 [data-skin="breeze"] [data-ui="tab"][aria-selected="true"] { color: var(--ui-on-surface); }
-[data-skin="breeze"] [data-ui="tab"][aria-selected="true"]::after { inset-inline: 0; height: 3px; border-radius: 0; background: var(--ui-primary); }
+[data-skin="breeze"] [data-ui="tab"][aria-selected="true"]::after { inset-inline: 0; height: 3px; border-radius: 0; background: var(--ui-highlight, var(--ui-primary)); }
 [data-skin="breeze"] [data-ui="tabs"] [role="tablist"] { border-bottom: 1px solid var(--ui-frame-soft); }
 
 /* Check boxes 3 px squares; radio buttons and switches stay round, as Breeze draws them. */
@@ -191,7 +191,7 @@
 /* Segmented controls: a framed button row, the current one highlight-tinted, no check mark. */
 [data-skin="breeze"] [data-ui="segmented"] { border-color: var(--ui-frame); border-radius: 3px; background: var(--ui-button); }
 [data-skin="breeze"] [data-ui="segmented"] > button { height: 28px; min-height: 28px; font-size: 13px; font-weight: 400; border-color: var(--ui-frame); }
-[data-skin="breeze"] [data-ui="segmented"] > button[data-selected] { background: var(--ui-highlight-tint); box-shadow: inset 0 0 0 1px var(--ui-primary); }
+[data-skin="breeze"] [data-ui="segmented"] > button[data-selected] { background: var(--ui-highlight-tint); box-shadow: inset 0 0 0 1px var(--ui-highlight, var(--ui-primary)); }
 [data-skin="breeze"] [data-ui="segmented-check"] { display: none; }
 [data-skin="breeze"] [data-ui="radio-button"] { height: 30px; border-color: var(--ui-frame); font-size: 13px; }
 [data-skin="breeze"] [data-ui="radio-button"]:first-child { border-start-start-radius: 3px; border-end-start-radius: 3px; }
@@ -209,6 +209,40 @@
 }
 [data-skin="breeze"] [data-ui="descriptions-label"] { font-size: 12px; }
 [data-skin="breeze"] [data-ui="alert"] { border: 1px solid currentColor; border-radius: 3px; }
+
+/* Item views (Dolphin, System Settings lists): one framed view, rows on it, soft divider lines, alternating rows, a
+   highlight tint on hover and a stronger one with a highlight frame on selection. No separate tiles. */
+[data-skin="breeze"] [data-ui="list"] > ul:has(> [data-ui="list-item"]) {
+  gap: 0; overflow: hidden; border: 1px solid var(--ui-frame-soft); border-radius: 3px; background: var(--ui-view);
+}
+[data-skin="breeze"] [data-ui="list-item"] {
+  min-height: 34px; padding: 4px 10px; gap: 10px; border-radius: 0; background: transparent;
+  --ui-field-notch: var(--ui-view);
+}
+[data-skin="breeze"] [data-ui="list-item"] + [data-ui="list-item"] { border-top: 1px solid var(--ui-frame-soft); }
+[data-skin="breeze"] [data-ui="list-item"]:nth-child(even) { background: var(--ui-view-alt, var(--ui-surface-container)); }
+[data-skin="breeze"] [data-ui="list-item"]:hover { background: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 12%, var(--ui-view)); }
+[data-skin="breeze"] [data-ui="list-item"][aria-selected="true"],
+[data-skin="breeze"] [data-ui="list-item"][data-selected] {
+  background: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 26%, var(--ui-view));
+  box-shadow: inset 0 0 0 1px var(--ui-highlight, var(--ui-primary));
+}
+[data-skin="breeze"] [data-ui="list-item-meta"] { gap: 10px; }
+[data-skin="breeze"] [data-ui="list-item-meta"] .text-body-lg { font-size: 13px; line-height: 18px; }
+[data-skin="breeze"] [data-ui="list-item-meta"] .text-body-md { font-size: 12px; line-height: 16px; }
+[data-skin="breeze"] [data-ui="list"] > div:first-child:not(:only-child) { font-size: 13px; font-weight: 600; }
+/* Tables: header row in the header colour, alternating rows, 3 px frame. */
+[data-skin="breeze"] [data-ui="table"] > div { border-color: var(--ui-frame-soft); border-radius: 3px; background: var(--ui-view); }
+[data-skin="breeze"] [data-ui="table"] thead { background: var(--ui-header); }
+[data-skin="breeze"] [data-ui="table"] th { font-size: 12px; font-weight: 600; color: var(--ui-on-surface); }
+[data-skin="breeze"] [data-ui="table"] tbody tr:nth-child(even) { background: var(--ui-view-alt, var(--ui-surface-container)); }
+[data-skin="breeze"] [data-ui="table"] td,
+[data-skin="breeze"] [data-ui="table"] th { padding-block: 5px; }
+/* Empty views: a grey icon and a line of text, no tonal badge. */
+[data-skin="breeze"] [data-ui="empty"] { gap: 4px; font-size: 13px; }
+[data-skin="breeze"] [data-ui="progress"] { --ui-progress-track: var(--ui-frame-soft); }
+/* Scroll bars: thin, a groove that shows on hover, the handle in the highlight while dragged. */
+[data-skin="breeze"] * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ui-on-surface) 35%, transparent) transparent; }
 
 /* Windows: dialogs and drawers with 8 px corners, a header strip and a framed edge. */
 [data-skin="breeze"] [data-ui="modal"] { border: 1px solid var(--ui-frame); border-radius: 8px; background: var(--ui-surface); box-shadow: 0 4px 16px rgb(0 0 0 / 0.3); }

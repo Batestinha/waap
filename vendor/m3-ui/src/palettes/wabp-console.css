@@ -22,4 +22,6 @@
   --ui-info: var(--m-info, #74a9ff);
   --ui-hover: var(--m-hover, #1c3027);
   --ui-selected: var(--m-selected, #254336);
+  --ui-highlight: var(--m-highlight, var(--m-accent, #58c59d));
+  --ui-header-colour: var(--m-header, var(--m-raised, #1c2e25));
 }

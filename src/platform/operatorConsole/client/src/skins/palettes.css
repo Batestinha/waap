@@ -1,0 +1,238 @@
+/*
+ * Console palettes per skin and theme (USER 12-14: no palette constraint on the skins; each skin looks like what it
+ * emulates). Four looks, each sets the same core roles; everything else in the console derives from them.
+ *
+ *   Material: a Material 3 tonal scheme (SchemeTonalSpot, @material/material-color-utilities) seeded from the
+ *             console green #58c59d, in its light and dark variants. Roles map 1:1: page = surface, panels =
+ *             surface containers, selection = secondary container, accent = primary.
+ *   Breeze:   KDE Breeze / Breeze Dark (Plasma 6 colour schemes): window, view, alternate view, button, header, frame,
+ *             highlight #3daee9, link, positive/neutral/negative. --m-highlight carries the Breeze highlight; --m-accent
+ *             carries what is drawn as text (links, current items), so text keeps 4.5:1 on the view.
+ *
+ * Specificity: :root[data-skin][data-theme] (0,3,0) beats styles.css :root (0,1,0); the boot script in index.html always
+ * sets both attributes before first paint.
+ */
+
+/* Material 3, dark (tonal spot, seed #58c59d). */
+:root[data-skin="m3"][data-theme="dark"] {
+  color-scheme: dark;
+  --m-ink: #ffffff;
+  --m-bg: #0f1512;
+  --m-surface: #171d1a;
+  --m-surface-2: #1b211e;
+  --m-surface-3: #131916;
+  --m-raised: #252b28;
+  --m-hover: color-mix(in srgb, #dee4df 8%, #1b211e);
+  --m-selected: #354b41;
+  --m-accent: #8bd6b6;
+  --m-highlight: #8bd6b6;
+  --m-on-accent: #003828;
+  --m-accent-soft: #00513b;
+  --m-on-accent-soft: #a6f2d1;
+  --m-border: #404944;
+  --m-border-strong: #89938d;
+  --m-border-raised: #404944;
+  --m-divider: #2c3430;
+  --m-text: #dee4df;
+  --m-text-soft: #bfc9c2;
+  --m-text-muted: #bfc9c2;
+  --m-text-faint: #a3ada6;
+  --m-ok: #8bd6b6;
+  --m-warning: #f2bf48;
+  --m-critical: #ffb4ab;
+  --m-info: #a6cce0;
+  --m-branch-2: #c9b3ff;
+  --m-branch-3: #ffafd0;
+}
+
+/* Material 3, light (tonal spot, seed #58c59d). */
+:root[data-skin="m3"][data-theme="light"] {
+  color-scheme: light;
+  --m-ink: #000000;
+  --m-bg: #f5fbf5;
+  --m-surface: #eff5f0;
+  --m-surface-2: #eaefea;
+  --m-surface-3: #ffffff;
+  --m-raised: #e4eae4;
+  --m-hover: color-mix(in srgb, #171d1a 8%, #eaefea);
+  --m-selected: #cfe9da;
+  --m-accent: #1b6b51;
+  --m-highlight: #1b6b51;
+  --m-on-accent: #ffffff;
+  --m-accent-soft: #a6f2d1;
+  --m-on-accent-soft: #00513b;
+  --m-border: #bfc9c2;
+  --m-border-strong: #707974;
+  --m-border-raised: #bfc9c2;
+  --m-divider: #d6dcd7;
+  --m-text: #171d1a;
+  --m-text-soft: #404944;
+  --m-text-muted: #404944;
+  --m-text-faint: #56605a;
+  --m-ok: #1b6b51;
+  --m-warning: #7a5900;
+  --m-critical: #ba1a1a;
+  --m-info: #3e6374;
+  --m-branch-2: #6b4fb8;
+  --m-branch-3: #a3346d;
+}
+
+/* Breeze Dark (Plasma 6): window #202326, view #141618, alternate #1d1f22, button #292c30, header #2e3338. */
+:root[data-skin="breeze"][data-theme="dark"] {
+  color-scheme: dark;
+  --m-ink: #ffffff;
+  --m-bg: #202326;
+  --m-surface: #141618;
+  --m-surface-2: #1d1f22;
+  --m-surface-3: #141618;
+  --m-raised: #292c30;
+  --m-hover: color-mix(in srgb, #3daee9 14%, #141618);
+  --m-selected: color-mix(in srgb, #3daee9 30%, #141618);
+  --m-accent: #3daee9;
+  --m-highlight: #3daee9;
+  --m-on-accent: #fcfcfc;
+  --m-accent-soft: color-mix(in srgb, #3daee9 22%, #141618);
+  --m-on-accent-soft: #fcfcfc;
+  --m-border: #383c40;
+  --m-border-strong: #4d5257;
+  --m-border-raised: #4d5257;
+  --m-divider: #2a2e32;
+  --m-text: #fcfcfc;
+  --m-text-soft: #a1a9b1;
+  --m-text-muted: #a1a9b1;
+  --m-text-faint: #8f989f;
+  --m-ok: #27ae60;
+  --m-warning: #f67400;
+  --m-critical: #da4453;
+  --m-info: #1d99f3;
+  --m-header: #2e3338;
+  --m-branch-2: #9b59b6;
+  --m-branch-3: #e93a9a;
+}
+
+/* Breeze (light, Plasma 6): window #eff0f1, view #ffffff, alternate #f7f7f7, button #fcfcfc, header #dee0e2. */
+:root[data-skin="breeze"][data-theme="light"] {
+  color-scheme: light;
+  --m-ink: #000000;
+  --m-bg: #eff0f1;
+  --m-surface: #ffffff;
+  --m-surface-2: #f7f7f7;
+  --m-surface-3: #ffffff;
+  --m-raised: #fcfcfc;
+  --m-hover: color-mix(in srgb, #3daee9 12%, #ffffff);
+  --m-selected: color-mix(in srgb, #3daee9 24%, #ffffff);
+  --m-accent: #1e6fa5;
+  --m-highlight: #3daee9;
+  --m-on-accent: #ffffff;
+  --m-accent-soft: color-mix(in srgb, #3daee9 18%, #ffffff);
+  --m-on-accent-soft: #232629;
+  --m-border: #d4d6d8;
+  --m-border-strong: #bcbebf;
+  --m-border-raised: #bcbebf;
+  --m-divider: #e3e5e7;
+  --m-text: #232629;
+  --m-text-soft: #4f5a64;
+  --m-text-muted: #4f5a64;
+  --m-text-faint: #5b6670;
+  --m-ok: #1e8449;
+  --m-warning: #b35500;
+  --m-critical: #c0392b;
+  --m-info: #2980b9;
+  --m-header: #dee0e2;
+  --m-branch-2: #8e44ad;
+  --m-branch-3: #c2185b;
+}
+
+/* Every look: tones that the console's own CSS used as literals, derived from the roles above. */
+:root[data-skin] {
+  --m-header: var(--m-surface-2);
+  --m-tone-0591ff: var(--m-highlight);
+  --m-tone-20624b: var(--m-highlight);
+  --m-tone-4080ff: var(--m-highlight);
+  --m-tone-5388df: var(--m-highlight);
+  --m-tone-4f8cff: var(--m-info);
+  --m-tone-4c76ae: var(--m-info);
+  --m-tone-7c9bbf: var(--m-info);
+  --m-tone-309577: var(--m-accent);
+  --m-tone-54b894: var(--m-accent);
+  --m-tone-52c41a: var(--m-ok);
+  --m-tone-faad14: var(--m-warning);
+  --m-tone-ff4d4f: var(--m-critical);
+  --m-tone-c94141: var(--m-critical);
+  --m-tone-141414: var(--m-surface-3);
+  --m-tone-1b2521: var(--m-surface-2);
+  --m-tone-23392e: var(--m-raised);
+  --m-tone-242424: var(--m-raised);
+  --m-tone-c5d5cc: var(--m-surface-2);
+  --m-tone-162b21: color-mix(in srgb, var(--m-accent) 12%, var(--m-surface));
+  --m-tone-1b3328: color-mix(in srgb, var(--m-accent) 16%, var(--m-bg));
+  --m-tone-1f4d36: var(--m-accent-soft);
+  --m-tone-244a73: color-mix(in srgb, var(--m-info) 22%, var(--m-surface));
+  --m-tone-4d3a17: color-mix(in srgb, var(--m-warning) 20%, var(--m-surface));
+  --m-tone-2c3833: var(--m-border);
+  --m-tone-303030: var(--m-border);
+  --m-tone-32433d: var(--m-border);
+  --m-tone-34423c: var(--m-border);
+  --m-tone-d9d9d9: var(--m-border);
+  --m-tone-424242: var(--m-border-strong);
+  --m-tone-7f7f7f: var(--m-border-strong);
+  --m-tone-85948b: var(--m-border-strong);
+  --m-tone-2f5a47: color-mix(in srgb, var(--m-accent) 40%, var(--m-border));
+  --m-tone-4a6b5c: color-mix(in srgb, var(--m-accent) 60%, var(--m-border));
+  --m-tone-5a4a2f: color-mix(in srgb, var(--m-warning) 45%, var(--m-border));
+  --m-tone-5f3a35: color-mix(in srgb, var(--m-critical) 45%, var(--m-border));
+  --m-tone-a07a2c: color-mix(in srgb, var(--m-warning) 65%, var(--m-border));
+  --m-tone-7a7f87: var(--m-text-faint);
+  --m-tone-888888: var(--m-text-faint);
+  --m-tone-93a39b: var(--m-text-faint);
+  --m-tone-a3b2aa: var(--m-text-soft);
+  --m-tone-80b59b: var(--m-text-soft);
+  --m-tone-d6f5e8: var(--m-text);
+  --m-tone-c9f2d8: var(--m-on-accent-soft);
+  --m-tone-b6d9ff: var(--m-text);
+  --m-tone-f3dfb5: var(--m-text);
+  --m-tone-a6ecce: color-mix(in srgb, var(--m-accent) 65%, var(--m-text));
+  --m-tone-b7e6d2: color-mix(in srgb, var(--m-accent) 45%, var(--m-text));
+  --m-tone-9fe0c4: color-mix(in srgb, var(--m-ok) 70%, var(--m-text));
+  --m-tone-a9c8ff: color-mix(in srgb, var(--m-info) 70%, var(--m-text));
+  --m-tone-f0cf7c: color-mix(in srgb, var(--m-warning) 70%, var(--m-text));
+  --m-tone-ffa3a3: color-mix(in srgb, var(--m-critical) 75%, var(--m-text));
+  --m-tone-ffb0b0: color-mix(in srgb, var(--m-critical) 75%, var(--m-text));
+  --m-tone-d7b27a: color-mix(in srgb, var(--m-warning) 70%, var(--m-text));
+  --m-tone-e59a8f: color-mix(in srgb, var(--m-critical) 70%, var(--m-text));
+  --m-tone-b392f0: var(--m-branch-2);
+  --m-tone-f08bb4: var(--m-branch-3);
+  /* WhatsApp's own green on the floating viewer launcher stays WhatsApp's. */
+  --m-tone-25d366: #25d366;
+  --m-tone-0b1a13: #0b1a13;
+}
+:root[data-skin] body { color: var(--m-text); }
+
+/* The page sits on the window / surface colour; the kit's Layout would otherwise paint it in the view colour. */
+[data-skin] .operator-shell,
+[data-skin] .operator-shell > [data-ui="layout"],
+[data-skin] .operator-shell [data-ui="layout-content"] { background: var(--m-bg); }
+
+/* The archive's roles (archive-ui: the Chats list, the embedded archive) follow the console look, wherever they are
+   drawn; outside .topomare-archive they had no value and fell back to the dark archive greys. */
+:root[data-skin],
+[data-skin] .topomare-archive,
+[data-skin] .topomare-archive[data-theme] {
+  --archive-e9edef: var(--m-text);
+  --archive-111b21: var(--m-bg);
+  --archive-202c33: var(--m-surface-2);
+  --archive-34434b: var(--m-border-strong);
+  --archive-173d35: var(--m-selected);
+  --archive-a4b2b9: var(--m-text-soft);
+  --archive-00a884: var(--m-accent);
+}
+[data-skin] .conversation-rail .chat-list-panel,
+[data-skin] .conversation-rail .chat-list-panel[data-theme] {
+  --chat-list-accent: var(--m-accent); --chat-list-divider: var(--m-divider); --chat-list-hover: var(--m-hover);
+  --chat-list-selected: var(--m-selected); --chat-list-surface: var(--m-surface); --chat-list-muted: var(--m-text-muted);
+  --chat-list-soft: var(--m-text-soft); --chat-list-text: var(--m-text); --chat-list-raised: var(--m-surface-2);
+  /* Count badges: a neutral pill that keeps the row text readable on it. */
+  --chat-list-muted-strong: color-mix(in srgb, var(--m-text) 20%, var(--m-surface));
+  --chat-list-test: var(--m-accent); --chat-list-test-border: var(--m-accent);
+  --chat-list-plugin: var(--m-text-soft); --chat-list-plugin-border: var(--m-border);
+}
