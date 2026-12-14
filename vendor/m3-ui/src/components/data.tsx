@@ -21,12 +21,14 @@ export interface CardProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "t
 /** M3 card: 12 px corners. Default is outlined; `variant="filled"` uses the container surface. */
 export function Card({ title, extra, size, hoverable, loading, bordered = true, variant, actions, cover, styles, bodyStyle, className, children, ...rest }: CardProps) {
   const small = size === "small";
-  const outlined = variant ? variant === "outlined" : bordered;
+  // USER 12-14: no antd boxes. A card is a filled M3 surface; only an explicit variant="outlined" draws a line.
+  void bordered;
+  const outlined = variant === "outlined";
   return (
     <div
       data-ui="card"
       className={cn(
-        "flex min-w-0 flex-col overflow-hidden rounded-md text-on-surface",
+        "flex min-w-0 flex-col overflow-hidden rounded-lg text-on-surface",
         outlined ? "border border-outline-variant bg-surface [--ui-field-notch:var(--ui-surface)]" : variant === "filled" ? "bg-surface-high [--ui-field-notch:var(--ui-surface-container-high)]" : "bg-surface-container [--ui-field-notch:var(--ui-surface-container)]",
         hoverable && "ui-state cursor-pointer",
         className,
@@ -43,7 +45,7 @@ export function Card({ title, extra, size, hoverable, loading, bordered = true, 
       <div data-ui="card-body" className={cn("min-w-0 flex-1", small ? "p-3" : "p-4")} style={{ ...bodyStyle, ...styles?.body }}>
         {loading ? <Skeleton /> : children}
       </div>
-      {actions?.length ? <div className="flex items-center justify-end gap-2 border-t border-outline-variant px-4 py-2">{actions}</div> : null}
+      {actions?.length ? <div className="flex items-center justify-end gap-2 px-4 pb-3">{actions}</div> : null}
     </div>
   );
 }
@@ -63,7 +65,7 @@ export interface ListProps<T> extends Omit<React.HTMLAttributes<HTMLDivElement>,
   rowKey?: string | ((item: T) => React.Key) | undefined;
   pagination?: false | { pageSize?: number | undefined; current?: number | undefined; onChange?: ((page: number, pageSize: number) => void) | undefined; total?: number | undefined; showSizeChanger?: boolean | undefined; size?: string | undefined; simple?: boolean | undefined } | undefined;
 }
-const ListContext = React.createContext<{ size: "small" | "default" | "large"; split: boolean }>({ size: "default", split: false });
+const ListContext = React.createContext<{ size: "small" | "default" | "large"; segmented: boolean }>({ size: "default", segmented: false });
 
 function ListRoot<T>({ dataSource = [], renderItem, size = "default", loading, header, footer, bordered, split = false, locale, rowKey, pagination, className, children, ...rest }: ListProps<T>) {
   const [page, setPage] = React.useState(1);
@@ -73,13 +75,15 @@ function ListRoot<T>({ dataSource = [], renderItem, size = "default", loading, h
   const keyOf = (item: T, index: number): React.Key =>
     typeof rowKey === "function" ? rowKey(item) : rowKey ? String((item as Record<string, unknown>)[rowKey]) : index;
   return (
-    <ListContext.Provider value={{ size, split }}>
-      <div data-ui="list" className={cn("min-w-0", bordered && "rounded-md border border-outline-variant", className)} {...rest}>
-        {header ? <div className={cn("px-4 py-2 text-title-sm font-medium", split && "border-b border-outline-variant")}>{header}</div> : null}
+    // USER 12-14: an antd bordered/split list (a table in disguise) becomes an M3 Expressive segmented list: each item its
+    // own tonal tile, 2 px apart, the group rounded at its ends. No outline, no divider lines.
+    <ListContext.Provider value={{ size, segmented: Boolean(bordered || split) }}>
+      <div data-ui="list" className={cn("min-w-0", className)} {...rest}>
+        {header ? <div className="px-1 pb-2 text-title-sm font-medium">{header}</div> : null}
         {loading ? <Skeleton className="px-4" /> : visible.length === 0 && !children ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={locale?.emptyText ?? "No data"} />
         ) : (
-          <ul role="list" className="m-0 list-none p-0">
+          <ul role="list" className={cn("m-0 list-none p-0", (bordered || split) && "flex flex-col gap-0.5")}>
             {visible.map((item, index) => <React.Fragment key={keyOf(item, index)}>{renderItem?.(item, index)}</React.Fragment>)}
             {children}
           </ul>
@@ -97,14 +101,14 @@ function ListRoot<T>({ dataSource = [], renderItem, size = "default", loading, h
 }
 export interface ListItemProps extends Omit<React.LiHTMLAttributes<HTMLLIElement>, "title"> { actions?: React.ReactNode[] | undefined; extra?: React.ReactNode | undefined }
 function ListItem({ actions, extra, className, children, ...rest }: ListItemProps) {
-  const { size, split } = React.useContext(ListContext);
+  const { size, segmented } = React.useContext(ListContext);
   return (
     <li
       data-ui="list-item"
       className={cn(
         "flex min-w-0 items-center gap-4",
         size === "small" ? "min-h-12 px-3 py-1" : size === "large" ? "min-h-18 px-6 py-3" : "min-h-14 px-4 py-2",
-        split && "border-b border-outline-variant last:border-b-0",
+        segmented && "rounded-xs bg-surface-high first:rounded-t-lg last:rounded-b-lg [--ui-field-notch:var(--ui-surface-container-high)]",
         "max-sm:flex-wrap",
         className,
       )}
@@ -149,21 +153,24 @@ function DescriptionsRoot({ items, column = 3, size, bordered, title, layout = "
     return { key: child.key ?? index, label: props.label, children: props.children, span: props.span };
   });
   const cols = typeof column === "number" ? column : column.lg ?? column.md ?? 3;
+  void layout; void size;
   return (
     <div data-ui="descriptions" className={cn("min-w-0", className)} {...rest}>
       {title || extra ? <div className="mb-3 flex items-center gap-2"><div className="flex-1 text-title-md font-medium">{title}</div>{extra}</div> : null}
+      {/* USER 12-14: facts, not a table. Each is a label over its value; as many columns as fit (at most `column`),
+          one on phones. `bordered` puts them on a tonal tile instead of drawing cell lines. */}
       <dl
-        className={cn("m-0 grid gap-x-6 max-sm:!grid-cols-1", size === "small" ? "gap-y-2" : "gap-y-3", bordered && "gap-0 overflow-hidden rounded-md border border-outline-variant")}
-        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+        className={cn("m-0 grid gap-x-8 gap-y-4", bordered && "rounded-lg bg-surface-high p-4")}
+        style={{ gridTemplateColumns: `repeat(auto-fill, minmax(max(11rem, calc((100% - ${(cols - 1) * 2}rem) / ${cols})), 1fr))` }}
       >
         {entries.map((entry, index) => (
           <div
             key={entry.key ?? index}
-            className={cn("flex min-w-0 gap-2", layout === "vertical" ? "flex-col gap-0.5" : "flex-row max-sm:flex-col max-sm:gap-0.5", bordered && "border-b border-outline-variant px-3 py-2")}
-            style={{ gridColumn: `span ${Math.min(entry.span ?? 1, cols)} / span ${Math.min(entry.span ?? 1, cols)}` }}
+            className="flex min-w-0 flex-col gap-0.5"
+            style={(entry.span ?? 1) > 1 ? { gridColumn: `span ${Math.min(entry.span ?? 1, cols)} / span ${Math.min(entry.span ?? 1, cols)}` } : undefined}
           >
-            <dt data-ui="descriptions-label" className={cn("shrink-0 text-body-md text-on-surface-variant", layout === "horizontal" && "after:content-[':'] max-sm:after:content-['']")}>{entry.label}</dt>
-            <dd className="m-0 min-w-0 break-words text-body-md text-on-surface">{entry.children}</dd>
+            <dt data-ui="descriptions-label" className="text-label-md text-on-surface-variant">{entry.label}</dt>
+            <dd className="m-0 min-w-0 break-words text-body-lg text-on-surface">{entry.children}</dd>
           </div>
         ))}
       </dl>
@@ -189,7 +196,7 @@ export interface CollapseProps extends Omit<React.HTMLAttributes<HTMLDivElement>
   expandIconPosition?: "start" | "end" | undefined;
 }
 const asKeys = (k: React.Key | React.Key[] | undefined): string[] => (k === undefined ? [] : (Array.isArray(k) ? k : [k]).map(String));
-/** Expandable sections. Ghost = flat rows; default = outlined container with dividers. */
+/** Expandable sections. Ghost = flat rows; default = segmented tonal panels. */
 export function Collapse({ items = [], activeKey, defaultActiveKey, onChange, accordion, ghost, size, bordered = true, destroyOnHidden, destroyInactivePanel, expandIconPosition = "start", className, ...rest }: CollapseProps) {
   const [inner, setInner] = React.useState<string[]>(asKeys(defaultActiveKey));
   const open = activeKey !== undefined ? asKeys(activeKey) : inner;
@@ -201,7 +208,8 @@ export function Collapse({ items = [], activeKey, defaultActiveKey, onChange, ac
   const small = size === "small";
   const destroy = destroyOnHidden || destroyInactivePanel;
   return (
-    <div data-ui="collapse" className={cn("min-w-0", !ghost && bordered && "overflow-hidden rounded-md border border-outline-variant", className)} {...rest}>
+    // USER 12-14: segmented tonal panels (2 px apart, rounded group ends) instead of an outlined box with dividers.
+    <div data-ui="collapse" className={cn("min-w-0", !ghost && "flex flex-col gap-0.5", className)} {...rest}>
       {items.filter((i): i is CollapseItem => !!i).map((item) => {
         const key = String(item.key);
         const isOpen = open.includes(key);
@@ -209,7 +217,7 @@ export function Collapse({ items = [], activeKey, defaultActiveKey, onChange, ac
         const panelId = `collapse-${key.replace(/\W/g, "_")}`;
         const arrow = item.showArrow === false ? null : <ChevronDown aria-hidden className={cn("size-[18px] shrink-0 text-on-surface-variant", !isOpen && "-rotate-90")} />;
         return (
-          <div key={key} data-ui="collapse-item" data-open={isOpen || undefined} className={cn(!ghost && bordered && "border-b border-outline-variant last:border-b-0", item.className)}>
+          <div key={key} data-ui="collapse-item" data-open={isOpen || undefined} className={cn(!ghost && "rounded-xs bg-surface-high first:rounded-t-lg last:rounded-b-lg [--ui-field-notch:var(--ui-surface-container-high)]", item.className)}>
             <div className={cn("flex items-center gap-2", small ? "min-h-10 px-3" : "min-h-12 px-4", ghost && "px-0")}>
               <button
                 type="button"
