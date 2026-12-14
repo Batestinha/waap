@@ -14,7 +14,7 @@ import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
 import { WorkspaceMenu } from './WorkspaceMenu';
-import { AppearanceMenu } from './AppearanceMenu';
+import { AppearanceMenu, AppearanceSettings } from './AppearanceMenu';
 
 const { Header, Sider, Content } = Layout;
 
@@ -184,7 +184,8 @@ export function OperatorLayout(props: {
   return <Layout className="operator-shell">
     {!isMobile ? <Sider width={224} collapsedWidth={80} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider> : null}
     <Drawer className="operator-mobile-nav" placement="left" title="Workspaces" open={mobileNav}
-      onClose={() => setMobileNav(false)} width="min(320px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>{sections}</Drawer>
+      onClose={() => setMobileNav(false)} width="min(320px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>{sections}
+      <section className="operator-mobile-appearance" aria-label="Appearance"><Typography.Title level={5}>Appearance</Typography.Title><AppearanceSettings /></section></Drawer>
     <Layout>
       <Header ref={headerRef} className="operator-header">
         <Space className="operator-header-main">
@@ -195,7 +196,7 @@ export function OperatorLayout(props: {
         </Space>
         <Space wrap className="operator-header-actions">
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
-          <AppearanceMenu isMobile={isMobile} />
+          {isMobile ? null : <AppearanceMenu />}
           <Divider type="vertical" className="operator-header-divider" />
           {localSignIn ? <Button type="text" icon={<KeyRound size={18} />} onClick={() => setPasswordOpen(true)} aria-label="Change password">{isMobile ? null : props.session?.displayName}</Button>
             : props.session?.provider === 'oidc' ? (isMobile ? null : <Typography.Text type="secondary">{props.session.displayName}</Typography.Text>)

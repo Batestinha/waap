@@ -4199,3 +4199,4 @@ button.conversation-preview-message {
 
 /* Appearance menu (12-14 skins) */
 .appearance-menu { display: grid; gap: 8px; min-width: 240px; }
+.operator-mobile-appearance { padding: 16px; border-top: 1px solid var(--m-divider); }
