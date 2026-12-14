@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import './ui.css';
 import './styles.css';
+import './skins/breeze.css';
 
 const root = document.getElementById('root');
 

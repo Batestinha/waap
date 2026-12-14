@@ -1,0 +1,21 @@
+/*
+ * Console under the Breeze skin (12-14). The kit draws its own widgets (vendor/m3-ui/src/skins/breeze.css); this file
+ * maps the console's own corner radii and type onto Breeze. Colours stay the console palette (--m-*).
+ */
+:root[data-skin="breeze"] {
+  --m-radius: 5px;
+  --m-r-2: 2px;
+  --m-r-4: 3px;
+  --m-r-6: 3px;
+  --m-r-7: 3px;
+  --m-r-8: 3px;
+  --m-r-9: 5px;
+  --m-r-10: 5px;
+  --m-r-12: 5px;
+  --m-r-14: 5px;
+  --m-r-16: 8px;
+  --m-r-18: 8px;
+  --m-r-20: 8px;
+  --m-r-28: 8px;
+  --m-r-pill: 3px;
+}
