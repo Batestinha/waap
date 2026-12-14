@@ -447,6 +447,17 @@ export class ChatArchiveWebService {
   }
 
   /** Resolve sensitive messages once per binding, then build each query from its own authorized windows. */
+  /** The unit's community chat on this bot, when the unit is a community. */
+  private async unitCommunityRoot(scopeId: string): Promise<string | undefined> {
+    const chats = await this.options.db.unitChat.findMany({ where: { unitId: scopeId }, select: { chatId: true } });
+    if (!chats.length) return undefined;
+    const root = await this.options.db.groupRegistry.findFirst({
+      where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: chats.map(chat => chat.chatId) }, communityMetadata: { is: { isCommunity: true } } },
+      select: { chatId: true }
+    });
+    return root?.chatId;
+  }
+
   private async archivePredicateBuilder(windows: Window[], now: Date) {
     const excludedByBinding = new Map(await Promise.all(windowBindings(windows).map(async runtimeBindingId => {
       const suppression = runtimeBindingId === this.options.runtimeBindingId ? this.sensitiveMessages
@@ -491,9 +502,21 @@ export class ChatArchiveWebService {
     const buildPredicate = await this.archivePredicateBuilder(candidateWindows, now);
     // Only communities referenced by already-authorized chats contribute labels.
     // Structural IDs cannot be used as archive chat IDs or authorize siblings.
+    // USER 12-14: retired chats nest like the operator's Chats list. A former chat sits under the community it left
+    // (WABP records that parent when the chat is dismantled); any other retired chat with history in this unit sits under
+    // the unit's own community. Labels only: the windows above decide what is read.
+    const retiredIds = new Set(candidates.filter(item => item.retired).map(item => item.chat.id));
+    const retiredChatIds = [...new Set(candidates.filter(item => item.retired).map(item => item.chat.chatId))];
+    const formerParents = new Map(!personal && retiredChatIds.length ? (await this.options.db.dismantledChat.findMany({
+      where: { chatId: { in: retiredChatIds }, formerParentChatId: { not: null } }, select: { chatId: true, formerParentChatId: true }
+    })).map(row => [row.chatId, row.formerParentChatId!] as const) : []);
+    const unitRoot = !personal && retiredChatIds.length && 'scopeId' in request.selection
+      ? await this.unitCommunityRoot(request.selection.scopeId) : undefined;
     const parentFor = (chat: typeof records[number]) => chat.group?.communityMetadata?.isCommunity
       ? chat.chatId : chat.group?.communityMetadata?.linkedParentChatId
-        ?? windows.find(window => window.chatId === chat.chatId)?.linkedParentChatId;
+        ?? formerParents.get(chat.chatId)
+        ?? windows.find(window => window.chatId === chat.chatId)?.linkedParentChatId
+        ?? (retiredIds.has(chat.id) && unitRoot !== chat.chatId ? unitRoot : undefined);
     const parentIds = [...new Set(candidates.map(({ chat }) => parentFor(chat)).filter((id): id is string => Boolean(id)))];
     const parents = parentIds.length ? await this.options.db.groupRegistry.findMany({
       where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: parentIds } },
