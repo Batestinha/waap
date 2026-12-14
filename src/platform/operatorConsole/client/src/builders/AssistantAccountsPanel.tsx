@@ -4,10 +4,11 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Alert, App, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, theme, Typography } from '@m3/ui';
+import { Alert, App, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, SkinLabel, Space, Switch, Table, Tag, Typography, useSkin, type TableColumnsType } from '@m3/ui';
 import { RefreshCw, ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import { AI_ACCOUNTS_API as BASE } from '../../../aiRoutingContract';
+import { HeaderSlot } from '../layout/HeaderSlots';
 
 const PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini', openrouter: 'OpenRouter', ollama: 'Ollama'
@@ -179,11 +180,58 @@ function EffortSelect(props: { account: AssistantAccount; disabled: boolean; onS
   );
 }
 
-function AccountRow(props: {
-  account: AssistantAccount;
-  index: number;
-  total: number;
-  busy: boolean;
+type Tone = 'none' | 'some' | 'high';
+/** A failure share of 10 % or more is "high": shown in the error colour and raised as an alert. */
+function failureTone(usage: AssistantUsage | undefined): Tone {
+  if (!usage?.failedCalls) return 'none';
+  return usage.failedCalls / Math.max(usage.calls, 1) >= 0.1 ? 'high' : 'some';
+}
+function percent(part: number, whole: number): string {
+  return whole ? `${Math.round((part * 1000) / whole) / 10}%` : '0%';
+}
+function tokensOf(usage: AssistantUsage | undefined): number {
+  return (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
+}
+const TIER_LABEL: Record<string, string> = { fast: 'Fast', balanced: 'Balanced', frontier: 'Frontier' };
+function featureLabel(pluginId: string): string {
+  if (FEATURE_LABELS[pluginId]) return FEATURE_LABELS[pluginId]!;
+  const name = pluginId.replace(/^(official|core)\./, '').replace(/[-_.]+/g, ' ');
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+function taskLabel(taskId: string): string {
+  const name = taskId.replace(/[-_.]+/g, ' ');
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** The failed count of a usage, in the error colour when there are failures. */
+function FailedCount({ usage }: { usage: AssistantUsage | undefined }): ReactElement {
+  const tone = failureTone(usage);
+  return <span className="ai-failed" data-tone={tone}>{count(usage?.failedCalls ?? 0)}</span>;
+}
+
+/** This month at a glance: calls, failed (with its share) and tokens; failures are never ordinary metadata. */
+function UsageSummary({ budget, onShowUsage }: { budget: AssistantBudget; onShowUsage?: (() => void) | undefined }): ReactElement {
+  const usage = budget.installation.usage;
+  const tone = failureTone(usage);
+  return <section className="ai-summary" aria-label="This month">
+    <div className="ai-summary-head">
+      <h3 className="ai-summary-title"><SkinLabel>This month</SkinLabel></h3>
+      <span className="ai-summary-note">Counts restart on {new Date(budget.resetsAt).toLocaleDateString()}</span>
+    </div>
+    <div className="ai-stats">
+      <div className="ai-stat"><span className="ai-stat-label">Calls</span><span className="ai-stat-value">{count(usage.calls)}</span></div>
+      <div className="ai-stat" data-tone={tone}>
+        <span className="ai-stat-label">Failed</span>
+        <span className="ai-stat-value">{count(usage.failedCalls)}</span>
+        <span className="ai-stat-note">{percent(usage.failedCalls, usage.calls)} of calls
+          {usage.failedCalls && onShowUsage ? <> · <Button type="link" size="small" onClick={onShowUsage}>See where</Button></> : null}</span>
+      </div>
+      <div className="ai-stat"><span className="ai-stat-label">Tokens</span><span className="ai-stat-value">{count(tokensOf(usage))}</span></div>
+    </div>
+  </section>;
+}
+
+interface AccountHandlers {
   onMove: (delta: number) => void;
   onToggle: (enabled: boolean) => void;
   onTest: () => void;
@@ -193,67 +241,134 @@ function AccountRow(props: {
   onModel: (tier: ModelTier, model: string | null) => void;
   onEffort: (effort: string | null) => void;
   onRemove: () => void;
-}): ReactElement {
+}
+
+function RemoveButton(props: { account: AssistantAccount; busy: boolean; onRemove: () => void; label?: string }): ReactElement {
+  return <Popconfirm
+    title={`Remove ${props.account.label}?`}
+    description="This deletes its stored credential. It cannot be undone."
+    okText="Remove"
+    okButtonProps={{ danger: true }}
+    onConfirm={props.onRemove}
+  >
+    <Button size="small" danger icon={<Trash2 size={14} />} disabled={props.busy}>{props.label ?? 'Remove'}</Button>
+  </Popconfirm>;
+}
+
+/** Everything about one account that is edited in place: models, effort, state and the account's facts. */
+function AccountDetails(props: { account: AssistantAccount; busy: boolean; handlers: AccountHandlers; actions: boolean; index: number; total: number }): ReactElement {
+  const { account, handlers } = props;
+  const facts: Array<[string, string]> = [
+    ['Provider', `${PROVIDER_LABELS[account.provider] ?? account.provider} · ${account.accessType === 'subscription' ? 'Subscription' : 'API'} · ${account.locality === 'local' ? 'Local' : 'Cloud'}`],
+    ...(account.identity?.email ? [['Signed in as', account.identity.email] as [string, string]] : []),
+    ['This month', usageText(account.usage)],
+    ['Monthly limit', limitText(account).replace(/^limit /, '').replace(/^no limit$/, 'None')],
+    ...(account.locality === 'local' && account.effectiveContextTokens ? [['Context', `${count(account.effectiveContextTokens)} tokens`] as [string, string]] : []),
+    ...(account.enabled && account.lastErrorCode ? [['Last error', account.lastErrorCode] as [string, string]] : []),
+    ['Replies', account.conversationEnabled === false ? 'Excluded from conversational replies' : 'Used for conversational replies']
+  ];
+  return <div className="ai-account-details">
+    <div className="ai-detail-block">
+      <div className="ai-detail-heading">Models</div>
+      <div className="ai-model-grid">
+        {modelTiers.map(tier => <label key={tier} className="ai-model-field"><span>{TIER_LABEL[tier]}</span>
+          <ModelSelect account={account} tier={tier} disabled={props.busy} onSelect={model => handlers.onModel(tier, model)} /></label>)}
+        {account.reasoningEfforts.length ? <label className="ai-model-field"><span>Reasoning effort</span>
+          <EffortSelect account={account} disabled={props.busy} onSelect={handlers.onEffort} /></label> : null}
+      </div>
+      <Button size="small" onClick={handlers.onInventory}>Model inventory</Button>
+    </div>
+    <dl className="ai-facts">
+      {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      {limitReached(account, account.usage) ? <div><dt>Limit</dt><dd><Tag color="orange">Monthly limit reached</Tag></dd></div> : null}
+    </dl>
+    <div className="ai-account-actions">
+      <Switch checked={account.enabled} disabled={props.busy} checkedChildren="Active" unCheckedChildren="Inactive"
+        aria-label={`${account.label} active`} onChange={handlers.onToggle} />
+      {account.accessType === 'subscription'
+        ? <Button size="small" icon={<LogIn size={14} />} disabled={props.busy} onClick={handlers.onSignIn}>{account.identity ? 'Sign in again' : 'Sign in'}</Button>
+        : null}
+      {props.actions ? <>
+        <Button size="small" icon={<Play size={14} />} disabled={props.busy} onClick={handlers.onTest}>Test</Button>
+        <Button size="small" icon={<KeyRound size={14} />} disabled={props.busy} onClick={handlers.onEdit}>Edit</Button>
+        <Button size="small" aria-label={`Move ${account.label} up`} icon={<ArrowUp size={14} />} disabled={props.busy || props.index === 0} onClick={() => handlers.onMove(-1)} />
+        <Button size="small" aria-label={`Move ${account.label} down`} icon={<ArrowDown size={14} />} disabled={props.busy || props.index === props.total - 1} onClick={() => handlers.onMove(1)} />
+        <RemoveButton account={account} busy={props.busy} onRemove={handlers.onRemove} />
+      </> : null}
+    </div>
+  </div>;
+}
+
+function StatusTag({ account }: { account: AssistantAccount }): ReactElement {
+  const health = HEALTH[account.health] ?? HEALTH.untested!;
+  return <Tag color={account.enabled ? health.color : 'default'}>{account.enabled ? health.label : 'Inactive'}</Tag>;
+}
+
+/** Material: an expandable list item per account; the header says what it is and how it is doing, the body edits it. */
+function AccountItem(props: { account: AssistantAccount; index: number; total: number; busy: boolean; open: boolean; onOpen: (open: boolean) => void; handlers: AccountHandlers }): ReactElement {
   const { account } = props;
   const sortable = useSortable({ id: account.id });
-  const { token } = theme.useToken();
-  const health = HEALTH[account.health] ?? HEALTH.untested!;
-  return (
-    <div
-      ref={sortable.setNodeRef}
-      style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition,
-        padding: '10px 0', borderBottom: `1px solid ${token.colorBorderSecondary}` }}
-    >
-      <Space wrap align="center" className="full-width">
-        <Button type="text" size="small" aria-label={`Drag ${account.label}`} icon={<GripVertical size={15} />} {...sortable.attributes} {...sortable.listeners} />
-        <Typography.Text type="secondary">{props.index + 1}.</Typography.Text>
-        <Typography.Text strong>{account.label}</Typography.Text>
-        <Tag>{PROVIDER_LABELS[account.provider] ?? account.provider}</Tag>
-        <Tag color={account.accessType === 'subscription' ? 'purple' : 'blue'}>{account.accessType === 'subscription' ? 'Subscription' : 'API'}</Tag>
-        <Tag color={account.locality === 'local' ? 'cyan' : 'geekblue'}>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>
-        {account.conversationEnabled === false && <Tag>Excluded from replies</Tag>}
-        {modelTiers.map(tier => <Space key={tier} size={4}><Typography.Text>{tier[0]!.toUpperCase() + tier.slice(1)}</Typography.Text>
-          <ModelSelect account={account} tier={tier} disabled={props.busy} onSelect={model => props.onModel(tier, model)} /></Space>)}
-        <Button size="small" onClick={props.onInventory}>Model inventory</Button>
-        <EffortSelect account={account} disabled={props.busy} onSelect={props.onEffort} />
-        {account.identity?.email ? <Typography.Text type="secondary">{account.identity.email}</Typography.Text> : null}
-        <Tag color={account.enabled ? health.color : 'default'}>{account.enabled ? health.label : 'Inactive'}</Tag>
-        {account.enabled && account.lastErrorCode ? <Typography.Text type="secondary">{account.lastErrorCode}</Typography.Text> : null}
-      </Space>
-      <Space wrap className="full-width" style={{ marginTop: 4 }}>
-        <Typography.Text type="secondary">This month: {usageText(account.usage)}, {limitText(account)}</Typography.Text>
-        {limitReached(account, account.usage) ? <Tag color="orange">Monthly limit reached</Tag> : null}
-        {account.locality === 'local' && account.effectiveContextTokens
-          ? <Typography.Text type="secondary">Context {count(account.effectiveContextTokens)} tokens</Typography.Text> : null}
-      </Space>
-      <Space wrap style={{ marginTop: 6 }}>
-        <Switch
-          checked={account.enabled}
-          disabled={props.busy}
-          checkedChildren="Active"
-          unCheckedChildren="Inactive"
-          aria-label={`${account.label} active`}
-          onChange={props.onToggle}
-        />
-        <Button size="small" aria-label={`Move ${account.label} up`} icon={<ArrowUp size={14} />} disabled={props.busy || props.index === 0} onClick={() => props.onMove(-1)} />
-        <Button size="small" aria-label={`Move ${account.label} down`} icon={<ArrowDown size={14} />} disabled={props.busy || props.index === props.total - 1} onClick={() => props.onMove(1)} />
-        <Button size="small" icon={<Play size={14} />} disabled={props.busy} onClick={props.onTest}>Test</Button>
-        {account.accessType === 'subscription'
-          ? <Button size="small" icon={<LogIn size={14} />} disabled={props.busy} onClick={props.onSignIn}>{account.identity ? 'Sign in again' : 'Sign in'}</Button>
-          : null}
-        <Button size="small" icon={<KeyRound size={14} />} disabled={props.busy} onClick={props.onEdit}>Edit</Button>
-        <Popconfirm
-          title={`Remove ${account.label}?`}
-          description="This deletes its stored credential. It cannot be undone."
-          okText="Remove"
-          okButtonProps={{ danger: true }}
-          onConfirm={props.onRemove}
-        >
-          <Button size="small" danger icon={<Trash2 size={14} />} disabled={props.busy}>Remove</Button>
-        </Popconfirm>
-      </Space>
+  const usage = account.usage;
+  return <li ref={sortable.setNodeRef} className="ai-account" data-open={props.open || undefined}
+    style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}>
+    <div className="ai-account-head">
+      <Button type="text" size="small" className="ai-account-grip" aria-label={`Drag ${account.label}`} icon={<GripVertical size={16} />} {...sortable.attributes} {...sortable.listeners} />
+      <button type="button" className="ai-account-toggle" aria-expanded={props.open} onClick={() => props.onOpen(!props.open)}>
+        <span className="ai-account-rank">{props.index + 1}</span>
+        <span className="ai-account-copy">
+          <span className="ai-account-name">{account.label}</span>
+          <span className="ai-account-meta">{PROVIDER_LABELS[account.provider] ?? account.provider} · {account.accessType === 'subscription' ? 'Subscription' : 'API'} · {account.locality === 'local' ? 'Local' : 'Cloud'}{account.identity?.email ? ` · ${account.identity.email}` : ''}</span>
+        </span>
+        <span className="ai-account-usage">{count(usage?.calls ?? 0)} calls{usage?.failedCalls ? <> · <FailedCount usage={usage} /> failed</> : null}</span>
+        <StatusTag account={account} />
+      </button>
     </div>
-  );
+    {props.open ? <AccountDetails account={account} busy={props.busy} handlers={props.handlers} actions index={props.index} total={props.total} /> : null}
+  </li>;
+}
+
+/** Breeze: the accounts as a table (one row each, comparable columns) with a properties pane for the selected one and
+ *  a tool bar acting on the selection, as KDE applications show a list of configurable objects. */
+function AccountsTable(props: { accounts: AssistantAccount[]; busy: boolean; handlersFor: (account: AssistantAccount, index: number) => AccountHandlers }): ReactElement {
+  const [selectedId, setSelectedId] = useState<string>();
+  const index = Math.max(0, props.accounts.findIndex(account => account.id === selectedId));
+  const selected = props.accounts[index];
+  const handlers = selected ? props.handlersFor(selected, index) : undefined;
+  return <div className="ai-accounts-table">
+    {selected && handlers ? <div className="ai-toolbar" role="toolbar" aria-label={`Actions for ${selected.label}`}>
+      <Button size="small" icon={<Play size={14} />} disabled={props.busy} onClick={handlers.onTest}>Test</Button>
+      <Button size="small" icon={<KeyRound size={14} />} disabled={props.busy} onClick={handlers.onEdit}>Edit</Button>
+      <Button size="small" icon={<ArrowUp size={14} />} disabled={props.busy || index === 0} onClick={() => handlers.onMove(-1)}>Move Up</Button>
+      <Button size="small" icon={<ArrowDown size={14} />} disabled={props.busy || index === props.accounts.length - 1} onClick={() => handlers.onMove(1)}>Move Down</Button>
+      <span className="ai-toolbar-spacer" />
+      <RemoveButton account={selected} busy={props.busy} onRemove={handlers.onRemove} />
+    </div> : null}
+    <Table<AssistantAccount>
+      size="small"
+      rowKey="id"
+      pagination={false}
+      dataSource={props.accounts}
+      rowClassName={(account) => account.id === selected?.id ? 'is-selected' : ''}
+      onRow={(account) => ({ onClick: () => setSelectedId(account.id), 'aria-selected': account.id === selected?.id, tabIndex: 0,
+        onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedId(account.id); } } })}
+      columns={[
+        { key: 'rank', title: '#', width: 36, render: (_: unknown, __: AssistantAccount, i: number) => i + 1 },
+        { key: 'name', title: 'Account', render: (_: unknown, account: AssistantAccount) => <span className="ai-cell-name">{account.label}
+          {account.identity?.email ? <span className="ai-cell-sub">{account.identity.email}</span> : null}</span> },
+        { key: 'provider', title: 'Provider', render: (_: unknown, account: AssistantAccount) => PROVIDER_LABELS[account.provider] ?? account.provider },
+        { key: 'access', title: 'Access', render: (_: unknown, account: AssistantAccount) => account.accessType === 'subscription' ? 'Subscription' : 'API' },
+        { key: 'where', title: 'Where', render: (_: unknown, account: AssistantAccount) => account.locality === 'local' ? 'Local' : 'Cloud' },
+        { key: 'status', title: 'Status', render: (_: unknown, account: AssistantAccount) => <StatusTag account={account} /> },
+        { key: 'calls', title: 'Calls', align: 'right', render: (_: unknown, account: AssistantAccount) => count(account.usage?.calls ?? 0) },
+        { key: 'failed', title: 'Failed', align: 'right', render: (_: unknown, account: AssistantAccount) => <FailedCount usage={account.usage} /> },
+        { key: 'tokens', title: 'Tokens', align: 'right', render: (_: unknown, account: AssistantAccount) => count(tokensOf(account.usage)) }
+      ]}
+    />
+    {selected && handlers ? <fieldset className="ai-properties">
+      <legend>{selected.label}</legend>
+      <AccountDetails account={selected} busy={props.busy} handlers={handlers} actions={false} index={index} total={props.accounts.length} />
+    </fieldset> : null}
+  </div>;
 }
 
 interface LoginState {
@@ -373,19 +488,26 @@ function InventoryDialog({ account, onClose, reload }: { account: AssistantAccou
   </Modal>;
 }
 
-export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElement {
+/**
+ * AI accounts (USER 12-14 review): the accounts come before the statistics, failures are never ordinary metadata, and
+ * usage is a sortable table. view "accounts": this month at a glance, the shared limits, then the accounts (Material:
+ * expandable list items; Breeze: a table with a properties pane). view "usage": the same summary and the usage tables.
+ */
+export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accounts' | 'usage'; onShowUsage?: () => void }): ReactElement {
   const { message } = App.useApp();
+  const { skin } = useSkin();
   const [accounts, setAccounts] = useState<AssistantAccount[]>([]);
   const [budget, setBudget] = useState<AssistantBudget | null>(null);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AssistantAccount | 'new' | null>(null);
+  const [openIds, setOpenIds] = useState<string[]>([]);
   const [inventoryId, setInventoryId] = useState<string>();
   const inventoryAccount = accounts.find(account => account.id === inventoryId);
   const [signingIn, setSigningIn] = useState<AssistantAccount | null>(null);
   const [form] = Form.useForm();
   const accessType = Form.useWatch('accessType', form) as string | undefined;
-  const sensors = useSensors(useSensor(PointerSensor), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
   const load = useCallback(async () => {
     try {
@@ -462,91 +584,156 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
     });
   };
   const budgetInput = (field: 'monthlyCallLimit' | 'monthlyTokenLimit', label: string) => (
-    <InputNumber
-      {...LIMIT_INPUT}
-      key={`${field}:${budget?.installation[field] ?? 'none'}`}
-      aria-label={`Monthly ${label} limit for all accounts`}
-      placeholder="No limit"
-      addonAfter={label}
-      {...(budget?.installation[field] != null ? { defaultValue: budget.installation[field] } : {})}
-      disabled={busy || !budget}
-      onBlur={(event) => {
-        const text = event.target.value.replace(/[^0-9]/g, '');
-        saveBudget(field, text ? Number(text) : null);
-      }}
-      onPressEnter={(event) => (event.target as HTMLInputElement).blur()}
-    />
+    <label className="ai-limit-field">
+      <span className="ai-limit-label">{label === 'calls' ? 'Calls per month' : 'Tokens per month'}</span>
+      <InputNumber
+        {...LIMIT_INPUT}
+        style={{ width: '100%' }}
+        key={`${field}:${budget?.installation[field] ?? 'none'}`}
+        aria-label={`Monthly ${label} limit for all accounts`}
+        placeholder="No limit"
+        {...(budget?.installation[field] != null ? { defaultValue: budget.installation[field] } : {})}
+        disabled={busy || !budget}
+        onBlur={(event) => {
+          const text = event.target.value.replace(/[^0-9]/g, '');
+          saveBudget(field, text ? Number(text) : null);
+        }}
+        onPressEnter={(event) => (event.target as HTMLInputElement).blur()}
+      />
+    </label>
   );
+  const handlersFor = (account: AssistantAccount, index: number): AccountHandlers => ({
+    onMove: (delta) => move(index, delta),
+    onToggle: (enabled) => void run(async () => {
+      await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { enabled } });
+    }),
+    onTest: () => void test(account),
+    onEdit: () => openEditor(account),
+    onInventory: () => setInventoryId(account.id),
+    onSignIn: () => setSigningIn(account),
+    onEffort: (reasoningEffort) => void run(async () => {
+      await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { reasoningEffort } });
+      message.success(`${account.label} effort saved. Press Test to check it.`);
+    }),
+    onModel: (tier, model) => void run(async () => {
+      await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: model === '__auto__' ? { automaticTier: tier } : { tierModels: { [tier]: model } } });
+      message.success(`${tier} model saved.`);
+    }),
+    onRemove: () => void run(async () => {
+      await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'DELETE' });
+    })
+  });
   const installationReached = budget ? limitReached(budget.installation, budget.installation.usage) : false;
   const newAccount = editing === 'new';
   const editingSubscription = editing === 'new' ? accessType === 'subscription' : editing?.accessType === 'subscription';
+  const usage = budget?.installation.usage;
+  const failureAlert = usage && failureTone(usage) === 'high'
+    ? <Alert type="error" showIcon message={`${count(usage.failedCalls)} of ${count(usage.calls)} model calls failed this month (${percent(usage.failedCalls, usage.calls)}).`}
+      description={props.view === 'accounts' ? 'The Usage tab shows which features and accounts fail.' : 'The tables below list the failing features first.'}
+      action={props.view === 'accounts' && props.onShowUsage ? <Button size="small" onClick={props.onShowUsage}>See where</Button> : undefined} />
+    : null;
+
+  const accountsView = <>
+    {failureAlert}
+    {budget ? <UsageSummary budget={budget} onShowUsage={props.onShowUsage} /> : null}
+    <section className="m-section ai-limits" aria-labelledby="ai-limits-title">
+      <div className="m-section-header"><div className="m-section-heading">
+        <h3 className="m-section-title" id="ai-limits-title"><SkinLabel>Shared monthly limits</SkinLabel></h3>
+        <p className="m-section-description">For all accounts together. When one is reached, new model calls are blocked until the counts restart or the limit is raised.</p>
+      </div></div>
+      <div className="ai-limit-fields">
+        {budgetInput('monthlyCallLimit', 'calls')}
+        {budgetInput('monthlyTokenLimit', 'tokens')}
+      </div>
+      {installationReached ? <Alert type="warning" showIcon message="The monthly limit for all accounts is reached. New model calls are blocked until the counts restart or the limit is raised." /> : null}
+    </section>
+    <section className="m-section ai-accounts" aria-labelledby="ai-accounts-title">
+      <div className="m-section-header">
+        <div className="m-section-heading">
+          <h3 className="m-section-title" id="ai-accounts-title"><SkinLabel>Accounts</SkinLabel></h3>
+          <p className="m-section-description">In order of preference. Each feature uses the accounts allowed by its task and Bot Profile.</p>
+        </div>
+        {skin === 'breeze'
+          ? <HeaderSlot name="actions"><Button icon={<Plus size={16} />} onClick={() => openEditor('new')}>Add account</Button>
+            <Button icon={<RefreshCw size={16} />} disabled={busy} onClick={() => void load()}>Refresh</Button></HeaderSlot>
+          : <div className="m-section-actions"><Button type="primary" icon={<Plus size={16} />} onClick={() => openEditor('new')}>Add account</Button></div>}
+      </div>
+      {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
+      {!loadError && budget && accounts.length === 0 ? <Alert type="warning" showIcon message="Add an account to make models available to AI features." /> : null}
+      {accounts.length === 0 ? null : skin === 'breeze'
+        ? <AccountsTable accounts={accounts} busy={busy} handlersFor={handlersFor} />
+        : <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
+          <SortableContext items={accounts.map((account) => account.id)} strategy={verticalListSortingStrategy}>
+            <ul className="ai-account-list">
+              {accounts.map((account, index) => <AccountItem key={account.id} account={account} index={index} total={accounts.length} busy={busy}
+                open={openIds.includes(account.id)}
+                onOpen={(open) => setOpenIds(ids => open ? [...ids, account.id] : ids.filter(id => id !== account.id))}
+                handlers={handlersFor(account, index)} />)}
+            </ul>
+          </SortableContext>
+        </DndContext>}
+    </section>
+  </>;
+
+  const labelOf = (accountId: string) => accounts.find(account => account.id === accountId)?.label ?? accountId;
+  type FeatureRow = { key: string; feature: string; calls: number; failed: number; rate: number; tokens: number; usage: AssistantUsage };
+  type TaskRow = FeatureRow & { task: string; tier: string; model: string; effort: string; account: string };
+  const featureRows: FeatureRow[] = (budget?.features ?? []).map(feature => ({ key: feature.pluginId, feature: featureLabel(feature.pluginId),
+    calls: feature.usage.calls, failed: feature.usage.failedCalls, rate: feature.usage.failedCalls / Math.max(feature.usage.calls, 1),
+    tokens: tokensOf(feature.usage), usage: feature.usage }));
+  const taskRows: TaskRow[] = (budget?.tasks ?? []).map(task => ({
+    key: JSON.stringify([task.pluginId, task.taskId, task.accountId, task.served, task.model, task.requested, task.effort, task.minimum, task.preferred]),
+    feature: featureLabel(task.pluginId), task: taskLabel(task.taskId),
+    tier: task.requested === task.served ? TIER_LABEL[task.served] ?? task.served : `${TIER_LABEL[task.requested] ?? task.requested} → ${TIER_LABEL[task.served] ?? task.served}`,
+    model: task.model, account: labelOf(task.accountId),
+    effort: [task.effort, task.minimum ? `min ${task.minimum}` : '', task.preferred ? `pref ${task.preferred}` : ''].filter(Boolean).join(' · '),
+    calls: task.usage.calls, failed: task.usage.failedCalls, rate: task.usage.failedCalls / Math.max(task.usage.calls, 1),
+    tokens: tokensOf(task.usage), usage: task.usage }));
+  const anyFailed = featureRows.some(row => row.failed > 0);
+  const numberColumns = <T extends FeatureRow>(): TableColumnsType<T> => [
+    { key: 'calls', title: 'Calls', dataIndex: 'calls', align: 'right', sorter: (a, b) => a.calls - b.calls, defaultSortOrder: anyFailed ? undefined : 'descend', render: (value: number) => count(value) },
+    { key: 'failed', title: 'Failed', dataIndex: 'failed', align: 'right', sorter: (a, b) => a.failed - b.failed, render: (_: number, row: T) => <FailedCount usage={row.usage} /> },
+    { key: 'rate', title: 'Failure rate', dataIndex: 'rate', align: 'right', sorter: (a, b) => a.rate - b.rate, defaultSortOrder: anyFailed ? 'descend' : undefined,
+      render: (_: number, row: T) => <span className="ai-failed" data-tone={failureTone(row.usage)}>{percent(row.failed, row.calls)}</span> },
+    { key: 'tokens', title: 'Tokens', dataIndex: 'tokens', align: 'right', sorter: (a, b) => a.tokens - b.tokens, render: (value: number) => count(value) }
+  ];
+  const usageView = <>
+    {failureAlert}
+    {budget ? <UsageSummary budget={budget} /> : null}
+    {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
+    <section className="m-section ai-usage" aria-labelledby="ai-usage-features">
+      <div className="m-section-header"><div className="m-section-heading">
+        <h3 className="m-section-title" id="ai-usage-features"><SkinLabel>By feature</SkinLabel></h3>
+        <p className="m-section-description">Every feature that called a model this month.</p>
+      </div></div>
+      <Table<FeatureRow> size="small" rowKey="key" pagination={false} dataSource={featureRows}
+        locale={{ emptyText: 'No model calls this month.' }}
+        rowClassName={(row) => failureTone(row.usage) === 'high' ? 'ai-row-failing' : ''}
+        columns={[{ key: 'feature', title: 'Feature', dataIndex: 'feature', sorter: true }, ...numberColumns<FeatureRow>()]} />
+    </section>
+    <section className="m-section ai-usage" aria-labelledby="ai-usage-tasks">
+      <div className="m-section-header"><div className="m-section-heading">
+        <h3 className="m-section-title" id="ai-usage-tasks"><SkinLabel>By task and model</SkinLabel></h3>
+        <p className="m-section-description">Which account and model served each task, at which tier. An arrow means a different tier served than the task asked for.</p>
+      </div></div>
+      <Table<TaskRow> size="small" rowKey="key" pagination={false} dataSource={taskRows} scroll={{ x: 900 }}
+        locale={{ emptyText: 'No model calls this month.' }}
+        rowClassName={(row) => failureTone(row.usage) === 'high' ? 'ai-row-failing' : ''}
+        columns={[
+          { key: 'feature', title: 'Feature', dataIndex: 'feature', sorter: true },
+          { key: 'task', title: 'Task', dataIndex: 'task', sorter: true },
+          { key: 'tier', title: 'Tier', dataIndex: 'tier', sorter: true },
+          { key: 'account', title: 'Account', dataIndex: 'account', sorter: true },
+          { key: 'model', title: 'Model', dataIndex: 'model', sorter: true },
+          { key: 'effort', title: 'Effort', dataIndex: 'effort' },
+          ...numberColumns<TaskRow>()
+        ]} />
+    </section>
+  </>;
 
   return (
-    <Card title="AI accounts" extra={<Button icon={<Plus size={15} />} onClick={() => openEditor('new')}>Add account</Button>}>
-      <Space direction="vertical" className="full-width">
-        <Typography.Text type="secondary">
-          Order accounts by preference. Each feature uses the accounts allowed by its task and Bot Profile.
-        </Typography.Text>
-        {budget ? (
-          <Space direction="vertical" size={4} className="full-width">
-            <Typography.Text strong>Monthly limit for all accounts together</Typography.Text>
-            <Space wrap>
-              {budgetInput('monthlyCallLimit', 'calls')}
-              {budgetInput('monthlyTokenLimit', 'tokens')}
-            </Space>
-            <Typography.Text type="secondary">
-              This month: {usageText(budget.installation.usage)}. Counts restart on {new Date(budget.resetsAt).toLocaleDateString()}.
-            </Typography.Text>
-            {budget.features.length ? (
-              <Space wrap size={[16, 4]}>
-                {budget.features.map((feature) => (
-                  <Typography.Text key={feature.pluginId} type="secondary">
-                    {FEATURE_LABELS[feature.pluginId] ?? feature.pluginId}: {usageText(feature.usage)}
-                  </Typography.Text>
-                ))}
-              </Space>
-            ) : null}
-            {budget.tasks?.map(task => <Typography.Text type="secondary" key={JSON.stringify([task.pluginId, task.taskId, task.accountId, task.served, task.model, task.requested, task.effort, task.minimum, task.preferred])}>
-              {task.pluginId} / {task.taskId} · {task.requested === task.served ? task.served : task.requested + ' → ' + task.served} · {task.model}{task.effort ? ' · effort ' + task.effort : ''}{task.minimum ? ' · minimum ' + task.minimum : ''}{task.preferred ? ' · preferred ' + task.preferred : ''} · {usageText(task.usage)}
-            </Typography.Text>)}
-            {installationReached ? <Alert type="warning" showIcon message="The monthly limit for all accounts is reached. New model calls are blocked until the counts restart or the limit is raised." /> : null}
-          </Space>
-        ) : null}
-        {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
-        {!loadError && budget && accounts.length === 0 ? <Alert type="warning" showIcon message="Add an account to make models available to AI features." /> : null}
-        <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
-          <SortableContext items={accounts.map((account) => account.id)} strategy={verticalListSortingStrategy}>
-            {accounts.map((account, index) => (
-              <AccountRow
-                key={account.id}
-                account={account}
-                index={index}
-                total={accounts.length}
-                busy={busy}
-                onMove={(delta) => move(index, delta)}
-                onToggle={(enabled) => void run(async () => {
-                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { enabled } });
-                })}
-                onTest={() => void test(account)}
-                onEdit={() => openEditor(account)}
-                onInventory={() => setInventoryId(account.id)}
-                onSignIn={() => setSigningIn(account)}
-                onEffort={(reasoningEffort) => void run(async () => {
-                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { reasoningEffort } });
-                  message.success(`${account.label} effort saved. Press Test to check it.`);
-                })}
-                onModel={(tier, model) => void run(async () => {
-                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: model === '__auto__' ? { automaticTier: tier } : { tierModels: { [tier]: model } } });
-                  message.success(`${tier} model saved.`);
-                })}
-                onRemove={() => void run(async () => {
-                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'DELETE' });
-                })}
-              />
-            ))}
-          </SortableContext>
-        </DndContext>
-      </Space>
+    <div className="ai-panel">
+      {props.view === 'usage' ? usageView : accountsView}
       {inventoryAccount && <InventoryDialog account={inventoryAccount} onClose={() => setInventoryId(undefined)} reload={load} />}
       <Modal
         title={newAccount ? 'Add account' : 'Edit account'}
@@ -612,6 +799,6 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
         </Form>
       </Modal>
       {signingIn ? <SignInModal account={signingIn} onClose={() => { setSigningIn(null); void load(); }} /> : null}
-    </Card>
+    </div>
   );
 }

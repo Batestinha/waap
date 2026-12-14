@@ -61,8 +61,7 @@
 [data-skin="breeze"] .workspace-nav-row > a { gap: 8px; padding-inline-start: 8px; font-size: 13px; }
 [data-skin="breeze"] .workspace-nav-icon { width: 16px; }
 [data-skin="breeze"] .workspace-nav-icon svg { width: 16px; height: 16px; }
-[data-skin="breeze"] .workspace-drag-handle { min-height: 30px; width: 26px; opacity: 0; }
-[data-skin="breeze"] .workspace-nav-row:hover .workspace-drag-handle,
+[data-skin="breeze"] .workspace-drag-handle { min-height: 30px; width: 26px; }
 [data-skin="breeze"] .workspace-drag-handle:focus-visible { opacity: 1; }
 [data-skin="breeze"] .workspace-nav-row > a:focus-visible,
 [data-skin="breeze"] .workspace-drag-handle:focus-visible { outline: 1px solid var(--m-highlight); outline-offset: -1px; }

@@ -6,6 +6,8 @@ import './styles.css';
 import './skins/palettes.css';
 import './skins/m3.css';
 import './skins/breeze.css';
+import './skins/ai-routing.css';
+import './skins/shell.css';
 
 const root = document.getElementById('root');
 

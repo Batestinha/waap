@@ -1,0 +1,116 @@
+/*
+ * AI Routing accounts and usage (USER 12-14 review). Shared layout first, then each skin's own presentation:
+ * Material = tonal summary cards, a grouped form and expandable list items; Breeze = a status strip, an aligned
+ * desktop form, a table with a contextual tool bar and a properties group box.
+ */
+.ai-panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ai-summary { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ai-summary-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.ai-summary-title { margin: 0; }
+.ai-summary-note { color: var(--m-text-muted); }
+.ai-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.ai-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ai-stat-label { color: var(--m-text-soft); }
+.ai-stat-value { color: var(--m-text); font-variant-numeric: tabular-nums; }
+.ai-stat-note { color: var(--m-text-muted); }
+.ai-stat[data-tone="high"] .ai-stat-value, .ai-stat[data-tone="high"] .ai-stat-label { color: var(--m-critical); }
+.ai-failed { font-variant-numeric: tabular-nums; }
+.ai-failed[data-tone="some"] { color: var(--m-warning); }
+.ai-failed[data-tone="high"] { color: var(--m-critical); font-weight: 600; }
+.ai-limit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 260px)); gap: 12px 16px; }
+.ai-limit-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ai-limit-label { color: var(--m-text-soft); }
+.ai-account-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ai-account-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ai-account-toggle { all: unset; box-sizing: border-box; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 16px; cursor: pointer; }
+.ai-account-toggle:focus-visible { outline: 2px solid var(--m-accent); outline-offset: 2px; }
+.ai-account-copy { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.ai-account-name, .ai-account-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-account-meta { color: var(--m-text-soft); }
+.ai-account-usage { color: var(--m-text-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ai-account-details { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px 24px; min-width: 0; }
+.ai-account-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ai-detail-block { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; min-width: 0; }
+.ai-detail-heading { color: var(--m-text-soft); }
+.ai-model-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 12px; width: 100%; }
+.ai-model-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ai-model-field > span { color: var(--m-text-soft); }
+.ai-model-field [data-ui="select"], .ai-model-field .ui-select { width: 100%; min-width: 0 !important; }
+.ai-facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; align-content: start; }
+.ai-facts > div { display: contents; }
+.ai-facts dt { color: var(--m-text-soft); }
+.ai-facts dd { margin: 0; color: var(--m-text); overflow-wrap: anywhere; }
+.ai-accounts-table { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.ai-toolbar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ai-toolbar-spacer { flex: 1 1 auto; }
+.ai-cell-name { display: flex; flex-direction: column; min-width: 0; }
+.ai-cell-sub { color: var(--m-text-soft); font-size: 0.92em; }
+.ai-accounts-table tr { cursor: default; }
+.ai-properties { margin: 0; min-width: 0; }
+@media (max-width: 760px) {
+  .ai-account-details { grid-template-columns: minmax(0, 1fr); }
+  .ai-account-usage { display: none; }
+}
+
+/* Material 3: summary = tonal cards with headline numbers; accounts = two-line list items with a leading rank
+   avatar that expand into a tonal body; type follows the M3 scale. */
+[data-skin="m3"] .ai-summary-title { font-size: 22px; line-height: 28px; font-weight: 400; color: var(--m-text); }
+[data-skin="m3"] .ai-summary-note { font-size: 14px; line-height: 20px; }
+[data-skin="m3"] .ai-stat { padding: 16px; border-radius: 16px; background: var(--ui-surface-container); }
+[data-skin="m3"] .ai-stat-label { font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: .1px; }
+[data-skin="m3"] .ai-stat-value { font-size: 32px; line-height: 40px; font-weight: 400; }
+[data-skin="m3"] .ai-stat-note { font-size: 12px; line-height: 16px; letter-spacing: .4px; }
+[data-skin="m3"] .ai-stat[data-tone="high"] { background: color-mix(in srgb, var(--m-critical) 16%, var(--m-surface)); }
+[data-skin="m3"] .ai-limit-label, [data-skin="m3"] .ai-model-field > span { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: .5px; }
+[data-skin="m3"] .ai-accounts .m-section-title, [data-skin="m3"] .ai-limits .m-section-title, [data-skin="m3"] .ai-usage .m-section-title { font-size: 22px; line-height: 28px; font-weight: 400; }
+[data-skin="m3"] .ai-account-list { gap: 4px; }
+[data-skin="m3"] .ai-account { border-radius: 16px; background: var(--ui-surface-container-high); overflow: hidden; }
+[data-skin="m3"] .ai-account[data-open] { background: var(--ui-surface-container-highest); }
+[data-skin="m3"] .ai-account-head { min-height: 72px; padding: 0 16px 0 4px; }
+[data-skin="m3"] .ai-account-grip { opacity: .55; }
+[data-skin="m3"] .ai-account-rank { flex: 0 0 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--m-accent-soft); color: var(--m-on-accent-soft); font-size: 16px; font-weight: 500; }
+[data-skin="m3"] .ai-account-name { font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: .15px; color: var(--m-text); }
+[data-skin="m3"] .ai-account-meta, [data-skin="m3"] .ai-account-usage { font-size: 14px; line-height: 20px; letter-spacing: .25px; }
+[data-skin="m3"] .ai-account-details { padding: 4px 20px 20px 64px; }
+[data-skin="m3"] .ai-detail-heading { font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: .1px; }
+[data-skin="m3"] .ai-facts { font-size: 14px; line-height: 20px; }
+[data-skin="m3"] .ai-accounts .m-section-actions [data-ui="button"] { min-height: 40px; }
+[data-skin="m3"] .ai-row-failing td { background: color-mix(in srgb, var(--m-critical) 8%, transparent); }
+@media (max-width: 760px) { [data-skin="m3"] .ai-account-details { padding: 4px 16px 16px; } }
+
+/* Breeze: a compact status strip, an aligned form (labels right of their column, fields left), the accounts as a
+   table with a flat tool bar over it, and the selection's properties in a group box under it. */
+[data-skin="breeze"] .ai-panel { gap: 12px; }
+[data-skin="breeze"] .ai-summary { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 20px; padding: 8px 12px;
+  border: 1px solid var(--m-border); border-radius: 5px; background: var(--m-surface); }
+[data-skin="breeze"] .ai-summary-head { flex-direction: column; gap: 0; margin-right: 8px; }
+[data-skin="breeze"] .ai-summary-title { font-size: 13px; font-weight: 600; color: var(--m-text); }
+[data-skin="breeze"] .ai-summary-note { font-size: 12px; }
+[data-skin="breeze"] .ai-stats { display: flex; flex-wrap: wrap; gap: 6px 24px; }
+[data-skin="breeze"] .ai-stat { flex-direction: row; align-items: baseline; gap: 6px; }
+[data-skin="breeze"] .ai-stat-label { font-size: 12px; }
+[data-skin="breeze"] .ai-stat-value { font-size: 16px; font-weight: 600; }
+[data-skin="breeze"] .ai-stat-note { font-size: 12px; }
+[data-skin="breeze"] .ai-limit-fields { grid-template-columns: max-content minmax(140px, 220px); gap: 6px 10px; align-items: center; }
+[data-skin="breeze"] .ai-limit-field { display: contents; }
+[data-skin="breeze"] .ai-limit-label { text-align: right; font-size: 13px; color: var(--m-text); }
+[data-skin="breeze"] .ai-limit-label::after { content: ":"; }
+[data-skin="breeze"] .ai-toolbar { padding: 3px 4px; border: 1px solid var(--m-border); border-bottom: 0; border-radius: 5px 5px 0 0; background: var(--m-header); }
+[data-skin="breeze"] .ai-toolbar [data-ui="button"] { border-color: transparent; background: transparent; box-shadow: none; }
+[data-skin="breeze"] .ai-toolbar [data-ui="button"]:hover:not(:disabled) { border-color: var(--m-highlight); background: color-mix(in srgb, var(--m-highlight) 14%, transparent); }
+[data-skin="breeze"] .ai-toolbar + [data-ui="table"], [data-skin="breeze"] .ai-toolbar + div { border-top-left-radius: 0; border-top-right-radius: 0; }
+[data-skin="breeze"] .ai-accounts-table tr.is-selected td { background: color-mix(in srgb, var(--m-highlight) 28%, var(--m-surface)) !important; }
+[data-skin="breeze"] .ai-accounts-table tr:focus-visible { outline: 1px solid var(--m-highlight); outline-offset: -1px; }
+[data-skin="breeze"] .ai-properties { margin-top: 12px; padding: 10px 12px 12px; border: 1px solid var(--m-border); border-radius: 5px; }
+[data-skin="breeze"] .ai-properties > legend { padding: 0 4px; font-size: 13px; font-weight: 600; color: var(--m-text); }
+[data-skin="breeze"] .ai-account-details { gap: 12px 24px; }
+[data-skin="breeze"] .ai-detail-heading { font-size: 12px; font-weight: 600; }
+[data-skin="breeze"] .ai-model-grid { grid-template-columns: max-content minmax(160px, 280px); gap: 6px 10px; align-items: center; }
+[data-skin="breeze"] .ai-model-field { display: contents; }
+[data-skin="breeze"] .ai-model-field > span { text-align: right; font-size: 13px; color: var(--m-text); }
+[data-skin="breeze"] .ai-model-field > span::after { content: ":"; }
+[data-skin="breeze"] .ai-facts { font-size: 13px; gap: 4px 12px; }
+[data-skin="breeze"] .ai-facts dt { text-align: right; }
+[data-skin="breeze"] .ai-facts dt::after { content: ":"; }
+[data-skin="breeze"] .ai-row-failing td { color: var(--m-critical); }

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { SkinLabel } from "../lib/title-case.js";
 import { createPortal } from "react-dom";
 import { Dialog } from "@base-ui/react/dialog";
 import { Drawer as BaseDrawer } from "@base-ui/react/drawer";
@@ -583,7 +584,7 @@ function renderMenuItems(items: Array<MenuItem | null | false | undefined>, onCl
     if (item.children?.length) {
       return (
         <BaseMenu.SubmenuRoot key={item.key}>
-          <BaseMenu.SubmenuTrigger className="ui-menu-item">{item.icon}<span className="flex-1">{item.label}</span></BaseMenu.SubmenuTrigger>
+          <BaseMenu.SubmenuTrigger className="ui-menu-item">{item.icon}<span className="flex-1"><SkinLabel>{item.label}</SkinLabel></span></BaseMenu.SubmenuTrigger>
           <BaseMenu.Portal>
             <BaseMenu.Positioner sideOffset={4} style={{ zIndex: z }}><BaseMenu.Popup className="ui-menu outline-none">{renderMenuItems(item.children, onClick, z + 10)}</BaseMenu.Popup></BaseMenu.Positioner>
           </BaseMenu.Portal>
@@ -594,7 +595,7 @@ function renderMenuItems(items: Array<MenuItem | null | false | undefined>, onCl
       <BaseMenu.Item data-ui="dropdown-item" key={item.key} disabled={item.disabled} title={item.title} className={cn("ui-menu-item [&_svg]:size-[18px] [&_svg]:shrink-0", item.danger && "text-error")}
         onClick={(event: React.MouseEvent) => onClick(String(item.key), item, event)}>
         {item.icon}
-        <span className="min-w-0 flex-1">{item.label}</span>
+        <span className="min-w-0 flex-1"><SkinLabel>{item.label}</SkinLabel></span>
       </BaseMenu.Item>
     );
   });

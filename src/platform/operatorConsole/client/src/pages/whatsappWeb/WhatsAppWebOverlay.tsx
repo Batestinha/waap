@@ -10,6 +10,7 @@ import { pageIdForPath } from '../../app/paths';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
+import { useHeaderSlot } from '../../layout/HeaderSlots';
 
 const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay.v2';
 const OVERLAY_TITLEBAR_HEIGHT = 48;
@@ -168,26 +169,23 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   }), [navigate]);
 
   const tone = status ? STATUS_COPY[status.state]?.tone ?? 'off' : 'off';
+  // USER 12-14 review: the launcher is a header tool, not a floating button over the page; the floating window stays.
+  const headerTools = useHeaderSlot('tools');
+  const launcherButton = <Tooltip title={`Open the native UI in a floating window (${status ? STATUS_COPY[status.state]?.label ?? 'Stopped' : 'Stopped'})`} placement="bottom">
+    <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'} aria-label="Open native UI overlay" onClick={() => setOpen(true)}>
+      <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><MessageCircle size={18} /></span>
+      <span className="whatsapp-web-overlay-button-label">Native UI</span>
+      <span className={`whatsapp-web-status-dot ${tone}`} aria-hidden="true" />
+    </button>
+  </Tooltip>;
   return (
     <OverlayContext.Provider value={controls}><WhatsAppWebBackNavigation>
       {props.children}
-      {launcherVisible && status && selectedBot ? createPortal(
+      {launcherVisible && status && selectedBot && !open && headerTools ? createPortal(launcherButton, headerTools) : null}
+      {launcherVisible && status && selectedBot && (open || !headerTools) ? createPortal(
         <div className={`whatsapp-web-overlay-root placement-${whatsAppWebLauncherPlacement(location.pathname)}`}>
           {!open ? (
-            <div className="whatsapp-web-overlay-launcher">
-              <Tooltip title="Open the native UI in a floating window" placement="left">
-                <button
-                  type="button"
-                  className="whatsapp-web-overlay-button"
-                  aria-label="Open native UI overlay"
-                  onClick={() => setOpen(true)}
-                >
-                  <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><MessageCircle size={18} /></span>
-                  <span className="whatsapp-web-overlay-button-label">Native UI</span>
-                  <span className={`whatsapp-web-status-dot ${tone}`} aria-hidden="true" />
-                </button>
-              </Tooltip>
-            </div>
+            <div className="whatsapp-web-overlay-launcher">{launcherButton}</div>
           ) : (
             <WhatsAppWebFloatingWindow
               status={status}

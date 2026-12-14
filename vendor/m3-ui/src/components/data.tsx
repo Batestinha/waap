@@ -1,4 +1,5 @@
 import * as React from "react";
+import { SkinLabel } from "../lib/title-case.js";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronRight as Caret, Check, Upload as UploadIcon } from "lucide-react";
 import { cn } from "../lib/cn.js";
 import { Empty, Skeleton } from "./feedback.js";
@@ -296,7 +297,7 @@ export function Tabs({ items = [], activeKey, defaultActiveKey, onChange, size, 
                 )}
               >
                 {tab.icon}
-                {tab.label}
+                <SkinLabel>{tab.label}</SkinLabel>
               </button>
             );
           })}

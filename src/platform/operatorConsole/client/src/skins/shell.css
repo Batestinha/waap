@@ -1,0 +1,64 @@
+/*
+ * Shell pieces added by the USER 12-14 review: the account / application menu, the header's page-actions and tools
+ * places (Native UI launcher), the drawer's own collapse control and the workspace order edit mode.
+ */
+.operator-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: nowrap; }
+.operator-page-actions, .operator-header-tools { display: contents; }
+.operator-brand { position: relative; }
+.operator-collapse-toggle { margin-inline-start: auto; flex: 0 0 auto; }
+.operator-sections-sider:has(.workspace-navigation.is-collapsed) .operator-brand { flex-direction: column; justify-content: center; gap: 4px; padding-block: 8px; }
+.operator-sections-sider:has(.workspace-navigation.is-collapsed) .operator-collapse-toggle { margin-inline-start: 0; }
+.workspace-edit-order { margin: 8px 12px 12px; }
+.workspace-navigation.is-editing .workspace-nav-row { cursor: grab; }
+
+.operator-native-ui-button { position: relative; display: inline-flex; align-items: center; gap: 8px; border: 1px solid transparent; background: transparent;
+  color: var(--m-text); font: inherit; cursor: pointer; white-space: nowrap; }
+.operator-native-ui-button .whatsapp-web-overlay-button-icon { display: inline-flex; }
+.operator-native-ui-button .whatsapp-web-status-dot { width: 8px; height: 8px; }
+
+.account-menu { display: flex; flex-direction: column; gap: 12px; min-width: 260px; max-width: 320px; }
+.account-menu-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.account-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--m-text); font-weight: 600; }
+.account-menu-avatar { flex: 0 0 auto; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
+  background: var(--m-accent-soft); color: var(--m-on-accent-soft); font-size: 13px; font-weight: 600; }
+.account-menu-section { display: flex; flex-direction: column; gap: 6px; }
+.account-menu-heading { color: var(--m-text-soft); font-size: 12px; font-weight: 600; }
+.account-menu-items { display: flex; flex-direction: column; }
+.account-menu-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 12px; cursor: pointer; color: var(--m-text); }
+.account-menu-item:focus-visible { outline: 2px solid var(--m-accent); outline-offset: -2px; }
+.account-menu-avatar-button { all: unset; box-sizing: border-box; display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; cursor: pointer; }
+.account-menu-avatar-button:focus-visible { outline: 2px solid var(--m-accent); }
+
+/* Material: a top app bar with trailing icon buttons and an avatar; the menu is an M3 menu (48 px items). */
+[data-skin="m3"] .operator-native-ui-button { height: 40px; padding: 0 16px 0 12px; border-radius: 20px; background: var(--ui-surface-container-high); font-size: 14px; font-weight: 500; }
+[data-skin="m3"] .operator-native-ui-button:hover { background: var(--ui-surface-container-highest); }
+[data-skin="m3"] .account-menu-avatar-button:hover { background: color-mix(in srgb, var(--m-text) 8%, transparent); }
+[data-skin="m3"] .account-menu-item { min-height: 48px; border-radius: 8px; font-size: 14px; }
+[data-skin="m3"] .account-menu-item:hover { background: color-mix(in srgb, var(--m-text) 8%, transparent); }
+[data-skin="m3"] .account-menu-popover { border-radius: 16px !important; padding: 16px 8px 8px !important; }
+[data-skin="m3"] .account-menu-identity, [data-skin="m3"] .account-menu-section { padding-inline: 8px; }
+[data-skin="m3"] .account-menu-avatar { width: 40px; height: 40px; font-size: 16px; font-weight: 500; }
+[data-skin="m3"] .account-menu-avatar-button .account-menu-avatar { width: 32px; height: 32px; font-size: 14px; }
+[data-skin="m3"] .workspace-edit-order { margin-inline: 24px; }
+
+/* Breeze: tool bar buttons are flat until hovered; the application menu is a plain KDE menu (24 px rows). */
+[data-skin="breeze"] .operator-native-ui-button { height: 30px; padding: 0 8px; border-radius: 3px; font-size: 13px; }
+[data-skin="breeze"] .operator-native-ui-button:hover { border-color: var(--m-highlight); background: var(--breeze-tint); }
+[data-skin="breeze"] .operator-native-ui-button:focus-visible { outline: 1px solid var(--m-highlight); }
+[data-skin="breeze"] .operator-page-actions > [data-ui="button"], [data-skin="breeze"] .operator-page-actions > * [data-ui="button"] { border-color: transparent; background: transparent; box-shadow: none; }
+[data-skin="breeze"] .operator-page-actions [data-ui="button"]:hover:not(:disabled) { border-color: var(--m-highlight); background: var(--breeze-tint); }
+[data-skin="breeze"] .operator-page-actions:not(:empty)::after, [data-skin="breeze"] .operator-header-tools:not(:empty)::after { content: ""; }
+[data-skin="breeze"] .account-menu-popover { padding: 8px 4px 4px !important; border-radius: 5px !important; }
+[data-skin="breeze"] .account-menu { gap: 8px; min-width: 240px; }
+[data-skin="breeze"] .account-menu-identity, [data-skin="breeze"] .account-menu-section { padding-inline: 8px; }
+[data-skin="breeze"] .account-menu-avatar { width: 28px; height: 28px; font-size: 12px; background: var(--m-highlight); color: #fff; }
+[data-skin="breeze"] .account-menu-items { border-top: 1px solid var(--m-border); padding-top: 4px; }
+[data-skin="breeze"] .account-menu-item { min-height: 28px; padding: 0 8px; gap: 8px; border-radius: 3px; font-size: 13px; }
+[data-skin="breeze"] .account-menu-item svg { width: 16px; height: 16px; }
+[data-skin="breeze"] .account-menu-item:hover { background: var(--breeze-select); }
+[data-skin="breeze"] .workspace-edit-order { margin: 6px 4px; }
+@media (max-width: 991px) {
+  .operator-native-ui-button .whatsapp-web-overlay-button-label { display: none; }
+  .operator-native-ui-button { padding: 0 10px !important; }
+  .operator-native-ui-button .whatsapp-web-status-dot { position: absolute; top: 6px; right: 6px; }
+}

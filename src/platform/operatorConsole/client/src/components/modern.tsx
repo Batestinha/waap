@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { Badge, Button, Input, Tooltip, Typography } from '@m3/ui';
+import { Badge, Button, Input, SkinLabel, Tooltip, Typography } from '@m3/ui';
 import { ArrowLeft, ChevronDown, ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
 
 /**
@@ -51,7 +51,7 @@ export function Section(props: {
   return <section id={props.id} className={['m-section', props.flush ? 'm-section-flush' : '', props.className].filter(Boolean).join(' ')}>
     {props.title || props.description || props.actions ? <header className="m-section-header">
       <div className="m-section-heading">
-        {props.title ? <h3 className="m-section-title">{props.title}</h3> : null}
+        {props.title ? <h3 className="m-section-title"><SkinLabel>{props.title}</SkinLabel></h3> : null}
         {props.description ? <p className="m-section-description">{props.description}</p> : null}
       </div>
       {props.actions ? <div className="m-section-actions">{props.actions}</div> : null}

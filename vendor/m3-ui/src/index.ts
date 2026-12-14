@@ -15,3 +15,5 @@ export * from "./components/data.js";
 export * from "./components/app.js";
 export { cn } from "./lib/cn.js";
 export * from "./skin.js";
+
+export { kdeTitleCase, SkinLabel } from "./lib/title-case.js";

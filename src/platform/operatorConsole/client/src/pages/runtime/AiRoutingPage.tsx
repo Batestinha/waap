@@ -84,13 +84,15 @@ function RoutePreview(props: RoutedPageProps) {
 
 export function AiRoutingPage(props: RoutedPageProps) {
   const [params, setParams] = useSearchParams();
+  const tab = params.get('tab');
+  const active = tab === 'accounts' || tab === 'usage' ? tab : 'preview';
+  const show = (key: string) => { const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true }); };
+  // The shell already names the page (drawer, header, local tabs), so the page starts with its own tabs.
   return <div className="m-page">
-    <Typography.Title level={2}>{props.page.title}</Typography.Title>
-    <Tabs activeKey={params.get('tab') === 'accounts' ? 'accounts' : 'preview'} destroyOnHidden onChange={key => {
-      const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true });
-    }} items={[
+    <Tabs activeKey={active} destroyOnHidden onChange={show} items={[
       { key: 'preview', label: 'Route preview', children: <RoutePreview {...props} /> },
-      { key: 'accounts', label: 'Accounts and usage', children: <AssistantAccountsPanel refreshKey={props.refreshKey} /> }
+      { key: 'accounts', label: 'Accounts', children: <AssistantAccountsPanel refreshKey={props.refreshKey} view="accounts" onShowUsage={() => show('usage')} /> },
+      { key: 'usage', label: 'Usage', children: <AssistantAccountsPanel refreshKey={props.refreshKey} view="usage" /> }
     ]} />
   </div>;
 }

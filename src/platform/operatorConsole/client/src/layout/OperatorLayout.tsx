@@ -1,9 +1,8 @@
-import { authCopy } from '../api/browser-auth';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from '@m3/ui';
-import { ArrowLeft, Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
+import { Button, Drawer, Grid, Layout, Menu, SkinLabel, Space, Typography, useSkin } from '@m3/ui';
+import { ArrowLeft, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
@@ -14,7 +13,8 @@ import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
 import { WorkspaceMenu } from './WorkspaceMenu';
-import { AppearanceMenu, AppearanceSettings } from './AppearanceMenu';
+import { AccountMenu } from './AccountMenu';
+import { HeaderSlotContext } from './HeaderSlots';
 
 const { Header, Sider, Content } = Layout;
 
@@ -31,6 +31,9 @@ export function OperatorLayout(props: {
   const localSignIn = props.session?.provider === 'local';
   const [sectionsCollapsed, setSectionsCollapsed] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
+  const { skin } = useSkin();
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   // 12-10: the header's height for what sticks below it (the structured editor's panel, the messages rail): a page
   // description makes the header taller, and a fixed offset let it cover the panel's top (move and remove buttons).
   const headerRef = useRef<HTMLElement>(null);
@@ -146,8 +149,13 @@ export function OperatorLayout(props: {
   const groups = [...workspaceTargets.values()].flatMap(page => page.workspace ? [page.workspace] : []);
   const storageKey = 'wabp.workspaceOrder.v1.' + JSON.stringify([props.session?.provider, props.session?.operatorId]);
   const collapsed = !isMobile && sectionsCollapsed;
+  // USER 12-14 review: the drawer's own control collapses it (no second menu button beside a visible drawer).
+  const collapseToggle = isMobile ? null : <Button type="text" className="operator-collapse-toggle"
+    icon={sectionsCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+    aria-label={sectionsCollapsed ? 'Expand navigation' : 'Collapse navigation'} title={sectionsCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+    onClick={() => setSectionsCollapsed(value => !value)} />;
   const sections = <>
-    <div className="operator-brand"><WabpMark size={30} />{!collapsed ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}</div>
+    <div className="operator-brand"><WabpMark size={30} />{!collapsed ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}{collapseToggle}</div>
     {!machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={collapsed}
       selected={workspaceId ?? activePageId} groups={groups}
       hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)} onNavigate={() => setMobileNav(false)} /> :
@@ -181,28 +189,24 @@ export function OperatorLayout(props: {
       navigate({ pathname: location.pathname, search: next.toString() });
     } else accounts.selectAccount(employer, false, sender ? { as: sender } : undefined);
   };
-  return <Layout className="operator-shell">
-    {!isMobile ? <Sider width={224} collapsedWidth={80} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider> : null}
+  return <HeaderSlotContext.Provider value={{ actions: actionsSlot, tools: toolsSlot }}><Layout className="operator-shell">
+    {!isMobile ? <Sider width={skin === 'breeze' ? 232 : 288} collapsedWidth={80} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider> : null}
     <Drawer className="operator-mobile-nav" placement="left" title="Workspaces" open={mobileNav}
-      onClose={() => setMobileNav(false)} width="min(320px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>{sections}
-      <section className="operator-mobile-appearance" aria-label="Appearance"><Typography.Title level={5}>Appearance</Typography.Title><AppearanceSettings /></section></Drawer>
+      onClose={() => setMobileNav(false)} width="min(320px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>{sections}</Drawer>
     <Layout>
       <Header ref={headerRef} className="operator-header">
         <Space className="operator-header-main">
-          <Button type="text" icon={<MenuIcon size={18} />} onClick={() => isMobile ? setMobileNav(true) : setSectionsCollapsed(value => !value)} aria-label="Toggle navigation" />
+          {isMobile ? <Button type="text" icon={<MenuIcon size={20} />} onClick={() => setMobileNav(true)} aria-label="Open navigation" /> : null}
           {back && <Button type="text" aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} icon={<ArrowLeft size={18}/>}
             onClick={() => origin ? navigate(-1) : navigate(parent, { replace: true })} />}
           <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
         </Space>
-        <Space wrap className="operator-header-actions">
+        <div className="operator-header-actions">
+          <div className="operator-page-actions" ref={setActionsSlot} />
+          <div className="operator-header-tools" ref={setToolsSlot} />
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
-          {isMobile ? null : <AppearanceMenu />}
-          <Divider type="vertical" className="operator-header-divider" />
-          {localSignIn ? <Button type="text" icon={<KeyRound size={18} />} onClick={() => setPasswordOpen(true)} aria-label="Change password">{isMobile ? null : props.session?.displayName}</Button>
-            : props.session?.provider === 'oidc' ? (isMobile ? null : <Typography.Text type="secondary">{props.session.displayName}</Typography.Text>)
-              : <Button type="text" icon={<Home size={18} />} href="/api/v1/auth/hub" aria-label={authCopy().hub}>{isMobile ? null : authCopy().hub}</Button>}
-          <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label={authCopy().logout}>{isMobile ? null : authCopy().logout}</Button>
-        </Space>
+          <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)} />
+        </div>
       </Header>
       {localSignIn ? <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} /> : null}
       <Content ref={content} className="operator-content" onFocusCapture={event => {
@@ -231,12 +235,12 @@ export function OperatorLayout(props: {
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
               navigateToPage(page);
-            }}>{page.navLabel}</a>)}
+            }}><SkinLabel>{page.navLabel}</SkinLabel></a>)}
         </nav> : null}
         {props.children}
       </Content>
     </Layout>
-  </Layout>;
+  </Layout></HeaderSlotContext.Provider>;
 }
 
 function pageSort(left: OperatorConsolePageDescriptor, right: OperatorConsolePageDescriptor): number {
