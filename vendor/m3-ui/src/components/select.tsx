@@ -2,7 +2,8 @@ import * as React from "react";
 import { Combobox } from "@base-ui/react/combobox";
 import { Check, ChevronDown, X } from "lucide-react";
 import { cn } from "../lib/cn.js";
-import { useFormItemControl } from "./form-context.js";
+import { FloatingLabelContext, markFloatsLabel, useFormItemControl } from "./form-context.js";
+import { OutlinedFieldLabel } from "./form-label.js";
 import { PortalTargetContext, usePopupZ } from "./overlays.js";
 
 export interface SelectOption {
@@ -98,6 +99,7 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
   const selectedValues: unknown[] = multiple ? (Array.isArray(raw) ? raw.map(unwrap) : []) : raw === null || raw === undefined ? [] : [unwrap(raw)];
   const [query, setQuery] = React.useState("");
   const shownQuery = searchValue ?? query;
+  const floating = React.useContext(FloatingLabelContext);
   const searchable = showSearch || mode === "tags" || multiple;
 
   const known = new Map(flat.map((o) => [o.value, o] as const));
@@ -179,18 +181,21 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
       <div
         ref={fieldRef}
         data-ui="select"
+        data-floating={floating ? "" : undefined}
+        data-populated={floating && (selectedValues.length || placeholder || prefix || shownQuery) ? "" : undefined}
         title={title}
-        className={cn("ui-field relative cursor-pointer gap-1 py-1 pe-1", variant === "borderless" && "border-transparent", variant === "filled" && "border-transparent bg-surface-high", className)}
+        className={cn("ui-field relative cursor-pointer gap-1 py-1 pe-2", variant === "borderless" && "border-transparent", variant === "filled" && "border-transparent bg-surface-high", className)}
         data-size={fieldSize}
         data-disabled={disabled || undefined}
         data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined}
         style={style}
       >
+        {floating ? <OutlinedFieldLabel label={floating} /> : null}
         {prefix ? <span className="flex shrink-0 text-on-surface-variant">{prefix}</span> : null}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
         {multiple
           ? (typeof maxTagCount === "number" ? selectedValues.slice(0, maxTagCount) : selectedValues).map((v) => (
-              <span key={String(v)} className="inline-flex h-6 max-w-full items-center gap-1 rounded-sm border border-outline-variant bg-surface-high ps-2 pe-1 text-label-md">
+              <span key={String(v)} data-ui="select-tag" className="inline-flex h-7 max-w-full items-center gap-1 rounded-sm border border-outline-variant ps-2 pe-1 text-label-lg">
                 <span className="truncate">{labelFor(v)}</span>
                 {!disabled ? (
                   <button type="button" aria-label="Remove" className="inline-flex size-4 items-center justify-center rounded-full opacity-70 hover:opacity-100 [&_svg]:size-3"
@@ -236,7 +241,7 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
           >
             {selectedValues.length
               ? labelRender ? labelRender({ value: selectedValues[0], label: labelFor(selectedValues[0]) }) : labelFor(selectedValues[0])
-              : <span className="text-muted">{placeholder}</span>}
+              : <span data-ui="select-placeholder" className="text-muted">{placeholder}</span>}
           </Combobox.Trigger>
         )}
         </div>
@@ -278,9 +283,13 @@ export function AutoComplete({ value, onChange, onSelect, options = [], filterOp
     if (typeof filterOption === "function") return filterOption(value, o);
     return textOf(o.label ?? o.value).toLowerCase().includes(value.toLowerCase());
   });
+  const floating = React.useContext(FloatingLabelContext);
   return (
-    <span data-ui="autocomplete" className={cn("ui-field", className)} style={style} data-disabled={disabled || undefined}>
+    <span data-ui="autocomplete" className={cn("ui-field", className)} style={style} data-disabled={disabled || undefined}
+      data-floating={floating ? "" : undefined} data-populated={floating && (value || placeholder) ? "" : undefined}>
+      {floating ? <OutlinedFieldLabel label={floating} /> : null}
       <input
+        id={floating?.htmlFor ?? rest.id}
         list={listId}
         value={value ?? ""}
         disabled={disabled}
@@ -297,3 +306,6 @@ export function AutoComplete({ value, onChange, onSelect, options = [], filterOp
     </span>
   );
 }
+
+markFloatsLabel(Select);
+markFloatsLabel(AutoComplete);

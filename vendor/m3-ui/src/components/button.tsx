@@ -1,6 +1,9 @@
 import * as React from "react";
 import { Loader2 } from "lucide-react";
 import { cn } from "../lib/cn.js";
+import { buttonVariants } from "../material/ui/button-variants.js";
+
+type ButtonVariant = "default" | "tonal" | "secondary" | "elevated" | "outline" | "ghost" | "destructive" | "link";
 
 export type ButtonType = "primary" | "default" | "dashed" | "text" | "link" | "tonal";
 export type ButtonSize = "small" | "middle" | "large";
@@ -21,30 +24,29 @@ export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonE
   shape?: "default" | "circle" | "round" | undefined;
 }
 
-const base =
-  "ui-state inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium " +
-  "text-label-lg select-none cursor-pointer disabled:cursor-default disabled:opacity-38 " +
-  "aria-disabled:cursor-default aria-disabled:opacity-38 no-underline";
+// materialcn's button (M3 Expressive): sizes 32 / 40 / 56, pill at rest, state layer; antd's types map onto its variants.
+const sizeOf: Record<ButtonSize, "xs" | "default" | "lg"> = { small: "xs", middle: "default", large: "lg" };
+const iconSizeOf: Record<ButtonSize, "icon-xs" | "icon" | "icon-lg"> = { small: "icon-xs", middle: "icon", large: "icon-lg" };
 
-const sizes: Record<ButtonSize, string> = {
-  small: "h-8 px-3 text-label-lg [&_svg[width='24']]:size-4",
-  middle: "h-10 px-6 [&_svg[width='24']]:size-[18px]",
-  large: "h-12 px-6 text-title-md [&_svg[width='24']]:size-5",
-};
-// Icons the app sized itself keep that size (as in antd); lucide's default 24 px icons take the button's M3 size.
-const iconOnly: Record<ButtonSize, string> = { small: "w-8 px-0", middle: "w-10 px-0", large: "w-12 px-0" };
-
-function variant(type: ButtonType, danger: boolean, ghost: boolean): string {
+function variant(type: ButtonType, danger: boolean, ghost: boolean): { variant: ButtonVariant; extra?: string | undefined } {
   if (type === "primary") {
-    if (ghost) return danger ? "border border-error text-error" : "border border-primary text-primary";
-    return danger ? "bg-error text-on-primary" : "bg-primary text-on-primary";
+    if (ghost) return { variant: "outline", extra: danger ? "border-m3-error text-m3-error" : "border-m3-primary text-m3-primary" };
+    return { variant: danger ? "destructive" : "default" };
   }
-  if (type === "tonal") return danger ? "bg-[var(--ui-error-container)] text-error" : "bg-primary-container text-on-primary-container";
-  if (type === "text") return danger ? "text-error" : "text-primary";
-  if (type === "link") return cn("h-auto px-0 rounded-xs hover:underline", danger ? "text-error" : "text-primary");
-  const border = type === "dashed" ? "border border-dashed" : "border";
-  return danger ? `${border} border-error text-error` : `${border} border-outline text-primary`;
+  if (type === "tonal") return danger ? { variant: "tonal", extra: "bg-m3-error-container text-m3-on-error-container" } : { variant: "tonal" };
+  if (type === "text") return { variant: "ghost", extra: danger ? "text-m3-error" : undefined };
+  if (type === "link") return { variant: "link", extra: cn("h-auto rounded-m3-xs", danger && "text-m3-error") };
+  const dashed = type === "dashed" ? "border-dashed" : undefined;
+  return { variant: "outline", extra: cn(dashed, danger && "border-m3-error text-m3-error") };
 }
+
+// Icons the app sized itself keep that size (as in antd); lucide's default 24 px icons take the button's M3 size.
+// The kit draws one focus ring for all its parts (styles.css), so materialcn's own focus outline is left out.
+const appSizedIcons = (classes: string) => classes
+  .replaceAll("[&_svg:not([class*='size-'])]", "[&_svg[width='24']]")
+  .replace(/\s*focus-visible:outline-(m3-secondary|3|offset-2)/g, "")
+  // M3's secondary container is the palette's selected colour (styles.css bridge); say so with the kit's own names.
+  .replaceAll("bg-m3-secondary-container text-m3-on-secondary-container", "bg-selected text-on-surface");
 
 /** M3 button: filled (primary), outlined (default), tonal, text and link. Touch targets grow to 48 px on coarse pointers. */
 export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, ButtonProps>(function Button(
@@ -53,10 +55,15 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
   ref,
 ) {
   const onlyIcon = !!icon && (children === undefined || children === null || children === false || children === "");
+  const look = variant(type, danger, ghost);
   const classes = cn(
-    base, sizes[size], variant(type, danger, ghost),
-    onlyIcon && iconOnly[size], block && "flex w-full",
-    shape === "default" && !onlyIcon && "rounded-sm",
+    appSizedIcons(buttonVariants({
+      variant: look.variant,
+      size: onlyIcon ? iconSizeOf[size] : sizeOf[size],
+      shape: shape === "default" && !onlyIcon ? "square" : "round",
+    })),
+    "cursor-pointer no-underline disabled:cursor-default aria-disabled:pointer-events-none aria-disabled:opacity-38",
+    look.extra, block && "flex w-full",
     "pointer-coarse:min-h-12", onlyIcon && "pointer-coarse:min-w-12",
     className,
   );

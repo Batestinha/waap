@@ -1,6 +1,6 @@
 import * as React from "react";
 import { cn } from "../lib/cn.js";
-import { DisabledContext } from "./form-context.js";
+import { DisabledContext, FloatingLabelContext, floatsLabel } from "./form-context.js";
 
 /* Store --------------------------------------------------------------------------------------- */
 
@@ -373,6 +373,17 @@ function FormItem({ name, label, rules, valuePropName = "value", trigger = "onCh
   const layout = ownLayout ?? ctx?.layout ?? "vertical";
   const message = help ?? (errors.length ? errors.join(" ") : undefined);
   const horizontal = layout === "horizontal" && label !== undefined;
+  const hasLabel = label !== undefined && label !== null && label !== "";
+  // M3 outlined fields carry the label in their outline: a vertical item hands it to the kit field it wraps.
+  const floating = hasLabel && layout === "vertical" && React.isValidElement(children) && floatsLabel(children.type);
+  if (floating) {
+    const childId = (children as React.ReactElement<{ id?: string }>).props.id;
+    control = (
+      <FloatingLabelContext.Provider value={{ label, required: isRequired && ctx?.requiredMark !== false, htmlFor: childId ?? (store && path ? id : undefined) }}>
+        {control}
+      </FloatingLabelContext.Provider>
+    );
+  }
   return (
     <div
       data-ui="form-item"
@@ -386,7 +397,7 @@ function FormItem({ name, label, rules, valuePropName = "value", trigger = "onCh
       style={style}
       {...rest}
     >
-      {label !== undefined && label !== null && label !== "" ? (
+      {hasLabel && !floating ? (
         <label data-ui="form-item-label" htmlFor={id} className={cn("text-label-lg font-medium text-on-surface", horizontal && "w-40 shrink-0 pt-2.5 text-end max-sm:w-auto max-sm:pt-0 max-sm:text-start")}>
           {label}
           {isRequired && ctx?.requiredMark !== false ? <span aria-hidden className="ms-0.5 text-error">*</span> : null}

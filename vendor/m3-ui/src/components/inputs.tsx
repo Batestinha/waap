@@ -1,8 +1,9 @@
 import * as React from "react";
 import { Switch as BaseSwitch } from "@base-ui/react/switch";
-import { Eye, EyeOff, Search as SearchIcon, X, Minus, Plus } from "lucide-react";
+import { Check, Eye, EyeOff, Search as SearchIcon, X, Minus, Plus } from "lucide-react";
 import { cn } from "../lib/cn.js";
-import { useFormItemControl } from "./form-context.js";
+import { FloatingLabelContext, markFloatsLabel, useFormItemControl } from "./form-context.js";
+import { OutlinedFieldLabel } from "./form-label.js";
 
 type Size = "small" | "middle" | "large" | undefined;
 const fieldSize = (size: Size) => (size === "small" ? "small" : size === "large" ? "large" : undefined);
@@ -61,16 +62,20 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
   }));
   const value = rest.value === undefined || rest.value === null ? undefined : String(rest.value);
   const [countedText, handleChange] = useCountedText<HTMLInputElement>(rest.value, rest.defaultValue, rest.onChange);
+  const floating = React.useContext(FloatingLabelContext);
   const field = (
     <span
       data-ui="input"
+      data-floating={floating ? "" : undefined}
+      data-populated={floating && (countedText !== "" || rest.placeholder || prefix) ? "" : undefined}
       className={cn("ui-field", addonBefore || addonAfter ? "flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs" : "", className)}
       data-size={fieldSize(size)}
       data-disabled={disabled || undefined}
       data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined}
       style={addonBefore || addonAfter ? undefined : style}
     >
-      {prefix ? <span className="flex shrink-0 text-on-surface-variant [&_svg]:size-[18px]">{prefix}</span> : null}
+      {floating ? <OutlinedFieldLabel label={floating} /> : null}
+      {prefix ? <span className="flex shrink-0 text-on-surface-variant [&_svg]:size-5">{prefix}</span> : null}
       <input
         ref={inner}
         disabled={disabled}
@@ -87,8 +92,8 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
         </button>
       ) : null}
       {countLabel(countedText, showCount, count, maxLength) !== null
-        ? <span data-ui="input-count" className="shrink-0 text-label-sm text-on-surface-variant">{countLabel(countedText, showCount, count, maxLength)}</span> : null}
-      {suffix ? <span className="flex shrink-0 text-on-surface-variant [&_svg]:size-[18px]">{suffix}</span> : null}
+        ? <span data-ui="input-count" className="shrink-0 text-body-sm text-on-surface-variant">{countLabel(countedText, showCount, count, maxLength)}</span> : null}
+      {suffix ? <span className="flex shrink-0 text-on-surface-variant [&_svg]:size-5">{suffix}</span> : null}
     </span>
   );
   if (!addonBefore && !addonAfter) return field;
@@ -124,6 +129,7 @@ const TextArea = React.forwardRef<TextAreaRef, TextAreaProps>(function TextArea(
   }), []);
   const value = rest.value === undefined || rest.value === null ? undefined : String(rest.value);
   const [countedText, handleChange] = useCountedText<HTMLTextAreaElement>(rest.value, rest.defaultValue, rest.onChange);
+  const floating = React.useContext(FloatingLabelContext);
   const min = typeof autoSize === "object" ? autoSize.minRows ?? 2 : 2;
   const max = typeof autoSize === "object" ? autoSize.maxRows : undefined;
   React.useLayoutEffect(() => {
@@ -135,11 +141,13 @@ const TextArea = React.forwardRef<TextAreaRef, TextAreaProps>(function TextArea(
     el.style.height = `${max ? Math.min(wanted, max * line + 12) : wanted}px`;
   }, [value, autoSize, min, max]);
   return (
-    <span data-ui="textarea" className={cn("ui-field flex-col items-stretch px-0", className)} data-size={fieldSize(size)}
+    <span data-ui="textarea" className={cn("ui-field flex-col items-stretch px-0", floating && "pt-2", className)} data-size={fieldSize(size)}
+      data-multiline="" data-floating={floating ? "" : undefined} data-populated={floating && (countedText !== "" || rest.placeholder) ? "" : undefined}
       data-disabled={disabled || undefined} data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined} style={style}>
-      <textarea ref={inner} disabled={disabled} rows={autoSize ? min : rows ?? 4} className="resize-y px-3" {...rest} onChange={handleChange} value={value ?? (rest.value === null ? "" : undefined)} />
+      {floating ? <OutlinedFieldLabel label={floating} /> : null}
+      <textarea ref={inner} disabled={disabled} rows={autoSize ? min : rows ?? 4} className="resize-y px-4" {...rest} onChange={handleChange} value={value ?? (rest.value === null ? "" : undefined)} />
       {countLabel(countedText, showCount, count, rest.maxLength) !== null
-        ? <span data-ui="input-count" className="self-end px-3 pb-1 text-label-sm text-on-surface-variant">{countLabel(countedText, showCount, count, rest.maxLength)}</span> : null}
+        ? <span data-ui="input-count" className="self-end px-4 pb-1 text-body-sm text-on-surface-variant">{countLabel(countedText, showCount, count, rest.maxLength)}</span> : null}
     </span>
   );
 });
@@ -178,6 +186,7 @@ const Search = React.forwardRef<InputRef, SearchProps>(function Search({ onSearc
   );
 });
 
+[InputBase, TextArea, Password, Search].forEach(markFloatsLabel);
 export const Input = Object.assign(InputBase, { TextArea, Password, Search });
 
 /* InputNumber --------------------------------------------------------------------------------- */
@@ -230,10 +239,13 @@ export const InputNumber = React.forwardRef<HTMLInputElement, InputNumberProps>(
     const current = Number(text.replace(",", ".")) || 0;
     commit(String(current + direction * step));
   };
+  const floating = React.useContext(FloatingLabelContext);
   const field = (
-    <span data-ui="input-number" className={cn("ui-field pe-1", (addonAfter || addonBefore) && "flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs", className)}
+    <span data-ui="input-number" data-floating={floating ? "" : undefined} data-populated={floating && (text !== "" || rest.placeholder || prefix) ? "" : undefined}
+      className={cn("ui-field pe-1", (addonAfter || addonBefore) && "flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs", className)}
       data-size={fieldSize(size)} data-disabled={disabled || undefined} data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined}
       style={addonAfter || addonBefore ? undefined : style}>
+      {floating ? <OutlinedFieldLabel label={floating} /> : null}
       {prefix ? <span className="flex shrink-0 text-on-surface-variant">{prefix}</span> : null}
       <input
         ref={ref}
@@ -277,6 +289,7 @@ export const InputNumber = React.forwardRef<HTMLInputElement, InputNumberProps>(
     </span>
   );
 });
+markFloatsLabel(InputNumber);
 
 /* Checkbox ------------------------------------------------------------------------------------ */
 
@@ -565,13 +578,14 @@ export function Segmented<V extends SegmentedValue = SegmentedValue>({ options, 
               "ui-state inline-flex min-w-12 flex-1 items-center justify-center gap-2 whitespace-nowrap px-3 text-label-lg font-medium text-on-surface",
               size === "small" ? "h-8" : "h-10", "pointer-coarse:min-h-12",
               index > 0 && "border-s border-outline",
-              selected && "bg-primary-container text-on-primary-container",
+              selected && "bg-selected text-on-surface",
               off && "opacity-38",
               "[&_svg]:size-[18px]",
             )}
             onClick={() => { if (value === undefined) setInner(option.value); onChange?.(option.value as V); }}
           >
-            {option.icon}
+            {/* M3 segmented button: the selected segment shows a check in place of its icon. */}
+            {selected && option.label !== undefined && option.label !== "" ? <Check aria-hidden data-ui="segmented-check" /> : option.icon}
             {option.label}
           </button>
         );

@@ -27,7 +27,7 @@ export function Card({ title, extra, size, hoverable, loading, bordered = true, 
       data-ui="card"
       className={cn(
         "flex min-w-0 flex-col overflow-hidden rounded-md text-on-surface",
-        outlined ? "border border-outline-variant bg-surface" : variant === "filled" ? "bg-surface-high" : "bg-surface-container",
+        outlined ? "border border-outline-variant bg-surface [--ui-field-notch:var(--ui-surface)]" : variant === "filled" ? "bg-surface-high [--ui-field-notch:var(--ui-surface-container-high)]" : "bg-surface-container [--ui-field-notch:var(--ui-surface-container)]",
         hoverable && "ui-state cursor-pointer",
         className,
       )}
@@ -63,9 +63,9 @@ export interface ListProps<T> extends Omit<React.HTMLAttributes<HTMLDivElement>,
   rowKey?: string | ((item: T) => React.Key) | undefined;
   pagination?: false | { pageSize?: number | undefined; current?: number | undefined; onChange?: ((page: number, pageSize: number) => void) | undefined; total?: number | undefined; showSizeChanger?: boolean | undefined; size?: string | undefined; simple?: boolean | undefined } | undefined;
 }
-const ListContext = React.createContext<{ size: "small" | "default" | "large"; split: boolean }>({ size: "default", split: true });
+const ListContext = React.createContext<{ size: "small" | "default" | "large"; split: boolean }>({ size: "default", split: false });
 
-function ListRoot<T>({ dataSource = [], renderItem, size = "default", loading, header, footer, bordered, split = true, locale, rowKey, pagination, className, children, ...rest }: ListProps<T>) {
+function ListRoot<T>({ dataSource = [], renderItem, size = "default", loading, header, footer, bordered, split = false, locale, rowKey, pagination, className, children, ...rest }: ListProps<T>) {
   const [page, setPage] = React.useState(1);
   const pageSize = pagination ? pagination.pageSize ?? 10 : dataSource.length || 1;
   const current = pagination ? pagination.current ?? page : 1;
@@ -103,7 +103,7 @@ function ListItem({ actions, extra, className, children, ...rest }: ListItemProp
       data-ui="list-item"
       className={cn(
         "flex min-w-0 items-center gap-4",
-        size === "small" ? "px-3 py-2" : size === "large" ? "px-6 py-4" : "px-4 py-3",
+        size === "small" ? "min-h-12 px-3 py-1" : size === "large" ? "min-h-18 px-6 py-3" : "min-h-14 px-4 py-2",
         split && "border-b border-outline-variant last:border-b-0",
         "max-sm:flex-wrap",
         className,
@@ -284,7 +284,7 @@ export function Tabs({ items = [], activeKey, defaultActiveKey, onChange, size, 
                   selected ? "text-primary" : "text-on-surface-variant",
                   selected && (vertical
                     ? "after:absolute after:inset-y-2 after:end-0 after:w-0.5 after:bg-primary max-sm:after:inset-x-2 max-sm:after:inset-y-auto max-sm:after:bottom-0 max-sm:after:h-0.5 max-sm:after:w-auto"
-                    : "after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-t-full after:bg-primary"),
+                    : "after:absolute after:inset-x-4 after:bottom-0 after:h-[3px] after:rounded-t-full after:bg-primary"),
                 )}
               >
                 {tab.icon}

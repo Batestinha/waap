@@ -37,12 +37,12 @@ export function Alert({ type, message, title, description, showIcon, icon, actio
       data-ui="alert"
       data-type={kind}
       role={role ?? (kind === "error" || kind === "warning" ? "alert" : "status")}
-      className={cn("flex items-start gap-3 rounded-md px-4 py-3 text-body-md text-on-surface", tone.box, banner && "rounded-none", className)}
+      className={cn("flex items-start gap-3 rounded-lg p-4 text-body-md text-on-surface", tone.box, banner && "rounded-none", className)}
       {...rest}
     >
-      {showIcon || banner ? <span data-alert-icon className="mt-0.5 shrink-0 [&_svg]:size-5">{icon ?? tone.icon}</span> : null}
+      {showIcon || banner ? <span data-alert-icon className="shrink-0 [&_svg[width='24']]:size-6">{icon ?? tone.icon}</span> : null}
       <div className="min-w-0 flex-1">
-        {headline ? <div className={cn(description ? "text-title-sm font-medium" : "")}>{headline}</div> : null}
+        {headline ? <div className={cn(description ? "text-title-md font-medium" : "")}>{headline}</div> : null}
         {description ? <div className="mt-1 text-on-surface-variant">{description}</div> : null}
       </div>
       {action ? <div className="shrink-0 self-center">{action}</div> : null}
@@ -79,7 +79,7 @@ export interface TagProps extends React.HTMLAttributes<HTMLSpanElement> {
   bordered?: boolean | undefined;
 }
 
-/** M3 assist chip look: 8 px corners, outline, tinted when coloured. Colour names map onto the palette's status roles. */
+/** materialcn badge look: 8 px corners, outlined, a tinted container when coloured. Colour names map onto the palette's status roles. */
 export function Tag({ color, icon, closable, closeIcon, onClose, bordered = true, className, style, children, ...rest }: TagProps) {
   const [closed, setClosed] = React.useState(false);
   if (closed) return null;
@@ -89,13 +89,14 @@ export function Tag({ color, icon, closable, closeIcon, onClose, bordered = true
       data-ui="tag"
       data-color={color}
       className={cn(
-        "inline-flex h-6 max-w-full items-center gap-1 rounded-sm px-2 align-middle text-label-md font-medium whitespace-nowrap",
-        "[&_svg]:size-3.5",
-        bordered ? "border border-outline-variant" : "border border-transparent",
+        // materialcn badge: 32 px, 8 px corners, label-large; outlined when plain, a tinted container when coloured.
+        "inline-flex h-8 max-w-full items-center gap-2 rounded-sm px-3 align-middle text-label-lg font-medium whitespace-nowrap",
+        "[&_svg[width='24']]:size-[18px]",
+        bordered && !tint ? "border border-outline-variant" : "border border-transparent",
         !tint && "text-on-surface-variant",
         className,
       )}
-      style={tint ? { color: tint, borderColor: `color-mix(in srgb, ${tint} 45%, transparent)`, background: `color-mix(in srgb, ${tint} 12%, transparent)`, ...style } : style}
+      style={tint ? { color: tint, background: `color-mix(in srgb, ${tint} 16%, var(--ui-surface))`, ...style } : style}
       {...rest}
     >
       {icon}
@@ -104,7 +105,7 @@ export function Tag({ color, icon, closable, closeIcon, onClose, bordered = true
         <button
           type="button"
           aria-label="Remove"
-          className="-me-1 inline-flex size-4 items-center justify-center rounded-full opacity-70 hover:opacity-100"
+          className="-me-1 inline-flex size-5 items-center justify-center rounded-full opacity-70 hover:opacity-100 [&_svg]:size-4"
           onClick={(event) => { onClose?.(event); if (!event.defaultPrevented) setClosed(true); }}
         >
           {closeIcon ?? <X aria-hidden />}
@@ -271,7 +272,7 @@ export interface AvatarProps extends React.HTMLAttributes<HTMLSpanElement> {
   shape?: "circle" | "square" | undefined;
 }
 export function Avatar({ src, alt, size = "default", icon, shape = "circle", className, style, children, ...rest }: AvatarProps) {
-  const px = typeof size === "number" ? size : size === "small" ? 24 : size === "large" ? 40 : 32;
+  const px = typeof size === "number" ? size : size === "small" ? 32 : size === "large" ? 56 : 40;
   const [failed, setFailed] = React.useState(false);
   return (
     <span

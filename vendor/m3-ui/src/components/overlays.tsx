@@ -90,7 +90,7 @@ export function Modal({ open = false, title, onOk, onCancel, okText = "OK", canc
         <Dialog.Popup
           data-ui="modal"
           className={cn(
-            "fixed left-1/2 top-1/2 flex max-h-[calc(100dvh-48px)] w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl bg-surface-high text-on-surface",
+            "fixed left-1/2 top-1/2 flex max-h-[calc(100dvh-48px)] w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl bg-surface-high [--ui-field-notch:var(--ui-surface-container-high)] text-on-surface",
             "max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none",
             "max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)]",
             "outline-none",
@@ -388,7 +388,7 @@ export function Drawer({ open = false, onClose, title, extra, footer, placement 
             data-ui="drawer"
             data-placement={side}
             className={cn(
-              "pointer-events-auto fixed flex flex-col bg-surface-low text-on-surface outline-none",
+              "pointer-events-auto fixed flex flex-col bg-surface-low text-on-surface outline-none [--ui-field-notch:var(--ui-surface-container-low)]",
               side === "right" && "inset-y-0 right-0 rounded-s-lg",
               side === "left" && "inset-y-0 left-0 rounded-e-lg",
               side === "bottom" && "inset-x-0 bottom-0 rounded-t-xl pb-[env(safe-area-inset-bottom)]",

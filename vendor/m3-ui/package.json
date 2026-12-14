@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Topo & Mar\u00e9 UI kit: shadcn-style components on Base UI with Material 3 shapes. Source of truth; copied into WABP and the rocksuite by scripts/sync-ui-kit.mjs.",
+  "description": "Topo & Mar\u00e9 UI kit: antd-shaped components built on materialcn (Material 3 Expressive, shadcn/ui on Base UI), motion off. Source of truth; copied into WABP and the rocksuite by scripts/sync-ui-kit.mjs.",
   "exports": {
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css",
-    "./palettes/*": "./src/palettes/*"
+    "./palettes/*": "./src/palettes/*",
+    "./material": "./src/material.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit"

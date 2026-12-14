@@ -10,7 +10,12 @@
  *   @source "<path>/ui";            (only when the kit lives outside the app's folder)
  */
 
+@import "./material/index.css";
+
 @theme inline {
+  --color-foreground: var(--ui-on-surface);
+  --color-muted-foreground: var(--ui-on-surface-variant);
+  --color-background: var(--ui-surface);
   --color-surface: var(--ui-surface);
   --color-surface-low: var(--ui-surface-container-low);
   --color-surface-container: var(--ui-surface-container);
@@ -65,6 +70,59 @@
   --text-label-sm--line-height: 16px;
 }
 
+/* Material 3 roles for the vendored materialcn components, mapped onto the host app's --ui-* palette (no new hues). */
+:root, [data-theme] {
+  --m3-primary: var(--ui-primary);
+  --m3-surface-tint: var(--ui-primary);
+  --m3-on-primary: var(--ui-on-primary);
+  --m3-primary-container: var(--ui-primary-container);
+  --m3-on-primary-container: var(--ui-on-primary-container);
+  --m3-secondary: var(--ui-on-surface-variant);
+  --m3-on-secondary: var(--ui-surface);
+  --m3-secondary-container: var(--ui-selected);
+  --m3-on-secondary-container: var(--ui-on-surface);
+  --m3-tertiary: var(--ui-info);
+  --m3-on-tertiary: var(--ui-surface);
+  --m3-tertiary-container: var(--ui-info-container);
+  --m3-on-tertiary-container: var(--ui-info);
+  --m3-error: var(--ui-error);
+  --m3-on-error: var(--ui-surface);
+  --m3-error-container: var(--ui-error-container);
+  --m3-on-error-container: var(--ui-error);
+  --m3-background: var(--ui-surface);
+  --m3-on-background: var(--ui-on-surface);
+  --m3-surface: var(--ui-surface);
+  --m3-on-surface: var(--ui-on-surface);
+  --m3-surface-variant: var(--ui-surface-container-high);
+  --m3-on-surface-variant: var(--ui-on-surface-variant);
+  --m3-outline: var(--ui-outline);
+  --m3-outline-variant: var(--ui-outline-variant);
+  --m3-shadow: #000;
+  --m3-scrim: #000;
+  --m3-inverse-surface: var(--ui-on-surface);
+  --m3-inverse-on-surface: var(--ui-surface);
+  --m3-inverse-primary: var(--ui-primary-container);
+  --m3-primary-fixed: var(--ui-primary-container);
+  --m3-on-primary-fixed: var(--ui-on-primary-container);
+  --m3-primary-fixed-dim: var(--ui-primary);
+  --m3-on-primary-fixed-variant: var(--ui-on-primary-container);
+  --m3-secondary-fixed: var(--ui-selected);
+  --m3-on-secondary-fixed: var(--ui-on-surface);
+  --m3-secondary-fixed-dim: var(--ui-selected);
+  --m3-on-secondary-fixed-variant: var(--ui-on-surface-variant);
+  --m3-tertiary-fixed: var(--ui-info-container);
+  --m3-on-tertiary-fixed: var(--ui-info);
+  --m3-tertiary-fixed-dim: var(--ui-info);
+  --m3-on-tertiary-fixed-variant: var(--ui-info);
+  --m3-surface-dim: var(--ui-surface);
+  --m3-surface-bright: var(--ui-surface-container-highest);
+  --m3-surface-container-lowest: var(--ui-surface);
+  --m3-surface-container-low: var(--ui-surface-container-low);
+  --m3-surface-container: var(--ui-surface-container);
+  --m3-surface-container-high: var(--ui-surface-container-high);
+  --m3-surface-container-highest: var(--ui-surface-container-highest);
+}
+
 /* Tinted containers derived from the palette (mixes of existing colours, no new hues). */
 :root {
   --ui-error-container: color-mix(in srgb, var(--ui-error) 16%, var(--ui-surface));
@@ -73,8 +131,9 @@
   --ui-info-container: color-mix(in srgb, var(--ui-info) 16%, var(--ui-surface));
   --ui-scrim: color-mix(in srgb, #000 55%, transparent);
   --ui-focus: var(--ui-primary);
-  --ui-field-height: 40px;
+  --ui-field-height: 48px;
   --ui-control-height: 40px;
+  --ui-field-notch: var(--ui-surface);
 }
 
 @layer base {
@@ -85,7 +144,9 @@
     vertical-align: -0.125em;
   }
   [data-ui] *,
-  [data-ui] {
+  [data-ui],
+  [data-slot],
+  [data-slot] * {
     transition: none !important;
     animation: none !important;
   }
@@ -95,7 +156,7 @@
     outline-offset: 2px;
   }
   [data-density="compact"] {
-    --ui-field-height: 32px;
+    --ui-field-height: 40px;
     --ui-control-height: 32px;
   }
 }
@@ -119,25 +180,32 @@
   .ui-state:hover:not(:disabled, [data-disabled])::before { opacity: 0.08; }
   .ui-state:active:not(:disabled, [data-disabled])::before { opacity: 0.12; }
 
+  /* M3 outlined text field (materialcn's text-field spec): 4 px corners, 2 px primary outline on focus, and Form.Item's
+     label inside the outline, resting on the text line and floating into a notch. 48 px tall (M3 density -2); small and
+     compact 40 px (-4), large 56 px (0). The notch takes the colour of the surface behind it: --ui-field-notch. */
   .ui-field {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
     min-height: var(--ui-field-height);
-    padding-inline: 12px;
+    padding-inline: 16px;
     border: 1px solid var(--ui-outline);
-    border-radius: var(--radius-xs);
+    border-radius: var(--m3-shape-xs);
     background: transparent;
     color: var(--ui-on-surface);
     font-size: var(--text-body-lg);
     line-height: var(--text-body-lg--line-height);
   }
-  .ui-field:hover:not([data-disabled]) { border-color: var(--ui-on-surface-variant); }
+  .ui-field:hover:not([data-disabled]) { border-color: var(--ui-on-surface); }
   .ui-field:focus-within { border-color: var(--ui-primary); box-shadow: inset 0 0 0 1px var(--ui-primary); }
   .ui-field[data-invalid] { border-color: var(--ui-error); }
+  .ui-field[data-invalid]:focus-within { box-shadow: inset 0 0 0 1px var(--ui-error); }
   .ui-field[data-disabled] { opacity: 0.38; }
-  .ui-field[data-size="small"] { min-height: 32px; font-size: var(--text-body-md); }
-  .ui-field[data-size="large"] { min-height: 48px; }
+  /* Without a floating label (toolbars, filters, inline edits) a field lines up with the 40 px buttons beside it. */
+  .ui-field:not([data-floating]):not([data-size="large"]) { min-height: min(var(--ui-field-height), 40px); }
+  .ui-field[data-size="small"] { min-height: 40px; padding-inline: 12px; font-size: var(--text-body-md); }
+  .ui-field[data-size="large"] { min-height: 56px; }
   .ui-field > input,
   .ui-field > textarea {
     flex: 1 1 auto;
@@ -151,6 +219,41 @@
   }
   .ui-field input::placeholder,
   .ui-field textarea::placeholder { color: var(--ui-on-surface-muted); }
+
+  .ui-field-label {
+    position: absolute;
+    inset-inline-start: 16px;
+    top: 50%;
+    translate: 0 -50%;
+    max-width: calc(100% - 32px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+    color: var(--ui-on-surface-variant);
+    font-size: var(--text-body-lg);
+    line-height: var(--text-body-lg--line-height);
+    font-weight: 400;
+  }
+  .ui-field[data-multiline] > .ui-field-label { top: 12px; translate: 0 0; }
+  /* An empty field hides its placeholder until the label floats, as M3 does. */
+  .ui-field[data-floating]:not([data-populated]):not(:focus-within) input::placeholder,
+  .ui-field[data-floating]:not([data-populated]):not(:focus-within) textarea::placeholder { color: transparent; }
+  .ui-field[data-floating]:not([data-populated]):not(:focus-within) [data-ui="select-placeholder"] { visibility: hidden; }
+  .ui-field:focus-within > .ui-field-label,
+  .ui-field[data-populated] > .ui-field-label {
+    top: 0;
+    translate: 0 -50%;
+    inset-inline-start: 12px;
+    padding-inline: 4px;
+    background: var(--ui-field-notch);
+    font-size: var(--text-body-sm);
+    line-height: var(--text-body-sm--line-height);
+  }
+  .ui-field:focus-within > .ui-field-label { color: var(--ui-primary); }
+  .ui-field[data-invalid] > .ui-field-label { color: var(--ui-error); }
+  .ui-field[data-size="small"] > .ui-field-label { inset-inline-start: 12px; font-size: var(--text-body-md); }
+
 
   .ui-menu {
     min-width: 160px;
@@ -183,6 +286,7 @@
   }
 
   .ui-popup {
+    --ui-field-notch: var(--ui-surface-container-high);
     border-radius: var(--radius-xs);
     background: var(--ui-surface-container-high);
     color: var(--ui-on-surface);
