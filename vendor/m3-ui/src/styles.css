@@ -11,6 +11,35 @@
  */
 
 @import "./material/index.css";
+@import "./skins/breeze.css";
+
+:root {
+  /* Type scale defaults (Material 3); a skin may override --ui-text-* (skins/breeze.css). */
+  --ui-text-headline-lg: 32px;
+  --ui-text-headline-lg--line-height: 40px;
+  --ui-text-headline-md: 28px;
+  --ui-text-headline-md--line-height: 36px;
+  --ui-text-headline-sm: 24px;
+  --ui-text-headline-sm--line-height: 32px;
+  --ui-text-title-lg: 22px;
+  --ui-text-title-lg--line-height: 28px;
+  --ui-text-title-md: 16px;
+  --ui-text-title-md--line-height: 24px;
+  --ui-text-title-sm: 14px;
+  --ui-text-title-sm--line-height: 20px;
+  --ui-text-body-lg: 16px;
+  --ui-text-body-lg--line-height: 24px;
+  --ui-text-body-md: 14px;
+  --ui-text-body-md--line-height: 20px;
+  --ui-text-body-sm: 12px;
+  --ui-text-body-sm--line-height: 16px;
+  --ui-text-label-lg: 14px;
+  --ui-text-label-lg--line-height: 20px;
+  --ui-text-label-md: 12px;
+  --ui-text-label-md--line-height: 16px;
+  --ui-text-label-sm: 11px;
+  --ui-text-label-sm--line-height: 16px;
+}
 
 @theme inline {
   --color-foreground: var(--ui-on-surface);
@@ -45,30 +74,30 @@
   --radius-lg: var(--m3-shape-lg);
   --radius-xl: var(--m3-shape-xl);
 
-  --text-headline-lg: 32px;
-  --text-headline-lg--line-height: 40px;
-  --text-headline-md: 28px;
-  --text-headline-md--line-height: 36px;
-  --text-headline-sm: 24px;
-  --text-headline-sm--line-height: 32px;
-  --text-title-lg: 22px;
-  --text-title-lg--line-height: 28px;
-  --text-title-md: 16px;
-  --text-title-md--line-height: 24px;
-  --text-title-sm: 14px;
-  --text-title-sm--line-height: 20px;
-  --text-body-lg: 16px;
-  --text-body-lg--line-height: 24px;
-  --text-body-md: 14px;
-  --text-body-md--line-height: 20px;
-  --text-body-sm: 12px;
-  --text-body-sm--line-height: 16px;
-  --text-label-lg: 14px;
-  --text-label-lg--line-height: 20px;
-  --text-label-md: 12px;
-  --text-label-md--line-height: 16px;
-  --text-label-sm: 11px;
-  --text-label-sm--line-height: 16px;
+  --text-headline-lg: var(--ui-text-headline-lg);
+  --text-headline-lg--line-height: var(--ui-text-headline-lg--line-height);
+  --text-headline-md: var(--ui-text-headline-md);
+  --text-headline-md--line-height: var(--ui-text-headline-md--line-height);
+  --text-headline-sm: var(--ui-text-headline-sm);
+  --text-headline-sm--line-height: var(--ui-text-headline-sm--line-height);
+  --text-title-lg: var(--ui-text-title-lg);
+  --text-title-lg--line-height: var(--ui-text-title-lg--line-height);
+  --text-title-md: var(--ui-text-title-md);
+  --text-title-md--line-height: var(--ui-text-title-md--line-height);
+  --text-title-sm: var(--ui-text-title-sm);
+  --text-title-sm--line-height: var(--ui-text-title-sm--line-height);
+  --text-body-lg: var(--ui-text-body-lg);
+  --text-body-lg--line-height: var(--ui-text-body-lg--line-height);
+  --text-body-md: var(--ui-text-body-md);
+  --text-body-md--line-height: var(--ui-text-body-md--line-height);
+  --text-body-sm: var(--ui-text-body-sm);
+  --text-body-sm--line-height: var(--ui-text-body-sm--line-height);
+  --text-label-lg: var(--ui-text-label-lg);
+  --text-label-lg--line-height: var(--ui-text-label-lg--line-height);
+  --text-label-md: var(--ui-text-label-md);
+  --text-label-md--line-height: var(--ui-text-label-md--line-height);
+  --text-label-sm: var(--ui-text-label-sm);
+  --text-label-sm--line-height: var(--ui-text-label-sm--line-height);
 }
 
 /* Material 3 roles for the vendored materialcn components, mapped onto the host app's --ui-* palette (no new hues). */
