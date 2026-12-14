@@ -3559,8 +3559,16 @@ button.m-row-main { cursor:pointer; }
 
 /* Primary device: its page (Operations) and the account's panel (Connection tab). */
 .primary-device-page .m-row-meta { flex-wrap:wrap; justify-content:flex-end; }
-.primary-device-user + .primary-device-user { margin-top:16px; }
-.primary-device-user-title { display:block; margin-bottom:6px; }
+.primary-device-user + .primary-device-user { margin-block-start:12px; }
+.primary-device-user-title { margin:0 0 8px; font-size:15px; }
+.primary-device-apps { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap:12px; }
+.primary-device-app { min-width:0; padding:12px; border-radius:var(--m-r-12); background:var(--ui-surface-container); }
+.primary-device-app h5 { margin:0 0 4px; font-size:14px; }
+.primary-device-app p { margin:0 0 8px; color:var(--m-text-soft); }
+[data-skin="breeze"] .primary-device-app { padding:8px 0; border-top:1px solid var(--m-divider); border-radius:0; background:transparent; }
+.primary-device-app .m-row-heading strong, .dovecote-number-list .m-row-heading strong { white-space:normal; overflow-wrap:anywhere; }
+.primary-device-app .m-row-main, .dovecote-number-list .m-row-main { padding-inline-end:36px; }
+.primary-device-app .m-row-trailing, .dovecote-number-list .m-row-trailing { position:absolute; inset-inline-end:0; pointer-events:none; }
 .primary-device-confirm { max-width:340px; }
 .primary-device-linked-devices, .primary-device-relinks { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
 .primary-device-relink { display:flex; flex-direction:column; gap:2px; }
@@ -3583,13 +3591,8 @@ button.m-row-main { cursor:pointer; }
 }
 
 /* Dovecote (Operations): the eSIM card's profiles, carrier rules, SMS and calls. */
-.dovecote-page .m-row-meta { flex-wrap:wrap; justify-content:flex-end; }
 .dovecote-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
-.dovecote-admin-note { margin-bottom:12px; }
-@media (max-width: 767px) {
-  .dovecote-page .m-row-heading { flex-direction:column; align-items:flex-start; gap:4px; }
-  .dovecote-page .m-row-meta { justify-content:flex-start; }
-}
+[data-skin="breeze"] .primary-device-app .m-row-main, [data-skin="breeze"] .dovecote-number-list .m-row-main { min-height:48px; }
 .crew-chat-bots { padding:8px 12px; border:1px solid var(--m-border); border-radius:var(--m-r-8); }
 .crew-chat-bots .crew-select { min-width:220px; }
 .crew-person-profiles .crew-person-bot { padding:8px 12px; border:1px solid var(--m-border); border-radius:var(--m-r-8); }

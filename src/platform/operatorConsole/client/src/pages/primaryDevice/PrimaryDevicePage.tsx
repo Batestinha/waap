@@ -1,20 +1,21 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Popconfirm, Typography } from '@m3/ui';
-import { Activity, AppWindow, ExternalLink, RefreshCw, Smartphone, Unplug } from 'lucide-react';
+import { ChevronRight, RefreshCw, Smartphone, Unplug } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useAccountContext } from '../../app/AccountContext';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { AccountAvatar } from '../../components/AccountAvatar';
 import {
-  EmptyState, EntityRow, FactList, MetricGrid, MetricTile, RowIcon, Section, StatusLabel, Toolbar, formatWhen
+  EmptyState, EntityRow, FactList, Section, StatusLabel, Toolbar, formatWhen
 } from '../../components/modern';
 import { OnboardingJobPanel } from '../sessions/PrimaryDeviceConnect';
 import { PlacementSection } from './PlacementSection';
 import {
   activityTone, androidUserLabel, appName, appVersions, finished, isDeviceStatusView, PRIMARY_DEVICE_API, slotState,
-  type DeviceStatusView, type OnboardingView, type SlotAccount, type SlotView
+  type DeviceStatusView, type OnboardingView, type SlotView
 } from './primaryDeviceModel';
 
 /**
@@ -46,37 +47,31 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
   const device = status.device;
   const slots = status.slots ?? [];
   const runningUsers = device?.androidUsers.filter((user) => user.running).length ?? 0;
+  const deviceState = !device ? 'Device status unknown' : !device.reachable ? 'Device offline' : device.booted ? 'Device running' : 'Device starting';
   return <div className="m-page primary-device-page">
     <Toolbar
       start={<>
-        <StatusLabel tone={activityTone(status.activity?.kind)}>{status.activity?.text ?? 'Not known'}</StatusLabel>
-        <Typography.Text type="secondary">Updated {formatWhen(new Date())}</Typography.Text>
+        <StatusLabel tone={!device || !device.reachable ? 'critical' : device.booted ? activityTone(status.activity?.kind ?? 'idle') : 'warning'}>
+          {deviceState}
+        </StatusLabel>
+        {status.activity?.text && status.activity.kind !== 'idle' ? <Typography.Text>{status.activity.text}</Typography.Text> : null}
+        {device ? <Typography.Text type="secondary">{runningUsers} of {device.androidUsers.length} Android users running</Typography.Text> : null}
       </>}
       end={<Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />}
     />
     {status.problem ? <Alert type="error" showIcon message={status.problem} /> : null}
-    <MetricGrid label="Primary device summary">
-      <MetricTile icon={<Smartphone size={15} />} label="Device"
-        value={!device ? 'Not known' : !device.reachable ? 'Offline' : device.booted ? 'Running' : 'Starting'}
-        detail={device ? `${runningUsers} of ${device.androidUsers.length} Android ${device.androidUsers.length === 1 ? 'user' : 'users'} running` : undefined}
-        tone={!device || !device.reachable ? 'critical' : device.booted ? 'ok' : 'warning'} />
-      <MetricTile icon={<Activity size={15} />} label="Now" value={status.activity?.kind === 'idle' ? 'Idle' : 'Busy'}
-        detail={status.activity?.kind === 'idle' ? undefined : status.activity?.text} tone={activityTone(status.activity?.kind)} />
-      {(status.capacity ?? []).map((app) => <MetricTile key={app.app} icon={<AppWindow size={15} />} label={app.name}
-        value={`${app.used} of ${app.total}`} detail={app.free ? `${app.free} free ${app.free === 1 ? 'place' : 'places'}` : 'Full'}
-        tone={app.free ? 'ok' : 'warning'} />)}
-    </MetricGrid>
     <RunningJob status={status} reload={props.reload} />
     <SlotsSection status={status} slots={slots} reload={props.reload} />
     {status.placement ? <PlacementSection placement={status.placement} reload={props.reload} /> : null}
     <RecentJobs jobs={(status.recent ?? []).filter((job) => job.id !== status.job?.id)} />
-    <Section title="Device details">
+    <Section title="Device details" flush>
       <FactList facts={[
-        ...appVersions(status),
-        { label: 'Android users', value: device?.androidUsers.map((user) => `${androidUserLabel(user.id, user.label)}${user.running ? '' : ' (stopped)'}`).join(', ') || null },
+        ...appVersions(status).map(version => ({ ...version, technical: true })),
+        ...(status.capacity ?? []).map(app => ({ label: `${app.name} capacity`, value: `${app.used} of ${app.total} in use · ${app.free} free`, technical: true })),
+        { label: 'Android users', value: device?.androidUsers.map((user) => `${androidUserLabel(user.id, user.label)}${user.running ? '' : ' (stopped)'}`).join(', ') || null, technical: true },
         { label: 'Primary display', value: status.viewport
           ? status.viewport.available ? `${status.viewport.width} × ${status.viewport.height}${status.viewport.resizable ? ', follows the viewer\'s size' : ''}${status.viewport.input ? '' : ', view only'}` : 'Not available'
-          : 'Not offered by this device' },
+          : 'Not offered by this device', technical: true },
         { label: 'Service revision', value: status.revision ?? null, technical: true }
       ]} />
     </Section>
@@ -115,7 +110,7 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
   const users = [...new Set(props.slots.map((slot) => slot.androidUser))].sort((a, b) => a - b);
   const label = (id: number) => androidUserLabel(id, props.status.device?.androidUsers.find((user) => user.id === id)?.label);
   const lastChecked = props.slots.map((slot) => slot.checkedAt).filter((at): at is string => Boolean(at)).sort().at(-1);
-  return <Section title="Accounts on the device"
+  return <Section title="Accounts on the device" flush
     description={`Each WhatsApp app on each Android user holds up to ${props.status.placement?.appSharing === 'never' ? 'one account by the placement policy' : 'two accounts, which then share its identity on the device'}.${lastChecked ? ` Last read from the device ${formatWhen(lastChecked)}.` : ''}`}
     actions={<Popconfirm title="Check the primary device?"
       description={<div className="primary-device-confirm">The device opens each WhatsApp app to read which account it holds. This takes a minute or two; anyone using Primary moves to Linked device meanwhile.</div>}
@@ -126,38 +121,54 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
     </Popconfirm>}>
     {check?.state === 'failed' ? <Alert type="error" showIcon message="The device check did not finish" description={check.error} /> : null}
     {check?.state === 'done' && check.finishedAt ? <Typography.Paragraph type="secondary">Checked {formatWhen(check.finishedAt)}.</Typography.Paragraph> : null}
-    {props.slots.length ? users.map((user) => <div key={user} className="primary-device-user">
-      <Typography.Text strong className="primary-device-user-title">{label(user)}</Typography.Text>
-      <div className="m-list">
-        {props.slots.filter((slot) => slot.androidUser === user).map((slot) => <SlotRow key={slot.key} slot={slot} oneAccountPerApp={props.status.placement?.appSharing === 'never'} />)}
-      </div>
-    </div>) : <EmptyState compact icon={<Unplug size={22} />} title="No accounts read yet"
+    {props.slots.length ? users.map((user) => <DeviceUser key={user} label={label(user)}
+      slots={props.slots.filter(slot => slot.androidUser === user)}
+      oneAccountPerApp={props.status.placement?.appSharing === 'never'} />)
+      : <EmptyState compact icon={<Unplug size={22} />} title="No accounts read yet"
       description="Check the device to read which accounts its WhatsApp apps hold." />}
   </Section>;
 }
 
-function SlotRow(props: { slot: SlotView; oneAccountPerApp: boolean }): ReactElement {
+function DeviceUser(props: { label: string; slots: SlotView[]; oneAccountPerApp: boolean }): ReactElement {
+  const apps = [...new Set(props.slots.map(slot => slot.app))];
+  return <section className="primary-device-user" aria-label={props.label}>
+    <h4 className="primary-device-user-title">{props.label}</h4>
+    <div className="primary-device-apps">{apps.map(app => {
+      const slots = props.slots.filter(slot => slot.app === app);
+      const occupied = slots.filter(slot => slot.state !== 'free');
+      const free = slots.filter(slot => slot.state === 'free' && slot.takesAccount).length;
+      const blockedSecond = slots.some(slot => slot.index === 2 && slot.state === 'free' && !slot.takesAccount);
+      return <section className="primary-device-app" key={app} aria-label={appName(app)}>
+        <h5>{appName(app)}</h5>
+        <p>{free === 1 ? 'Room for one account' : free > 1 ? `Room for ${free} accounts` : 'No places available'}
+          {blockedSecond ? props.oneAccountPerApp ? ' · policy allows one account per app' : ' · the second place opens after the first is used' : null}
+        </p>
+        {occupied.length > 0 ? <div className="m-list">{occupied.map(slot => <SlotRow key={slot.key} slot={slot} />)}</div> : null}
+      </section>;
+    })}</div>
+  </section>;
+}
+
+function SlotRow(props: { slot: SlotView }): ReactElement {
   const context = useAccountContext();
   const { slot } = props;
   const state = slotState(slot.state);
-  const open = (account: SlotAccount) => {
-    const group = context.accounts.find((candidate) => candidate.whatsAppAccountId === account.whatsAppAccountId)
-      ?? context.accounts.find((candidate) => candidate.whatsAppSessionId === account.whatsAppSessionId);
-    if (group) context.selectAccount(group, true);
-  };
-  const title = slot.account?.displayName ?? slot.profileName ?? (slot.state === 'free' ? `Free place ${slot.index}` : slot.phoneNumber ?? 'Unknown account');
-  const subtitle = [appName(slot.app), slot.state === 'free'
-    ? (props.oneAccountPerApp && slot.index === 2 ? 'Unused: the policy keeps one account per app'
-      : slot.takesAccount ? 'Can take an account' : 'Needs place 1 used first')
-    : slot.phoneNumber !== title ? slot.phoneNumber : null,
-    slot.state !== 'free' && !slot.account ? 'Not an account of this console' : null].filter(Boolean).join(' · ');
+  const account = slot.account;
+  const group = account ? context.accounts.find(candidate => candidate.whatsAppAccountId === account.whatsAppAccountId)
+    ?? context.accounts.find(candidate => candidate.whatsAppSessionId === account.whatsAppSessionId) : undefined;
+  const title = account?.displayName ?? slot.profileName ?? slot.phoneNumber ?? 'Unknown account';
+  const subtitle = [
+    slot.phoneNumber !== title ? slot.phoneNumber : null,
+    slot.state !== 'registered' ? state.text : null,
+    !account ? 'Not an account of this console' : null
+  ].filter(Boolean).join(' · ');
   return <EntityRow
-    leading={<RowIcon tone={state.tone}><Smartphone size={16} /></RowIcon>}
+    leading={<AccountAvatar name={title} src={group?.profilePictureUrl} size={34} />}
     title={title}
     subtitle={subtitle}
-    meta={<StatusLabel tone={state.tone}>{state.text}</StatusLabel>}
-    trailing={slot.account ? <Button size="small" icon={<ExternalLink size={14} />} onClick={() => open(slot.account!)}
-      aria-label={`Open ${slot.account.displayName}`}>Open</Button> : null}
+    tone={state.tone}
+    onClick={group ? () => context.selectAccount(group, true) : undefined}
+    trailing={group ? <ChevronRight size={16} aria-hidden="true" /> : null}
   />;
 }
 

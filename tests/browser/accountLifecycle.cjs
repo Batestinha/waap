@@ -19,7 +19,17 @@ const runtime = { whatsAppAccountId: account.whatsAppAccountId, whatsAppAccountD
   whatsAppSessionWid:account.wid, whatsAppSessionState:'READY', runtimeBindingId:'fixture-binding', envFile:'.env.fixture', bot:{running:true}, operatorConsole:{running:true} };
 const bot = {...runtime, label:account.displayName, running:true, managed:true};
 const slot = { key:'u0a1',state:'registered',account,app:'whatsapp',androidUser:0,index:1,profileName:account.displayName,phoneNumber:phone,takesAccount:false,checkedAt:null };
+const freeSlot = { ...slot, key: 'u0a2', index: 2, state: 'free', account: null, profileName: null, phoneNumber: null, takesAccount: true };
 const number = {id:'sim-fixture',accountId:null,number:'+12025550102',label:'Fixture SIM',lifecycle:'active',onCard:true};
+const healthyProfile = {
+  id: 'main-sim', phoneNumber: phone, number: phone, label: null, nickname: null, iccidTail: '0101',
+  account, lifecycle: 'active', onCard: true, enabled: true, retention: { state: 'ok', dueAt: null },
+  carrier: 'test-carrier', serviceProvider: 'Fixture Mobile', collectEveryHours: null
+};
+const atRiskProfile = {
+  ...healthyProfile, ...number, phoneNumber: number.number, iccidTail: '0102', account: null, enabled: false,
+  retention: { state: 'due', dueAt: '2026-12-16T12:00:00Z' }
+};
 const scope = {id:'profile-1',kind:'GROUP_BUNDLE',name:'Shared replies'};
 const affirmative = { roles:[], assignments:[], overrides:[], permissionCatalog:[], domains:[], suspensions:[], suspensionsAllowed:false };
 const start = async () => {
@@ -46,9 +56,16 @@ const start = async () => {
         if(path === '/api/v1/runtime-context') return {bots:[bot], counts:{total:1,running:1,managed:1},defaultRuntimeBindingId:bot.runtimeBindingId};
         if(path === '/api/v1/dovecote/inventory') return {available:source==='managed',numbers:source==='managed'?[{...number,id:'held',accountId:account.whatsAppAccountId,number:phone},number]:[]};
         if(path === '/api/v1/primary-device/inventory') return {available:true,slots:[slot]};
+        if(path === '/api/v1/primary-device/status') return {
+          available: true, slots: [slot, freeSlot], activity: { kind: 'idle', text: 'Idle' },
+          device: { reachable: true, booted: true, androidUsers: [{ id: 0, label: 'Owner', running: true }], apps: [] }
+        };
         if(path === '/api/v1/primary-device/accounts/fixture-session') return {available:true,slot,app:'whatsapp',moveTo:[],relinks:[],linkedDevices:null,job:null};
         if(path === '/api/v1/primary-device/onboarding') return {available:false,onboarding:null};
-        if(path === '/api/v1/dovecote/status') return {available:false};
+        if(path === '/api/v1/dovecote/status') return source === 'external' ? {available:false} : {
+          available: true, reachable: true, profiles: [healthyProfile, atRiskProfile],
+          carriers: [{ id: 'test-carrier', rule: { name: 'Fixture carrier' } }]
+        };
         if(path === '/api/v1/whatsapp-web/status') return {state:'stopped',running:false,viewerCount:0,settings:{defaultMode:'view'},identityStatus:'unknown'};
         if(path === '/api/v1/whatsapp-web/compatibility-target') return {targets:[]};
         if(path === '/api/v1/primary-device/workspace-link/fixture-session') return { link:null };
@@ -149,7 +166,27 @@ const start = async () => {
         await openAccount();
         await wait(connectionLink, 'Inventory unavailable');
         assert(await page.$eval('.account-connections',el=>el.scrollWidth<=el.clientWidth+1));
-        console.log(`${skin} at ${width}px: account directory, independent viewer repair, bot recovery, account tools, number sources and unavailable phone inventory passed`);
+
+        await click('.operator-local-nav a', 'Device pool');
+        await wait('.primary-device-user', 'Owner');
+        await wait('.primary-device-app', 'Room for one account');
+        assert.equal(await page.$$eval('.primary-device-app .m-row', rows => rows.length), 1);
+        assert.equal(await page.$('.primary-device-page table'), null);
+        await click('.primary-device-app button', 'Giz.ela');
+        await wait(connectionLink, 'Bot connection');
+
+        await click('.operator-local-nav a', 'Number inventory');
+        await wait('.dovecote-number-list button', 'Fixture SIM');
+        assert.match(await page.$eval('.dovecote-number-list button', row => row.textContent), /Fixture SIM.*Activity due/);
+        await page.type('input[aria-label="Find a phone number"]', '0102');
+        assert.equal(await page.$$eval('.dovecote-number-list button', rows => rows.length), 1);
+        await click('.dovecote-number-list button', 'Fixture SIM');
+        await wait('[role="dialog"]', 'Next activity');
+        assert.equal(await page.$('[role="dialog"] .m-facts'), null);
+        await click('[role="dialog"] button', 'Carrier and SIM details');
+        await wait('[role="dialog"] .m-facts', 'Fixture carrier');
+        assert(await page.$eval('[role="dialog"]', el => el.scrollWidth <= el.clientWidth + 1));
+        console.log(`${skin} at ${width}px: account and recovery routes, device capacity and number inventory passed`);
       } catch(err) { console.error('Fixture at',new URL(page.url()).pathname, JSON.stringify((await page.$eval('body',e=>e.innerText)).slice(0,1600)),errors,requests.map(r=>r.method+' '+r.path).slice(-20)); throw err; }
       await page.close();
     }

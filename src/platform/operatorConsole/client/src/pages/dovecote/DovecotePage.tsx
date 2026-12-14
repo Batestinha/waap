@@ -2,13 +2,13 @@ import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, App, Button, Drawer, Form, Input, InputNumber, Popconfirm, Tabs, Typography } from '@m3/ui';
-import { Activity, Bell, MessageSquare, Pencil, RefreshCw, Server, Smartphone, Unplug } from 'lucide-react';
+import { Bell, ChevronRight, MessageSquare, RefreshCw, Smartphone } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { AsyncBoundary } from '../../components/AsyncState';
 import {
-  EmptyState, EntityRow, FactList, MetricGrid, MetricTile, RowIcon, Section, StatusLabel, Toolbar, formatWhen, toneForSeverity
+  EmptyState, EntityRow, FactList, RowIcon, Section, StatusLabel, Toolbar, formatWhen, toneForSeverity
 } from '../../components/modern';
 import {
   EVENT_NAMES, HOLDER_NAMES, isDovecoteStatusView, lifecycleState, modemTone, money, profileTitle, retentionState, signalText,
@@ -57,33 +57,25 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
       <Button icon={<RefreshCw size={15} />} onClick={props.reload}>Retry number inventory</Button>
     </div>;
   }
-  const atRisk = profiles.filter((profile) => profile.retention.state === 'failed' || profile.retention.state === 'due').length;
+  const signal = hello?.modem.network?.signal;
   return <div className="m-page dovecote-page">
     <Toolbar
       start={<>
-        <StatusLabel tone={hello?.busy ? 'info' : 'ok'}>{hello?.holder ? HOLDER_NAMES[hello.holder] : 'Idle'}</StatusLabel>
-        <Typography.Text type="secondary">Updated {formatWhen(new Date())}</Typography.Text>
+        <StatusLabel tone={modemTone(hello)}>{hello?.modem.present ? signalText(hello) : 'Modem missing'}</StatusLabel>
+        {signal != null ? <Typography.Text type="secondary">Signal {signal}%</Typography.Text> : null}
+        {hello?.holder ? <Typography.Text>{HOLDER_NAMES[hello.holder]}</Typography.Text> : null}
       </>}
       end={<Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />}
     />
     {status.problem ? <Alert type="error" showIcon message={status.problem} /> : null}
-    <MetricGrid label="Dovecote summary">
-      <MetricTile icon={<Smartphone size={15} />} label="Modem" value={hello?.modem.present ? hello.modem.model ?? 'Connected' : 'Missing'}
-        detail={hello?.modem.network?.signal != null ? `Signal ${hello.modem.network.signal}%` : undefined} tone={modemTone(hello)} />
-      <MetricTile icon={<Activity size={15} />} label="Network" value={signalText(hello)} tone={modemTone(hello)} />
-      <MetricTile icon={<Server size={15} />} label="This console's numbers" value={`${profiles.length}`}
-        detail={hello?.card.present ? undefined : 'The eSIM card does not answer'}
-        tone={hello?.card.present ? 'ok' : 'critical'} />
-      <MetricTile icon={<Bell size={15} />} label="At risk" value={atRisk ? `${atRisk} ${atRisk === 1 ? 'number' : 'numbers'}` : 'None'}
-        tone={atRisk ? 'warning' : 'ok'} />
-    </MetricGrid>
+    {hello && !hello.card.present ? <Alert type="warning" showIcon message="The eSIM card does not answer" /> : null}
     <Tabs items={[
       { key: 'numbers', label: 'Numbers', children: <ProfilesSection status={status} onEdit={setEditing} /> },
       { key: 'activity', label: 'SMS, calls and warnings', children: <ActivitySection status={status} /> }
     ]} />
-    <Section title="Modem details">
+    <Section title="Modem details" flush>
       <FactList facts={[
-        { label: 'Model', value: hello?.modem.model ?? null },
+        { label: 'Model', value: hello?.modem.model ?? null, technical: true },
         { label: 'Firmware', value: hello?.modem.firmware ?? null, technical: true },
         { label: 'Dovecote revision', value: hello?.revision ?? null, technical: true }
       ]} />
@@ -96,40 +88,57 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
 
 function ProfilesSection(props: { status: DovecoteStatusView; onEdit: (id: string) => void }): ReactElement {
   const profiles = props.status.profiles ?? [];
-  const carriers = new Map((props.status.carriers ?? []).map((carrier) => [carrier.id, carrier.rule.name]));
-  return <Section title="This console's numbers"
-    description="The numbers Dovecote gave this console. One number is active on the modem at a time: it receives its SMS while active, and queued SMS arrive at its next visit.">
-    <Alert type="info" showIcon className="dovecote-admin-note" message="Dovecote's admin manages the card"
-      description={<>Adding numbers, giving them to this console, carrier rules, USSD, deletes and moving a number to a phone are done
-        on the host with <Typography.Text code>dovecote</Typography.Text>, for example <Typography.Text code>dovecote set +351… --owner wabp</Typography.Text>.</>} />
-    {profiles.length ? <div className="m-list">
-      {profiles.map((profile) => {
-        const state = retentionState(profile);
-        const lifecycle = lifecycleState(profile);
-        const subtitle = [
-          profile.account ? profile.phoneNumber : null,
-          profile.account && profile.label ? profile.label : null,
-          profile.carrier ? carriers.get(profile.carrier) ?? profile.carrier : 'No carrier rule',
-          profile.balance ? `Balance ${money(profile.balance.amount)}` : null,
-          profile.retention.dueAt && profile.retention.state !== 'not-configured' ? `Next activity ${formatWhen(profile.retention.dueAt)}` : null,
-          profile.enabled ? 'Active now' : null
-        ].filter(Boolean).join(' · ');
-        return <EntityRow key={profile.id}
-          leading={<RowIcon tone={state.tone}><Smartphone size={16} /></RowIcon>}
-          title={profileTitle(profile)}
-          subtitle={subtitle}
-          meta={<>
-            {lifecycle ? <StatusLabel tone={lifecycle.tone}>{lifecycle.text}</StatusLabel> : null}
-            <StatusLabel tone={state.tone}>{state.text}</StatusLabel>
-          </>}
-          onClick={() => props.onEdit(profile.id)}
-          ariaLabel={`Manage ${profileTitle(profile)}`}
-          trailing={<Button size="small" icon={<Pencil size={14} />} onClick={() => props.onEdit(profile.id)} aria-label={`Manage ${profileTitle(profile)}`}>Manage</Button>}
-        />;
-      })}
-    </div> : <EmptyState compact icon={<Smartphone size={22} />} title="No numbers yet"
-      description="Dovecote's admin gives this console its numbers; they appear here once given." />}
-  </Section>;
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const visible = profiles.filter(profile => [
+    profileTitle(profile), profile.phoneNumber, profile.number, profile.label, profile.nickname, profile.iccidTail, profile.id
+  ].some(value => value?.toLowerCase().includes(term)));
+  const attention = visible.filter(needsAttention);
+  const routine = visible.filter(profile => !needsAttention(profile));
+  return <div className="m-sections">
+    {profiles.length > 1 ? <Input.Search allowClear aria-label="Find a phone number"
+      placeholder="Find a phone number or account" value={query} onChange={event => setQuery(event.target.value)} /> : null}
+    {attention.length ? <Section title="Needs attention" flush>
+      <NumberList profiles={attention} onEdit={props.onEdit} />
+    </Section> : null}
+    {routine.length ? <Section title={attention.length ? 'Other numbers' : 'Phone numbers'} flush>
+      <NumberList profiles={routine} onEdit={props.onEdit} />
+    </Section> : null}
+    {!visible.length ? <EmptyState compact icon={<Smartphone size={22} />} title={term ? 'No matching numbers' : 'No numbers yet'}
+      description={term ? undefined : "Numbers appear here when Dovecote's admin assigns them to this console."} /> : null}
+    <FactList technicalTitle="How numbers are managed" facts={[
+      { label: 'SMS delivery', value: 'One number is active on the modem at a time. Queued SMS arrive on the number’s next visit.', technical: true },
+      { label: 'Administration', value: 'Dovecote’s admin manages number assignments, carrier rules, USSD, deletion and moving a number to a phone.', technical: true }
+    ]} />
+  </div>;
+}
+
+function needsAttention(profile: DovecoteProfileView): boolean {
+  const retention = retentionState(profile);
+  return profile.lifecycle !== 'discarded' &&
+    (retention.tone === 'critical' || retention.tone === 'warning' || lifecycleState(profile)?.tone === 'warning');
+}
+
+function NumberList(props: { profiles: DovecoteProfileView[]; onEdit: (id: string) => void }): ReactElement {
+  return <div className="m-list dovecote-number-list">
+    {props.profiles.map(profile => {
+      const title = profileTitle(profile);
+      const retention = retentionState(profile);
+      const lifecycle = lifecycleState(profile);
+      const attention = needsAttention(profile);
+      const phone = profile.phoneNumber ?? profile.number;
+      const tone = retention.tone === 'critical' ? 'critical' : attention ? 'warning' : 'neutral';
+      const subtitle = [
+        phone !== title ? phone : null,
+        attention && retention.tone !== 'ok' && retention.tone !== 'neutral' ? retention.text : null,
+        lifecycle?.text ?? (profile.enabled ? 'Active on the modem' : null)
+      ].filter(Boolean).join(' · ');
+      return <EntityRow key={profile.id} title={title} subtitle={subtitle}
+        leading={<RowIcon tone={tone}><Smartphone size={16} aria-hidden="true" /></RowIcon>}
+        onClick={() => props.onEdit(profile.id)}
+        trailing={<ChevronRight size={16} aria-hidden="true" />} />;
+    })}
+  </div>;
 }
 
 function ProfileDrawer(props: { profile: DovecoteProfileView | null; status: DovecoteStatusView; onClose: () => void; reload: () => void; accountsPath: string | undefined }): ReactElement {
@@ -137,10 +146,10 @@ function ProfileDrawer(props: { profile: DovecoteProfileView | null; status: Dov
   return <Drawer open={Boolean(profile)} onClose={props.onClose} width={560} destroyOnHidden
     title={profile ? profileTitle(profile) : ''}>
     {profile ? <>
-      <ProfileDetails profile={profile} status={props.status} reload={props.reload} />
       {props.accountsPath && (profile.account
         ? <Link to={props.accountsPath + '?' + new URLSearchParams({ account: profile.account.whatsAppAccountId, tab: 'primary' })}>Open primary device</Link>
         : profile.number && profile.lifecycle === 'active' && profile.onCard && <Link to={props.accountsPath + '?' + new URLSearchParams({ connect: profile.id })}>Connect this number</Link>)}
+      <ProfileDetails profile={profile} status={props.status} reload={props.reload} />
       <Typography.Title level={5}>This console's notes</Typography.Title>
       <ProfileNotes profile={profile} />
     </> : null}
@@ -166,26 +175,19 @@ function ProfileDetails(props: { profile: DovecoteProfileView; status: DovecoteS
   const retention = profile.retention;
   const lifecycle = lifecycleState(profile);
   const carrier = profile.carrier ? (props.status.carriers ?? []).find((rule) => rule.id === profile.carrier) : undefined;
+  const state = retentionState(profile);
+  const phone = profile.phoneNumber ?? profile.number;
   return <>
+    <p>{[
+      phone !== profileTitle(profile) ? phone : null,
+      lifecycle?.text ?? (profile.enabled ? 'Active on the modem' : 'On the eSIM card'),
+      profile.account ? null : 'No WhatsApp account'
+    ].filter(Boolean).join(' · ')}</p>
+    <p><StatusLabel tone={state.tone}>{state.text}</StatusLabel>
+      {retention.dueAt ? <> · Next activity {formatWhen(retention.dueAt)}</> : null}
+      {profile.validUntil ? <> · Valid until {profile.validUntil}</> : null}
+    </p>
     {retention.detail ? <Alert type={retention.state === 'failed' ? 'error' : 'info'} showIcon message={retention.detail} /> : null}
-    <FactList facts={[
-      { label: 'Number', value: profile.phoneNumber },
-      { label: 'WhatsApp account', value: profile.account?.displayName ?? (profile.account ? 'An account of this console' : null) },
-      { label: 'Where it is', value: lifecycle?.text ?? 'On the card' },
-      { label: 'Carrier rule', value: carrier ? `${carrier.rule.name}${carrier.rule.status === 'unconfirmed' ? ' (unconfirmed)' : ''}` : profile.carrier },
-      { label: 'Operator', value: profile.serviceProvider },
-      { label: 'Balance', value: profile.balance ? `${money(profile.balance.amount)} (read ${formatWhen(profile.balance.readAt)})` : null },
-      { label: 'Valid until', value: profile.validUntil },
-      { label: 'Last activity that counted', value: profile.lastQualifyingAt
-        ? `${profile.lastQualifyingEvent ? EVENT_NAMES[profile.lastQualifyingEvent] : 'Activity'}, ${formatWhen(profile.lastQualifyingAt)}` : 'None seen yet' },
-      { label: 'Next activity', value: retention.dueAt ? formatWhen(retention.dueAt) : null },
-      { label: 'Carrier window ends', value: retention.windowEndsAt ? formatWhen(retention.windowEndsAt) : null },
-      { label: 'Next visit', value: retention.nextVisitAt ? formatWhen(retention.nextVisitAt) : null },
-      { label: 'SMS last collected', value: profile.lastCollectedAt ? formatWhen(profile.lastCollectedAt) : null },
-      { label: 'Last on its network', value: profile.lastAttachAt ? formatWhen(profile.lastAttachAt) : null },
-      { label: 'ICCID ends in', value: profile.iccidTail },
-      { label: 'Profile id', value: profile.id, technical: true, copy: profile.id }
-    ]} />
     {profile.lifecycle === 'out' ? <div className="dovecote-actions">
       <Popconfirm title="Report that this number was used in its phone?"
         description="Only once the phone made the call or sent the SMS its carrier counts: Dovecote then treats it as the number's activity."
@@ -193,6 +195,20 @@ function ProfileDetails(props: { profile: DovecoteProfileView; status: DovecoteS
         <Button icon={<Smartphone size={15} />} loading={reporting}>Report activity in its phone</Button>
       </Popconfirm>
     </div> : null}
+    <FactList technicalTitle="Carrier and SIM details" facts={[
+      { label: 'WhatsApp account', value: profile.account?.displayName ?? (profile.account ? 'An account of this console' : null) },
+      { label: 'Carrier rule', value: carrier ? `${carrier.rule.name}${carrier.rule.status === 'unconfirmed' ? ' (unconfirmed)' : ''}` : profile.carrier ?? 'No carrier rule' },
+      { label: 'Operator', value: profile.serviceProvider },
+      { label: 'Balance', value: profile.balance ? `${money(profile.balance.amount)} (read ${formatWhen(profile.balance.readAt)})` : null },
+      { label: 'Last activity that counted', value: profile.lastQualifyingAt
+        ? `${profile.lastQualifyingEvent ? EVENT_NAMES[profile.lastQualifyingEvent] : 'Activity'}, ${formatWhen(profile.lastQualifyingAt)}` : 'None seen yet' },
+      { label: 'Carrier window ends', value: retention.windowEndsAt ? formatWhen(retention.windowEndsAt) : null },
+      { label: 'Next visit', value: retention.nextVisitAt ? formatWhen(retention.nextVisitAt) : null },
+      { label: 'SMS last collected', value: profile.lastCollectedAt ? formatWhen(profile.lastCollectedAt) : null },
+      { label: 'Last on its network', value: profile.lastAttachAt ? formatWhen(profile.lastAttachAt) : null },
+      { label: 'ICCID ends in', value: profile.iccidTail },
+      { label: 'Profile id', value: profile.id, copy: profile.id }
+    ].map(fact => ({ ...fact, technical: true }))} />
   </>;
 }
 
