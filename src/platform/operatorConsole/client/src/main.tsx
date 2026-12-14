@@ -8,6 +8,7 @@ import './skins/m3.css';
 import './skins/breeze.css';
 import './skins/ai-routing.css';
 import './skins/shell.css';
+import './skins/mobile.css';
 
 const root = document.getElementById('root');
 

@@ -115,7 +115,10 @@ export function ChatList(props: {
       Clear filters</Button> : null}
   </Space>;
 
-  const { resolvedTheme } = useSkin();
+  const { resolvedTheme, skin } = useSkin();
+  // USER 12-14 review: on phones Breeze follows Kirigami (frequent actions in a bottom tool bar under the list) and
+  // Material puts "new" in a floating action button; both leave the page title to the app bar.
+  const kirigami = phone && skin === 'breeze';
   const trigger = <Button size="small" type={extraFilters ? 'primary' : 'text'} ghost={Boolean(extraFilters)}
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={14} />}
     onClick={phone ? () => props.onFiltersOpen(true) : undefined}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
@@ -123,19 +126,20 @@ export function ChatList(props: {
     <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={<>
-        <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>
+        {kirigami ? null : <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>}
         <Input.Search aria-label="Search chats and people" allowClear placeholder="Search chats, people or groups" value={props.query}
           onChange={event => props.onQuery(event.target.value)} />
       </>}
       chips={{ value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
       sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
-      toolbar={phone ? trigger : <Popover trigger="click" placement="bottom" open={props.filtersOpen}
+      toolbar={kirigami ? undefined : phone ? trigger : <Popover trigger="click" placement="bottom" open={props.filtersOpen}
         onOpenChange={props.onFiltersOpen} content={filterPanel} title="Filters">{trigger}</Popover>}
       count={props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined}
       rowAside={presence}
       error={props.error ? <Typography.Text type="danger">{props.error}</Typography.Text> : undefined}
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.loading}
       listClassName="conversation-list" aria-label="Chats and people" />
+    {kirigami ? <div className="kirigami-actionbar" role="toolbar" aria-label="Chat actions">{props.actions}{trigger}</div> : null}
     {phone && <Drawer title="Filters" width="100%" open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
       extra={<Button type="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</Drawer>}
   </aside>;

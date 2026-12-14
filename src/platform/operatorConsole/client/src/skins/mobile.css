@@ -1,0 +1,91 @@
+/*
+ * Phones (USER 12-14 review): content first. One-row app bar, a compact crew control, chat rows that show only what
+ * matters (name, last message, time, exceptional state), community nesting by indentation instead of tree lines.
+ * Material: M3 search bar, filter chips, 48 px targets, a floating action button for "new".
+ * Breeze: Kirigami - frameless full-width list, a search field, frequent actions in a bottom tool bar.
+ */
+@media (max-width: 760px) {
+  /* App bar: one row; the title only (the workspace and the description live in the drawer and on the page). */
+  .operator-header { flex-wrap: nowrap !important; align-items: center !important; min-height: 56px; padding: 4px 4px 4px 4px !important; gap: 4px !important; }
+  .operator-header-main { flex: 1 1 auto !important; min-width: 0; max-width: none !important; align-items: center !important; }
+  .operator-header-main .top-context { max-width: none !important; }
+  .operator-header .top-context-workspace, .operator-header .top-context-description { display: none !important; }
+  .operator-header h1.top-context-title { max-width: none !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .operator-header-actions { flex: 0 0 auto !important; width: auto !important; margin: 0 !important; justify-content: flex-end !important; gap: 0 !important; }
+  .operator-shell:has(.conversation-workspace) .top-context { display: block !important; }
+  .operator-shell:has(.conversation-workspace) .operator-header-main { flex: 1 1 auto !important; }
+  .operator-shell:has(.conversation-workspace) .operator-header-actions { flex: 0 0 auto !important; }
+
+  /* Crew: one control. */
+  .crew-bar.is-compact { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+  .crew-bar-compact { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 4px 12px; cursor: pointer; color: var(--m-text); }
+  .crew-bar-compact:focus-visible { outline: 2px solid var(--m-accent); outline-offset: -2px; }
+  .crew-bar-compact .crew-bar-stack { flex: 0 0 auto; }
+  .crew-bar-compact-text { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; line-height: 1.25; }
+  .crew-bar-compact-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crew-bar-compact .crew-bar-crew-meta { color: var(--m-text-soft); font-size: 12px; }
+  .operator-content:has(.conversation-workspace) .crew-bar.is-compact { border-bottom: 1px solid var(--m-divider); }
+  .conversation-workspace { height: auto !important; }
+
+  /* Chat rows: name, last message and time; exceptional states stay, routine detail goes. */
+  .conversation-rail .chat-row-size, .conversation-rail .chat-row-role, .conversation-rail .chat-row-bots,
+  .conversation-rail .chat-row-tag.is-test, .conversation-rail .chat-row-tag.is-plugin, .conversation-rail .chat-row-tag.is-neutral { display: none !important; }
+  .conversation-rail .chat-list-preview-meta > :not(time):not(:last-child) { display: none; }
+  .conversation-rail .chat-community > .chat-row { box-shadow: none; }
+  .conversation-rail .chat-community-children { margin-left: 16px; }
+  .conversation-rail .chat-community-children::before, .conversation-rail .chat-community-children .chat-row::before { content: none; display: none; }
+  .conversation-rail .chat-list-count { display: none; }
+  .conversation-rail { padding: 8px 0 0 !important; gap: 8px !important; }
+  .conversation-rail .chat-list-chips, .conversation-rail .chat-list-toolbar, .conversation-rail .conversation-rail-header,
+  .conversation-rail .chat-list-panel > [data-ui="input-group"], .conversation-rail .chat-list-panel > .ui-field { margin-inline: 12px; }
+  .conversation-rail .conversation-rail-header h4 { display: none; }
+  .conversation-rail .conversation-rail-header { justify-content: flex-end; padding: 0 !important; }
+
+  /* Touch targets. */
+  .conversation-rail [data-ui="button"], .operator-header [data-ui="button"], .crew-bar [data-ui="button"] { min-height: 48px; min-width: 48px; }
+  .conversation-rail .chat-community-toggle { min-width: 48px; }
+}
+
+/* Material phones. */
+@media (max-width: 760px) {
+  [data-skin="m3"] .conversation-rail .chat-list-panel .ui-field:has(input[aria-label="Search chats and people"]) {
+    min-height: 56px; border: 0; border-radius: 28px; background: var(--ui-surface-container-high); padding-inline: 16px;
+  }
+  [data-skin="m3"] .conversation-rail .chat-list-chips { flex-wrap: nowrap; overflow-x: auto; gap: 8px; scrollbar-width: none; }
+  [data-skin="m3"] .conversation-rail .chat-list-chips [data-ui="button"] {
+    flex: 0 0 auto; min-height: 32px !important; min-width: 0 !important; padding: 0 16px; border: 1px solid var(--m-border-strong) !important; border-radius: 8px !important;
+    background: transparent !important; color: var(--m-text-soft) !important; font-size: 14px; font-weight: 500; box-shadow: none !important;
+  }
+  [data-skin="m3"] .conversation-rail .chat-list-chips [data-ui="button"][data-type="primary"] { border-color: transparent !important; background: var(--m-accent-soft) !important; color: var(--m-on-accent-soft) !important; }
+  [data-skin="m3"] .conversation-rail .chat-list-chips { padding-block: 8px; }
+  [data-skin="m3"] .conversation-rail .chat-new-button {
+    position: fixed; right: 16px; bottom: 16px; z-index: 30; width: 56px !important; height: 56px !important; min-width: 56px; border-radius: 16px !important;
+    background: var(--m-accent-soft) !important; color: var(--m-on-accent-soft) !important; box-shadow: 0 3px 6px rgba(0, 0, 0, .25);
+  }
+  [data-skin="m3"] .conversation-rail .chat-row-main { min-height: 72px; padding: 8px 16px; gap: 16px; }
+  [data-skin="m3"] .conversation-rail .chat-row-heading strong { font-size: 16px; font-weight: 500; }
+  [data-skin="m3"] .conversation-rail .chat-row { border-bottom: 0; }
+  [data-skin="m3"] .crew-bar-compact { margin: 4px 12px; width: calc(100% - 24px); border-radius: 28px; background: var(--ui-surface-container-high); min-height: 56px; }
+  [data-skin="m3"] .operator-content:has(.conversation-workspace) .crew-bar.is-compact { border-bottom: 0; }
+}
+
+/* Breeze phones: Kirigami. */
+@media (max-width: 760px) {
+  [data-skin="breeze"] .operator-content { padding: 0 !important; }
+  [data-skin="breeze"] .operator-content > .m-page, [data-skin="breeze"] .operator-content > div > .m-page { padding: 8px 8px 16px; }
+  [data-skin="breeze"] .m-section { border-inline: 0; border-radius: 0; margin-inline: -8px; }
+  [data-skin="breeze"] .operator-local-nav { margin: 0 0 8px; padding-inline: 4px; overflow-x: auto; flex-wrap: nowrap; }
+  [data-skin="breeze"] .crew-bar-compact { background: var(--m-surface); }
+  [data-skin="breeze"] .conversation-rail { background: var(--m-surface) !important; padding-top: 6px !important; }
+  [data-skin="breeze"] .conversation-rail .chat-list-panel .ui-field:has(input[aria-label="Search chats and people"]) { min-height: 36px; border-radius: 3px; }
+  [data-skin="breeze"] .conversation-rail .chat-row-main { min-height: 56px; padding: 6px 12px; gap: 10px; }
+  [data-skin="breeze"] .conversation-rail .chat-row { border-bottom: 1px solid var(--m-divider); }
+  [data-skin="breeze"] .conversation-rail .chat-row.selected { background: var(--breeze-select); box-shadow: inset 0 0 0 1px var(--m-highlight); }
+  [data-skin="breeze"] .kirigami-actionbar {
+    position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-around; gap: 4px; min-height: 52px; padding: 2px 8px;
+    border-top: 1px solid var(--m-border-strong); background: var(--m-header);
+  }
+  [data-skin="breeze"] .kirigami-actionbar > * { flex: 0 0 auto; }
+  [data-skin="breeze"] .kirigami-actionbar [data-ui="button"] { border-color: transparent; background: transparent; box-shadow: none; min-height: 48px; min-width: 48px; }
+  [data-skin="breeze"] .kirigami-actionbar [data-ui="button"]:hover { background: var(--breeze-tint); }
+}

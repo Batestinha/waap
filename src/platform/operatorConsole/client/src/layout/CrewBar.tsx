@@ -6,6 +6,7 @@ import { contextCrews, type ContextCrew, type ContextMember } from '../app/accou
 import type { WhatsAppAccountGroup } from '../pages/sessions/accountModel';
 import type { RuntimeContextBot } from '../types';
 import { ContextPicker } from './ContextPicker';
+import { useIsPhone } from '../components/modern';
 
 /** How many members of the selected crew show by name, and how many other crews show as tiles, before "All crews". */
 export const CREW_BAR_MEMBERS = 4;
@@ -30,6 +31,7 @@ export function CrewBar(props: {
   onSelectMember: (member: ContextMember) => void;
   onSelectAccount: (account: WhatsAppAccountGroup) => void;
 }): ReactElement {
+  const phone = useIsPhone();
   const { crews, notRunning } = useMemo(() => contextCrews(props.accounts, props.bots), [props.accounts, props.bots]);
   const current = crews.find(crew => crew.members.some(member => member.bindingId === props.selectedBindingId));
   const others = crews.filter(crew => crew !== current);
@@ -71,6 +73,24 @@ export function CrewBar(props: {
     onSelectCrew={props.onSelectCrew} onSelectMember={props.onSelectMember} onSelectAccount={props.onSelectAccount}
     trigger={<Button className="crew-bar-all" aria-label="All crews and bots">All crews{hidden > 0 ? ` · ${hidden} more` : ''}<ChevronDown size={14} /></Button>} />;
 
+  // USER 12-14 review: on phones the crew bar is one compact control, so the page's own content starts near the top;
+  // members, other crews and the sender choice are in the picker it opens.
+  if (phone) {
+    const sender = members.find(member => member.bindingId === highlighted);
+    return <section className={`crew-bar is-${props.mode} is-compact`} aria-label={props.mode === 'crew' ? 'Crew' : 'Bot'}>
+      <ContextPicker mode={props.mode} accounts={props.accounts} bots={props.bots} selectedBindingId={props.selectedBindingId}
+        onSelectCrew={props.onSelectCrew} onSelectMember={props.onSelectMember} onSelectAccount={props.onSelectAccount}
+        trigger={<button type="button" className="crew-bar-compact" aria-label={`${current ? (current.solo ? current.members[0]!.name : current.name) : 'No crew'}: choose crew or bot`}>
+          <span className="crew-bar-stack">{(current?.members ?? []).slice(0, 3).map(member =>
+            <AccountAvatar key={member.bindingId} name={member.name} src={member.account.profilePictureUrl} size={28} />)}</span>
+          <span className="crew-bar-compact-text">
+            <span className="crew-bar-crew-name">{current ? (current.solo ? current.members[0]!.name : current.name) : 'No crew or bot selected'}</span>
+            {sender && current && !current.solo ? <span className="crew-bar-crew-meta">{props.mode === 'crew' ? `Sends as ${sender.name}` : sender.name}</span> : null}
+          </span>
+          <ChevronDown size={18} aria-hidden="true" />
+        </button>} />
+    </section>;
+  }
   return <section className={`crew-bar is-${props.mode}`} aria-label={props.mode === 'crew' ? 'Crew' : 'Bot'}>
     {current ? <div className="crew-bar-current">
       <div className="crew-bar-crew">

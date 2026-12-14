@@ -286,7 +286,7 @@ export function ConversationsPage(props: RoutedPageProps) {
           onClick: ({ key }) => {
             const [kind = '', bindingId = employer] = key.split(':');
             if (kind === 'private') newConversation(); else if (kind === 'join') join(bindingId); else setDialog({ kind, bindingId });
-          } }}><Button type="text" aria-label="New conversation or group" icon={<Plus size={20}/>}/></Dropdown>
+          } }}><Button type="text" className="chat-new-button" aria-label="New conversation or group" icon={<Plus size={20}/>}/></Dropdown>
       </Space>} />
     <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>

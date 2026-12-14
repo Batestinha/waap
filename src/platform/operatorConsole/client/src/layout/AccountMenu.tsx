@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 import { Button, Popover, useSkin } from '@m3/ui';
-import { Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
+import { Home, KeyRound, LogOut } from 'lucide-react';
+import { SkinIcon } from '../components/SkinIcon';
 import { authCopy } from '../api/browser-auth';
 import type { OperatorConsoleSession } from '../types';
 import { AppearanceSettings } from './AppearanceMenu';
@@ -36,7 +37,7 @@ export function AccountMenu(props: { session?: OperatorConsoleSession | undefine
   </div>;
   return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} content={content} overlayClassName="account-menu-popover">
     {skin === 'breeze'
-      ? <Button type="text" className="account-menu-trigger" icon={<MenuIcon size={18} />} aria-label="Application menu" title="Application menu" />
+      ? <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />} aria-label="Application menu" title="Application menu" />
       : <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`} title={name}>
         <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span></button>}
   </Popover>;
