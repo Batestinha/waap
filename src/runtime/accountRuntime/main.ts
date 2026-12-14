@@ -35,6 +35,7 @@ import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../
 import { ChatArchiveNoticeService, chatArchiveScopeName } from '../../platform/chatArchive/chatArchiveNotice';
 import { SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
 import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/chatArchiveWebConfig';
+import { routedChatArchiveReader } from '../../platform/chatArchive/chatArchiveAccountRouter';
 import { ChatArchiveWebService } from '../../platform/chatArchive/chatArchiveWebService';
 import { decideArchivedSticker, type ArchivedStickerHost, type AuthorizedArchivedStickerMedia } from '../../platform/chatArchive/archivedStickerSend';
 import { recordedScopeMember, recordedScopeMemberIds } from '../../platform/chatArchive/recordedScopeMembers';
@@ -1140,21 +1141,17 @@ async function main(): Promise<void> {
   const memberArchive = chatArchiveWebConfig
     ? createMemberArchive(chatArchiveWebConfig, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, scopeSettings) : undefined;
   const externalArchiveConfig = chatArchiveWebConfig?.mode === 'native' ? undefined : chatArchiveWebConfig;
-  let standbyArchive: { bindingId: string; service: ChatArchiveWebService } | undefined;
-  const crewArchiveService = async () => {
-    if (!externalArchiveConfig || !archiveOwnerId || !config.WORKSPACE_CONNECTOR_INSTALLATION_ID
-      || (await crewRoleDrain()).includes(CHAT_ARCHIVE_CREW_ROLE)) return undefined;
-    const standing = await crewStanding();
-    if (standing.kind === 'worker') return undefined;
-    if (standing.kind !== 'standby') return memberArchive;
-    if (standbyArchive?.bindingId === standing.employerBindingId) return standbyArchive.service;
-    const [employer] = await crewServedAccounts(prisma, standing);
-    if (!employer) return undefined;
-    // The standby runs the member reader with the employer's scope settings,
-    // membership evidence and moderation restrictions. Delivery still runs locally.
-    const units = new UnitResolver(prisma, employer.bindingId);
-    const profiles = pluginManager.readViewForAccount(employer.whatsAppAccountId, employer.bindingId);
-    const settings: ArchiveSettings = {
+  // The archive services this bot reads with, built once each: per (unit account, acting binding). The acting binding
+  // is the bot whose Bot Profiles, member records and chats decide access: this bot, or its employer when standby.
+  // All bots share the database and the media volume.
+  const accountArchives = new Map<string, ChatArchiveWebService>();
+  const bindingArchiveSettings = (accountId: string, bindingId: string): ArchiveSettings => {
+    if (accountId === config.WHATSAPP_ACCOUNT_ID && bindingId === config.RUNTIME_BINDING_ID) return scopeSettings;
+    // The member reader runs with that binding's scope settings, membership evidence and moderation restrictions.
+    // Delivery still runs locally.
+    const units = new UnitResolver(prisma, bindingId);
+    const profiles = pluginManager.readViewForAccount(accountId, bindingId);
+    return {
       async isEnabled(pluginId, scopeId) {
         const profile = await units.profileForUnit(scopeId);
         return profile !== null && await profiles.isEnabled(pluginId, profile);
@@ -1164,10 +1161,39 @@ async function main(): Promise<void> {
         return profile ? profiles.resolveConfig(pluginId, profile, actorIdentityId) : { config: {}, sources: [] };
       }
     };
-    const service = createMemberArchive(externalArchiveConfig, employer.whatsAppAccountId, employer.bindingId, settings);
+  };
+  const accountArchive = (web: NonNullable<typeof chatArchiveWebConfig>, unitAccountId: string,
+    acting: { accountId: string; bindingId: string }) => {
+    if (unitAccountId === config.WHATSAPP_ACCOUNT_ID && acting.bindingId === config.RUNTIME_BINDING_ID && memberArchive) return memberArchive;
+    const key = `${unitAccountId}\u0000${acting.bindingId}`;
+    const cached = accountArchives.get(key);
+    if (cached) return cached;
+    const service = createMemberArchive(web, unitAccountId, acting.bindingId, bindingArchiveSettings(acting.accountId, acting.bindingId));
     service.setArchivedStickerHost(archivedStickerSend);
-    standbyArchive = { bindingId: employer.bindingId, service };
+    accountArchives.set(key, service);
     return service;
+  };
+  /** The served units per account (refreshed with the served list below). */
+  const servedUnitAccounts = new Map<string, string[]>();
+  // USER 12-14 ("Archive serves GIZ's units too"): a unit of another account in this deployment is read with the same
+  // acting bot, filtered to that account's units; the catalog lists the units of every account.
+  const routedArchive = (web: NonNullable<typeof chatArchiveWebConfig>, acting: { accountId: string; bindingId: string }) =>
+    routedChatArchiveReader({
+      primary: accountArchive(web, acting.accountId, acting),
+      peers: async () => [...servedUnitAccounts].filter(([accountId]) => accountId !== acting.accountId)
+        .map(([accountId, unitIds]) => ({ accountId, unitIds, reader: accountArchive(web, accountId, acting) }))
+    });
+  const crewArchiveService = async () => {
+    if (!externalArchiveConfig || !archiveOwnerId || !config.WORKSPACE_CONNECTOR_INSTALLATION_ID
+      || (await crewRoleDrain()).includes(CHAT_ARCHIVE_CREW_ROLE)) return undefined;
+    const standing = await crewStanding();
+    if (standing.kind === 'worker') return undefined;
+    if (standing.kind !== 'standby') {
+      return memberArchive ? routedArchive(externalArchiveConfig, { accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID }) : undefined;
+    }
+    const [employer] = await crewServedAccounts(prisma, standing);
+    if (!employer) return undefined;
+    return routedArchive(externalArchiveConfig, { accountId: employer.whatsAppAccountId, bindingId: employer.bindingId });
   };
   if (externalArchiveConfig) {
     crewRoleChecks[CHAT_ARCHIVE_CREW_ROLE] = async () => Boolean(await crewArchiveService());
@@ -1229,11 +1255,19 @@ async function main(): Promise<void> {
       const deploymentScopeIds = [...chatArchiveWebConfig.allowedScopeIds];
       const refreshServedArchiveScopes = async () => {
         const extra = (await runtimeConfig.chatArchiveServedUnitIds()).filter(id => !deploymentScopeIds.includes(id));
-        const accounts = [config.WHATSAPP_ACCOUNT_ID, ...(await crewServedAccounts(prisma, await crewStanding())).map(a => a.whatsAppAccountId)];
-        const available = extra.length ? (await prisma.unit.findMany({ where: { id: { in: extra }, whatsAppAccountId: { in: accounts },
-          kind: { not: 'ACCOUNT' } }, select: { id: true }, orderBy: { id: 'asc' } })).map(unit => unit.id) : [];
-        if (available.length < extra.length) logger.warn({ skipped: extra.filter(id => !available.includes(id)) }, 'Archive site skips units this bot does not serve');
+        // Units of any account of this deployment (one binding per account); each is read with its own account's archive.
+        const bindings = new Map((await prisma.runtimeBinding.findMany({ select: { id: true, whatsAppAccountId: true } }))
+          .map(binding => [binding.whatsAppAccountId, binding.id] as const));
+        const units = await prisma.unit.findMany({ where: { id: { in: [...deploymentScopeIds, ...extra] },
+          whatsAppAccountId: { in: [...bindings.keys()] }, kind: { not: 'ACCOUNT' } }, select: { id: true, whatsAppAccountId: true }, orderBy: { id: 'asc' } });
+        const available = units.filter(unit => extra.includes(unit.id)).map(unit => unit.id);
+        if (available.length < extra.length) logger.warn({ skipped: extra.filter(id => !available.includes(id)) }, 'Archive site skips units of no account in this deployment');
         chatArchiveWebConfig.allowedScopeIds.splice(0, chatArchiveWebConfig.allowedScopeIds.length, ...deploymentScopeIds, ...available);
+        servedUnitAccounts.clear();
+        for (const unit of units) {
+          if (!unit.whatsAppAccountId) continue;
+          servedUnitAccounts.set(unit.whatsAppAccountId, [...servedUnitAccounts.get(unit.whatsAppAccountId) ?? [], unit.id]);
+        }
       };
       await refreshServedArchiveScopes().catch((error) => logger.warn({ error }, 'Archive served-unit refresh failed'));
       setInterval(() => { void refreshServedArchiveScopes().catch((error) => logger.warn({ error }, 'Archive served-unit refresh failed')); }, 5 * 60_000).unref();
