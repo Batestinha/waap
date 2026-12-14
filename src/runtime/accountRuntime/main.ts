@@ -3581,9 +3581,13 @@ async function main(): Promise<void> {
 
             if (actorMessage.context === 'group') {
               await groupManager.ensureCommunityInheritanceForGroup(actorMessage.chatId, transport);
+              // Bookkeeping for access checks: a failure is logged, never the end of the message (or the process).
               await identityAccess.rememberManagedGroupParticipantForIdentity({
                 identityId: actorAddress.identityId,
                 chatId: actorMessage.chatId
+              }).catch((error: unknown) => {
+                logger.warn({ error: describeRuntimeError(error), chatId: actorMessage.chatId, messageId: actorMessage.id },
+                  'Could not record the sender as a current group member');
               });
               // Whether it addresses the crew is settled here, before any crew bot claims the work (crewAddressing.ts).
               const addressing = await resolveCrewAddressing(actorMessage);
