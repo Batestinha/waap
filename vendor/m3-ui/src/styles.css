@@ -38,11 +38,12 @@
   --color-selected: var(--ui-selected);
   --color-scrim: var(--ui-scrim);
 
-  --radius-xs: 4px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 28px;
+  /* The skin sets the shape scale (material/tokens/shape.css; skins override --m3-shape-*). */
+  --radius-xs: var(--m3-shape-xs);
+  --radius-sm: var(--m3-shape-sm);
+  --radius-md: var(--m3-shape-md);
+  --radius-lg: var(--m3-shape-lg);
+  --radius-xl: var(--m3-shape-xl);
 
   --text-headline-lg: 32px;
   --text-headline-lg--line-height: 40px;

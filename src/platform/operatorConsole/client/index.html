@@ -12,6 +12,10 @@
     <link rel="icon" type="image/svg+xml" href="/icons/wabp-robot-v3.svg" />
     <link rel="apple-touch-icon" href="/icons/wabp-robot-v3-180.png" />
     <title>WA Bot Operator Console</title>
+    <script>
+      /* Skin and theme before first paint (kept in step with @m3/ui skinBootScript("wabp-console")). */
+      (function(){var d=document.documentElement,s="m3",t="dark";try{var a=localStorage.getItem("wabp-console-skin"),b=localStorage.getItem("wabp-console-theme");if(a==="m3"||a==="breeze")s=a;if(b==="dark"||b==="light"||b==="system")t=b;}catch(e){}if(t==="system")t=window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";d.setAttribute("data-skin",s);d.setAttribute("data-theme",t);})();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -4,7 +4,7 @@ import { sessionDrafts } from './sessionDrafts';
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt, setAuthProductLabel } from "../api/browser-auth";
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App as AntApp, Button, ConfigProvider, Result, Spin } from '@m3/ui';
+import { App as AntApp, Button, ConfigProvider, Result, SkinProvider, Spin } from '@m3/ui';
 import { consoleTheme } from './consoleTheme';
 import { RefreshCw } from 'lucide-react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
@@ -24,15 +24,17 @@ const FRONTEND_STALE_CHECK_INTERVAL_MS = 60000;
 
 export function App(): ReactElement {
   return (
-    <ConfigProvider theme={consoleTheme}>
-      <AntApp>
-        <OperatorEditActivityProvider>
-          <BrowserRouter>
-            <OperatorConsoleApp />
-          </BrowserRouter>
-        </OperatorEditActivityProvider>
-      </AntApp>
-    </ConfigProvider>
+    <SkinProvider app="wabp-console">
+      <ConfigProvider theme={consoleTheme}>
+        <AntApp>
+          <OperatorEditActivityProvider>
+            <BrowserRouter>
+              <OperatorConsoleApp />
+            </BrowserRouter>
+          </OperatorEditActivityProvider>
+        </AntApp>
+      </ConfigProvider>
+    </SkinProvider>
   );
 }
 

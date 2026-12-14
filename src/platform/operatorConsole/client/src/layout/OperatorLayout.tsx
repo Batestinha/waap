@@ -14,6 +14,7 @@ import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
 import { WorkspaceMenu } from './WorkspaceMenu';
+import { AppearanceMenu } from './AppearanceMenu';
 
 const { Header, Sider, Content } = Layout;
 
@@ -194,6 +195,7 @@ export function OperatorLayout(props: {
         </Space>
         <Space wrap className="operator-header-actions">
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
+          <AppearanceMenu isMobile={isMobile} />
           <Divider type="vertical" className="operator-header-divider" />
           {localSignIn ? <Button type="text" icon={<KeyRound size={18} />} onClick={() => setPasswordOpen(true)} aria-label="Change password">{isMobile ? null : props.session?.displayName}</Button>
             : props.session?.provider === 'oidc' ? (isMobile ? null : <Typography.Text type="secondary">{props.session.displayName}</Typography.Text>)

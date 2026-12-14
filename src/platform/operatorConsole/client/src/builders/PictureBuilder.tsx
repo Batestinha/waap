@@ -195,7 +195,7 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
             <button type="button" aria-label={iconLabel(name)} aria-pressed={value.kind === 'icon' && value.name === name} disabled={busy}
               onClick={() => void pickIcon(name)}
               style={{ padding: 4, borderRadius: 8, cursor: 'pointer', background: 'transparent',
-                border: value.kind === 'icon' && value.name === name ? '2px solid #1677ff' : '1px solid rgba(128,128,128,0.35)' }}>
+                border: value.kind === 'icon' && value.name === name ? '2px solid var(--m-accent)' : '1px solid rgba(128,128,128,0.35)' }}>
               <img src={iconPreviewUrl(catalog!.icons[name]!)} alt="" width={56} height={56} loading="lazy" style={{ borderRadius: 6, display: 'block' }} />
             </button>
           </Tooltip>)}

@@ -1,5 +1,6 @@
-/* WABP operator console: M3 roles mapped from the console's existing --m-* palette (dark). */
-:root, [data-theme="dark"] {
+/* WABP operator console: M3 roles mapped from the console's --m-* palette. The console defines --m-* for dark (default)
+   and light (:root[data-theme="light"]); the fallbacks below are the dark values. */
+:root {
   color-scheme: dark;
   --ui-surface: var(--m-surface, #13201b);
   --ui-surface-container-low: var(--m-surface-3, #14231c);
@@ -12,9 +13,9 @@
   --ui-outline: var(--m-border-strong, #30493f);
   --ui-outline-variant: var(--m-border, #2a3e35);
   --ui-primary: var(--m-accent, #58c59d);
-  --ui-on-primary: #0d1512;
+  --ui-on-primary: var(--m-on-accent, #0d1512);
   --ui-primary-container: var(--m-accent-soft, #203e32);
-  --ui-on-primary-container: #8be0bc;
+  --ui-on-primary-container: var(--m-on-accent-soft, #8be0bc);
   --ui-error: var(--m-critical, #ff7070);
   --ui-warning: var(--m-warning, #e3b341);
   --ui-success: var(--m-ok, #58c59d);
