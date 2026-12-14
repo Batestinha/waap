@@ -748,11 +748,9 @@ model BotProfile {
   chats                   ChatProfile[]
   pluginInstances         PluginInstance[]
   pluginIdentityConfigs   PluginIdentityConfig[]
-  pluginQuotaUsages       PluginQuotaUsage[]
   assistantThreads        AssistantThread[]
   assistantThreadMessages AssistantThreadMessage[]
   flowSessions            FlowSession[]
-  auditLogs               AuditLog[]
   privateChats            PrivateChatProfile[]
   privateContextChoices   PrivateContextChoice[]
 
@@ -923,6 +921,9 @@ model Unit {
   accessRecords         IdentityAccessRecord[]
   accessRestrictions    AccessRestriction[]
   privateContextChoices PrivateContextChoice[]
+  /// 12-14 (USER: schema change): a plugin's scope id is its unit's, so its quota usage and audit rows reference Unit.
+  pluginQuotaUsages     PluginQuotaUsage[]
+  auditLogs             AuditLog[]
 
   @@index([whatsAppAccountId, kind])
   @@index([rootChatId])
@@ -1282,7 +1283,9 @@ model PluginQuotaUsage {
   updatedAt        DateTime       @updatedAt
   binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope            BotProfile?    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  /// The unit the usage counts in (a plugin's scope id is its unit's; 12-14 it referenced BotProfile, which failed every
+  /// count in a chat whose Bot Profile has its own id).
+  scope            Unit?          @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "PluginQuotaUsage_scopeId_fkey")
 
   @@unique([runtimeBindingId, pluginId, identityId, scopeKey, provider, periodKind, periodKey])
   @@index([runtimeBindingId, identityId, periodKind, periodKey])
@@ -2291,7 +2294,8 @@ model AuditLog {
   metadataJson    Json?
   createdAt       DateTime       @default(now())
   actor           WaIdentity?    @relation("AuditActor", fields: [actorIdentityId], references: [id], onDelete: SetNull)
-  scope           BotProfile?    @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  /// The unit the event happened in. An action on a Bot Profile itself keeps the profile id in metadataJson.botProfileId.
+  scope           Unit?          @relation(fields: [scopeId], references: [id], onDelete: SetNull, map: "AuditLog_scopeId_fkey")
   group           GroupRegistry? @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   @@index([actorIdentityId, createdAt])
