@@ -4,11 +4,12 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Alert, App, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, SkinLabel, Space, Switch, Table, Tag, Typography, useSkin, type TableColumnsType } from '@m3/ui';
-import { RefreshCw, ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Trash2 } from 'lucide-react';
+import { Alert, App, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, SkinLabel, Space, Switch, Table, Tag, Typography, useSkin, type TableColumnsType } from '@m3/ui';
+import { RefreshCw, ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Settings2, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import { AI_ACCOUNTS_API as BASE } from '../../../aiRoutingContract';
 import { HeaderSlot } from '../layout/HeaderSlots';
+import { useIsPhone } from '../components/modern';
 
 const PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini', openrouter: 'OpenRouter', ollama: 'Ollama'
@@ -255,120 +256,115 @@ function RemoveButton(props: { account: AssistantAccount; busy: boolean; onRemov
   </Popconfirm>;
 }
 
-/** Everything about one account that is edited in place: models, effort, state and the account's facts. */
-function AccountDetails(props: { account: AssistantAccount; busy: boolean; handlers: AccountHandlers; actions: boolean; index: number; total: number }): ReactElement {
+/** What needs the operator, if anything: the one exception worth reading on the account's line. */
+function attentionOf(account: AssistantAccount): { text: string; tone: 'error' | 'warning' } | null {
+  if (!account.enabled) return null;
+  if (account.health === 'needs_sign_in') return { text: account.accessType === 'subscription' ? 'Signed out. Sign in again to use it.' : 'The provider refused the key. Check the account.', tone: 'error' };
+  if (account.health === 'error') return { text: `Last reply failed${account.lastErrorCode ? ` (${account.lastErrorCode})` : ''}.`, tone: 'error' };
+  if (limitReached(account, account.usage)) return { text: 'Monthly limit reached. Features skip it until next month.', tone: 'warning' };
+  if (failureTone(account.usage) === 'high') return { text: `${count(account.usage!.failedCalls)} of ${count(account.usage!.calls)} calls failed this month.`, tone: 'error' };
+  if (account.health === 'cooling_down') return { text: `Resting after errors${account.cooldownUntil ? ` until ${new Date(account.cooldownUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}.`, tone: 'warning' };
+  return null;
+}
+
+function availabilityOf(account: AssistantAccount): { label: string; tone: 'ok' | 'warning' | 'error' | 'off' } {
+  if (!account.enabled) return { label: 'Off', tone: 'off' };
+  if (account.health === 'ready') return { label: 'Available', tone: 'ok' };
+  if (account.health === 'cooling_down') return { label: 'Resting', tone: 'warning' };
+  if (account.health === 'untested') return { label: 'Not tested yet', tone: 'off' };
+  return { label: 'Unavailable', tone: 'error' };
+}
+
+const ORDINAL = ['First choice', 'Second choice', 'Third choice'];
+
+/**
+ * One connected AI service (USER 12-14: not a record). The line says who it is, whether it can answer, what needs
+ * attention and the one action that matters now; everything else is in its settings, opened on demand.
+ */
+function ServiceItem(props: { account: AssistantAccount; index: number; busy: boolean; handlers: AccountHandlers; onConfigure: () => void; draggable: boolean }): ReactElement {
   const { account, handlers } = props;
+  const sortable = useSortable({ id: account.id, disabled: !props.draggable });
+  const attention = attentionOf(account);
+  const availability = availabilityOf(account);
+  const provider = PROVIDER_LABELS[account.provider] ?? account.provider;
+  const main = !account.enabled
+    ? <Button size="small" disabled={props.busy} onClick={() => handlers.onToggle(true)}>Turn on</Button>
+    : account.health === 'needs_sign_in' && account.accessType === 'subscription'
+      ? <Button size="small" type="primary" icon={<LogIn size={14} />} disabled={props.busy} onClick={handlers.onSignIn}>Sign in</Button>
+      : attention?.tone === 'error' || account.health === 'untested'
+        ? <Button size="small" icon={<Play size={14} />} disabled={props.busy} onClick={handlers.onTest}>Test</Button>
+        : null;
+  return <li ref={sortable.setNodeRef} className="ai-service" data-off={!account.enabled || undefined} data-attention={attention?.tone}
+    style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}>
+    {props.draggable ? <Button type="text" size="small" className="ai-service-grip" aria-label={`Drag ${account.label} to change its preference`}
+      icon={<GripVertical size={16} />} {...sortable.attributes} {...sortable.listeners} /> : null}
+    <span className="ai-service-avatar" aria-hidden="true">{provider.charAt(0)}</span>
+    <button type="button" className="ai-service-body" onClick={props.onConfigure} aria-label={`${account.label}: settings`}>
+      <span className="ai-service-overline">{ORDINAL[props.index] ?? `Choice ${props.index + 1}`}</span>
+      <span className="ai-service-name">{account.label}</span>
+      <span className="ai-service-identity">{provider}{account.identity?.email && account.identity.email !== account.label ? ` · ${account.identity.email}` : ''}{account.locality === 'local' ? ' · on this server' : ''}</span>
+      {attention ? <span className="ai-service-attention" data-tone={attention.tone}>{attention.text}</span> : null}
+    </button>
+    <span className="ai-service-state" data-tone={availability.tone}><span className="ai-service-dot" aria-hidden="true" />{availability.label}</span>
+    <span className="ai-service-actions">{main}
+      <Button size="small" type="text" icon={<Settings2 size={16} />} aria-label={`Settings for ${account.label}`} title="Settings" onClick={props.onConfigure} />
+    </span>
+  </li>;
+}
+
+/** The account's settings and technical details, on demand: a side sheet (Material) or a settings panel (Breeze). */
+function ServiceSettings(props: { account: AssistantAccount; index: number; total: number; busy: boolean; handlers: AccountHandlers; onClose: () => void }): ReactElement {
+  const { account, handlers } = props;
+  const { skin } = useSkin();
+  const phone = useIsPhone();
   const facts: Array<[string, string]> = [
-    ['Provider', `${PROVIDER_LABELS[account.provider] ?? account.provider} · ${account.accessType === 'subscription' ? 'Subscription' : 'API'} · ${account.locality === 'local' ? 'Local' : 'Cloud'}`],
+    ['Provider', `${PROVIDER_LABELS[account.provider] ?? account.provider} · ${account.accessType === 'subscription' ? 'subscription sign-in' : 'API key'} · ${account.locality === 'local' ? 'local' : 'cloud'}`],
     ...(account.identity?.email ? [['Signed in as', account.identity.email] as [string, string]] : []),
     ['This month', usageText(account.usage)],
     ['Monthly limit', limitText(account).replace(/^limit /, '').replace(/^no limit$/, 'None')],
     ...(account.locality === 'local' && account.effectiveContextTokens ? [['Context', `${count(account.effectiveContextTokens)} tokens`] as [string, string]] : []),
-    ...(account.enabled && account.lastErrorCode ? [['Last error', account.lastErrorCode] as [string, string]] : []),
-    ['Replies', account.conversationEnabled === false ? 'Excluded from conversational replies' : 'Used for conversational replies']
+    ...(account.lastErrorCode ? [['Last error', account.lastErrorCode] as [string, string]] : []),
+    ['Endpoint', account.endpoint || 'Provider default']
   ];
-  return <div className="ai-account-details">
-    <div className="ai-detail-block">
-      <div className="ai-detail-heading">Models</div>
-      <div className="ai-model-grid">
-        {modelTiers.map(tier => <label key={tier} className="ai-model-field"><span>{TIER_LABEL[tier]}</span>
+  return <Drawer open title={account.label} onClose={props.onClose} placement={phone ? 'bottom' : 'right'} width={skin === 'breeze' ? 440 : 400}
+    {...(phone ? { height: '85dvh' } : {})} className="ai-service-settings" destroyOnClose>
+    <div className="ai-settings">
+      <section className="ai-settings-group">
+        <h4 className="ai-settings-heading"><SkinLabel>Use</SkinLabel></h4>
+        <label className="ai-settings-row"><span>Active</span>
+          <Switch checked={account.enabled} disabled={props.busy} aria-label={`${account.label} active`} onChange={handlers.onToggle} /></label>
+        <div className="ai-settings-row"><span>Preference</span><span className="ai-settings-inline">
+          {ORDINAL[props.index] ?? `Choice ${props.index + 1}`}
+          <Button size="small" aria-label="Prefer it more" icon={<ArrowUp size={14} />} disabled={props.busy || props.index === 0} onClick={() => handlers.onMove(-1)} />
+          <Button size="small" aria-label="Prefer it less" icon={<ArrowDown size={14} />} disabled={props.busy || props.index === props.total - 1} onClick={() => handlers.onMove(1)} />
+        </span></div>
+        <div className="ai-settings-buttons">
+          <Button icon={<Play size={14} />} disabled={props.busy} onClick={handlers.onTest}>Test now</Button>
+          {account.accessType === 'subscription'
+            ? <Button icon={<LogIn size={14} />} disabled={props.busy} onClick={handlers.onSignIn}>{account.identity ? 'Sign in again' : 'Sign in'}</Button> : null}
+        </div>
+      </section>
+      <section className="ai-settings-group">
+        <h4 className="ai-settings-heading"><SkinLabel>Models</SkinLabel></h4>
+        <p className="ai-settings-help">Which model answers each kind of task. Automatic picks from the account's models.</p>
+        {modelTiers.map(tier => <label key={tier} className="ai-settings-row ai-settings-field"><span>{TIER_LABEL[tier]}</span>
           <ModelSelect account={account} tier={tier} disabled={props.busy} onSelect={model => handlers.onModel(tier, model)} /></label>)}
-        {account.reasoningEfforts.length ? <label className="ai-model-field"><span>Reasoning effort</span>
+        {account.reasoningEfforts.length ? <label className="ai-settings-row ai-settings-field"><span>Reasoning effort</span>
           <EffortSelect account={account} disabled={props.busy} onSelect={handlers.onEffort} /></label> : null}
-      </div>
-      <Button size="small" onClick={handlers.onInventory}>Model inventory</Button>
+        <div className="ai-settings-buttons"><Button onClick={handlers.onInventory}>Model inventory</Button></div>
+      </section>
+      <details className="ai-settings-group ai-settings-details">
+        <summary className="ai-settings-heading"><SkinLabel>Technical details</SkinLabel></summary>
+        <dl className="ai-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      </details>
+      <section className="ai-settings-group ai-settings-danger">
+        <div className="ai-settings-buttons">
+          <Button icon={<KeyRound size={14} />} disabled={props.busy} onClick={handlers.onEdit}>Edit account</Button>
+          <RemoveButton account={account} busy={props.busy} onRemove={() => { handlers.onRemove(); props.onClose(); }} label="Remove account" />
+        </div>
+      </section>
     </div>
-    <dl className="ai-facts">
-      {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-      {limitReached(account, account.usage) ? <div><dt>Limit</dt><dd><Tag color="orange">Monthly limit reached</Tag></dd></div> : null}
-    </dl>
-    <div className="ai-account-actions">
-      <Switch checked={account.enabled} disabled={props.busy} checkedChildren="Active" unCheckedChildren="Inactive"
-        aria-label={`${account.label} active`} onChange={handlers.onToggle} />
-      {account.accessType === 'subscription'
-        ? <Button size="small" icon={<LogIn size={14} />} disabled={props.busy} onClick={handlers.onSignIn}>{account.identity ? 'Sign in again' : 'Sign in'}</Button>
-        : null}
-      {props.actions ? <>
-        <Button size="small" icon={<Play size={14} />} disabled={props.busy} onClick={handlers.onTest}>Test</Button>
-        <Button size="small" icon={<KeyRound size={14} />} disabled={props.busy} onClick={handlers.onEdit}>Edit</Button>
-        <Button size="small" aria-label={`Move ${account.label} up`} icon={<ArrowUp size={14} />} disabled={props.busy || props.index === 0} onClick={() => handlers.onMove(-1)} />
-        <Button size="small" aria-label={`Move ${account.label} down`} icon={<ArrowDown size={14} />} disabled={props.busy || props.index === props.total - 1} onClick={() => handlers.onMove(1)} />
-        <RemoveButton account={account} busy={props.busy} onRemove={handlers.onRemove} />
-      </> : null}
-    </div>
-  </div>;
-}
-
-function StatusTag({ account }: { account: AssistantAccount }): ReactElement {
-  const health = HEALTH[account.health] ?? HEALTH.untested!;
-  return <Tag color={account.enabled ? health.color : 'default'}>{account.enabled ? health.label : 'Inactive'}</Tag>;
-}
-
-/** Material: an expandable list item per account; the header says what it is and how it is doing, the body edits it. */
-function AccountItem(props: { account: AssistantAccount; index: number; total: number; busy: boolean; open: boolean; onOpen: (open: boolean) => void; handlers: AccountHandlers }): ReactElement {
-  const { account } = props;
-  const sortable = useSortable({ id: account.id });
-  const usage = account.usage;
-  return <li ref={sortable.setNodeRef} className="ai-account" data-open={props.open || undefined}
-    style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}>
-    <div className="ai-account-head">
-      <Button type="text" size="small" className="ai-account-grip" aria-label={`Drag ${account.label}`} icon={<GripVertical size={16} />} {...sortable.attributes} {...sortable.listeners} />
-      <button type="button" className="ai-account-toggle" aria-expanded={props.open} onClick={() => props.onOpen(!props.open)}>
-        <span className="ai-account-rank">{props.index + 1}</span>
-        <span className="ai-account-copy">
-          <span className="ai-account-name">{account.label}</span>
-          <span className="ai-account-meta">{PROVIDER_LABELS[account.provider] ?? account.provider} · {account.accessType === 'subscription' ? 'Subscription' : 'API'} · {account.locality === 'local' ? 'Local' : 'Cloud'}{account.identity?.email ? ` · ${account.identity.email}` : ''}</span>
-        </span>
-        <span className="ai-account-usage">{count(usage?.calls ?? 0)} calls{usage?.failedCalls ? <> · <FailedCount usage={usage} /> failed</> : null}</span>
-        <StatusTag account={account} />
-      </button>
-    </div>
-    {props.open ? <AccountDetails account={account} busy={props.busy} handlers={props.handlers} actions index={props.index} total={props.total} /> : null}
-  </li>;
-}
-
-/** Breeze: the accounts as a table (one row each, comparable columns) with a properties pane for the selected one and
- *  a tool bar acting on the selection, as KDE applications show a list of configurable objects. */
-function AccountsTable(props: { accounts: AssistantAccount[]; busy: boolean; handlersFor: (account: AssistantAccount, index: number) => AccountHandlers }): ReactElement {
-  const [selectedId, setSelectedId] = useState<string>();
-  const index = Math.max(0, props.accounts.findIndex(account => account.id === selectedId));
-  const selected = props.accounts[index];
-  const handlers = selected ? props.handlersFor(selected, index) : undefined;
-  return <div className="ai-accounts-table">
-    {selected && handlers ? <div className="ai-toolbar" role="toolbar" aria-label={`Actions for ${selected.label}`}>
-      <Button size="small" icon={<Play size={14} />} disabled={props.busy} onClick={handlers.onTest}>Test</Button>
-      <Button size="small" icon={<KeyRound size={14} />} disabled={props.busy} onClick={handlers.onEdit}>Edit</Button>
-      <Button size="small" icon={<ArrowUp size={14} />} disabled={props.busy || index === 0} onClick={() => handlers.onMove(-1)}>Move Up</Button>
-      <Button size="small" icon={<ArrowDown size={14} />} disabled={props.busy || index === props.accounts.length - 1} onClick={() => handlers.onMove(1)}>Move Down</Button>
-      <span className="ai-toolbar-spacer" />
-      <RemoveButton account={selected} busy={props.busy} onRemove={handlers.onRemove} />
-    </div> : null}
-    <Table<AssistantAccount>
-      size="small"
-      rowKey="id"
-      pagination={false}
-      dataSource={props.accounts}
-      rowClassName={(account) => account.id === selected?.id ? 'is-selected' : ''}
-      onRow={(account) => ({ onClick: () => setSelectedId(account.id), 'aria-selected': account.id === selected?.id, tabIndex: 0,
-        onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedId(account.id); } } })}
-      columns={[
-        { key: 'rank', title: '#', width: 36, render: (_: unknown, __: AssistantAccount, i: number) => i + 1 },
-        { key: 'name', title: 'Account', render: (_: unknown, account: AssistantAccount) => <span className="ai-cell-name">{account.label}
-          {account.identity?.email ? <span className="ai-cell-sub">{account.identity.email}</span> : null}</span> },
-        { key: 'provider', title: 'Provider', render: (_: unknown, account: AssistantAccount) => PROVIDER_LABELS[account.provider] ?? account.provider },
-        { key: 'access', title: 'Access', render: (_: unknown, account: AssistantAccount) => account.accessType === 'subscription' ? 'Subscription' : 'API' },
-        { key: 'where', title: 'Where', render: (_: unknown, account: AssistantAccount) => account.locality === 'local' ? 'Local' : 'Cloud' },
-        { key: 'status', title: 'Status', render: (_: unknown, account: AssistantAccount) => <StatusTag account={account} /> },
-        { key: 'calls', title: 'Calls', align: 'right', render: (_: unknown, account: AssistantAccount) => count(account.usage?.calls ?? 0) },
-        { key: 'failed', title: 'Failed', align: 'right', render: (_: unknown, account: AssistantAccount) => <FailedCount usage={account.usage} /> },
-        { key: 'tokens', title: 'Tokens', align: 'right', render: (_: unknown, account: AssistantAccount) => count(tokensOf(account.usage)) }
-      ]}
-    />
-    {selected && handlers ? <fieldset className="ai-properties">
-      <legend>{selected.label}</legend>
-      <AccountDetails account={selected} busy={props.busy} handlers={handlers} actions={false} index={index} total={props.accounts.length} />
-    </fieldset> : null}
-  </div>;
+  </Drawer>;
 }
 
 interface LoginState {
@@ -501,7 +497,9 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AssistantAccount | 'new' | null>(null);
-  const [openIds, setOpenIds] = useState<string[]>([]);
+  const [configuringId, setConfiguringId] = useState<string>();
+  const configuringIndex = accounts.findIndex(account => account.id === configuringId);
+  const configuring = configuringIndex >= 0 ? accounts[configuringIndex] : undefined;
   const [inventoryId, setInventoryId] = useState<string>();
   const inventoryAccount = accounts.find(account => account.id === inventoryId);
   const [signingIn, setSigningIn] = useState<AssistantAccount | null>(null);
@@ -660,18 +658,16 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
       </div>
       {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
       {!loadError && budget && accounts.length === 0 ? <Alert type="warning" showIcon message="Add an account to make models available to AI features." /> : null}
-      {accounts.length === 0 ? null : skin === 'breeze'
-        ? <AccountsTable accounts={accounts} busy={busy} handlersFor={handlersFor} />
-        : <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
-          <SortableContext items={accounts.map((account) => account.id)} strategy={verticalListSortingStrategy}>
-            <ul className="ai-account-list">
-              {accounts.map((account, index) => <AccountItem key={account.id} account={account} index={index} total={accounts.length} busy={busy}
-                open={openIds.includes(account.id)}
-                onOpen={(open) => setOpenIds(ids => open ? [...ids, account.id] : ids.filter(id => id !== account.id))}
-                handlers={handlersFor(account, index)} />)}
-            </ul>
-          </SortableContext>
-        </DndContext>}
+      {accounts.length === 0 ? null : <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
+        <SortableContext items={accounts.map((account) => account.id)} strategy={verticalListSortingStrategy}>
+          <ul className="ai-services" aria-label="Accounts in order of preference">
+            {accounts.map((account, index) => <ServiceItem key={account.id} account={account} index={index} busy={busy} draggable={accounts.length > 1}
+              handlers={handlersFor(account, index)} onConfigure={() => setConfiguringId(account.id)} />)}
+          </ul>
+        </SortableContext>
+      </DndContext>}
+      {configuring ? <ServiceSettings account={configuring} index={configuringIndex} total={accounts.length} busy={busy}
+        handlers={handlersFor(configuring, configuringIndex)} onClose={() => setConfiguringId(undefined)} /> : null}
     </section>
   </>;
 
