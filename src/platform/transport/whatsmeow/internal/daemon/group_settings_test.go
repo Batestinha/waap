@@ -492,3 +492,19 @@ func TestNativeMetadataDistinguishesHiddenSubgroupsFromIncognito(t *testing.T) {
 		t.Fatalf("hidden General chat metadata was lost: %+v", metadata)
 	}
 }
+
+func TestNativeMetadataReportsVisibleSubgroupsAsNotHidden(t *testing.T) {
+	info := &types.GroupInfo{JID: types.NewJID("456", types.GroupServer)}
+	info.LinkedParentJID = types.NewJID("789", types.GroupServer)
+	metadata := groupMetadataSnapshot(info)
+	if metadata.IsHidden == nil || *metadata.IsHidden || metadata.Raw["hiddenSubgroup"] != false {
+		t.Fatalf("visible community subgroup was not reported visible: %+v", metadata)
+	}
+	info.HiddenSubgroup = proto.Bool(true)
+	if metadata = groupMetadataSnapshot(info); metadata.IsHidden == nil || !*metadata.IsHidden {
+		t.Fatalf("hidden community subgroup lost its flag: %+v", metadata)
+	}
+	if subgroupVisibility(nil, false) != nil {
+		t.Fatal("a group without a community parent must stay unknown")
+	}
+}
