@@ -184,6 +184,29 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
     await expect(resolveAssistantScopeLocality(fakeDb({ v2: false }) as never, 'walking', 'acct-b')).resolves.toBe('any');
   });
 
+  it("reads a unit's AI rule from the profiles of its chats, the strictest winning (12-14)", async () => {
+    // A plugin names its unit: "unit-0123abcd" has no profile row; its chat links "walking" for both bots.
+    const db = fakeDb({ v2: true });
+    await expect(resolveAssistantScopeLocality(db as never, 'unit-0123abcd', 'acct-b')).resolves.toBe('any');
+    await expect(resolveAssistantScopeLocality(db as never, 'unit-elsewhere', 'acct-b')).resolves.toBe('any');
+    db.world.profiles.find((profile) => profile.id === 'walking')!.assistantAiPolicy = { locality: 'local-only' };
+    await expect(resolveAssistantScopeLocality(db as never, 'unit-0123abcd', 'acct-b')).resolves.toBe('local-only');
+    // One local-only profile among the unit's chats keeps the whole unit local.
+    const mixed = fakeDb({ v2: true });
+    mixed.world.profiles.push({ id: 'choir-own', whatsAppAccountId: 'acct-b', kind: 'GROUP_BUNDLE', name: 'Choir', parentScopeId: null,
+      timezone: null, assistantAiPolicy: { locality: 'local-only' } });
+    mixed.world.groups.push(group('bind-c', 'choir@g.us', 'choir-own'));
+    await expect(resolveAssistantScopeLocality(mixed as never, 'unit-0123abcd', 'acct-b')).resolves.toBe('local-only');
+    // A unit none of whose chats has a usable profile, and an unknown id, stay unavailable.
+    const bare = fakeDb({ v2: true });
+    bare.world.units.push({ id: 'unit-bare', kind: 'GROUP', name: 'Bare', whatsAppAccountId: 'acct-a', rootChatId: 'bare@g.us' });
+    bare.world.unitChats.push({ unitId: 'unit-bare', chatId: 'bare@g.us', createdAt: new Date(5) });
+    bare.world.groups.push(group('bind-b', 'bare@g.us', null));
+    await expect(resolveAssistantScopeLocality(bare as never, 'unit-bare', 'acct-b')).rejects.toThrow('AI scope is unavailable.');
+    await expect(resolveAssistantScopeLocality(bare as never, 'no-such-id', 'acct-b')).rejects.toThrow('AI scope is unavailable.');
+    await expect(resolveAssistantScopeLocality(bare as never, null, 'acct-b')).resolves.toBe('any');
+  });
+
   it('records access restrictions in the unit, its chats as this bot registered them', async () => {
     const db = fakeDb({ v2: true });
     const restrictions = new AccessRestrictionService(db as never, 'acct-b', 'bind-b');
