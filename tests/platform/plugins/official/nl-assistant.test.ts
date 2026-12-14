@@ -246,10 +246,12 @@ describe('official.nl-assistant', () => {
     const model = fakeModel({ kind: 'final', text: 'assistant answer' });
     const disabled = createAssistantHooks(assistantRuntime({ enabled: false }), { model });
 
+    // A mention of a disabled assistant does nothing but record why (crew routing diagnostics, 12-14).
     await expect(disabled.onMessage?.(messageEvent({
       body: '@bot what can you do?',
       mentionedWids: ['bot@mock']
-    }))).resolves.toBeUndefined();
+    }))).resolves.toEqual([expect.objectContaining({ type: 'audit.record', action: 'assistant.crew_request',
+      metadataJson: expect.objectContaining({ outcome: 'disabled', direct: true }) })]);
 
     const explainPermission = vi.fn().mockResolvedValue({
       allowed: true,
@@ -381,6 +383,10 @@ describe('official.nl-assistant', () => {
     }));
 
     expect(actions).toEqual([expect.objectContaining({
+      type: 'audit.record',
+      action: 'assistant.crew_request',
+      metadataJson: expect.objectContaining({ outcome: 'declined_access' })
+    }), expect.objectContaining({
       type: 'audit.record',
       action: 'assistant.mention.denied',
       metadataJson: {
