@@ -43,7 +43,6 @@ export interface ServingCrew {
   crewId: string | null;
   name: string;
   solo: boolean;
-  distribution?: 'crewOrder' | 'synergetic' | undefined;
   members: ServingMember[];
 }
 

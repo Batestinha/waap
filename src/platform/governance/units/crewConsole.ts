@@ -1,5 +1,5 @@
 import { Prisma, EnrollmentStatus, KnownAccessSourceKind, UnitKind, WhatsAppGroupDeparture, type PrismaClient } from '@prisma/client';
-import { readCrews, type CrewDistribution } from '../crews/crewRegistry';
+import { readCrews } from '../crews/crewRegistry';
 import { dismantledChats, type ChatDismantle } from './chatDepartures';
 import { canaryFixtureChats, chatFixtureStatus, readChatFixtureMarks, type ChatFixtureStatus } from './chatFixtures';
 import type { PrivateContextSource } from './privateContextResolver';
@@ -31,8 +31,6 @@ export interface ConsoleChat {
   origin: string | null;
   members: number;
   cells: Record<string, ConsoleChatCell>;
-  /** Set for this chat only; otherwise the crew's. */
-  distribution: CrewDistribution | null;
   /** 12-10: no crew bot is in it any more (each left, was removed, or dismantled it). */
   former: boolean;
   /** The recorded dismantle, when a bot dismantled the group. */
@@ -75,7 +73,6 @@ export interface ConsolePerson {
 export interface CrewChats {
   crewId: string;
 
-  distribution: CrewDistribution;
   bots: ConsoleCrewBot[];
   communities: ConsoleUnit[];
   /** Standalone groups: one row per chat of the crew's GROUP units, then chats without a unit. */
@@ -144,7 +141,7 @@ async function chatFacts(db: Db, chatIds: string[], communityRoot: Map<string, s
 }
 
 function consoleChat(input: { chatId: string; origin: string | null; members: number; copies: GroupRow[]; ids: string[];
-  distribution: CrewDistribution | null; dismantle: ChatDismantle | undefined; fixture: ChatFixtureStatus }): ConsoleChat {
+  dismantle: ChatDismantle | undefined; fixture: ChatFixtureStatus }): ConsoleChat {
   const cells = Object.fromEntries(input.ids.map((bindingId) => [bindingId,
     cellFor(input.copies.find((copy) => copy.runtimeBindingId === bindingId), input.dismantle)]));
   return {
@@ -153,7 +150,6 @@ function consoleChat(input: { chatId: string; origin: string | null; members: nu
     origin: input.origin,
     members: input.members,
     cells,
-    distribution: input.distribution,
     former: Boolean(input.dismantle) || (!Object.values(cells).some((cell) => cell.present) && Object.values(cells).some((cell) => cell.departure !== null)),
     dismantled: input.dismantle ? { at: input.dismantle.at.toISOString(), bindingId: input.dismantle.bindingId, via: input.dismantle.via } : null,
     fixture: input.fixture
@@ -239,7 +235,6 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
     db.privateContextChoice.findMany({ where: { runtimeBindingId: { in: ids }, expiresAt: { gt: new Date() } }, select: { identityId: true } })
   ]);
   const unitOf = new Map(unitChats.map((row) => [row.chatId, row]));
-  const distribution = crew?.distribution ?? 'crewOrder';
   const facts = await chatFacts(db, chatIds, new Map(unitChats.map((row) => [row.chatId,
     String(row.unit.kind) === UnitKind.COMMUNITY ? row.unit.rootChatId : null])), ids);
 
@@ -253,7 +248,6 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
     origin: !facts.dismantleOf(chatId) && unitOf.get(chatId) ? String(unitOf.get(chatId)!.origin) : null,
     members: membersOf.get(chatId)?.size ?? 0,
     copies: groups.filter((group) => group.chatId === chatId),
-    distribution: crew?.chatDistribution?.[chatId] ?? null,
     dismantle: facts.dismantleOf(chatId),
     fixture: facts.fixtureOf(chatId)
   });
@@ -360,7 +354,7 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
   });
   const filtered = input.profileId || input.profileSource ? rows.filter(row => Object.values(row.cells).some(cell => cell.contexts.some(context =>
     (!input.profileId || context.botProfileId === input.profileId) && (!input.profileSource || (context.source === 'PRIVATE') === (input.profileSource === 'direct'))))) : rows;
-  return { crewId: input.crewId, distribution, bots, communities, groups: [...standalone, ...loose.sort(byName)],
+  return { crewId: input.crewId, bots, communities, groups: [...standalone, ...loose.sort(byName)],
     people: { total: filtered.length, rows: filtered.slice(0, limit) } };
 }
 
@@ -404,7 +398,6 @@ export async function unitDetail(db: Db, input: { crewId: string; unitId: string
     origin: String(row.origin),
     members: membersOf.get(row.chatId)?.size ?? 0,
     copies: groups.filter((group) => group.chatId === row.chatId),
-    distribution: null,
     dismantle: facts.dismantleOf(row.chatId),
     fixture: facts.fixtureOf(row.chatId)
   })).sort((left, right) => Number(right.chatId === unit.rootChatId) - Number(left.chatId === unit.rootChatId)

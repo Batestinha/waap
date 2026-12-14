@@ -12,7 +12,7 @@ type Bot = { bindingId: string; name: string; standing: 'employer' | 'worker' | 
 type Overview = { chatId: string; crewId: string | null; unit: { id: string; kind: string; name: string; origin: string } | null;
   assignments: Array<{ id: string; profileId: string; name: string; routeKind: string; routeId: string; revision: number }>;
   routeOptions: Array<{ kind: string; id: string; name: string }>;
-  distribution: 'crewOrder' | 'synergetic'; chatDistribution: 'crewOrder' | 'synergetic' | null; bots: Bot[]; sharedPluginIds: string[] };
+  bots: Bot[]; sharedPluginIds: string[] };
 
 const ACTION = (id: string) => `/api/v1/operator-console/actions/${id}`;
 async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {

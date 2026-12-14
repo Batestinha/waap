@@ -57,8 +57,11 @@ export function createAssistantHooks(
           purpose: ASSISTANT_TASK_APPROVAL_PURPOSE
         }) : undefined;
       const invocation = groupAssistantInvocation(event, Boolean(proposal));
+      // A request to the crew always leaves an outcome (no question text), so a dropped one shows (crew routing, 12-14).
+      const outcome = (result: CrewRequestOutcome): PluginAction[] => addressesAssistant(event) ? [crewRequestOutcome(event, result, invocation)] : [];
       if (!config.enabled || !config.respondToMentions || event.isCommandLike || !invocation) {
-        return;
+        const skipped = outcome(!config.enabled ? 'disabled' : !config.respondToMentions ? 'mentions_off' : event.isCommandLike ? 'command' : 'not_invoked');
+        return skipped.length ? skipped : undefined;
       }
 
       const permission = await explainManagedAssistantAccess({
@@ -70,7 +73,7 @@ export function createAssistantHooks(
         ...(context.explainPermission ? { explainPermission: context.explainPermission } : {})
       });
       if (!permission.allowed) {
-        return [{
+        return [...outcome('declined_access'), {
           type: 'audit.record',
           action: 'assistant.mention.denied',
           targetJson: {
@@ -92,7 +95,7 @@ export function createAssistantHooks(
           scopeId: event.scopeId
         });
         const t = context.i18n.translator(locale.locale, locale.languagePackScopes);
-        return [{
+        return [...outcome('question_too_long'), {
           type: 'message.sendText',
           chatId: event.message.chatId,
           quotedMessageId: event.message.id,
@@ -157,12 +160,14 @@ export function createAssistantHooks(
         quotaStore: options.quotaStore,
         now: options.now?.() ?? event.receivedAt,
         ...(event.botIdentityId ? { botIdentityId: event.botIdentityId } : {}),
-        mentionsBot: event.mentionsBot,
+        // A mention of another crew bot asks this one as much as a mention of itself.
+        mentionsBot: addressesAssistant(event),
         ...(event.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: event.isQuoteReplyToBot } : {})
       });
 
-      const actions: PluginAction[] = [...result.pluginActions];
-      if (result.reply && result.text.trim()) {
+      const answered = Boolean(result.reply && result.text.trim());
+      const actions: PluginAction[] = [...outcome(answered ? 'answered' : 'started'), ...result.pluginActions];
+      if (answered) {
         actions.push({
           type: 'message.sendText',
           chatId: event.message.chatId,
@@ -183,8 +188,32 @@ export function createAssistantHooks(
   };
 }
 
+/** This bot, or (crew mentions) any bot of its crew in the group, is mentioned. */
+function addressesAssistant(event: PluginMessageEvent): boolean {
+  return event.mentionsBot || event.mentionsCrew === true;
+}
+
+type CrewRequestOutcome = 'answered' | 'started' | 'declined_access' | 'question_too_long' | 'disabled' | 'mentions_off' | 'command' | 'not_invoked';
+
+/** The assistant's side of crew request routing: identifiers and the outcome, never the question. */
+function crewRequestOutcome(event: PluginMessageEvent, outcome: CrewRequestOutcome, invocation: AssistantInvocationKind | undefined): PluginAction {
+  return {
+    type: 'audit.record',
+    action: 'assistant.crew_request',
+    targetJson: { pluginId, scopeId: event.scopeId, chatId: event.message.chatId, messageId: event.message.id },
+    metadataJson: {
+      outcome,
+      ...(invocation ? { invocation } : {}),
+      direct: event.mentionsBot,
+      crewMentionIdentityIds: event.crewMentionIdentityIds ?? [],
+      ...(event.botIdentityId ? { botIdentityId: event.botIdentityId } : {}),
+      actorIdentityId: event.actorIdentityId
+    }
+  };
+}
+
 function groupAssistantInvocation(event: PluginMessageEvent, quotesProposal: boolean): AssistantInvocationKind | undefined {
-  if (!event.mentionsBot && !quotesProposal) {
+  if (!addressesAssistant(event) && !quotesProposal) {
     return undefined;
   }
   return event.isQuoteReplyToBot ? 'quote' : 'mention';

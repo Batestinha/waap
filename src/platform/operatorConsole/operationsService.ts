@@ -397,8 +397,6 @@ const actionSchemas = {
   crewRemove: z.object({ crewId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   crewRoleDrain: z.object({ bindingId: z.string().trim().min(1), role: z.string().trim().regex(/^[a-z][a-z0-9-]{0,40}$/),
     drained: z.boolean(), reason: z.string().trim().min(1) }),
-  crewDistribution: z.object({ crewId: z.string().trim().min(1), mode: z.enum(['crewOrder', 'synergetic']).nullable(),
-    chatId: groupChatIdSchema.optional() }),
   crewDefaultCapture: z.object({ crewId: z.string().trim().min(1), fromBindingId: z.string().trim().min(1) }),
   crewDefaultBot: z.object({ crewId: z.string().trim().min(1), bindingId: z.string().trim().min(1) }),
   crewChat: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema }),
@@ -2151,8 +2149,6 @@ export class OperatorConsoleOperationsService {
         return this.crews.remove({ ...actionSchemas.crewRemove.parse(body), actor: this.crewActor });
       case 'crew.role.drain':
         return this.crews.setRoleDrain({ ...actionSchemas.crewRoleDrain.parse(body), actor: this.crewActor });
-      case 'crew.distribution.set':
-        return this.crews.setDistribution({ ...actionSchemas.crewDistribution.parse(body), actor: this.crewActor });
       case 'crew.default.capture':
         return this.crews.setStartingDefault({ ...actionSchemas.crewDefaultCapture.parse(body), actor: this.crewActor });
       case 'crew.default.preview':

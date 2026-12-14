@@ -86,8 +86,7 @@ export async function chatServing(db: Db, input: { chatId: string; bindingId?: s
           present: !dismantle && bot.enrollmentStatus === EnrollmentStatus.ENROLLED, ...(departure ? { departure } : {}),
           acts: bot.acts && !dismantle, standsAside: bot.standsAside, profiles, ...(language ? { language } : {}) });
       }
-      crews.push({ key, crewId: overview.crewId, name: crewName(key, !overview.crewId), solo: !overview.crewId,
-        distribution: overview.chatDistribution ?? overview.distribution, members });
+      crews.push({ key, crewId: overview.crewId, name: crewName(key, !overview.crewId), solo: !overview.crewId, members });
     }
     const root = unitChat && String(unitChat.unit.kind) === UnitKind.COMMUNITY ? unitChat.unit.rootChatId : null;
     const [marks, canary] = await Promise.all([readChatFixtureMarks(db, [input.chatId, ...(root ? [root] : [])]), canaryFixtureChats(db)]);
@@ -131,9 +130,7 @@ export async function chatServing(db: Db, input: { chatId: string; bindingId?: s
         choices: bot.overlaps.flatMap((overlap) => overlap.choice ? [{ pluginId: overlap.pluginId, label: overlap.choice.label, expiresAt: overlap.choice.expiresAt }] : []),
         ...(language ? { language } : {}) });
     }
-    const crew = overview.crewId ? document.crews.find((candidate) => candidate.id === overview.crewId) : undefined;
-    crews.push({ key, crewId: overview.crewId, name: crewName(key, !overview.crewId), solo: !overview.crewId,
-      ...(crew ? { distribution: crew.distribution } : {}), members });
+    crews.push({ key, crewId: overview.crewId, name: crewName(key, !overview.crewId), solo: !overview.crewId, members });
   }
   return { chatId: input.chatId, kind: 'person', identityId: identity?.id ?? null,
     fixture: { fixture: false, reason: null, source: null }, crews };

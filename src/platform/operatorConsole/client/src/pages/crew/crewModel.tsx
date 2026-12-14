@@ -15,15 +15,14 @@ export interface ChatCell { present: boolean; standsAside: boolean; profile: { i
   departure: Departure | null }
 /** The WABP fixture flag (12-10): marked on the chat, followed from its community, or a WhatsApp Web canary group. */
 export interface FixtureStatus { fixture: boolean; reason: 'marked' | 'community' | 'canary' | null; source: 'operator' | 'creation' | 'grandfathered' | null }
-export interface CrewChat { chatId: string; displayName: string; origin: string | null; members: number; cells: Record<string, ChatCell>; distribution: Distribution | null;
+export interface CrewChat { chatId: string; displayName: string; origin: string | null; members: number; cells: Record<string, ChatCell>;
   former: boolean; dismantled: { at: string; bindingId: string | null; via: 'group' | 'community' } | null; fixture: FixtureStatus }
 export interface CrewUnit { id: string | null; kind: 'COMMUNITY' | 'GROUP' | null; name: string; rootChatId: string | null; members: number; chats: CrewChat[];
   profilesPerBot: Record<string, number>; fixture: boolean }
 export interface PersonContext { source: 'GROUP' | 'COMMUNITY' | 'PRIVATE'; label: string; botProfileId: string; unitId: string }
 export interface CrewPerson { savedBy: string[]; privateInboundTo: string[]; identityId: string; chatId: string; name: string; units: string[]; asked: boolean;
   cells: Record<string, { standsAside: boolean; contexts: PersonContext[] }> }
-export type Distribution = 'crewOrder' | 'synergetic';
-export interface CrewChats { crewId: string; distribution: Distribution; bots: CrewBot[]; communities: CrewUnit[]; groups: CrewChat[];
+export interface CrewChats { crewId: string; bots: CrewBot[]; communities: CrewUnit[]; groups: CrewChat[];
   people: { total: number; rows: CrewPerson[] } }
 export async function runAction<T>(id: string, body: Record<string, unknown>): Promise<T> {
   return (await api<{ result: T }>(`/api/v1/operator-console/actions/${id}`, { method: 'POST', bodyJson: body })).result;
@@ -89,8 +88,6 @@ export function profilesDiffer(chat: CrewChat): boolean {
   const present = Object.values(chat.cells).filter(cell => cell.present);
   return present.length > 1 && new Set(present.map(cell => cell.acts ? cell.profile?.id ?? '-' : 'none')).size > 1;
 }
-
-export const DISTRIBUTION_LABEL: Record<Distribution, string> = { crewOrder: 'Crew order', synergetic: 'Synergetic' };
 
 export function pagePath(props: Pick<RoutedPageProps, 'manifest'>, pageId: string, fallback: string): string {
   return props.manifest.modules.flatMap(module => module.pages).find(page => page.id === pageId)?.path ?? fallback;

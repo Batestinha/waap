@@ -239,3 +239,15 @@ record after checking the previous JSON value, with undefined meaning the record
 Archive documents can name a declared `retryJob` to reconstruct one unsent part after a pace hold.
 The payload must contain identifiers and selection parameters only. Use the existing delivery estimate
 for voting deadlines. Legacy reply quotas and independent private poll caps no longer apply.
+
+### Core API 0.3.97 and SDK 0.3.107
+
+A plugin can declare `crewMentions: true`. A mention of any bot of the crew serving a group (running or
+not, by phone number or LID) is then a request to the crew: one crew bot handles it, chosen like all
+shared work (synergetic: the bot that can start soonest, ties spread by a hash of the work). Its
+message events carry `mentionsCrew` and `crewMentionIdentityIds`; `mentionsBot` still means this bot
+itself. A message that quotes a crew bot's own message stays with that bot while it can take it, so
+conversations, approvals and workflows keep their owner. The host records routing for crew mentions
+(`plugin.crew_request.routed`, no message text) and flags `plugin.crew_request.unhandled` when the
+plugin that took one returned nothing, so an opted-in plugin should always return an action (an
+`audit.record` outcome will do). The bundled AI Assistant opts in.

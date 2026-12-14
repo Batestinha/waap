@@ -50,7 +50,6 @@ export function ServingView(props: { serving: ChatServing; paths: ServingPaths }
         <Space wrap size={6}>
           <Tag className="context-standing">{crew.solo ? 'Solo bot' : 'Crew'}</Tag>
           <Typography.Text strong>{crew.name}</Typography.Text>
-          {crew.distribution && !crew.solo ? <Typography.Text type="secondary">{crew.distribution === 'synergetic' ? 'Synergetic distribution' : 'Crew order'}</Typography.Text> : null}
         </Space>
         <Space size={12} wrap>
           <Link to={withQueryParams(props.paths.roster, { crewId: crew.key })}>Open in Roster</Link>

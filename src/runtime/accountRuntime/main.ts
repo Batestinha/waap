@@ -98,6 +98,7 @@ import { cachedCrewRoleDrain, cachedCrewStanding, crewServedAccounts, CrewRoleSe
 import { CrewRecycleTurn, CrewRoleReadinessPublisher } from '../../platform/governance/crews/crewRecycleTurn';
 import { commandsLeftToAnotherBot } from '../../platform/governance/commandsLeftToAnotherBot';
 import { CrewWorkArbiter, crewMessageWorkKey } from '../../platform/governance/crews/crewWork';
+import { CrewAddressingResolver, type CrewAddressing } from '../../platform/governance/crews/crewAddressing';
 import { operatorBotsOf } from '../../platform/governance/operatorBots';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
@@ -1713,6 +1714,23 @@ async function main(): Promise<void> {
       logger.debug({ error, wid }, 'Unable to resolve mentioned WhatsApp identity');
     }
   });
+  // 12-14: a mention of any crew bot in a group (offline ones too) addresses the crew; one crew bot answers it.
+  const crewAddressing = new CrewAddressingResolver(prisma, config.RUNTIME_BINDING_ID, {
+    selfIdentityId: () => currentBotIdentityId,
+    resolveIdentityId: async (wid) => (await identityAddresses.resolveStableIdentity(wid)).identityId,
+    quotedSender: (input) => messageLedger.knownBotMessageSender(input),
+    onResolutionError: (error, wid) => logger.debug({ error, wid }, 'Unable to resolve mentioned WhatsApp identity')
+  });
+  const resolveCrewAddressing = (message: NormalizedMessage): Promise<CrewAddressing | undefined> =>
+    crewAddressing.resolveMessage(message).catch((error: unknown) => {
+      logger.warn({ error: describeRuntimeError(error), chatId: message.chatId, messageId: message.id },
+        'Could not tell whether a message addresses the crew; treating it as addressed to this bot only');
+      return undefined;
+    });
+  /** Flow choice help: the person asks the bot that owns the flow, whichever crew bot they mention. */
+  const messageMentionsCrew = async (message: NormalizedMessage): Promise<boolean> =>
+    message.context === 'group' ? (await resolveCrewAddressing(message))?.mentionsCrew ?? await messageMentionsCurrentBot(message)
+      : messageMentionsCurrentBot(message);
   const runtimeStatus: RuntimeStatus = {
     ...defaultRuntimeStatus(config),
     pluginRuntime: activePluginRuntime.snapshot()
@@ -3184,7 +3202,7 @@ async function main(): Promise<void> {
   flowEngine.enableChoiceHelp(createAssistantFlowChoiceHelp({
     appConfig: config,
     store: assistantEphemeralStore,
-    mentionsBot: messageMentionsCurrentBot,
+    mentionsBot: messageMentionsCrew,
     authorize: async (input) => {
       const session = input.sessionId ? await flowEngine.getSessionSnapshot(input.sessionId) : undefined;
       if (input.sessionId && (!session || session.status !== 'ACTIVE' || session.identityId !== input.actorIdentityId
@@ -3567,7 +3585,9 @@ async function main(): Promise<void> {
                 identityId: actorAddress.identityId,
                 chatId: actorMessage.chatId
               });
-              const isQuoteReplyToBot = actorMessage.replyTo
+              // Whether it addresses the crew is settled here, before any crew bot claims the work (crewAddressing.ts).
+              const addressing = await resolveCrewAddressing(actorMessage);
+              const isQuoteReplyToBot = addressing ? addressing.isQuoteReplyToBot : actorMessage.replyTo
                 ? await messageLedger.isKnownBotMessage({
                     waMsgId: actorMessage.replyTo.messageId,
                     chatId: actorMessage.chatId
@@ -3578,8 +3598,9 @@ async function main(): Promise<void> {
                 message: actorMessage,
                 actorWid: actor.wid,
                 isCommandLike: kind === 'ordinary' && !isAttachmentMessage(actorMessage) && normalizedBody.startsWith('/'),
-                mentionsBot: await messageMentionsCurrentBot(actorMessage),
+                mentionsBot: addressing ? addressing.mentionsBot : await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
+                ...(addressing ? { crewAddressing: addressing } : {}),
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
                 receivedAt
               });

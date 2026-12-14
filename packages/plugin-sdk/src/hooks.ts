@@ -43,7 +43,15 @@ export interface PluginMessageEvent extends PluginBaseEvent {
   actorIdentityId: string;
   actorWid: string;
   isCommandLike: boolean;
+  /** The message mentions this bot itself. */
   mentionsBot: boolean;
+  /**
+   * Core API 0.3.97, plugins that declare `crewMentions` and group messages only: it mentions a bot of the crew serving
+   * the group (this bot or another, running or not). `mentionsBot` still says whether this bot itself was mentioned.
+   */
+  mentionsCrew?: boolean | undefined;
+  /** Core API 0.3.97, with `mentionsCrew`: the stable identity ids of the crew bots mentioned, in mention order. */
+  crewMentionIdentityIds?: string[] | undefined;
   isQuoteReplyToBot?: boolean | undefined;
   botIdentityId?: string | undefined;
   /** Core API 0.3.78, `private.profile.message` only: the context the person's message is handled in. */

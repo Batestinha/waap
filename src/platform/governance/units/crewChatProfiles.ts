@@ -1,5 +1,5 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
-import { crewRoleOf, readCrews, type CrewDistribution } from '../crews/crewRegistry';
+import { crewRoleOf, readCrews } from '../crews/crewRegistry';
 
 type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'pluginInstance' | 'botProfile' | 'auditLog' | 'operationalAssignment'>;
 
@@ -24,11 +24,8 @@ export interface CrewChatOverview {
   unit: { id: string; kind: string; name: string; origin: string } | null;
   assignments: Array<{ id: string; profileId: string; name: string; routeKind: string; routeId: string; revision: number }>;
   routeOptions: Array<{ kind: 'solo' | 'crew'; id: string; name: string }>;
-  distribution: CrewDistribution;
-  /** Distribution set for this chat only (otherwise the crew's). */
-  chatDistribution: CrewDistribution | null;
   bots: CrewChatBot[];
-  /** Plugins two or more acting crew bots run here: the distribution decides which bot does each piece of work. */
+  /** Plugins two or more acting crew bots run here: each piece of work goes to one of them (synergetic, crewWork.ts). */
   sharedPluginIds: string[];
 }
 
@@ -80,7 +77,6 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
   });
   const counts = new Map<string, number>();
   for (const bot of bots) for (const pluginId of bot.enabledPluginIds) counts.set(pluginId, (counts.get(pluginId) ?? 0) + 1);
-  const chatDistribution = crew?.chatDistribution?.[input.chatId] ?? null;
   return {
     chatId: input.chatId,
 
@@ -89,8 +85,6 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
     routeOptions: [...roster, ...solo],
     crewId: crew?.id ?? null,
     unit: unitChat ? { ...unitChat.unit, kind: String(unitChat.unit.kind), origin: String(unitChat.origin) } : null,
-    distribution: chatDistribution ?? crew?.distribution ?? 'crewOrder',
-    chatDistribution,
     bots,
     sharedPluginIds: [...counts].filter(([, count]) => count > 1).map(([pluginId]) => pluginId).sort()
   };

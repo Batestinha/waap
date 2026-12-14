@@ -134,6 +134,29 @@ export class MessageLedger {
     });
     return Boolean(row);
   }
+
+  /**
+   * Which of `bindingIds` sent this message itself (crew assistant routing: a quoted conversation stays with its bot).
+   * Each bot records its own sends with fromMe, so the sender's row answers; this runtime's own row wins a tie.
+   */
+  async knownBotMessageSender(input: { waMsgId: string; chatId: string; bindingIds: readonly string[] }): Promise<string | undefined> {
+    const lookup = whatsAppMessageIdLookup(input.waMsgId);
+    if (lookup.ids.length === 0 || input.bindingIds.length === 0) {
+      return undefined;
+    }
+    const rows = await this.db.waMessage.findMany({
+      where: {
+        runtimeBindingId: { in: [...input.bindingIds] },
+        chatId: input.chatId,
+        fromMe: true,
+        OR: messageIdLookupWhere('waMsgId', lookup)
+      },
+      select: { runtimeBindingId: true },
+      take: 4
+    });
+    const senders = rows.map((row) => row.runtimeBindingId);
+    return senders.includes(this.runtimeBindingId) ? this.runtimeBindingId : senders.sort()[0];
+  }
 }
 
 function archiveDisposition(value: string | undefined): ChatArchiveDisposition {

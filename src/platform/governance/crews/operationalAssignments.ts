@@ -45,6 +45,13 @@ export interface OperationalRoute {
   candidates: Array<{ bindingId: string; accountId: string; preferred: boolean; verified: boolean; approver?: boolean }>;
 }
 interface Fence { id: string; assignmentId: string; fence: number; revision: number }
+/**
+ * Why a bot did or did not take a piece of work: `no_eligible_responder` (no candidate bot at all), `other_responder`
+ * (this bot is not a candidate), `owner_elsewhere` (bound to another candidate), `out_of_pace`, `revalidation_failed`
+ * (the assignment or this bot's standing changed), `handled_elsewhere` (another bot took or finished it).
+ */
+export type OperationalClaimReason = 'acquired' | 'no_eligible_responder' | 'other_responder' | 'owner_elsewhere' | 'out_of_pace'
+  | 'revalidation_failed' | 'handled_elsewhere';
 
 export class OperationalAssignments {
   private recovering = false;
@@ -141,25 +148,40 @@ export class OperationalAssignments {
   }
 
   async lease(route: OperationalRoute, workKey: string, input?: OperationalRecovery, recovering = false): Promise<Fence | null> {
+    return (await this.claim(route, workKey, { input, recovering })).lease;
+  }
+
+  /**
+   * Tries to take one piece of work of the route (synergetic: crewWork.ts rankCrewBots), saying why when it does not.
+   * `owner`: the crew bot the work belongs to (the bot whose message it quotes): while that bot is a candidate, it alone
+   * takes it, at once; otherwise the work is shared as usual.
+   */
+  async claim(route: OperationalRoute, workKey: string, options: { input?: OperationalRecovery | undefined; recovering?: boolean | undefined;
+    owner?: string | undefined } = {}): Promise<{ lease: Fence | null; reason: OperationalClaimReason; candidates: number }> {
+    const { input, recovering = false } = options;
     if (input) await this.remember(route, workKey, input);
     const now = route.observedAt;
     if (input?.kind === 'participant' && input.event.action === 'membership_request') route.admission = true;
     const candidates = route.candidates.filter(candidate => (!recovering || candidate.verified) && (!route.admission || candidate.approver));
-    if (!candidates.some(candidate => candidate.bindingId === this.actorId)) return null;
+    const declined = (reason: OperationalClaimReason) => ({ lease: null, reason, candidates: candidates.length });
+    if (!candidates.length) return declined('no_eligible_responder');
+    if (!candidates.some(candidate => candidate.bindingId === this.actorId)) return declined('other_responder');
+    const owned = options.owner !== undefined && candidates.some(candidate => candidate.bindingId === options.owner);
+    if (owned && options.owner !== this.actorId) return declined('owner_elsewhere');
     route.starts ??= Promise.all(route.candidates.map(async member => [member.bindingId,
       this.outlook ? await this.outlook(member.accountId, 'groupMessage', 1, now).then(result => result.startAt, () => Infinity) : now] as const)).then(entries => new Map(entries));
     const starts = await route.starts;
     const members = candidates.map(member => member.bindingId);
-    const ranked = rankCrewBots({ members, eligible: new Set(members), mode: 'synergetic', workKey, startAt: starts, now });
+    // Within one claim step, a bot whose own chat profile is the route's goes first.
     const preferred = new Set(candidates.filter(member => member.preferred && (starts.get(member.bindingId) ?? Infinity) <= now + CREW_CLAIM_STEP_MS).map(member => member.bindingId));
-    ranked.sort((a, b) => Number(preferred.has(b)) - Number(preferred.has(a)));
+    const ranked = owned ? [this.actorId] : rankCrewBots({ members, eligible: new Set(members), workKey, startAt: starts, preferred, now });
     const rank = ranked.indexOf(this.actorId);
     const start = starts.get(this.actorId) ?? Infinity;
-    if (rank < 0 || !Number.isFinite(start) || (input || recovering) && start > now + 30_000) return null;
+    if (rank < 0 || !Number.isFinite(start) || (input || recovering) && start > now + 30_000) return declined('out_of_pace');
     const wait = now + rank * CREW_CLAIM_STEP_MS - Date.now();
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
     return this.db.$transaction(async tx => {
-      if (!await this.current(tx, route, true, recovering)) return null;
+      if (!await this.current(tx, route, true, recovering)) return declined('revalidation_failed');
       const assignmentId = route.assignment.id;
       const revision = route.assignment.revision;
       const at = new Date();
@@ -170,9 +192,9 @@ export class OperationalAssignments {
         { OR: [{ localReplayOnly: false }, { observedBindingId: this.actorId }] },
         { OR: [{ state: 'WAITING' }, { state: 'LEASED', leaseUntil: { lt: at } }, { state: 'LEASED', revision: { not: revision } }] }
       ] }, data: { actorId: this.actorId, revision, state: 'LEASED', fence: { increment: 1 }, leaseUntil: new Date(at.getTime() + LEASE_MS) } });
-      if (!result.count) return null;
+      if (!result.count) return declined('handled_elsewhere');
       const row = await tx.operationalWork.findUniqueOrThrow({ where: { assignmentId_workKey: { assignmentId, workKey } }, select: { id: true, fence: true } });
-      return { ...row, assignmentId, revision };
+      return { lease: { ...row, assignmentId, revision }, reason: 'acquired' as const, candidates: candidates.length };
     });
   }
 

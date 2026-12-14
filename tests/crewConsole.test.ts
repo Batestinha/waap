@@ -86,7 +86,9 @@ describe('crew chats', () => {
     expect(result.communities.map((unit) => [unit.name, unit.members, unit.chats.map((chat) => chat.displayName), unit.profilesPerBot]))
       .toEqual([['Walking club', 1, ['Walking club', 'Group 2', 'Group 5', 'Old trip'], { mag: 2, giz: 2 }]]);
     const g5 = result.communities[0]!.chats.find(chat => chat.displayName === 'Group 5')!;
-    expect(g5.distribution).toBe('synergetic');
+    // The crew document still carries legacy distribution settings: they are ignored, not shown.
+    expect(g5).not.toHaveProperty('distribution');
+    expect(result).not.toHaveProperty('distribution');
     expect(g5.cells.giz).toEqual({ present: true, standsAside: false, profile: { id: 'quiet', name: 'Group 5 · quiet', follows: false }, acts: true, departure: null });
     expect(g5.former).toBe(false);
     expect(result.communities[0]!.chats.find(chat => chat.displayName === 'Group 2')!.cells.giz).toMatchObject({ standsAside: true, acts: false, profile: { follows: true } });
