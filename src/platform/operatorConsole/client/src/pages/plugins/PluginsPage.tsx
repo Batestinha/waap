@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Switch, Checkbox, Descriptions, Drawer, Empty, Form, Input, List, Select, Space, Tabs, Tag, Typography } from '@m3/ui';
+import { Alert, App, Button, Card, Switch, Checkbox, Drawer, Empty, Form, Input, List, Select, SkinLabel, Space, Tabs, Tag, Typography } from '@m3/ui';
 import { ArrowDownAZ, ArrowUpZA, CheckCircle2, ChevronLeft, Download, Package, Plus, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, Trash2, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
@@ -115,7 +115,9 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
             <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
             <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
             {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
-            <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update to {stringValue(plugin.latestCompatibleVersion, 'latest compatible')}</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
+            <span className="plugin-store-status" data-tone={plugin.compatible === false ? 'error' : plugin.updateAvailable ? 'warning' : plugin.installed ? 'ok' : undefined}>
+              {plugin.compatible === false ? 'Not compatible' : plugin.updateAvailable ? `Update to ${stringValue(plugin.latestCompatibleVersion, 'latest')} available`
+                : plugin.installed ? 'Installed' : `Version ${stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}`}</span>
             {machineRead && settingsPage && search.get('scopeId') ?
               <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
             {!machineRead ? <Link className="plugin-open-link" aria-label={`${action} ${pluginTitle(plugin)}`} to={`${plugin.installed ? installedPluginsPath : wabsPath}?${openQuery}`}>{action}</Link> : null}
@@ -417,15 +419,15 @@ function PluginDetailPage(props: {
         {(data) => {
           const plugin = { ...asRecord(data.plugin), ...pluginFromStore(props.store, props.pluginId) };
           if (!plugin.pluginId) return <Empty description="Plugin unavailable" />;
-          const packagePanel = <PluginPackagePanel management={props.management} names={props.pluginNames} plugin={plugin} detail={data} onChanged={() => {
+          const packagePanel = <PluginPackagePanel management={props.management} names={props.pluginNames} plugin={plugin} detail={data} openDetails={params.get('tab') === 'health'} onChanged={() => {
             props.onChanged();
             detail.reload();
           }} />;
-          const healthPanel = <PluginHealthPanels plugin={plugin} detail={data} />;
-          if (!props.management) return <>{packagePanel}{healthPanel}</>;
+          if (!props.management) return packagePanel;
           const profiles = asArray(data.enabledProfiles).map(asRecord);
           return <>
-            <Card title="Enabled in Bot Profiles">
+            <section className="plugin-about">
+              <h3 className="plugin-about-title"><SkinLabel>Used by</SkinLabel></h3>
               {settings && <Link to={withQueryParams(settings.path, {
                 runtimeBindingId: props.runtimeBindingId, scopeId: params.get('scopeId')
               })}>Configure in Bots</Link>}
@@ -438,13 +440,8 @@ function PluginDetailPage(props: {
                     ? <Link to={withQueryParams(settings.path, { runtimeBindingId, scopeId: stringValue(profile.id) })}>{label}</Link>
                     : label}</List.Item>;
                 }} />
-            </Card>
-            <Tabs activeKey={params.get('tab') === 'health' ? 'health' : 'package'} onChange={tab => {
-              const next = new URLSearchParams(params); next.set('tab', tab); setParams(next, {replace:true});
-            }} items={[
-              { key: 'package', label: 'Package', children: packagePanel },
-              { key: 'health', label: 'Safety & Health', children: healthPanel }
-            ]} />
+            </section>
+            {packagePanel}
           </>;
         }}
       </AsyncBoundary>
@@ -452,7 +449,7 @@ function PluginDetailPage(props: {
   );
 }
 
-function PluginPackagePanel(props: { management: boolean; names: Map<string, string>; plugin: JsonRecord; detail: JsonRecord; onChanged: () => void }): ReactElement {
+function PluginPackagePanel(props: { management: boolean; names: Map<string, string>; plugin: JsonRecord; detail: JsonRecord; onChanged: () => void; openDetails?: boolean }): ReactElement {
   const { message, modal } = App.useApp();
   const pluginId = stringValue(props.plugin.pluginId);
   const [trustLevel, setTrustLevel] = useState(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE'));
@@ -512,50 +509,88 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
       confirmation: 'CONFIRM'
     }, 'Selected runtime drain acknowledgements abandoned.')
   });
+  const safety = asRecord(props.detail.safetyReview);
+  const skipped = asArray(props.detail.skippedRuntimePlugins);
+  const commands = asArray(props.plugin.commands).map(String);
+  const dangerous = stringList(safety.dangerousActions ?? props.plugin.dangerousActions);
+  const permissions = stringList(safety.requiredPermissions ?? props.plugin.requiredPermissions);
+  const version = stringValue(props.plugin.installedVersion ?? props.plugin.latestCompatibleVersion ?? props.plugin.latestVersion);
+  const installBlocked = props.plugin.installed === true || props.plugin.compatible === false || Boolean(props.plugin.installBlockedReason);
+  const trust = stringValue(safety.trustLevel ?? props.plugin.installedTrustLevel ?? props.plugin.trust);
+  // USER 12-14: a store page, not a record. The one thing to do now, what the plugin adds and may do, in sentences;
+  // managing it and its technical facts on demand.
   return (
-    <Space direction="vertical" size="large" className="full-width">
-      <Card title="Package" extra={<StatusTag value={props.plugin.installed ? 'installed' : 'not installed'} />}>
-        <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Plugin">{stringValue(props.plugin.name ?? pluginId)}</Descriptions.Item>
-          <Descriptions.Item label="Author"><PluginAuthorLine plugin={props.plugin} linked bare /></Descriptions.Item>
-          <Descriptions.Item label="Version">{stringValue(props.plugin.installedVersion ?? props.plugin.latestCompatibleVersion ?? props.plugin.latestVersion)}</Descriptions.Item>
-          <Descriptions.Item label="Compatible"><StatusTag value={props.plugin.compatible === false ? 'no' : 'yes'} /></Descriptions.Item>
-          <Descriptions.Item label="Commands">{asArray(props.plugin.commands).map((item) => <Tag key={String(item)}>{String(item)}</Tag>)}</Descriptions.Item>
-        </Descriptions>
-      </Card>
-      <Card title="Plugin relationships">
+    <div className="plugin-product">
+      <section className="plugin-get" aria-label="Get this plugin">
+        <div className="plugin-get-status">
+          {props.plugin.supersededBy ? <span>Replaced by {stringValue(props.plugin.replacementName, stringValue(props.plugin.supersededBy))}</span>
+            : props.plugin.installed ? <span><CheckCircle2 size={16} aria-hidden="true" /> Installed · version {stringValue(props.plugin.installedVersion)}</span>
+              : <span>Version {version}{props.plugin.compatible === false ? ' · not compatible with this WABP' : ''}</span>}
+          {props.plugin.installBlockedReason ? <span className="plugin-get-blocked">{stringValue(props.plugin.installBlockedReason)}</span> : null}
+          {props.plugin.compatible === false && props.plugin.installed ? <span className="plugin-get-blocked">Not compatible with this WABP version.</span> : null}
+        </div>
+        <div className="plugin-get-actions">
+          {!props.management && !props.plugin.supersededBy ? <Button type="primary" icon={<Download size={16} />} disabled={installBlocked}
+            onClick={() => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.')}>{props.plugin.installed ? 'Installed' : 'Install'}</Button> : null}
+          {props.management && props.plugin.updateAvailable === true ? <Button type="primary" icon={<RefreshCw size={16} />}
+            onClick={() => void run('/api/v1/plugins/update', { pluginId }, 'Plugin updated.')}>Update to {stringValue(props.plugin.latestCompatibleVersion, 'latest')}</Button> : null}
+          {props.management ? <Button icon={<CheckCircle2 size={16} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId }, 'Plugin verified.')}>Verify</Button> : null}
+        </div>
+      </section>
+      {commands.length ? <section className="plugin-about">
+        <h3 className="plugin-about-title"><SkinLabel>What it adds</SkinLabel></h3>
+        <p className="plugin-about-text">{commands.length === 1 ? 'One command: ' : `${commands.length} commands: `}{commands.map((command, index) =>
+          <span key={command}>{index ? ', ' : ''}<code>{command}</code></span>)}.</p>
+      </section> : null}
+      <section className="plugin-about">
+        <h3 className="plugin-about-title"><SkinLabel>What it may do</SkinLabel></h3>
+        <p className="plugin-about-text">
+          {trust ? <>Trust level <strong>{trustLabels[trust] ?? trust.toLowerCase()}</strong>. </> : null}
+          {permissions.length ? <>It asks for {permissions.join(', ')}. </> : 'It asks for no special permissions. '}
+          {dangerous.length ? <span className="plugin-about-warning">It can {dangerous.join(', ')}.</span> : null}
+        </p>
+      </section>
+      <section className="plugin-about">
+        <h3 className="plugin-about-title"><SkinLabel>Works with</SkinLabel></h3>
         {Array.isArray(props.detail.updateDependencyStatus)
-          ? <Space direction="vertical" size="middle" className="full-width">
-              <div><Typography.Text strong>Installed version {stringValue(props.plugin.installedVersion)}</Typography.Text>
-                <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} /></div>
-              <div><Typography.Text strong>Update to {stringValue(props.plugin.latestCompatibleVersion)}</Typography.Text>
-                <PluginRelationshipList dependencies={props.detail.updateDependencyStatus} integrations={props.detail.updateIntegrationStatus} names={props.names} /></div>
-            </Space>
+          ? <>
+              <p className="plugin-about-text">Now (version {stringValue(props.plugin.installedVersion)}):</p>
+              <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />
+              <p className="plugin-about-text">After the update to {stringValue(props.plugin.latestCompatibleVersion)}:</p>
+              <PluginRelationshipList dependencies={props.detail.updateDependencyStatus} integrations={props.detail.updateIntegrationStatus} names={props.names} />
+            </>
           : <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />}
-      </Card>
-      <Card title="Package actions">
-        <Space direction="vertical" className="full-width">
-          <Space wrap>
-            {!props.management && (props.plugin.supersededBy ? <Typography.Text>Replaced by {stringValue(props.plugin.replacementName, stringValue(props.plugin.supersededBy))}</Typography.Text> :
-              <Button icon={<Download size={15} />} disabled={props.plugin.installed === true || props.plugin.compatible === false || Boolean(props.plugin.installBlockedReason)} onClick={() => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.')}>Install</Button>)}
-            {props.management && <Button icon={<RefreshCw size={15} />} disabled={props.plugin.updateAvailable !== true} onClick={() => void run('/api/v1/plugins/update', { pluginId }, 'Plugin updated.')}>Update</Button>}
-            {props.management && <Button icon={<CheckCircle2 size={15} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId }, 'Plugin verified.')}>Verify</Button>}
-          </Space>
-          {props.management && <>
-            <Space wrap>
-              <Select value={trustLevel} style={{ minWidth: 160 }} options={TRUST_LEVELS.map((value) => ({ value, label: value }))} onChange={setTrustLevel} />
-              <Button onClick={() => void run('/api/v1/plugins/trust', { pluginId, trustLevel }, 'Plugin trust saved.')}>Set trust</Button>
-            </Space>
-            <Space wrap>
-              <Checkbox checked={forceRemove} onChange={(event) => setForceRemove(event.target.checked)}>Also disable this plugin and its dependents in Bot Profiles</Checkbox>
-              <Checkbox checked={purgeData} onChange={(event) => setPurgeData(event.target.checked)}>Purge data</Checkbox>
-              <Button danger icon={<Trash2 size={15} />} onClick={remove}>Remove</Button>
-            </Space>
-          </>}
-        </Space>
-      </Card>
+      </section>
+      {props.management ? <details className="plugin-more">
+        <summary><SkinLabel>Manage plugin</SkinLabel></summary>
+        <div className="plugin-more-body">
+          <label className="plugin-more-row"><span>Trust level</span>
+            <Select value={trustLevel} style={{ minWidth: 160 }} options={TRUST_LEVELS.map((value) => ({ value, label: trustLabels[value] ?? value }))} onChange={setTrustLevel} />
+            <Button onClick={() => void run('/api/v1/plugins/trust', { pluginId, trustLevel }, 'Plugin trust saved.')}>Set trust</Button></label>
+          <div className="plugin-more-row plugin-more-remove">
+            <Checkbox checked={forceRemove} onChange={(event) => setForceRemove(event.target.checked)}>Also disable this plugin and its dependents in Bot Profiles</Checkbox>
+            <Checkbox checked={purgeData} onChange={(event) => setPurgeData(event.target.checked)}>Purge data</Checkbox>
+            <Button danger icon={<Trash2 size={15} />} onClick={remove}>Remove</Button>
+          </div>
+        </div>
+      </details> : null}
+      <details className="plugin-more" open={props.openDetails || undefined}>
+        <summary><SkinLabel>Technical details</SkinLabel></summary>
+        <dl className="plugin-facts">
+          <div><dt>Plugin ID</dt><dd><code>{pluginId}</code></dd></div>
+          <div><dt>Author</dt><dd><PluginAuthorLine plugin={props.plugin} linked bare /></dd></div>
+          <div><dt>Checksum</dt><dd>{(safety.hasChecksum ?? props.plugin.hasChecksum) ? 'Present' : 'Missing'}</dd></div>
+          {props.plugin.installed ? <>
+            <div><dt>Last verified</dt><dd>{stringValue(props.plugin.lastVerifiedAt, 'Not recently verified')}</dd></div>
+            <div><dt>Runtime</dt><dd>{skipped.length ? 'Skipped at start (see below)' : 'Running'}</dd></div>
+            <div><dt>Bot Profiles using it</dt><dd>{asArray(props.detail.enabledScopes).length}</dd></div>
+            <div><dt>Core API</dt><dd>{stringValue(props.detail.coreApiVersion)}</dd></div>
+          </> : null}
+        </dl>
+        {props.plugin.installed ? <><ResourceList rows={skipped} /><ResourceList rows={asArray(props.detail.databases)} /></> : null}
+      </details>
       {props.management && props.plugin.removalPending === true ? (
-        <Card title="Removal drain blockers" extra={<Tag>{pendingConsumers.length} pending</Tag>}>
+        <section className="plugin-about plugin-removal"><h3 className="plugin-about-title"><SkinLabel>Removal is waiting</SkinLabel> · {pendingConsumers.length} pending</h3>
           <Space direction="vertical" size="middle" className="full-width">
             <Alert
               showIcon
@@ -624,36 +659,8 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
             ) : null}
             {pendingAccounts.length > 0 ? <ResourceList rows={pendingAccounts} /> : null}
           </Space>
-        </Card>
+        </section>
       ) : null}
-    </Space>
-  );
-}
-
-function PluginHealthPanels(props: { plugin: JsonRecord; detail: Record<string, unknown> }): ReactElement {
-  const safety = asRecord(props.detail.safetyReview);
-  const skipped = asArray(props.detail.skippedRuntimePlugins);
-  return (
-    <div className={props.plugin.installed ? "page-grid two-column" : "page-grid"}>
-      <Card title="Safety">
-        <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Trust">{stringValue(safety.trustLevel ?? props.plugin.installedTrustLevel ?? props.plugin.trust)}</Descriptions.Item>
-          <Descriptions.Item label="Checksum"><StatusTag value={safety.hasChecksum ?? props.plugin.hasChecksum} /></Descriptions.Item>
-          <Descriptions.Item label="Dangerous actions">{stringList(safety.dangerousActions ?? props.plugin.dangerousActions).map((item) => <Tag key={item}>{item}</Tag>)}</Descriptions.Item>
-          <Descriptions.Item label="Required permissions">{stringList(safety.requiredPermissions ?? props.plugin.requiredPermissions).map((item) => <Tag key={item}>{item}</Tag>)}</Descriptions.Item>
-        </Descriptions>
-      </Card>
-      {props.plugin.installed ? <Card title="Health">
-        <Descriptions bordered size="small" column={1}>
-          <Descriptions.Item label="Installed"><StatusTag value={props.plugin.installed ? 'yes' : 'no'} /></Descriptions.Item>
-          <Descriptions.Item label="Last verified">{stringValue(props.plugin.lastVerifiedAt, 'not recently verified')}</Descriptions.Item>
-          <Descriptions.Item label="Runtime skipped"><StatusTag value={skipped.length ? 'yes' : 'no'} /></Descriptions.Item>
-          <Descriptions.Item label="Bot Profiles with this plugin enabled">{asArray(props.detail.enabledScopes).length}</Descriptions.Item>
-          <Descriptions.Item label="Core API version">{stringValue(props.detail.coreApiVersion)}</Descriptions.Item>
-        </Descriptions>
-        <ResourceList rows={skipped} />
-        <ResourceList rows={asArray(props.detail.databases)} />
-      </Card> : null}
     </div>
   );
 }
