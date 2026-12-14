@@ -59,6 +59,7 @@ import type {
 } from './runtime/pluginRuntimeContext';
 
 export interface PluginCommandContext {
+  durable?: import('../../../packages/plugin-sdk/src/durable').PluginDurable | undefined;
   whatsappAdministration?: import('../../../packages/plugin-sdk/src/whatsapp-administration').PluginWhatsAppAdministration | undefined;
   ai?: import('../../../packages/plugin-sdk/src/ai').PluginAi | undefined;
   assistantPersonality?: import('../nlAssistant/personalityStore').AssistantPersonalityStore | undefined;
@@ -211,6 +212,7 @@ export interface PluginCommandContext {
 export type PluginOperationContext = Omit<PluginCommandContext, 'router' | 'permissions'>;
 
 export interface PluginServiceRegistrationContext {
+  durable?: import('../../../packages/plugin-sdk/src/durable').PluginDurable | undefined;
   ai?: import('../../../packages/plugin-sdk/src/ai').PluginAi | undefined;
   polls?: import('../../../packages/plugin-sdk/src/host-polls').HostPolls | undefined;
   privatePolls?: import('../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls | undefined;
@@ -377,6 +379,8 @@ export interface BotPlugin extends PluginAuthorization {
   registerHooks?(context: PluginRuntimeContext): PluginRuntimeHooks | void;
   registerAssistantTools?(context: PluginCommandContext): AssistantTool[] | void;
   registerServices?(context: PluginServiceRegistrationContext): PluginServiceRegistration[] | void;
+  /** Core API 0.3.95: the plugin's durable functions (plugin SDK durable.ts, host jobs/pluginRuns.ts). */
+  registerDurable?(context: PluginServiceRegistrationContext): import('../../../packages/plugin-sdk/src/durable').PluginDurableFunctions | void;
   registerExternalActions?(
     context: PluginExternalActionRegistrationContext
   ): PluginExternalActionRegistration[] | void;

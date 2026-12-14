@@ -1,8 +1,8 @@
 import { useId, useState, type ComponentProps, type ReactNode } from "react"
 
-import { cn } from "../lib/utils"
-import { Field, FieldDescription, FieldError } from "./field"
-import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from "./input-group"
+import { cn } from "../lib/utils.js"
+import { Field, FieldDescription, FieldError } from "./field.js"
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from "./input-group.js"
 
 /**
  * Material 3 text field.

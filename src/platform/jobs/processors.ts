@@ -70,6 +70,7 @@ import { PolicyEngine } from '../governance/authz/policyEngine';
 import { IdentityAddressService } from '../identity/identityAddressService';
 import { createBotJobWorker } from './botJobProcessor';
 import { launchDurableJobs, shutdownDurableJobs } from './durableQueue';
+import { pluginDurable, pluginRunQueueName, registerPluginDurableFunctions, startPluginRuns, prunePluginRuns } from './pluginRuns';
 import { createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from './queue';
 import { recoverStartupJobs } from './startupRecovery';
 import { scheduleContactRefresh } from './contactRefresh';
@@ -220,8 +221,9 @@ async function main(): Promise<void> {
   const outboxQueue = createOutboxDeliveryQueue(config);
   await launchDurableJobs({
     executorId: `wabp:${config.RUNTIME_BINDING_ID}`,
-    queues: [...queue.queueNames, assistantContinuationQueue.name, outboxQueue.name]
+    queues: [...queue.queueNames, assistantContinuationQueue.name, outboxQueue.name, pluginRunQueueName(config.RUNTIME_BINDING_ID)]
   });
+  await startPluginRuns(config.RUNTIME_BINDING_ID);
   const outbox = new OutboxService(
     prisma,
     new PrismaAuditLogger(prisma),
@@ -319,7 +321,11 @@ async function main(): Promise<void> {
       (id, serviceId, scopeId, groups) => pluginServiceRegistry.forPlugin(id).call<{chatIds: string[]}>({
         serviceId, scopeId, method: 'readableGroups', input: { groups }
       })));
-  const hostPollsFor = (plugin: (typeof pluginRuntime.plugins)[number]) => createHostPollCapabilities({
+  // 12-14: plugins' durable functions (pluginRuns.ts) come with the host's polls into every plugin context.
+  const hostPollsFor = (plugin: (typeof pluginRuntime.plugins)[number]) => ({
+    durable: pluginDurable(plugin.manifest.pluginId, config.RUNTIME_BINDING_ID), ...hostPollCapabilitiesFor(plugin)
+  });
+  const hostPollCapabilitiesFor = (plugin: (typeof pluginRuntime.plugins)[number]) => createHostPollCapabilities({
     pluginId: plugin.manifest.pluginId, manifest: plugin.manifest,
     platform: { transport }, audit: new PrismaAuditLogger(prisma),
     logger: logger.child({ pluginId: plugin.manifest.pluginId }),
@@ -401,6 +407,8 @@ async function main(): Promise<void> {
     return { ...context, ...hostPollsFor(plugin) };
   };
   for (const plugin of pluginRuntime.plugins) {
+    const durableFunctions = plugin.registerDurable?.(pluginServiceRegistrationContextFor(plugin));
+    if (durableFunctions) registerPluginDurableFunctions(plugin.manifest.pluginId, durableFunctions);
     pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
   }
   let verifiedBotIdentityId: string | undefined;

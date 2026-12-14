@@ -7,16 +7,16 @@ import {
 } from "react"
 import { ChevronDownIcon } from "lucide-react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
 import {
   ButtonGroup,
   type ButtonGroupAccessibleName,
   type ButtonGroupButtonVariant,
   type ButtonGroupProps,
   type ButtonGroupSize,
-} from "./button-group"
-import { DropdownMenuTrigger } from "./dropdown-menu"
+} from "./button-group.js"
+import { DropdownMenuTrigger } from "./dropdown-menu.js"
 
 type SplitButtonVariant = Extract<
   ButtonGroupButtonVariant,

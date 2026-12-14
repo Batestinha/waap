@@ -8,7 +8,7 @@
  * Re-exported from here, the binding's identity survives edits to the component.
  */
 
-import { cva } from "../lib/cva"
+import { cva } from "../lib/cva.js"
 
 /**
  * Material 3 card.

@@ -1,4 +1,4 @@
-import { cva } from "../lib/cva"
+import { cva } from "../lib/cva.js"
 
 /** Material 3 action-menu surfaces from the current design kit. */
 export const dropdownMenuContentVariants = cva(

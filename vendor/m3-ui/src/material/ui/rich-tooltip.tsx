@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 
-import { cn } from "../lib/utils"
-import { RichTooltipContext, useRichTooltip } from "./rich-tooltip-context"
+import { cn } from "../lib/utils.js"
+import { RichTooltipContext, useRichTooltip } from "./rich-tooltip-context.js"
 
 type RichTooltipProps = {
   children?: ReactNode

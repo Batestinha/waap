@@ -2,12 +2,12 @@ import { useId, useRef, useState, type ComponentProps } from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 import { CalendarDaysIcon, XIcon } from "lucide-react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
-import { Calendar, type CalendarProps } from "./calendar"
-import { isDateSelectable } from "./calendar-utils"
-import { Field, FieldDescription, FieldError, FieldLabel } from "./field"
-import { Input } from "./input"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
+import { Calendar, type CalendarProps } from "./calendar.js"
+import { isDateSelectable } from "./calendar-utils.js"
+import { Field, FieldDescription, FieldError, FieldLabel } from "./field.js"
+import { Input } from "./input.js"
 
 type DatePickerProps = Omit<ComponentProps<"div">, "defaultValue" | "onChange"> &
   Pick<CalendarProps, "defaultMonth" | "isDateUnavailable" | "locale" | "max" | "min"> & {

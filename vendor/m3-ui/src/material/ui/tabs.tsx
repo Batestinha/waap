@@ -1,10 +1,10 @@
 "use client"
 
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
-import { type VariantProps } from "../lib/cva"
+import { type VariantProps } from "../lib/cva.js"
 
-import { cn } from "../lib/utils"
-import { tabsListVariants } from "./tabs-variants"
+import { cn } from "../lib/utils.js"
+import { tabsListVariants } from "./tabs-variants.js"
 
 function Tabs({
   className,

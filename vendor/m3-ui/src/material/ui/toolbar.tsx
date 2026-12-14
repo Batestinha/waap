@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ComponentProps, type KeyboardEvent } from "react"
 
-import { cn } from "../lib/utils"
-import { Separator } from "./separator"
+import { cn } from "../lib/utils.js"
+import { Separator } from "./separator.js"
 
 /** @deprecated Use `variant` (`floating` | `docked`) — the kit has no 96dp toolbar. */
 type ToolbarPresentation = "standard" | "expressive"

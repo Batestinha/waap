@@ -8,16 +8,16 @@ import {
   type MouseEvent,
 } from "react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
-import { List, ListItem } from "./list"
-import { SearchBar, type SearchBarProps } from "./search-bar"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
+import { List, ListItem } from "./list.js"
+import { SearchBar, type SearchBarProps } from "./search-bar.js"
 import {
   SearchViewContentContext,
   SearchViewContext,
   useSearchView,
   type SearchViewState,
-} from "./search-view-context"
+} from "./search-view-context.js"
 
 type SearchViewPresentation = "docked" | "full-screen"
 

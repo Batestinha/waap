@@ -351,6 +351,11 @@ export function launchDurableJobs(input: { executorId: string; queues: string[] 
   return launched;
 }
 
+/** Whether a human-facing job runs in this process now (or the runtime reports such work): maintenance waits. */
+export function interactiveWorkRunning(): boolean {
+  return interactiveRunning > 0 || interactiveProbe?.() === true;
+}
+
 export function durableJobsLaunched(): boolean {
   return launched !== undefined;
 }

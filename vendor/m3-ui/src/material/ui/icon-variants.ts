@@ -3,7 +3,7 @@
  * badge-variants.ts for why (React Fast Refresh boundaries).
  */
 
-import { cva } from "../lib/cva"
+import { cva } from "../lib/cva.js"
 
 /**
  * Icon sizes, and the type roles they sit beside.

@@ -1,11 +1,11 @@
 import type { ComponentProps } from "react"
 
-import { cn } from "../lib/utils"
+import { cn } from "../lib/utils.js"
 import {
   ButtonGroupContext,
   type ButtonGroupButtonDefaults,
-} from "./button-group-context"
-import { buttonGroupVariants } from "./button-group-variants"
+} from "./button-group-context.js"
+import { buttonGroupVariants } from "./button-group-variants.js"
 
 type ButtonGroupVariant = "standard" | "connected"
 type ButtonGroupOrientation = "horizontal" | "vertical"

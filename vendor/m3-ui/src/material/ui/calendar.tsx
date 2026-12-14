@@ -1,15 +1,15 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from "react"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
 import {
   dateKey,
   daysSinceWeekStart,
   firstDayOfWeek,
   isDateSelectable,
   sameDay,
-} from "./calendar-utils"
+} from "./calendar-utils.js"
 
 type CalendarProps = Omit<ComponentProps<"div">, "onSelect"> & {
   defaultMonth?: Date

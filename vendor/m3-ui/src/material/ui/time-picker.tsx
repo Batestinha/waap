@@ -1,8 +1,8 @@
 import { useId, useRef, useState, type ComponentProps, type KeyboardEvent } from "react"
 
-import { cn } from "../lib/utils"
-import { Field, FieldDescription, FieldError, FieldLabel } from "./field"
-import { isValidTime } from "./time-picker-utils"
+import { cn } from "../lib/utils.js"
+import { Field, FieldDescription, FieldError, FieldLabel } from "./field.js"
+import { isValidTime } from "./time-picker-utils.js"
 
 type TimeValue = { hour: number; minute: number }
 type TimeMode = "12-hour" | "24-hour"

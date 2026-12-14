@@ -3,7 +3,7 @@
  * badge-variants.ts for why (React Fast Refresh boundaries).
  */
 
-import { cva } from "../lib/cva"
+import { cva } from "../lib/cva.js"
 
 /**
  * The pulse stops under `prefers-reduced-motion`, matching how every other

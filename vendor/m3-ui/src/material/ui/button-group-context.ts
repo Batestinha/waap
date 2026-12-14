@@ -1,7 +1,7 @@
 import { createContext } from "react"
-import type { VariantProps } from "../lib/cva"
+import type { VariantProps } from "../lib/cva.js"
 
-import type { buttonVariants } from "./button-variants"
+import type { buttonVariants } from "./button-variants.js"
 
 type ButtonGroupButtonDefaults = Pick<
   VariantProps<typeof buttonVariants>,

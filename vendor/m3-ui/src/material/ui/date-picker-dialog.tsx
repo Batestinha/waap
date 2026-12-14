@@ -1,9 +1,9 @@
 import { useId, useState } from "react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
-import { Calendar, type CalendarProps } from "./calendar"
-import { isDateSelectable } from "./calendar-utils"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
+import { Calendar, type CalendarProps } from "./calendar.js"
+import { isDateSelectable } from "./calendar-utils.js"
 import {
   Dialog,
   DialogClose,
@@ -13,9 +13,9 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "./dialog"
-import { Field, FieldError, FieldLabel } from "./field"
-import { Input } from "./input"
+} from "./dialog.js"
+import { Field, FieldError, FieldLabel } from "./field.js"
+import { Input } from "./input.js"
 
 type DateRange = { start: Date | null; end: Date | null }
 

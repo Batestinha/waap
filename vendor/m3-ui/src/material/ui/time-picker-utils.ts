@@ -1,4 +1,4 @@
-import type { TimeMode, TimeValue } from "./time-picker"
+import type { TimeMode, TimeValue } from "./time-picker.js"
 
 function formatTime(value: TimeValue, mode: TimeMode = "24-hour") {
   if (mode === "24-hour") {

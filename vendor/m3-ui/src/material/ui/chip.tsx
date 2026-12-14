@@ -3,8 +3,8 @@ import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { Toggle as TogglePrimitive } from "@base-ui/react/toggle"
 import { Check, X } from "lucide-react"
 
-import { cn } from "../lib/utils"
-import { Badge, badgeVariants } from "./badge"
+import { cn } from "../lib/utils.js"
+import { Badge, badgeVariants } from "./badge.js"
 
 /**
  * Kit `Style=Elevated`: Surface Container Low at level 1, level 2 while pressed,

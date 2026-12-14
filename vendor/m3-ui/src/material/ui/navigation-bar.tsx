@@ -1,8 +1,8 @@
 import { Children, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
 
-import { cn } from "../lib/utils"
-import { NavigationContext, useNavigation, type NavigationItemLayout } from "./navigation-context"
-import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip"
+import { cn } from "../lib/utils.js"
+import { NavigationContext, useNavigation, type NavigationItemLayout } from "./navigation-context.js"
+import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip.js"
 
 type NavigationOrientation = "horizontal" | "vertical"
 

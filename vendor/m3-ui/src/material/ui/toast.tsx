@@ -3,10 +3,10 @@ import { Toast as ToastPrimitive } from "@base-ui/react/toast"
 import type { ToastManager } from "@base-ui/react/toast"
 import { X } from "lucide-react"
 
-import { ThemeContext } from "../theme-context"
-import { cn } from "../lib/utils"
-import { Button } from "./button"
-import { toast, useToastManager, type SnackbarData } from "./toast-manager"
+import { ThemeContext } from "../theme-context.js"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
+import { toast, useToastManager, type SnackbarData } from "./toast-manager.js"
 
 function ToastProvider({ ...props }: ToastPrimitive.Provider.Props) {
   return <ToastPrimitive.Provider {...props} />
@@ -260,6 +260,6 @@ export {
   ToastTitle,
   ToastViewport,
 }
-export { createToastManager, toast, useToastManager } from "./toast-manager"
-export type { SnackbarData } from "./toast-manager"
+export { createToastManager, toast, useToastManager } from "./toast-manager.js"
+export type { SnackbarData } from "./toast-manager.js"
 export type { ToasterProps }

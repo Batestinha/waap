@@ -4,6 +4,7 @@ import type { PluginStateContext } from './stateful-plugin';
 import { requirePluginStateContext } from './stateful-plugin';
 import type { IntegrationRuntimeContext } from './integration-plugin';
 import type { PluginJobContext } from './jobs';
+import type { PluginDurable, PluginDurableFunctions } from './durable';
 import type { DurableFlowEngine } from './durable-flow';
 import type { PluginDatabaseRegistry } from './database';
 import type { PluginMediaStore } from './media-store';
@@ -63,6 +64,8 @@ export interface DurablePluginCapabilities {
   pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
   releasePollSendReceipt?(chatId: string, idempotencyKey: string): Promise<boolean>;
   explainPermission?(input: PluginPermissionRequest): Promise<PluginPermissionExplanation>;
+  /** Core API 0.3.95: start, signal and look at this plugin's durable functions (durable.ts). */
+  durable?: PluginDurable | undefined;
 }
 
 export interface DurablePluginCommandContext<Configuration = unknown> extends PluginCommandContext, PluginStateContext, PluginJobContext, DurablePluginCapabilities {
@@ -111,4 +114,9 @@ export interface DurablePlugin<Configuration = unknown> extends PluginAuthorizat
   registerHooks?(context: DurablePluginRuntimeContext<Configuration>): PluginRuntimeHooks | void;
   registerAssistantTools?(context: DurablePluginCommandContext<Configuration>): AssistantTool[] | void;
   registerServices?(context: DurablePluginServiceContext<Configuration>): PluginServiceRegistration[] | void;
+  /**
+   * Core API 0.3.95: this plugin's durable functions by name (durable.ts). Called once when the plugin loads; a run
+   * the host recovered waits for it.
+   */
+  registerDurable?(context: DurablePluginServiceContext<Configuration>): PluginDurableFunctions | void;
 }

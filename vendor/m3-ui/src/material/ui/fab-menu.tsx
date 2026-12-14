@@ -1,9 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps } from "react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
-import { FAB, type FABProps } from "./fab"
-import { FABMenuContext, useFABMenu, type FABMenuColor } from "./fab-menu-context"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
+import { FAB, type FABProps } from "./fab.js"
+import { FABMenuContext, useFABMenu, type FABMenuColor } from "./fab-menu-context.js"
 
 type FABMenuPlacement = "bottom-start" | "bottom-end" | "top-start" | "top-end"
 

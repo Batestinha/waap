@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Slider as SliderPrimitive } from "@base-ui/react/slider"
 
-import { cn } from "../lib/utils"
+import { cn } from "../lib/utils.js"
 
 /**
  * Material 3 Expressive slider.

@@ -1,8 +1,8 @@
 import { Toggle as TogglePrimitive } from "@base-ui/react/toggle"
-import { type VariantProps } from "../lib/cva"
+import { type VariantProps } from "../lib/cva.js"
 
-import { cn } from "../lib/utils"
-import { toggleVariants } from "./toggle-variants"
+import { cn } from "../lib/utils.js"
+import { toggleVariants } from "./toggle-variants.js"
 
 function Toggle({
   className,

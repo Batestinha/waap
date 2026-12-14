@@ -3,7 +3,7 @@
  * badge-variants.ts for why (React Fast Refresh boundaries).
  */
 
-import { cva } from "../lib/cva"
+import { cva } from "../lib/cva.js"
 
 /**
  * A link is `display: inline`, and that is load-bearing rather than incidental.

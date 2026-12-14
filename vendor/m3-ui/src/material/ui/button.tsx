@@ -1,10 +1,10 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
-import { type VariantProps } from "../lib/cva"
+import { type VariantProps } from "../lib/cva.js"
 import { useContext } from "react"
 
-import { cn } from "../lib/utils"
-import { ButtonGroupContext } from "./button-group-context"
-import { buttonVariants } from "./button-variants"
+import { cn } from "../lib/utils.js"
+import { ButtonGroupContext } from "./button-group-context.js"
+import { buttonVariants } from "./button-variants.js"
 
 type ButtonProps = ButtonPrimitive.Props &
   VariantProps<typeof buttonVariants> & {

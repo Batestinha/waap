@@ -1,4 +1,4 @@
-import { cva } from "../lib/cva"
+import { cva } from "../lib/cva.js"
 
 const buttonGroupVariants = cva("w-fit", {
   variants: {

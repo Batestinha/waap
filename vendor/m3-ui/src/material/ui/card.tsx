@@ -1,8 +1,8 @@
 import * as React from "react"
-import { type VariantProps } from "../lib/cva"
+import { type VariantProps } from "../lib/cva.js"
 
-import { cn } from "../lib/utils"
-import { cardVariants } from "./card-variants"
+import { cn } from "../lib/utils.js"
+import { cardVariants } from "./card-variants.js"
 
 function Card({
   className,

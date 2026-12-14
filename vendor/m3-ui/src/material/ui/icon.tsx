@@ -1,7 +1,7 @@
-import { type VariantProps } from "../lib/cva"
+import { type VariantProps } from "../lib/cva.js"
 
-import { cn } from "../lib/utils"
-import { iconVariants } from "./icon-variants"
+import { cn } from "../lib/utils.js"
+import { iconVariants } from "./icon-variants.js"
 
 type IconProps = Omit<React.ComponentProps<"span">, "children"> &
   VariantProps<typeof iconVariants> & {

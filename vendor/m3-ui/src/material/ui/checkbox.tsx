@@ -1,6 +1,6 @@
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox"
 
-import { cn } from "../lib/utils"
+import { cn } from "../lib/utils.js"
 
 /**
  * Material 3 checkbox: an 18dp box with a 2dp outline that fills with the

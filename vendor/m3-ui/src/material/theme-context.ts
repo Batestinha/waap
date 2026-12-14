@@ -8,7 +8,7 @@
  */
 import { createContext, use } from "react"
 
-import type { Palette } from "./lib/palettes"
+import type { Palette } from "./lib/palettes.js"
 
 export type Theme = "light" | "dark" | "system"
 

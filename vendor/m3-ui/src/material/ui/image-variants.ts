@@ -3,7 +3,7 @@
  * badge-variants.ts for why (React Fast Refresh boundaries).
  */
 
-import { cva } from "../lib/cva"
+import { cva } from "../lib/cva.js"
 
 /**
  * The mask lives on a wrapper rather than on the `img` itself, so the corner

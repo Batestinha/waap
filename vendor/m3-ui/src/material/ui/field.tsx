@@ -1,11 +1,11 @@
 "use client"
 
 import { useMemo } from "react"
-import { cva, type VariantProps } from "../lib/cva"
+import { cva, type VariantProps } from "../lib/cva.js"
 
-import { cn } from "../lib/utils"
-import { Label } from "./label"
-import { Separator } from "./separator"
+import { cn } from "../lib/utils.js"
+import { Label } from "./label.js"
+import { Separator } from "./separator.js"
 
 function FieldSet({ className, ...props }: React.ComponentProps<"fieldset">) {
   return (

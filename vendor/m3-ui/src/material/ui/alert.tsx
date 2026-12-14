@@ -1,4 +1,4 @@
-import { type VariantProps } from "../lib/cva"
+import { type VariantProps } from "../lib/cva.js"
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -6,10 +6,10 @@ import {
   TriangleAlertIcon,
 } from "lucide-react"
 
-import { cn } from "../lib/utils"
-import { alertTextColumn, alertVariants } from "./alert-variants"
-import { Icon } from "./icon"
-import type { AlertSeverity } from "./alert.types"
+import { cn } from "../lib/utils.js"
+import { alertTextColumn, alertVariants } from "./alert-variants.js"
+import { Icon } from "./icon.js"
+import type { AlertSeverity } from "./alert.types.js"
 
 /**
  * The default glyph per severity. Colour alone cannot carry the role — roughly

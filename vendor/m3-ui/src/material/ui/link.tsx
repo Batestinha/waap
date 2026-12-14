@@ -1,9 +1,9 @@
 import { mergeProps } from "@base-ui/react/merge-props"
 import { useRender } from "@base-ui/react/use-render"
-import { type VariantProps } from "../lib/cva"
+import { type VariantProps } from "../lib/cva.js"
 
-import { cn } from "../lib/utils"
-import { linkVariants } from "./link-variants"
+import { cn } from "../lib/utils.js"
+import { linkVariants } from "./link-variants.js"
 
 type LinkProps = useRender.ComponentProps<"a"> &
   VariantProps<typeof linkVariants> & {

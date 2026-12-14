@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent } from "react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
 import {
   Dialog,
   DialogClose,
@@ -11,10 +11,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "./dialog"
-import { FieldError } from "./field"
-import { type TimeMode, type TimeValue } from "./time-picker"
-import { formatTime, isValidTime } from "./time-picker-utils"
+} from "./dialog.js"
+import { FieldError } from "./field.js"
+import { type TimeMode, type TimeValue } from "./time-picker.js"
+import { formatTime, isValidTime } from "./time-picker-utils.js"
 
 type TimeDialProps = {
   disabled?: boolean

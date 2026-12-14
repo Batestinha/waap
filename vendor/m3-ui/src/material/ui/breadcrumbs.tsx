@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react"
 
-import { cn } from "../lib/utils"
+import { cn } from "../lib/utils.js"
 import {
   Breadcrumb,
   BreadcrumbEllipsis,
@@ -9,14 +9,14 @@ import {
   BreadcrumbList,
   BreadcrumbPage,
   BreadcrumbSeparator,
-} from "./breadcrumb"
+} from "./breadcrumb.js"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "./dropdown-menu"
-import type { BreadcrumbEntry, BreadcrumbsProps } from "./breadcrumbs.types"
+} from "./dropdown-menu.js"
+import type { BreadcrumbEntry, BreadcrumbsProps } from "./breadcrumbs.types.js"
 
 /**
  * The lower bound on how many steps are shown: the root and the current page.

@@ -1,8 +1,8 @@
-import { type VariantProps } from "../lib/cva"
+import { type VariantProps } from "../lib/cva.js"
 
-import { cn } from "../lib/utils"
-import { skeletonVariants } from "./skeleton-variants"
-import type { SkeletonTextRole } from "./skeleton.types"
+import { cn } from "../lib/utils.js"
+import { skeletonVariants } from "./skeleton-variants.js"
+import type { SkeletonTextRole } from "./skeleton.types.js"
 
 type SkeletonProps = React.ComponentProps<"div"> &
   VariantProps<typeof skeletonVariants> & {

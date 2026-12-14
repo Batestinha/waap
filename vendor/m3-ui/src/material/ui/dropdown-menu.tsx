@@ -2,15 +2,15 @@ import * as React from "react"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 
-import { ThemeContext } from "../theme-context"
-import { cn } from "../lib/utils"
+import { ThemeContext } from "../theme-context.js"
+import { cn } from "../lib/utils.js"
 import {
   dropdownMenuContentVariants,
   dropdownMenuItemVariants,
   dropdownMenuSelectableItemVariants,
   dropdownMenuSubTriggerVariants,
   type DropdownMenuPresentation,
-} from "./dropdown-menu-variants"
+} from "./dropdown-menu-variants.js"
 
 const DropdownMenuPresentationContext =
   React.createContext<DropdownMenuPresentation>("standard")

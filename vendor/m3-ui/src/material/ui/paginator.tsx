@@ -1,22 +1,22 @@
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
 import {
   Pagination,
   PaginationContent,
   PaginationEllipsis,
   PaginationItem,
-} from "./pagination"
+} from "./pagination.js"
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "./select"
-import { ELIDED, buildRange } from "./paginator-utils"
-import type { PaginatorProps } from "./paginator.types"
+} from "./select.js"
+import { ELIDED, buildRange } from "./paginator-utils.js"
+import type { PaginatorProps } from "./paginator.types.js"
 
 /**
  * Previous and next differ only in direction, so they are one control rather

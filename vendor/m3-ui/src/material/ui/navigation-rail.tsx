@@ -1,11 +1,11 @@
 import type { ComponentProps } from "react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
-import { NavigationBar, NavigationBarItem, type NavigationBarItemProps } from "./navigation-bar"
-import { NavigationContext, useNavigation } from "./navigation-context"
-import { NavigationRailContext, useNavigationRail } from "./navigation-rail-context"
-import { TooltipProvider } from "./tooltip"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
+import { NavigationBar, NavigationBarItem, type NavigationBarItemProps } from "./navigation-bar.js"
+import { NavigationContext, useNavigation } from "./navigation-context.js"
+import { NavigationRailContext, useNavigationRail } from "./navigation-rail-context.js"
+import { TooltipProvider } from "./tooltip.js"
 
 type NavigationRailVariant = "docked" | "floating"
 

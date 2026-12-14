@@ -8,10 +8,10 @@ import {
 } from "react"
 import { SearchIcon, XIcon } from "lucide-react"
 
-import { cn } from "../lib/utils"
-import { Button } from "./button"
-import { InputGroup, InputGroupAddon, InputGroupInput } from "./input-group"
-import { SearchBarContext, useSearchBar } from "./search-bar-context"
+import { cn } from "../lib/utils.js"
+import { Button } from "./button.js"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "./input-group.js"
+import { SearchBarContext, useSearchBar } from "./search-bar-context.js"
 
 type SearchBarBaseProps = Omit<
   ComponentProps<"form">,

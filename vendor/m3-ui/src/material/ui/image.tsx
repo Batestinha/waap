@@ -1,10 +1,10 @@
 import { useState } from "react"
 import { ImageOffIcon } from "lucide-react"
 
-import { cn } from "../lib/utils"
-import { Icon } from "./icon"
-import { imageVariants } from "./image-variants"
-import type { ImageProps } from "./image.types"
+import { cn } from "../lib/utils.js"
+import { Icon } from "./icon.js"
+import { imageVariants } from "./image-variants.js"
+import type { ImageProps } from "./image.types.js"
 
 /**
  * An image that holds its space, degrades deliberately, and serves an asset

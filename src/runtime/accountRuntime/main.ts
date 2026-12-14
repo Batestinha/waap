@@ -147,6 +147,7 @@ import { asStatisticsFixture, statisticsTrafficFor } from '../../platform/statis
 import { statisticsContext } from '../../platform/statistics/context';
 import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
 import { launchDurableJobs, pruneDurableJobs, shutdownDurableJobs } from '../../platform/jobs/durableQueue';
+import { pluginDurable, pluginRunQueueName, registerPluginDurableFunctions, startPluginRuns, prunePluginRuns } from '../../platform/jobs/pluginRuns';
 import { drainBullQueues } from '../../platform/jobs/bullDrain';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
 import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/router/help';
@@ -446,12 +447,14 @@ async function main(): Promise<void> {
   // 12-13: the job queues run on DBOS (durableQueue.ts); this runtime recovers and runs only its own queues.
   await launchDurableJobs({
     executorId: `wabp:${config.RUNTIME_BINDING_ID}`,
-    queues: [...queue.queueNames, assistantContinuationQueue.name, outboxQueue.name]
+    queues: [...queue.queueNames, assistantContinuationQueue.name, outboxQueue.name, pluginRunQueueName(config.RUNTIME_BINDING_ID)]
   });
+  await startPluginRuns(config.RUNTIME_BINDING_ID);
   await drainBullQueues(config.REDIS_URL, [queue, assistantContinuationQueue, outboxQueue])
     .catch((error: unknown) => logger.warn({ error }, 'Moving BullMQ jobs to the durable queues failed; retried at the next start'));
   const durablePruneTimer = setInterval(() => {
     void pruneDurableJobs().catch((error: unknown) => logger.warn({ error }, 'Pruning finished jobs failed'));
+    void prunePluginRuns().catch((error: unknown) => logger.warn({ error }, 'Pruning finished plugin runs failed'));
   }, 6 * 3600_000);
   durablePruneTimer.unref();
   // Worker bots: background private texts may be sent by a crew worker whose limits allow it now.
@@ -1478,7 +1481,11 @@ async function main(): Promise<void> {
   router.onAccepted((input) => helpNavigationPrompt.acceptCommand(input));
   // Someone who invokes a command may be answered privately for a while without counting as a first contact.
   router.onAccepted(async (input) => { await markPrivateMessageRequester(input.actor.identityAddress.deliveryChatId); });
-  const hostPollsFor = (plugin: (typeof loadedPlugins)[number]) => createHostPollCapabilities({
+  // 12-14: plugins' durable functions (pluginRuns.ts) come with the host's polls into every plugin context.
+  const hostPollsFor = (plugin: (typeof loadedPlugins)[number]) => ({
+    durable: pluginDurable(plugin.manifest.pluginId, config.RUNTIME_BINDING_ID), ...hostPollCapabilitiesFor(plugin)
+  });
+  const hostPollCapabilitiesFor = (plugin: (typeof loadedPlugins)[number]) => createHostPollCapabilities({
     pluginId: plugin.manifest.pluginId, manifest: plugin.manifest,
     platform: { transport }, audit: new PrismaAuditLogger(prisma),
     logger: logger.child({ pluginId: plugin.manifest.pluginId }),
@@ -3161,6 +3168,8 @@ async function main(): Promise<void> {
     };
   };
   for (const plugin of loadedPlugins) {
+    const durableFunctions = plugin.registerDurable?.(pluginServiceRegistrationContextFor(plugin));
+    if (durableFunctions) registerPluginDurableFunctions(plugin.manifest.pluginId, durableFunctions);
     pluginServiceRegistry.register(plugin, plugin.registerServices?.(pluginServiceRegistrationContextFor(plugin)));
     pluginExternalActionRegistry.register(
       plugin,
