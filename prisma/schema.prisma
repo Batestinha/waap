@@ -748,9 +748,6 @@ model BotProfile {
   chats                   ChatProfile[]
   pluginInstances         PluginInstance[]
   pluginIdentityConfigs   PluginIdentityConfig[]
-  assistantThreads        AssistantThread[]
-  assistantThreadMessages AssistantThreadMessage[]
-  flowSessions            FlowSession[]
   privateChats            PrivateChatProfile[]
   privateContextChoices   PrivateContextChoice[]
 
@@ -924,6 +921,10 @@ model Unit {
   /// 12-14 (USER: schema change): a plugin's scope id is its unit's, so its quota usage and audit rows reference Unit.
   pluginQuotaUsages     PluginQuotaUsage[]
   auditLogs             AuditLog[]
+  /// Conversation state plugins and the assistant keep under their scope id (the unit's), 12-14 as well.
+  assistantThreads        AssistantThread[]
+  assistantThreadMessages AssistantThreadMessage[]
+  flowSessions            FlowSession[]
 
   @@index([whatsAppAccountId, kind])
   @@index([rootChatId])
@@ -1442,7 +1443,8 @@ model AssistantThread {
   lastActivityAt    DateTime                 @default(now())
   expiresAt         DateTime
   binding           RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scope             BotProfile               @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  /// The unit the conversation belongs to (a plugin's scope id is its unit's; 12-14 it referenced BotProfile).
+  scope             Unit                     @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "AssistantThread_scopeId_fkey")
   messages          AssistantThreadMessage[]
 
   @@index([runtimeBindingId, scopeId, lastActivityAt])
@@ -1470,7 +1472,7 @@ model AssistantThreadMessage {
   createdAt               DateTime                 @default(now())
   expiresAt               DateTime
   binding                 RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scope                   BotProfile               @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  scope                   Unit                     @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "AssistantThreadMessage_scopeId_fkey")
   thread                  AssistantThread          @relation(fields: [threadId], references: [id], onDelete: Cascade)
   parent                  AssistantThreadMessage?  @relation("AssistantThreadMessageBranch", fields: [parentId], references: [id], onDelete: SetNull)
   children                AssistantThreadMessage[] @relation("AssistantThreadMessageBranch")
@@ -1796,7 +1798,8 @@ model FlowSession {
   updatedAt              DateTime          @updatedAt
   binding                RuntimeBinding    @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   identity               WaIdentity        @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope                  BotProfile?       @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  /// The unit the flow runs in (a plugin's scope id is its unit's; 12-14 it referenced BotProfile).
+  scope                  Unit?             @relation(fields: [scopeId], references: [id], onDelete: SetNull, map: "FlowSession_scopeId_fkey")
   menuOptions            MenuOption[]
   prompts                FlowPrompt[]
 

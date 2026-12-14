@@ -108,11 +108,6 @@ const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
       { createdAt: 'asc' }
     ]
   },
-  flowSessions: {
-    orderBy: [
-      { updatedAt: 'desc' }
-    ]
-  },
   _count: {
     select: {
       chats: true,
@@ -121,7 +116,7 @@ const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
   }
 });
 
-/** 12-14: quota usage and audit rows reference Unit, not the Bot Profile; a profile's dump reads those under its id
+/** 12-14: quota usage, audit rows and flow sessions reference Unit, not the Bot Profile; a profile's dump reads those under its id
  * (a profile made from a unit of release A shares that unit's id). */
 const profileQuotaUsageQuery = Prisma.validator<Prisma.PluginQuotaUsageFindManyArgs>()({
     include: {
@@ -139,6 +134,11 @@ const profileQuotaUsageQuery = Prisma.validator<Prisma.PluginQuotaUsageFindManyA
       { periodKey: 'asc' }
     ]
   });
+const profileFlowSessionQuery = Prisma.validator<Prisma.FlowSessionFindManyArgs>()({
+  orderBy: [
+    { updatedAt: 'desc' }
+  ]
+});
 const profileAuditLogQuery = Prisma.validator<Prisma.AuditLogFindManyArgs>()({
     include: {
       actor: {
@@ -165,6 +165,7 @@ type ProfileDumpRow = Prisma.BotProfileGetPayload<{ include: typeof scopeDumpInc
 type ScopeDumpRecord = ProfileDumpRow & {
   pluginQuotaUsages: Prisma.PluginQuotaUsageGetPayload<{ include: typeof profileQuotaUsageQuery.include }>[];
   auditLogs: Prisma.AuditLogGetPayload<{ include: typeof profileAuditLogQuery.include }>[];
+  flowSessions: Prisma.FlowSessionGetPayload<Record<string, never>>[];
 };
 type PluginDataRecordRow = Prisma.PluginDataRecordGetPayload<Record<string, never>>;
 type LanguagePackInstallationRow = Prisma.LanguagePackInstallationGetPayload<Record<string, never>>;
@@ -619,11 +620,12 @@ export class ScopeManager {
     const byId = new Map(scopes.map(scope => [scope.id, scope]));
     return Promise.all(sortScopes(scopes.map(toSummary)).map(async summary => {
       const profile = byId.get(summary.id)!;
-      const [pluginQuotaUsages, auditLogs] = await Promise.all([
+      const [pluginQuotaUsages, auditLogs, flowSessions] = await Promise.all([
         this.db.pluginQuotaUsage.findMany({ where: { scopeId: profile.id }, ...profileQuotaUsageQuery }),
-        this.db.auditLog.findMany({ where: { scopeId: profile.id }, ...profileAuditLogQuery })
+        this.db.auditLog.findMany({ where: { scopeId: profile.id }, ...profileAuditLogQuery }),
+        this.db.flowSession.findMany({ where: { scopeId: profile.id }, ...profileFlowSessionQuery })
       ]);
-      const scope: ScopeDumpRecord = { ...profile, pluginQuotaUsages, auditLogs };
+      const scope: ScopeDumpRecord = { ...profile, pluginQuotaUsages, auditLogs, flowSessions };
       return { ...toDump(
         scope, languagePacksByScope.get(scope.id) ?? [], localePreferencesByScope.get(scope.id) ?? []
       ), ...await this.timezoneMetadata(scope.id) };
