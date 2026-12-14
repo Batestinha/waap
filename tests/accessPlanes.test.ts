@@ -247,10 +247,13 @@ describe('IdentityAccessService', () => {
       groupRegistry: {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
+          chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           chatProfiles: [{ botProfileId: 'scope-1' }]
         }))
       },
+      unitChat: { findUnique: vi.fn(async () => null) },
+      unit: { findMany: vi.fn(async () => [{ id: 'scope-1' }]) },
       waIdentity: {
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
           where.id === 'identity-1' ? { id: 'identity-1' } : null
@@ -284,6 +287,57 @@ describe('IdentityAccessService', () => {
       identityId: 'identity-missing',
       chatId: 'group@g.us'
     })).rejects.toThrow('Authoritative identity identity-missing is unavailable.');
+  });
+
+  it('records managed-group membership under the chat\'s unit, never under a Bot Profile id (12-14)', async () => {
+    // The fixture profile had its own id while its chat belongs to another unit: writing the profile id broke the
+    // IdentityAccessRecord -> Unit foreign key and, uncaught, the bot's process.
+    const createAccessRecord = vi.fn(async () => ({}));
+    const unitFindMany = vi.fn(async () => []);
+    const db = {
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          chatProfiles: [{ botProfileId: 'profile-own-id' }]
+        }))
+      },
+      unitChat: { findUnique: vi.fn(async () => ({ unitId: 'unit-1' })) },
+      unit: { findMany: unitFindMany },
+      waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity-1' })) },
+      identityAccessRecord: { findFirst: vi.fn(async () => null), create: createAccessRecord }
+    };
+    const service = new IdentityAccessService(db as never, 'account-1', 'runtime-1');
+
+    await service.rememberManagedGroupParticipantForIdentity({ identityId: 'identity-1', chatId: 'group@g.us' });
+
+    expect(createAccessRecord).toHaveBeenCalledTimes(1);
+    expect(createAccessRecord).toHaveBeenCalledWith({ data: expect.objectContaining({ scopeId: 'unit-1', groupId: 'group-1' }) });
+    expect(unitFindMany).not.toHaveBeenCalled();
+  });
+
+  it('records no unit when neither the chat nor its Bot Profiles name one', async () => {
+    const createAccessRecord = vi.fn(async () => ({}));
+    const db = {
+      groupRegistry: {
+        findUnique: vi.fn(async () => ({
+          id: 'group-1',
+          chatId: 'group@g.us',
+          enrollmentStatus: EnrollmentStatus.ENROLLED,
+          chatProfiles: [{ botProfileId: 'profile-own-id' }]
+        }))
+      },
+      unitChat: { findUnique: vi.fn(async () => null) },
+      unit: { findMany: vi.fn(async () => []) },
+      waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity-1' })) },
+      identityAccessRecord: { findFirst: vi.fn(async () => null), create: createAccessRecord }
+    };
+    const service = new IdentityAccessService(db as never, 'account-1', 'runtime-1');
+
+    await service.rememberManagedGroupParticipantForIdentity({ identityId: 'identity-1', chatId: 'group@g.us' });
+
+    expect(createAccessRecord).toHaveBeenCalledWith({ data: expect.objectContaining({ scopeId: null, groupId: 'group-1' }) });
   });
 
 

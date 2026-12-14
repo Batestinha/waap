@@ -334,9 +334,7 @@ export class IdentityAccessService {
     const sourceKind =
       input.isAdmin || input.isSuperAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER;
     const plane = input.isAdmin || input.isSuperAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER;
-    const scopeIds = group.chatProfiles.length > 0
-      ? uniqueStrings(group.chatProfiles.map((scope) => scope.botProfileId))
-      : [undefined];
+    const scopeIds = await this.accessRecordScopeIds(group);
     for (const scopeId of scopeIds) {
       const existing = await this.db.identityAccessRecord.findFirst({
         where: {
@@ -385,9 +383,7 @@ export class IdentityAccessService {
     }
 
     const now = new Date();
-    const scopeIds = group.chatProfiles.length > 0
-      ? uniqueStrings(group.chatProfiles.map((scope) => scope.botProfileId))
-      : [undefined];
+    const scopeIds = await this.accessRecordScopeIds(group);
     const identityAddresses = source ? new IdentityAddressService(this.db) : this.identityAddresses;
     if (source) identityAddresses.bindSource(source);
     // Resolve the complete roster before changing membership, so a failed identity lookup
@@ -484,6 +480,27 @@ export class IdentityAccessService {
         lastSeenAt: new Date()
       }
     });
+  }
+
+  /**
+   * The unit a managed group's access records belong to: IdentityAccessRecord.scopeId references Unit. That is the
+   * chat's own unit; without one, those of its Bot Profiles that are units too (profiles of release A kept their
+   * unit's id). A Bot Profile id is never written as such (12-14: a profile with its own id made the create fail its
+   * foreign key, and the bot's process with it).
+   */
+  private async accessRecordScopeIds(group: { chatId: string; chatProfiles: readonly { botProfileId: string }[] }): Promise<(string | undefined)[]> {
+    if (group.chatProfiles.length === 0) {
+      return [undefined];
+    }
+    const chat = await this.db.unitChat.findUnique({ where: { chatId: group.chatId }, select: { unitId: true } });
+    if (chat) {
+      return [chat.unitId];
+    }
+    const units = await this.db.unit.findMany({
+      where: { id: { in: uniqueStrings(group.chatProfiles.map((profile) => profile.botProfileId)) } },
+      select: { id: true }
+    });
+    return units.length > 0 ? units.map((unit) => unit.id) : [undefined];
   }
 
   private async ensureAccessRuntimeBinding(): Promise<void> {
