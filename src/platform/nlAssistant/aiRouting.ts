@@ -180,17 +180,45 @@ const MAX_SCOPE_DEPTH = 16;
 /** A scope keeps AI local when it or any ancestor says so. Read errors propagate, so nothing reaches the cloud unchecked. */
 export async function resolveAssistantScopeLocality(db: PrismaClient | Prisma.TransactionClient,
   scopeId: string | null | undefined, accountId?: string): Promise<AssistantScopeLocality> {
+  if (!scopeId) return 'any';
+  const own = await profileChainLocality(db, scopeId, accountId);
+  if (own) return own;
+  // 12-14: a plugin's scope id is its unit's. A unit made from a release-A profile shares that profile's id (found
+  // above); any other unit has no profile row, so the rule comes from the profiles linked to its chats, the strictest
+  // winning: a profile can only keep AI local, never let it out.
+  const chats = await db.unitChat.findMany({ where: { unitId: scopeId }, select: { chatId: true } });
+  const groups = chats.length === 0 ? [] : await db.groupRegistry.findMany({
+    where: { chatId: { in: chats.map((chat) => chat.chatId) } },
+    select: { chatProfiles: { select: { botProfileId: true } } }
+  });
+  const profileIds = [...new Set(groups.flatMap((group) => group.chatProfiles.map((link) => link.botProfileId)))].sort();
+  let found = false;
+  for (const profileId of profileIds) {
+    const locality = await profileChainLocality(db, profileId, accountId);
+    if (locality === 'local-only') return 'local-only';
+    if (locality) found = true;
+  }
+  if (!found) throw new Error('AI scope is unavailable.');
+  return 'any';
+}
+
+/** The AI rule along one profile's ancestors; null when the profile is not one this bot may use. */
+async function profileChainLocality(db: PrismaClient | Prisma.TransactionClient, profileId: string,
+  accountId: string | undefined): Promise<AssistantScopeLocality | null> {
   const seen = new Set<string>();
-  let current = scopeId ?? null;
+  let current: string | null = profileId;
   // Bot Profiles v2: a bot may use any profile of the shared library (not another bot's own defaults). Its ancestors
   // are read whoever owns them: a parent can only keep AI local, never let it out.
   while (current && !seen.has(current) && seen.size < MAX_SCOPE_DEPTH) {
     seen.add(current);
-    const scope = await db.botProfile.findUnique({
+    const scope: { parentScopeId: string | null; assistantAiPolicy: { locality: string } | null } | null = await db.botProfile.findUnique({
       where: { id: current, ...(accountId && seen.size === 1 ? usableProfileWhere(accountId) : {}) },
       select: { parentScopeId: true, assistantAiPolicy: { select: { locality: true } } }
     });
-    if (!scope) throw new Error('AI scope is unavailable.');
+    if (!scope) {
+      if (seen.size === 1) return null;
+      throw new Error('AI scope is unavailable.');
+    }
     if (scope.assistantAiPolicy?.locality === 'local-only') return 'local-only';
     current = scope.parentScopeId;
   }
