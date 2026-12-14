@@ -158,4 +158,6 @@ export interface ManagedGroupPlugin<Configuration = unknown> extends PluginAutho
   registerAssistantTools?(context: ManagedGroupCommandContext<Configuration>): AssistantTool[] | void;
   registerServices?(context: ManagedGroupServiceContext<Configuration>): PluginServiceRegistration[] | void;
   registerExternalActions?(context: ManagedGroupExternalActionContext<Configuration>): PluginExternalActionRegistration<any, any>[] | void;
+  /** Core API 0.3.95: the plugin's durable functions by name (durable.ts). */
+  registerDurable?(context: ManagedGroupServiceContext<Configuration>): import('./durable').PluginDurableFunctions | void;
 }
