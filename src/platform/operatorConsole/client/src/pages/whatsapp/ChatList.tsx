@@ -2,7 +2,7 @@ import { useMemo, type ReactElement, type ReactNode } from 'react';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, Drawer, Input, Popover, Segmented, Select, Space, Tooltip, Typography } from '@m3/ui';
+import { Button, Drawer, Input, Popover, Segmented, Select, Space, Tooltip, Typography, useSkin } from '@m3/ui';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
@@ -115,11 +115,12 @@ export function ChatList(props: {
       Clear filters</Button> : null}
   </Space>;
 
+  const { resolvedTheme } = useSkin();
   const trigger = <Button size="small" type={extraFilters ? 'primary' : 'text'} ghost={Boolean(extraFilters)}
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={14} />}
     onClick={phone ? () => props.onFiltersOpen(true) : undefined}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
   return <aside className="conversation-rail" aria-label="Chats">
-    <SharedChatList blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" forceOpen={Boolean(props.query.trim())}
+    <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={<>
         <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>
