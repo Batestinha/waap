@@ -108,7 +108,22 @@ const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
       { createdAt: 'asc' }
     ]
   },
-  pluginQuotaUsages: {
+  flowSessions: {
+    orderBy: [
+      { updatedAt: 'desc' }
+    ]
+  },
+  _count: {
+    select: {
+      chats: true,
+      pluginInstances: true
+    }
+  }
+});
+
+/** 12-14: quota usage and audit rows reference Unit, not the Bot Profile; a profile's dump reads those under its id
+ * (a profile made from a unit of release A shares that unit's id). */
+const profileQuotaUsageQuery = Prisma.validator<Prisma.PluginQuotaUsageFindManyArgs>()({
     include: {
       identity: {
         select: {
@@ -123,13 +138,8 @@ const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
       { periodKind: 'asc' },
       { periodKey: 'asc' }
     ]
-  },
-  flowSessions: {
-    orderBy: [
-      { updatedAt: 'desc' }
-    ]
-  },
-  auditLogs: {
+  });
+const profileAuditLogQuery = Prisma.validator<Prisma.AuditLogFindManyArgs>()({
     include: {
       actor: {
         select: {
@@ -148,17 +158,14 @@ const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
       { createdAt: 'desc' }
     ],
     take: 10
-  },
-  _count: {
-    select: {
-      chats: true,
-      pluginInstances: true
-    }
-  }
-});
+  });
 
 type ScopeRecord = Prisma.BotProfileGetPayload<{ include: typeof scopeInclude }>;
-type ScopeDumpRecord = Prisma.BotProfileGetPayload<{ include: typeof scopeDumpInclude }>;
+type ProfileDumpRow = Prisma.BotProfileGetPayload<{ include: typeof scopeDumpInclude }>;
+type ScopeDumpRecord = ProfileDumpRow & {
+  pluginQuotaUsages: Prisma.PluginQuotaUsageGetPayload<{ include: typeof profileQuotaUsageQuery.include }>[];
+  auditLogs: Prisma.AuditLogGetPayload<{ include: typeof profileAuditLogQuery.include }>[];
+};
 type PluginDataRecordRow = Prisma.PluginDataRecordGetPayload<Record<string, never>>;
 type LanguagePackInstallationRow = Prisma.LanguagePackInstallationGetPayload<Record<string, never>>;
 type LocalePreferenceRow = Prisma.LocalePreferenceGetPayload<Record<string, never>>;
@@ -611,7 +618,12 @@ export class ScopeManager {
     const localePreferencesByScope = groupBy(localePreferences, row => row.subjectId);
     const byId = new Map(scopes.map(scope => [scope.id, scope]));
     return Promise.all(sortScopes(scopes.map(toSummary)).map(async summary => {
-      const scope = byId.get(summary.id)!;
+      const profile = byId.get(summary.id)!;
+      const [pluginQuotaUsages, auditLogs] = await Promise.all([
+        this.db.pluginQuotaUsage.findMany({ where: { scopeId: profile.id }, ...profileQuotaUsageQuery }),
+        this.db.auditLog.findMany({ where: { scopeId: profile.id }, ...profileAuditLogQuery })
+      ]);
+      const scope: ScopeDumpRecord = { ...profile, pluginQuotaUsages, auditLogs };
       return { ...toDump(
         scope, languagePacksByScope.get(scope.id) ?? [], localePreferencesByScope.get(scope.id) ?? []
       ), ...await this.timezoneMetadata(scope.id) };
@@ -881,7 +893,7 @@ function buildNode(
   };
 }
 
-function toSummary(scope: ScopeRecord | ScopeDumpRecord): ScopeSummary {
+function toSummary(scope: ScopeRecord | ProfileDumpRow): ScopeSummary {
   return {
     id: scope.id,
     kind: scope.kind,
