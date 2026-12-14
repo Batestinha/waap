@@ -58,6 +58,15 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
             && isRecent(group.participantsSyncedAt, now);
           return [{ chatId: group.chatId, member, hidden }];
         });
+        // Former chats (USER 12-14, "community members"): chats that left the unit (e.g. an event group that became its own
+        // unit when the bot left) keep their history in the unit's archive, up to the day they left. Nobody is a verified
+        // member of them; they count as visible unless last seen hidden, and the provider decides whether they are shared.
+        const current = new Set([...unit.chats.map(link => link.chatId), ...evidence.map(group => group.chatId)]);
+        const history = await db.waChatArchiveScopeLink.findMany({ where: { scopeId: unit.id, chatId: { notIn: [...current] } },
+          select: { chatId: true, isHidden: true, validUntil: true }, orderBy: [{ validUntil: 'desc' }, { id: 'desc' }] });
+        const former = new Map<string, boolean>();
+        for (const link of history) if (!former.has(link.chatId)) former.set(link.chatId, link.isHidden === true);
+        for (const [chatId, hidden] of former) evidence.push({ chatId, member: false, hidden });
         if (!evidence.some(group => group.member)) continue;
         const answer = await query(provider.pluginId, provider.serviceId, unit.id, evidence);
         if (!Array.isArray(answer?.chatIds)) continue;

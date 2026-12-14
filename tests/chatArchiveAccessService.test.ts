@@ -8,13 +8,15 @@ const group = (chatId: string, member: boolean, hidden: boolean | null = false) 
   chatProfiles: [{ botProfileId: 'profile', directlyAttached: true }], accessRecords: member ? [{ id: 'm' }] : []
 });
 
-function fixture(groups: ReturnType<typeof group>[], manifests = [provider], enabled = true) {
+function fixture(groups: ReturnType<typeof group>[], manifests = [provider], enabled = true,
+  history: Array<{ chatId: string; isHidden: boolean | null; validUntil: Date | null }> = []) {
   const db = {
     groupRegistry: { findMany: vi.fn().mockResolvedValueOnce([{ chatId: 'own' }]).mockResolvedValue(groups) },
     unit: { findMany: vi.fn(async () => [{ id: 'unit', chats: groups }]) },
+    waChatArchiveScopeLink: { findMany: vi.fn(async () => history) },
     pluginInstance: { findMany: vi.fn(async () => [{ botProfileId: 'profile' }]) }
   };
-  const query = vi.fn(async () => ({ chatIds: [...groups.map(row => row.chatId), 'outside'] }));
+  const query = vi.fn(async () => ({ chatIds: [...groups.map(row => row.chatId), ...history.map(link => link.chatId), 'outside'] }));
   const read = archiveMemberReader(db as never, 'binding', manifests, async () => enabled, query);
   return { db, read, query };
 }
@@ -69,6 +71,23 @@ describe('archive membership', () => {
     const alone = fixture([retired('ended', null)] as never);
     expect(await alone.read(['member'])).toEqual(new Set());
     expect(alone.query).not.toHaveBeenCalled();
+  });
+
+  it('offers former chats of the unit as nonmember evidence, from their latest history link (USER 12-14)', async () => {
+    const h = fixture([group('own', true)] as never, [provider], true, [
+      { chatId: 'moved-out', isHidden: null, validUntil: new Date('2026-11-01') },
+      { chatId: 'moved-hidden', isHidden: true, validUntil: new Date('2026-11-02') },
+      { chatId: 'moved-hidden', isHidden: false, validUntil: new Date('2026-10-01') }
+    ]);
+    expect(await h.read(['member'])).toEqual(new Set(['own', 'moved-out']));
+    expect(h.query).toHaveBeenCalledWith(provider.pluginId, 'archive', 'unit', expect.arrayContaining([
+      { chatId: 'moved-out', member: false, hidden: false },
+      { chatId: 'moved-hidden', member: false, hidden: true }
+    ]));
+    expect(h.db.waChatArchiveScopeLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { scopeId: 'unit', chatId: { notIn: ['own'] } } }));
+    // Former chats alone never make someone a member of the unit.
+    const alone = fixture([group('own', false)] as never, [provider], true, [{ chatId: 'moved-out', isHidden: null, validUntil: new Date() }]);
+    expect(await alone.read(['member'])).toEqual(new Set());
   });
 
   it('honors provider exclusions, including for previously visible groups', async () => {
