@@ -24,11 +24,8 @@
 .ai-facts > div { display: contents; }
 .ai-facts dt { color: var(--m-text-soft); }
 .ai-facts dd { margin: 0; color: var(--m-text); overflow-wrap: anywhere; }
-@media (max-width: 760px) {
-}
 
-/* Material 3: summary = tonal cards with headline numbers; accounts = two-line list items with a leading rank
-   avatar that expand into a tonal body; type follows the M3 scale. */
+/* Material 3: summary = tonal cards with headline numbers; services = list items, settings in a sheet; M3 type scale. */
 [data-skin="m3"] .ai-summary-title { font-size: 22px; line-height: 28px; font-weight: 400; color: var(--m-text); }
 [data-skin="m3"] .ai-summary-note { font-size: 14px; line-height: 20px; }
 [data-skin="m3"] .ai-stat { padding: 16px; border-radius: 16px; background: var(--ui-surface-container); }
@@ -36,12 +33,10 @@
 [data-skin="m3"] .ai-stat-value { font-size: 32px; line-height: 40px; font-weight: 400; }
 [data-skin="m3"] .ai-stat-note { font-size: 12px; line-height: 16px; letter-spacing: .4px; }
 [data-skin="m3"] .ai-stat[data-tone="high"] { background: color-mix(in srgb, var(--m-critical) 16%, var(--m-surface)); }
-  background: var(--m-accent-soft); color: var(--m-on-accent-soft); font-size: 16px; font-weight: 500; }
 [data-skin="m3"] .ai-facts { font-size: 14px; line-height: 20px; }
 [data-skin="m3"] .ai-row-failing td { background: color-mix(in srgb, var(--m-critical) 8%, transparent); }
 
-/* Breeze: a compact status strip, an aligned form (labels right of their column, fields left), the accounts as a
-   table with a flat tool bar over it, and the selection's properties in a group box under it. */
+/* Breeze: a compact status strip, an aligned form, the connected services as a KDE item view, settings in a side sheet. */
 [data-skin="breeze"] .ai-panel { gap: 12px; }
 [data-skin="breeze"] .ai-summary { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 20px; padding: 8px 12px;
   border: 1px solid var(--m-border); border-radius: 5px; background: var(--m-surface); }
