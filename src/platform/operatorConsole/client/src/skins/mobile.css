@@ -73,7 +73,6 @@
 @media (max-width: 760px) {
   [data-skin="breeze"] .operator-content { padding: 0 !important; }
   [data-skin="breeze"] .operator-content > .m-page, [data-skin="breeze"] .operator-content > div > .m-page { padding: 8px 8px 16px; }
-  [data-skin="breeze"] .m-section { border-inline: 0; border-radius: 0; margin-inline: -8px; }
   [data-skin="breeze"] .operator-local-nav { margin: 0 0 8px; padding-inline: 4px; overflow-x: auto; flex-wrap: nowrap; }
   [data-skin="breeze"] .crew-bar-compact { background: var(--m-surface); }
   [data-skin="breeze"] .conversation-rail { background: var(--m-surface) !important; padding-top: 6px !important; }

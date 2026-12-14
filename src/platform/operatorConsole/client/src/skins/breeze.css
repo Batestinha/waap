@@ -93,12 +93,17 @@
 
 /* Group boxes. */
 [data-skin="breeze"] .m-page { gap: 12px; }
-[data-skin="breeze"] .m-section {
-  gap: 10px; padding: 10px 12px 12px; border: 1px solid var(--m-border); border-radius: 5px; background: var(--m-surface);
-}
-[data-skin="breeze"] .m-section .m-section { background: var(--m-surface-2); }
+/* USER 12-14 review: modern KDE pages avoid frames around everything. A page section is a heading with a separator
+   line (as in System Settings); only a section inside a section, a real grouping of controls, is a framed group box.
+   Views (lists, tables) keep their own frame. */
+[data-skin="breeze"] .m-section { gap: 8px; padding: 0; border: 0; border-radius: 0; background: transparent; }
+[data-skin="breeze"] .m-section > .m-section-header { padding-bottom: 4px; border-bottom: 1px solid var(--m-border-strong); }
+[data-skin="breeze"] .m-section + .m-section, [data-skin="breeze"] .m-sections > .m-section + .m-section { margin-top: 8px; }
+[data-skin="breeze"] .m-section .m-section { padding: 8px 12px 12px; border: 1px solid var(--m-border); border-radius: 5px; background: var(--m-surface); }
+[data-skin="breeze"] .m-section .m-section > .m-section-header { padding-bottom: 0; border-bottom: 0; }
 [data-skin="breeze"] .m-section-flush { padding: 0; border: 0; background: transparent; }
-[data-skin="breeze"] .m-section-title { font-size: 13px; font-weight: 600; }
+[data-skin="breeze"] .m-section-title { font-size: 14px; font-weight: 600; }
+[data-skin="breeze"] .m-section .m-section .m-section-title { font-size: 13px; }
 [data-skin="breeze"] .m-section-description { font-size: 12px; line-height: 1.4; }
 
 /* Item views. */
