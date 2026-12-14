@@ -96,7 +96,7 @@ export function Tag({ color, icon, closable, closeIcon, onClose, bordered: _bord
         !tint && "bg-surface-high text-on-surface-variant",
         className,
       )}
-      style={tint ? { color: tint, background: `color-mix(in srgb, ${tint} 16%, var(--ui-surface))`, ...style } : style}
+      style={tint ? { color: tint, background: `color-mix(in srgb, ${tint} var(--ui-tag-tint, 16%), var(--ui-surface))`, ...style } : style}
       {...rest}
     >
       {icon}

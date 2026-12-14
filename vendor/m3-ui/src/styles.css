@@ -330,3 +330,7 @@
     z-index: 1000;
   }
 }
+
+/* Tonal tags: a lighter tint in light themes keeps role-coloured text at 4.5:1. */
+:root { --ui-tag-tint: 16%; }
+:root[data-theme="light"] { --ui-tag-tint: 9%; }
