@@ -3711,17 +3711,12 @@ button.m-row-main { cursor:pointer; }
   .operator-context-picker { max-width: min(45vw, 13rem); }
 }
 
-.account-lifecycle-list { display: grid; gap: 12px; margin-block: 12px; }
-/* USER 12-14: no table. An account is a tonal card; its four stages are tiles, not cells with grid lines. */
-.account-lifecycle { min-width: 0; padding: 8px; border-radius: var(--m-r-16); background: var(--ui-surface-container-high); }
-.account-lifecycle-name, .account-lifecycle-stage-title { display: flex; align-items: center; gap: 8px; }
-.account-lifecycle-name { padding: 6px 8px 10px; border-radius: var(--m-r-12); color: inherit; }
-.account-lifecycle-name strong { flex: 1; }
-.account-lifecycle-stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 4px; }
-.account-lifecycle-stages a { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; padding: 12px 14px; border-radius: var(--m-r-12); background: var(--ui-surface-container); overflow-wrap: anywhere; color: inherit; }
-.account-lifecycle a:hover, .account-lifecycle a:focus-visible { background: var(--m-raised); }
-.account-lifecycle-stage-title { font-weight: 600; }
-.account-lifecycle-stage-title svg { flex: none; }
+.account-directory .m-row-heading strong, .account-connections .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
+.account-directory .m-row-subtitle, .account-connections .m-row-subtitle { display: block; overflow-wrap: anywhere; }
+.account-directory .m-row-main, .account-connections .m-row-main { padding-inline-end: 36px; }
+.account-directory .m-row-trailing, .account-connections .m-row-trailing { position: absolute; inset-inline-end: 0; pointer-events: none; }
+[data-skin="breeze"] .account-directory .m-row-main, [data-skin="breeze"] .account-connections .m-row-main { min-height: 48px; }
+[data-skin="breeze"] .account-connections .m-row-icon { width: 28px; height: 28px; border-radius: 0; background: transparent; }
 .account-number-choice, .account-settings-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding-block: 8px; }
 .account-number-choice { justify-content: space-between; }
 .account-settings-back { display: inline-block; margin-bottom: 12px; }

@@ -27,9 +27,12 @@ const start = async () => {
     args:['--disable-dev-shm-usage','--disable-background-networking','--disable-extensions','--no-sandbox'] });
   const errors = [];
   try {
-    for(const width of [1440,390]) {
+    for (const skin of ['m3', 'breeze']) for (const width of [1440, 390]) {
       const page = await browser.newPage();
       await page.setViewport({width,height:900});
+      await page.evaluateOnNewDocument(value => {
+        localStorage.setItem('wabp-console-skin', value);
+      }, skin);
       const requests = [];
       let mode = 'online', source = 'managed', phoneUnavailable = false;
       const data = (path, request) => {
@@ -47,6 +50,7 @@ const start = async () => {
         if(path === '/api/v1/primary-device/onboarding') return {available:false,onboarding:null};
         if(path === '/api/v1/dovecote/status') return {available:false};
         if(path === '/api/v1/whatsapp-web/status') return {state:'stopped',running:false,viewerCount:0,settings:{defaultMode:'view'},identityStatus:'unknown'};
+        if(path === '/api/v1/whatsapp-web/compatibility-target') return {targets:[]};
         if(path === '/api/v1/primary-device/workspace-link/fixture-session') return { link:null };
         if(path === '/api/v1/primary-device/workspace-link') return {state:'linked',whatsAppSessionId:'fixture-session'};
         if(path === '/api/v1/whatsapp-sessions/fixture-session/link') return {session:{whatsAppSessionId:'fixture-session',state:'UNLINKED',active:false,providers:[{providerId:'whatsmeow',status:'UNLINKED',linked:false,canLink:true}]}};
@@ -78,22 +82,38 @@ const start = async () => {
       });
       page.on('pageerror',err=>errors.push(String(err)));
       const go = path => page.goto(origin+path,{waitUntil:'domcontentloaded'});
-      const wait = (selector, label) => page.waitForFunction((s,t)=>[...document.querySelectorAll(s)].some(e=>e.textContent.includes(t)),{timeout:10000},selector,label);
+      const wait = (selector, label) => page.waitForFunction(
+        (s, t) => [...document.querySelectorAll(s)].some(e => e.textContent.toLowerCase().includes(t)),
+        {timeout:10000}, selector, label.toLowerCase()
+      );
       const click = async(selector,label) => {
         await wait(selector,label);
-        const el=await page.evaluateHandle((s,t)=>[...document.querySelectorAll(s)].find(e=>e.textContent.includes(t)),selector,label);
+        const el = await page.evaluateHandle(
+          (s, t) => [...document.querySelectorAll(s)].find(e => e.textContent.toLowerCase().includes(t)),
+          selector, label.toLowerCase()
+        );
         await el.asElement().click(); await el.dispose();
       };
-      const stages = () => page.$$eval('.account-lifecycle-stages > a',els=>els.map(e=>({label:e.getAttribute('aria-label'),href:e.getAttribute('href')})));
+      const directoryLink = '.account-directory a';
+      const connectionLink = '.account-connections a';
+      const openAccount = () => click(directoryLink, 'Giz.ela');
       const accountOverview = () => click('a','Giz.ela · Account overview');
       try {
         await go(accountPath);
-        await wait('.account-lifecycle-stages','Registered');
-        let rows=await stages();
-        assert.equal(rows.length,4); assert(rows[0].label.includes('Dovecote')); assert(rows[2].label.endsWith('Online')); assert(rows[3].label.endsWith('Unlinked'));
-        assert.deepEqual(await page.$$eval('.operator-local-nav a',el=>el.map(x=>x.textContent)),['Accounts','Device pool','Number inventory']);
+        await wait(directoryLink, 'Bot · Online');
+        assert.equal(await page.$eval('html', el => el.dataset.skin), skin);
+        assert.equal(await page.$(connectionLink), null);
+        const navLabels = skin === 'breeze' ? ['Accounts', 'Device Pool', 'Number Inventory'] : ['Accounts', 'Device pool', 'Number inventory'];
+        assert.deepEqual(await page.$$eval('.operator-local-nav a', links => links.map(link => link.textContent)), navLabels);
         assert(!requests.some(r=>r.path.includes('/whatsapp-web/viewers')||r.path.includes('/whatsapp-sessions/')||r.path.includes('workspace-link')||r.method!=='GET'));
-        await click('.account-lifecycle-stages a','Viewer · Chromium');
+        await openAccount();
+        await wait(connectionLink, 'Registered');
+        const connections = await page.$$eval(connectionLink, links => links.map(link => link.textContent));
+        assert.equal(connections.length, 4);
+        assert(connections[0].includes('Dovecote'));
+        assert(connections[2].includes('Online'));
+        assert(connections[3].includes('Unlinked'));
+        await click(connectionLink, 'WhatsApp Web viewer');
         await wait('button','Link with the primary device');
         assert.equal(new URL(page.url()).searchParams.get('device'),'web');
         assert.equal(new URL(page.url()).searchParams.get('account'),account.whatsAppAccountId);
@@ -103,30 +123,33 @@ const start = async () => {
         const recovery=requests.find(r=>r.method==='POST' && r.path==='/api/v1/primary-device/workspace-link');
         assert.deepEqual(JSON.parse(recovery.body),{whatsAppSessionId:'fixture-session'});
         await accountOverview();
-        await wait('.account-lifecycle-stages','Registered');
-        await wait('.account-settings-links','Fallback replies');
-        await click('.account-settings-links a','Administrators and access');
-        await wait('h3','Subowners'); assert.equal(await page.$('input[placeholder="Find a person"]'),null);
+        await wait(connectionLink, 'Registered');
+        await wait('body', 'Account tools');
         assert(!requests.some(r=>r.path.endsWith('/actions/account.list')));
-        await click('.account-settings-back','Account overview');
-        await click('.account-lifecycle-stages a','Primary device');
+        await click(connectionLink, 'Primary device');
         await wait('.m-section','Android'); assert(!requests.some(r=>r.path.endsWith('/fixture-session/link')));
         mode='reverse'; source='external'; await go(accountPath);
-        await wait('.account-lifecycle-stages','External number'); rows=await stages();
-        assert(rows[2].label.endsWith('Unlinked')); assert(rows[3].label.endsWith('Linked'));
-        await click('.account-lifecycle-stages a','Bot · whatsmeow');
+        await wait(directoryLink, 'Bot · Unlinked');
+        await openAccount();
+        await wait(connectionLink, 'External number');
+        const reversed = await page.$$eval(connectionLink, links => links.map(link => link.textContent));
+        assert(reversed[2].includes('Unlinked'));
+        assert(reversed[3].includes('Linked'));
+        await click(connectionLink, 'Bot connection');
         await wait('button','Recover bot connection');
         assert.equal(new URL(page.url()).searchParams.get('device'),'bot');
-        await accountOverview(); await click('.account-lifecycle-stages a','Telephony');
+        await accountOverview(); await click(connectionLink, 'Telephony');
         await wait('.m-section','managed outside Dovecote');
         mode='online';source='managed';await go(accountPath);
         await click('a','Connect this number');
         await page.waitForSelector('input[aria-label="WhatsApp number"]',{visible:true});
         assert.equal(await page.$eval('input[aria-label="WhatsApp number"]',e=>e.value),number.number);
         phoneUnavailable=true;
-        await go(accountPath); await wait('.account-lifecycle-stages','Inventory unavailable');
-        assert(await page.$eval('.account-lifecycle-stages',el=>el.scrollWidth<=el.clientWidth+1));
-        console.log(width+'px: account lifecycle, independent viewer repair, bot recovery, named settings, external and available number, unavailable phone inventory passed');
+        await go(accountPath);
+        await openAccount();
+        await wait(connectionLink, 'Inventory unavailable');
+        assert(await page.$eval('.account-connections',el=>el.scrollWidth<=el.clientWidth+1));
+        console.log(`${skin} at ${width}px: account directory, independent viewer repair, bot recovery, account tools, number sources and unavailable phone inventory passed`);
       } catch(err) { console.error('Fixture at',new URL(page.url()).pathname, JSON.stringify((await page.$eval('body',e=>e.innerText)).slice(0,1600)),errors,requests.map(r=>r.method+' '+r.path).slice(-20)); throw err; }
       await page.close();
     }
