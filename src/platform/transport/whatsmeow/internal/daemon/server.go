@@ -1832,7 +1832,7 @@ func (s *Server) handleCommunityLinkedGroups(w http.ResponseWriter, r *http.Requ
 			IsGeneralSubgroup:   group.IsGeneralChat,
 			ParticipantCount:    group.ParticipantCount,
 			IsCommunityAnnounce: group.IsDefaultSubGroup && !group.IsGeneralChat,
-			IsHidden:            group.HiddenSubgroup,
+			IsHidden:            subgroupVisibility(group.HiddenSubgroup, true),
 		})
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -7770,8 +7770,9 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		raw["advancedChatPrivacy"] = *info.AdvancedChatPrivacy
 		metadataKeys = append(metadataKeys, "advancedChatPrivacy")
 	}
-	if info.HiddenSubgroup != nil {
-		raw["hiddenSubgroup"] = *info.HiddenSubgroup
+	hidden := subgroupVisibility(info.HiddenSubgroup, linkedParent != "")
+	if hidden != nil {
+		raw["hiddenSubgroup"] = *hidden
 		metadataKeys = append(metadataKeys, "hiddenSubgroup")
 	}
 	// Absent when WhatsApp doesn't say: an unknown mode must never look like a set one.
@@ -7795,10 +7796,21 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		LinkedParent:        linkedParent,
 		IsCommunity:         info.IsParent,
 		IsCommunityAnnounce: info.IsDefaultSubGroup && info.IsAnnounce && !info.IsGeneralChat,
-		IsHidden:            info.HiddenSubgroup,
+		IsHidden:            hidden,
 		IsGeneralSubgroup:   info.IsGeneralChat,
 		MetadataKeys:        metadataKeys,
 		Source:              "whatsmeow.GetGroupInfo",
 		Raw:                 raw,
 	}
+}
+
+// subgroupVisibility: WhatsApp marks a hidden community subgroup with a hidden_group element and says nothing for a
+// visible one. For a group with a community parent, no element means visible (12-14: since whatsmeow-only, visible
+// subgroups were stored as unknown and Chat Archive closed them to nonmembers). A group without a parent stays unknown.
+func subgroupVisibility(hidden *bool, subgroup bool) *bool {
+	if hidden != nil || !subgroup {
+		return hidden
+	}
+	visible := false
+	return &visible
 }
