@@ -1,7 +1,8 @@
+import { AsyncResource } from 'node:async_hooks';
 import { DBOS, type WorkflowStatus } from '@dbos-inc/dbos-sdk';
 import type {
-  DurableFunction, DurableJson, DurableRun, DurableRunState, DurableRunStatus, DurableStartOptions, DurableStepRetry,
-  PluginDurable, PluginDurableFunctions
+  DurableCallOutcome, DurableFunction, DurableJson, DurableRun, DurableRunState, DurableRunStatus, DurableStartOptions,
+  DurableStepRetry, PluginDurable, PluginDurableFunctions
 } from '../../../packages/plugin-sdk/src/durable';
 import { DURABLE_FUNCTION_NAME_PATTERN, DURABLE_KEY_MAX_LENGTH } from '../../../packages/plugin-sdk/src/durable';
 import { logger } from '../logging/logger';
@@ -94,7 +95,7 @@ async function withStepSlot<T>(maintenance: boolean, fn: () => Promise<T>): Prom
 // ---------------------------------------------------------------------------------------------------------------
 // The workflow
 
-async function runPluginWorkflow(stored: StoredRun): Promise<void> {
+async function runPluginWorkflow(stored: StoredRun): Promise<DurableJson | null> {
   const fn = await functionFor(stored.pluginId, stored.name);
   const workflowID = DBOS.workflowID ?? '';
   const status = await DBOS.getWorkflowStatus(workflowID);
@@ -117,11 +118,17 @@ async function runPluginWorkflow(stored: StoredRun): Promise<void> {
     now: () => DBOS.now(),
     idempotencyKey: (stepName: string) => `${workflowID}/${stepName}`
   };
-  await (fn as DurableFunction)(run, stored.input);
+  const result = await (fn as DurableFunction)(run, stored.input);
+  return result === undefined ? null : result;
 }
 
 const pluginWorkflow = DBOS.registerWorkflow(runPluginWorkflow, { name: PLUGIN_RUN_WORKFLOW, maxRecoveryAttempts: 10 });
-void pluginWorkflow;
+
+/**
+ * `call` often comes from plugin code that runs inside a job's step, where DBOS refuses to start a workflow. Created at
+ * module load, outside any DBOS context, this scope starts the run as a workflow of its own (not a child of the job).
+ */
+const detached = new AsyncResource('wabp.plugin.call');
 
 let listeningQueue: string | undefined;
 /** Starts running plugin runs of this runtime's queue (after launchDurableJobs listed it). */
@@ -195,6 +202,22 @@ export function pluginDurable(pluginId: string, bindingId: string): PluginDurabl
         ...(delay > 0 ? { delaySeconds: delay / 1000 } : {})
       }, stored);
       return handle.workflowID === workflowID ? 'started' : 'running';
+    },
+    async call<Result extends DurableJson = DurableJson>(name: string, key: string, input: DurableJson,
+      options: { timeoutMs?: number | undefined; executionClass?: 'interactive' | 'maintenance' | undefined } = {}): Promise<DurableCallOutcome<Result>> {
+      checkKey(name, key);
+      if (await openRun(pluginId, name, key)) return { status: 'running' };
+      const workflowID = `${runPrefix(pluginId, name, key)}${Date.now().toString(36)}c`;
+      const stored: StoredRun = { pluginId, name, key, input, executionClass: options.executionClass ?? 'interactive' };
+      const handle = await detached.runInAsyncScope(() => DBOS.startWorkflow(pluginWorkflow, { workflowID })(stored));
+      const timeoutMs = Math.max(0, options.timeoutMs ?? 60_000);
+      let timer: NodeJS.Timeout | undefined;
+      const waited = await Promise.race([
+        handle.getResult().then((result) => ({ done: true as const, result })),
+        new Promise<{ done: false }>((resolve) => { timer = setTimeout(() => resolve({ done: false }), timeoutMs); timer.unref(); })
+      ]).finally(() => { if (timer) clearTimeout(timer); });
+      if (!waited.done) return { status: 'running' };
+      return { status: 'completed', result: (waited.result ?? undefined) as Result | undefined };
     },
     async signal(name: string, key: string, topic: string, value: DurableJson) {
       checkKey(name, key);

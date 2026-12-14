@@ -49,7 +49,13 @@ export interface DurableRun {
   idempotencyKey(stepName: string): string;
 }
 
-export type DurableFunction<Input extends DurableJson = DurableJson> = (run: DurableRun, input: Input) => Promise<void>;
+/** Returns nothing, or a small JSON result that `call` hands back (Core API 0.3.96). */
+export type DurableFunction<Input extends DurableJson = DurableJson> = (run: DurableRun, input: Input) => Promise<DurableJson | void>;
+
+/** What `call` reports: the run's result, or that a run of the key is still open (another caller's, or this one past its wait). */
+export type DurableCallOutcome<Result extends DurableJson = DurableJson> =
+  | { status: 'completed'; result: Result | undefined }
+  | { status: 'running' };
 
 export interface DurableStartOptions {
   /** Start no earlier than this. */
@@ -79,6 +85,16 @@ export interface PluginDurable {
    * Once that run finished, the same key starts a new run.
    */
   start(name: string, key: string, input: DurableJson, options?: DurableStartOptions): Promise<'started' | 'running'>;
+  /**
+   * Core API 0.3.96: runs `name` for `key` now, in this process, and waits up to `timeoutMs` (default 60 s) for its result,
+   * for work the caller acts on at once (a send whose message id it records). The run is recorded like a started one:
+   * after a crash the host goes on with it from the step that did not finish, and the caller's next `call` for the key
+   * sees `'running'` until it ended. A run of the key already open gives `'running'` at once; a run that throws makes
+   * `call` throw. Two callers at the very same moment can both start a run: the plugin's own record (a claim row) still
+   * decides which one acts.
+   */
+  call<Result extends DurableJson = DurableJson>(name: string, key: string, input: DurableJson,
+    options?: { timeoutMs?: number | undefined; executionClass?: 'interactive' | 'maintenance' | undefined }): Promise<DurableCallOutcome<Result>>;
   /** Delivers `value` to the open run of (name, key) waiting on `topic`; kept until it waits, dropped when none is open. */
   signal(name: string, key: string, topic: string, value: DurableJson): Promise<boolean>;
   /** Cancels the open run of (name, key); its running step finishes, no later step starts. */
@@ -90,7 +106,7 @@ export interface PluginDurable {
 }
 
 export interface PluginDurableContext {
-  /** Core API 0.3.95: present when the host runs durable functions. */
+  /** Core API 0.3.95: present when the host runs durable functions (`call` since 0.3.96). */
   durable?: PluginDurable | undefined;
 }
 

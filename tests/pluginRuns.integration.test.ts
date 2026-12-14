@@ -56,6 +56,21 @@ describe.runIf(enabled && phase === undefined)('plugin durable functions', () =>
       broken: async (run: DurableRun) => {
         await run.step('fail', async () => { throw new Error('always broken'); });
       },
+      answer: async (run: DurableRun, input: { text: string }) => {
+        const id = await run.step('send', async () => { events.push(`answer:${run.key}`); return `id-${input.text}`; });
+        return { messageId: id };
+      },
+      slow: async (run: DurableRun) => {
+        await run.step('wait', async () => { await wait(2_000); events.push(`slow:${run.key}`); });
+        return 'late';
+      },
+      outer: async (run: DurableRun) => {
+        // A step that calls another function: as plugin code inside a job's step does.
+        return run.step('call', async () => {
+          const inner = await durable.call('answer', `inner-${run.key}`, { text: 'nested' });
+          return inner.status === 'completed' ? inner.result ?? null : 'running';
+        });
+      },
       held: async (run: DurableRun) => {
         await run.step('hold', async () => { events.push(`held:${run.key}`); await wait(1_500); });
       }
@@ -124,6 +139,20 @@ describe.runIf(enabled && phase === undefined)('plugin durable functions', () =>
     expect(await other.status('lifecycle', 'poll-3')).toBeUndefined();
     expect(await other.list()).toEqual([]);
   });
+
+  it('calls a function and waits for its result, also from inside a step', async () => {
+    expect(await durable.call('answer', 'c-1', { text: 'x' })).toEqual({ status: 'completed', result: { messageId: 'id-x' } });
+    expect((await durable.status('answer', 'c-1'))?.state).toBe('succeeded');
+    expect(await durable.call('outer', 'o-1', {})).toEqual({ status: 'completed', result: { messageId: 'id-nested' } });
+    await expect(durable.call('broken', 'cb-1', {})).rejects.toThrow(/always broken/);
+  }, 30_000);
+
+  it('reports a call still running past its wait, and a call while a run of the key is open', async () => {
+    expect(await durable.call('slow', 's-2', {}, { timeoutMs: 300 })).toEqual({ status: 'running' });
+    expect(await durable.call('slow', 's-2', {})).toEqual({ status: 'running' });
+    await until(async () => (await durable.status('slow', 's-2'))?.state === 'succeeded');
+    expect(events.filter((entry) => entry === 'slow:s-2')).toHaveLength(1);
+  }, 30_000);
 
   it('refuses names and keys it can not keep apart', async () => {
     await expect(durable.start('Bad Name', 'k', {})).rejects.toThrow(/not valid/);
