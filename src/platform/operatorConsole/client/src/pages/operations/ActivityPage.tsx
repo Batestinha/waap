@@ -1,14 +1,15 @@
 import { useSearchParams } from 'react-router-dom';
 import { NativeOperationStatus } from '../groups/NativeOperationStatus';
+import { redactAuditValue } from '../../../../../audit/redaction';
 import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Segmented, Select, Skeleton, Typography } from '@m3/ui';
-import { AlertTriangle, Bot, History, MessageSquare, Puzzle, RefreshCw, Settings, Smartphone, UserRound } from 'lucide-react';
+import { Alert, Button, Segmented, Select, Skeleton, SkinLabel, Typography } from '@m3/ui';
+import { AlertTriangle, Bot, History, MessageSquare, Puzzle, RefreshCw, Settings, Smartphone } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';
 import { asRecord, stringValue } from '../../components/value';
-import { EmptyState, EntityRow, FilterBar, RowIcon, Timeline, Toolbar, dayLabel, formatWhen, type Tone } from '../../components/modern';
+import { EmptyState, FilterBar, RowIcon, StatusLabel, TechnicalDetails, Timeline, Toolbar, dayLabel, formatWhen, type Tone } from '../../components/modern';
 
 /** One audit row as `audit.recent` returns it (dates arrive as ISO strings). */
 export interface ActivityEvent {
@@ -83,7 +84,7 @@ const PHRASES: Array<[RegExp, string]> = [
 ];
 
 const ACTION_PHRASES: Record<string, string> = {
-  'operator_console.message.queued': 'sent a message',
+  'operator_console.message.queued': 'queued a message',
   'operator_console.message.retry': 'retried a message'
 };
 
@@ -160,6 +161,19 @@ function toneFor(event: ActivityEvent): Tone {
   return isProblem(event.action) ? (/(failed|failure|error)/.test(event.action) ? 'critical' : 'warning') : 'neutral';
 }
 
+function activityOutcome(event: ActivityEvent): { text: string; tone: Tone } | null {
+  const reported = stringValue(asRecord(event.metadataJson).outcome).toLowerCase();
+  const action = event.action.toLowerCase();
+  if (/(^|[._])(failed|failure|error)([._]|$)/.test(action) || ['failed', 'failure', 'error'].includes(reported)) {
+    return { text: 'Failed', tone: 'critical' };
+  }
+  if (action.endsWith('.skipped') || reported === 'skipped') return { text: 'Skipped', tone: 'warning' };
+  if (action.endsWith('.deferred') || reported === 'deferred') return { text: 'Deferred', tone: 'warning' };
+  if (action.endsWith('.queued') || reported === 'queued') return { text: 'Queued', tone: 'info' };
+  if (['succeeded', 'success', 'completed'].includes(reported)) return { text: 'Completed', tone: 'ok' };
+  return null;
+}
+
 async function loadActivity(view: View): Promise<ActivityEvent[]> {
   if (view === 'console') {
     const batches = await Promise.all(CONSOLE_PREFIXES.map(prefix => runOperatorAction<ActivityEvent[]>('audit.recent', { action: prefix, limit: PER_PREFIX })));
@@ -204,17 +218,32 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
       const target = asRecord(row.targetJson);
       const operation = row.action.startsWith('whatsapp.native_control.') ? stringValue(target.operationId) : '';
       const binding = stringValue(target.runtimeBindingId);
-      items.push(<EntityRow
-        key={row.id}
-        tone={toneFor(row) === 'neutral' ? undefined : toneFor(row)}
-        leading={<RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>}
-        title={<><span className="activity-actor">{who.kind === 'bot' ? <Bot size={13} /> : <UserRound size={13} />}{who.label}</span> {activityPhrase(row)}</>}
-        trailing={operation && binding ? <Button size="small" href={withQueryParams('/operations/activity', {
-          runtimeBindingId: binding, operationId: operation
-        })}>View operation</Button> : undefined}
-        subtitle={context.length ? context.join(' · ') : undefined}
-        meta={<time dateTime={row.createdAt} title={new Date(row.createdAt).toLocaleString()}>{formatWhen(row.createdAt)}</time>}
-      />);
+      const outcome = activityOutcome(row);
+      const what = activityPhrase(row);
+      items.push(<article key={row.id} className="activity-event">
+        <RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>
+        <div className="activity-event-body">
+          <div className="activity-event-header">
+            <h3>{what.charAt(0).toUpperCase() + what.slice(1)}</h3>
+            <time dateTime={row.createdAt} title={new Date(row.createdAt).toLocaleString()}>{formatWhen(row.createdAt)}</time>
+          </div>
+          <p>{[who.label, ...context].join(' · ')}</p>
+          {outcome ? <StatusLabel tone={outcome.tone}>{outcome.text}</StatusLabel> : null}
+          {operation && binding ? <Button size="small" href={withQueryParams('/operations/activity', {
+            runtimeBindingId: binding, operationId: operation
+          })}><SkinLabel>View operation</SkinLabel></Button> : null}
+          <TechnicalDetails title="Event details" items={[
+            { label: 'Action', value: row.action },
+            { label: 'Time', value: new Date(row.createdAt).toLocaleString() },
+            { label: 'Event ID', value: row.id, copy: row.id },
+            ...(row.actorWid ? [{ label: 'Actor ID', value: row.actorWid, copy: row.actorWid }] : []),
+            ...(row.scopeId ? [{ label: 'Bot Profile ID', value: row.scopeId, copy: row.scopeId }] : []),
+            ...(row.groupChatId || row.groupId ? [{ label: 'Group ID', value: row.groupChatId ?? row.groupId }] : []),
+            ...(row.targetJson != null ? [{ label: 'Target', value: <pre>{JSON.stringify(redactAuditValue(row.targetJson), null, 2)}</pre> }] : []),
+            ...(row.metadataJson != null ? [{ label: 'Metadata', value: <pre>{JSON.stringify(redactAuditValue(row.metadataJson), null, 2)}</pre> }] : [])
+          ]} />
+        </div>
+      </article>);
       byDay.set(label, items);
     }
     return [...byDay.entries()].map(([label, items]) => ({ label, items }));

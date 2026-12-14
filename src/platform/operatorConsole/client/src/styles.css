@@ -4121,3 +4121,12 @@ button.conversation-preview-message {
 .attention-history summary { cursor: pointer; padding: 10px 0; }
 .attention-history .attention-tasks { margin-top: 8px; }
 [data-skin="breeze"] .attention-task { border-top: 1px solid var(--m-divider); border-radius: 0; background: var(--m-surface); padding: 10px; }
+
+.activity-event { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 14px; background: var(--ui-surface-container); border-radius: var(--m-r-12); }
+.activity-event-body { flex: 1; min-width: 0; display: grid; gap: 4px; justify-items: start; overflow-wrap: anywhere; }
+.activity-event-header { display: flex; justify-content: space-between; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; width: 100%; }
+.activity-event-header h3, .activity-event-body p { margin: 0; }
+.activity-event-header h3 { font-size: 15px; }
+.activity-event-header time, .activity-event-body p { color: var(--m-text-soft); font-size: 13px; }
+.activity-event pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+[data-skin="breeze"] .activity-event { border-radius: 0; background: var(--m-surface); border-bottom: 1px solid var(--m-divider); padding: 8px; }
