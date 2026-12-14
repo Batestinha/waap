@@ -3,6 +3,7 @@ import type { OperationalAssignments, OperationalRoute } from '../../governance/
 import { operationalArchiveReference, type OperationalRecovery } from '../../governance/crews/operationalWorkRecovery';
 import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
 import { crewMessageWorkKey, type CrewWorkArbiter } from '../../governance/crews/crewWork';
+import type { CrewAddressing } from '../../governance/crews/crewAddressing';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../governance/units/privateContextResolver';
 import type { UnitKeyedPluginSettings } from '../../governance/units/pluginScopeSettings';
 import { pluginDeploymentConfig } from './pluginDeploymentConfig';
@@ -313,7 +314,21 @@ export interface DispatchPluginMessageInput {
   mentionsBot: boolean;
   isQuoteReplyToBot?: boolean | undefined;
   botIdentityId?: string | undefined;
+  /** Group messages: whether it addresses the crew (crewAddressing.ts), resolved alike on every crew bot. */
+  crewAddressing?: Pick<CrewAddressing, 'mentionsCrew' | 'crewMentionIdentityIds' | 'mentionedBindingIds' | 'quotedBotBindingId'> | undefined;
   receivedAt?: Date | undefined;
+}
+
+/** A group message addressed to the crew (a crew bot mentioned or quoted), for plugins that declare `crewMentions`. */
+interface CrewRequest {
+  addressing: NonNullable<DispatchPluginMessageInput['crewAddressing']>;
+  mentionsBot: boolean;
+}
+
+function crewRequestOf(input: DispatchPluginMessageInput): CrewRequest | undefined {
+  const addressing = input.crewAddressing;
+  return addressing && (addressing.mentionsCrew || addressing.quotedBotBindingId)
+    ? { addressing, mentionsBot: input.mentionsBot } : undefined;
 }
 
 export interface DispatchPluginParticipantChangeInput {
@@ -675,7 +690,9 @@ export class PluginEventDispatcher {
 
   private async operationalGroupScopes(chatId: string) {
     const routes = await this.deps.assignments?.routes(chatId);
-    return routes?.map(route => operationalDispatchScope(route, true));
+    // One order on every bot (assignment id), so crew requests pick the same route everywhere.
+    return routes?.sort((left, right) => left.assignment.id.localeCompare(right.assignment.id))
+      .map(route => operationalDispatchScope(route, true));
   }
 
   async hasOperationalHook(pluginId: string, hook: HookName): Promise<boolean> {
@@ -691,13 +708,17 @@ export class PluginEventDispatcher {
     }
     const routed = replay ? [operationalDispatchScope(replay.route, false)] : await this.operationalGroupScopes(input.message.chatId);
     const scopes = routed ?? await this.resolveGroupScopes(input.message.chatId);
-    const reference = replay || input.mentionsBot || input.isQuoteReplyToBot ? undefined
+    const crewRequest = replay ? undefined : crewRequestOf(input);
+    // A request to a bot is answered now or not at all: it is not replayed later by another bot.
+    const reference = replay || input.mentionsBot || input.isQuoteReplyToBot || crewRequest ? undefined
       : operationalArchiveReference(input.message, input.receivedAt ?? new Date());
+    const crewMentions = (plugin: BotPlugin) => plugin.manifest.crewMentions === true && Boolean(input.crewAddressing);
     await this.dispatchToPlugins({
       subscription: 'message',
       hookName: 'onMessage',
       scopes,
-      skipPluginIds: routed ? new Set() : await this.pluginsLeftToCrew(input.message),
+      skipPluginIds: routed ? new Set() : await this.pluginsLeftToCrew(input.message, crewRequest),
+      ...(crewRequest ? { crewRequest } : {}),
       actorIdentityId: actor.identityAddress!.identityId!,
       sourceMessage: input.message,
       ...(replay ? { targetPluginId: replay.pluginId, throwOnHookError: true, operationalReplay: true } : {}),
@@ -715,6 +736,10 @@ export class PluginEventDispatcher {
         actorWid: actor.wid,
         isCommandLike: input.isCommandLike,
         mentionsBot: input.mentionsBot,
+        ...(crewMentions(plugin) ? {
+          mentionsCrew: input.crewAddressing!.mentionsCrew,
+          crewMentionIdentityIds: [...input.crewAddressing!.crewMentionIdentityIds]
+        } : {}),
         ...(input.isQuoteReplyToBot !== undefined ? { isQuoteReplyToBot: input.isQuoteReplyToBot } : {}),
         ...(input.botIdentityId ? { botIdentityId: input.botIdentityId } : {})
       })
@@ -722,15 +747,18 @@ export class PluginEventDispatcher {
   }
 
   /** Plugins whose work on this group message another crew bot does (it acts here too, and its profile enables them). */
-  private async pluginsLeftToCrew(message: NormalizedMessage): Promise<Set<string>> {
+  private async pluginsLeftToCrew(message: NormalizedMessage, crewRequest?: CrewRequest): Promise<Set<string>> {
     if (!this.deps.crewWork) return new Set();
-    const pluginIds = this.deps.plugins
+    const plugins = this.deps.plugins
       .filter((plugin) => (plugin.manifest.eventSubscriptions ?? []).includes('message')
-        && typeof this.hooks.get(plugin.manifest.pluginId)?.onMessage === 'function')
-      .map((plugin) => plugin.manifest.pluginId);
+        && typeof this.hooks.get(plugin.manifest.pluginId)?.onMessage === 'function');
+    const pluginIds = plugins.map((plugin) => plugin.manifest.pluginId);
     try {
       const decisions = await this.deps.crewWork.decideMany({ chatId: message.chatId, paceClass: 'groupMessage',
-        items: pluginIds.map((pluginId) => ({ pluginId, workKey: crewMessageWorkKey(`message:${pluginId}`, message) })) });
+        items: plugins.map((plugin) => ({ pluginId: plugin.manifest.pluginId,
+          workKey: crewMessageWorkKey(`message:${plugin.manifest.pluginId}`, message),
+          ...(plugin.manifest.crewMentions && crewRequest?.addressing.quotedBotBindingId
+            ? { ownerBindingId: crewRequest.addressing.quotedBotBindingId } : {}) })) });
       return new Set(pluginIds.filter((_, index) => decisions[index] === 'theirs'));
     } catch (error) {
       this.deps.logger.warn({ error: loggableError(error), chatId: message.chatId }, 'Could not share a group message with the crew; handling it here');
@@ -1191,6 +1219,8 @@ export class PluginEventDispatcher {
     operationalReplay?: boolean;
     /** Plugins another crew bot handles this for. */
     skipPluginIds?: ReadonlySet<string> | undefined;
+    /** A group message addressed to the crew: plugins that declare `crewMentions` handle it once, by its owner if quoted. */
+    crewRequest?: CrewRequest | undefined;
     buildEvent(plugin: BotPlugin, scope: DispatchScope): Event;
   }): Promise<void> {
     if (!this.acceptingDispatches) {
@@ -1227,6 +1257,8 @@ export class PluginEventDispatcher {
     }
     // Settings come from the profile each scope (unit) resolved to.
     const profileOf = (scope: DispatchScope) => scope.botProfileId ?? scope.scopeId;
+    // Crew requests: a plugin answers one request once even when several profiles (routes) of the chat enable it.
+    const crewRequestScoped = new Set<string>();
     const dispatchConfigs = await this.deps.pluginManager.resolveDispatchConfigs({
       pluginIds: candidatePlugins.map((plugin) => plugin.manifest.pluginId),
       scopeIds: input.scopes.map(profileOf),
@@ -1255,8 +1287,20 @@ export class PluginEventDispatcher {
         const route = scope.operationalRoute;
         const assignments = this.deps.assignments;
         const workKey = input.sourceMessage ? crewMessageWorkKey(`message:${pluginId}`, input.sourceMessage) : input.workKey && `${input.workKey}:${pluginId}`;
-        const lease = assignments && route && workKey ? await assignments.lease(route, workKey, input.recovery?.(pluginId)) : null;
-        if (route && (!lease || !assignments || !await assignments.begin(route, lease))) continue;
+        const crewRequest = plugin.manifest.crewMentions && input.crewRequest ? input.crewRequest : undefined;
+        if (crewRequest) {
+          if (crewRequestScoped.has(pluginId)) continue;
+          crewRequestScoped.add(pluginId);
+        }
+        const claim = assignments && route && workKey ? await assignments.claim(route, workKey, { input: input.recovery?.(pluginId),
+          ...(crewRequest?.addressing.quotedBotBindingId ? { owner: crewRequest.addressing.quotedBotBindingId } : {}) }) : null;
+        const lease = claim?.lease ?? null;
+        const begun = Boolean(route && lease && assignments && await assignments.begin(route, lease));
+        if (crewRequest?.addressing.mentionsCrew && input.sourceMessage) {
+          await this.recordCrewRequest(crewRequest, input.sourceMessage, scope, pluginId, workKey,
+            !route ? 'solo' : !lease ? claim?.reason ?? 'no_route' : begun ? 'acquired' : 'revalidation_failed', claim?.candidates);
+        }
+        if (route && !begun) continue;
         try {
           if (configResolution?.kind === 'invalid-config') {
             throw configResolution.error;
@@ -1273,6 +1317,10 @@ export class PluginEventDispatcher {
             ? await this.deps.services.runWithInstalledJob(pluginId, input.targetJobName, invokeHook)
             : await invokeHook();
           const actions = normalizeActions(hookResult);
+          if (crewRequest?.addressing.mentionsCrew && input.sourceMessage && actions.length === 0) {
+            // It was given a request to the crew and did nothing with it: the dropped mention this routing exists to stop.
+            await this.recordCrewRequest(crewRequest, input.sourceMessage, scope, pluginId, workKey, 'unhandled');
+          }
           if (route && assignments && actions.some(action => action.type === 'group.approveMembershipRequest')
               && !await assignments.stillAuthorized({ ...route, admission: true })) {
             throw new Error('Membership assignment or approval permission changed before dispatch.');
@@ -1294,6 +1342,9 @@ export class PluginEventDispatcher {
           if (lease) await assignments!.finish(lease, 'DONE');
         } catch (error) {
           if (lease) await assignments!.finish(lease, 'UNCERTAIN');
+          if (crewRequest?.addressing.mentionsCrew && input.sourceMessage) {
+            await this.recordCrewRequest(crewRequest, input.sourceMessage, scope, pluginId, workKey, 'failed');
+          }
           this.deps.logger.error({ error: loggableError(error), pluginId, hook: input.hookName }, 'Plugin hook failed');
           await this.deps.audit.record({
             ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
@@ -1324,6 +1375,37 @@ export class PluginEventDispatcher {
         this.dispatchDrainWaiters.clear();
       }
     }
+  }
+
+  /**
+   * Crew assistant routing diagnostics (no message text), for messages that mention the crew (a quote alone is routed to
+   * its owner, unrecorded): whether a message addressed the crew, how, which bot took it
+   * and why the others did not, and an `unhandled` routing failure when the plugin that took it did nothing.
+   */
+  private async recordCrewRequest(request: CrewRequest, message: NormalizedMessage, scope: DispatchScope, pluginId: string,
+    workKey: string | undefined, decision: string, candidates?: number): Promise<void> {
+    const details = {
+      pluginId, chatId: message.chatId, messageId: message.id, workKey, decision,
+      addressed: request.addressing.quotedBotBindingId ? 'mention+quote' : 'mention',
+      direct: request.mentionsBot,
+      mentionedBindingIds: request.addressing.mentionedBindingIds,
+      ...(request.addressing.quotedBotBindingId ? { quotedBotBindingId: request.addressing.quotedBotBindingId } : {}),
+      ...(candidates !== undefined ? { candidates } : {}),
+      ...(scope.operationalRoute ? { assignmentId: scope.operationalRoute.assignment.id } : {})
+    };
+    if (decision === 'unhandled' || decision === 'no_eligible_responder') {
+      this.deps.logger.warn(details, decision === 'unhandled' ? 'Crew request routing failure: the plugin that took it did nothing'
+        : 'Crew request has no eligible responder');
+    } else {
+      this.deps.logger.info(details, 'Crew request routed');
+    }
+    await this.deps.audit.record({
+      scopeId: scope.scopeId,
+      ...(scope.groupId ? { groupId: scope.groupId } : {}),
+      action: decision === 'unhandled' ? 'plugin.crew_request.unhandled' : 'plugin.crew_request.routed',
+      targetJson: { pluginId, chatId: message.chatId, messageId: message.id },
+      metadataJson: details
+    }).catch((error: unknown) => this.deps.logger.warn({ error: loggableError(error), pluginId }, 'Could not record crew request routing'));
   }
 
   private async resolveGroupScopes(groupWid: string): Promise<DispatchScope[]> {

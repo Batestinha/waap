@@ -37,9 +37,12 @@ function fakeDb(input: { crews?: unknown; v2?: boolean }) {
 describe('crew view of a group', () => {
   it('shows every crew bot with the profile it uses there and the plugins more than one of them runs', async () => {
     const overview = await crewChatOverview(fakeDb({ crews }) as never, { bindingId: 'giz', chatId: 'g1@g.us' });
-    expect(overview).toEqual(expect.objectContaining({ crewId: 'crew-1', distribution: 'synergetic', chatDistribution: null,
+    expect(overview).toEqual(expect.objectContaining({ crewId: 'crew-1',
       unit: { id: 'unit-walk', kind: 'COMMUNITY', name: 'Walking club', origin: 'GOVERNOR_DERIVED' },
       sharedPluginIds: ['official.event-manager'] }));
+    // Work is always shared synergetically: the overview no longer reports a distribution (legacy settings ignored).
+    expect(overview).not.toHaveProperty('distribution');
+    expect(overview).not.toHaveProperty('chatDistribution');
     expect(overview.bots).toEqual([
       expect.objectContaining({ bindingId: 'mag', name: 'MAG', standing: 'employer', acts: true,
         profile: { id: 'walk', name: 'Walking club', direct: false, derived: true }, enabledPluginIds: ['official.event-manager', 'official.onboarding'] }),
@@ -54,7 +57,6 @@ describe('crew view of a group', () => {
     const overview = await crewChatOverview(fakeDb({}) as never, { bindingId: 'mag', chatId: 'g1@g.us' });
     expect(overview.crewId).toBeNull();
     expect(overview.routeOptions).toContainEqual({ kind: 'solo', id: 'mag', name: 'MAG' });
-    expect(overview.distribution).toBe('crewOrder');
     expect(overview.bots.map((bot) => [bot.bindingId, bot.standing])).toEqual([['mag', 'solo']]);
     expect(overview.sharedPluginIds).toEqual([]);
   });

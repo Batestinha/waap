@@ -651,7 +651,7 @@ describe('PluginEventDispatcher', () => {
   });
 
   it('records an explicit group job by its original queue identity when no member can begin', async () => {
-    const lease = vi.fn(async () => null);
+    const lease = vi.fn(async () => ({ lease: null, reason: 'no_eligible_responder', candidates: 0 }));
     const onPluginJob = vi.fn();
     const route = { assignment: { id: 'duty' }, scopeId: 'unit', botProfileId: 'profile', groupId: 'group-1',
       groupWid: 'group@g.us', managementMode: 'MANAGE', candidates: [] };
@@ -659,14 +659,14 @@ describe('PluginEventDispatcher', () => {
       plugins: [plugin('target.plugin', ['plugin.job'], { onPluginJob })],
       manager: managerMock({ enabled: { 'target.plugin': true } }),
       actionExecutor: actionExecutorMock(),
-      assignments: { routes: vi.fn(async () => [route]), lease } as never
+      assignments: { routes: vi.fn(async () => [route]), claim: lease } as never
     });
     await dispatcher.dispatchPluginJob({
       pluginId: 'target.plugin', jobName: 'digest', scopeId: 'unit', groupWid: 'group@g.us', payload: { retainedInQueue: true },
       queuedJob: { id: 'job-1', bindingId: 'bot-1', timestamp: 1000 }
     });
     expect(lease).toHaveBeenCalledExactlyOnceWith(route, 'job:bot-1:job-1:1000:target.plugin',
-      { kind: 'job', jobId: 'job-1', queuedAt: 1000, pluginId: 'target.plugin' });
+      { input: { kind: 'job', jobId: 'job-1', queuedAt: 1000, pluginId: 'target.plugin' } });
     expect(onPluginJob).not.toHaveBeenCalled();
   });
 

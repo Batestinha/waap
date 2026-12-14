@@ -45,13 +45,14 @@ function db(overrides: Record<string, unknown> = {}) {
 describe('chat.serving', () => {
   it('a group: every crew and solo bot in it, members nested, departures, profiles and stored languages', async () => {
     chatOverview.mockImplementation(async (_db: unknown, { bindingId }: { bindingId: string }) => bindingId === 'desk'
-      ? { crewId: null, distribution: 'crewOrder', chatDistribution: null, unit: null,
+      ? { crewId: null, unit: null,
         bots: [bot('desk', 'Helpdesk', 'solo', { profile: { id: 'help', name: 'Helpdesk', direct: true, derived: false } })] }
-      : { crewId: 'crew-1', distribution: 'synergetic', chatDistribution: null, unit: { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', origin: 'GOVERNOR_DERIVED' },
+      : { crewId: 'crew-1', unit: { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', origin: 'GOVERNOR_DERIVED' },
         bots: [bot('mag', 'MAG', 'employer'), bot('giz', 'GIZ', 'worker', { enrollmentStatus: 'LEFT', acts: false, profile: null })] });
     const serving = await chatServing(db(), { chatId: 'sat@g.us', bindingId: 'mag' });
     expect(serving).toMatchObject({ chatId: 'sat@g.us', kind: 'group', unit: { id: 'u-walk', name: 'Walking club', rootChatId: 'root@g.us' } });
     expect(serving.crews.map(crew => [crew.key, crew.name, crew.solo])).toEqual([['crew-1', 'MAG + GIZ', false], ['desk', 'Helpdesk', true]]);
+    expect(serving.crews[0]).not.toHaveProperty('distribution');
     const [mag, giz] = serving.crews[0]!.members;
     expect(mag).toMatchObject({ present: true, acts: true, profiles: [{ id: 'walk', source: 'community', via: 'Walking club' }], language: { code: 'pt-PT', source: 'chat' } });
     expect(giz).toMatchObject({ present: false, departure: 'removed', acts: false, profiles: [], language: { code: 'en', source: 'account' } });
@@ -61,7 +62,7 @@ describe('chat.serving', () => {
   });
 
   it('a community main group is a community', async () => {
-    chatOverview.mockResolvedValue({ crewId: 'crew-1', distribution: 'crewOrder', chatDistribution: null, unit: null, bots: [bot('mag', 'MAG', 'employer')] });
+    chatOverview.mockResolvedValue({ crewId: 'crew-1', unit: null, bots: [bot('mag', 'MAG', 'employer')] });
     const serving = await chatServing(db({ groupRegistry: { findMany: vi.fn(async () => [{ runtimeBindingId: 'mag', enrollmentStatus: 'ENROLLED', whatsAppDeparture: null }]) },
       unitChat: { findUnique: vi.fn(async () => ({ origin: 'ROOT', unit: { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', rootChatId: 'root@g.us' } })) } }),
       { chatId: 'root@g.us' });

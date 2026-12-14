@@ -8,7 +8,7 @@ const { crewInbox } = await import('../src/platform/governance/units/crewInbox')
 const cell = (present: boolean, acts = present, departure: 'left' | 'removed' | 'dismantled' | null = null) =>
   ({ present, standsAside: false, acts, profile: present ? { id: 'walk', name: 'Walking club', follows: false } : null, departure });
 const chat = (chatId: string, displayName: string, extra: Partial<ConsoleChat> = {}): ConsoleChat => ({
-  chatId, displayName, origin: 'GOVERNOR_DERIVED', members: 10, cells: { mag: cell(true), giz: cell(true, false) }, distribution: null,
+  chatId, displayName, origin: 'GOVERNOR_DERIVED', members: 10, cells: { mag: cell(true), giz: cell(true, false) },
   former: false, dismantled: null, fixture: { fixture: false, reason: null, source: null }, ...extra
 });
 const person = (chatId: string, name: string, aliases: string[] = [], contexts = 1) => ({ identityId: `id-${name}`, savedBy: [], privateInboundTo: [],
@@ -18,7 +18,7 @@ const person = (chatId: string, name: string, aliases: string[] = [], contexts =
 
 function base(): CrewChats {
   return {
-    crewId: 'crew-1', distribution: 'crewOrder',
+    crewId: 'crew-1',
     bots: [{ bindingId: 'mag', name: 'MAG', standing: 'employer' }, { bindingId: 'giz', name: 'GIZ', standing: 'worker' }],
     communities: [{ id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', rootChatId: 'root@g.us', members: 40, profilesPerBot: {}, fixture: false,
       chats: [chat('root@g.us', 'Walking club', { origin: 'ROOT' }), chat('ann@g.us', 'Announcements'), chat('sat@g.us', 'Saturday walks'),

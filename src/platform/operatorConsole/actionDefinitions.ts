@@ -103,24 +103,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
   action({
-    id: 'crew.distribution.set',
-    title: 'Set how crew bots share a chat',
-    description: "Bot Profiles: when two crew bots act in one chat, crew order (employer first) or synergetic (the bot that can answer soonest). Set for the crew or one chat; clear a chat to follow the crew.",
-    domain: 'accounts',
-    commands: [],
-    mutation: 'durable',
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        crewId: { type: 'string', min: 1, required: true },
-        mode: { type: 'string', enum: [{ value: 'crewOrder', label: 'Crew order' }, { value: 'synergetic', label: 'Synergetic' }] },
-        chatId: { type: 'string' }
-      }
-    }
-  }),
-  action({
     id: 'crew.default.capture',
     title: 'Make a bot\'s setup the crew\'s starting default',
     description: "Bot Profiles: copies one crew bot's chat profiles, stand-asides and private-chat profiles as the setup new crew bots start from. Nothing changes for any bot now.",

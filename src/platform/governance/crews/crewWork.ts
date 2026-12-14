@@ -2,18 +2,15 @@ import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { parseSerializedWhatsAppMessageId } from '../../../../packages/plugin-sdk/src/message-ids';
 import type { PaceOutlookReader } from '../../transport/paceOutlook';
-import { crewRoleOf, readCrews, type Crew, type CrewDistribution, type CrewDocument } from './crewRegistry';
-
-export { CREW_DISTRIBUTIONS, type CrewDistribution } from './crewRegistry';
+import { crewRoleOf, readCrews, type Crew, type CrewDocument } from './crewRegistry';
 
 /**
  * Bot Profiles v2, two or more crew bots acting in one chat: which one does a piece of work (answers a command, handles
- * a message for a plugin). The crew chooses how, with a per-chat override:
- * - crew order: the first bot in crew order (employer first) that can do it; the next takes over when it does not
- *   claim the work in time (not running, not connected, out of pace);
- * - synergetic: the bot whose pace lets it start soonest (paceOutlook), spread evenly among equals, to cut latency.
- * Every bot ranks the candidates the same way and waits its turn; a claim row decides, so the work is done once
- * even when two bots' views differ for a moment.
+ * a message for a plugin). Work is always shared synergetically (USER 12-14: the only distribution; crew order and the
+ * per-chat overrides are gone): the bot whose WhatsApp pace lets it start soonest (paceOutlook) goes first, equals are
+ * spread evenly by a hash of the work, so every bot ranks the candidates the same way. Each waits its turn and a claim
+ * row decides, so the work is done once even when two bots' views differ for a moment. Work bound to one bot (a quoted
+ * conversation it owns) goes to that bot while it can take it.
  */
 
 /** How long a bot waits for each bot ranked before it. */
@@ -23,10 +20,6 @@ const SYNERGETIC_BUCKET_MS = 2_000;
 const CLAIM_RETENTION_MS = 24 * 60 * 60_000;
 const CLEANUP_EVERY_MS = 10 * 60_000;
 const CREWS_CACHE_MS = 30_000;
-
-export function crewDistributionFor(crew: Pick<Crew, 'distribution' | 'chatDistribution'>, chatId: string): CrewDistribution {
-  return crew.chatDistribution?.[chatId] ?? crew.distribution ?? 'crewOrder';
-}
 
 export function crewMembers(crew: Pick<Crew, 'employerBindingId' | 'workers'>): string[] {
   return [crew.employerBindingId, ...crew.workers.map((worker) => worker.bindingId)];
@@ -42,20 +35,29 @@ function rendezvous(workKey: string, bindingId: string): string {
   return createHash('sha256').update(`${workKey}\u0000${bindingId}`).digest('hex');
 }
 
-/** The order the eligible bots try the work in. */
+/**
+ * The order the eligible bots try the work in (synergetic): bots the caller prefers first, then the soonest start (within
+ * SYNERGETIC_BUCKET_MS counts as equal), then a hash of the work and the bot, the deterministic tie-break every bot
+ * computes alike. A bot with no known start counts as starting now.
+ */
 export function rankCrewBots(input: {
   members: readonly string[];
   eligible: ReadonlySet<string>;
-  mode: CrewDistribution;
   workKey: string;
-  /** synergetic: when each bot could start (ms since epoch). */
+  /** When each bot could start (ms since epoch). */
   startAt?: ReadonlyMap<string, number> | undefined;
+  /** Bots that go before the others (operational routes: their own profile serves the work and they can start soon). */
+  preferred?: ReadonlySet<string> | undefined;
   now: number;
 }): string[] {
   const eligible = input.members.filter((member) => input.eligible.has(member));
-  if (input.mode === 'crewOrder') return eligible;
-  const bucket = (bindingId: string) => Math.floor(Math.max(0, (input.startAt?.get(bindingId) ?? input.now) - input.now) / SYNERGETIC_BUCKET_MS);
-  return [...eligible].sort((left, right) => bucket(left) - bucket(right)
+  const bucket = (bindingId: string) => {
+    const start = input.startAt?.get(bindingId) ?? input.now;
+    return Number.isFinite(start) ? Math.floor(Math.max(0, start - input.now) / SYNERGETIC_BUCKET_MS) : Number.POSITIVE_INFINITY;
+  };
+  const preferred = (bindingId: string) => Number(input.preferred?.has(bindingId) ?? false);
+  return [...eligible].sort((left, right) => preferred(right) - preferred(left)
+    || (bucket(left) - bucket(right) || 0)
     || rendezvous(input.workKey, left).localeCompare(rendezvous(input.workKey, right)));
 }
 
@@ -66,7 +68,9 @@ export interface CrewWorkInput {
   workKey: string;
   /** Only bots whose profile in the chat enables this plugin can do the work; omitted for core work. */
   pluginId?: string | undefined;
-  /** synergetic: the kind of pace the work spends. */
+  /** The crew bot the work belongs to (it sent the message quoted), which takes it while it is eligible. */
+  ownerBindingId?: string | undefined;
+  /** The kind of pace the work spends. */
   paceClass?: Parameters<PaceOutlookReader>[1] | undefined;
 }
 
@@ -106,7 +110,7 @@ export class CrewWorkArbiter {
 
   async decide(input: CrewWorkInput): Promise<CrewWorkDecision> {
     const [decision] = await this.decideMany({ chatId: input.chatId, paceClass: input.paceClass,
-      items: [{ workKey: input.workKey, pluginId: input.pluginId }] });
+      items: [{ workKey: input.workKey, pluginId: input.pluginId, ownerBindingId: input.ownerBindingId }] });
     return decision!;
   }
 
@@ -114,7 +118,7 @@ export class CrewWorkArbiter {
   async decideMany(input: {
     chatId: string;
     paceClass?: CrewWorkInput['paceClass'];
-    items: ReadonlyArray<{ workKey: string; pluginId?: string | undefined }>;
+    items: ReadonlyArray<{ workKey: string; pluginId?: string | undefined; ownerBindingId?: string | undefined }>;
   }): Promise<CrewWorkDecision[]> {
     const solo = input.items.map((): CrewWorkDecision => 'solo');
     if (!input.items.length) return solo;
@@ -141,10 +145,9 @@ export class CrewWorkArbiter {
       const theirs = acting.length > 0 && !acting.some((row) => row.runtimeBindingId === this.runtimeBindingId);
       return input.items.map((item) => theirs && acting.some((row) => enables(row, item.pluginId)) ? 'theirs' : 'solo');
     }
-    const mode = crewDistributionFor(role.crew, input.chatId);
     const now = this.now();
     let startAt: Map<string, number> | undefined;
-    if (mode === 'synergetic' && this.deps.paceOutlook) {
+    if (this.deps.paceOutlook) {
       const outlook = this.deps.paceOutlook;
       startAt = new Map(await Promise.all(acting.map(async (row) => [row.runtimeBindingId,
         await outlook(row.binding.whatsAppAccountId, input.paceClass ?? 'groupMessage', 1, now)
@@ -154,7 +157,11 @@ export class CrewWorkArbiter {
       const eligible = new Set(acting.filter((row) => enables(row, item.pluginId)).map((row) => row.runtimeBindingId));
       if (!eligible.has(this.runtimeBindingId)) return eligible.size ? 'theirs' : 'solo';
       if (eligible.size === 1) return 'solo';
-      const ranked = rankCrewBots({ members, eligible, mode, workKey: item.workKey, startAt, now });
+      // A conversation a crew bot owns (a quoted reply of its own) stays with it while it can take it.
+      if (item.ownerBindingId && eligible.has(item.ownerBindingId)) {
+        return item.ownerBindingId === this.runtimeBindingId && await this.claim(role.crew.id, item.workKey, 0) ? 'mine' : 'theirs';
+      }
+      const ranked = rankCrewBots({ members, eligible, workKey: item.workKey, startAt, now });
       return await this.claim(role.crew.id, item.workKey, ranked.indexOf(this.runtimeBindingId)) ? 'mine' : 'theirs';
     }));
   }

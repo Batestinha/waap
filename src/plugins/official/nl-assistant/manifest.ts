@@ -106,6 +106,8 @@ export const assistantManifest: PluginManifest = {
     allowScopeMembersConfigPath: 'access.allowScopeMemberMentions'
   }],
   eventSubscriptions: ['message', 'plugin.job'],
+  // 12-14: a mention of any crew bot in the group asks the crew's assistant; one crew bot answers.
+  crewMentions: true,
   requiredPermissions: ['plugin.configure', 'assistant.allowed'],
   requiredBotCapabilities: [],
   configSchema: assistantConfigSchema,

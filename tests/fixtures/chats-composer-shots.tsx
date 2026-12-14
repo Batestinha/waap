@@ -99,7 +99,7 @@ function serving(body: any): ChatServing {
   const helpdesk = { key: 'desk', crewId: null, name: 'Helpdesk', solo: true, members: [{ bindingId: 'desk', name: 'Helpdesk', standing: 'solo' as const, present: true, acts: true, standsAside: false,
     profiles: [profile('p-help', 'Helpdesk', personal ? 'private' : 'direct')], language: { code: 'en', source: 'account' as const } }] };
   if (personal) return { chatId: body.chatId, kind: 'person', identityId: 'ana', fixture: { fixture: false, reason: null, source: null }, crews: [
-    { key: 'crew-1', crewId: 'crew-1', name: 'Mara + Gil', solo: false, distribution: 'crewOrder', members: [
+    { key: 'crew-1', crewId: 'crew-1', name: 'Mara + Gil', solo: false, members: [
       { bindingId: 'mara', name: 'Mara', standing: 'employer', present: true, acts: true, standsAside: false, language: { code: 'pt', source: 'person' },
         profiles: [profile('p-walk', 'Walking club', 'community', 'Walking club'), profile('p-trail', 'Trail runners', 'community', 'Walking club'), profile('p-book', 'Book club', 'group', 'Book club')],
         choices: [{ pluginId: 'official.event-manager', label: 'Walking club · Trail runners', expiresAt: '2026-12-12T12:40:00Z' }] },
@@ -109,7 +109,7 @@ function serving(body: any): ChatServing {
     unit: chat?.unitId === 'u-test' || chat?.parentId === 'test-root@g.us' ? { id: 'u-test', kind: 'COMMUNITY', name: 'Test community B', origin: 'ROOT', rootChatId: 'test-root@g.us' }
       : { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', origin: chat?.kind === 'community' ? 'ROOT' : 'GOVERNOR_DERIVED', rootChatId: 'walk-root@g.us' },
     fixture: chat?.fixture ? { fixture: true, reason: 'marked', source: 'operator' } : { fixture: false, reason: null, source: null },
-    crews: [{ key: 'crew-1', crewId: 'crew-1', name: 'Mara + Gil', solo: false, distribution: 'synergetic', members: [
+    crews: [{ key: 'crew-1', crewId: 'crew-1', name: 'Mara + Gil', solo: false, members: [
       { bindingId: 'mara', name: 'Mara', standing: 'employer', present: true, acts: true, standsAside: false, language: { code: 'pt', source: 'profile' },
         profiles: [profile('p-walk', 'Walking club', 'community')] },
       { bindingId: 'gil', name: 'Gil', standing: 'worker', present: true, acts: body.chatId !== 'walk-trail@g.us', standsAside: body.chatId === 'walk-trail@g.us', language: { code: 'pt', source: 'profile' },

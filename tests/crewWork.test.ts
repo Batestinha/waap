@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CrewWorkArbiter, crewMessageWorkKey, rankCrewBots, crewDistributionFor } from '../src/platform/governance/crews/crewWork';
+import { CrewWorkArbiter, crewMessageWorkKey, rankCrewBots } from '../src/platform/governance/crews/crewWork';
 import { CREWS_SETTING_KEY, CrewRegistry, parseCrewDocument } from '../src/platform/governance/crews/crewRegistry';
 
 const crewDocument = (extra: Record<string, unknown> = {}) => ({
@@ -42,18 +42,27 @@ const both = (plugins: string[] = ['events']): Acting[] => [
   { bindingId: 'giz', accountId: 'acc-giz', plugins }
 ];
 
-describe('crew work distribution', () => {
-  it('ranks in crew order, or by pace with an even spread among equally quick bots', () => {
+describe('crew work distribution (synergetic, the only policy)', () => {
+  it('ranks by pace with an even, deterministic spread among equally quick bots', () => {
     const members = ['mag', 'giz', 'third'];
     const eligible = new Set(['giz', 'third', 'mag']);
-    expect(rankCrewBots({ members, eligible, mode: 'crewOrder', workKey: 'w', now: 0 })).toEqual(['mag', 'giz', 'third']);
     const startAt = new Map([['mag', 30_000], ['giz', 500], ['third', 1_000]]);
-    const ranked = rankCrewBots({ members, eligible, mode: 'synergetic', workKey: 'w', startAt, now: 0 });
+    const ranked = rankCrewBots({ members, eligible, workKey: 'w', startAt, now: 0 });
     expect(ranked[2]).toBe('mag');
     expect(new Set(ranked.slice(0, 2))).toEqual(new Set(['giz', 'third']));
+    // Every bot computes the same order for the same work, whatever order it lists the members in.
+    expect(rankCrewBots({ members: ['third', 'mag', 'giz'], eligible, workKey: 'w', startAt, now: 0 })).toEqual(ranked);
     const firsts = new Set(Array.from({ length: 40 }, (_, index) =>
-      rankCrewBots({ members, eligible: new Set(['giz', 'third']), mode: 'synergetic', workKey: `w${index}`, startAt, now: 0 })[0]));
+      rankCrewBots({ members, eligible: new Set(['giz', 'third']), workKey: `w${index}`, startAt, now: 0 })[0]));
     expect(firsts).toEqual(new Set(['giz', 'third']));
+  });
+
+  it('puts preferred bots first and bots that cannot start (no pace answer) last', () => {
+    const members = ['mag', 'giz'];
+    const eligible = new Set(members);
+    expect(rankCrewBots({ members, eligible, workKey: 'w', startAt: new Map([['mag', Infinity], ['giz', 0]]), now: 0 })).toEqual(['giz', 'mag']);
+    expect(rankCrewBots({ members, eligible, workKey: 'w', startAt: new Map([['mag', 0], ['giz', 0]]), preferred: new Set(['giz']), now: 0 })[0]).toBe('giz');
+    expect(rankCrewBots({ members, eligible, workKey: 'w', startAt: new Map([['mag', 0], ['giz', 0]]), preferred: new Set(['mag']), now: 0 })[0]).toBe('mag');
   });
 
   it('keys a message by its chat and WhatsApp id, the same for every bot that received it', () => {
@@ -67,13 +76,15 @@ describe('crew work distribution', () => {
     expect(await setup({ acting: [both()[0]!] }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('solo');
   });
 
-  it('in crew order the employer claims at once and the worker, after its turn, leaves it', async () => {
+  it('with equal pace the bot ranked first claims at once and the other, after its turn, leaves it', async () => {
     const { arbiter, sleep, claims } = setup({ acting: both() });
-    expect(await arbiter('mag').decide({ chatId: 'g', workKey: 'w', pluginId: 'events' })).toBe('mine');
+    const first = rankCrewBots({ members: ['mag', 'giz'], eligible: new Set(['mag', 'giz']), workKey: 'w', now: 0 })[0]!;
+    const second = first === 'mag' ? 'giz' : 'mag';
+    expect(await arbiter(first).decide({ chatId: 'g', workKey: 'w', pluginId: 'events' })).toBe('mine');
     expect(sleep).not.toHaveBeenCalled();
-    expect(await arbiter('giz').decide({ chatId: 'g', workKey: 'w', pluginId: 'events' })).toBe('theirs');
+    expect(await arbiter(second).decide({ chatId: 'g', workKey: 'w', pluginId: 'events' })).toBe('theirs');
     expect(sleep).toHaveBeenCalledWith(4_000);
-    expect(claims.get('crew-1:w')).toBe('mag');
+    expect(claims.get('crew-1:w')).toBe(first);
   });
 
   it('lets the next bot take the work when the first one never claims it', async () => {
@@ -90,27 +101,48 @@ describe('crew work distribution', () => {
       .toEqual(['theirs', 'solo']);
   });
 
-  it('in synergetic mode the bot that can start soonest goes first', async () => {
-    const document = crewDocument({ chatDistribution: { g: 'synergetic' } });
-    const { arbiter, sleep } = setup({ acting: both(), document, outlook: { 'acc-mag': 60_000, 'acc-giz': 0 } });
+  it('the bot that can start soonest goes first, even the employer\'s worker', async () => {
+    const { arbiter, sleep } = setup({ acting: both(), outlook: { 'acc-mag': 60_000, 'acc-giz': 0 } });
     expect(await arbiter('giz').decide({ chatId: 'g', workKey: 'w' })).toBe('mine');
     expect(sleep).not.toHaveBeenCalled();
     expect(await arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('theirs');
     expect(await arbiter('mag').decide({ chatId: 'other', workKey: 'w2' })).toBe('mine');
   });
-});
 
-describe('crew distribution setting', () => {
-  it('keeps the crew mode and per-chat overrides in the crew document and drops unknown modes', () => {
-    const parsed = parseCrewDocument(crewDocument({ distribution: 'synergetic', chatDistribution: { a: 'crewOrder', b: 'chaos' } }));
-    expect(parsed.crews[0]).toEqual(expect.objectContaining({ distribution: 'synergetic', chatDistribution: { a: 'crewOrder' } }));
-    expect(crewDistributionFor(parsed.crews[0]!, 'a')).toBe('crewOrder');
-    expect(crewDistributionFor(parsed.crews[0]!, 'z')).toBe('synergetic');
-    expect(crewDistributionFor(parseCrewDocument(crewDocument()).crews[0]!, 'z')).toBe('crewOrder');
+  it('keeps work a crew bot owns (a quoted conversation of its own) with it, without waiting', async () => {
+    const { arbiter, sleep, claims } = setup({ acting: both(), outlook: { 'acc-mag': 60_000, 'acc-giz': 0 } });
+    expect(await arbiter('giz').decide({ chatId: 'g', workKey: 'q', ownerBindingId: 'mag' })).toBe('theirs');
+    expect(await arbiter('mag').decide({ chatId: 'g', workKey: 'q', ownerBindingId: 'mag' })).toBe('mine');
+    expect(sleep).not.toHaveBeenCalled();
+    expect(claims.get('crew-1:q')).toBe('mag');
+    // An owner that cannot take it (not acting here) leaves the work to be shared as usual.
+    const alone = setup({ acting: [both()[1]!, { bindingId: 'third', accountId: 'acc-3', plugins: ['events'] }],
+      document: crewDocument({ workers: [{ bindingId: 'giz', duties: [], addedAt: '', addedBy: 'op' }, { bindingId: 'third', duties: [], addedAt: '', addedBy: 'op' }] }) });
+    const decisions = await Promise.all(['giz', 'third'].map((id) => alone.arbiter(id).decide({ chatId: 'g', workKey: 'q', ownerBindingId: 'mag' })));
+    expect(decisions.filter((decision) => decision === 'mine')).toHaveLength(1);
   });
 
-  it('sets and clears modes through the registry', async () => {
-    let stored: unknown = crewDocument();
+  it('ignores a legacy crew-order setting: work is shared synergetically', async () => {
+    const document = crewDocument({ distribution: 'crewOrder', chatDistribution: { g: 'crewOrder' } });
+    const { arbiter } = setup({ acting: both(), document, outlook: { 'acc-mag': 60_000, 'acc-giz': 0 } });
+    expect(await arbiter('giz').decide({ chatId: 'g', workKey: 'w' })).toBe('mine');
+    expect(await arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('theirs');
+  });
+});
+
+describe('legacy crew distribution properties', () => {
+  it('reads crews that still carry distribution settings and leaves the settings out', () => {
+    const parsed = parseCrewDocument(crewDocument({ distribution: 'synergetic', chatDistribution: { a: 'crewOrder', b: 'chaos' } }));
+    expect(parsed.crews[0]).not.toHaveProperty('distribution');
+    expect(parsed.crews[0]).not.toHaveProperty('chatDistribution');
+    expect(parsed.crews[0]!.workers.map((worker) => worker.bindingId)).toEqual(['giz']);
+  });
+
+  it('drops them on the next crew write and keeps everything else', async () => {
+    const sharedData = { since: '2026-12-12T00:00:00Z', by: 'op', admissionReceipt: 'r', admissions: { unit: ['mag', 'giz'] } };
+    const legacy = crewDocument({ distribution: 'crewOrder', chatDistribution: { 'g@g.us': 'synergetic' }, sharedData,
+      startingDefault: { chats: [{ chatId: 'g@g.us', botProfileId: 'p1' }], people: [], capturedAt: 'x', capturedBy: 'op', capturedFrom: 'mag' } });
+    let stored: unknown = legacy;
     const tx = {
       botSetting: {
         findUnique: vi.fn(async () => ({ valueJson: stored })),
@@ -119,14 +151,14 @@ describe('crew distribution setting', () => {
       $executeRaw: vi.fn(async () => 0)
     };
     const db = { ...tx, $transaction: vi.fn(async (run: (client: typeof tx) => Promise<unknown>) => run(tx)) };
-    const audit = { record: vi.fn(async () => undefined) };
-    const registry = new CrewRegistry(db as never, audit as never);
-    await registry.setDistribution({ crewId: 'crew-1', mode: 'synergetic', actor: 'op' });
-    await registry.setDistribution({ crewId: 'crew-1', mode: 'crewOrder', chatId: 'g@g.us', actor: 'op' });
-    expect(parseCrewDocument(stored).crews[0]).toEqual(expect.objectContaining({ distribution: 'synergetic', chatDistribution: { 'g@g.us': 'crewOrder' } }));
-    await registry.setDistribution({ crewId: 'crew-1', mode: null, chatId: 'g@g.us', actor: 'op' });
-    expect(parseCrewDocument(stored).crews[0]!.chatDistribution).toBeUndefined();
-    expect(() => registry.setDistribution({ crewId: 'crew-1', mode: null, actor: 'op' })).toThrow('Only a chat override');
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'runtime.crew.distribution_changed' }));
+    const registry = new CrewRegistry(db as never, { record: vi.fn(async () => undefined) } as never);
+    expect('setDistribution' in registry).toBe(false);
+    await registry.setDuties({ crewId: 'crew-1', workerBindingId: 'giz', duties: ['standby', 'privateMessages'], actor: 'op' });
+    const crew = (stored as { crews: Array<Record<string, unknown>> }).crews[0]!;
+    expect(crew).not.toHaveProperty('distribution');
+    expect(crew).not.toHaveProperty('chatDistribution');
+    expect(crew).toEqual(expect.objectContaining({ id: 'crew-1', employerBindingId: 'mag', sharedData }));
+    expect(crew.startingDefault).toEqual(expect.objectContaining({ chats: [{ chatId: 'g@g.us', botProfileId: 'p1' }] }));
+    expect(crew.workers).toEqual([expect.objectContaining({ bindingId: 'giz', duties: ['standby', 'privateMessages'] })]);
   });
 });

@@ -42,7 +42,7 @@ Object.assign(fixtures,{
   provider:{provider:'local',productLabel:'WABP'},
   detail: { name: 'Club profile', pluginInstances: [{ pluginId: 'sample0', enabled: true }],
     summary: '2 upcoming', rows: [{ label: 'Next event', value: 'Riverside walk · 20 Dec · 10:00' }] },
-  'chat.crew.overview':{result:{crewId:'demo',assignments:[],routeOptions:[],sharedPluginIds:[],distribution:'crewOrder',
+  'chat.crew.overview':{result:{crewId:'demo',assignments:[],routeOptions:[],sharedPluginIds:[],
     bots:fixtures['crew.inbox'].result.bots.map(bot=>({...bot,enrollmentStatus:'ACTIVE',profile:{id:'club',name:'Club profile',direct:true},acts:true,enabledPluginIds:[]}))}},
   'crew.chats':{result:{bots:fixtures['crew.inbox'].result.bots,communities:[],groups:[],people:{rows:[],total:0}}},
   'transfer-units':fixtures.list,'scope.transfer.overview':{result:{scope:fixtures.detail,ownerBindings:[employer],candidates:[member],plan:null,queuedJobs:null,transfers:[]}},

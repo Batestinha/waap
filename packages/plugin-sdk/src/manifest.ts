@@ -390,6 +390,14 @@ export interface PluginManifest {
   integrations?: PluginIntegration[] | undefined;
   databases?: PluginDatabaseManifest[] | undefined;
   crewCollection?: boolean | undefined;
+  /**
+   * Core API 0.3.97: a mention of any bot of the crew serving a group is a request to the crew, and one crew bot
+   * handles it. The plugin's message events then carry `mentionsCrew` and `crewMentionIdentityIds`; work on a message
+   * that quotes a crew bot's own message stays with that bot while it can take it. A plugin that opts in acts on (or
+   * records an outcome for) every crew-addressed message it is given: one that returns nothing counts as a routing
+   * failure in the host's diagnostics.
+   */
+  crewMentions?: boolean | undefined;
   ownedData?: PluginOwnedDataDeclaration[] | undefined;
   package?: PluginPackageMetadata | undefined;
   dataVersion?: string | undefined;
