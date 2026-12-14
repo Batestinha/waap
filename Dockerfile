@@ -1,5 +1,5 @@
-# golang:1.26.11-bookworm
-FROM docker.io/library/golang@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS whatsmeow-daemon
+# golang:1.26.12-bookworm
+FROM docker.io/library/golang@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS whatsmeow-daemon
 
 WORKDIR /src
 ENV GOMAXPROCS=2 GOFLAGS=-p=2 GOTOOLCHAIN=local
@@ -30,11 +30,11 @@ RUN mkdir -p /out/compatibility \
   && CGO_ENABLED=0 go test -c -trimpath -ldflags='-s -w' -o /out/compatibility/daemon.test ./internal/daemon \
   && (cd internal/third_party/whatsmeow && CGO_ENABLED=0 go test -c -trimpath -ldflags='-s -w' -o /out/compatibility/vendor.test .)
 
-# docker:29.10.1-cli
-FROM docker.io/library/docker@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
+# docker:29.10.2-cli
+FROM docker.io/library/docker@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS docker-cli
 
-# node:22.23.5-bookworm-slim
-FROM docker.io/library/node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS app
+# node:22.24.0-bookworm-slim
+FROM docker.io/library/node@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS app
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     WA_BOT_CONTAINER_RUNTIME=docker \
@@ -59,17 +59,17 @@ RUN set -eux; \
   architecture="$(dpkg --print-architecture)"; \
   case "$architecture" in amd64|arm64) ;; *) echo "Unsupported production architecture: $architecture" >&2; exit 1 ;; esac; \
   printf '%s\n' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261203T000000Z bookworm main' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261203T000000Z bookworm-updates main' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261203T000000Z bookworm-security main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261213T000000Z bookworm main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261213T000000Z bookworm-updates main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261213T000000Z bookworm-security main' \
     > /etc/apt/sources.list; \
   rm -f /etc/apt/sources.list.d/*; \
   apt-get update; \
   apt-get -y --no-install-recommends --with-new-pkgs --no-remove upgrade; \
   apt-get install -y --no-install-recommends \
     ca-certificates=20250419~deb12u2 \
-    chromium=156.0.8078.114-1~deb12u1 \
-    dbus-daemon=1.14.10-1~deb12u1 \
+    chromium=156.0.8078.149-1~deb12u1 \
+    dbus-daemon=1.14.10-1~deb12u2 \
     dumb-init=1.2.5-2 \
     ffmpeg=7:5.1.9-0+deb12u1 \
     gir1.2-gst-plugins-bad-1.0=1.22.0-4+deb12u8 \
