@@ -31,8 +31,9 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
       try {
         if (!await enabled(provider.pluginId, unit.id)) continue;
         const groups = await db.groupRegistry.findMany({
-          where: { runtimeBindingId, chatId: { in: unit.chats.map(link => link.chatId) }, standsAside: false, enrollmentStatus: 'ENROLLED' },
-          select: { chatId: true, participantSyncStatus: true, participantsSyncedAt: true,
+          // Retired subgroups (the bot left) stay in the unit's archive; their sharing is the provider's to decide (12-14).
+          where: { runtimeBindingId, chatId: { in: unit.chats.map(link => link.chatId) }, standsAside: false, enrollmentStatus: { in: ['ENROLLED', 'LEFT'] } },
+          select: { chatId: true, enrollmentStatus: true, participantSyncStatus: true, participantsSyncedAt: true,
             communityMetadata: { select: { isHidden: true, visibilityObservedAt: true } },
             accessRecords: { where: membership, select: { id: true }, take: 1 },
             chatProfiles: { select: { botProfileId: true, directlyAttached: true } } }
@@ -46,6 +47,9 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
           const links = direct.length ? direct : group.chatProfiles;
           if (links.length !== 1 || !profiles.has(links[0]!.botProfileId)) return [];
           const visibility = group.communityMetadata;
+          // A retired subgroup can't be observed any more: unless it was last seen hidden, it counts as visible (USER 12-14,
+          // as before 12-13), and nobody is a verified member of it.
+          if (group.enrollmentStatus === 'LEFT') return [{ chatId: group.chatId, member: false, hidden: visibility?.isHidden === true }];
           const hidden = visibility?.isHidden === true
             ? true
             : visibility?.isHidden === false && visibility.visibilityObservedAt ? false : null;
