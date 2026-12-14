@@ -87,6 +87,9 @@ export class ChatArchiveWebService {
     currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<readonly string[]>) | undefined;
     /** Recorded confinements: a confined viewer reaches only the allowed groups of the confined scopes. */
     confinements?: ChatReadConfinementSource | undefined;
+    /** The retired-subgroups provider (host contract): which of these former chats are retired subgroups of their former community. */
+    retiredSubgroups?: ((scopeId: string, groups: Array<{ chatId: string; parentId: string; formerParentChatId: string | null;
+      formerUnitId: string | null; formerRelationOwner: string | null; dismantledAt: string }>) => Promise<Array<{ chatId: string; formerParentId: string }>>) | undefined;
     installationId?: string | undefined;
     allowLegacyV1?: boolean | undefined;
   }) {
@@ -447,15 +450,29 @@ export class ChatArchiveWebService {
   }
 
   /** Resolve sensitive messages once per binding, then build each query from its own authorized windows. */
-  /** The unit's community chat on this bot, when the unit is a community. */
-  private async unitCommunityRoot(scopeId: string): Promise<string | undefined> {
-    const chats = await this.options.db.unitChat.findMany({ where: { unitId: scopeId }, select: { chatId: true } });
-    if (!chats.length) return undefined;
-    const root = await this.options.db.groupRegistry.findFirst({
-      where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: chats.map(chat => chat.chatId) }, communityMetadata: { is: { isCommunity: true } } },
-      select: { chatId: true }
+  /** Former parents of retired chats, as the retired-subgroups provider confirms them. Nothing when there is none, or it fails. */
+  private async retiredSubgroups(scopeId: string, chatIds: string[]): Promise<Map<string, string>> {
+    const ask = this.options.retiredSubgroups;
+    if (!ask || !chatIds.length) return new Map();
+    const facts = await this.options.db.dismantledChat.findMany({ where: { chatId: { in: [...new Set(chatIds)] } },
+      select: { chatId: true, formerParentChatId: true, formerUnitId: true, formerRelationOwner: true, dismantledAt: true } });
+    const unitIds = [...new Set(facts.flatMap(fact => fact.formerUnitId ?? []))];
+    const roots = new Map((unitIds.length ? await this.options.db.unit.findMany({ where: { id: { in: unitIds }, kind: 'COMMUNITY' },
+      select: { id: true, rootChatId: true } }) : []).map(unit => [unit.id, unit.rootChatId]));
+    const groups = facts.flatMap(fact => {
+      const parentId = fact.formerParentChatId ?? roots.get(fact.formerUnitId ?? '');
+      return parentId && parentId !== fact.chatId ? [{ ...fact, parentId, dismantledAt: fact.dismantledAt.toISOString() }] : [];
     });
-    return root?.chatId;
+    const confirmed = new Map<string, string>();
+    for (let start = 0; start < groups.length; start += 200) {
+      const batch = groups.slice(start, start + 200);
+      const asked = new Map(batch.map(group => [group.chatId, group.parentId]));
+      const answer = await ask(scopeId, batch).catch(() => []);
+      for (const relation of Array.isArray(answer) ? answer : []) {
+        if (asked.get(relation.chatId) === relation.formerParentId) confirmed.set(relation.chatId, relation.formerParentId);
+      }
+    }
+    return confirmed;
   }
 
   private async archivePredicateBuilder(windows: Window[], now: Date) {
@@ -502,21 +519,16 @@ export class ChatArchiveWebService {
     const buildPredicate = await this.archivePredicateBuilder(candidateWindows, now);
     // Only communities referenced by already-authorized chats contribute labels.
     // Structural IDs cannot be used as archive chat IDs or authorize siblings.
-    // USER 12-14: retired chats nest like the operator's Chats list. A former chat sits under the community it left
-    // (WABP records that parent when the chat is dismantled); any other retired chat with history in this unit sits under
-    // the unit's own community. Labels only: the windows above decide what is read.
-    const retiredIds = new Set(candidates.filter(item => item.retired).map(item => item.chat.id));
-    const retiredChatIds = [...new Set(candidates.filter(item => item.retired).map(item => item.chat.chatId))];
-    const formerParents = new Map(!personal && retiredChatIds.length ? (await this.options.db.dismantledChat.findMany({
-      where: { chatId: { in: retiredChatIds }, formerParentChatId: { not: null } }, select: { chatId: true, formerParentChatId: true }
-    })).map(row => [row.chatId, row.formerParentChatId!] as const) : []);
-    const unitRoot = !personal && retiredChatIds.length && 'scopeId' in request.selection
-      ? await this.unitCommunityRoot(request.selection.scopeId) : undefined;
+    // A retired chat that left a community nests under it only where the plugin providing retired subgroups (Community
+    // Governor) says it is one of them (USER 12-14: governance behaviour, not the archive's own). Labels only: the windows
+    // above decide what is read.
+    const retiredSubgroups = !personal && 'scopeId' in request.selection
+      ? await this.retiredSubgroups(request.selection.scopeId, candidates.filter(item => item.retired).map(item => item.chat.chatId))
+      : new Map<string, string>();
     const parentFor = (chat: typeof records[number]) => chat.group?.communityMetadata?.isCommunity
       ? chat.chatId : chat.group?.communityMetadata?.linkedParentChatId
-        ?? formerParents.get(chat.chatId)
-        ?? windows.find(window => window.chatId === chat.chatId)?.linkedParentChatId
-        ?? (retiredIds.has(chat.id) && unitRoot !== chat.chatId ? unitRoot : undefined);
+        ?? retiredSubgroups.get(chat.chatId)
+        ?? windows.find(window => window.chatId === chat.chatId)?.linkedParentChatId;
     const parentIds = [...new Set(candidates.map(({ chat }) => parentFor(chat)).filter((id): id is string => Boolean(id)))];
     const parents = parentIds.length ? await this.options.db.groupRegistry.findMany({
       where: { runtimeBindingId: this.options.runtimeBindingId, chatId: { in: parentIds } },

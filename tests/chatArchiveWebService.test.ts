@@ -14,14 +14,15 @@ function harness(
     groups?: Array<Record<string, unknown>>;
     now?: Date;
     confinements?: AccessConfinement[];
+    retiredSubgroups?: (scopeId: string, groups: Array<{ chatId: string; parentId: string }>) => Promise<Array<{ chatId: string; formerParentId: string }>>;
   } = {}
 ) {
   const db = {
     unitChat: { findMany: vi.fn().mockResolvedValue([]) },
-    dismantledChat: { findMany: vi.fn(async () => [] as Array<{ chatId: string; formerParentChatId: string | null }>) },
+    dismantledChat: { findMany: vi.fn(async () => [] as Array<Record<string, unknown>>) },
     federatedSubjectLink: { findFirst: vi.fn(async () => actor as typeof actor | null), findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
-    unit: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community', chats: [{ chatId: 'serving@g.us' }] }]) },
+    unit: { findMany: vi.fn(async (_args?: unknown) => [{ id: 'scope', name: 'Community', chats: [{ chatId: 'serving@g.us' }] }] as Array<Record<string, unknown>>) },
     waChatArchiveScopeLink: { findMany: vi.fn(async () => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
     groupRegistry: { findFirst: vi.fn(async () => null as { chatId: string } | null), findMany: vi.fn(async (args: { select?: { chatProfiles?: unknown } }) => args.select?.chatProfiles ? [{ chatId: 'serving@g.us', chatProfiles: [{ botProfile: { pluginInstances: [{ id: 'enabled' }] } }] }] : access.groups ?? []) },
     waChat: { findMany: vi.fn(async () => [] as Array<Record<string, unknown>>), findFirst: vi.fn(async () => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null })) },
@@ -41,7 +42,7 @@ function harness(
   const service = new ChatArchiveWebService({
     externalAccess: async () => true,
     memberReader: async () => new Set(access.readable ?? (access.windows ?? [{chatId:'retired@g.us'}]).map(row => String(row.chatId))),
-    allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}) });
+    allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}), ...(access.retiredSubgroups ? { retiredSubgroups: access.retiredSubgroups } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
@@ -94,29 +95,47 @@ describe('archive web service authorization', () => {
     expect(db.groupRegistry.findMany.mock.calls.map(call => call[0])).toEqual(expect.arrayContaining([expect.objectContaining({ where: { runtimeBindingId: 'runtime', chatId: { in: ['community@g.us'] } } })]));
   });
 
-  it('nests retired chats under the community they left, or the unit\'s community, as the Chats list does (USER 12-14)', async () => {
-    const { db, service } = harness(undefined, { windows: [
-      { chatId: 'event@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: new Date('2026-10-01T00:00:00Z') },
-      { chatId: 'old@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') },
-      { chatId: 'live@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: null }
-    ], groups: [{ chatId: 'community@g.us', displayName: 'Neighbours' }] });
-    db.waChat.findMany.mockResolvedValue(['event', 'old', 'live'].map(id => ({ id, chatId: `${id}@g.us`, runtimeBindingId: 'runtime',
-      context: 'GROUP', displayName: id, group: { displayName: id, enrollmentStatus: id === 'live' ? 'ENROLLED' : 'LEFT', communityMetadata: null } })));
-    db.waMessageSearchDocument.groupBy.mockResolvedValue(['event', 'old', 'live'].map(id => ({ chatId: `${id}@g.us`, _count: { _all: 1 },
-      _min: { timestamp: new Date('2026-08-01') }, _max: { timestamp: new Date('2026-08-02') } })) as never);
-    // The event group was dismantled out of the community; the old group left without a record; the unit is a community.
-    db.dismantledChat.findMany.mockResolvedValue([{ chatId: 'event@g.us', formerParentChatId: 'community@g.us' }]);
-    db.unitChat.findMany.mockResolvedValue([{ chatId: 'community@g.us' }, { chatId: 'live@g.us' }]);
-    db.groupRegistry.findFirst.mockResolvedValue({ chatId: 'community@g.us' });
-    const result = await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
-    const items = (result as { body: { items: Array<{ id: string; retired: boolean; community?: { title: string } }> } }).body.items;
-    const byId = new Map(items.map(item => [item.id, item]));
-    expect(byId.get('event')).toMatchObject({ retired: true, community: { title: 'Neighbours' } });
-    expect(byId.get('old')).toMatchObject({ retired: true, community: { title: 'Neighbours' } });
-    // A live chat without a community stays where it is.
-    expect(byId.get('live')?.retired).toBe(false);
-    expect(byId.get('live')?.community).toBeUndefined();
-    expect(db.dismantledChat.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ chatId: { in: ['event@g.us', 'old@g.us'] } }) }));
+  it('nests a retired chat under the community it left only where the retired-subgroups provider says so (USER 12-14)', async () => {
+    const setup = (retiredSubgroups?: (scopeId: string, groups: Array<{ chatId: string; parentId: string }>) => Promise<Array<{ chatId: string; formerParentId: string }>>) => {
+      const built = harness(undefined, { windows: [
+        { chatId: 'event@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: new Date('2026-10-01T00:00:00Z') },
+        { chatId: 'other@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') },
+        { chatId: 'live@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: null }
+      ], groups: [{ chatId: 'community@g.us', displayName: 'Neighbours' }], ...(retiredSubgroups ? { retiredSubgroups } : {}) });
+      built.db.waChat.findMany.mockResolvedValue(['event', 'other', 'live'].map(id => ({ id, chatId: `${id}@g.us`, runtimeBindingId: 'runtime',
+        context: 'GROUP', displayName: id, group: { displayName: id, enrollmentStatus: id === 'live' ? 'ENROLLED' : 'LEFT', communityMetadata: null } })));
+      built.db.waMessageSearchDocument.groupBy.mockResolvedValue(['event', 'other', 'live'].map(id => ({ chatId: `${id}@g.us`, _count: { _all: 1 },
+        _min: { timestamp: new Date('2026-08-01') }, _max: { timestamp: new Date('2026-08-02') } })) as never);
+      // Both left the community; the second one left it under another unit (no parent recorded).
+      built.db.dismantledChat.findMany.mockResolvedValue([
+        { chatId: 'event@g.us', formerParentChatId: 'community@g.us', formerUnitId: 'scope', formerRelationOwner: null, dismantledAt: new Date('2026-10-01T00:00:00Z') },
+        { chatId: 'other@g.us', formerParentChatId: null, formerUnitId: 'other-unit', formerRelationOwner: null, dismantledAt: new Date('2026-09-01T00:00:00Z') }]);
+      built.db.unit.findMany.mockImplementation(async (args?: unknown) => JSON.stringify(args ?? {}).includes('COMMUNITY')
+        ? [{ id: 'other-unit', rootChatId: 'community@g.us' }] : [{ id: 'scope', name: 'Community', chats: [{ chatId: 'serving@g.us' }] }]);
+      return built;
+    };
+    type Listed = { body: { items: Array<{ id: string; retired: boolean; community?: { title: string } }> } };
+    const items = async (built: ReturnType<typeof setup>) => {
+      const result = await built.service.read(request({ op: 'chats', selection: { scopeId: 'scope' } })) as unknown as Listed;
+      return new Map(result.body.items.map(item => [item.id, item]));
+    };
+    // No provider (an ungoverned community, or Governor not installed): retired chats stay as they are, unnested.
+    const plain = await items(setup());
+    expect(plain.get('event')).toMatchObject({ retired: true });
+    expect(plain.get('event')?.community).toBeUndefined();
+    expect(plain.get('other')?.community).toBeUndefined();
+    // The provider confirms one; the archive ignores a confirmation for a parent it did not ask about.
+    const asked: Array<Array<{ chatId: string; parentId: string }>> = [];
+    const governed = setup(async (scopeId, groups) => { expect(scopeId).toBe('scope'); asked.push(groups);
+      return [{ chatId: 'event@g.us', formerParentId: 'community@g.us' }, { chatId: 'other@g.us', formerParentId: 'elsewhere@g.us' }]; });
+    const nested = await items(governed);
+    expect(asked[0]?.map(group => [group.chatId, group.parentId])).toEqual([['event@g.us', 'community@g.us'], ['other@g.us', 'community@g.us']]);
+    expect(nested.get('event')).toMatchObject({ retired: true, community: { title: 'Neighbours' } });
+    expect(nested.get('other')?.community).toBeUndefined();
+    expect(nested.get('live')?.retired).toBe(false);
+    expect(nested.get('live')?.community).toBeUndefined();
+    // A failing provider nests nothing.
+    expect((await items(setup(async () => { throw new Error('down'); }))).get('event')?.community).toBeUndefined();
   });
 
   it("reads a moved community's history from every bot it was linked through, each within its own window", async () => {

@@ -103,7 +103,7 @@ import { CrewAddressingResolver, type CrewAddressing } from '../../platform/gove
 import { operatorBotsOf } from '../../platform/governance/operatorBots';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
-import { historyCourierId } from '../../platform/pluginRuntime/hostContracts';
+import { HOST_CONTRACTS, historyCourierId, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
@@ -1101,6 +1101,17 @@ async function main(): Promise<void> {
     (id, unit) => settings.isEnabled(id, unit),
     (pluginId, serviceId, scopeId, groups) => archiveServiceContext.run({ pluginId, scopeId, settings }, () =>
       pluginServiceRegistry.forPlugin(pluginId).call<{chatIds: string[]}>({ serviceId, scopeId, method: 'readableGroups', input: { groups } })));
+  // Which former chats of a community are its retired subgroups: only the plugin declaring the host contract (Community
+  // Governor) says so, where it is enabled for the unit; otherwise the archive keeps them as they are (USER 12-14).
+  const retiredSubgroupsProvider = hostContractProvider(loadedManifests, HOST_CONTRACTS.retiredSubgroups);
+  const retiredSubgroupsReader = (settings: ArchiveSettings) => retiredSubgroupsProvider?.serviceId
+    ? async (scopeId: string, groups: Array<Record<string, unknown>>) => {
+      const { pluginId, serviceId } = retiredSubgroupsProvider;
+      if (!await settings.isEnabled(pluginId, scopeId)) return [];
+      const answer = await archiveServiceContext.run({ pluginId, scopeId, settings }, () => pluginServiceRegistry.forPlugin(pluginId)
+        .call<{ relationships: Array<{ chatId: string; formerParentId: string }> }>({ serviceId: serviceId!, scopeId, method: 'retiredSubgroups', input: { groups } }));
+      return Array.isArray(answer?.relationships) ? answer.relationships : [];
+    } : undefined;
   const archiveAccessFor = (settings: ArchiveSettings) => resolveArchiveAccess({
     manifests: loadedManifests, loadedPluginIds, nativeSite: chatArchiveWebConfig?.mode === 'native',
     allowedScopeIds: () => chatArchiveWebConfig?.allowedScopeIds,
@@ -1131,6 +1142,7 @@ async function main(): Promise<void> {
       db: prisma, archive: chatArchive, exporter: chatArchiveExporter, whatsAppAccountId: accountId, runtimeBindingId: bindingId,
       issuer: web.issuer, allowedScopeIds: web.allowedScopeIds, scopePluginId: archiveOwnerId,
       memberReader: memberReader(bindingId, settings),
+      retiredSubgroups: retiredSubgroupsReader(settings),
       externalAccess: async scopeId => (await access(scopeId, 'externalAccess')).allowed,
       installationId: web.mode === 'native' ? NATIVE_ARCHIVE_INSTALLATION_ID : config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       liveScopeIds: true,
