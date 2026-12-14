@@ -32,6 +32,11 @@ const atRiskProfile = {
 };
 const scope = {id:'profile-1',kind:'GROUP_BUNDLE',name:'Shared replies'};
 const affirmative = { roles:[], assignments:[], overrides:[], permissionCatalog:[], domains:[], suspensions:[], suspensionsAllowed:false };
+const chat = {
+  id: '12025550120@s.whatsapp.net', kind: 'personal', title: 'Rita Fixture',
+  lastMessageAt: null, messageCount: 0, former: false, fixture: false, ignored: false, dismantled: false,
+  bots: [{ bindingId: bot.runtimeBindingId, present: true, acts: true }]
+};
 const start = async () => {
   const browser = await puppeteer.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium-browser', headless:true,
     args:['--disable-dev-shm-usage','--disable-background-networking','--disable-extensions','--no-sandbox'] });
@@ -41,7 +46,7 @@ const start = async () => {
       const page = await browser.newPage();
       await page.setViewport({width,height:900});
       await page.evaluateOnNewDocument(value => {
-        localStorage.setItem('wabp-console-skin', value);
+        if (window.top === window) localStorage.setItem('wabp-console-skin', value);
       }, skin);
       const requests = [];
       let mode = 'online', source = 'managed', phoneUnavailable = false;
@@ -75,6 +80,25 @@ const start = async () => {
         if(path === '/api/v1/permissions') return affirmative;
         if(path.includes('/actions/subowner.')) return {result:[]};
         if(path === '/api/v1/scopes/list') return [scope];
+        if(path === '/api/v1/operator-console/actions/crew.inbox') return { result: {
+          crewId: bot.runtimeBindingId, bots: [{ bindingId: bot.runtimeBindingId, name: bot.label, standing: 'solo' }],
+          items: [{ type: 'chat', chat }], total: 1, nextCursor: null,
+          counts: { people: 1, communities: 0, groups: 0, fixtures: 0, former: 0 }
+        } };
+        if(path === '/api/v1/operator-console/actions/chat.serving') return {result:{crews:[],chatId:chat.id,kind:'person'}};
+        if(path === '/api/v1/whatsapp/contacts') return {rows:[]};
+        if(path === '/api/v1/whatsapp/contact-actions') return {name:chat.title, number:'12025550120', saved:true, commonGroups:[]};
+        if(path === '/api/v1/chat/archive/view') return {schemaVersion:1,html:'<html><body></body></html>',total:0,pageInfo:{nextCursor:null,hasNextPage:false}};
+        if(path === '/api/v1/chat/archive/messages') return {items:[]};
+        if(path === '/api/v1/whatsapp/delivery') return [];
+        if(path === '/api/v1/whatsapp/native-capabilities') return {controls:[]};
+        if(path === '/api/v1/whatsapp/capabilities') return {canSend:true,refreshIntervalMs:0,mentionOptions:[],messageKinds:['text']};
+        if(path === '/api/v1/operator-console/chat-surfaces') return {
+          chatId: chat.id, runtimeBindingId: bot.runtimeBindingId, panels: [],
+          settingsSections: [
+            {id:'greetings',pluginId:'fixture-tools',pluginName:'Fixture Tools',title:'Greetings',placement:'own',order:0,rows:[],summary:'A greeting for this contact'}
+          ]
+        };
         if(path.includes('/language-packs/control-panel')) return {defaultLocale:'en',preferences:[],installedLocales:['en'],installedPacks:[],sourcePacks:[]};
         if(path.includes('/operator-console/controls')) return {controls:[]};
         if(path.includes('/notifications')) return {items:[],unread:0};
@@ -186,7 +210,26 @@ const start = async () => {
         await click('[role="dialog"] button', 'Carrier and SIM details');
         await wait('[role="dialog"] .m-facts', 'Fixture carrier');
         assert(await page.$eval('[role="dialog"]', el => el.scrollWidth <= el.clientWidth + 1));
-        console.log(`${skin} at ${width}px: account and recovery routes, device capacity and number inventory passed`);
+
+        await go('/chats?' + new URLSearchParams({chatId:chat.id,panel:'settings'}));
+        await wait('.whatsapp-info-profile', chat.title);
+        const infoRow = '.whatsapp-info-row';
+        await wait(infoRow, 'A greeting for this contact');
+        assert.match(await page.$eval('.whatsapp-info-block.is-plugin', el => el.textContent), /From Fixture Tools/);
+        await click(infoRow, 'Greetings');
+        await wait('.whatsapp-info-detail-header h2', 'Greetings');
+        await page.waitForFunction(() => document.activeElement.matches('.whatsapp-info-detail-header h2'));
+        assert.equal(new URL(page.url()).searchParams.get('info'), 'plugin-fixture-tools-greetings');
+        await page.click('button[aria-label="Back to Settings"]');
+        await page.waitForFunction(() => document.activeElement.dataset.infoPage === 'plugin-fixture-tools-greetings');
+        await click(infoRow, 'Groups in common');
+        await wait('.whatsapp-info', 'No groups in common');
+        await go('/chats?' + new URLSearchParams({chatId:chat.id,panel:'settings',info:'technical'}));
+        await wait('.whatsapp-info-detail-header h2', 'Technical details');
+        await page.click('button[aria-label="Back to Settings"]');
+        await wait(infoRow, 'Contact details');
+        assert.equal(new URL(page.url()).searchParams.get('info'), null);
+        console.log(`${skin} at ${width}px: accounts, device and number inventory, and chat details passed`);
       } catch(err) { console.error('Fixture at',new URL(page.url()).pathname, JSON.stringify((await page.$eval('body',e=>e.innerText)).slice(0,1600)),errors,requests.map(r=>r.method+' '+r.path).slice(-20)); throw err; }
       await page.close();
     }

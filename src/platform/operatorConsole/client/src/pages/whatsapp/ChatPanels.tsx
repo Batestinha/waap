@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from 'react';
 import { Alert, Button, Collapse, Select, Space, Typography } from '@m3/ui';
-import { PluginAttribution, PluginContribution } from '../../components/PluginContribution';
+import { PluginContribution } from '../../components/PluginContribution';
 import { Link, useLocation } from 'react-router-dom';
 import { CalendarDays, ChartColumn, Images, Newspaper, Puzzle } from 'lucide-react';
 import type { ChatPlacement } from '../../../../chatSurfacesContract';
@@ -50,15 +50,17 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
     const panels = slot.panelIds.flatMap(id => data.controls.filter(control => control.descriptor.id === id));
     return <Space direction="vertical" className="full-width">
       {slot.controlIds.length ? <>
-        <Alert type="info" showIcon message={`Shared Bot Profile · ${owner.name}`}
-          description="Changes apply to all chats using these settings." />
+        <Typography.Paragraph type="secondary">
+          These settings come from <strong>{owner.name}</strong>. Changing them applies to every chat that uses this Bot Profile.
+        </Typography.Paragraph>
         <Collapse ghost items={[{ key: 'usage', label: 'See affected chats', children: <ProfileUsagePanel botProfileId={scopeId} /> }]} />
         <PluginConfigEditor {...common} pluginName={pluginName} inlineIds={slot.controlIds} visibleWhen={slot.visibleWhen} memberIdentity={member?.identityId}
           actions={[]} runAction={actions.runAction} controls={data.controls} communityLocale={data.locale ?? 'en'}
           onChanged={() => {}} reloadControls={controls.reload} />
-      </> : <Typography.Text type="secondary">{owner.name} · {selected.label}</Typography.Text>}
-      {inherited && <Alert type="info" message="This group inherits its community policy."
-        description={<Link to={{ pathname: location.pathname, search: params.toString() }}>Manage in {selected.label}</Link>} />}
+      </> : !inherited && slot.contexts.length === 1 ? <Typography.Text type="secondary">Uses the {owner.name} Bot Profile.</Typography.Text> : null}
+      {inherited && <Typography.Paragraph type="secondary">
+        This group follows its community policy. <Link to={{ pathname: location.pathname, search: params.toString() }}>Manage in {selected.label}</Link>
+      </Typography.Paragraph>}
       {slot.panelIds.length > 0 && !panels.length && <Alert type="warning" message="This tool is unavailable for your account." />}
       {panels.map(panel => <OperatorControlBuilderHost key={panel.descriptor.id}
         context={{ pluginId, runtimeBindingId, scopeId, target: selected.target, targetId: host.chatId, contextKey: selected.key,
@@ -78,12 +80,10 @@ export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots:
     list.push(slot); groups.set(slot.title, list);
   }
   return <div className="chat-panel-list">
-    {[...groups].map(([title, list]) => <Collapse key={title} className="plugin-frame plugin-collapse"
+    {[...groups].map(([title, list]) => <Collapse key={title} ghost className="chat-panel-disclosure"
       defaultActiveKey={open === title ? [title] : []} items={[{
         key: title, label: title,
-        extra: <span className="plugin-attributions">
-          {[...new Set(list.map(slot => slot.pluginName))].map(name => <PluginAttribution key={name} name={name} />)}
-        </span>,
+        extra: <span className="chat-panel-source">From {[...new Set(list.map(slot => slot.pluginName))].join(', ')}</span>,
         children: list.length === 1 ? <InlinePanel host={host} slot={list[0]!} member={member} insideCollapse />
           : <Collapse ghost items={list.map(slot => ({
             key: slot.pluginId + '/' + slot.id, label: slot.pluginName,
@@ -116,7 +116,7 @@ export function integratedPages(host: PanelHost, community: boolean): WhatsAppIn
     const icon = standalone.get(dest);
     const first = slots[0]!;
     if (icon) pages.push({ id: dest, title: dest === 'media' ? 'Media' : first.title, icon, origin: 'contextual', pluginName: slots.length === 1 ? first.pluginName : undefined,
-      content: slots.length === 1 && dest !== 'media' ? <InlinePanel host={host} slot={first} /> : <ChatPanelList host={host} slots={slots} /> });
+      content: slots.length === 1 && dest !== 'media' ? <InlinePanel host={host} slot={first} insideCollapse /> : <ChatPanelList host={host} slots={slots} /> });
     else pages.push({ id: 'embedded-' + dest, title: 'Tools', icon: Puzzle, joins: dest, embedded: true,
       content: <ChatPanelList host={host} slots={slots} /> });
   }

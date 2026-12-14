@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Button, Dropdown, Typography } from '@m3/ui';
 import { ArrowLeft, ChevronRight, Ellipsis, Info, Puzzle, RefreshCw, Smartphone, type LucideIcon } from 'lucide-react';
-import { PluginAttribution, PluginContribution } from './PluginContribution';
+import { PluginContribution } from './PluginContribution';
 import { WabpMark } from './WabpMark';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -16,17 +16,17 @@ export interface WhatsAppInfoPage {
   /** USER 12-11: Settings tells WhatsApp's own settings apart from WABP's and from plugins'. Default: native. */
   embedded?: boolean;
   origin?: 'contextual' | 'native' | 'wabp' | 'plugin' | undefined;
-  /** Plugin pages: the plugin's name, shown as a badge. */
+  /** Plugin pages: the plugin that provides the feature. */
   pluginName?: string | undefined;
   /** A plugin section shown inside this native page instead of in the Plugins block (R2 settingsSections placement). */
   joins?: string | undefined;
 }
 
-const BLOCKS: Array<{ origin: NonNullable<WhatsAppInfoPage['origin']>; label: string; note: string }> = [
-  { origin: 'native', label: 'WhatsApp', note: 'Settings WhatsApp itself keeps for this chat' },
-  { origin: 'contextual', label: 'In this chat', note: 'Tools for this conversation' },
-  { origin: 'wabp', label: 'WABP', note: 'Who serves this chat and how. Read only.' },
-  { origin: 'plugin', label: 'Plugins', note: 'Added by the plugins turned on here' }
+const BLOCKS: Array<{ origin: NonNullable<WhatsAppInfoPage['origin']>; label: string }> = [
+  { origin: 'native', label: 'WhatsApp' },
+  { origin: 'contextual', label: 'In this chat' },
+  { origin: 'wabp', label: 'WABP · read only' },
+  { origin: 'plugin', label: 'Plugin settings' }
 ];
 const blockIcon = (origin: NonNullable<WhatsAppInfoPage['origin']>) => origin === 'wabp' ? <WabpMark size={16} />
   : origin === 'plugin' || origin === 'contextual' ? <Puzzle size={16} aria-hidden /> : <Smartphone size={16} aria-hidden />;
@@ -147,16 +147,21 @@ export function WhatsAppInfoPane(props: {
       {BLOCKS.map(block => {
         const rows = ownPages.filter(page => (page.origin ?? 'native') === block.origin);
         if (!rows.length) return null;
-        return <section key={block.origin} className={`whatsapp-info-block is-${block.origin}${block.origin === 'plugin' || block.origin === 'contextual' ? ' plugin-frame' : ''}`} aria-label={`${block.label} settings`}>
-          <header className="whatsapp-info-block-head">{blockIcon(block.origin)}<strong>{block.label}</strong><span>{block.note}</span></header>
+        return <section key={block.origin} className={`whatsapp-info-block is-${block.origin}`} aria-label={block.label}>
+          <h3 className="whatsapp-info-block-head">{blockIcon(block.origin)}{block.label}</h3>
           <div className="whatsapp-info-list">
             {rows.map(({ id, title, icon: Icon, detail, pluginName, href }) => {
+              const sources = [...new Set([
+                ...(pluginName ? [pluginName] : []),
+                ...addons(id).filter(page => !page.embedded).map(page => page.pluginName ?? 'Plugin')
+              ])];
               const contents = <>
-                <Icon size={20} aria-hidden />
-                <strong>{title}{pluginName ? <PluginAttribution name={pluginName} /> : null}
-                  {[...new Set(addons(id).filter(page => !page.embedded).map(page => page.pluginName ?? 'Plugin'))].map(name =>
-                    <PluginAttribution key={name} name={name} />)}</strong>
-                {detail ? <span className="whatsapp-info-value">{detail}</span> : null}
+                <Icon className="whatsapp-info-row-icon" size={20} aria-hidden />
+                <span className="whatsapp-info-row-copy">
+                  <strong>{title}</strong>
+                  {detail ? <span className="whatsapp-info-value">{detail}</span> : null}
+                  {sources.length ? <span className="whatsapp-info-value">From {sources.join(', ')}</span> : null}
+                </span>
                 <ChevronRight className="whatsapp-info-chevron" size={17} aria-hidden />
               </>;
               return href ? <Link className="whatsapp-info-row" key={id} to={href} data-chat-return={id}>{contents}</Link>
@@ -171,13 +176,12 @@ export function WhatsAppInfoPane(props: {
       <Button type="text" aria-label="Back to Settings" onClick={() => open()} icon={<ArrowLeft size={20} />} />
       <h2 tabIndex={-1} ref={heading}>{active.title}</h2>
       {active.origin === 'wabp' && <span className="whatsapp-info-origin is-wabp">{blockIcon(active.origin)} WABP · read only</span>}
+      {active.pluginName && <span className="whatsapp-info-origin">From {active.pluginName}</span>}
       {active.toolbar ? <div className="whatsapp-info-detail-toolbar">{active.toolbar}</div> : null}
     </header> : null}
     {pages.filter(page => page.id === active?.id || visited.includes(page.id)).map(page =>
       <section key={page.id} hidden={page.id !== active?.id}>
-        {page.origin === 'plugin' && page.pluginName
-          ? <PluginContribution name={page.pluginName}>{page.content}</PluginContribution>
-          : page.content}
+        {page.content}
         {addons(page.id).map(addon => addon.embedded || !addon.pluginName ? <div key={addon.id}>{addon.content}</div>
           : <PluginContribution key={addon.id} name={addon.pluginName} title={addon.title}>{addon.content}</PluginContribution>)}
       </section>
