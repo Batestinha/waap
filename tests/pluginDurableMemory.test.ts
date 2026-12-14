@@ -53,4 +53,17 @@ describe('in-memory durable functions for plugin tests', () => {
     await expect(durable.call('broken', 'b', {})).rejects.toThrow('always');
     expect((await durable.list({ state: 'failed' })).map((run) => run.key)).toEqual(['b']);
   });
+
+  it('names each run by an id that a replay keeps and that is open only while the run is', async () => {
+    const seen: Array<[string, boolean]> = [];
+    let durable: ReturnType<typeof createMemoryDurable>;
+    durable = createMemoryDurable({
+      owner: async (run: DurableRun) => { seen.push([run.id, await durable.runOpen(run.id)]); }
+    } as never);
+    await durable.call('owner', 'k', {});
+    expect(seen[0]![1]).toBe(true);
+    expect(await durable.runOpen(seen[0]![0])).toBe(false);
+    await durable.replay(durable.runs[0]!, 0);
+    expect(seen[1]![0]).toBe(seen[0]![0]);
+  });
 });

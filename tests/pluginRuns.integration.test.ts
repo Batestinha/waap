@@ -73,6 +73,11 @@ describe.runIf(enabled && phase === undefined)('plugin durable functions', () =>
       },
       held: async (run: DurableRun) => {
         await run.step('hold', async () => { events.push(`held:${run.key}`); await wait(1_500); });
+      },
+      owner: async (run: DurableRun) => {
+        // A claim names its run as owner: open while it runs, not once it ended.
+        const whileRunning = await run.step('look', async () => durable.runOpen(run.id));
+        return { id: run.id, whileRunning };
       }
     } as never);
   }, 60_000);
@@ -152,6 +157,16 @@ describe.runIf(enabled && phase === undefined)('plugin durable functions', () =>
     expect(await durable.call('slow', 's-2', {})).toEqual({ status: 'running' });
     await until(async () => (await durable.status('slow', 's-2'))?.state === 'succeeded');
     expect(events.filter((entry) => entry === 'slow:s-2')).toHaveLength(1);
+  }, 30_000);
+
+  it('tells whether a run named as owner is still open', async () => {
+    const outcome = await durable.call<{ id: string; whileRunning: boolean }>('owner', 'o-1', {});
+    expect(outcome.status).toBe('completed');
+    const result = outcome.status === 'completed' ? outcome.result! : undefined;
+    expect(result?.whileRunning).toBe(true);
+    expect(result?.id.startsWith('p:')).toBe(true);
+    expect(await durable.runOpen(result!.id)).toBe(false);
+    expect(await durable.runOpen('no-such-run')).toBe(false);
   }, 30_000);
 
   it('refuses names and keys it can not keep apart', async () => {

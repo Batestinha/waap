@@ -1,3 +1,4 @@
+import { DBOS } from '@dbos-inc/dbos-sdk';
 import type { OperationalAssignments, OperationalRoute } from '../../governance/crews/operationalAssignments';
 import { operationalArchiveReference, type OperationalRecovery } from '../../governance/crews/operationalWorkRecovery';
 import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
@@ -1122,7 +1123,9 @@ export class PluginEventDispatcher {
         receivedAt: input.receivedAt ?? new Date(),
         jobName: input.jobName,
         payload: input.payload,
-        runAt: input.runAt ?? new Date()
+        runAt: input.runAt ?? new Date(),
+        // Core API 0.3.96: the job's DBOS workflow id, stable across recovery, as a claim's owner (durable.runOpen).
+        ...(DBOS.workflowID ? { runId: DBOS.workflowID } : {})
       })
     });
   }

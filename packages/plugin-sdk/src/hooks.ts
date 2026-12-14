@@ -240,6 +240,11 @@ export interface PluginJobEvent extends PluginBaseEvent {
   jobName: string;
   payload: unknown;
   runAt: Date;
+  /**
+   * Core API 0.3.96: this job's run id, the same when the host runs it again after a crash. Pass it as a claim's owner
+   * and check `durable.runOpen` instead of a lease.
+   */
+  runId?: string | undefined;
 }
 
 export type PluginGroupDismantleSource =

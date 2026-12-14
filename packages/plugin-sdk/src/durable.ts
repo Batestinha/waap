@@ -33,6 +33,11 @@ export interface DurableStepRetry {
 }
 
 export interface DurableRun {
+  /**
+   * Core API 0.3.96: this run's own id, the same after the host recovered it. A plugin record the run holds (a claim)
+   * can name it as its owner: while `durable.runOpen(id)` is true the run is alive or will be recovered.
+   */
+  readonly id: string;
   /** The key the run was started with: one run per (function, key) at a time. */
   readonly key: string;
   /** Which attempt of the whole run this is: 1, or more after the host recovered it. */
@@ -101,6 +106,12 @@ export interface PluginDurable {
   cancel(name: string, key: string): Promise<boolean>;
   /** The latest run of (name, key), if any is kept (finished runs are kept 7 days). */
   status(name: string, key: string): Promise<DurableRunStatus | undefined>;
+  /**
+   * Core API 0.3.96: whether the run with this id (a durable run's `run.id`, or a plugin job's `runId`) is still open:
+   * waiting, running, or interrupted by a crash and due to be recovered. A record owned by a run that is no longer open
+   * was left behind (the run failed or was cancelled): it may be taken over at once, with no lease to wait out.
+   */
+  runOpen(runId: string): Promise<boolean>;
   /** Open and failed runs of this plugin, newest first. */
   list(filter?: { name?: string | undefined; state?: DurableRunState | undefined; limit?: number | undefined }): Promise<DurableRunStatus[]>;
 }

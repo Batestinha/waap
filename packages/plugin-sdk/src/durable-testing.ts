@@ -19,6 +19,8 @@ export interface MemoryDurable extends PluginDurable {
 }
 
 export interface MemoryDurableRun {
+  /** As `run.id`: the same in a replay of this run. */
+  id: string;
   name: string;
   key: string;
   input: DurableJson;
@@ -41,6 +43,7 @@ export function createMemoryDurable(functions: PluginDurableFunctions, options: 
   function makeRun(record: MemoryDurableRun, recorded?: Array<{ name: string; result: unknown }>, recovery = 1): DurableRun {
     let index = 0;
     return {
+      id: record.id,
       key: record.key,
       recovery,
       async step(stepName, body, retry) {
@@ -69,7 +72,7 @@ export function createMemoryDurable(functions: PluginDurableFunctions, options: 
         });
       },
       async now() { return clock(); },
-      idempotencyKey: (stepName) => `memory:${record.name}:${record.key}:${runs.indexOf(record)}/${stepName}`
+      idempotencyKey: (stepName) => `${record.id}/${stepName}`
     };
   }
 
@@ -89,7 +92,7 @@ export function createMemoryDurable(functions: PluginDurableFunctions, options: 
   }
 
   function begin(name: string, key: string, input: DurableJson): { record: MemoryDurableRun; done: Promise<void> } {
-    const record: MemoryDurableRun = { name, key, input, state: 'pending', steps: [] };
+    const record: MemoryDurableRun = { id: `memory:${name}:${key}:${runs.length}`, name, key, input, state: 'pending', steps: [] };
     runs.push(record);
     const done = execute(record).finally(() => open.delete(id(name, key)));
     open.set(id(name, key), done.catch(() => undefined));
@@ -127,6 +130,10 @@ export function createMemoryDurable(functions: PluginDurableFunctions, options: 
       if (!record) return false;
       record.state = 'cancelled';
       return true;
+    },
+    async runOpen(runId) {
+      const record = runs.find((run) => run.id === runId);
+      return Boolean(record && (record.state === 'pending' || record.state === 'running'));
     },
     async status(name, key) {
       const record = [...runs].reverse().find((run) => run.name === name && run.key === key);

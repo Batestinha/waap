@@ -101,6 +101,7 @@ async function runPluginWorkflow(stored: StoredRun): Promise<DurableJson | null>
   const status = await DBOS.getWorkflowStatus(workflowID);
   const maintenance = stored.executionClass === 'maintenance';
   const run: DurableRun = {
+    id: workflowID,
     key: stored.key,
     recovery: Math.max(1, status?.recoveryAttempts ?? 1),
     step: <T extends DurableJson | void>(name: string, body: () => Promise<T>, retry?: DurableStepRetry) => {
@@ -243,6 +244,11 @@ export function pluginDurable(pluginId: string, bindingId: string): PluginDurabl
         workflow_id_prefix: runPrefix(pluginId, name, key), sortDesc: true, limit: 1, loadInput: false, loadOutput: true
       });
       return row ? describe(row, pluginId) : undefined;
+    },
+    async runOpen(runId: string) {
+      if (typeof runId !== 'string' || !runId || runId.length > 600) return false;
+      const status = await DBOS.getWorkflowStatus(runId);
+      return Boolean(status && (OPEN_STATUSES as readonly string[]).includes(status.status));
     },
     async list(filter = {}) {
       if (filter.name && !DURABLE_FUNCTION_NAME_PATTERN.test(filter.name)) throw new Error(`Durable function name "${filter.name}" is not valid.`);
