@@ -1,8 +1,8 @@
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Drawer, Segmented, Select, Space, Typography } from '@m3/ui';
-import { AlertTriangle, BellOff, Archive, Check, CheckCheck, Database, Eye, KeyRound, Puzzle, RefreshCw, RotateCw, Server, Settings, Smartphone } from 'lucide-react';
+import { Alert, App, Button, Drawer, Select, SkinLabel, Space, Typography } from '@m3/ui';
+import { AlertTriangle, BellOff, Archive, Check, CheckCheck, Database, KeyRound, Puzzle, RefreshCw, RotateCw, Server, Settings, Smartphone } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { NOTIFICATIONS_CHANGED, notificationsChanged } from '../../api/notificationEvents';
@@ -11,7 +11,7 @@ import type { AsyncState } from '../../components/AsyncState';
 import { ApiError, api, errorMessage } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { OperatorConsoleActions } from '../../components/OperatorConsoleActions';
-import { DetailBody, DetailHeader, EmptyState, EntityRow, FactList, FilterBar, RailHeader, RailList, RowIcon, SplitWorkspace, StatusLabel, Toolbar, formatWhen, toneForSeverity, useIsPhone } from '../../components/modern';
+import { EmptyState, FactList, FilterBar, RowIcon, StatusLabel, Toolbar, formatWhen, toneForSeverity, useIsPhone } from '../../components/modern';
 import type {
   OperatorConsoleNotification,
   OperatorConsoleNotificationDomain,
@@ -107,8 +107,10 @@ function NotificationCenterContent(props: {
   const [params, setParams] = useSearchParams();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const requested = params.get('notification');
-  const selected = props.data.notifications.find(item => item.id === requested)
-    ?? (!phone ? props.data.notifications[0] : undefined);
+  const quiet = props.data.notifications.filter(item => item.dismissedAt || item.resolvedAt || item.archivedAt || item.severity === 'info');
+  const todo = props.data.notifications.filter(item => !quiet.includes(item));
+  const showTask = (item: OperatorConsoleNotification) => <NotificationTask key={item.id} notification={item}
+    expanded={requested === item.id} onToggle={() => select(requested === item.id ? null : item.id)} reload={props.reload} />;
   const select = (id: string | null) => {
     const next = new URLSearchParams(params);
     if (id) next.set('notification', id); else next.delete('notification');
@@ -146,35 +148,21 @@ function NotificationCenterContent(props: {
           <Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />
         </>}
       />
-      <SplitWorkspace
-        className="attention-split"
-        railWidth={400}
-        hasDetail={Boolean(phone && selected)}
-        rail={<>
-          <RailHeader title="Attention">
-            <FilterBar
-              query={props.query}
-              onQuery={props.setQuery}
-              placeholder="Search alerts"
-              primary={<Segmented size="small" value={props.status} options={STATUS_OPTIONS} onChange={(value) => props.setStatus(value as OperatorConsoleNotificationStatus)} />}
-              activeMore={moreFilters}
-              more={<>
-                <Select allowClear size="small" value={props.severity} onChange={(value) => props.setSeverity(value)} options={SEVERITY_OPTIONS} placeholder="Any severity" aria-label="Severity" />
-                <Select allowClear size="small" value={props.domain} onChange={(value) => props.setDomain(value)} options={DOMAIN_OPTIONS} placeholder="Any area" aria-label="Area" />
-              </>}
-            />
-          </RailHeader>
-          <RailList label="Notifications">
-            {props.data.notifications.length ? props.data.notifications.map(item => <NotificationRow key={item.id} notification={item} selected={item.id === selected?.id} onSelect={() => select(item.id)} />)
-              : <EmptyState compact icon={<BellOff size={22} />} title={title}
-                  action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />}
-            {props.data.nextCursor ? <div className="attention-more"><Button block onClick={props.loadMore}>Load more</Button></div> : null}
-          </RailList>
-        </>}
-        detail={selected ? <NotificationDetail notification={selected} reload={props.reload} onBack={phone ? () => select(null) : undefined} />
-          : props.data.notifications.length ? <EmptyState icon={<Eye size={22} />} title="Pick an item" description="Select a notification to see what happened and what to do next." />
-          : <EmptyState icon={title === 'All clear' ? <Check size={22}/> : <BellOff size={22}/>} title={title} />}
-      />
+      <FilterBar query={props.query} onQuery={props.setQuery} placeholder="Search alerts"
+        activeMore={moreFilters} more={<>
+          <Select allowClear value={props.severity} onChange={props.setSeverity} options={SEVERITY_OPTIONS} placeholder="Any severity" aria-label="Severity" />
+          <Select allowClear value={props.domain} onChange={props.setDomain} options={DOMAIN_OPTIONS} placeholder="Any area" aria-label="Area" />
+        </>} />
+      {props.status !== 'active' ? <Button onClick={() => props.setStatus('active')}><SkinLabel>Show open tasks</SkinLabel></Button> : null}
+      {todo.length ? <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section> : null}
+      {!props.data.notifications.length ? <EmptyState compact icon={<BellOff size={22} />} title={title}
+        action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} /> : null}
+      <details className="attention-history" open={(props.status !== 'active' || quiet.some(item => item.id === requested)) || undefined}>
+        <summary><SkinLabel>Quiet and past notifications</SkinLabel>{quiet.length ? ` (${quiet.length})` : ''}</summary>
+        <Select value={props.status} onChange={props.setStatus} options={STATUS_OPTIONS} aria-label="Notification status" />
+        {quiet.length ? <div className="attention-tasks">{quiet.map(showTask)}</div> : null}
+      </details>
+      {props.data.nextCursor ? <Button onClick={props.loadMore}>Load more</Button> : null}
       <Drawer title="Notification settings" open={preferencesOpen} onClose={() => setPreferencesOpen(false)} width={phone ? '100%' : 560} destroyOnClose>
         <NotificationPreferences apiPath={props.preferencesApiPath} />
       </Drawer>
@@ -202,65 +190,64 @@ function stateLabel(notification: OperatorConsoleNotification): string {
   return notification.readAt ? 'Read' : 'Unread';
 }
 
-function NotificationRow(props: { notification: OperatorConsoleNotification; selected: boolean; onSelect: () => void }): ReactElement {
-  const item = props.notification;
-  const tone = toneForSeverity(item.severity);
-  return <EntityRow
-    selected={props.selected}
-    tone={tone}
-    onClick={props.onSelect}
-    className={item.readAt ? 'attention-read' : 'attention-unread'}
-    leading={<RowIcon tone={tone}>{DOMAIN_ICONS[item.domain] ?? <AlertTriangle size={18} />}</RowIcon>}
-    title={item.title}
-    meta={<time dateTime={item.lastOccurredAt || item.occurredAt}>{formatWhen(item.lastOccurredAt || item.occurredAt)}</time>}
-    subtitle={[item.primaryLabel, domainLabel(item.domain), item.occurrenceCount > 1 ? `${item.occurrenceCount} times` : null].filter(Boolean).join(' · ')}
-  />;
-}
-
-function NotificationDetail(props: { notification: OperatorConsoleNotification; reload: () => void; onBack?: (() => void) | undefined }): ReactElement {
+function NotificationTask(props: {
+  notification: OperatorConsoleNotification; expanded: boolean; onToggle: () => void; reload: () => void;
+}): ReactElement {
   const { message } = App.useApp();
   const item = props.notification;
+  const [busy, setBusy] = useState(false);
+  const closed = Boolean(item.dismissedAt || item.resolvedAt || item.archivedAt);
+  const tone = toneForSeverity(item.severity);
+  const [firstAction, ...otherActions] = item.actions;
+  const when = item.lastOccurredAt || item.occurredAt;
   const update = async (body: Record<string, unknown>) => {
+    setBusy(true);
     try {
       await api(`/api/v1/operator-console/notifications/${encodeURIComponent(item.id)}`, { method: 'PATCH', bodyJson: body });
       notificationsChanged();
       props.reload();
     } catch (error) {
       message.error(errorMessage(error));
+    } finally {
+      setBusy(false);
     }
   };
-  const read = Boolean(item.readAt);
-  const closed = Boolean(item.dismissedAt || item.resolvedAt);
-  const tone = toneForSeverity(item.severity);
-  return <>
-    <DetailHeader
-      onBack={props.onBack}
-      backLabel="Back to attention"
-      leading={<RowIcon tone={tone}>{DOMAIN_ICONS[item.domain] ?? <AlertTriangle size={18} />}</RowIcon>}
-      title={item.title}
-      subtitle={<><StatusLabel tone={tone}>{item.severity === 'critical' ? 'Critical' : item.severity === 'warning' ? 'Warning' : 'Information'}</StatusLabel><span>{domainLabel(item.domain)}</span><span>{stateLabel(item)}</span></>}
-    />
-    <DetailBody>
-      <section className="attention-detail">
-        <p className="attention-detail-text">{item.detail}</p>
-        <Space wrap size="small" className="attention-detail-actions">
-          <OperatorConsoleActions actions={item.actions} reload={props.reload} size="middle" className="attention-source-actions" />
-          {!read && !closed ? <Button icon={<Check size={15} />} onClick={() => void update({ read: true })}>Mark read</Button> : null}
-          {closed ? <Button icon={<RotateCw size={15} />} onClick={() => void update({ dismissed: false, resolved: false })}>Restore</Button>
-            : <Button icon={<Archive size={15} />} onClick={() => void update({ dismissed: true })}>Dismiss</Button>}
-        </Space>
-      </section>
-      <FactList facts={[
-        { label: 'Affects', value: item.primaryLabel },
-        { label: 'First seen', value: formatWhen(item.firstSeenAt || item.occurredAt) },
-        { label: 'Last seen', value: formatWhen(item.lastSeenAt || item.lastOccurredAt) },
-        { label: 'Times seen', value: item.occurrenceCount > 1 ? String(item.occurrenceCount) : null },
+  return <article className="attention-task">
+    <div className="attention-task-heading">
+      <RowIcon tone={tone}>{DOMAIN_ICONS[item.domain]}</RowIcon>
+      <div>
+        <h3>{item.title}</h3>
+        <p>{[item.primaryLabel || domainLabel(item.domain), closed ? stateLabel(item) : item.severity === 'info' ? 'Information' : item.severity === 'critical' ? 'Critical' : 'Warning'].join(' · ')}</p>
+      </div>
+      <time dateTime={when}>{formatWhen(when)}</time>
+    </div>
+    {!closed && item.detail ? <p className="attention-detail-text">{item.detail}</p> : null}
+    <Space wrap>
+      {!closed && firstAction ? <OperatorConsoleActions actions={[firstAction]} reload={props.reload} size="middle" /> : null}
+      <Button type="text" aria-expanded={props.expanded} onClick={props.onToggle}>
+        <SkinLabel>{props.expanded ? 'Hide details' : 'Details and options'}</SkinLabel>
+      </Button>
+    </Space>
+    {props.expanded ? <div className="attention-detail">
+      {closed && item.detail ? <p className="attention-detail-text">{item.detail}</p> : null}
+      <Space wrap>
+        <OperatorConsoleActions actions={closed ? item.actions : otherActions} reload={props.reload} />
+        {!item.readAt && !closed ? <Button icon={<Check size={15} />} disabled={busy} onClick={() => void update({ read: true })}>Mark read</Button> : null}
+        {closed ? <Button icon={<RotateCw size={15} />} disabled={busy} onClick={() => void update({ dismissed: false, resolved: false })}>Restore</Button>
+          : <Button icon={<Archive size={15} />} disabled={busy} onClick={() => void update({ dismissed: true })}>Dismiss</Button>}
+      </Space>
+      <FactList technicalTitle="Notification history and source" facts={[
+        { label: 'Area', value: domainLabel(item.domain), technical: true },
+        { label: 'State', value: stateLabel(item), technical: true },
+        { label: 'First seen', value: formatWhen(item.firstSeenAt || item.occurredAt), technical: true },
+        { label: 'Last seen', value: formatWhen(item.lastSeenAt || when), technical: true },
+        { label: 'Times seen', value: String(item.occurrenceCount), technical: true },
         { label: 'Reference', value: null, copy: item.referenceId ?? undefined, technical: true },
         { label: 'Source', value: null, copy: [item.sourceKind, item.sourceId].filter(Boolean).join(':') || undefined, technical: true },
         { label: 'Notification ID', value: null, copy: item.id, technical: true }
       ]} />
-    </DetailBody>
-  </>;
+    </div> : null}
+  </article>;
 }
 
 function notificationPath(basePath: string, input: {
