@@ -1000,10 +1000,8 @@ export function CreateCommunityChildGroupDrawer(props: {
           }
         }}
       >
-        <Descriptions size="small" column={1} className="operator-form-context">
-          <Descriptions.Item label="Parent community">{props.parentCommunity?.displayName || props.parentCommunity?.chatId || 'Unavailable'}</Descriptions.Item>
-          {props.parentCommunity?.displayName ? <Descriptions.Item label="Reference">{props.parentCommunity.chatId}</Descriptions.Item> : null}
-        </Descriptions>
+        <p className="operator-form-context">In <strong>{props.parentCommunity?.displayName || props.parentCommunity?.chatId || 'an unavailable community'}</strong>
+          {props.parentCommunity?.displayName ? <Typography.Text type="secondary" copyable={{ text: props.parentCommunity.chatId }}> · {props.parentCommunity.chatId}</Typography.Text> : null}</p>
         {memberLoadError ? <Alert type="error" showIcon message="Could not load community members" description={memberLoadError} /> : null}
         <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
         <Form.Item name="visibility" label="Who can find this group" initialValue="visible">

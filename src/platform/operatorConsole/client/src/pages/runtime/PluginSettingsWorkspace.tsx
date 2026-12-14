@@ -1,7 +1,7 @@
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { PluginToolsPicker } from '../plugins/ContextualTools';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
-import { Alert, Button, Descriptions, Select, Space, Tabs, Typography } from '@m3/ui';
+import { Alert, Button, Select, Space, Tabs, Typography } from '@m3/ui';
 import { ChevronLeft, Package } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useEffect, useRef } from 'react';
@@ -36,9 +36,12 @@ function ReadPluginSettings(props: RoutedPageProps) {
   return <AsyncBoundary state={read}>{data => {
     const settings = data.settings ?? [];
     return <Space className="full-width" direction="vertical"><Typography.Title level={2}>{data.settingsPluginName ?? 'Plugin settings'}</Typography.Title>
-      {[...new Set(settings.map(s => s.section))].map(section => <Descriptions column={1} key={section} title={section}
-        items={settings.filter(s => s.section === section).map(s => ({ key: s.label, label: s.label,
-          children: s.value === undefined ? 'Inherited' : String(s.value) }))} />)}
+      {[...new Set(settings.map(s => s.section))].map(section => <section key={section} className="m-section">
+        <h3 className="m-section-title">{section}</h3>
+        <div className="m-setting-rows">{settings.filter(s => s.section === section).map(s => <SettingRow key={s.label} label={s.label}>
+          <Typography.Text>{s.value === undefined ? 'Inherited' : typeof s.value === 'boolean' ? (s.value ? 'On' : 'Off') : String(s.value)}</Typography.Text>
+        </SettingRow>)}</div>
+      </section>)}
       {!settings.length ? <Typography.Text>No readable plugin settings for this entry.</Typography.Text> : null}
     </Space>;
   }}</AsyncBoundary>;
@@ -116,9 +119,8 @@ function EditablePluginSettings(props: RoutedPageProps) {
     {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
       {!isPlugin && options.accountSetting !== true && profilePicker}
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
-      {selectedSettings.data && scopeId ? <SettingRow label="Plugin enabled">
+      {selectedSettings.data && scopeId ? <SettingRow label="Use in this Bot Profile" help={instance?.enabled ? 'On: chats using this profile get this plugin.' : 'Off: the settings below are kept but not used.'}>
         <Space>
-          <Typography.Text>{instance?.enabled ? 'Enabled' : 'Disabled'}</Typography.Text>
           <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId} pluginName={props.page.title}
             profileName={scopeOptions.find(option => option.value === scopeId)?.label ?? 'this profile'}
             active={instance?.enabled === true} runAction={lifecycle.runAction} />

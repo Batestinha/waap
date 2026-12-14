@@ -525,7 +525,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
         <div className="plugin-get-status">
           {props.plugin.supersededBy ? <span>Replaced by {stringValue(props.plugin.replacementName, stringValue(props.plugin.supersededBy))}</span>
             : props.plugin.installed ? <span><CheckCircle2 size={16} aria-hidden="true" /> Installed · version {stringValue(props.plugin.installedVersion)}</span>
-              : <span>Version {version}{props.plugin.compatible === false ? ' · not compatible with this WABP' : ''}</span>}
+              : <span>Not installed · version {version}{props.plugin.compatible === false ? ' · not compatible with this WABP' : ''}</span>}
           {props.plugin.installBlockedReason ? <span className="plugin-get-blocked">{stringValue(props.plugin.installBlockedReason)}</span> : null}
           {props.plugin.compatible === false && props.plugin.installed ? <span className="plugin-get-blocked">Not compatible with this WABP version.</span> : null}
         </div>

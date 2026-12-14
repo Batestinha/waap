@@ -125,7 +125,7 @@ describe('machine reader plugin catalog', () => {
     loading:false,error:'',reload:vi.fn()});
     const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?plugin=example.photos&scopeId=scope-a']}>
       <PluginsPage {...props} mode="installed" page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
-    for (const label of ['Plugin relationships','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
+    for (const label of ['Works with','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
       'Publishes album dates to the calendar.','Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;scopeId=scope-a']) expect(html).toContain(label);
   });
 

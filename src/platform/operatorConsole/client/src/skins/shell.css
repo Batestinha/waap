@@ -154,3 +154,20 @@
 [data-skin="breeze"] .profile-plugin-icon { width: 32px; height: 32px; border-radius: 3px; background: transparent; }
 [data-skin="breeze"] .profile-plugin-icon.is-on { background: transparent; color: var(--m-highlight); }
 [data-skin="breeze"] .profile-summary { font-size: 13px; }
+
+/* Archive objects read as what they were in the chat (USER 12-14). */
+.object-event { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--ui-radius-md, 12px); background: var(--ui-surface-container, var(--m-surface-2)); }
+.object-event-head { display: flex; flex-direction: column; gap: 2px; }
+.object-event-kind { color: var(--m-text-soft); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
+.object-event.is-cancelled .object-event-kind { color: var(--m-critical); }
+.object-event.is-cancelled .object-event-title { text-decoration: line-through; }
+.object-event-title { margin: 0; font-size: 18px; line-height: 24px; color: var(--m-text); }
+.object-event-when, .object-event-text, .object-event-answers, .object-event-meta { margin: 0; }
+.object-event-when { color: var(--m-text); }
+.object-event-place { display: flex; gap: 8px; align-items: flex-start; color: var(--m-text-soft); }
+.object-event-answers, .object-event-meta { color: var(--m-text-soft); }
+.object-more > summary { cursor: pointer; color: var(--m-text-soft); }
+.object-more p { margin: 4px 0 0; }
+[data-skin="breeze"] .object-event { border-radius: 3px; border: 1px solid var(--m-border); background: var(--m-surface-2); }
+[data-skin="breeze"] .object-event-kind { text-transform: none; letter-spacing: 0; }
+[data-skin="breeze"] .object-event-title { font-size: 15px; }
