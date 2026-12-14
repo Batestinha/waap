@@ -194,6 +194,11 @@ function groupControlPaceFor(configured: Partial<Record<keyof GroupControlGovern
   })) as Pick<GroupControlGovernorPolicy, (typeof GROUP_CONTROL_PACE_KEYS)[number]>;
 }
 
+export const CHAT_ARCHIVE_SERVED_UNITS_SETTING_KEY = 'chatArchive.servedUnits';
+const chatArchiveServedUnitsSchema = z.object({
+  unitIds: z.array(z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/u)).max(100).default([])
+}).strict();
+
 /** A saved setting without keys that were retired; the rest is still checked strictly. */
 function withoutKeys(value: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
@@ -202,6 +207,7 @@ function withoutKeys(value: Record<string, unknown>, keys: readonly string[]): R
 /** Validates aggregate invariants for settings edited as individual controls. */
 export function validateRuntimeSettingValue(key: string, value: unknown): void {
   if (key === 'chatArchive.notice') z.object({ archiveUrl: chatArchiveNoticeUrlSchema }).strict().parse(value);
+  if (key === CHAT_ARCHIVE_SERVED_UNITS_SETTING_KEY) chatArchiveServedUnitsSchema.parse(value);
   // The policies are checked as saved (no clamping); the console checks each value against the account's limits.
   if (key === GROUP_CONTROL_GOVERNOR_SETTING_KEY) {
     groupControlGovernorPolicyFromSetting(value, STRUCTURAL_TRAFFIC_LIMITS);
@@ -266,6 +272,16 @@ export class RuntimeConfigService {
     private readonly runtimeBindingId?: string | undefined,
     private readonly options: RuntimeConfigServiceOptions = {}
   ) {}
+
+  /**
+   * Units the archive application serves besides the deployment's TOPOMARE_CHATARCHIVE_SCOPE_IDS (USER 12-14: a console
+   * setting, changed without a restart; the env list stays the default). Unreadable values count as none.
+   */
+  async chatArchiveServedUnitIds(): Promise<string[]> {
+    const setting = await this.findSetting(CHAT_ARCHIVE_SERVED_UNITS_SETTING_KEY);
+    const parsed = chatArchiveServedUnitsSchema.safeParse(setting?.valueJson ?? {});
+    return parsed.success ? [...new Set(parsed.data.unitIds)] : [];
+  }
 
   async chatArchiveNoticeSettings(): Promise<{ archiveUrl: string; template: string; scopeTemplates: Record<string, string> }> {
     const notice = await this.findSetting('chatArchive.notice');

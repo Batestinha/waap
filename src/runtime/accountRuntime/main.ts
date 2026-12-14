@@ -1132,7 +1132,7 @@ async function main(): Promise<void> {
       memberReader: memberReader(bindingId, settings),
       externalAccess: async scopeId => (await access(scopeId, 'externalAccess')).allowed,
       installationId: web.mode === 'native' ? NATIVE_ARCHIVE_INSTALLATION_ID : config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
-      liveScopeIds: web.mode === 'native',
+      liveScopeIds: true,
       confinements: hostChatReadConfinements(prisma, accountId, bindingId),
       allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
     });
@@ -1223,6 +1223,21 @@ async function main(): Promise<void> {
     const scopes = await prisma.unit.findMany({ where: { id: { in: chatArchiveWebConfig.allowedScopeIds },
       whatsAppAccountId: { in: scopeAccounts }, kind: { not: 'ACCOUNT' } }, select: { id: true } });
     if (scopes.length !== chatArchiveWebConfig.allowedScopeIds.length) throw new Error('Chat Archive contains an unavailable account scope.');
+    if (externalArchiveConfig) {
+      // The deployment's units stay served; the console setting adds units of the accounts this bot serves, refreshed in
+      // place (the archive services read the list by reference). A unit that isn't available is skipped, never fatal.
+      const deploymentScopeIds = [...chatArchiveWebConfig.allowedScopeIds];
+      const refreshServedArchiveScopes = async () => {
+        const extra = (await runtimeConfig.chatArchiveServedUnitIds()).filter(id => !deploymentScopeIds.includes(id));
+        const accounts = [config.WHATSAPP_ACCOUNT_ID, ...(await crewServedAccounts(prisma, await crewStanding())).map(a => a.whatsAppAccountId)];
+        const available = extra.length ? (await prisma.unit.findMany({ where: { id: { in: extra }, whatsAppAccountId: { in: accounts },
+          kind: { not: 'ACCOUNT' } }, select: { id: true }, orderBy: { id: 'asc' } })).map(unit => unit.id) : [];
+        if (available.length < extra.length) logger.warn({ skipped: extra.filter(id => !available.includes(id)) }, 'Archive site skips units this bot does not serve');
+        chatArchiveWebConfig.allowedScopeIds.splice(0, chatArchiveWebConfig.allowedScopeIds.length, ...deploymentScopeIds, ...available);
+      };
+      await refreshServedArchiveScopes().catch((error) => logger.warn({ error }, 'Archive served-unit refresh failed'));
+      setInterval(() => { void refreshServedArchiveScopes().catch((error) => logger.warn({ error }, 'Archive served-unit refresh failed')); }, 5 * 60_000).unref();
+    }
     const backfill = await backfillChatArchiveScopeHistory({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID });
     logger.info(backfill, 'Chat archive scope history backfill completed');
   }
