@@ -189,7 +189,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (!requireAuthenticatedPrincipal(authenticatedPrincipals, request).permissions.full) return reply.code(403).send();
     return deps.operations.botDirectory.read();
   });
-  server.post('/api/v1/bots', (request, reply) => {
+  server.post('/api/v1/bots', async (request, reply) => {
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
     if (!principal.permissions.full) return reply.code(403).send();
     const body = request.body as Record<string, unknown> | null;

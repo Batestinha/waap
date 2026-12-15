@@ -231,6 +231,38 @@ describe('operator console', () => {
     })).toBe('Unknown runtime admin action: official.community-events.adopt');
   });
 
+  it('authorizes bot directory requests and keeps presentation data out of the audit log', async () => {
+    const config = loadOperatorConsoleConfig({ repoRoot: makeTempDir(), env: consoleEnv() });
+    const read = vi.fn(async () => ({ bots: [] }));
+    const change = vi.fn(async () => ({ id: 'one' }));
+    const audit = vi.fn(async () => undefined);
+    const server = createOperatorConsoleServer({
+      config, auth: testOperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: {} as never,
+      operations: { botDirectory: { read, change }, auditOperatorConsoleSystemAction: audit } as never
+    });
+    try {
+      const url = '/api/v1/bots';
+      const headers = authenticatedRequestHeaders();
+      const payload = { action: 'create', name: 'Private label', avatar: 'sensitive image' };
+      expect((await server.inject({ url, headers: { host: headers.host } })).statusCode).toBe(401);
+      expect(read).not.toHaveBeenCalled();
+      expect((await server.inject({ url, headers })).json()).toEqual({ bots: [] });
+      const unsafe = { ...headers };
+      delete unsafe['x-topomare-csrf'];
+      expect((await server.inject({ method: 'POST', url, headers: unsafe, payload })).statusCode).toBe(403);
+      expect(change).not.toHaveBeenCalled();
+      expect((await server.inject({ method: 'POST', url, headers, payload })).json()).toEqual({ id: 'one' });
+      expect(change).toHaveBeenCalledWith(payload, expect.any(String));
+      expect(audit).toHaveBeenCalledWith('operator_console.bot_directory.requested', {
+        operatorPrincipalId: expect.any(String), action: 'create'
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
   it('builds a manifest from registered modules', () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({ repoRoot, env: consoleEnv() });
@@ -253,16 +285,15 @@ describe('operator console', () => {
       'operator-notifications',
       'operator-activity',
       'work-queues',
+      'bot-directory',
       'ai-routing',
-      'platform-messages',
-      'platform-language',
       'chat-archive',
-      'archive-settings',
       'archive-management',
       'profile-replies',
       'language-packs',
       'whatsapp-accounts-providers',
       'group-control-traffic',
+      'message-formats',
       'container-runtime',
       'primary-device',
       'dovecote',
@@ -273,8 +304,6 @@ describe('operator console', () => {
       'crews',
       'groups',
       'access-permissions',
-      'access-administration',
-      'person-access',
       'plugin-catalog',
       'installed-plugins',
     ]);
@@ -290,7 +319,16 @@ describe('operator console', () => {
         { id: 'settings', label: 'Settings', targets: ['personal', 'group', 'community'] }
       ] }
     });
-    expect(settingsPages.find(page => page.id === 'archive-settings')).toMatchObject({ rendererOptions: { archiveView: 'policy' } });
+    expect(settingsPages.find(page => page.id === 'bot-directory')).toMatchObject({
+      path: '/bots/settings', apiPath: '/api/v1/bots', renderer: 'botDirectory',
+      mutation: 'durable', permission: 'bot.runtime.manage', runtimeContext: 'hidden'
+    });
+    expect(settingsPages.find(page => page.id === 'message-formats')).toMatchObject({
+      path: '/platform/message-formats', controlFilter: { ids: expect.any(Array) }
+    });
+    expect(settingsPages.find(page => page.id === 'access-permissions')).toMatchObject({
+      renderer: 'crewChats', rendererOptions: { directory: 'people' }
+    });
     expect(settingsPages.find(page => page.id === 'archive-management')).toMatchObject({
       path: '/operations/archive', rendererOptions: { archiveView: 'management' }
     });
@@ -335,10 +373,10 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('console-auth-token');
 
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-language')).toMatchObject({
-      title: 'Fallback language',
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'language-packs')).toMatchObject({
+      title: 'Language packs',
       renderer: 'language',
-      workspace: { id:'accounts' },
+      workspace: { id:'installation' },
       contextPicker: 'account'
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
@@ -407,22 +445,20 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden)
       .map(page => page.id)).toContain('whatsapp-accounts-providers');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({
-      title: 'Sender delivery',
+      title: 'Pacing',
       renderer: 'controls',
-      controlFilter: { domains: ['whatsapp-accounts-providers'] },
+      controlFilter: { ids: expect.arrayContaining(['runtime.transport.privateMessageSafety.privateBurst']) },
       rendererOptions: {
         groups: expect.arrayContaining([
-          {
-            title: 'Read receipts',
-            ids: [
-              'runtime.transport.readReceipts.groups',
-              'runtime.transport.readReceipts.privateChats'
-            ]
-          }
+          expect.objectContaining({ title: 'Downloads, read receipts and typing' }),
+          expect.objectContaining({ title: 'Private messages', ids: expect.arrayContaining([
+            'runtime.transport.privateMessageSafety.privateIntervalMs',
+            'runtime.transport.privateMessageSafety.privateBurst'
+          ]) })
         ])
       },
-      runtimeContext: 'single-required',
-      workspace: { id: 'accounts' }
+      runtimeContext: 'hidden',
+      workspace: { id: 'installation' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-governor-status')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('whatsapp-sessions');
@@ -446,14 +482,16 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'whatsapp.session.unpair' })
     ]));
     expect(manifest.modules.find((module) => module.id === 'access-permissions')?.actions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'subowner.list' }),
-      expect.objectContaining({ id: 'subowner.grant', dangerous: true }),
-      expect.objectContaining({ id: 'subowner.revoke', dangerous: true }),
-      expect.objectContaining({ id: 'subowner.audit' }),
+      expect.objectContaining({ id: 'crew.overview' }),
+      expect.objectContaining({ id: 'crew.chats' }),
+      expect.objectContaining({ id: 'account.sources' }),
+      expect.objectContaining({ id: 'account.explain' }),
       expect.objectContaining({ id: 'account.list' }),
       expect.objectContaining({ id: 'account.refreshKnownAccounts', runtime: 'bot' }),
     ]));
     const accessActionIds = (manifest.modules.find((module) => module.id === 'access-permissions')?.actions ?? []).map((action) => action.id);
+    for (const removed of ['subowner.list', 'subowner.grant', 'subowner.revoke', 'subowner.audit'])
+      expect(accessActionIds).not.toContain(removed);
     expect(accessActionIds).not.toContain('owner.list');
     expect(accessActionIds).not.toContain('owner.accept');
     expect(accessActionIds).not.toContain('owner.revoke');
@@ -466,7 +504,7 @@ describe('operator console', () => {
     expect(groupActions).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: 'group.restore',
-        commands: ['/gm restore'],
+        commands: [], dangerous: true, confirmation: { required: true },
         status: 'implemented'
       }),
       ...[
@@ -477,17 +515,11 @@ describe('operator console', () => {
     expect(manifest.modules.find((module) => module.id === 'plugins')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: 'plugin.enable',
-        commands: ['/plugin enable'],
+        commands: [], dangerous: true, confirmation: { required: true },
         status: 'implemented'
       })
     ]));
-    expect(manifest.modules.find((module) => module.id === 'access-permissions')?.actions).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        id: 'permission.grant',
-        commands: [],
-        status: 'implemented'
-      })
-    ]));
+    expect(accessActionIds).not.toContain('permission.grant');
   });
 
   it('builds an actionable operator-console overview from runtime, plugin, and audit signals', () => {
