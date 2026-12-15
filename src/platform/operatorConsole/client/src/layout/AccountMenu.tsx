@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Button, Popover, useSkin } from '@m3/ui';
+import { Button, Drawer, Popover, useMediaQuery, useSkin } from '@m3/ui';
 import { Home, KeyRound, LogOut } from 'lucide-react';
 import { SkinIcon } from '../components/SkinIcon';
 import { authCopy } from '../api/browser-auth';
@@ -18,6 +18,7 @@ function initials(name: string): string {
  */
 export function AccountMenu(props: { session?: OperatorConsoleSession | undefined; logout: () => void; onChangePassword: () => void }): ReactElement {
   const { skin } = useSkin();
+  const phone = useMediaQuery('(max-width: 599px)');
   const [open, setOpen] = useState(false);
   const name = props.session?.displayName || 'Operator';
   const local = props.session?.provider === 'local';
@@ -35,10 +36,20 @@ export function AccountMenu(props: { session?: OperatorConsoleSession | undefine
       <button type="button" role="menuitem" className="account-menu-item" onClick={props.logout}><LogOut size={18} aria-hidden="true" /><span>{authCopy().logout}</span></button>
     </div>
   </div>;
+  const trigger = skin === 'breeze'
+    ? <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />} aria-label="Application menu" title="Application menu" />
+    : <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`} title={name}>
+      <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
+    </button>;
+  if (skin === 'm3' && phone) return <>
+    <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`}
+      aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
+    </button>
+    <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto" destroyOnClose
+      title="Account and appearance">{content}</Drawer>
+  </>;
   return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} content={content} overlayClassName="account-menu-popover">
-    {skin === 'breeze'
-      ? <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />} aria-label="Application menu" title="Application menu" />
-      : <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`} title={name}>
-        <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span></button>}
+    {trigger}
   </Popover>;
 }

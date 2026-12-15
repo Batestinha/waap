@@ -59,7 +59,7 @@ export function ChatList(props: {
   onFilters: (changes: Partial<ChatListFilters>) => void;
   onSelect: (chat: InboxChat) => void;
   onMore: () => void;
-  actions: ReactNode;
+  actions?: ReactNode;
 }): ReactElement {
   const phone = useIsPhone();
   const bots = props.inbox?.bots ?? [];

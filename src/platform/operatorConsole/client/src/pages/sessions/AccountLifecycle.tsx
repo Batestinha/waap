@@ -1,5 +1,6 @@
+import { PageActions } from '../../components/PageActions';
 import { Alert, Button, Input, Space, Typography } from '@m3/ui';
-import { Cable, ChevronRight, Monitor, Phone, Smartphone } from 'lucide-react';
+import { Cable, ChevronRight, Monitor, Phone, Plus, Smartphone } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { accountNavigationParams } from '../../app/accountSelection';
@@ -125,8 +126,9 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
   const free = pool.filter(slot => slot.takesAccount).length;
   const selected = props.named ? props.accounts[0] : undefined;
   return <>
-    <Section flush title={props.named ? 'Connections' : 'Accounts'} actions={props.named ? undefined :
-      <Button type="primary" onClick={() => navigate(withQueryParams(page.path, { connect: 'external' }))}>Connect account</Button>}>
+    {!props.named && <PageActions primary={{ id: 'connect-account', label: 'Connect account', icon: <Plus size={18} />,
+      run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
+    <Section flush title={props.named ? 'Connections' : 'Accounts'}>
       {!props.named && props.accounts.length > 1 ? <Input.Search allowClear aria-label="Find an account" placeholder="Find an account by name or number"
         value={query} onChange={event => setQuery(event.target.value)} /> : null}
       {numbers.error ? <Alert type="warning" message="Number inventory unavailable" description={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}

@@ -243,7 +243,7 @@ export function OperatorLayout(props: {
       pages={categories} drawer={drawer}
       mobileNavigation={<WorkspaceMobileBar destinations={workspaceDestinations} label="Workspaces" moreLabel="More"
         moreOpen={mobileNav} allowMore={!machineRead && groups.length > 0} onMore={() => setMobileNav(true)} />}
-      mobileActions={<div className="operator-bottom-actions"><div className="operator-page-actions" ref={setActionsSlot} /></div>}>
+      mobileActions={<div className="operator-bottom-actions" data-workspace-area="mobile-actions"><div className="operator-page-actions" ref={setActionsSlot} /></div>}>
       {localSignIn ? <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} /> : null}
       <Content ref={content} className="operator-content" onFocusCapture={event => {
         const node = event.target as HTMLElement;

@@ -1,3 +1,4 @@
+import { PageActions } from '../../components/PageActions';
 import { installedPluginsPath, wabsPath } from '../../../../pluginNavigation';
 import { PluginUpdateControls } from './PluginUpdateControls';
 import { Link, Navigate } from 'react-router-dom';
@@ -529,13 +530,19 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
           {props.plugin.installBlockedReason ? <span className="plugin-get-blocked">{stringValue(props.plugin.installBlockedReason)}</span> : null}
           {props.plugin.compatible === false && props.plugin.installed ? <span className="plugin-get-blocked">Not compatible with this WABP version.</span> : null}
         </div>
-        <div className="plugin-get-actions">
-          {!props.management && !props.plugin.supersededBy ? <Button type="primary" icon={<Download size={16} />} disabled={installBlocked}
-            onClick={() => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.')}>{props.plugin.installed ? 'Installed' : 'Install'}</Button> : null}
-          {props.management && props.plugin.updateAvailable === true ? <Button type="primary" icon={<RefreshCw size={16} />}
-            onClick={() => void run('/api/v1/plugins/update', { pluginId }, 'Plugin updated.')}>Update to {stringValue(props.plugin.latestCompatibleVersion, 'latest')}</Button> : null}
-          {props.management ? <Button icon={<CheckCircle2 size={16} />} onClick={() => void run('/api/v1/plugins/verify', { pluginId }, 'Plugin verified.')}>Verify</Button> : null}
-        </div>
+        <PageActions
+          primary={!props.management && !props.plugin.supersededBy ? {
+            id: 'install', label: props.plugin.installed ? 'Installed' : 'Install', icon: <Download size={18} />, disabled: installBlocked,
+            run: () => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.'),
+          } : props.management && props.plugin.updateAvailable === true ? {
+            id: 'update', label: 'Update to ' + stringValue(props.plugin.latestCompatibleVersion, 'latest'), icon: <RefreshCw size={18} />,
+            run: () => void run('/api/v1/plugins/update', { pluginId }, 'Plugin updated.'),
+          } : undefined}
+          secondary={props.management ? [{
+            id: 'verify', label: 'Verify', icon: <CheckCircle2 size={16} />,
+            run: () => void run('/api/v1/plugins/verify', { pluginId }, 'Plugin verified.'),
+          }] : []}
+        />
       </section>
       {commands.length ? <section className="plugin-about">
         <h3 className="plugin-about-title"><SkinLabel>What it adds</SkinLabel></h3>

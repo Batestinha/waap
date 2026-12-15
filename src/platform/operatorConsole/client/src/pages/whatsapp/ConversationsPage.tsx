@@ -1,3 +1,4 @@
+import { PageActions } from '../../components/PageActions';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { ChatPanelsContext, InlinePanel, integratedPages, type PanelHost } from './ChatPanels';
 import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilters';
@@ -274,20 +275,27 @@ export function ConversationsPage(props: RoutedPageProps) {
     value={sendAs} onChange={setSendAs} popupMatchSelectWidth={false}
     options={senders.map(bot => ({ value: bot.bindingId, label: `${bot.name}${bot.standing === 'employer' ? ' · employer' : ''}` }))} /> : <strong>{senderName}</strong>;
 
-  return <><ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={380} storageKey="wabp-conversation-list-width">
+  return <>
+    <PageActions
+      primary={selected ? undefined : { id: 'new-message', label: 'New message', icon: <Plus size={20} />, run: newConversation }}
+      secondary={selected ? [{ id: 'new-message', label: 'New message', icon: <Plus size={20} />, run: newConversation }] : []}
+      menu={[asBot('group', 'Create group'), asBot('community', 'Create community'), asBot('join', 'Join by invite')].map(item => {
+        const dispatch = (key: string) => {
+          const [kind = '', bindingId = employer] = key.split(':');
+          if (kind === 'join') join(bindingId); else setDialog({ kind, bindingId });
+        };
+        return { ...item, onClick: () => dispatch(item.key),
+          children: item.children?.map(child => ({ ...child, onClick: () => dispatch(child.key) })) };
+      })}
+      extra={<SyncChatsAndContacts compact runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
+    />
+    <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={380} storageKey="wabp-conversation-list-width">
     <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       onFilters={setFilters} onSelect={chat => select(chat.id)}
       onMore={() => { if (page.data?.nextCursor) { setEarlier(current => [...current, ...(page.data?.items ?? [])]); setCursor(page.data.nextCursor); } }}
-      actions={<Space size={4}>
-        <SyncChatsAndContacts compact runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />
-        <Dropdown trigger={['click']} menu={{ items: [{ key: 'private', label: 'New conversation' }, asBot('group', 'Create group'), asBot('community', 'Create community'), asBot('join', 'Join by invite')],
-          onClick: ({ key }) => {
-            const [kind = '', bindingId = employer] = key.split(':');
-            if (kind === 'private') newConversation(); else if (kind === 'join') join(bindingId); else setDialog({ kind, bindingId });
-          } }}><Button type="text" className="chat-new-button" aria-label="New conversation or group" icon={<Plus size={20}/>}/></Dropdown>
-      </Space>} />
+      />
     <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>
         <header className="conversation-header">
@@ -353,7 +361,7 @@ export function ConversationsPage(props: RoutedPageProps) {
           </div> : null}</section>
           {!['chat', 'settings'].includes(panel) ? <Button onClick={() => selectPanel('chat')}>Return to chat</Button> : null}
         </div>
-      </> : <div className="conversation-welcome"><MessageCircle size={56}/><Typography.Title level={3}>Choose a chat or a person</Typography.Title><Button type="primary" icon={<Plus size={16}/>} onClick={newConversation}>Start a conversation</Button></div>}
+      </> : <div className="conversation-welcome"><MessageCircle size={56}/><Typography.Title level={3}>Choose a chat or a person</Typography.Title></div>}
     </main>
     <CreateGroupDrawer open={dialog?.kind === 'group'} runtimeBindingId={dialog?.bindingId ?? employer} scopes={profileOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityDrawer open={dialog?.kind === 'community'} runtimeBindingId={dialog?.bindingId ?? employer} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
