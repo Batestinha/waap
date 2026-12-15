@@ -248,7 +248,8 @@ async function run(browser,width,lang){
           const issues = [];
           const fab = document.querySelector('[data-ui="page-fab"]')?.getBoundingClientRect();
           for (const node of document.querySelectorAll('button,a[href],input:not([type=hidden]),[role=switch],[role=tab],[role=menuitem],summary')) {
-            const b = node.getBoundingClientRect();
+            const target = node.closest('label[data-ui=radio],label[data-ui=checkbox]') || node;
+            const b = target.getBoundingClientRect();
             if (b.width<2 || b.height<2 || b.top<0 || b.bottom>innerHeight || b.left>=innerWidth || b.right<=0 || node.closest('[inert]')) continue;
             const label = node.getAttribute('aria-label') || node.innerText || node.getAttribute('placeholder') || node.className;
             if (mobile && (b.width<43.95 || b.height<43.95)) issues.push([label,b.width,b.height]);
@@ -300,6 +301,7 @@ async function run(browser,width,lang){
       await page.waitForSelector('[data-ui=dropdown-item]',{visible:true,timeout:2000});
       await press('[data-ui=dropdown-item]:nth-child(2)');
       await audit('sorted');
+      assert.match(await page.$eval('.chat-list-toolbar',el=>el.innerText),/Name A.Z/i);
       await press('[aria-label="New chat"]');
       await page.waitForSelector('[aria-label="Search people and groups"]',{visible:true,timeout:2000});
       await audit('new-chat');
@@ -308,8 +310,16 @@ async function run(browser,width,lang){
         await press(drawer);
         await audit('drawer');
         assert.match(await page.$eval('.operator-mobile-nav',el=>el.innerText),/Bots/i);
-        await cancel();
+        await press('.operator-mobile-nav [data-ui=drawer-close] button');
+        assert.equal(await page.$('.operator-mobile-nav'),null);
       }
+      await go('/whatsapp-accounts-providers?connect=external');
+      await page.waitForSelector('label[data-ui=radio]',{visible:true,timeout:3000});
+      await audit('connect');
+      await cancel();
+      await go('/crews?crewId=demo&tab=coverage');
+      await page.waitForSelector('label[data-ui=checkbox]',{visible:true,timeout:3000});
+      await audit('coverage');
       await go('/crews?tab=move&unitId=club');
       await audit('transfer');
       await press('[data-ui=select] button[aria-hidden=true]');
