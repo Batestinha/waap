@@ -1,8 +1,8 @@
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Drawer, Grid, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspacePageMenu, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
-import { ArrowLeft, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button, Drawer, Grid, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspaceNavigationRail, WorkspacePageMenu, WorkspacePages, WorkspaceShell, useSkin, type MenuItem, type WorkspaceDestination } from '@m3/ui';
+import { ArrowLeft, Menu as MenuIcon } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
@@ -16,8 +16,10 @@ import { orderedWorkspaces, readWorkspaceOrder, WorkspaceMenu } from './Workspac
 import { navIcon } from '../components/NavigationIcon';
 import { AccountMenu } from './AccountMenu';
 import { HeaderSlotContext } from './HeaderSlots';
+import { DesktopMenus, type DesktopDensity } from './DesktopMenus';
+import { PageCommandContext, createPageCommands } from './PageCommands';
 
-const { Header, Sider, Content } = Layout;
+const { Header, Content } = Layout;
 
 export function OperatorLayout(props: {
   manifest: OperatorConsoleManifest;
@@ -30,7 +32,6 @@ export function OperatorLayout(props: {
 }): ReactElement {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const localSignIn = props.session?.provider === 'local';
-  const [sectionsCollapsed, setSectionsCollapsed] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const { skin } = useSkin();
   const breeze = skin === 'breeze';
@@ -39,8 +40,21 @@ export function OperatorLayout(props: {
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const [chromeSlot, setChromeSlot] = useState<HTMLElement | null>(null);
   const [filtersSlot, setFiltersSlot] = useState<HTMLElement | null>(null);
-  // 12-10: the header's height for what sticks below it (the structured editor's panel, the messages rail): a page
-  // description makes the header taller, and a fixed offset let it cover the panel's top (move and remove buttons).
+  const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
+  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
+  const [railAction, setRailAction] = useState<HTMLElement | null>(null);
+  const [commands] = useState(createPageCommands);
+  const [density, setDensity] = useState<DesktopDensity>(() => {
+    try { return localStorage.getItem('wabp-console-density') === 'compact' ? 'compact' : 'comfortable'; }
+    catch { return 'comfortable'; }
+  });
+  const chooseDensity = (value: DesktopDensity) => {
+    setDensity(value);
+    try { localStorage.setItem('wabp-console-density', value); } catch { /* Private browsing can block storage. */ }
+  };
+  const screens = Grid.useBreakpoint();
+  const isMobile = screens.lg === false || (screens.lg === undefined && window.innerWidth < 992);
+  const desktopBreeze = !isMobile && breeze;
   const headerRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const header = headerRef.current;
@@ -50,9 +64,11 @@ export function OperatorLayout(props: {
     const observer = new ResizeObserver(publish);
     observer.observe(header);
     return () => observer.disconnect();
-  }, []);
-  const screens = Grid.useBreakpoint();
-  const isMobile = screens.lg === false || (screens.lg === undefined && window.innerWidth < 992);
+  }, [desktopBreeze]);
+  const slots = useMemo(() => ({
+    actions: actionsSlot, tools: toolsSlot, chrome: chromeSlot, filters: filtersSlot, search: searchSlot,
+    status: statusSlot, railAction,
+  }), [actionsSlot, toolsSlot, chromeSlot, filtersSlot, searchSlot, statusSlot, railAction]);
   const location = useLocation();
   const navigate = useNavigate();
   const accounts = useAccountContext();
@@ -169,12 +185,6 @@ export function OperatorLayout(props: {
   }
   const groups = [...workspaceTargets.values()].flatMap(page => page.workspace ? [page.workspace] : []);
   const storageKey = 'wabp.workspaceOrder.v1.' + JSON.stringify([props.session?.provider, props.session?.operatorId]);
-  const collapsed = !isMobile && breeze && sectionsCollapsed;
-  // USER 12-14 review: the drawer's own control collapses it (no second menu button beside a visible drawer).
-  const collapseToggle = isMobile || !breeze ? null : <Button type="text" className="operator-collapse-toggle"
-    icon={sectionsCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
-    aria-label={sectionsCollapsed ? 'Expand navigation' : 'Collapse navigation'} title={sectionsCollapsed ? 'Expand navigation' : 'Collapse navigation'}
-    onClick={() => setSectionsCollapsed(value => !value)} />;
   const followPage = (page: OperatorConsolePageDescriptor, reopen = false): WorkspaceDestination['onClick'] => event => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
     event.preventDefault();
@@ -198,11 +208,11 @@ export function OperatorLayout(props: {
   const pageMenuLabel = `${activePage?.workspace?.label ?? 'Workspace'} pages`;
   const categories = <WorkspacePages label={pageMenuLabel} destinations={pageDestinations} />;
   const sections = <>
-    <div className="operator-brand"><WabpMark size={30} />{!collapsed && (breeze || isMobile) ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}{collapseToggle}</div>
-    {!machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={collapsed}
+    <div className="operator-brand"><WabpMark size={30} /><Typography.Text strong>{props.manifest.product.name}</Typography.Text></div>
+    {!machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={false}
       selected={workspaceId ?? activePageId} groups={groups}
       hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)} onNavigate={() => setMobileNav(false)} onOrderChange={setMobileOrder} /> :
-      <Menu className="operator-nav-menu" theme="dark" mode="inline" inlineCollapsed={collapsed}
+      <Menu className="operator-nav-menu" theme="dark" mode="inline"
         selectedKeys={[workspaceId ?? activePageId]} items={navPages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }))} />}
   </>;
   const crewPicker = activePage?.contextPicker === 'crew';
@@ -230,14 +240,40 @@ export function OperatorLayout(props: {
       navigate({ pathname: location.pathname, search: next.toString() });
     } else accounts.selectAccount(employer, false, sender ? { as: sender } : undefined);
   };
-  const navigation = <Sider width={breeze ? 232 : 108} collapsedWidth={80} collapsed={collapsed}
-    data-workspace-nav={breeze ? 'drawer' : 'rail'} className="operator-sider operator-sections-sider">{sections}</Sider>;
-  const drawer = <Drawer className="operator-mobile-nav" placement={breeze ? 'left' : 'bottom'} title={breeze ? 'Workspaces' : 'More workspaces'}
-    open={mobileNav} onClose={() => setMobileNav(false)} width={breeze ? 'min(320px, 100vw)' : undefined}
-    height={breeze ? undefined : 'min(70dvh, 640px)'} styles={{ body: { padding: 0 } }} destroyOnClose>
-    {sections}{breeze && categories}
+  const navGroups: MenuItem[] = groups.length && !machineRead ? groups.map(group => ({
+    key: group.id, label: group.label, icon: navIcon(group.icon),
+    children: visiblePages.filter(page => page.workspace?.id === group.id).map(page => ({
+      key: page.id, label: page.navLabel, onClick: () => navigateToPage(page),
+    })),
+  })) : navPages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }));
+  const otherDestinations = !machineRead && groups.length ? visiblePages.filter(page => !page.workspace) : [];
+  navGroups.push(...otherDestinations.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) })));
+  const drawer = <Drawer className="operator-mobile-nav" placement={breeze || !isMobile ? 'left' : 'bottom'}
+    title={breeze || !isMobile ? 'Workspaces' : 'More workspaces'}
+    open={mobileNav} onClose={() => setMobileNav(false)} width={breeze || !isMobile ? 'min(320px, 100vw)' : undefined}
+    height={breeze || !isMobile ? undefined : 'min(70dvh, 640px)'} styles={{ body: { padding: 0 } }} destroyOnClose>
+    {sections}
+    {!isMobile && <div className="operator-drawer-pages">{groups.map(group =>
+      <WorkspacePages key={group.id} label={group.label} destinations={visiblePages.filter(page => page.workspace?.id === group.id).map(page => ({
+        id: page.id, label: page.navLabel, href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
+      }))} />
+    )}{otherDestinations.length > 0 && <WorkspacePages label="Other destinations" destinations={otherDestinations.map(page => ({
+      id: page.id, label: page.navLabel, href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
+    }))} />}</div>}
+    {isMobile && breeze && categories}
   </Drawer>;
-  const header = <Header ref={headerRef} className="operator-header">
+  const notificationPage = props.pages.find(page => page.id === 'operator-notifications');
+  const accountMenu = <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)} />;
+  const windowToolbar = <div className="operator-window-toolbar" role="toolbar" aria-label="Page actions">
+    <div className="operator-page-actions" ref={setActionsSlot} />
+    <div className="operator-chrome-actions" ref={setChromeSlot} />
+    <div className="operator-header-tools" ref={setToolsSlot} />
+    <div className="operator-toolbar-filters" ref={setFiltersSlot} />
+    <div className="operator-window-search" ref={setSearchSlot} />
+    {!machineRead && <NotificationBell pages={props.pages} isMobile={false} />}
+    {accountMenu}
+  </div>;
+  const header = <Header ref={headerRef} className={`operator-header${desktopBreeze ? ' operator-window-title' : ''}`}>
         <Space className="operator-header-main">
           {isMobile && breeze ? <Button type="text" icon={<MenuIcon size={20} />} onClick={() => setMobileNav(true)} aria-label="Open navigation" /> : null}
           {back && (!isMobile || breeze || isDetail) && <Button type="text" aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} icon={<ArrowLeft size={18}/>}
@@ -253,18 +289,34 @@ export function OperatorLayout(props: {
           {isMobile && !breeze && !isDetail && pageDestinations.length > 0 &&
             <WorkspacePageMenu label={pageMenuLabel} destinations={pageDestinations} />}
         </Space>
-        <div className="operator-header-actions">
+        {!desktopBreeze && <div className="operator-header-actions">
           <div className="operator-chrome-actions" ref={setChromeSlot} />
           {!(isMobile && breeze) && <div className="operator-page-actions" ref={setActionsSlot} />}
           <div className="operator-header-tools" ref={setToolsSlot} />
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
-          <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)} />
-        </div>
+          {accountMenu}
+        </div>}
       </Header>;
-  return <HeaderSlotContext.Provider value={{ actions: actionsSlot, tools: toolsSlot, chrome: chromeSlot, filters: filtersSlot }}>
-    <WorkspaceShell className="operator-shell" mobile={isMobile} detail={isDetail} header={header} navigation={navigation}
+  return <PageCommandContext.Provider value={desktopBreeze ? commands : null}>
+    <HeaderSlotContext.Provider value={slots}>
+    <WorkspaceShell className={`operator-shell operator-density-${density}`} mobile={isMobile} detail={isDetail} header={header}
+      desktopRail
+      navigation={<WorkspaceNavigationRail destinations={workspaceDestinations} label="Workspaces" open={mobileNav} onOpen={() => setMobileNav(true)}
+        action={<div className="operator-rail-action" ref={setRailAction} />} />}
       pages={isMobile && !breeze ? undefined : categories} drawer={drawer}
-      chromePanel={<div className="operator-chrome-panel" ref={setFiltersSlot} />}
+      desktopWindow={desktopBreeze ? {
+        menuBar: <DesktopMenus go={navGroups} product={props.manifest.product} refresh={props.refresh} signOut={props.logout}
+          notifications={notificationPage ? () => navigateToPage(notificationPage) : undefined}
+          changePassword={localSignIn ? () => setPasswordOpen(true) : undefined}
+          openHub={props.session?.provider === 'topomare-session' ? () => window.location.assign('/api/v1/auth/hub') : undefined}
+          density={density} onDensity={chooseDensity} />,
+        toolbar: windowToolbar,
+        statusBar: <footer className="operator-window-status" ref={setStatusSlot} aria-label="Page status" />,
+      } : undefined}
+      chromePanel={desktopBreeze ? undefined : <div className="operator-chrome-panel">
+        {!isMobile && <div className="operator-desktop-search" ref={setSearchSlot} />}
+        <div className="operator-desktop-filters" ref={setFiltersSlot} />
+      </div>}
       mobileNavigation={<WorkspaceMobileBar destinations={workspaceDestinations} label="Workspaces" moreLabel="More"
         moreOpen={mobileNav} allowMore={!machineRead && groups.length > 0} onMore={() => setMobileNav(true)} />}
       mobileActions={<div className="operator-bottom-actions" data-workspace-area="mobile-actions"><div className="operator-page-actions" ref={setActionsSlot} /></div>}>
@@ -286,7 +338,8 @@ export function OperatorLayout(props: {
         {props.children}
       </Content>
     </WorkspaceShell>
-  </HeaderSlotContext.Provider>;
+    </HeaderSlotContext.Provider>
+  </PageCommandContext.Provider>;
 }
 
 function pageSort(left: OperatorConsolePageDescriptor, right: OperatorConsolePageDescriptor): number {
