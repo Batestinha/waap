@@ -16,7 +16,7 @@ export interface HeaderSlotElements {
   status: HTMLElement | null;
   banner: HTMLElement | null;
 }
-export const HeaderSlotContext = createContext<HeaderSlotElements & { dismissMenu?: (() => void) | undefined }>({
+export const HeaderSlotContext = createContext<HeaderSlotElements & { openOptions?: (() => void) | undefined; dismissMenu?: (() => void) | undefined }>({
   actions: null, menuActions: null, tools: null, chrome: null, searchAction: null, detailHeading: null, detailActions: null, filters: null,
   search: null, status: null, banner: null,
 });

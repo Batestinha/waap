@@ -387,16 +387,15 @@ export function ConversationsPage(props: RoutedPageProps) {
       {selected ? <>
         {phoneAppBar ? <>
           <HeaderSlot name="detailHeading">
-            {back}
-            <h1 className="top-context-title" title={title}>{title}</h1>
+            <span className="conversation-phone-title" title={title}>{title}</span>
           </HeaderSlot>
           <HeaderSlot name="detailActions">{paneActions}</HeaderSlot>
         </> : adwaita ? <div className="conversation-adwaita-header"><AdwaitaHeaderBar
           title={<div className="conversation-adwaita-title"><strong title={title}>{title}</strong>{titleContext}</div>}
-          start={<>{back}<ConversationAvatar size={32} src={selected.avatarDataUrl} kind={selected.kind} label={title} /></>}
+          start={<>{split && back}<ConversationAvatar size={32} src={selected.avatarDataUrl} kind={selected.kind} label={title} /></>}
           end={<>{paneActions}{chatTools}<div ref={setHistoryHeaderTarget} /></>} /></div>
           : <header className="conversation-header">
-            {back}
+            {split && back}
             <ConversationAvatar size={breezePane ? 30 : 40} src={selected.avatarDataUrl} kind={selected.kind} label={title} />
             <div className="conversation-title"><Typography.Text strong ellipsis title={title}>{title}</Typography.Text>{titleContext}</div>
             {chatTools}

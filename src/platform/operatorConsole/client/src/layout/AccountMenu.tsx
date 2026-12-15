@@ -69,9 +69,9 @@ export function AccountMenu(props: {
     : <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`} title={name}>
       <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
     </button>;
-  if (skin !== 'breeze' && (phone || props.mobileMenu)) return <>
+  if (props.mobileMenu || (skin !== 'breeze' && phone)) return <>
     {skin === 'adwaita' || props.mobileMenu ? <Button type="text" className="account-menu-trigger"
-      icon={skin === 'adwaita' ? <SkinIcon name="menu" /> : <EllipsisVertical size={22} />}
+      icon={<EllipsisVertical size={22} />} title={menuName}
       aria-label={menuName} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} /> :
     <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>

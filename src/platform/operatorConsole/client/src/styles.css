@@ -4431,22 +4431,22 @@ button.conversation-preview-message {
   grid-template-columns: minmax(5rem, 1fr) minmax(0, max-content) minmax(5rem, 1fr);
 }
 .operator-header-search-action { display: contents; }
-:is([data-skin="adwaita"], [data-skin="m3"]) .operator-compact-menu {
+[data-skin] .operator-compact-menu {
   display: grid;
   gap: 2px;
   padding-block-end: 8px;
   border-block-end: 1px solid var(--m-divider);
 }
-:is([data-skin="adwaita"], [data-skin="m3"]) .operator-compact-menu > div { display: contents; }
-:is([data-skin="adwaita"], [data-skin="m3"]) .operator-compact-menu :is([data-ui="button"], .operator-context-switcher, .operator-native-ui-button) {
+[data-skin] .operator-compact-menu > div { display: contents; }
+[data-skin] .operator-compact-menu :is([data-ui="button"], .operator-context-switcher, .operator-native-ui-button) {
   justify-content: flex-start;
   min-height: 40px;
   width: 100%;
   max-width: 100%;
   padding-inline: 8px;
 }
-:is([data-skin="adwaita"], [data-skin="m3"]) .operator-compact-menu [data-icon-only][aria-label]::after { content: attr(aria-label); }
-:is([data-skin="adwaita"], [data-skin="m3"]) .operator-compact-menu :is(.operator-context-switcher-label, .whatsapp-web-overlay-button-label) { display: inline; }
+[data-skin] .operator-compact-menu [data-icon-only][aria-label]::after { content: attr(aria-label); }
+[data-skin] .operator-compact-menu :is(.operator-context-switcher-label, .whatsapp-web-overlay-button-label) { display: inline; }
 [data-skin="m3"] .operator-compact-menu :is([data-ui="button"], .operator-context-switcher, .operator-native-ui-button) { min-height: 48px; }
 [data-skin="m3"] .operator-compact-menu .operator-native-ui-button { background: transparent; }
 [data-skin="m3"] .operator-compact-menu .whatsapp-web-status-dot { position: static; margin-inline-start: auto; }
@@ -4792,7 +4792,7 @@ button.conversation-preview-message {
 .queue-profile-name { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
 .chat-outside-results { flex-shrink: 0; font-size: 13px; padding: 8px 12px; color: var(--m-text-soft); background: var(--m-surface-2); }
 .chat-panel-disclosure [data-ui="collapse-header"] { scroll-margin-block-start: 12px; }
-.profile-sections > div > [role="tablist"] { flex-wrap: wrap; row-gap: 4px; }
+.profile-sections > div > [role="tablist"] { flex-wrap: nowrap; overflow-x: auto; }
 .route-fallback summary { cursor: pointer; }
 .route-fallback ol { margin: 4px 0; padding-inline-start: 24px; list-style: decimal; }
 
