@@ -1,4 +1,4 @@
-import { useConversationSplit } from '@topomare/archive-ui';
+import { useConversationSplit } from '../../../../integrations/archiveClient';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';

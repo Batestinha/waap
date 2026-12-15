@@ -1,5 +1,5 @@
 import { useMemo, type ReactElement, type ReactNode } from 'react';
-import { archiveCopy, CHAT_LIST_SORTS } from '@topomare/archive-ui';
+import { archiveCopy, CHAT_LIST_SORTS } from '../../../../../integrations/archiveClient';
 import { PageSearch } from '../../components/PageSearch';
 import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';

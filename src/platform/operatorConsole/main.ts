@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { OperatorAppearanceService, appearanceTokenSchema } from './appearance';
+import { loadCentralAppearanceToken } from '../integrations/centralAppearance';
+import { OperatorAppearanceService } from './appearance';
 import { CompanionRoutes } from './companionRoutes';
 import { WhatsAppWebCompatibilityMonitor } from '../webCompatibility/monitor';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
@@ -109,10 +109,7 @@ async function main(): Promise<void> {
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })
     : null;
-  const appearanceTokenFile = process.env.TOPOMARE_OPERATOR_APPEARANCE_PROXY_TOKEN_FILE?.trim();
-  const proxyToken = config.authProvider === 'topomare-session' && appearanceTokenFile
-    ? appearanceTokenSchema.parse((await readFile(appearanceTokenFile, 'utf8')).trim())
-    : undefined;
+  const proxyToken = await loadCentralAppearanceToken(config.authProvider);
   const appearance = new OperatorAppearanceService(prisma, {
     issuer: config.oidc?.issuer, centralSessionUrl: config.sessionProjectionUrl, proxyToken
   });

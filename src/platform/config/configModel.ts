@@ -274,7 +274,7 @@ export class RuntimeConfigService {
   ) {}
 
   /**
-   * Units the archive application serves besides the deployment's TOPOMARE_CHATARCHIVE_SCOPE_IDS (USER 12-14: a console
+   * Units the archive application serves besides the deployment's configured archive scopes (USER 12-14: a console
    * setting, changed without a restart; the env list stays the default). Unreadable values count as none.
    */
   async chatArchiveServedUnitIds(): Promise<string[]> {
