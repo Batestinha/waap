@@ -39,7 +39,7 @@ async function readScope(db: PrismaClient, runtimeBindingId: string, scopeId: st
     where: { id: scopeId, ...(bot ? usableProfileWhere(bot.whatsAppAccountId) : { account: { runtimeBinding: { id: runtimeBindingId } } }) },
     select: { name: true, whatsAppAccountId: true, account: { select: { identityId: true } } } });
   const scope = profile && bot ? { ...profile, whatsAppAccountId: bot.whatsAppAccountId, account: bot.account } : profile;
-  if (!scope) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
+  if (!scope?.account || !scope.whatsAppAccountId) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
   const accountId = scope.whatsAppAccountId;
   const manager = new PluginManager(db, [], undefined, { whatsAppAccountId: accountId, runtimeBindingId });
   const [instance, locality] = await Promise.all([

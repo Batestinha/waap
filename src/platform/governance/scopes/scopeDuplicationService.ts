@@ -34,7 +34,7 @@ export interface ScopeDuplicationCounts {
 export interface ScopeDuplicationResult {
   scope: {
     id: string;
-    whatsAppAccountId: string;
+    whatsAppAccountId: string | null;
     parentScopeId: string | null;
     kind: BotProfileKind;
     name: string;
@@ -228,7 +228,7 @@ export class ScopeDuplicationService {
         }
       }
 
-      if (input.copyLanguage) {
+      if (input.copyLanguage && transactionSource.whatsAppAccountId) {
         const installations = await tx.languagePackInstallation.findMany({
           where: {
             whatsAppAccountId: transactionSource.whatsAppAccountId,
