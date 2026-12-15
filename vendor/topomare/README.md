@@ -23,11 +23,12 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.21.4055b6db706e.tgz`, built from Platform
-`61cc02a0` (platform #119: archive-ui on the shared `@m3/ui` kit instead of
-antd; WABP vendors the kit in `vendor/m3-ui`).
+Current: `topomare-archive-ui-0.1.22.0aba9875a054.tgz`, built from Platform
+`165cc1e6` (branch feat/ui-kit-skins-20261214: the open chat reads as a conversation, oldest to newest,
+with "Load earlier messages" and "Jump to latest"; refresh, downloads, order and page navigation sit
+in the overflow menu; Material and Breeze skins).
 
-SHA-256: `0190609af2ce7a31bb6ee211c38bc971b0ebfccd2b3a5eba99f50048e2e784ed`.
+SHA-256: `0aba9875a05437e5770e0474f95220eaf4f7390b29fa293973adfc3faf183cd7`.
 
 `archive-ui.json` records the same tarball, SHA-256 and full platform commit. WABP's release tools
 (`wabp-maintainers/archive_ui_lockstep.py`) refuse a WABP release whose archive-ui differs from the one the live
