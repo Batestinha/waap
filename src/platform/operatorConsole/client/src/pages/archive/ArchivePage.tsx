@@ -8,9 +8,9 @@ import '@topomare/archive-ui/styles.css';
 import { z } from 'zod';
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Skeleton, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography, useSkin } from '@m3/ui';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Skeleton, SkinLabel, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography, useSkin } from '@m3/ui';
 import { CheckSquare, ChevronLeft, Download, ExternalLink, Eye, History, MessageCircle, RefreshCw, Search, Settings, Trash2, UserRound, Users, X } from 'lucide-react';
-import { EmptyState, EntityRow, FilterBar, RowIcon, Section, StatusLabel, Toolbar, formatWhen, sentenceCase } from '../../components/modern';
+import { EmptyState, EntityRow, FilterBar, RowIcon, Section, SettingRow, StatusLabel, TechnicalDetails, Toolbar, formatWhen, sentenceCase } from '../../components/modern';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -291,36 +291,40 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
         return (
           <div className="m-page m-page-narrow archive-policy-page">
             <ArchiveSummary data={data} onRefresh={() => { archive.reload(); groupTree.reload(); }} />
-            {showManagement ? <><ArchiveHistoryBackfillCard
-              groups={historyConversations}
-              loading={groupTree.loading}
-              error={groupTree.error}
-              selectedChatIds={selectedHistoryChatIds}
-              options={historyReplayOptions}
-              replayResult={archiveActions.result}
-              running={historyReplayRunning}
-              onSelectionChange={setSelectedHistoryChatIds}
-              onOptionsChange={setHistoryReplayOptions}
-              onReloadGroups={groupTree.reload}
-              onReplay={() => void replaySelectedHistory()}
-              onReplayKnownPrivate={(chatIds) => void replayKnownPrivateHistory(chatIds)}
-            />
-            <Section
-              title="Archived chats"
-              description="Download a chat or delete what the archive keeps for it. Read chats in WhatsApp → Chats."
-              actions={<Select aria-label="Sort archived chats" value={chatSort} options={ARCHIVE_CHAT_SORT_OPTIONS} style={{ minWidth: 200 }} onChange={setChatSort} />}
-            >
-              <FilterBar query={chatQuery} onQuery={setChatQuery} placeholder="Find a chat" />
-              <ArchiveChatGroups
-                sections={sections}
-                hierarchyLoading={groupTree.loading}
-                hierarchyError={groupTree.error}
-                runtimeBindingId={runtimeBindingId}
-                exportApiPath={exportApiPath}
-                onDeleted={archive.reload}
-                searching={Boolean(query)}
-              />
-            </Section>
+            {showManagement ? <>
+              <Section
+                title="Archived chats" flush
+                description="Open a conversation to read it. Archive options let you download or remove its saved history."
+                actions={<Select aria-label="Sort archived chats" value={chatSort} options={ARCHIVE_CHAT_SORT_OPTIONS} style={{ minWidth: 200 }} onChange={setChatSort} />}
+              >
+                <FilterBar query={chatQuery} onQuery={setChatQuery} placeholder="Find a chat" />
+                <ArchiveChatGroups
+                  sections={sections}
+                  hierarchyLoading={groupTree.loading}
+                  hierarchyError={groupTree.error}
+                  runtimeBindingId={runtimeBindingId}
+                  exportApiPath={exportApiPath}
+                  onDeleted={archive.reload}
+                  searching={Boolean(query)}
+                />
+              </Section>
+              <details className="archive-management-options">
+                <summary><SkinLabel>Fetch older messages</SkinLabel></summary>
+                <ArchiveHistoryBackfillCard
+                    groups={historyConversations}
+                    loading={groupTree.loading}
+                    error={groupTree.error}
+                    selectedChatIds={selectedHistoryChatIds}
+                    options={historyReplayOptions}
+                    replayResult={archiveActions.result}
+                    running={historyReplayRunning}
+                    onSelectionChange={setSelectedHistoryChatIds}
+                    onOptionsChange={setHistoryReplayOptions}
+                    onReloadGroups={groupTree.reload}
+                    onReplay={() => void replaySelectedHistory()}
+                    onReplayKnownPrivate={(chatIds) => void replayKnownPrivateHistory(chatIds)}
+                />
+              </details>
             </> : null}
           </div>
         );
@@ -386,7 +390,7 @@ function ArchiveHistoryBackfillCard(props: {
 
   return (
     <Section
-      title="Fetch older messages"
+      flush
       description="Ask WhatsApp for messages sent before the bot started archiving a chat. Choose chats, how many messages and, optionally, a time window."
       actions={<Button size="small" icon={<RefreshCw size={15} />} loading={props.loading} onClick={props.onReloadGroups} aria-label="Refresh chat list" />}
     >
@@ -410,21 +414,16 @@ function ArchiveHistoryBackfillCard(props: {
             Clear
           </Button>
           <Typography.Text type="secondary">{props.selectedChatIds.length}/{allChatIds.length} selected</Typography.Text>
-          <InputNumber
-            min={1}
-            max={5000}
-            value={props.options.limit}
-            onChange={(value) => updateOptions({ limit: typeof value === 'number' ? value : 500 })}
-            addonAfter="messages"
-          />
-          <DatePicker.RangePicker
-            showTime
-            onChange={(dates) => updateOptions({
-              since: dates?.[0]?.toDate().toISOString() ?? '',
-              until: dates?.[1]?.toDate().toISOString() ?? ''
-            })}
-          />
         </Space>
+        <SettingRow label="Messages to fetch per chat" help="Up to 5,000 messages in each selected conversation.">
+          <InputNumber aria-label="Messages to fetch per chat" min={1} max={5000} value={props.options.limit}
+            onChange={(value) => updateOptions({ limit: typeof value === 'number' ? value : 500 })} />
+        </SettingRow>
+        <SettingRow label="Date range" help="Leave empty to fetch older messages without a date filter.">
+          <DatePicker.RangePicker showTime onChange={(dates) => updateOptions({
+            since: dates?.[0]?.toDate().toISOString() ?? '', until: dates?.[1]?.toDate().toISOString() ?? ''
+          })} />
+        </SettingRow>
         <ArchiveHistorySelectionSection
           title="Groups covered by a Bot Profile"
           groups={scopedGroups}
@@ -504,7 +503,7 @@ function ArchiveHistorySelectionSection(props: {
       <Space direction="vertical" size="small" className="full-width">
         <Space wrap className="operator-toolbar">
           <Typography.Text strong>{props.title}</Typography.Text>
-          <Tag>{selected.length}/{chatIds.length}</Tag>
+          <Typography.Text type="secondary">{selected.length} of {chatIds.length} selected</Typography.Text>
           <Button
             size="small"
             icon={<CheckSquare size={15} />}
@@ -690,7 +689,6 @@ function ArchiveChatRow(props: {
   onDeleted: () => void;
 }): ReactElement {
   const { message, modal } = App.useApp();
-  const navigate = useNavigate();
   const [deleting, setDeleting] = useState(false);
   const chatId = props.entry.chatId;
   const displayName = props.entry.displayName;
@@ -718,20 +716,26 @@ function ArchiveChatRow(props: {
       }
     });
   };
-  return (
+  return <article className="archive-management-item">
     <EntityRow
       leading={<RowIcon>{isPrivate ? <UserRound size={17} /> : <Users size={17} />}</RowIcon>}
       title={displayName}
-      subtitle={[`${count.toLocaleString()} ${count === 1 ? 'message' : 'messages'}`, lastMessageAt ? `last ${formatWhen(lastMessageAt)}` : '', props.entry.scopes.length ? props.entry.scopes.join(', ') : ''].filter(Boolean).join(' · ')}
-      meta={chat.retired === true ? <StatusLabel tone="neutral">Left</StatusLabel> : null}
-      trailing={<Space size={2} wrap={false}>
-        <Tooltip title="Open in Chats"><Button size="small" type="text" icon={<MessageCircle size={15} />} aria-label={`Open ${displayName} in Chats`}
-          onClick={() => navigate(`/chats?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, chatId })}`)} /></Tooltip>
-        {props.exportApiPath ? <ArchiveExportButtons chatId={chatId} filters={DEFAULT_ARCHIVE_FILTERS} runtimeBindingId={props.runtimeBindingId} exportApiPath={props.exportApiPath} /> : null}
-        <Tooltip title="Delete archive"><Button aria-label={`Delete the archive of ${displayName}`} danger disabled={!chatId} icon={<Trash2 size={15} />} loading={deleting} size="small" type="text" onClick={deleteArchive} /></Tooltip>
-      </Space>}
+      to={`/chats?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, chatId })}`}
+      subtitle={[lastMessageAt ? `Last message ${formatWhen(lastMessageAt)}` : null, chat.retired === true ? 'Former chat' : null].filter(Boolean).join(' · ')}
     />
-  );
+    <details className="archive-management-options">
+      <summary><SkinLabel>Archive options</SkinLabel></summary>
+      <Space wrap>
+        {props.exportApiPath ? <ArchiveExportButtons chatId={chatId} filters={DEFAULT_ARCHIVE_FILTERS} runtimeBindingId={props.runtimeBindingId} exportApiPath={props.exportApiPath} /> : null}
+        <Button aria-label={`Delete the archive of ${displayName}`} danger disabled={!chatId} icon={<Trash2 size={15} />} loading={deleting} size="small"
+          onClick={deleteArchive}><SkinLabel>Delete archive</SkinLabel></Button>
+      </Space>
+      <TechnicalDetails items={[
+        { label: 'Messages', value: count.toLocaleString() },
+        { label: 'Bot Profiles', value: props.entry.scopes.join(', ') || 'None' }
+      ]} />
+    </details>
+  </article>;
 }
 
 function deleteArchiveConfirmationText(entry: ArchiveChatEntry, displayName: string): string {

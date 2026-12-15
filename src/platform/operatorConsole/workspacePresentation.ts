@@ -84,7 +84,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     page.renderer='crewChats'; page.title='People'; page.description='Contacts and private conversations across the selected crew.'; page.rendererOptions={directory:'people'};
   }
   if (archive) archive.routeAliases = [...(archive.routeAliases ?? []), { path: '/bot/people/groups' }];
-  if(archive)presented.push({...archive,id:'archive-management',title:'Archive management',navLabel:'Archive management',path:'/operations/archive',routeAliases:[],workspace:workspaces.operations,contextPicker:'account',order:42.5,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'management'}});
+  if(archive)presented.push({...archive,id:'archive-management',title:'Archive management',navLabel:'Archive management',description:'Browse, export or remove saved conversations and fetch older messages.',path:'/operations/archive',routeAliases:[],workspace:workspaces.operations,contextPicker:'account',order:42.5,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'management'}});
   const pacing = presented.find(page => page.id === 'group-control-traffic');
   if (pacing) presented.push({ ...pacing, id: 'message-formats', title: 'Message formats', navLabel: 'Message formats',
     order: 33, path: '/platform/message-formats', routeAliases: [], controlFilter: { ids: NATIVE_CONTROL_IDS },
