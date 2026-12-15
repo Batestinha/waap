@@ -164,6 +164,13 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
           return reply.send({ bots: [{ runtimeBindingId, label: bot.label, running: bot.running }],
             counts: { total: 1, running: bot.running ? 1 : 0 } });
         }
+        if (pathname === '/api/v1/permissions') {
+          const query = z.object({ runtimeBindingId: z.string() }).safeParse(request.query);
+          if (!query.success || query.data.runtimeBindingId !== runtimeBindingId) {
+            return reply.code(403).send({ error: 'Machine browser reader runtime mismatch.' });
+          }
+          return reply.send(await deps.operations.machineReadRoles(runtimeBindingId));
+        }
         if (pathname === '/api/v1/scopes/list') return reply.send([]);
         if (pathname === '/api/v1/plugin-store') {
           const query = z.object({ scopeId: z.string().min(1).max(160).optional(), pluginId: z.string().min(1).max(160).optional() }).parse(request.query);

@@ -1804,6 +1804,26 @@ export class OperatorConsoleOperationsService {
     return this.pluginStore.getInstalledStore(context);
   }
 
+  /** Only public role declarations. Assignments and overrides stay with the owning plugin. */
+  async machineReadRoles(runtimeBindingId: string) {
+    await this.resolveRuntimeContext({ runtimeBindingId });
+    const plugins = await this.db.pluginInstallation.findMany({
+      where: { status: 'INSTALLED' }, orderBy: { pluginId: 'asc' },
+      select: { pluginId: true, packageManifestJson: true, manifestJson: true }
+    });
+    const roles = plugins.flatMap(plugin => {
+      const pkg = pluginPackageManifestSchema.safeParse(plugin.packageManifestJson);
+      if (!pkg.success || pkg.data.pluginId !== plugin.pluginId) return [];
+      const runtime = plugin.manifestJson;
+      const messages = runtime && typeof runtime === 'object' && !Array.isArray(runtime) ? runtime.defaultMessages : null;
+      return pkg.data.roles.map(role => {
+        const label = messages && typeof messages === 'object' && !Array.isArray(messages) ? messages[role.labelKey] : null;
+        return { name: plugin.pluginId + ':' + role.key, label: typeof label === 'string' ? label : role.key };
+      });
+    });
+    return { machineRead: true, roles };
+  }
+
   async pluginStoreOverview(input: unknown = {}) {
     const parsed = z.object({ runtimeBindingId: optionalRuntimeBindingIdSchema }).parse(input ?? {});
     const context = parsed.runtimeBindingId ? await this.resolveRuntimeContext(parsed) : undefined;

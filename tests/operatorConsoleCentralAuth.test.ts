@@ -356,6 +356,7 @@ describe('operator-console central authorization boundary', () => {
     expect(manifest.json().modules.every((module: { actions: unknown[] }) => module.actions.length === 0)).toBe(true);
     const runtime = await server.inject({ url: '/api/v1/runtime-context', headers });
     expect(runtime.json().bots).toEqual([{ runtimeBindingId: 'runtime-1', label: 'Bot', running: true }]);
+    expect((await server.inject({ url: '/api/v1/permissions', headers })).statusCode).toBe(403);
     const roles = await server.inject({ url: '/api/v1/permissions?runtimeBindingId=runtime-1', headers });
     expect(roles.json().roles[0].label).toBe('Group Admin');
     const plugins = await server.inject({ url: '/api/v1/plugin-store', headers });

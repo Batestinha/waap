@@ -26,6 +26,24 @@ import { DovecotePage } from '../pages/dovecote/DovecotePage';
 import type { OperatorConsolePageRenderer } from '../types';
 import type { RoutedPageProps } from './routes';
 
+import { AsyncBoundary } from '../components/AsyncState';
+import { useOptionalPageData } from './hooks';
+import { withQueryParams } from '../api/client';
+
+function MachineAccessPage(props: RoutedPageProps) {
+  const binding = props.runtimeContext.state?.bots[0]?.runtimeBindingId;
+  const state = useOptionalPageData<{ roles: Array<{ name: string; label: string }> }>(
+    binding ? withQueryParams('/api/v1/permissions', { runtimeBindingId: binding }) : null,
+    props.refreshKey, props.onAuthLost
+  );
+  return <AsyncBoundary state={state}>{({ roles }) => <section className="access-page">
+    <h2>Plugin roles</h2>
+    {roles.length ? <dl>{roles.map(role => <div key={role.name}>
+      <dt>{role.label}</dt><dd>{role.name}</dd>
+    </div>)}</dl> : <p>No installed plugin declares roles.</p>}
+  </section>}</AsyncBoundary>;
+}
+
 export type OperatorPageRenderer = (props: RoutedPageProps) => ReactElement;
 
 const PAGE_RENDERERS = {
@@ -50,7 +68,8 @@ const PAGE_RENDERERS = {
   // USER 12-11: communities open in Chats (the router redirects before this renders).
   units: () => <Navigate replace to="/chats?filter=community" />,
   pluginCatalog: (props) => <PluginsPage {...props} mode={props.page.rendererOptions?.installed ? 'installed' : 'catalog'} />,
-  permissions: () => <Navigate to="/chats" replace />,
+  permissions: props => props.page.rendererOptions?.machineRead === true
+    ? <MachineAccessPage {...props} /> : <Navigate to="/chats" replace />,
   language: (props) => <LanguagePage {...props} />,
   chatArchive: (props) => <ArchivePage {...props} />,
   whatsAppWeb: (props) => <WhatsAppWebPage {...props} />,
