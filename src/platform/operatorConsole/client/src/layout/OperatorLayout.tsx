@@ -1,7 +1,7 @@
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Drawer, Grid, Layout, Menu, SkinLabel, Space, Typography, useSkin } from '@m3/ui';
+import { Button, Drawer, Grid, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
 import { ArrowLeft, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
@@ -12,7 +12,8 @@ import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
-import { WorkspaceMenu } from './WorkspaceMenu';
+import { orderedWorkspaces, readWorkspaceOrder, WorkspaceMenu } from './WorkspaceMenu';
+import { navIcon } from '../components/NavigationIcon';
 import { AccountMenu } from './AccountMenu';
 import { HeaderSlotContext } from './HeaderSlots';
 
@@ -32,6 +33,8 @@ export function OperatorLayout(props: {
   const [sectionsCollapsed, setSectionsCollapsed] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const { skin } = useSkin();
+  const breeze = skin === 'breeze';
+  const [mobileOrder, setMobileOrder] = useState<readonly string[]>();
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   // 12-10: the header's height for what sticks below it (the structured editor's panel, the messages rail): a page
@@ -83,9 +86,14 @@ export function OperatorLayout(props: {
     if (settings) { fallback.set('tab', 'tools'); if (params.has('scopeId')) fallback.set('scopeId', params.get('scopeId')!); parent = settings.path + '?' + fallback; }
   } else if (activePage?.rendererOptions?.accountSetting && accounts.settingsPage) parent = accounts.settingsPage.path + '?' + fallback;
   else if (activePage && ['unitId','scopeId','chatId','person'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
+  else if (activePage?.navHidden && activePage.navParentId) {
+    const parentPage = props.pages.find(page => page.id === activePage.navParentId);
+    if (parentPage) parent = routeForPage(parentPage) + (fallback.size ? '?' + fallback : '');
+  }
   const accountDetailHasBack = activePage?.renderer === 'whatsAppAccountsProviders' && selected &&
     ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
   const back = accountDetailHasBack ? '' : origin || parent;
+  const isDetail = Boolean(parent || activePage?.navHidden && activePage.navParentId || accountDetailHasBack);
   const backLabel = props.pages.find(page => page.path === back.split('?')[0])?.navLabel ?? 'previous page';
   const focus = useRef(new Map<string, string>());
   const positions = useRef(new Map<string, number>());
@@ -150,21 +158,39 @@ export function OperatorLayout(props: {
   }
   const groups = [...workspaceTargets.values()].flatMap(page => page.workspace ? [page.workspace] : []);
   const storageKey = 'wabp.workspaceOrder.v1.' + JSON.stringify([props.session?.provider, props.session?.operatorId]);
-  const collapsed = !isMobile && sectionsCollapsed;
+  const collapsed = !isMobile && breeze && sectionsCollapsed;
   // USER 12-14 review: the drawer's own control collapses it (no second menu button beside a visible drawer).
-  const collapseToggle = isMobile ? null : <Button type="text" className="operator-collapse-toggle"
+  const collapseToggle = isMobile || !breeze ? null : <Button type="text" className="operator-collapse-toggle"
     icon={sectionsCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
     aria-label={sectionsCollapsed ? 'Expand navigation' : 'Collapse navigation'} title={sectionsCollapsed ? 'Expand navigation' : 'Collapse navigation'}
     onClick={() => setSectionsCollapsed(value => !value)} />;
+  const followPage = (page: OperatorConsolePageDescriptor, reopen = false): WorkspaceDestination['onClick'] => event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
+    event.preventDefault();
+    navigate(hrefFor(page, reopen));
+    setMobileNav(false);
+  };
+  const navPages = machineRead ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs') : visiblePages;
+  const workspaceDestinations: WorkspaceDestination[] = !machineRead && groups.length
+    ? orderedWorkspaces(groups, mobileOrder ?? readWorkspaceOrder(storageKey)).map(group => {
+      const page = workspaceTargets.get(group.id)!;
+      return { id: group.id, label: group.label, href: hrefFor(page, true), icon: navIcon(group.icon),
+        active: workspaceId === group.id, onClick: followPage(page, true) };
+    })
+    : navPages.map(page => ({ id: page.id, label: page.navLabel, href: hrefFor(page), icon: navIcon(page.accountNavigation?.icon ?? page.workspace?.icon),
+      active: page.id === activePageId, onClick: followPage(page) }));
+  const categories = activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden)
+    ? <WorkspacePages label={`${activePage.workspace.label} navigation`} destinations={localPages.map(page => ({
+      id: page.id, label: page.navLabel, href: hrefFor(page),
+      active: page.id === activePageId || page.id === activePage.navParentId, onClick: followPage(page),
+    }))} /> : null;
   const sections = <>
-    <div className="operator-brand"><WabpMark size={30} />{!collapsed ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}{collapseToggle}</div>
+    <div className="operator-brand"><WabpMark size={30} />{!collapsed && (breeze || isMobile) ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}{collapseToggle}</div>
     {!machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={collapsed}
       selected={workspaceId ?? activePageId} groups={groups}
-      hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)} onNavigate={() => setMobileNav(false)} /> :
+      hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)} onNavigate={() => setMobileNav(false)} onOrderChange={setMobileOrder} /> :
       <Menu className="operator-nav-menu" theme="dark" mode="inline" inlineCollapsed={collapsed}
-        selectedKeys={[workspaceId ?? activePageId]} items={(machineRead
-          ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs') : visiblePages)
-          .map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }))} />}
+        selectedKeys={[workspaceId ?? activePageId]} items={navPages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }))} />}
   </>;
   const crewPicker = activePage?.contextPicker === 'crew';
   const bots = props.runtimeContext.state?.bots ?? [];
@@ -191,25 +217,33 @@ export function OperatorLayout(props: {
       navigate({ pathname: location.pathname, search: next.toString() });
     } else accounts.selectAccount(employer, false, sender ? { as: sender } : undefined);
   };
-  return <HeaderSlotContext.Provider value={{ actions: actionsSlot, tools: toolsSlot }}><Layout className="operator-shell">
-    {!isMobile ? <Sider width={skin === 'breeze' ? 232 : 288} collapsedWidth={80} collapsed={sectionsCollapsed} className="operator-sider operator-sections-sider">{sections}</Sider> : null}
-    <Drawer className="operator-mobile-nav" placement="left" title="Workspaces" open={mobileNav}
-      onClose={() => setMobileNav(false)} width="min(320px, 100vw)" styles={{ body: { padding: 0 } }} destroyOnClose>{sections}</Drawer>
-    <Layout>
-      <Header ref={headerRef} className="operator-header">
+  const navigation = <Sider width={breeze ? 232 : 108} collapsedWidth={80} collapsed={collapsed}
+    data-workspace-nav={breeze ? 'drawer' : 'rail'} className="operator-sider operator-sections-sider">{sections}</Sider>;
+  const drawer = <Drawer className="operator-mobile-nav" placement={breeze ? 'left' : 'bottom'} title={breeze ? 'Workspaces' : 'More workspaces'}
+    open={mobileNav} onClose={() => setMobileNav(false)} width={breeze ? 'min(320px, 100vw)' : undefined}
+    height={breeze ? undefined : 'min(70dvh, 640px)'} styles={{ body: { padding: 0 } }} destroyOnClose>
+    {breeze && categories}{sections}
+  </Drawer>;
+  const header = <Header ref={headerRef} className="operator-header">
         <Space className="operator-header-main">
-          {isMobile ? <Button type="text" icon={<MenuIcon size={20} />} onClick={() => setMobileNav(true)} aria-label="Open navigation" /> : null}
-          {back && <Button type="text" aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} icon={<ArrowLeft size={18}/>}
+          {isMobile && breeze ? <Button type="text" icon={<MenuIcon size={20} />} onClick={() => setMobileNav(true)} aria-label="Open navigation" /> : null}
+          {back && (!isMobile || breeze || isDetail) && <Button type="text" aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} icon={<ArrowLeft size={18}/>}
             onClick={() => origin ? navigate(-1) : navigate(parent, { replace: true })} />}
           <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
         </Space>
         <div className="operator-header-actions">
-          <div className="operator-page-actions" ref={setActionsSlot} />
+          {!(isMobile && breeze) && <div className="operator-page-actions" ref={setActionsSlot} />}
           <div className="operator-header-tools" ref={setToolsSlot} />
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
           <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)} />
         </div>
-      </Header>
+      </Header>;
+  return <HeaderSlotContext.Provider value={{ actions: actionsSlot, tools: toolsSlot }}>
+    <WorkspaceShell className="operator-shell" mobile={isMobile} detail={isDetail} header={header} navigation={navigation}
+      pages={categories} drawer={drawer}
+      mobileNavigation={<WorkspaceMobileBar destinations={workspaceDestinations} label="Workspaces" moreLabel="More"
+        moreOpen={mobileNav} allowMore={!machineRead && groups.length > 0} onMore={() => setMobileNav(true)} />}
+      mobileActions={<div className="operator-bottom-actions"><div className="operator-page-actions" ref={setActionsSlot} /></div>}>
       {localSignIn ? <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} /> : null}
       <Content ref={content} className="operator-content" onFocusCapture={event => {
         const node = event.target as HTMLElement;
@@ -231,18 +265,10 @@ export function OperatorLayout(props: {
           onSelectMember={member => accounts.selectAccount(member.account)}
           onSelectAccount={account => accounts.selectAccount(account)} /> : null}
         {activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' ? <div className="operator-page-scope">All accounts</div> : null}
-        {activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden) ? <nav className="operator-local-nav" aria-label={`${activePage.workspace.label} navigation`}>
-          {localPages.map(page => <a key={page.id} href={hrefFor(page)} aria-current={page.id === activePageId || page.id === activePage.navParentId ? 'page' : undefined}
-            onClick={event => {
-              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              event.preventDefault();
-              navigateToPage(page);
-            }}><SkinLabel>{page.navLabel}</SkinLabel></a>)}
-        </nav> : null}
         {props.children}
       </Content>
-    </Layout>
-  </Layout></HeaderSlotContext.Provider>;
+    </WorkspaceShell>
+  </HeaderSlotContext.Provider>;
 }
 
 function pageSort(left: OperatorConsolePageDescriptor, right: OperatorConsolePageDescriptor): number {

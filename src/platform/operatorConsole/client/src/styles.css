@@ -4163,3 +4163,37 @@ button.conversation-preview-message {
 .archive-management-item .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
 [data-skin="breeze"] .archive-management-item { border-radius: 0; background: var(--m-surface); border-bottom: 1px solid var(--m-divider); }
 [data-skin="breeze"] .archive-management-item .m-row-main { min-height: 48px; }
+
+/* The Material rail uses an active icon pill, while workspace categories live in the kit shell. */
+[data-skin="m3"] [data-workspace-nav="rail"] .operator-brand { justify-content: center; padding-inline: 8px; }
+[data-skin="m3"] [data-workspace-nav="rail"] .workspace-navigation { padding-inline: 4px; }
+[data-skin="m3"] [data-workspace-nav="rail"] .workspace-nav-row { margin-block: 4px; background: transparent; box-shadow: none; }
+[data-skin="m3"] [data-workspace-nav="rail"] .workspace-nav-row > a {
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-height: 60px;
+  padding: 3px;
+  font-size: 12px;
+  line-height: 14px;
+  text-align: center;
+}
+[data-skin="m3"] [data-workspace-nav="rail"] .workspace-nav-icon { width: 56px; height: 32px; border-radius: 999px; }
+[data-skin="m3"] [data-workspace-nav="rail"] .workspace-nav-row > a:hover .workspace-nav-icon { background: var(--m-hover); }
+[data-skin="m3"] [data-workspace-nav="rail"] [aria-current] .workspace-nav-icon { background: var(--m-accent-soft); color: var(--m-on-accent-soft); }
+[data-skin="m3"] [data-workspace-nav="rail"] .workspace-edit-order { margin-inline: 4px; }
+
+[data-skin="breeze"] .operator-mobile-nav [data-ui="workspace-categories"] { inline-size: 100%; border-inline-end: 0; border-block-end: 1px solid var(--m-divider); }
+[data-skin="breeze"] .operator-bottom-actions:has(.operator-page-actions:not(:empty)) {
+  display: flex;
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 20;
+  gap: 4px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding: 6px 8px max(6px, env(safe-area-inset-bottom));
+  border-block-start: 1px solid var(--m-divider);
+  background: var(--m-surface);
+}
+[data-skin="breeze"] .operator-bottom-actions:not(:has(.operator-page-actions:not(:empty))) { display: none; }

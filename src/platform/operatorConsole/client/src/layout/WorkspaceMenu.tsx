@@ -25,7 +25,7 @@ export function orderedWorkspaces(groups: OperatorConsoleNavGroup[], saved: unkn
   return [...result, ...remaining.values()];
 }
 
-function readOrder(key: string): unknown {
+export function readWorkspaceOrder(key: string): unknown {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null'); }
   catch { return null; }
 }
@@ -37,9 +37,10 @@ export function WorkspaceMenu(props: {
   selected: string;
   hrefFor: (id: string) => string;
   onNavigate: () => void;
+  onOrderChange?: ((order: readonly string[]) => void) | undefined;
 }) {
   const { message } = App.useApp();
-  const [saved, setSaved] = useState(() => readOrder(props.storageKey));
+  const [saved, setSaved] = useState(() => readWorkspaceOrder(props.storageKey));
   // USER 12-14 review: reordering is an occasional task, so the drag handles show only in an explicit edit mode.
   const [editing, setEditing] = useState(false);
   const groups = orderedWorkspaces(props.groups, saved);
@@ -56,6 +57,7 @@ export function WorkspaceMenu(props: {
         if (from < 0 || to < 0) return;
         const next = arrayMove(ids, from, to);
         setSaved(next);
+        props.onOrderChange?.(next);
         try { localStorage.setItem(props.storageKey, JSON.stringify(next)); }
         catch { void message.warning('Browser storage is unavailable. This order is temporary.'); }
       }}>
@@ -80,9 +82,9 @@ function WorkspaceRow({ group, collapsed, editing, selected, href, onNavigate }:
   href: string;
   onNavigate: () => void;
 }) {
-  const { setNodeRef, setActivatorNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({ id: group.id });
+  const { setNodeRef, setActivatorNodeRef, attributes, listeners, transform, isDragging } = useSortable({ id: group.id });
   return <li ref={setNodeRef} className={isDragging ? 'workspace-nav-row is-dragging' : 'workspace-nav-row'}
-    style={{ transform: CSS.Transform.toString(transform), transition }}>
+    style={{ transform: CSS.Transform.toString(transform) }}>
     <Link to={href} aria-label={collapsed ? group.label : undefined} title={collapsed ? group.label : undefined}
       aria-current={selected ? 'page' : undefined}
       onClick={event => {
