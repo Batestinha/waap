@@ -1,5 +1,7 @@
 /** Embedded timelines use these styles inside the archive's sandboxed document. */
 export const conversationTimelineStyles = `
+[data-skin] main { background-image: none; }
+
 .archive-message-row {
   --run-avatar: 32px;
   --run-gap: 8px;
@@ -42,9 +44,56 @@ export const conversationTimelineStyles = `
 .archive-message-row:focus-within .archive-message-tools { visibility: visible; }
 .archive-message-tools button:hover { background: var(--quote); }
 
+/* Keep chronological activity and its link to the original message in the transcript. */
+.archive-timeline-entry[data-archive-message-kind="reaction-event"] .system .message,
+.archive-timeline-entry[data-archive-message-type="message_deleted"] .system .message {
+  max-inline-size: 100%;
+  padding: 2px 6px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.archive-timeline-entry[data-archive-message-kind="reaction-event"] .system > .avatar,
+.archive-timeline-entry[data-archive-message-type="message_deleted"] .system > .avatar { display: none; }
+.archive-timeline-entry[data-archive-message-kind="reaction-event"] .system .message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+}
+.archive-timeline-entry[data-archive-message-kind="reaction-event"] :is(.reaction-event-lead, .reaction-event-emoji) {
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
+  font-style: normal;
+}
+.archive-timeline-entry[data-archive-message-kind="reaction-event"] .reaction-event-emoji { order: -1; }
+.archive-timeline-entry[data-archive-message-kind="reaction-event"] .quote {
+  max-inline-size: 100%;
+  padding: 3px 6px;
+  margin: 0;
+  font-size: inherit;
+}
+.archive-timeline-entry[data-archive-message-type="message_deleted"] .system .message-head { margin: 0; }
+.archive-timeline-entry[data-archive-message-type="message_deleted"] .system .author { color: inherit; }
+[data-skin="m3"] .archive-timeline-entry[data-archive-message-kind="reaction-event"] .quote {
+  border-inline-start: 0;
+  border-radius: 12px;
+}
+[data-skin="breeze"] .archive-timeline-entry:is([data-archive-message-kind="reaction-event"], [data-archive-message-type="message_deleted"]) .system {
+  justify-content: start;
+  margin-inline-start: 44px;
+}
+[data-skin="breeze"] .archive-timeline-entry[data-archive-message-kind="reaction-event"] .quote { border-radius: 0; }
+[data-skin="adwaita"] .archive-timeline-entry[data-archive-message-kind="reaction-event"] .quote { border-radius: 6px; }
+[data-skin="adwaita"] .archive-run-header > time { margin-inline-start: auto; }
+
 [data-skin="m3"] #archive-message-pages .day {
   border-radius: 999px;
-  background: var(--quote);
+  background: color-mix(in srgb, var(--quote) 92%, var(--text));
   padding: 4px 12px;
   box-shadow: none;
 }
@@ -106,15 +155,21 @@ export const conversationTimelineStyles = `
 [data-skin="m3"] .archive-message-row .archive-run-content > .message { padding-inline-end: 32px; }
 [data-skin="m3"] .archive-message-tools .message-menu-button { border-radius: 50%; }
 
+@media (min-width: 840px) and (hover: hover) and (pointer: fine), (pointer: coarse) {
+  [data-skin="m3"] .archive-message-row .archive-run-content > .message { padding-inline-end: 12px; }
+  [data-skin="m3"] .archive-message-tools { inset-inline: calc(100% + 4px) auto; }
+  [data-skin="m3"] .outgoing .archive-message-tools { inset-inline: auto calc(100% + 4px); }
+}
+
 @media (pointer: coarse) {
+  [data-skin="m3"] .archive-message-row { padding-inline-end: 52px; }
+  [data-skin="m3"] .archive-message-row.outgoing { padding-inline: 52px 0; }
+  [data-skin="m3"] .archive-message-tools { inset-block-start: 0; }
   [data-skin="m3"] .archive-message-tools > .message-menu-button {
     inline-size: 48px;
     block-size: 48px;
   }
-  [data-skin="m3"] .archive-message-row .archive-run-content > .message:has(> .archive-message-tools) {
-    min-block-size: 56px;
-    padding-inline-end: 54px;
-  }
+  [data-skin="m3"] .archive-message-row:has(.archive-message-tools) { min-block-size: 48px; }
 }
 
 [data-skin="breeze"] #archive-message-pages .day:not([hidden]) {
@@ -146,7 +201,7 @@ export const conversationTimelineStyles = `
 }
 [data-skin="breeze"] .archive-message-row .archive-run-content > .message {
   inline-size: auto;
-  max-inline-size: 70ch;
+  max-inline-size: min(100%, 70ch);
   margin: 0;
   padding: 2px 6px;
   border: 1px solid transparent;
