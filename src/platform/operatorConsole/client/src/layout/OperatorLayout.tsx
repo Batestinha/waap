@@ -13,7 +13,7 @@ import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
-import { Sheet, SheetContent, SheetTitle } from '@m3/ui/material';
+import { Sheet, SheetContent, SheetTitle } from '../components/MaterialPrimitives';
 import { MobileSections } from './MobileSections';
 import { WorkspaceMenu } from './WorkspaceMenu';
 import { navIcon } from '../components/NavigationIcon';

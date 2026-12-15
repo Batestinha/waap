@@ -1,5 +1,5 @@
 import { Button, Dropdown, FloatingPageAction, PageActionToolbar, useSkin, useMediaQuery, type MenuItem, type PageActionSpec } from '@m3/ui';
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@m3/ui/material';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from './MaterialPrimitives';
 import { useContext } from 'react';
 import { Ellipsis, EllipsisVertical } from 'lucide-react';
 import type { ReactNode } from 'react';
