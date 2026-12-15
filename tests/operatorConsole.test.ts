@@ -4125,7 +4125,7 @@ describe('operator console', () => {
     expect(exportChatSet).not.toHaveBeenCalled();
   });
 
-  it('keeps archive policy, downloads and the rich HTML view without the old transcript browser', () => {
+  it('keeps archive downloads and the rich HTML view without the old transcript browser', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
@@ -4141,18 +4141,16 @@ describe('operator console', () => {
     expect(app).toContain('useLocation');
     expect(app).toContain('useState<ArchiveChatSort>(DEFAULT_ARCHIVE_CHAT_SORT)');
     expect(app).toContain('aria-label="Sort archived chats"');
-    expect(app).toContain("{ value: 'last-message-desc', label: 'Most recently updated' }");
+    expect(app).toContain("{ value: 'last-message-desc', label: 'Recently updated' }");
     expect(app).toContain("{ value: 'last-message-asc', label: 'Least recently updated' }");
     expect(app).toContain('archiveRichHtmlUrl({');
     expect(app).toContain('const exportApiPath = normalizeArchiveExportApiPath(rendererOptions.exportApiPath);');
     expect(app).toContain('exportApiPath={exportApiPath}');
     expect(app).toContain('archiveExportUrl({');
-    expect(app).toContain('aria-label="Open rich HTML archive"');
-    expect(app).toContain('Open rich HTML');
+    expect(app).toContain("label: pt ? 'Abrir arquivo HTML' : 'Open as a web page'");
     expect(app).not.toContain('Retained Technical Diagnostics');
     expect(app).not.toContain('function ArchiveDiagnostics');
-    expect(app).toContain('target="_blank"');
-    expect(app).toContain('rel="noopener noreferrer"');
+    expect(app).toMatch(/window\.open\(archiveRichHtmlUrl\(\{[^}]+\}\),\s*'_blank', 'noopener,noreferrer'\)/);
     expect(app).not.toContain("window.open(exportUrl('html', 'inline')");
     expect(app).not.toContain("params.set('disposition', disposition)");
     expect(app).toContain('window.location.assign(exportUrl())');
@@ -4165,14 +4163,7 @@ describe('operator console', () => {
     expect(app).toContain('Partial archive — keep oldest');
     expect(app).toContain("return 'truncate_oldest'");
     expect(app).toContain("return 'truncate_newest'");
-    expect(app).toContain('aria-label="Download chat archive"');
-    expect(app).toContain('function ArchivePolicy');
-    expect(app).toContain("api('/api/v1/chat/archive-policy'");
-    expect(app).toContain('Archive every managed group');
-    expect(app).toContain('Let community members read their groups');
-    expect(app).toContain('scopePolicies: asRecord(record.scopePolicies)');
-    expect(app).toContain('Leave empty to keep messages forever.');
-    expect(app).toContain('Also archive these Bot Profiles');
+    expect(app).toContain('title="Download chat archive"');
     expect(app).not.toContain('data-chat-archive-download-open');
     expect(app).not.toContain('downloadAndOpenChatArchive');
     expect(modules).toContain("server.get('/api/v1/chat/archive/messages'");
