@@ -28,6 +28,7 @@ import {
 } from '../transport/transportTypes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
+import { archiveMessageKey } from './chatArchiveMessageKey';
 import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 import {
@@ -2020,7 +2021,10 @@ export class ChatArchiveService {
     const rows = await this.db.waMessageSearchDocument.findMany({
       where: { AND: [where, { id: { in: ids } }] }, include: archiveRowInclude()
     });
-    return this.withAuthorIdentities(rows.map(toSearchResult), input.stateAsOf ?? input.now ?? new Date());
+    return this.withAuthorIdentities(rows.map(toSearchResult), input.stateAsOf ?? input.now ?? new Date(),
+      this.readBindings && this.readBindings.length > 1
+        ? { chatId, bindingByTarget: new Map(rows.map(row => [row.message.waMsgId, row.runtimeBindingId])) }
+        : undefined);
   }
 
   private async messageListWhere(
@@ -2097,7 +2101,7 @@ export class ChatArchiveService {
     };
   }
 
-  private async timelineEventTargetWaMsgIds(input: ChatArchiveListMessagesInput): Promise<string[]> {
+  private async timelineEventTargetWaMsgIds(input: ChatArchiveListMessagesInput, chatId?: string): Promise<string[]> {
     if (!input.since && !input.until) {
       return [];
     }
@@ -2118,6 +2122,7 @@ export class ChatArchiveService {
         ? db.waObjectStateEvent.findMany({
             where: {
               runtimeBindingId: this.readBindingFilter(),
+              ...(chatId ? { targetMessage: { chatId } } : {}),
               occurredAt: eventWindow
             },
             select: { targetWaMsgId: true },
@@ -2128,6 +2133,7 @@ export class ChatArchiveService {
         ? db.waMessageReaction.findMany({
             where: {
               runtimeBindingId: this.readBindingFilter(),
+              ...(chatId ? { message: { chatId } } : {}),
               reactedAt: eventWindow
             },
             select: { targetWaMsgId: true },
@@ -2141,9 +2147,9 @@ export class ChatArchiveService {
     ]);
   }
 
-  /** Targets whose reaction or object-state time falls in the window. Not chat-scoped; the document query is. */
-  async visibleTimelineTargetWaMsgIds(input: { since?: Date | undefined; until?: Date | undefined }): Promise<string[]> {
-    return this.timelineEventTargetWaMsgIds(input);
+  /** Targets whose reaction or object-state time falls in the window. */
+  async visibleTimelineTargetWaMsgIds(input: { chatId?: string | undefined; since?: Date | undefined; until?: Date | undefined }): Promise<string[]> {
+    return this.timelineEventTargetWaMsgIds(input, input.chatId);
   }
 
   /**
@@ -3353,21 +3359,33 @@ export class ChatArchiveService {
 
   private async withAuthorIdentities(
     results: ChatArchiveSearchResult[],
-    objectStateAsOf: Date = new Date()
+    objectStateAsOf: Date = new Date(),
+    shared?: { chatId: string; bindingByTarget: ReadonlyMap<string, string> }
   ): Promise<ChatArchiveSearchResult[]> {
     const targetMessageIds = uniqueStrings(results.map((result) => result.waMsgId));
-    const [reactions, objectStateRows] = targetMessageIds.length > 0
+    const targetByKey = new Map(targetMessageIds.map(id => [shared ? archiveMessageKey(shared.chatId, id) : id, id]));
+    const keys = [...targetByKey.keys()];
+    const serializedTargets = shared ? keys.flatMap(key => [
+      `true_${shared.chatId}_${key}`, `false_${shared.chatId}_${key}`
+    ]) : [];
+    const eventTargets = shared ? {
+      OR: [
+        { targetWaMsgId: { in: uniqueStrings([...targetMessageIds, ...keys, ...serializedTargets]) } },
+        ...serializedTargets.map(alias => ({ targetWaMsgId: { startsWith: `${alias}_` } }))
+      ]
+    } : { targetWaMsgId: { in: targetMessageIds } };
+    const [reactionRows, stateRows] = targetMessageIds.length > 0
       ? await Promise.all([
         this.db.waMessageReaction.findMany({
           where: {
             runtimeBindingId: this.readBindingFilter(),
-            targetWaMsgId: { in: targetMessageIds },
-            removed: false,
-            emoji: { not: '' },
+            ...eventTargets,
+            ...(shared ? { message: { chatId: shared.chatId } } : { removed: false, emoji: { not: '' } }),
             reactedAt: { lte: objectStateAsOf }
           },
           select: {
             targetWaMsgId: true,
+            runtimeBindingId: true,
             reactorWid: true,
             emoji: true,
             removed: true,
@@ -3385,11 +3403,13 @@ export class ChatArchiveService {
           ? this.db.waObjectStateEvent.findMany({
           where: {
             runtimeBindingId: this.readBindingFilter(),
-            targetWaMsgId: { in: targetMessageIds },
+            ...(shared ? { targetMessage: { chatId: shared.chatId } } : {}),
+            ...eventTargets,
             occurredAt: { lte: objectStateAsOf }
           },
           select: {
             id: true,
+            runtimeBindingId: true,
             sourceWaMsgId: true,
             targetWaMsgId: true,
             eventKind: true,
@@ -3408,6 +3428,42 @@ export class ChatArchiveService {
           : Promise.resolve([]))
       ])
       : [[], []];
+    let reactions = reactionRows;
+    let objectStateRows = stateRows;
+    if (shared) {
+      // Reactions are the latest state of a reactor's slot in each binding.
+      // Keep removals until the observers' copies have been reconciled.
+      const preferredBinding = (row: typeof reactionRows[number] | typeof stateRows[number]) =>
+        shared.bindingByTarget.get(row.targetWaMsgId) === row.runtimeBindingId;
+      const bySource = new Map<string, typeof reactionRows[number]>();
+      for (const row of reactionRows) {
+        const target = targetByKey.get(archiveMessageKey(shared.chatId, row.targetWaMsgId));
+        if (!target) continue;
+        const key = JSON.stringify([target, archiveMessageKey(shared.chatId, row.message.waMsgId)]);
+        const event = { ...row, targetWaMsgId: target };
+        if (!bySource.has(key) || preferredBinding(event)) bySource.set(key, event);
+      }
+      const byReactor = new Map<string, typeof reactionRows[number]>();
+      for (const row of bySource.values()) {
+        const key = JSON.stringify([row.targetWaMsgId, row.reactorWid]);
+        const kept = byReactor.get(key);
+        if (!kept || row.reactedAt > kept.reactedAt || (row.reactedAt.getTime() === kept.reactedAt.getTime() && preferredBinding(row))) {
+          byReactor.set(key, row);
+        }
+      }
+      reactions = [...byReactor.values()].filter(row => !row.removed && row.emoji !== '')
+        .sort((left, right) => left.reactedAt.getTime() - right.reactedAt.getTime());
+
+      const byEvent = new Map<string, typeof stateRows[number]>();
+      for (const row of stateRows) {
+        const target = targetByKey.get(archiveMessageKey(shared.chatId, row.targetWaMsgId));
+        if (!target) continue;
+        const key = JSON.stringify([target, archiveMessageKey(shared.chatId, row.sourceWaMsgId)]);
+        const event = { ...row, targetWaMsgId: target };
+        if (!byEvent.has(key) || preferredBinding(event)) byEvent.set(key, event);
+      }
+      objectStateRows = [...byEvent.values()].sort((left, right) => left.occurredAt.getTime() - right.occurredAt.getTime());
+    }
     const anonymousPollTargets = new Set(results.flatMap((result) =>
       result.payload?.kind === 'poll' && result.payload.poll.hideParticipantName
         ? [result.waMsgId]

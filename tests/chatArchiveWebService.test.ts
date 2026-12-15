@@ -17,6 +17,7 @@ function harness(
   } = {}
 ) {
   const db = {
+    $queryRaw: vi.fn<(...args: unknown[]) => Promise<unknown[]>>().mockResolvedValue([]),
     botSetting: { findUnique: vi.fn(async (_input: unknown) => null as { valueJson: unknown } | null) },
     runtimeBinding: { findMany: vi.fn(async (_input: unknown) => [] as unknown[]) },
     waMessage: { findMany: vi.fn(async (_input: unknown) => [] as Array<{
@@ -26,10 +27,10 @@ function harness(
     federatedSubjectLink: { findFirst: vi.fn(async () => actor as typeof actor | null), findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
     unit: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community', chats: [{ chatId: 'serving@g.us' }] }]) },
-    waChatArchiveScopeLink: { findMany: vi.fn(async () => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
+    waChatArchiveScopeLink: { findMany: vi.fn(async (_input: unknown) => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
     groupRegistry: { findMany: vi.fn(async (args: { select?: { chatProfiles?: unknown } }) => args.select?.chatProfiles ? [{ chatId: 'serving@g.us', chatProfiles: [{ botProfile: { pluginInstances: [{ id: 'enabled' }] } }] }] : access.groups ?? []) },
-    waChat: { findMany: vi.fn(async () => [] as Array<Record<string, unknown>>), findFirst: vi.fn(async () => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null })) },
-    waMessageSearchDocument: { findFirst: vi.fn(async () => null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
+    waChat: { findMany: vi.fn(async (_input: unknown) => [] as Array<Record<string, unknown>>), findFirst: vi.fn(async (_input: unknown) => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null }) as Record<string, unknown> | null) },
+    waMessageSearchDocument: { findFirst: vi.fn(async (_input: unknown) => null as Record<string, unknown> | null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
     sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
     waMessageMedia: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) }
   };
@@ -108,16 +109,18 @@ describe('archive web service authorization', () => {
       { id: 'old-chat', chatId: 'group@g.us', runtimeBindingId: 'old-bot', context: 'GROUP', displayName: 'Group', group: null },
       { id: 'new-chat', chatId: 'group@g.us', runtimeBindingId: 'runtime', context: 'GROUP', displayName: 'Group', group: null }
     ]);
-    db.waMessageSearchDocument.groupBy.mockResolvedValue([{ chatId: 'group@g.us', _count: { _all: 3 },
-      _min: { timestamp: new Date('2026-08-01') }, _max: { timestamp: new Date('2026-11-30T17:00:00Z') } }] as never);
+    db.$queryRaw.mockResolvedValueOnce([{ chatId: 'group@g.us', count: 3,
+      first: new Date('2026-08-01'), last: new Date('2026-11-30T17:00:00Z') }]);
     const result = await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
     expect(db.waChatArchiveScopeLink.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { scopeId: 'scope' } });
     expect(db.waChat.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { runtimeBindingId: { in: ['old-bot', 'runtime'] } } });
     // One chat row, the serving bot's.
     expect((result as { body: { items: Array<{ id: string }> } }).body.items.map(item => item.id)).toEqual(['new-chat']);
-    const groupByWhere = JSON.stringify(db.waMessageSearchDocument.groupBy.mock.calls[0]?.[0] ?? {});
-    expect(groupByWhere).toContain('"runtimeBindingId":"old-bot"');
-    expect(groupByWhere).toContain('"runtimeBindingId":"runtime"');
+    const query = db.$queryRaw.mock.calls[0]?.[1] as { values: string[] };
+    expect(JSON.parse(query.values[0]!)).toEqual([
+      { chat: 'group@g.us', binding: 'old-bot', starts: null, ends: moved.toISOString() },
+      { chat: 'group@g.us', binding: 'runtime', starts: moved.toISOString(), ends: null }
+    ]);
   });
 
   it('limits each preview to the selected chat and all of its authorized binding windows', async () => {
@@ -130,19 +133,19 @@ describe('archive web service authorization', () => {
     db.waChat.findMany.mockResolvedValue(['group', 'sibling'].map(id => ({
       id, chatId: `${id}@g.us`, runtimeBindingId: 'runtime', context: 'GROUP', displayName: id, group: null
     })));
-    db.waMessageSearchDocument.groupBy.mockResolvedValue(['group', 'sibling'].map((id, index) => ({
-      chatId: `${id}@g.us`, _count: { _all: 1 }, _min: { timestamp: moved }, _max: { timestamp: new Date(moved.getTime() - index) }
-    })) as never);
+    db.$queryRaw.mockResolvedValueOnce(['group', 'sibling'].map((id, index) => ({
+      chatId: `${id}@g.us`, count: 1, first: moved, last: new Date(moved.getTime() - index)
+    })));
     await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
-    const previews = db.waMessageSearchDocument.findFirst.mock.calls.map(call => JSON.stringify(call));
-    expect(previews).toHaveLength(2);
-    expect(previews[0]).toContain('"runtimeBindingId":"old-bot"');
-    expect(previews[0]).toContain('"runtimeBindingId":"runtime"');
-    expect(previews[0]).toContain(`"lt":"${moved.toISOString()}"`);
-    expect(previews[0]).toContain(`"gte":"${moved.toISOString()}"`);
-    expect(previews[0]).not.toContain('sibling@g.us');
-    expect(previews[1]).not.toContain('group@g.us');
-    expect(previews[1]).not.toContain('old-bot');
+    const sharedPreview = db.$queryRaw.mock.calls[1]?.[1] as { values: string[] };
+    expect(JSON.parse(sharedPreview.values[0]!)).toEqual([
+      { chat: 'group@g.us', binding: 'old-bot', starts: null, ends: moved.toISOString() },
+      { chat: 'group@g.us', binding: 'runtime', starts: moved.toISOString(), ends: null }
+    ]);
+    const [singlePreview] = db.waMessageSearchDocument.findFirst.mock.calls.map(call => JSON.stringify(call));
+    expect(singlePreview).toContain('sibling@g.us');
+    expect(singlePreview).not.toContain('group@g.us');
+    expect(singlePreview).not.toContain('old-bot');
   });
 
   it("opens a moved community's transcript through an archive reader for both bots", async () => {
@@ -151,10 +154,12 @@ describe('archive web service authorization', () => {
       { chatId: 'retired@g.us', runtimeBindingId: 'old-bot', validFrom: null, validUntil: moved },
       { chatId: 'retired@g.us', runtimeBindingId: 'runtime', validFrom: moved, validUntil: null }
     ] });
-    const forReadBindings = vi.fn(() => archive);
+    const forReadBindings = vi.fn((_bindingIds: readonly string[]) => archive);
     (archive as unknown as { forReadBindings: typeof forReadBindings }).forReadBindings = forReadBindings;
     const timestamp = new Date('2026-08-03T10:00:00Z');
-    db.waMessageSearchDocument.findMany.mockResolvedValue([{ id: 'old-message', timestamp, paginationTimestamp: timestamp }] as never);
+    db.$queryRaw.mockResolvedValueOnce([{ count: 1 }]).mockResolvedValueOnce([
+      { id: 'old-message', timestamp, paginationTimestamp: timestamp, runtimeBindingId: 'old-bot' }
+    ]);
     archive.getMessageDetail.mockResolvedValue({ searchDocumentId: 'old-message', waMessageId: 'row', waMsgId: 'raw',
       chatId: 'retired@g.us', authorIdentity: { identityId: 'alex', displayName: 'Alex', wids: [] },
       fromMe: false, timestamp, messageType: 'chat', bodyText: 'From the old bot', hasMedia: false, media: [], mentions: [], reactions: [] });
@@ -679,7 +684,9 @@ describe('archive web service authorization', () => {
   });
 
   it('sends a sticker pack from the retained WebP files without a second plugin offer', async () => {
-    const { db, service, archive } = harness();
+    const { db, service, archive } = harness(undefined, {
+      windows: [{ chatId: 'retired@g.us', runtimeBindingId: 'employer', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]
+    });
     const sha = 'b'.repeat(64);
     const calls: Array<{ intent: string; name?: string }> = [];
     db.waMessageSearchDocument.findFirst.mockResolvedValue({

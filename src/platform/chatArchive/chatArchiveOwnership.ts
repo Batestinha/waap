@@ -3,16 +3,12 @@ import { crewRoleOf, readCrews } from '../governance/crews/crewRegistry';
 import { normalizeDeviceWid, readRuntimeAccountIdentityMatcher } from '../identity/identityAddressService';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey, whatsAppMessageIdLookup } from '../transport/messageIds';
 import type { ChatArchiveSearchResult } from './chatArchiveService';
+import { archiveMessageKey } from './chatArchiveMessageKey';
 
 type OwnershipDb = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'waMessage'>;
 
 function observedAddress(value: string | null | undefined): string {
   return normalizeDeviceWid(value ?? '').toLowerCase();
-}
-
-function messageStanza(waMsgId: string, chatId: string): string {
-  const parsed = parseSerializedWhatsAppMessageId(waMsgId);
-  return parsed && parsed.remoteChatId === chatId ? parsed.stanzaId : waMsgId;
 }
 
 function authorAddresses(message: ChatArchiveSearchResult): string[] {
@@ -50,7 +46,7 @@ export async function archiveOwnedMessages(
     if (matchesAccount(message.authorIdentity?.identityId, author)) {
       owned.add(message.searchDocumentId);
     } else {
-      unresolved.push({ message, author, stanza: messageStanza(message.waMsgId, message.chatId) });
+      unresolved.push({ message, author, stanza: archiveMessageKey(message.chatId, message.waMsgId) });
     }
   }
   if (!unresolved.length) return owned;
@@ -85,7 +81,7 @@ export async function archiveOwnedMessages(
   const confirmedStanzas = new Set<string>();
   const confirmedLids = new Set<string>();
   for (const row of rows) {
-    const key = stanzaKey(row.chatId, messageStanza(row.waMsgId, row.chatId));
+    const key = stanzaKey(row.chatId, archiveMessageKey(row.chatId, row.waMsgId));
     if (!requestedStanzas.has(key) && !recordedIds.has(row.id)) continue;
     confirmedIds.add(row.id);
     confirmedStanzas.add(key);
