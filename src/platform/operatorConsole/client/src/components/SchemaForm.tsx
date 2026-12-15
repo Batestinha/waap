@@ -7,7 +7,7 @@ import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SelectProps } from '@m3/ui';
-import { Alert, Button, Card, Form, Input, InputNumber, PreferenceField, Select, SkinLabel, Space, Switch, Tooltip, Typography } from '@m3/ui';
+import { AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, Select, SkinLabel, Space, Switch, Tooltip, Typography, modal, useSkin } from '@m3/ui';
 import { ArrowDown, ArrowUp, CircleHelp, Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
@@ -28,6 +28,8 @@ export function SchemaForm(props: {
   sectionOrder?: 'alphabetical' | 'control' | undefined;
   renderAfterControl?: (control: ControlValueResponse) => ReactNode;
 }): ReactElement {
+  const { skin } = useSkin();
+  const boxed = skin === 'adwaita' && props.preferenceRows;
   const visible = useMemo(() => props.controls
     .filter((control) => control.descriptor.visibility !== 'internal')
     .sort((left, right) => props.sectionOrder === 'control'
@@ -46,28 +48,29 @@ export function SchemaForm(props: {
   }
 
   const form = (
-    <Space direction="vertical" size="large" className="full-width">
-      {[...sections.entries()].map(([section, controls]) => (
-        <section key={section}>
-          {props.showSectionTitles !== false ? <h3 className="schema-form-section-title" data-ui={props.preferenceRows ? "preference-section-title" : undefined}><SkinLabel>{sentenceCase(section)}</SkinLabel></h3> : null}
-          <Space direction="vertical" size={props.preferenceRows ? 0 : "middle"} className="full-width">
-            {controls.map((control) => (
-              <Fragment key={control.descriptor.id}>
-                {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <ControlField
-                  control={control}
-                  onChanged={props.onChanged}
-                  onSaved={props.onSaved}
-                  preferenceRow={props.preferenceRows}
-                  onMessage={props.onMessage}
-                  {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
-                  {...(props.scopeId ? { scopeId: props.scopeId } : {})}
-                />}
-                {props.renderAfterControl?.(control)}
-              </Fragment>
-            ))}
-          </Space>
-        </section>
-      ))}
+    <Space direction="vertical" size="large" className="full-width" data-ui={boxed ? 'adwaita-preferences-page' : 'space'}>
+      {[...sections.entries()].map(([section, controls]) => {
+        const title = props.showSectionTitles !== false ? <SkinLabel>{sentenceCase(section)}</SkinLabel> : null;
+        const fields = controls.map((control) => (
+          <Fragment key={control.descriptor.id}>
+            {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <ControlField
+              control={control}
+              onChanged={props.onChanged}
+              onSaved={props.onSaved}
+              preferenceRow={props.preferenceRows}
+              onMessage={props.onMessage}
+              {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
+              {...(props.scopeId ? { scopeId: props.scopeId } : {})}
+            />}
+            {props.renderAfterControl?.(control)}
+          </Fragment>
+        ));
+        return boxed ? <AdwaitaPreferencesGroup key={section} title={title}>{fields}</AdwaitaPreferencesGroup> :
+          <section key={section}>
+            {title ? <h3 className="schema-form-section-title" data-ui={props.preferenceRows ? "preference-section-title" : undefined}>{title}</h3> : null}
+            <Space direction="vertical" size={props.preferenceRows ? 0 : "middle"} className="full-width">{fields}</Space>
+          </section>;
+      })}
     </Space>
   );
   return props.preferenceRows ? <PreferenceSession>{form}</PreferenceSession> : form;
@@ -83,8 +86,10 @@ function ControlField(props: {
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
 }): ReactElement {
   const { descriptor } = props.control;
+  const { skin } = useSkin();
   const [draft, setDraft] = useState<unknown>(() => controlDraft(props.control));
   const baselineDraft = useRef<unknown>(controlDraft(props.control));
+  const confirming = useRef(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -106,12 +111,18 @@ function ControlField(props: {
   }, [props.control]);
 
   const save = async (value: unknown = draft) => {
-    if (!descriptor.configurable || saving || sameDraftValue(value, baselineDraft.current)) {
+    if (!descriptor.configurable || saving || confirming.current || sameDraftValue(value, baselineDraft.current)) {
       return;
     }
     let confirmed = false;
     if (descriptor.dangerous) {
-      if (!window.confirm(descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`)) {
+      const question = descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`;
+      confirming.current = true;
+      const accepted = skin === 'adwaita' ? await new Promise<boolean>(resolve => {
+        void modal.confirm({ title: `Apply ${descriptor.label}?`, content: descriptor.confirmation?.message, okText: 'Apply', okType: 'danger' }).then(resolve);
+      }) : window.confirm(question);
+      confirming.current = false;
+      if (!accepted) {
         setDraft(baselineDraft.current);
         return;
       }
@@ -193,8 +204,13 @@ function ControlField(props: {
         </TemplateMentionScopeContext.Provider>
       </div>;
   if (props.preferenceRow) {
+    const toggle = descriptor.schema.type === 'boolean' || descriptor.ui.widget === 'toggle';
+    const kind = stackPreference ? 'expander' : toggle ? 'switch'
+      : descriptor.schema.type === 'number' ? 'spin'
+      : ['select', 'segmented', 'entity-picker'].includes(descriptor.ui.widget) || descriptor.schema.type === 'enum' ? 'combo'
+      : 'entry';
     return <PreferenceField label={descriptor.label} help={[help, tooltip].filter(Boolean).join(' ')}
-      inline={descriptor.schema.type === 'boolean' || descriptor.ui.widget === 'toggle'} fullWidth={stackPreference}
+      inline={toggle} fullWidth={stackPreference} kind={kind}
       summary={preferenceSummary(props.control, draft)}
       feedback={feedback ? <Typography.Text type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : 'status'}>{feedback}</Typography.Text> : null}>
       {editor}

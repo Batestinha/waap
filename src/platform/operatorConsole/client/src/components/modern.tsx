@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { Badge, Button, Dropdown, Input, ListDetail, SkinLabel, Tooltip, Typography, useSkin } from '@m3/ui';
+import { AdwaitaStatusPage, Badge, Button, Dropdown, Input, ListDetail, SkinLabel, Tooltip, Typography, useSkin } from '@m3/ui';
 import { ArrowLeft, ChevronDown, ChevronRight, Ellipsis, Search, SlidersHorizontal } from 'lucide-react';
 
 /**
@@ -269,6 +269,10 @@ export function FilterBar(props: {
 }
 
 export function EmptyState(props: { icon?: ReactNode; title: ReactNode; description?: ReactNode; action?: ReactNode; compact?: boolean | undefined }): ReactElement {
+  const { skin } = useSkin();
+  if (skin === 'adwaita') return <div data-adwaita-status-compact={props.compact || undefined}>
+    <AdwaitaStatusPage icon={props.icon} title={props.title} description={props.description} action={props.action} />
+  </div>;
   return <div className={`m-empty ${props.compact ? 'compact' : ''}`}>
     {props.icon ? <span className="m-empty-icon">{props.icon}</span> : null}
     <strong>{props.title}</strong>

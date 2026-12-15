@@ -1,8 +1,8 @@
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Grid, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspaceNavigationRail, WorkspacePageMenu, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
-import { ArrowLeft, Menu as MenuIcon } from 'lucide-react';
+import { AdwaitaHeaderBar, AdwaitaNavigation, Button, Drawer, Grid, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspaceNavigationRail, WorkspacePageMenu, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
+import { ArrowLeft, List, Menu as MenuIcon, PanelLeft } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
@@ -33,6 +33,7 @@ export function OperatorLayout(props: {
   const [mobileNav, setMobileNav] = useState(false);
   const { skin } = useSkin();
   const breeze = skin === 'breeze';
+  const adwaita = skin === 'adwaita';
   const [mobileOrder, setMobileOrder] = useState<readonly string[]>();
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
@@ -41,6 +42,7 @@ export function OperatorLayout(props: {
   const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
   const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   const [railAction, setRailAction] = useState<HTMLElement | null>(null);
+  const [bannerSlot, setBannerSlot] = useState<HTMLElement | null>(null);
   const [density, setDensity] = useState<DesktopDensity>(() => {
     try { return localStorage.getItem('wabp-console-density') === 'compact' ? 'compact' : 'comfortable'; }
     catch { return 'comfortable'; }
@@ -61,11 +63,11 @@ export function OperatorLayout(props: {
     const observer = new ResizeObserver(publish);
     observer.observe(header);
     return () => observer.disconnect();
-  }, [desktopBreeze]);
+  }, [desktopBreeze, adwaita, isMobile]);
   const slots = useMemo(() => ({
     actions: actionsSlot, tools: toolsSlot, chrome: chromeSlot, filters: filtersSlot, search: searchSlot,
-    status: statusSlot, railAction,
-  }), [actionsSlot, toolsSlot, chromeSlot, filtersSlot, searchSlot, statusSlot, railAction]);
+    status: statusSlot, railAction, banner: bannerSlot,
+  }), [actionsSlot, toolsSlot, chromeSlot, filtersSlot, searchSlot, statusSlot, railAction, bannerSlot]);
   const location = useLocation();
   const navigate = useNavigate();
   const accounts = useAccountContext();
@@ -201,16 +203,18 @@ export function OperatorLayout(props: {
     ? localPages.map(page => ({
       id: page.id, label: page.navLabel, href: hrefFor(page),
       active: page.id === activePageId || page.id === activePage.navParentId, onClick: followPage(page),
+      icon: adwaita ? navIcon(page.accountNavigation?.icon ?? VIEW_ICONS[page.renderer]) ?? <List size={16} /> : undefined,
     })) : [];
   const pageMenuLabel = `${activePage?.workspace?.label ?? 'Workspace'} pages`;
   const categories = <WorkspacePages label={pageMenuLabel} destinations={pageDestinations} />;
-  const sections = <>
-    <div className="operator-brand"><WabpMark size={30} /><Typography.Text strong>{props.manifest.product.name}</Typography.Text></div>
-    {!machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={false}
+  const workspaceLinks = !machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={false}
       selected={workspaceId ?? activePageId} groups={groups}
       hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)} onNavigate={() => setMobileNav(false)} onOrderChange={setMobileOrder} /> :
       <Menu className="operator-nav-menu" theme="dark" mode="inline"
-        selectedKeys={[workspaceId ?? activePageId]} items={navPages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }))} />}
+        selectedKeys={[workspaceId ?? activePageId]} items={navPages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }))} />;
+  const sections = <>
+    <div className="operator-brand"><WabpMark size={30} /><Typography.Text strong>{props.manifest.product.name}</Typography.Text></div>
+    {workspaceLinks}
   </>;
   const crewPicker = activePage?.contextPicker === 'crew';
   const bots = props.runtimeContext.state?.bots ?? [];
@@ -256,14 +260,15 @@ export function OperatorLayout(props: {
     desktopOptions={desktopBreeze ? {
       density, onDensity: chooseDensity, product: props.manifest.product, refresh: props.refresh,
     } : undefined} />;
+  const crewContext = !machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
+    bots={bots} selectedBindingId={selectedBindingId} senderBindingId={crewPicker ? params.get('as') : null}
+    onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
+    onSelectMember={member => accounts.selectAccount(member.account)}
+    onSelectAccount={account => accounts.selectAccount(account)} /> : null;
   const pageContext = <>
     {back && (!isMobile || breeze || isDetail) && <Button type="text" aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} icon={<ArrowLeft size={18}/>}
       onClick={() => origin && origin === back ? navigate(-1) : navigate(back, { replace: true })} />}
-    {!machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
-    bots={bots} selectedBindingId={selectedBindingId} senderBindingId={crewPicker ? new URLSearchParams(location.search).get('as') : null}
-    onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
-    onSelectMember={member => accounts.selectAccount(member.account)}
-    onSelectAccount={account => accounts.selectAccount(account)} /> : null}
+    {crewContext}
     <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
     {!machineRead && activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' &&
       <Typography.Text type="secondary" className="operator-header-scope">All accounts</Typography.Text>}
@@ -295,6 +300,19 @@ export function OperatorLayout(props: {
       {accountMenu}
     </div>
   </Header>;
+  const viewSwitcher = pageDestinations.length >= 2 && pageDestinations.length <= 5 && !isDetail;
+  const closeWorkspaces = () => setMobileNav(false);
+  const accountHome = accountDetailHasBack && (params.has('tab') || params.has('device')) ? new URLSearchParams(fallback) : undefined;
+  if (accountHome && params.has('session')) accountHome.set('session', params.get('session')!);
+  const adwaitaBack = accountDetailHasBack ? location.pathname + (accountHome?.size ? '?' + accountHome : '') : parent;
+  const adwaitaTitle = <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />;
+  const sidebarPages = pageDestinations.length > 0 && <div className="operator-adwaita-sidebar-pages">
+      <h2>{activePage?.workspace?.label}</h2>
+      <AdwaitaNavigation label={pageMenuLabel} destinations={pageDestinations} />
+    </div>;
+  const otherLinks = <AdwaitaNavigation label="Other destinations" destinations={otherDestinations.map(page => ({
+      id: page.id, label: page.navLabel, href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
+  }))} />;
   return <HeaderSlotContext.Provider value={slots}>
     <WorkspaceShell className={`operator-shell operator-density-${density}`} mobile={isMobile} detail={isDetail} header={desktopBreeze ? null : header}
       desktopRail
@@ -305,7 +323,44 @@ export function OperatorLayout(props: {
         toolbar: windowToolbar,
         statusBar: <footer className="operator-window-status" ref={setStatusSlot} aria-label="Page status" />,
       } : undefined}
+      adwaita={adwaita ? {
+        sidebar: <>
+          <AdwaitaHeaderBar title={props.manifest.product.name} />
+          {workspaceLinks}
+          {!viewSwitcher && sidebarPages}
+          {otherLinks}
+        </>,
+        header: <AdwaitaHeaderBar headerRef={headerRef}
+          title={!isMobile && viewSwitcher ? <>
+            <div className="sr-only">{adwaitaTitle}</div>
+            <AdwaitaNavigation variant="inline" label={pageMenuLabel} destinations={pageDestinations} />
+          </> : adwaitaTitle}
+          start={<>
+            {adwaitaBack ? <Button type="text" aria-label="Back" icon={<ArrowLeft size={18} />}
+              onClick={() => origin === adwaitaBack ? navigate(-1) : navigate(adwaitaBack, { replace: true })} /> :
+              isMobile && <Button type="text" aria-label="Workspaces" icon={<PanelLeft size={18} />} onClick={() => setMobileNav(true)} />}
+            {crewContext}
+            <div className="operator-page-actions" ref={setActionsSlot} />
+          </>}
+          end={<>
+            <div className="operator-chrome-actions" ref={setChromeSlot} />
+            <div className="operator-header-tools" ref={setToolsSlot} />
+            {!machineRead && <NotificationBell pages={props.pages} isMobile={isMobile} />}
+            {accountMenu}
+          </>} />,
+        bottom: <AdwaitaNavigation variant="bottom" label={viewSwitcher ? pageMenuLabel : 'Workspaces'}
+          destinations={viewSwitcher ? pageDestinations : workspaceDestinations.length <= 5 ? workspaceDestinations : []} />,
+        mobileSidebarOpen: mobileNav,
+        mobileSidebar: <>
+          <AdwaitaHeaderBar title="Workspaces" start={<Button type="text" aria-label="Back to workspace"
+            icon={<ArrowLeft size={18} />} onClick={closeWorkspaces} />} />
+          {workspaceLinks}
+          {sidebarPages}
+          {otherLinks}
+        </>,
+      } : undefined}
       chromePanel={desktopBreeze ? undefined : <div className="operator-chrome-panel">
+        {adwaita && <div className="operator-adwaita-banner" ref={setBannerSlot} />}
         {!isMobile && <div className="operator-desktop-search" ref={setSearchSlot} />}
         <div className="operator-desktop-filters" ref={setFiltersSlot} />
       </div>}
@@ -332,6 +387,19 @@ export function OperatorLayout(props: {
     </WorkspaceShell>
   </HeaderSlotContext.Provider>;
 }
+
+const VIEW_ICONS: Partial<Record<OperatorConsolePageDescriptor['renderer'], Parameters<typeof navIcon>[0]>> = {
+  activity: 'activity',
+  chatArchive: 'database',
+  controls: 'settings',
+  conversations: 'messages',
+  notifications: 'activity',
+  overview: 'home',
+  pluginCatalog: 'plugins',
+  scopes: 'bot',
+  statistics: 'activity',
+  whatsAppAccountsProviders: 'devices',
+};
 
 function pageSort(left: OperatorConsolePageDescriptor, right: OperatorConsolePageDescriptor): number {
   return left.order - right.order || left.navLabel.localeCompare(right.navLabel);

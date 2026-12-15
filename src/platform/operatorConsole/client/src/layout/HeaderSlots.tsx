@@ -11,8 +11,9 @@ export interface HeaderSlotElements {
   search: HTMLElement | null;
   status: HTMLElement | null;
   railAction: HTMLElement | null;
+  banner: HTMLElement | null;
 }
-export const HeaderSlotContext = createContext<HeaderSlotElements>({ actions: null, tools: null, chrome: null, filters: null, search: null, status: null, railAction: null });
+export const HeaderSlotContext = createContext<HeaderSlotElements>({ actions: null, tools: null, chrome: null, filters: null, search: null, status: null, railAction: null, banner: null });
 
 export function useHeaderSlot(name: keyof HeaderSlotElements): HTMLElement | null {
   return useContext(HeaderSlotContext)[name];

@@ -63,16 +63,19 @@ export function AccountMenu(props: {
       <button type="button" role="menuitem" className="account-menu-item" onClick={props.logout}><LogOut size={18} aria-hidden="true" /><span>{authCopy().logout}</span></button>
     </div>
   </div>;
-  const trigger = skin === 'breeze'
-    ? <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />} aria-label="Application menu" title="Application menu" />
+  const menuName = skin === 'adwaita' ? 'Main Menu' : 'Application menu';
+  const trigger = skin !== 'm3'
+    ? <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />} aria-label={menuName} title={menuName} />
     : <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`} title={name}>
       <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
     </button>;
-  if (skin === 'm3' && phone) return <>
+  if (skin !== 'breeze' && phone) return <>
+    {skin === 'adwaita' ? <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />}
+      aria-label={menuName} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} /> :
     <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
-    </button>
+    </button>}
     <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto" destroyOnClose
       title="Account and appearance">{content}</Drawer>
   </>;

@@ -86,7 +86,7 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
     : tabParam === 'overview' ? undefined : tabParam || params.has('session') ? 'linked' : undefined;
   const scoped = ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
   const account = scoped ? context.selectedAccount : null;
-  const focusedAccount = desktop && skin === 'm3' && Boolean(account) && !params.has('connect');
+  const focusedAccount = (desktop && skin === 'm3' || skin === 'adwaita') && Boolean(account) && !params.has('connect');
   const back = () => setParams({});
   return <AsyncBoundary state={context.state}>
     {() => <ListDetail className={`account-directory-workspace${focusedAccount ? ' focused-directory' : ''}`} selected={Boolean(account)}

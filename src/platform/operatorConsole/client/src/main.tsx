@@ -9,6 +9,7 @@ import './skins/breeze.css';
 import './skins/ai-routing.css';
 import './skins/shell.css';
 import './skins/mobile.css';
+import './skins/adwaita.css';
 
 const root = document.getElementById('root');
 

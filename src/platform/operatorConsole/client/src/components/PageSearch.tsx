@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { DirectorySearch, DirectorySearchButton, ListSearch, useSkin } from '@m3/ui';
+import { AdwaitaSearchBar, DirectorySearch, DirectorySearchButton, ListSearch, useSkin } from '@m3/ui';
 import { createPortal } from 'react-dom';
 import { useHeaderSlot } from '../layout/HeaderSlots';
 
@@ -23,9 +23,11 @@ export function PageSearch({ query, onQuery, label, actionLabel, actions, contro
     if (query) onQuery('');
     requestAnimationFrame(() => toolbar?.querySelector<HTMLButtonElement>('[data-ui="directory-search-trigger"]')?.focus());
   };
-  const top = <><DirectorySearchButton open={search} onClick={() => search ? closeSearch() : setSearch(true)} label={actionLabel} />{actions}</>;
-  const below = <>{search && <DirectorySearch value={query} onChange={onQuery} label={label} onClose={closeSearch} />}{controls}</>;
-  if (desktopSearch) return <>
+  const searchVisible = search || skin === 'adwaita' && Boolean(query);
+  const top = <><DirectorySearchButton open={searchVisible} onClick={() => searchVisible ? closeSearch() : setSearch(true)} label={actionLabel} />{actions}</>;
+  const searchField = searchVisible && <DirectorySearch value={query} onChange={onQuery} label={label} onClose={closeSearch} />;
+  const below = <>{skin === 'adwaita' && searchField ? <AdwaitaSearchBar>{searchField}</AdwaitaSearchBar> : searchField}{controls}</>;
+  if (desktopSearch && skin !== 'adwaita') return <>
     {createPortal(<ListSearch value={query} onChange={event => onQuery(event.target.value)}
       aria-label={label} placeholder={skin === 'breeze' ? 'Search…' : label} />, desktopSearch)}
     <PageChrome actions={actions} controls={controls} />
