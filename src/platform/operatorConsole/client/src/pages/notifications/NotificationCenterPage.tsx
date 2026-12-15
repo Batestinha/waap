@@ -2,7 +2,7 @@ import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, DirectoryItem, Drawer, Dropdown, Modal, Select, SkinLabel, Space, Typography } from '@m3/ui';
+import { Alert, App, Button, DirectoryItem, Drawer, Dropdown, ListDetail, ListSection, Modal, Select, SkinLabel, Space, Typography } from '@m3/ui';
 import { AlertTriangle, BellOff, Archive, Check, CheckCheck, Database, Ellipsis, KeyRound, Puzzle, RefreshCw, RotateCw, Server, Settings, Smartphone } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
@@ -13,7 +13,7 @@ import type { AsyncState } from '../../components/AsyncState';
 import { ApiError, api, errorMessage } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { OperatorConsoleActions } from '../../components/OperatorConsoleActions';
-import { EmptyState, FactList, RowIcon, StatusLabel, formatWhen, toneForSeverity, useIsPhone } from '../../components/modern';
+import { EmptyState, EntityRow, FactList, RowIcon, StatusLabel, formatWhen, toneForSeverity, useIsPhone } from '../../components/modern';
 import type {
   OperatorConsoleNotification,
   OperatorConsoleNotificationDomain,
@@ -110,9 +110,13 @@ function NotificationCenterContent(props: {
   const [params, setParams] = useSearchParams();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState('');
   const requested = params.get('notification');
   const quiet = props.data.notifications.filter(item => item.dismissedAt || item.resolvedAt || item.archivedAt || item.severity === 'info');
   const todo = props.data.notifications.filter(item => !quiet.includes(item));
+  const selected = statusBar
+    ? props.data.notifications.find(item => item.id === (requested ?? selectedId)) ?? todo[0]
+    : undefined;
   const showTask = (item: OperatorConsoleNotification) => <NotificationTask key={item.id} notification={item}
     expanded={requested === item.id} onToggle={() => select(requested === item.id ? null : item.id)} reload={props.reload} />;
   const select = (id: string | null) => {
@@ -120,6 +124,20 @@ function NotificationCenterContent(props: {
     if (id) next.set('notification', id); else next.delete('notification');
     setParams(next);
   };
+  const showRow = (item: OperatorConsoleNotification) =>
+    <EntityRow key={item.id} title={item.title}
+      subtitle={[item.primaryLabel || domainLabel(item.domain), stateLabel(item)].join(' · ')}
+      leading={<RowIcon tone={toneForSeverity(item.severity)}>{DOMAIN_ICONS[item.domain]}</RowIcon>}
+      selected={item.id === selected?.id} onClick={() => {
+        setSelectedId(item.id);
+        if (requested) select(null);
+      }} />;
+  const quietHistory = (render: (item: OperatorConsoleNotification) => ReactElement) =>
+    <details className="attention-history"
+      open={(props.status !== 'active' || quiet.some(item => item.id === (requested ?? selectedId))) || undefined}>
+      <summary><SkinLabel>Quiet and past notifications</SkinLabel>{quiet.length ? ` (${quiet.length})` : ''}</summary>
+      {quiet.length ? <div className={statusBar ? 'm-list' : 'attention-tasks'}>{quiet.map(render)}</div> : null}
+    </details>;
   const markAllRead = async () => {
     try {
       await api('/api/v1/operator-console/notifications/read-all', { method: 'POST', bodyJson: {} });
@@ -145,11 +163,12 @@ function NotificationCenterContent(props: {
   const settings = props.preferencesApiPath ? [{
     key: 'settings', label: 'Notification settings', icon: <Settings size={16} />, onClick: () => setPreferencesOpen(true),
   }] : [];
+  const browser = Boolean(statusBar && props.data.notifications.length);
+  const loadMore = props.data.nextCursor ? <Button onClick={props.loadMore}>Load more</Button> : null;
   return (
-    <div className="m-page attention-page">
+    <div className={`m-page attention-page${browser ? ' attention-browser-page' : ''}`}>
       {summary.collection?.stale ? <Alert type="warning" showIcon message="Some sources are delayed" description={summary.collection.message} /> : null}
       <PageSearch query={props.query} onQuery={props.setQuery} label="Search alerts"
-        commands={{ view: [{ key: 'refresh-alerts', label: 'Refresh', onClick: props.reload }, ...filterActions], edit: [readAction], settings }}
         actions={<>
           <Button type="text" icon={<RefreshCw size={17} />} onClick={props.reload} aria-label="Refresh" />
           <Dropdown trigger={['click']} menu={{ items: [...filterActions, readAction, ...settings] }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Attention options" /></Dropdown>
@@ -168,14 +187,20 @@ function NotificationCenterContent(props: {
         <StatusLabel tone={summary.unread ? 'info' : 'neutral'}>{summary.unread} unread</StatusLabel>
         <Typography.Text type="secondary">Updated {formatWhen(props.data.generatedAt)}</Typography.Text>
       </Space>}
-      {todo.length ? <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section> : null}
-      {!props.data.notifications.length ? <EmptyState compact icon={<BellOff size={22} />} title={title}
-        action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} /> : null}
-      <details className="attention-history" open={(props.status !== 'active' || quiet.some(item => item.id === requested)) || undefined}>
-        <summary><SkinLabel>Quiet and past notifications</SkinLabel>{quiet.length ? ` (${quiet.length})` : ''}</summary>
-        {quiet.length ? <div className="attention-tasks">{quiet.map(showTask)}</div> : null}
-      </details>
-      {props.data.nextCursor ? <Button onClick={props.loadMore}>Load more</Button> : null}
+      {browser ? <ListDetail className="attention-browser" selected={Boolean(selected)}
+        list={<>
+          {todo.length > 0 && <ListSection title="Needs attention">{todo.map(showRow)}</ListSection>}
+          {quietHistory(showRow)}
+          {loadMore}
+        </>}
+        detail={selected ? showTask(selected) : <EmptyState compact title={title} />}
+      /> : <>
+        {todo.length > 0 && <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section>}
+        {!props.data.notifications.length && <EmptyState compact icon={<BellOff size={22} />} title={title}
+          action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />}
+        {quietHistory(showTask)}
+        {loadMore}
+      </>}
       <Drawer title="Notification settings" open={preferencesOpen} onClose={() => setPreferencesOpen(false)} width={phone ? '100%' : 560} destroyOnClose>
         <NotificationPreferences apiPath={props.preferencesApiPath} />
       </Drawer>

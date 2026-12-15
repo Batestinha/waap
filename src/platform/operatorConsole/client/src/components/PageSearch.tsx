@@ -1,20 +1,18 @@
 import { useState, type ReactNode } from 'react';
 import { DirectorySearch, DirectorySearchButton, ListSearch, useSkin } from '@m3/ui';
 import { createPortal } from 'react-dom';
-import { usePageCommands, type PageCommandGroups } from '../layout/PageCommands';
 import { useHeaderSlot } from '../layout/HeaderSlots';
 
-export function PageChrome({ actions, controls, commands = {} }: { actions?: ReactNode; controls?: ReactNode; commands?: PageCommandGroups }) {
-  usePageCommands(commands);
+export function PageChrome({ actions, controls }: { actions?: ReactNode; controls?: ReactNode }) {
   const toolbar = useHeaderSlot('chrome');
   const panel = useHeaderSlot('filters');
   return <>{toolbar ? createPortal(actions, toolbar) : actions}{panel ? createPortal(controls, panel) : controls}</>;
 }
 
-export function PageSearch({ query, onQuery, label, actionLabel, actions, controls, commands }: {
+export function PageSearch({ query, onQuery, label, actionLabel, actions, controls }: {
   query: string; onQuery: (query: string) => void; label: string;
   actionLabel?: string | undefined;
-  actions?: ReactNode; controls?: ReactNode; commands?: PageCommandGroups | undefined;
+  actions?: ReactNode; controls?: ReactNode | undefined;
 }) {
   const toolbar = useHeaderSlot('chrome');
   const desktopSearch = useHeaderSlot('search');
@@ -30,7 +28,7 @@ export function PageSearch({ query, onQuery, label, actionLabel, actions, contro
   if (desktopSearch) return <>
     {createPortal(<ListSearch value={query} onChange={event => onQuery(event.target.value)}
       aria-label={label} placeholder={skin === 'breeze' ? 'Search…' : label} />, desktopSearch)}
-    <PageChrome actions={actions} controls={controls} commands={commands ?? {}} />
+    <PageChrome actions={actions} controls={controls} />
   </>;
-  return <PageChrome actions={top} controls={below} commands={commands ?? {}} />;
+  return <PageChrome actions={top} controls={below} />;
 }

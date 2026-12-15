@@ -50,7 +50,7 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
   const runningUsers = device?.androidUsers.filter((user) => user.running).length ?? 0;
   const deviceState = !device ? 'Device status unknown' : !device.reachable ? 'Device offline' : device.booted ? 'Device running' : 'Device starting';
   return <div className="m-page primary-device-page">
-    <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload, menu: 'view' }]} />
+    <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload }]} />
     <Space wrap>
         <StatusLabel tone={!device || !device.reachable ? 'critical' : device.booted ? activityTone(status.activity?.kind ?? 'idle') : 'warning'}>
           {deviceState}

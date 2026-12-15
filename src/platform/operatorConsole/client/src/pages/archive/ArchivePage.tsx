@@ -296,7 +296,15 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
   const refreshMenu: MenuItem = { key: 'refresh', label: pt ? 'Atualizar' : 'Refresh', icon: <RefreshCw size={16} />, onClick: refresh };
   const historyMenu: MenuItem = { key: 'history', label: pt ? 'Carregar histórico de várias conversas' : 'Fetch older messages in multiple chats',
     icon: <History size={16} />, onClick: () => setHistoryOpen(true) };
-  const overflow = [breeze ? sortMenu : refreshMenu, languageMenu, historyMenu];
+  const overflow: MenuItem[] = [
+    ...(breeze ? desktopStatus ? [] : [sortMenu] : [refreshMenu]),
+    ...(exportApiPath && asArray(archive.data?.chats).length ? [{
+      key: 'download-archive', label: pt ? 'Descarregar conversa…' : 'Download a conversation…',
+      icon: <Download size={16} />, onClick: () => setExportOpen(true),
+    }] : []),
+    languageMenu,
+    historyMenu,
+  ];
   const exportChoices = exportOpen ? archiveDirectoryGroups(
     archiveChatSections(groupTree.data ?? {}, asArray(archive.data?.chats).map(asRecord)), chatSort,
   ).flatMap(group => [...group.active, ...group.former].map(chat => ({
@@ -305,15 +313,14 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
   return <>
     <PageSearch query={chatQuery} onQuery={setChatQuery} label={pt ? 'Pesquisar no arquivo' : 'Search in archive'}
       actionLabel={pt ? 'Pesquisar' : 'Search'}
-      commands={{
-        view: [refreshMenu, sortMenu], settings: [languageMenu], edit: [historyMenu],
-        file: exportApiPath && asArray(archive.data?.chats).length ? [{
-          key: 'download-archive', label: pt ? 'Descarregar conversa…' : 'Download a conversation…',
-          icon: <Download size={16} />, onClick: () => setExportOpen(true),
-        }] : [],
-      }} actions={<>
+      actions={<>
         {props.onBack && <Button type="text" icon={<ArrowLeft size={18} />} aria-label={archiveCopy[props.language].back} onClick={props.onBack} />}
         {breeze && <Button className="archive-header-refresh" type="text" icon={<RefreshCw size={17} />} aria-label={pt ? 'Atualizar' : 'Refresh'} onClick={refresh}>{pt ? 'Atualizar' : 'Refresh'}</Button>}
+        {desktopStatus && <Dropdown trigger={['click']} menu={{ items: sortItems }}>
+          <Button size="small" icon={<ChevronsUpDown size={14} />} aria-label="Sort archived chats">
+            {ARCHIVE_CHAT_SORT_OPTIONS.find(option => option.value === chatSort)?.label}
+          </Button>
+        </Dropdown>}
         <Dropdown trigger={['click']} menu={{ items: overflow }} placement="bottomRight">
           <Button type="text" icon={<Ellipsis size={20} />} aria-label={pt ? 'Opções do arquivo' : 'Archive actions'} />
         </Dropdown>

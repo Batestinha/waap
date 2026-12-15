@@ -142,7 +142,7 @@ export function ChatList(props: {
   ];
   const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
   return <aside className="conversation-rail" aria-label="Chats">
-    {desktop && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" commands={{ view: popupItems }}
+    {desktop && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats"
       actions={skin === 'breeze'
         ? <Dropdown trigger={['click']} menu={{ items: popupItems }}>
             <Button icon={<ArrowDownUp size={16} />} aria-label="Chat list options">Chats</Button>

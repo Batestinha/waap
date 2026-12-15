@@ -1,3 +1,4 @@
+import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageActions } from '../../components/PageActions';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { ChatPanelsContext, InlinePanel, integratedPages, type PanelHost } from './ChatPanels';
@@ -9,7 +10,7 @@ import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Alert, App, Button, Dropdown, Input, List, Select, Space, Typography } from '@m3/ui';
+import { Alert, App, Button, Dropdown, Input, List, Select, Space, Typography, useSkin } from '@m3/ui';
 import { Archive, ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Users, RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
@@ -58,6 +59,8 @@ function entryOf(chat: InboxChat): ConversationEntry {
  */
 export function ConversationsPage(props: RoutedPageProps) {
   const { message, modal } = App.useApp();
+  const { skin } = useSkin();
+  const desktop = Boolean(useHeaderSlot('search'));
   const crew = useCrew(props);
   const crewId = crew?.crewId ?? '';
   const employer = crew?.bindingId ?? '';
@@ -278,6 +281,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     value={sendAs} onChange={setSendAs} popupMatchSelectWidth={false}
     options={senders.map(bot => ({ value: bot.bindingId, label: `${bot.name}${bot.standing === 'employer' ? ' · employer' : ''}` }))} /> : <strong>{senderName}</strong>;
 
+  const focusedConversation = desktop && skin === 'm3' && Boolean(selected);
   return <>
     <PageActions
       primary={selected ? undefined : { id: 'new-message', label: 'New message', icon: <Plus size={20} />, run: newConversation }}
@@ -295,15 +299,16 @@ export function ConversationsPage(props: RoutedPageProps) {
           runtimeBindingId: reader || employer, returnTo: location.pathname + location.search,
         })),
       }] : [])]}
-      extra={<SyncChatsAndContacts compact pageCommand runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
+      extra={<SyncChatsAndContacts compact runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
     />
-    <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={380} storageKey="wabp-conversation-list-width">
-    <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''}
+    <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}${focusedConversation ? ' focused-conversation' : ''}`}
+      resizable={!focusedConversation} initialWidth={380} storageKey="wabp-conversation-list-width">
+    {!focusedConversation && <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       onFilters={setFilters} onSelect={chat => select(chat.id)}
       onMore={() => { if (page.data?.nextCursor) { setEarlier(current => [...current, ...(page.data?.items ?? [])]); setCursor(page.data.nextCursor); } }}
-      />
+      />}
     <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>
         <header className="conversation-header">

@@ -112,7 +112,7 @@ function AccountConnections(props: {
 }
 
 export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshKey' | 'onAuthLost'> & {
-  accounts: WhatsAppAccountGroup[]; named?: boolean; compact?: boolean | undefined; selectedId?: string | undefined; connect?: string | null;
+  accounts: WhatsAppAccountGroup[]; showSearch?: boolean; named?: boolean; compact?: boolean | undefined; selectedId?: string | undefined; connect?: string | null;
   onConnect?: (number: string) => ReactNode; onCloseConnect?: () => void;
 }) {
   const { page, refreshKey, onAuthLost } = props;
@@ -140,7 +140,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
       run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
     {!props.named && statusBar && <PageStatus>{props.accounts.length} {props.accounts.length === 1 ? 'account' : 'accounts'}</PageStatus>}
     <Section flush title={props.named ? 'Connections' : desktop ? undefined : 'Accounts'}>
-      {!props.named && props.accounts.length > 1 ? desktop
+      {!props.named && props.showSearch !== false && props.accounts.length > 1 ? desktop
         ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} />
         : <ListSearch aria-label="Find an account" placeholder={skin === 'm3' ? 'Search in accounts' : 'Find an account by name or number'}
           value={query} onChange={event => setQuery(event.target.value)} /> : null}

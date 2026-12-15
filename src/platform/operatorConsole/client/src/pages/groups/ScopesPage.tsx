@@ -54,6 +54,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   const selectedScope = selectedScopeId
     ? scopeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? treeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? {}
     : {};
+  const focusedProfile = desktop && skin === 'm3' && Boolean(selectedScope.id);
   const selectedScopeKind = stringValue(selectedScope.kind);
   const selectedScopeIsRenamable = Boolean(selectedScope.id && selectedScopeKind !== 'GLOBAL');
   const selectedScopeIsDeletable = Boolean(selectedScope.id && selectedScopeKind !== 'GLOBAL');
@@ -82,13 +83,13 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
             { id: 'rename-profile', label: 'Rename', icon: <Pencil size={16} />, run: () => setScopeActionDrawer('rename') },
             { id: 'copy-profile', label: 'Duplicate', icon: <Copy size={16} />, run: () => setScopeActionDrawer('duplicate') },
           ] : []),
-          { id: 'refresh-profiles', label: 'Refresh', icon: <RefreshCw size={16} />, run: reloadAll, menu: 'view' },
+          { id: 'refresh-profiles', label: 'Refresh', icon: <RefreshCw size={16} />, run: reloadAll },
         ]}
         menu={selectedScopeIsDeletable ? [{
           key: 'remove-profile', label: 'Delete this Bot Profile…', icon: <Trash2 size={16} />, danger: true, onClick: () => setScopeActionDrawer('delete'),
         }] : []} />
       {desktop && skin === 'breeze' && scopes.data && <PageStatus>{scopeRows.length} Bot Profiles</PageStatus>}
-      <div className={`m-page shared-settings-page${desktop && skin === 'm3' && !selectedScopeId ? ' profile-library-browse' : ''}`}>
+      <div className={`m-page shared-settings-page${focusedProfile ? ' profile-library-detail' : desktop && skin === 'm3' ? ' profile-library-browse' : ''}`}>
         <SplitWorkspace
           className="shared-settings-split"
           railWidth={320}
@@ -102,6 +103,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                     roots={asArray(data.roots)}
                     scopes={scopeRows}
                     selectedScopeId={selectedScopeId}
+                    showSearch={!focusedProfile}
                     onSelectScope={setSelectedScopeId}
                   />
                 )}
@@ -175,6 +177,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
 function ScopeHierarchy(props: {
   roots: unknown[];
   scopes: JsonRecord[];
+  showSearch: boolean;
   selectedScopeId: string | null;
   onSelectScope: (scopeId: string) => void;
 }): ReactElement {
@@ -197,9 +200,9 @@ function ScopeHierarchy(props: {
 
   return (
     <Space direction="vertical" size="middle" className="full-width scope-hierarchy-panel">
-      {desktop ? <PageSearch query={query} onQuery={setQuery} label="Search Bot Profiles" /> :
+      {props.showSearch && (desktop ? <PageSearch query={query} onQuery={setQuery} label="Search Bot Profiles" /> :
         <ListSearch aria-label="Search Bot Profiles" value={query} placeholder="Search in Bot Profiles"
-          onChange={event => setQuery(event.target.value)} />}
+          onChange={event => setQuery(event.target.value)} />)}
       {desktop && <WorkspaceCollection className="profile-directory">
         {flattenScopeTreeRecords(filteredRoots).map(scope => {
           const id = stringValue(scope.id);

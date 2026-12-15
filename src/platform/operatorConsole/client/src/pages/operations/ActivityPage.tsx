@@ -1,17 +1,17 @@
-import { PageStatus } from '../../layout/HeaderSlots';
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { useSearchParams } from 'react-router-dom';
 import { NativeOperationStatus } from '../groups/NativeOperationStatus';
 import { redactAuditValue } from '../../../../../audit/redaction';
 import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Dropdown, Modal, Select, Skeleton, SkinLabel, Typography, WorkspaceFilterChips, useSkin } from '@m3/ui';
+import { Alert, Button, Dropdown, ListDetail, ListSection, Modal, Select, Skeleton, SkinLabel, Typography, WorkspaceFilterChips, useSkin } from '@m3/ui';
 import { AlertTriangle, Bot, Ellipsis, History, MessageSquare, Puzzle, RefreshCw, Settings, SlidersHorizontal, Smartphone } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';
 import { asRecord, stringValue } from '../../components/value';
 import { PageSearch } from '../../components/PageSearch';
-import { EmptyState, RowIcon, StatusLabel, TechnicalDetails, Timeline, dayLabel, formatWhen, type Tone } from '../../components/modern';
+import { EmptyState, EntityRow, RowIcon, StatusLabel, TechnicalDetails, Timeline, dayLabel, formatWhen, type Tone } from '../../components/modern';
 
 /** One audit row as `audit.recent` returns it (dates arrive as ISO strings). */
 export interface ActivityEvent {
@@ -212,42 +212,15 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
     const haystack = [activityActor(row).label, activityPhrase(row), ...activityContext(row), row.action].join(' ').toLocaleLowerCase();
     return haystack.includes(query.trim().toLocaleLowerCase());
   }), [rows, actor, query]);
+  const desktopBreeze = Boolean(useHeaderSlot('status'));
+  const [selectedId, setSelectedId] = useState('');
+  const selected = desktopBreeze ? visible.find(row => row.id === selectedId) ?? visible[0] : undefined;
   const groups = useMemo(() => {
-    const byDay = new Map<string, ReactElement[]>();
+    const byDay = new Map<string, ActivityEvent[]>();
     for (const row of visible) {
       const label = dayLabel(row.createdAt);
-      const who = activityActor(row);
-      const context = activityContext(row);
       const items = byDay.get(label) ?? [];
-      const target = asRecord(row.targetJson);
-      const operation = row.action.startsWith('whatsapp.native_control.') ? stringValue(target.operationId) : '';
-      const binding = stringValue(target.runtimeBindingId);
-      const outcome = activityOutcome(row);
-      const what = activityPhrase(row);
-      items.push(<article key={row.id} className="activity-event">
-        <RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>
-        <div className="activity-event-body">
-          <div className="activity-event-header">
-            <h3>{what.charAt(0).toUpperCase() + what.slice(1)}</h3>
-            <time dateTime={row.createdAt} title={new Date(row.createdAt).toLocaleString()}>{formatWhen(row.createdAt)}</time>
-          </div>
-          <p>{[who.label, ...context].join(' · ')}</p>
-          {outcome ? <StatusLabel tone={outcome.tone}>{outcome.text}</StatusLabel> : null}
-          {operation && binding ? <Button size="small" href={withQueryParams('/operations/activity', {
-            runtimeBindingId: binding, operationId: operation
-          })}><SkinLabel>View operation</SkinLabel></Button> : null}
-          <TechnicalDetails title="Event details" items={[
-            { label: 'Action', value: row.action },
-            { label: 'Time', value: new Date(row.createdAt).toLocaleString() },
-            { label: 'Event ID', value: row.id, copy: row.id },
-            ...(row.actorWid ? [{ label: 'Actor ID', value: row.actorWid, copy: row.actorWid }] : []),
-            ...(row.scopeId ? [{ label: 'Bot Profile ID', value: row.scopeId, copy: row.scopeId }] : []),
-            ...(row.groupChatId || row.groupId ? [{ label: 'Group ID', value: row.groupChatId ?? row.groupId }] : []),
-            ...(row.targetJson != null ? [{ label: 'Target', value: <pre>{JSON.stringify(redactAuditValue(row.targetJson), null, 2)}</pre> }] : []),
-            ...(row.metadataJson != null ? [{ label: 'Metadata', value: <pre>{JSON.stringify(redactAuditValue(row.metadataJson), null, 2)}</pre> }] : [])
-          ]} />
-        </div>
-      </article>);
+      items.push(row);
       byDay.set(label, items);
     }
     return [...byDay.entries()].map(([label, items]) => ({ label, items }));
@@ -271,12 +244,15 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
   if (operationId && runtimeBindingId) return <div className="m-page m-page-narrow activity-page">
     <NativeOperationStatus key={`${runtimeBindingId}:${operationId}`} runtimeBindingId={runtimeBindingId} operationId={operationId} />
   </div>;
-  return <div className="m-page m-page-narrow activity-page">
+  return <div className={`m-page activity-page${desktopBreeze && selected ? ' activity-browser-page' : ' m-page-narrow'}`}>
     <PageSearch query={query} onQuery={setQuery} label="Search activity"
-      commands={{ view: [{ key: 'refresh-activity', label: 'Refresh', onClick: refreshActivity }, ...filters] }}
       actions={<>
-        <Button type="text" icon={<RefreshCw size={17} />} aria-label="Refresh" onClick={refreshActivity} />
-        {skin === 'breeze' ? <Dropdown trigger={['click']} menu={{ items: filters }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Activity options" /></Dropdown>
+        <Button type="text" icon={<RefreshCw size={17} />} aria-label="Refresh" onClick={refreshActivity}>
+          {desktopBreeze && 'Refresh'}
+        </Button>
+        {skin === 'breeze' ? <Dropdown trigger={['click']} menu={{ items: filters }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Activity options">
+          {desktopBreeze && 'Filters'}
+        </Button></Dropdown>
           : <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={actor ? `Filter by person: ${actor}` : 'Filter by person'} onClick={() => setPersonOpen(true)} />}
       </>}
       controls={skin === 'm3' && <WorkspaceFilterChips label="Activity filters" value={view} options={views} onChange={changeView}>
@@ -289,11 +265,60 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
     {error ? <Alert type="error" showIcon message="Activity could not be loaded" description={error} /> : null}
     {rows === null ? <Skeleton active paragraph={{ rows: 8 }} />
       : error ? null
-      : groups.length ? <Timeline groups={groups} />
+      : selected ? <ListDetail className="activity-browser" selected
+          list={groups.map(group => <ListSection key={group.label} title={group.label}>
+            {group.items.map(row => <EntityRow key={row.id} title={eventTitle(row)}
+              leading={<RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>}
+              subtitle={`${activityActor(row).label} · ${formatWhen(row.createdAt)}`}
+              selected={row.id === selected.id} onClick={() => setSelectedId(row.id)} />)}
+          </ListSection>)}
+          detail={<ActivityEventCard key={selected.id} event={selected} />}
+        />
+      : groups.length ? <Timeline groups={groups.map(group => ({ label: group.label,
+          items: group.items.map(row => <ActivityEventCard key={row.id} event={row} />),
+        }))} />
       : query.trim() || actor ? <EmptyState title="No matching activity" action={<Button onClick={clearFilters}>Clear filters</Button>} />
       : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: Bot Profiles, plugins, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
     {rows?.length ? <PageStatus className="activity-footnote">
       {view === 'console' ? `Showing the latest ${Math.min(rows.length, ALL_LIMIT)} console changes.` : `Showing the latest ${rows.length} events${view === 'problems' ? ' that went wrong' : ''}.`}
     </PageStatus> : null}
   </div>;
+}
+
+function eventTitle(row: ActivityEvent) {
+  const title = activityPhrase(row);
+  return title.charAt(0).toUpperCase() + title.slice(1);
+}
+
+function ActivityEventCard({ event: row }: { event: ActivityEvent }) {
+  const who = activityActor(row);
+  const context = activityContext(row);
+  const target = asRecord(row.targetJson);
+  const operation = row.action.startsWith('whatsapp.native_control.') ? stringValue(target.operationId) : '';
+  const binding = stringValue(target.runtimeBindingId);
+  const outcome = activityOutcome(row);
+  return <article className="activity-event">
+    <RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>
+    <div className="activity-event-body">
+      <div className="activity-event-header">
+        <h3>{eventTitle(row)}</h3>
+        <time dateTime={row.createdAt} title={new Date(row.createdAt).toLocaleString()}>{formatWhen(row.createdAt)}</time>
+      </div>
+      <p>{[who.label, ...context].join(' · ')}</p>
+      {outcome ? <StatusLabel tone={outcome.tone}>{outcome.text}</StatusLabel> : null}
+      {operation && binding ? <Button size="small" href={withQueryParams('/operations/activity', {
+        runtimeBindingId: binding, operationId: operation
+      })}><SkinLabel>View operation</SkinLabel></Button> : null}
+      <TechnicalDetails title="Event details" items={[
+        { label: 'Action', value: row.action },
+        { label: 'Time', value: new Date(row.createdAt).toLocaleString() },
+        { label: 'Event ID', value: row.id, copy: row.id },
+        ...(row.actorWid ? [{ label: 'Actor ID', value: row.actorWid, copy: row.actorWid }] : []),
+        ...(row.scopeId ? [{ label: 'Bot Profile ID', value: row.scopeId, copy: row.scopeId }] : []),
+        ...(row.groupChatId || row.groupId ? [{ label: 'Group ID', value: row.groupChatId ?? row.groupId }] : []),
+        ...(row.targetJson != null ? [{ label: 'Target', value: <pre>{JSON.stringify(redactAuditValue(row.targetJson), null, 2)}</pre> }] : []),
+        ...(row.metadataJson != null ? [{ label: 'Metadata', value: <pre>{JSON.stringify(redactAuditValue(row.metadataJson), null, 2)}</pre> }] : [])
+      ]} />
+    </div>
+  </article>;
 }

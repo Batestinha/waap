@@ -178,7 +178,7 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   return <div className="m-page m-page-narrow work-queues">
     {requestedScope && scopeId && requestedScope !== scopeId && <Alert showIcon type="warning"
       message={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
-    <PageChrome commands={{ view: [{ key: 'choose-profile', label: 'Choose a Bot Profile…', onClick: () => setProfilePickerOpen(true) }] }} actions={<Button type="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
+    <PageChrome actions={<Button type="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
       <SkinLabel>Bot Profile</SkinLabel>
     </Button>} />
     {profilePickerOpen && <Modal title="Choose a Bot Profile" open footer={null} onCancel={() => setProfilePickerOpen(false)}>

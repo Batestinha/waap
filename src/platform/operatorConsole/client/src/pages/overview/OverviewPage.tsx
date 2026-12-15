@@ -60,7 +60,7 @@ function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost
   const bridge = data.health.runtimeBridge;
   return (
     <div className="m-page diagnostics-page">
-      <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload, menu: 'view' }]}
+      <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload }]}
         menu={[
           { key: 'attention', label: data.incidents.length ? `Attention (${data.incidents.length})` : 'Attention',
             icon: <Bell size={16} />, onClick: () => navigate(ATTENTION_PATH) },

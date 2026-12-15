@@ -62,7 +62,7 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
   }
   const signal = hello?.modem.network?.signal;
   return <div className="m-page dovecote-page">
-    <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload, menu: 'view' }]} />
+    <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload }]} />
     <Space wrap>
         <StatusLabel tone={modemTone(hello)}>{hello?.modem.present ? signalText(hello) : 'Modem missing'}</StatusLabel>
         {signal != null ? <Typography.Text type="secondary">Signal {signal}%</Typography.Text> : null}

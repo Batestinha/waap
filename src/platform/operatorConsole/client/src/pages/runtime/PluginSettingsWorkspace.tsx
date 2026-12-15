@@ -137,9 +137,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
     </>}
   </div>;
   return <div className="m-page plugin-config-page">
-    {(isPlugin || options.accountSetting !== true && runtimeBindingId) && <PageChrome commands={{ settings: [{
-      key: 'configure-scope', label: isPlugin ? 'Choose plugin or Bot Profile…' : 'Choose a Bot Profile…', onClick: () => setContextOpen(true),
-    }] }} actions={
+    {(isPlugin || options.accountSetting !== true && runtimeBindingId) && <PageChrome actions={
       <Button type="text" onClick={() => setContextOpen(true)}
         aria-label={isPlugin ? 'Choose plugin or Bot Profile' : 'Choose a Bot Profile'}>
         <SkinLabel>{isPlugin ? 'Choose scope' : 'Bot Profile'}</SkinLabel>

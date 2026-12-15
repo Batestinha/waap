@@ -14,7 +14,7 @@ export function PageViewSelector({ label, value, options, onChange }: {
     const items = options.map(option => ({ key: option.value, label: option.label,
       icon: option.value === value ? <Check size={14} /> : undefined, onClick: () => onChange(option.value),
     }));
-    return <PageChrome commands={{ view: [{ key: label, label, children: items }] }} controls={<DirectoryToolGroup label={label}>
+    return <PageChrome controls={<DirectoryToolGroup label={label}>
       <Dropdown trigger={['click']} menu={{ items }}>
         <Button icon={<ChevronDown size={16} />} aria-label={label}><SkinLabel>{options.find(option => option.value === value)?.label}</SkinLabel></Button>
       </Dropdown>

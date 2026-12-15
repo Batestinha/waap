@@ -1,7 +1,6 @@
 import { PreferencesFooter } from '@m3/ui';
 import { createPortal } from 'react-dom';
 import { PageStatus, useHeaderSlot } from '../layout/HeaderSlots';
-import { usePageCommands } from '../layout/PageCommands';
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 interface DraftState {
@@ -61,11 +60,6 @@ export function PreferenceSession({ children }: { children: ReactNode }) {
   const snapshot = useSyncExternalStore(registry.subscribe, registry.snapshot, () => emptyStatus);
   const statusBar = useHeaderSlot('status');
   const actionsSlot = useHeaderSlot('actions');
-  usePageCommands(!existing ? { edit: [
-    { key: 'apply-settings', label: 'Apply changes', disabled: snapshot.busy || !snapshot.dirty, onClick: () => registry.execute('apply') },
-    { key: 'reset-settings', label: 'Reset changes', disabled: snapshot.busy || !snapshot.dirty, onClick: () => registry.execute('reset') },
-    { key: 'restore-defaults', label: 'Restore defaults', disabled: snapshot.busy || !snapshot.canDefault, onClick: () => registry.execute('defaults') },
-  ] } : {});
   if (existing) return children;
   const toolbar = Boolean(statusBar && actionsSlot);
   const controls = <PreferencesFooter busy={snapshot.busy} dirty={snapshot.dirty} canDefault={snapshot.canDefault}
