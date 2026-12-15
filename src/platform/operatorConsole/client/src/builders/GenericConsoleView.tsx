@@ -178,7 +178,8 @@ function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string
   const form = Form.useFormInstance();
   const watched: unknown = Form.useWatch(field.visibleWhen ? field.visibleWhen.field : '__unwatched__', form);
   if (field.visibleWhen && !field.visibleWhen.values.includes(String(watched ?? ''))) return null;
-  return <Form.Item name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
+  // Keep schema-provided labels in flow so long instructions can wrap.
+  return <Form.Item className="view-form-field" layout="horizontal" name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
     valuePropName={field.kind === 'switch' ? 'checked' : 'value'} rules={[
       ...(field.required ? [{ required: true, message: `${field.label} is required.` }] : []),
       ...(field.kind === 'time' ? [{ pattern: TIME_24H, message: `${field.label}: use 24-hour HH:MM, for example 09:30 or 21:00.` }] : []),

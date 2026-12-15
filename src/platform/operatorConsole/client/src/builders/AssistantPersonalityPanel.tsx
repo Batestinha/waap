@@ -105,7 +105,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
     {loading && !state && <Skeleton active paragraph={{ rows: 3 }} />}
     {state && (!state.bot.identityId ? <Alert type="info" message="Connect this bot to WhatsApp to establish its identity." /> : <>
       {state.voice && <Section title={state.voice.name ?? 'Voice for this bot and unit'}>
-        <Space.Compact className="full-width"><Input placeholder="Personality name" aria-label="Personality name" value={voiceName} maxLength={100}
+        <Space.Compact className="full-width personality-actions"><Input placeholder="Personality name" aria-label="Personality name" value={voiceName} maxLength={100}
           onChange={event => setVoiceName(event.target.value)} />
           {!state.expected && <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('CREATE_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Create voice</Button>}
           {state.expected && <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('RENAME_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Rename voice</Button>}

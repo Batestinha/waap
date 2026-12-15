@@ -159,8 +159,7 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
   useEffect(() => onFrontendStale(() => {
     notification.warning({
       key: FRONTEND_UPDATE_NOTIFICATION_KEY,
-      message: 'Operator console update available',
-      description: 'The backend is serving a newer frontend. Refresh this browser tab to load it.',
+      message: 'Console update available',
       duration: 0,
       actions: (
         <Button type="primary" icon={<RefreshCw size={15} />} onClick={() => window.location.replace(window.location.href)}>
