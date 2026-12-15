@@ -321,10 +321,23 @@ if (out)
                 if (width === 1440) assert.ok(layout.gap >= 12, 'message list and editor are separated');
                 if (width === 390) assert.equal(layout.gap, null, 'only the picker appears initially');
                 if (layout.gap === null) {
-                    await page.click('.configured-messages-list button');
+                    const message = '.configured-messages-list li:nth-child(33) button';
+                    await page.click(message);
                     await page.waitForSelector('.configured-messages-editor', { visible: true });
                     await page.click('.configured-messages-back');
                     await page.waitForSelector('.configured-messages-list', { visible: true });
+                    await page.waitForFunction(selector => {
+                        const row = document.querySelector(selector);
+                        const rect = row.getBoundingClientRect();
+                        return document.activeElement === row && rect.top >= 0 && rect.bottom <= innerHeight;
+                    }, { timeout: 5000 }, message);
+                    if (width === 390) {
+                        await page.click('[aria-label="Filter messages"]');
+                        await page.waitForFunction(() => {
+                            const field = document.querySelector('[aria-label="Topic"]')?.getBoundingClientRect();
+                            return field && field.height && field.top >= 0 && field.bottom <= innerHeight;
+                        }, { timeout: 5000 });
+                    }
                 }
             }
         }

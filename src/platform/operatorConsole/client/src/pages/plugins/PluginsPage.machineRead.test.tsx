@@ -92,6 +92,8 @@ describe('machine reader plugin catalog', () => {
       'Disabled by trust policy.', 'A plugin could not activate','Manage Photos',
       '/platform/plugins?sort=desc&amp;plugin=example.photos&amp;tab=health']) expect(html).toContain(text);
     for (const text of ['plugin-store-card','Browse albums','Calendar','Requires']) expect(html).not.toContain(text);
+    expect(html).toMatch(/<a [^>]*aria-label="Manage Photos"[^>]*><h4>Photos<\/h4><\/a>/);
+    expect(html).not.toContain('>Manage</span>');
     expect(useOptionalPageData).not.toHaveBeenCalled();
   });
 
@@ -148,7 +150,11 @@ describe('machine reader plugin catalog', () => {
     expect(html).toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*aria-label="Manage Group Administration Assistant"/);
     expect(html).not.toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*>\s*<button/);
     expect(html).not.toContain('View plugin');
-    expect(html).toContain('/platform/plugins?plugin=official.community-admin');
+    const href = html.match(/<a [^>]*class="plugin-directory-entry"[^>]*href="([^"]+)"/)?.[1];
+    const target = new URL(href?.replaceAll('&amp;', '&') ?? '', 'https://console.example');
+    expect(target.pathname).toBe('/platform/plugins');
+    expect(target.searchParams.get('plugin')).toBe('official.community-admin');
+    expect(target.searchParams.get('returnTo')).toBe('/plugins/wabs');
     for (const label of ['Plugin runtime status', 'Sources', 'Updates (', 'Installed (', 'Sideload']) expect(html).not.toContain(label);
   });
 
