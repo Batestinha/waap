@@ -962,7 +962,8 @@ function publicObjectView(detail: ChatArchiveSearchResult): { objectView?: ChatA
 }
 function sanitizedExportMessage(detail: ChatArchiveSearchResult, chatId: string, now: Date,
   includeUnavailableMedia = false): ChatArchiveSearchResult {
-  const identity = publicIdentity(detail.authorIdentity, authorName(detail), detail.searchDocumentId);
+  // An unresolved author has a public label, but no stable speaker identity.
+  const identity = publicIdentity(detail.authorIdentity, authorName(detail), '');
   const actorIds = new Map<string, string>();
   const publicActorId = (event: NonNullable<ChatArchiveSearchResult['objectStateEvents']>[number], index: number) => {
     if (!event.actorWid) return null;

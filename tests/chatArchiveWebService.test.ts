@@ -201,7 +201,9 @@ describe('archive web service authorization', () => {
       chatId: 'retired@g.us', timestamp, messageType: 'text', bodyText: 'Message', hasMedia: false,
       mentions: [], reactions: [], fromMe: ['older-own', 'earlier-foreign'].includes(searchDocumentId),
       ...(searchDocumentId === 'worker' ? { authorWid: '900:3@lid' } : {}),
-      authorIdentity: { identityId: searchDocumentId + '-identity', displayName: 'Alex', wids: [], lids: [], aliases: [] },
+      ...(searchDocumentId === 'older-own' ? {} : {
+        authorIdentity: { identityId: searchDocumentId + '-identity', displayName: 'Alex', wids: [], lids: [], aliases: [] },
+      }),
     }));
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>history</html>') });
 
@@ -209,6 +211,9 @@ describe('archive web service authorization', () => {
 
     const rendered = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
     expect(rendered.embeddedOwnMessageIds).toEqual(new Set(['employer', 'worker', 'older-own']));
+    expect(rendered.messages).toContainEqual(expect.objectContaining({
+      searchDocumentId: 'older-own', authorIdentity: expect.objectContaining({ identityId: '', displayName: 'Topo & Maré' }),
+    }));
     expect(rendered.messages.every((message: { authorWid?: string }) => message.authorWid === undefined)).toBe(true);
     expect(db.waMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       runtimeBindingId: { in: ['runtime', 'worker-binding'] }, fromMe: true,

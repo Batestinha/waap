@@ -126,6 +126,17 @@ describe('ChatArchiveExportService', () => {
     expect(download).toMatch(/class="message-row outgoing"[\s\S]*?>viewer</u);
   });
 
+  it('shares a speaker token across embedded messages from an unresolved sender', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const messages = ['first', 'second'].map(text => message(text, { authorWid: undefined, authorIdentity: undefined }));
+    const { buffer } = await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Unresolved sender', format: 'html', presentation: 'embedded', deferredMedia: true, messages,
+    });
+    const tokens = [...buffer.toString().matchAll(/data-archive-speaker="([a-f0-9]{12})"/gu)].map(match => match[1]);
+    const expected = createHash('sha256').update('Unknown participant').digest('hex').slice(0, 12);
+    expect(tokens).toEqual([expected, expected]);
+  });
+
   it('exports message IDs and progressive context controls for text-only messages',async()=>{
     const service=new ChatArchiveExportService({} as never,{} as never);
     const html=(await service.exportAuthorizedMessages({chatId:'group@g.us',chatTitle:'Menu',format:'html',presentation:'embedded',deferredMedia:true,messages:[message('Text-only',{searchDocumentId:'doc-menu',reactions:[{sourceMessageId:'reaction-activity',reactorWid:'bob@c.us',emoji:'👍',removed:false,timestamp:new Date('2026-11-06T18:42:00Z')}]})]})).buffer.toString();
