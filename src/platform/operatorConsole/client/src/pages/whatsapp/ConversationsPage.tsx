@@ -301,6 +301,12 @@ export function ConversationsPage(props: RoutedPageProps) {
   const panelTabs = <PanelTabs label="Conversation" className="conversation-header-actions" active={panel} onChange={selectPanel}
     items={tabs.map(item => ({ id: stringValue(item.id), label: stringValue(item.label),
       icon: item.id === 'chat' ? <MessageCircle size={16} /> : <Settings size={16} /> }))} />;
+  const adwaitaPanelActions = tabs.filter(item => item.id !== panel).map(item => {
+    const id = stringValue(item.id);
+    const label = stringValue(item.label);
+    return <Button key={id} type="text" aria-label={label} title={label}
+      icon={id === 'chat' ? <MessageCircle size={18} /> : <Settings size={18} />} onClick={() => selectPanel(id)} />;
+  });
   const back = <Button className="conversation-back" type="text" aria-label="Back to chats" icon={<ArrowLeft size={20} />} onClick={showList} />;
   return <>
     <PageActions
@@ -334,7 +340,7 @@ export function ConversationsPage(props: RoutedPageProps) {
         {adwaita ? <div className="conversation-adwaita-header"><AdwaitaHeaderBar
           title={<div className="conversation-adwaita-title"><strong title={title}>{title}</strong>{titleContext}</div>}
           start={<>{back}<ConversationAvatar size={32} src={selected.avatarDataUrl} kind={selected.kind} label={title} /></>}
-          end={<>{panelTabs}{chatTools}<div ref={setHistoryHeaderTarget} /></>} /></div>
+          end={<>{adwaitaPanelActions}{chatTools}<div ref={setHistoryHeaderTarget} /></>} /></div>
           : <header className="conversation-header">
             {back}
             <ConversationAvatar size={40} src={selected.avatarDataUrl} kind={selected.kind} label={title} />
@@ -343,7 +349,9 @@ export function ConversationsPage(props: RoutedPageProps) {
             {panelTabs}
           </header>}
         <div className="conversation-body">
-          <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" className="conversation-chat" hidden={panel !== 'chat'}>
+          <section id="panel-chat" role={adwaita ? undefined : 'tabpanel'}
+            aria-labelledby={adwaita ? undefined : 'tab-chat'} aria-label={adwaita ? 'Messages' : undefined}
+            className="conversation-chat" hidden={panel !== 'chat'}>
             {selected.kind === 'community' ? (panel === 'chat' ? <div className="conversation-settings">
               <Typography.Title level={4}>Community conversations</Typography.Title>
               <Space wrap>
@@ -369,7 +377,9 @@ export function ConversationsPage(props: RoutedPageProps) {
                     onQueued={() => { page.reload(); arrivals.notify(); }}/></>}
             </>}
           </section>
-          <section hidden={!settingsOpen} role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
+          <section hidden={!settingsOpen} role={adwaita ? undefined : 'tabpanel'} id="panel-settings"
+            aria-labelledby={adwaita ? undefined : 'tab-settings'} aria-label={adwaita ? 'Conversation settings' : undefined}
+            className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
             {surfaces.error ? <Alert showIcon type="warning" message="Chat plugin tools are unavailable"
               action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
             {senders.length > 1 ? <Typography.Text type="secondary" className="conversation-settings-as">WhatsApp settings as {senderSwitch}</Typography.Text> : null}

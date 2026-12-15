@@ -18,10 +18,7 @@
   padding: 0;
   font-size: 11px;
 }
-[data-skin="adwaita"] .conversation-adwaita-header [role="tab"][aria-selected="true"] { background: var(--adw-selected); }
 [data-skin="adwaita"] .conversation-adwaita-count { padding: 8px; color: var(--adw-dim); font-size: 12px; }
 @media (max-width: 760px) {
   [data-workspace-shell="adwaita"] .conversation-adwaita-header .conversation-back { display: none; }
-  [data-skin="adwaita"] .conversation-adwaita-header .conversation-panel-label { display: none; }
-  [data-skin="adwaita"] .conversation-adwaita-header .conversation-header-actions { flex-wrap: nowrap; }
 }
