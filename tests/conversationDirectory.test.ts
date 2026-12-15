@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { conversationDirectory, conversationMatchesFilter, groupDeparture, type ConversationEntry } from '../src/platform/operatorConsole/client/src/pages/whatsapp/conversationDirectory';
+import { conversationAddress, conversationDirectory, conversationMatchesFilter, groupDeparture, type ConversationEntry } from '../src/platform/operatorConsole/client/src/pages/whatsapp/conversationDirectory';
 const entry = (id: string, extra: Partial<ConversationEntry> = {}): ConversationEntry => ({ id, title: id, kind: 'personal', messageCount: 0, lastMessageAt: null, searchText: id, ...extra });
 
 describe('operator conversation directory', () => {
+  it('accepts formatted international numbers and identifiers without treating partial searches as numbers', () => {
+    expect(conversationAddress('+1 (202) 555-0101')).toBe('12025550101@s.whatsapp.net');
+    expect(conversationAddress('12345@lid')).toBe('12345@lid');
+    expect(conversationAddress('12025550101@c.us')).toBe('12025550101@c.us');
+    for (const invalid of ['', '123', '+01234567', '1234567890123456', 'Team 123456', 'not-a-number@lid']) {
+      expect(conversationAddress(invalid)).toBe('');
+    }
+  });
+
   it('joins persisted phone and LID addresses without inferring identities from names', () => {
     const rows = conversationDirectory([
       [entry('123@lid', { messageCount: 2, lastMessageAt: '2026-11-16T12:00:00Z' })],

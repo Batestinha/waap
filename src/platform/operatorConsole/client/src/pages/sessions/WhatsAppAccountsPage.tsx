@@ -22,7 +22,7 @@ import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import {
   DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, FactList, Section, SettingRow,
-  StatusLabel, formatWhen, type Tone
+  StatusLabel, formatWhen, useIsPhone, type Tone
 } from '../../components/modern';
 import { AccountRuntimePanel } from '../runtime/ContainerRuntimePage';
 import { WhatsAppWebConnectionPanel } from '../whatsappWeb/WhatsAppWebConnectionPanel';
@@ -124,7 +124,11 @@ function AccountDetail(props: {
     ? '/api/v1/scopes/list?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId }) : null, props.routed.refreshKey, props.routed.onAuthLost);
   const toolProfiles = accountProfiles.data?.filter(profile => profile.kind !== 'GLOBAL') ?? [];
   const activeProfile = toolProfiles.find(profile => profile.id === params.get('toolProfile'))?.id;
-  const devices = [{ value: 'bot', label: 'Bot connection' }, { value: 'web', label: 'WhatsApp Web viewer' }];
+  const compactDevices = useIsPhone() && skin !== 'breeze';
+  const devices = [
+    { value: 'bot', label: compactDevices ? 'Bot' : 'Bot connection' },
+    { value: 'web', label: compactDevices ? 'WhatsApp Web' : 'WhatsApp Web viewer' }
+  ];
   const selectDevice = (value: string) => {
     const next = new URLSearchParams(params);
     next.set('tab', 'linked'); next.set('device', value); setParams(next);
