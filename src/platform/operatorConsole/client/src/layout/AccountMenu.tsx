@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useState } from 'react';
-import { Button, Drawer, Modal, Popover, Select, useMediaQuery, useSkin } from '@m3/ui';
-import { EllipsisVertical, Home, Info, KeyRound, LogOut, RefreshCw } from 'lucide-react';
+import { Button, Drawer, Modal, Popover, Select, showKeyboardShortcuts, useMediaQuery, useSkin } from '@m3/ui';
+import { EllipsisVertical, Home, Info, Keyboard, KeyRound, LogOut, RefreshCw } from 'lucide-react';
 import { SkinIcon } from '../components/SkinIcon';
 import { authCopy } from '../api/browser-auth';
 import type { OperatorConsoleSession } from '../types';
@@ -53,6 +53,10 @@ export function AccountMenu(props: {
       </label>}
     </div>
     <div className="account-menu-items">
+      <button type="button" role="menuitem" className="account-menu-item" aria-keyshortcuts="?"
+        onClick={() => { setOpen(false); showKeyboardShortcuts(); }}>
+        <Keyboard size={18} aria-hidden="true" /><span>Keyboard shortcuts</span><kbd>?</kbd>
+      </button>
       {desktop && <>
         <button type="button" role="menuitem" className="account-menu-item" onClick={() => { setOpen(false); desktop.refresh(); }}>
           <RefreshCw size={18} aria-hidden="true" /><span>Refresh page</span>

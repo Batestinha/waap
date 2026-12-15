@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
+import { Alert, App, Button, Card, Checkbox, DirectoryItem, Drawer, Empty, Form, Input, InputNumber, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
 import type { DataNode } from '@m3/ui';
 import { Copy, Eye, Pencil, Play, Plus, Puzzle, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, RowIcon, Section, SplitWorkspace, StatusLabel, useIsPhone } from '../../components/modern';
@@ -36,7 +36,8 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   const desktop = Boolean(useHeaderSlot('search'));
   const [scopeParams, setScopeParams] = useSearchParams();
   const selectedScopeId = scopeParams.get('scopeId');
-  const setSelectedScopeId = (id: string | null) => { const next = new URLSearchParams(scopeParams); id ? next.set('scopeId', id) : next.delete('scopeId'); setScopeParams(next); };
+  const profilesOnly = scopeParams.get('view') === 'list';
+  const setSelectedScopeId = (id: string | null) => { const next = new URLSearchParams(scopeParams); if (id) { next.set('scopeId', id); if (profilesOnly) next.delete('view'); } else next.delete('scopeId'); setScopeParams(next); };
   const [scopeActionDrawer, setScopeActionDrawer] = useState<ScopeActionDrawer | null>(null);
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const tree = useOptionalPageData<Record<string, unknown>>(runtimeBindingId ? withQueryParams('/api/v1/scopes/tree', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
@@ -65,11 +66,11 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   }, [runtimeBindingId]);
 
   useEffect(() => {
-    if (!phone && skin === 'breeze' && !selectedScopeId && scopeRows.length) {
+    if (!phone && skin === 'breeze' && !selectedScopeId && !profilesOnly && scopeRows.length) {
       const first = scopeRows.find((scope) => stringValue(scope.kind) !== 'GLOBAL') ?? scopeRows[0];
       if (first) { const next = new URLSearchParams(scopeParams); next.set('scopeId', stringValue(first.id)); setScopeParams(next, { replace: true }); }
     }
-  }, [phone, skin, selectedScopeId, scopeRows]);
+  }, [phone, skin, selectedScopeId, profilesOnly, scopeRows]);
 
   if (!runtimeBindingId) {
     return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its Bot Profiles." />;
@@ -207,10 +208,12 @@ function ScopeHierarchy(props: {
         {flattenScopeTreeRecords(filteredRoots).map(scope => {
           const id = stringValue(scope.id);
           const title = stringValue(scope.name, 'Bot Profile');
-          return <EntityRow key={id} title={title} selected={id === props.selectedScopeId}
+          return <DirectoryItem key={id} roving label={`Actions for ${title}`} actions={[
+            { key: 'open', label: 'Open Bot Profile', onClick: () => props.onSelectScope(id) },
+          ]}><EntityRow title={title} selected={id === props.selectedScopeId}
             onClick={() => props.onSelectScope(id)}
             leading={<span className="profile-avatar" aria-hidden="true">{profileInitials(title)}</span>}
-            subtitle={profileSentence(detailsById.get(id) ?? scope)} />;
+            subtitle={profileSentence(detailsById.get(id) ?? scope)} /></DirectoryItem>;
         })}
       </WorkspaceCollection>}
       {!desktop && treeData.length ? (

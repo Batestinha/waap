@@ -266,6 +266,49 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
 
   const requestedSkin = root.dataset.skin;
   const skin = embedded && ['m3', 'breeze', 'adwaita'].includes(requestedSkin) ? requestedSkin : '';
+  if (skin) {
+    let tooltipTarget;
+    let tooltip;
+    let tooltipTimer;
+    const hideTooltip = () => {
+      clearTimeout(tooltipTimer);
+      tooltip?.remove();
+      tooltip = undefined;
+      tooltipTarget = undefined;
+    };
+    const showTooltip = event => {
+      if (event.pointerType === 'touch' || !(event.target instanceof Element)) return;
+      const button = event.target.closest('button[aria-label]');
+      if (!button || button === tooltipTarget || button.disabled
+        || (!button.querySelector('svg') && button.textContent.trim().length > 1)
+        || (event.type === 'focusin' && !button.matches(':focus-visible'))) return;
+      hideTooltip();
+      tooltipTarget = button;
+      tooltipTimer = setTimeout(() => {
+        if (!button.getClientRects().length) return;
+        const shortcut = button.getAttribute('aria-keyshortcuts');
+        tooltip = document.createElement('span');
+        tooltip.className = 'archive-icon-tooltip';
+        tooltip.setAttribute('role', 'tooltip');
+        tooltip.textContent = button.getAttribute('aria-label') + (shortcut ? ' (' + shortcut + ')' : '');
+        document.body.append(tooltip);
+        const rect = button.getBoundingClientRect();
+        const { width, height } = tooltip.getBoundingClientRect();
+        tooltip.style.left = Math.max(4, Math.min(innerWidth - width - 4, rect.left + (rect.width - width) / 2)) + 'px';
+        tooltip.style.top = (rect.top >= height + 10 ? rect.top - height - 6 : Math.min(innerHeight - height - 4, rect.bottom + 6)) + 'px';
+      }, 500);
+    };
+    const leaveTooltip = event => {
+      if (tooltipTarget?.contains(event.target) && !tooltipTarget.contains(event.relatedTarget)) hideTooltip();
+    };
+    document.addEventListener('pointerover', showTooltip);
+    document.addEventListener('focusin', showTooltip);
+    document.addEventListener('pointerout', leaveTooltip);
+    document.addEventListener('focusout', leaveTooltip);
+    document.addEventListener('pointerdown', hideTooltip);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTooltip(); });
+    window.addEventListener('scroll', hideTooltip, { passive: true });
+  }
   const locale = root.lang === 'pt-PT' ? 'pt-PT' : 'en-GB';
   const dateLabels = new Intl.DateTimeFormat(locale, { day:'numeric', month:'short', timeZone:'UTC' });
   const datedLabels = new Intl.DateTimeFormat(locale, { day:'numeric', month:'short', year:'numeric', timeZone:'UTC' });
@@ -579,20 +622,55 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     video.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
   }, true);
   document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.repeat) return;
+    const editing = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]');
+    const key = event.key.toLowerCase();
+    const search = (event.ctrlKey || event.metaKey) && key === 'k';
+    const unmodified = !event.ctrlKey && !event.metaKey;
+    const shortcut = search || unmodified && !editing && (key === '/' || key === '?');
+    if (shortcut && embedded && hostedControls) {
+      event.preventDefault();
+      window.parent.postMessage({channel:'topomare.archive',version:1,type:'keyboard-shortcut',key,ctrlKey:search}, '*');
+      return;
+    }
     if (event.key !== 'Escape') return;
+    const enlargeOpen = Boolean(document.getElementById('archive-enlarge'));
     closeEnlarge();
-    dismissMessageMenu();
     const sheet = document.querySelector('details.sticker-pack.sticker-pack-sheet-open');
     if (sheet instanceof HTMLDetailsElement) {
       sheet.open = false;
       sheet.classList.remove('sticker-pack-sheet-open');
     }
+    if (embedded && hostedControls && !enlargeOpen && !sheet) {
+      window.parent.postMessage({channel:'topomare.archive',version:1,type:'keyboard-shortcut',key:'Escape'}, '*');
+    } else dismissMessageMenu();
   });
   function messageMenu(entry, x, y) {
     if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
     const messageType = entry.dataset.archiveMessageType;
     window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y, ...(typeof messageType === 'string' && /^[a-z0-9_-]{1,64}$/.test(messageType) ? { messageType } : {}) }, '*');
   }
+  const messageEntry = target =>
+    target instanceof Element && target.closest('.message, .message-menu-button')
+      ? target.closest('.archive-timeline-entry[data-archive-message-kind="message"][data-archive-message-id]')
+      : null;
+  document.addEventListener('contextmenu', event => {
+    if (!embedded || !hostedControls || !(event.target instanceof Element)
+      || event.target.closest('a, input, textarea, video, audio')) return;
+    const entry = messageEntry(event.target);
+    if (!entry) return;
+    event.preventDefault();
+    messageMenu(entry, event.clientX, event.clientY);
+  });
+  document.addEventListener('keydown', event => {
+    if (!embedded || !hostedControls || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+    const entry = messageEntry(event.target);
+    const button = entry?.querySelector('.message-menu-button');
+    if (!button) return;
+    event.preventDefault();
+    const rect = button.getBoundingClientRect();
+    messageMenu(entry, rect.right, rect.bottom);
+  });
   const enhanceEntries = items => { for (const entry of items) {
     if (entry.dataset.archiveMessageKind !== 'message' || !entry.dataset.archiveMessageId) continue;
     const bubble = entry.querySelector('.message');
@@ -606,7 +684,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       : { d:'m6 9 6 6 6-6', 'stroke-width':'2' };
     for (const [name, value] of Object.entries({ ...glyph, fill:'none', stroke:'currentColor' })) path.setAttribute(name, value);
     icon.append(path); button.append(icon);
-    button.setAttribute('aria-label', document.documentElement.lang === 'pt-PT' ? 'Ações da mensagem' : 'Message actions');
+    const actionLabel = document.documentElement.lang === 'pt-PT' ? 'Ações da mensagem' : 'Message actions';
+    button.setAttribute('aria-label', actionLabel);
+    button.setAttribute('aria-keyshortcuts', 'Shift+F10');
     button.addEventListener('click', event => { const rect=button.getBoundingClientRect(); messageMenu(entry,rect.right,rect.bottom); event.stopPropagation(); });
     const formButton = bubble.querySelector('.archive-form-open');
     formButton?.addEventListener('click', () => {
@@ -614,7 +694,6 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     });
     const toolbar = arrangeConversationRow(entry, bubble);
     (toolbar || bubble).append(button);
-    bubble.addEventListener('contextmenu', event => { if (!embedded || !hostedControls) return; event.preventDefault(); messageMenu(entry,event.clientX,event.clientY); });
   } };
   enhanceEntries(entries);
   let liveDivider, latestLiveEntry, liveUnread = false;

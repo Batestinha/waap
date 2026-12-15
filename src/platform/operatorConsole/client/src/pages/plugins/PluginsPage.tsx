@@ -6,14 +6,14 @@ import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageActions } from '../../components/PageActions';
 import { installedPluginsPath, wabsPath } from '../../../../pluginNavigation';
 import { PluginUpdateControls } from './PluginUpdateControls';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Switch, Checkbox, Drawer, Dropdown, Empty, Form, Input, List, ListDetail, ListSearch, ListSection, Modal, Select, SkinLabel, Space, Tag, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
-import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Download, Package, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Users } from 'lucide-react';
+import { Alert, App, Button, Card, Switch, Checkbox, DirectoryItem, Drawer, Dropdown, Empty, Form, Input, List, ListDetail, ListSearch, ListSection, Modal, Select, SkinLabel, Space, Tag, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
+import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Download, EllipsisVertical, Package, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -170,9 +170,14 @@ function pluginGroups(plugins: readonly JsonRecord[]): Map<string, JsonRecord[]>
 function PluginDirectory({ plugins, selection, search, group }: {
   plugins: JsonRecord[]; selection: string; search: URLSearchParams; group: boolean;
 }) {
+  const navigate = useNavigate();
   const row = (plugin: JsonRecord) => {
     const id = stringValue(plugin.pluginId);
-    return <Link key={id} className="plugin-directory-entry" to={pluginDetailHref(plugin, search)}
+    const href = pluginDetailHref(plugin, search);
+    const label = `${plugin.installed ? 'Manage' : 'View'} ${pluginTitle(plugin)}`;
+    return <DirectoryItem key={id} roving label={`Actions for ${pluginTitle(plugin)}`} actions={[
+      { key: 'open', label, onClick: () => navigate(href) },
+    ]}><Link className="plugin-directory-entry" data-roving-item to={href}
       aria-label={`${plugin.installed ? 'Manage' : 'View'} ${pluginTitle(plugin)}`}
       aria-current={id === selection ? 'page' : undefined}>
       <PluginIcon plugin={plugin} />
@@ -181,11 +186,11 @@ function PluginDirectory({ plugins, selection, search, group }: {
         {plugin.compatible === false ? <span>Not compatible</span> : plugin.updateAvailable === true
           ? <span>Update available</span> : plugin.installed === true ? <span>Installed</span> : null}
       </span>
-    </Link>;
+    </Link></DirectoryItem>;
   };
   if (!group) return <WorkspaceCollection className="plugin-compact-directory">{plugins.map(row)}</WorkspaceCollection>;
 
-  return <div className="plugin-compact-directory">{[...pluginGroups(plugins)].map(([title, rows]) =>
+  return <div className="plugin-compact-directory" data-roving-list>{[...pluginGroups(plugins)].map(([title, rows]) =>
     <ListSection key={title} title={title}>{rows.map(row)}</ListSection>)}</div>;
 }
 
@@ -213,6 +218,7 @@ function packageReadiness(plugin: JsonRecord, blocked: boolean, checked: boolean
 function PluginInventory({plugins, skipped, search}: {
   plugins: JsonRecord[]; skipped: unknown; search: URLSearchParams
 }): ReactElement {
+  const navigate = useNavigate();
   const reasons = new Map(asArray(skipped).map(asRecord).map(row => [stringValue(row.pluginId), stringValue(row.reason)]));
   return <ul data-ui="workspace-collection" className="m-list plugin-inventory" aria-label="Installed plugins">
     {plugins.map(plugin => {
@@ -226,21 +232,28 @@ function PluginInventory({plugins, skipped, search}: {
       query.set('plugin', id);
       query.delete('tab');
       const path = installedPluginsPath + '?' + query;
-      return <li key={id}>
+      return <li key={id} data-row-hover onContextMenu={event => {
+        event.preventDefault();
+        event.currentTarget.querySelector<HTMLButtonElement>('[data-plugin-row-menu]')?.click();
+      }} onKeyDown={event => {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        event.preventDefault();
+        event.currentTarget.querySelector<HTMLButtonElement>('[data-plugin-row-menu]')?.click();
+      }}>
         <div className="plugin-store-identity">
           <PluginIcon plugin={plugin} />
           <div>
             <h4>{name}</h4>
             <div className="inventory-version">
               <span>{stringValue(plugin.installedVersion, 'Version unknown')}</span>
-              {plugin.updateAvailable === true && <Link to={path}>Update to {stringValue(plugin.latestCompatibleVersion, 'latest')}</Link>}
+              {plugin.updateAvailable === true && <Link tabIndex={-1} to={path}>Update to {stringValue(plugin.latestCompatibleVersion, 'latest')}</Link>}
               {source && <span>· {sourceLabels[source] ?? source}</span>}
             </div>
             {Boolean(plugin.supersededBy) && <div>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</div>}
           </div>
         </div>
         <div className="inventory-facts">
-          <Link className="inventory-status" data-tone={status.tone} to={path + '&tab=health'}
+          <Link tabIndex={-1} className="inventory-status" data-tone={status.tone} to={path + '&tab=health'}
             aria-label={name + ' package health, ' + status.label} title={reasons.get(id) || 'Package compatibility and load policy'}>
             {status.label}
           </Link>
@@ -252,9 +265,17 @@ function PluginInventory({plugins, skipped, search}: {
             {typeof count === 'number' ? count : '—'} {count === 1 ? 'profile' : 'profiles'}
           </span>
         </div>
-        <Link className="inventory-manage" to={path} aria-label={'Manage ' + name}>
-          <Settings size={16} /><span>Manage</span>
-        </Link>
+        <div className="inventory-actions">
+          <Link className="inventory-manage" data-roving-item to={path} aria-label={'Manage ' + name}>
+            <Settings size={16} /><span>Manage</span>
+          </Link>
+          <Dropdown trigger={['click']} menu={{ items: [
+            { key: 'manage', label: 'Manage ' + name, onClick: () => navigate(path) },
+            { key: 'health', label: 'Package health', onClick: () => navigate(path + '&tab=health') },
+          ] }}>
+            <Button type="text" icon={<EllipsisVertical size={18} />} tabIndex={-1} data-plugin-row-menu aria-label={'Actions for ' + name} aria-keyshortcuts="Shift+F10" />
+          </Dropdown>
+        </div>
         {reasons.get(id) && <div className="inventory-issue">{reasons.get(id)}</div>}
       </li>;
     })}

@@ -2,7 +2,7 @@ import { useConversationSplit } from '@topomare/archive-ui';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AdwaitaHeaderBar, AdwaitaNavigation, Button, Drawer, Grid, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspaceNavigationRail, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
+import { AdwaitaHeaderBar, AdwaitaNavigation, Button, Drawer, Grid, KeyboardShortcuts, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspaceNavigationRail, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
 import { ArrowLeft, Ellipsis, List, Menu as MenuIcon, PanelLeft } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
@@ -134,6 +134,23 @@ export function OperatorLayout(props: {
   const back = standaloneArchive ? parent : accountDetailHasBack ? '' : origin || parent;
   const isDetail = Boolean(parent || activePage?.navHidden && activePage.navParentId || accountDetailHasBack);
   const backLabel = props.pages.find(page => page.path === back.split('?')[0])?.navLabel ?? 'previous page';
+  const returnFocus = useRef(false);
+  const dismissDetail = () => {
+    const next = new URLSearchParams(window.location.search);
+    if (activePage?.renderer === 'conversations' && next.has('chatId')) {
+      returnFocus.current = true;
+      navigate({ pathname: location.pathname, search: inboxListSearch(next).toString() }, { replace: true });
+      return true;
+    }
+    if ((activePage?.renderer === 'pluginCatalog' && next.has('plugin')) || (activePage?.renderer === 'scopes' && next.has('scopeId'))) {
+      for (const key of ['scopeId', 'plugin', 'tab']) next.delete(key);
+      if (activePage.renderer === 'scopes') next.set('view', 'list');
+      returnFocus.current = true;
+      navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
+      return true;
+    }
+    return false;
+  };
   const focus = useRef(new Map<string, string>());
   const positions = useRef(new Map<string, number>());
   const content = useRef<HTMLDivElement>(null);
@@ -143,7 +160,14 @@ export function OperatorLayout(props: {
     if (!element) return;
     const previous = positions.current.get(key) ?? 0;
     element.scrollTop = previous;
-    const focusSelector = focus.current.get(key);
+    const restoreList = returnFocus.current;
+    returnFocus.current = false;
+    const frame = restoreList ? requestAnimationFrame(() => {
+      const rows = [...element.querySelectorAll<HTMLElement>('[data-roving-item]')].filter(row => row.getClientRects().length > 0);
+      const row = rows.find(row => row.tabIndex === 0) ?? rows[0];
+      row?.focus({ preventScroll: true });
+    }) : undefined;
+    const focusSelector = restoreList ? undefined : focus.current.get(key);
     if (focusSelector) element.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true });
     const child = element.lastElementChild;
     const observer: ResizeObserver | undefined = previous > 0 && child && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
@@ -155,6 +179,7 @@ export function OperatorLayout(props: {
     element.addEventListener('pointerdown', stop);
     element.addEventListener('wheel', stop);
     return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
       positions.current.set(key, element.scrollTop);
       observer?.disconnect();
       element.removeEventListener('wheel', stop);
@@ -365,6 +390,7 @@ export function OperatorLayout(props: {
       id: page.id, label: page.navLabel, href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
   }))} />;
   return <HeaderSlotContext.Provider value={slots}>
+    <KeyboardShortcuts canSend onDismiss={dismissDetail} />
     <WorkspaceShell className={`operator-shell operator-density-${density}`} mobile={isMobile} detail={isDetail}
       header={desktopBreeze ? null : compactM3 ? materialPhoneHeader : header}
       desktopRail

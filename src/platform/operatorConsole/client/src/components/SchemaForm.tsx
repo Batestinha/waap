@@ -66,7 +66,7 @@ export function SchemaForm(props: {
           </Fragment>
         ));
         return boxed ? <AdwaitaPreferencesGroup key={section} title={title}>{fields}</AdwaitaPreferencesGroup> :
-          <section key={section}>
+          <section key={section} data-roving-list={props.preferenceRows || undefined}>
             {title ? <h3 className="schema-form-section-title" data-ui={props.preferenceRows ? "preference-section-title" : undefined}>{title}</h3> : null}
             <Space direction="vertical" size={props.preferenceRows ? 0 : "middle"} className="full-width">{fields}</Space>
           </section>;

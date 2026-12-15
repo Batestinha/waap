@@ -2794,7 +2794,7 @@ dt {
 .plugin-inventory > li:first-child { border-top-left-radius: var(--m-r-16); border-top-right-radius: var(--m-r-16); }
 .plugin-inventory > li:last-child { border-bottom-left-radius: var(--m-r-16); border-bottom-right-radius: var(--m-r-16); }
 .plugin-inventory .inventory-facts { grid-row: 2; grid-column: 1; display: flex; gap: 0 18px; padding-left: 46px; }
-.plugin-inventory .inventory-manage { grid-row: 1 / span 2; grid-column: 2; }
+.inventory-actions { grid-row: 1 / span 2; grid-column: 2; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .plugin-inventory > li:hover, .plugin-inventory > li:focus-within { background: var(--m-hover); }
 .plugin-inventory .plugin-store-identity { gap: 10px; }
 .plugin-inventory .plugin-store-icon { width: 36px; height: 36px; border-radius: var(--m-r-9); }
@@ -2825,7 +2825,7 @@ dt {
 @container plugin-management (max-width: 740px) {
   .plugin-inventory > li { gap: 4px 8px; padding: 12px 12px 10px; }
   .plugin-inventory .inventory-facts { grid-column: 1 / -1; padding-left: 0; }
-  .plugin-inventory .inventory-manage { grid-row: 1; }
+  .inventory-actions { grid-row: 1; }
   .inventory-manage { min-height: 40px; }
 }
 @container plugin-management (max-width: 540px) {
@@ -4641,3 +4641,14 @@ button.conversation-preview-message {
 }
 [data-workspace-desktop="window"] .conversation-breeze-pane-tools .archive-back { display: none; }
 [data-workspace-desktop="window"] .conversation-history .rich-history { border: 0; border-radius: 0; }
+
+@media (min-width: 840px) and (hover: hover) and (pointer: fine) {
+  [data-skin="m3"] .m-row-main[data-roving-item] { min-block-size: 52px; padding-block: 4px; }
+  [data-skin="m3"] .plugin-directory-entry[data-roving-item] { min-block-size: 56px; padding-block: 4px; }
+  [data-skin="m3"] :is(.plugin-directory-entry, .profile-directory .m-row) { min-inline-size: 0; }
+  [data-skin="m3"] .plugin-inventory > li { padding-block: 2px; row-gap: 0; }
+  [data-skin="m3"] .plugin-inventory .inventory-facts { grid-column: 1; padding-inline-start: 46px; }
+  [data-skin="m3"] .plugin-inventory .inventory-status { min-block-size: 16px; }
+  [data-skin="m3"] .inventory-actions { grid-row: 1 / span 2; }
+  [data-skin="m3"] .inventory-manage { min-block-size: 40px; }
+}

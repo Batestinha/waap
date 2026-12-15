@@ -83,8 +83,8 @@ export function EntityRow(props: {
   </>;
   if (props.onClick || props.to) {
     return <div className={className}>
-      {props.to ? <Link to={props.to} className="m-row-main" aria-label={props.ariaLabel} aria-current={props.selected ? 'page' : undefined} data-workspace-directory-selection={props.selected || undefined}>{body}</Link> :
-      <button type="button" className="m-row-main" onClick={props.onClick} aria-label={props.ariaLabel} aria-current={props.selected ? 'true' : undefined}>{body}</button>}
+      {props.to ? <Link to={props.to} className="m-row-main" data-roving-item aria-label={props.ariaLabel} aria-current={props.selected ? 'page' : undefined} data-workspace-directory-selection={props.selected || undefined}>{body}</Link> :
+      <button type="button" className="m-row-main" data-roving-item onClick={props.onClick} aria-label={props.ariaLabel} aria-current={props.selected ? 'true' : undefined}>{body}</button>}
       {props.trailing ? <span className="m-row-trailing">{props.trailing}</span> : null}
     </div>;
   }
@@ -222,7 +222,7 @@ export function DetailHeader(props: {
 }): ReactElement {
   const { skin } = useSkin();
   return <header className="m-detail-header">
-    {props.onBack ? <Button className="m-detail-back" type="text" icon={<ArrowLeft size={18} />} aria-label={props.backLabel ?? 'Back to list'} onClick={props.onBack} /> : null}
+    {props.onBack ? <Button className="m-detail-back" data-keyboard-back type="text" icon={<ArrowLeft size={18} />} aria-label={props.backLabel ?? 'Back to list'} onClick={props.onBack} /> : null}
     {props.leading ? <span className="m-detail-leading">{props.leading}</span> : null}
     <div className="m-detail-title">
       <Typography.Text strong ellipsis>{props.title}</Typography.Text>

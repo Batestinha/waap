@@ -379,7 +379,7 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
             selected={entry.chatId === selected?.chatId}
             onSelect={desktopStatus ? () => setSelectedArchiveId(entry.chatId) : undefined} />);
           return <DirectorySection key={section.key} title={section.title}>
-            {adwaita ? <div className="archive-adwaita-boxed-list">{rows}</div> : <WorkspaceCollection>{rows}</WorkspaceCollection>}
+            {adwaita ? <div className="archive-adwaita-boxed-list" data-roving-list>{rows}</div> : <WorkspaceCollection>{rows}</WorkspaceCollection>}
           </DirectorySection>;
         });
         const problem = database.ok === false
@@ -765,7 +765,7 @@ function ArchiveChatRow(props: {
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   }).format(date) : '';
   return <>
-    <DirectoryItem actions={actions} label={pt ? `Opções de ${displayName}` : `Actions for ${displayName}`}>
+    <DirectoryItem actions={actions} roving label={pt ? `Opções de ${displayName}` : `Actions for ${displayName}`}>
       <EntityRow leading={<ConversationAvatar size={36} src={stringValue(chat.avatarDataUrl) || undefined} kind={isPrivate ? 'personal' : 'group'} label={displayName} />}
         title={displayName} selected={props.selected} onClick={props.onSelect}
         trailing={skin === 'adwaita' ? <ChevronRight size={16} aria-hidden /> : undefined}
