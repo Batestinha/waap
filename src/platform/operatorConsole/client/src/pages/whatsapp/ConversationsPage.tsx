@@ -186,6 +186,16 @@ export function ConversationsPage(props: RoutedPageProps) {
   const showList = () => setParams(inboxListSearch(params));
   const selectPanel = (value: string) => update({ panel: value }, false, ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'info']);
   const [creatingConversation, setCreatingConversation] = useState(false);
+  const [recipientQuery, setRecipientQuery] = useState('');
+  // Search across the crew independently of the current list's filters and pagination.
+  const recipients = useDirectoryRead<CrewInbox>('crew.inbox', creatingConversation && crewId
+    ? { crewId, ...(recipientQuery ? { query: recipientQuery } : {}), when: 'current', pageSize: 30 }
+    : null, props.refreshKey, props.onAuthLost);
+  const recipientChoices = creatingConversation
+    ? [...new Map([...inboxChats(recipients.data?.items ?? []), ...loaded]
+      .filter(({ chat }) => chat.kind !== 'community' && !chat.former)
+      .map(({ chat }) => [chat.id, { id: chat.id, label: readableChatTitle(chat.title, chat.id), phone: chat.phone, aliases: chat.aliases }])).values()]
+    : [];
   const newConversation = () => setCreatingConversation(true);
   const shareContact = (name: string, phone: string) => {
     let destination = '';
@@ -345,8 +355,8 @@ export function ConversationsPage(props: RoutedPageProps) {
     icon={<ArrowLeft size={phoneAppBar ? 22 : 20} />} onClick={showList} />;
   return <>
     <PageActions
-      primary={selected ? undefined : { id: 'new-message', label: 'New message', icon: <Plus size={20} />, run: newConversation }}
-      secondary={selected ? [{ id: 'new-message', label: 'New message', icon: <Plus size={20} />, run: newConversation }] : []}
+      primary={selected ? undefined : { id: 'new-message', label: 'New chat', icon: <Plus size={20} />, run: newConversation }}
+      secondary={selected ? [{ id: 'new-message', label: 'New chat', icon: <Plus size={20} />, run: newConversation }] : []}
       menu={[...[asBot('group', 'Create group'), asBot('community', 'Create community'), asBot('join', 'Join by invite')].map(item => {
         const dispatch = (key: string) => {
           const [kind = '', bindingId = employer] = key.split(':');
@@ -367,7 +377,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     />
     <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`}
       initialWidth={380} storageKey="wabp-conversation-list-width">
-    <ChatList title={crew.name} crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
+    <ChatList crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       onFilters={setFilters} onSelect={chat => select(chat.id)}
@@ -452,8 +462,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     <CreateCommunityChildGroupDrawer open={dialog?.kind === 'child'} parentCommunity={selectedGroup?.kind === 'community' ? selectedGroup.group : undefined} runtimeBindingId={dialog?.bindingId ?? reader} scopes={profileOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
   </ConversationSplitPane>
     <NewConversationDialog open={creatingConversation}
-      choices={loaded.filter(({ chat }) => chat.kind !== 'community' && !chat.former)
-        .map(({ chat }) => ({ id: chat.id, label: readableChatTitle(chat.title, chat.id) }))}
+      choices={recipientChoices} onSearch={setRecipientQuery} searching={recipients.loading} error={recipients.error}
       onClose={() => setCreatingConversation(false)}
       onOpen={id => { setCreatingConversation(false); select(id); }} />
   </>;

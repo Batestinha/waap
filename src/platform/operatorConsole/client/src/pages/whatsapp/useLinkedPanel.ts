@@ -16,8 +16,14 @@ export function useLinkedPanel(key: string | null, selector: string) {
       if (target.closest('[hidden]') || !target.isConnected) return;
       const bounds = target.getBoundingClientRect();
       const clip = pane?.getBoundingClientRect();
-      if (bounds.top < (clip?.top ?? 0) + 60 || bounds.bottom > Math.min(clip?.bottom ?? innerHeight, innerHeight) - 48)
+      if (pane && clip) {
+        // scrollIntoView also scrolls the outer split pane and clips its fixed header.
+        if (bounds.top < clip.top + 60 || bounds.bottom > clip.bottom - 48) {
+          pane.scrollTop += bounds.top - clip.top - Math.max(0, (clip.height - bounds.height) / 2);
+        }
+      } else {
         target.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }
     };
     const observer = new ResizeObserver(() => {
       if (document.activeElement === target) reveal();

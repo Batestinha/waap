@@ -90,7 +90,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
             options={[{ value: '', label: 'No named personality' }, ...state.library.voices.map(voice => ({ value: voice.id,
               label: voice.name + (voice.uses > 1 ? ' · ' + voice.uses + ' assignments' : '') }))]} />
         </SettingRow>
-        <Space.Compact className="full-width"><Input placeholder="Personality name" aria-label="Personality name" value={voiceName} maxLength={100}
+        <Space.Compact className="full-width personality-actions"><Input placeholder="Personality name" aria-label="Personality name" value={voiceName} maxLength={100}
           onChange={event => setVoiceName(event.target.value)} />
           <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('CREATE_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Create and assign</Button>
           {state.library.selectedId && <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('RENAME_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Rename selected</Button>}
