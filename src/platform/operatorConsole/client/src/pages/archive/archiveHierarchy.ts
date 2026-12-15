@@ -229,6 +229,39 @@ export function archiveChatSectionEntries(sections: ArchiveChatSection[]): Archi
   ]);
 }
 
+export interface ArchiveDirectoryGroup {
+  key: string;
+  title: string;
+  active: ArchiveChatEntry[];
+  former: ArchiveChatEntry[];
+}
+
+/** Project the hierarchy into named, one-level list sections for the archive directory. */
+export function archiveDirectoryGroups(sections: ArchiveChatSection[], sort: ArchiveChatSort): ArchiveDirectoryGroup[] {
+  const result = new Map<string, ArchiveDirectoryGroup>();
+  const append = (key: string, title: string, entries: ArchiveChatEntry[]) => {
+    if (!entries.length) return;
+    const group = result.get(key) ?? { key, title, active: [], former: [] };
+    for (const entry of entries) (isRetiredEntry(entry) ? group.former : group.active).push(entry);
+    result.set(key, group);
+  };
+  for (const section of sections) {
+    if (section.key === 'communities') {
+      for (const community of section.children ?? []) {
+        append(community.key, community.title, archiveChatSectionEntries([community]));
+      }
+    } else {
+      const standalone = section.key === 'standalone' || section.key === 'retired-standalone';
+      append(standalone ? 'standalone' : section.key, standalone ? 'Standalone groups' : section.title, archiveChatSectionEntries([section]));
+    }
+  }
+  for (const group of result.values()) {
+    group.active.sort((left, right) => compareArchiveEntriesBy(sort, left, right));
+    group.former.sort((left, right) => compareArchiveEntriesBy(sort, left, right));
+  }
+  return [...result.values()];
+}
+
 function archiveEntriesForGroups(
   groups: GroupSummary[],
   kind: ArchiveGroupKind,
@@ -411,7 +444,7 @@ function compareArchiveEntries(left: ArchiveChatEntry, right: ArchiveChatEntry):
   return left.displayName.localeCompare(right.displayName) || left.chatId.localeCompare(right.chatId);
 }
 
-function compareArchiveEntriesBy(
+export function compareArchiveEntriesBy(
   sort: ArchiveChatSort,
   left: ArchiveChatEntry,
   right: ArchiveChatEntry

@@ -1,7 +1,7 @@
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Drawer, Grid, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
+import { Button, Drawer, Grid, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspacePageMenu, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
 import { ArrowLeft, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
@@ -37,6 +37,8 @@ export function OperatorLayout(props: {
   const [mobileOrder, setMobileOrder] = useState<readonly string[]>();
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
+  const [chromeSlot, setChromeSlot] = useState<HTMLElement | null>(null);
+  const [filtersSlot, setFiltersSlot] = useState<HTMLElement | null>(null);
   // 12-10: the header's height for what sticks below it (the structured editor's panel, the messages rail): a page
   // description makes the header taller, and a fixed offset let it cover the panel's top (move and remove buttons).
   const headerRef = useRef<HTMLElement>(null);
@@ -77,8 +79,11 @@ export function OperatorLayout(props: {
   const target = params.get('returnTo') ?? '';
   const fallback = new URLSearchParams();
   for (const key of ['account','runtimeBindingId']) if (params.get(key)) fallback.set(key, params.get(key)!);
+  const standaloneArchive = activePage?.rendererOptions?.management === true && activePage.renderer === 'chatArchive';
+  const returnPage = props.pages.find(page => page.path === target.split('?')[0]);
   let parent = '';
-  if (props.pages.some(page => page.path === target.split('?')[0])) parent = target;
+  if (returnPage && (!standaloneArchive || returnPage.renderer === 'conversations')) parent = target;
+  else if (standaloneArchive) parent = '';
   else if (activePage?.renderer === 'conversations' && params.has('chatId')) {
     fallback.set('inbox', 'list'); parent = activePage.path + '?' + fallback;
   } else if (activePage?.renderer === 'pluginTool') {
@@ -91,14 +96,14 @@ export function OperatorLayout(props: {
     directory.delete('tab');
     parent = activePage.path + (directory.size ? '?' + directory : '');
   }
-  else if (activePage && ['unitId','scopeId','chatId','person'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
+  else if (activePage && ['unitId','scopeId','chatId','person','operationId'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
   else if (activePage?.navHidden && activePage.navParentId) {
     const parentPage = props.pages.find(page => page.id === activePage.navParentId);
     if (parentPage) parent = routeForPage(parentPage) + (fallback.size ? '?' + fallback : '');
   }
   const accountDetailHasBack = activePage?.renderer === 'whatsAppAccountsProviders' && selected &&
     ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
-  const back = accountDetailHasBack ? '' : origin || parent;
+  const back = standaloneArchive ? parent : accountDetailHasBack ? '' : origin || parent;
   const isDetail = Boolean(parent || activePage?.navHidden && activePage.navParentId || accountDetailHasBack);
   const backLabel = props.pages.find(page => page.path === back.split('?')[0])?.navLabel ?? 'previous page';
   const focus = useRef(new Map<string, string>());
@@ -185,11 +190,13 @@ export function OperatorLayout(props: {
     })
     : navPages.map(page => ({ id: page.id, label: page.navLabel, href: hrefFor(page), icon: navIcon(page.accountNavigation?.icon ?? page.workspace?.icon),
       active: page.id === activePageId, onClick: followPage(page) }));
-  const categories = activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden)
-    ? <WorkspacePages label={`${activePage.workspace.label} navigation`} destinations={localPages.map(page => ({
+  const pageDestinations = activePage?.workspace && (localPages.length > 1 || activePage.navHidden)
+    ? localPages.map(page => ({
       id: page.id, label: page.navLabel, href: hrefFor(page),
       active: page.id === activePageId || page.id === activePage.navParentId, onClick: followPage(page),
-    }))} /> : null;
+    })) : [];
+  const pageMenuLabel = `${activePage?.workspace?.label ?? 'Workspace'} pages`;
+  const categories = <WorkspacePages label={pageMenuLabel} destinations={pageDestinations} />;
   const sections = <>
     <div className="operator-brand"><WabpMark size={30} />{!collapsed && (breeze || isMobile) ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}{collapseToggle}</div>
     {!machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={collapsed}
@@ -228,25 +235,36 @@ export function OperatorLayout(props: {
   const drawer = <Drawer className="operator-mobile-nav" placement={breeze ? 'left' : 'bottom'} title={breeze ? 'Workspaces' : 'More workspaces'}
     open={mobileNav} onClose={() => setMobileNav(false)} width={breeze ? 'min(320px, 100vw)' : undefined}
     height={breeze ? undefined : 'min(70dvh, 640px)'} styles={{ body: { padding: 0 } }} destroyOnClose>
-    {breeze && categories}{sections}
+    {sections}{breeze && categories}
   </Drawer>;
   const header = <Header ref={headerRef} className="operator-header">
         <Space className="operator-header-main">
           {isMobile && breeze ? <Button type="text" icon={<MenuIcon size={20} />} onClick={() => setMobileNav(true)} aria-label="Open navigation" /> : null}
           {back && (!isMobile || breeze || isDetail) && <Button type="text" aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} icon={<ArrowLeft size={18}/>}
-            onClick={() => origin ? navigate(-1) : navigate(parent, { replace: true })} />}
+            onClick={() => origin && origin === back ? navigate(-1) : navigate(back, { replace: true })} />}
+          {!machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
+          bots={bots} selectedBindingId={selectedBindingId} senderBindingId={crewPicker ? new URLSearchParams(location.search).get('as') : null}
+          onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
+          onSelectMember={member => accounts.selectAccount(member.account)}
+          onSelectAccount={account => accounts.selectAccount(account)} /> : null}
           <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
+          {!machineRead && activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' &&
+            <Typography.Text type="secondary" className="operator-header-scope">All accounts</Typography.Text>}
+          {isMobile && !breeze && !isDetail && pageDestinations.length > 0 &&
+            <WorkspacePageMenu label={pageMenuLabel} destinations={pageDestinations} />}
         </Space>
         <div className="operator-header-actions">
+          <div className="operator-chrome-actions" ref={setChromeSlot} />
           {!(isMobile && breeze) && <div className="operator-page-actions" ref={setActionsSlot} />}
           <div className="operator-header-tools" ref={setToolsSlot} />
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
           <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)} />
         </div>
       </Header>;
-  return <HeaderSlotContext.Provider value={{ actions: actionsSlot, tools: toolsSlot }}>
+  return <HeaderSlotContext.Provider value={{ actions: actionsSlot, tools: toolsSlot, chrome: chromeSlot, filters: filtersSlot }}>
     <WorkspaceShell className="operator-shell" mobile={isMobile} detail={isDetail} header={header} navigation={navigation}
-      pages={categories} drawer={drawer}
+      pages={isMobile && !breeze ? undefined : categories} drawer={drawer}
+      chromePanel={<div className="operator-chrome-panel" ref={setFiltersSlot} />}
       mobileNavigation={<WorkspaceMobileBar destinations={workspaceDestinations} label="Workspaces" moreLabel="More"
         moreOpen={mobileNav} allowMore={!machineRead && groups.length > 0} onMore={() => setMobileNav(true)} />}
       mobileActions={<div className="operator-bottom-actions" data-workspace-area="mobile-actions"><div className="operator-page-actions" ref={setActionsSlot} /></div>}>
@@ -265,12 +283,6 @@ export function OperatorLayout(props: {
           event.preventDefault(); navigate(link.pathname + link.search + link.hash);
         }
       }}>
-        {!machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
-          bots={bots} selectedBindingId={selectedBindingId} senderBindingId={crewPicker ? new URLSearchParams(location.search).get('as') : null}
-          onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
-          onSelectMember={member => accounts.selectAccount(member.account)}
-          onSelectAccount={account => accounts.selectAccount(account)} /> : null}
-        {activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' ? <div className="operator-page-scope">All accounts</div> : null}
         {props.children}
       </Content>
     </WorkspaceShell>

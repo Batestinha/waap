@@ -8,9 +8,9 @@ import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Dropdown, Input, List, Select, Space, Typography } from '@m3/ui';
-import { ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Users, RefreshCw } from 'lucide-react';
+import { Archive, ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Users, RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { api, withQueryParams } from '../../api/client';
@@ -202,6 +202,9 @@ export function ConversationsPage(props: RoutedPageProps) {
     }});
   };
   const location = useLocation();
+  const navigate = useNavigate();
+  const archiveManagement = props.manifest.modules.flatMap(module => module.pages)
+    .find(page => page.renderer === 'chatArchive' && page.rendererOptions?.management === true);
   // Plugin surfaces follow the profile of the bot that sends here (R2).
   const surfaceBot = sendAs || reader;
   const surfaces = useOptionalPageData<ChatSurfaces>(surfaceBot && selected && !selected.former
@@ -279,14 +282,19 @@ export function ConversationsPage(props: RoutedPageProps) {
     <PageActions
       primary={selected ? undefined : { id: 'new-message', label: 'New message', icon: <Plus size={20} />, run: newConversation }}
       secondary={selected ? [{ id: 'new-message', label: 'New message', icon: <Plus size={20} />, run: newConversation }] : []}
-      menu={[asBot('group', 'Create group'), asBot('community', 'Create community'), asBot('join', 'Join by invite')].map(item => {
+      menu={[...[asBot('group', 'Create group'), asBot('community', 'Create community'), asBot('join', 'Join by invite')].map(item => {
         const dispatch = (key: string) => {
           const [kind = '', bindingId = employer] = key.split(':');
           if (kind === 'join') join(bindingId); else setDialog({ kind, bindingId });
         };
         return { ...item, onClick: () => dispatch(item.key),
           children: item.children?.map(child => ({ ...child, onClick: () => dispatch(child.key) })) };
-      })}
+      }), ...(selected && archiveManagement ? [{
+        key: 'archive-management', label: 'Archive management', icon: <Archive size={16} />,
+        onClick: () => navigate(withQueryParams(archiveManagement.path, {
+          runtimeBindingId: reader || employer, returnTo: location.pathname + location.search,
+        })),
+      }] : [])]}
       extra={<SyncChatsAndContacts compact runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
     />
     <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={380} storageKey="wabp-conversation-list-width">
