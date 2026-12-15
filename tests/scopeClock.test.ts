@@ -17,12 +17,16 @@ function harness() {
     { id: 'foreign', parentScopeId: null, whatsAppAccountId: 'other', timezone: 'Asia/Tokyo' }
   ];
   const instances = [{ pluginId: 'example.glasshouse', botProfileId: 'child', enabled: true, configJson: { local: { zone: 'invalid legacy timezone' }, value: 7 } }];
+  // The foreign fixture is another account's Global profile. Other profiles are reusable.
+  const accessible = (item: typeof scopes[number], where: any) => item.id === where.id &&
+    (where.OR ?? [where]).some((clause: any) => clause.whatsAppAccountId === item.whatsAppAccountId ||
+      (clause.kind?.not === 'GLOBAL' && item.id !== 'foreign'));
   const db = {
     botProfile: {
-      findFirst: vi.fn(async ({ where }: any) => scopes.find((scope) => scope.id === where.id && scope.whatsAppAccountId === where.whatsAppAccountId) ?? null),
+      findFirst: vi.fn(async ({ where }: any) => scopes.find((scope) => accessible(scope, where)) ?? null),
       findUnique: vi.fn(async ({ where }: any) => scopes.find((scope) => scope.id === where.id) ?? null),
       updateMany: vi.fn(async ({ where, data }: any) => {
-        const scope = scopes.find((item) => item.id === where.id && item.whatsAppAccountId === where.whatsAppAccountId);
+        const scope = scopes.find((item) => accessible(item, where));
         if (!scope) return { count: 0 };
         Object.assign(scope, data);
         return { count: 1 };
@@ -46,12 +50,12 @@ describe('scope clock', () => {
     expect(await clocks.resolve('unset')).toEqual({ configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', scopeId: null } });
   });
 
-  it('rejects unknown scopes, foreign ancestors and cyclic inheritance', async () => {
+  it('rejects inaccessible and cyclic profiles and stops at another bot’s defaults', async () => {
     const { scopes, clocks } = harness();
     await expect(clocks.clockFor('foreign')).rejects.toThrow('Unknown scope');
     await expect(clocks.clockFor('missing')).rejects.toThrow('Unknown scope');
     scopes[1]!.parentScopeId = 'foreign';
-    await expect(clocks.clockFor('child')).rejects.toThrow('Unknown scope');
+    expect(await clocks.resolve('child')).toMatchObject({ effectiveTimezone: 'UTC', timezoneSource: { kind: 'default' } });
     scopes[1]!.parentScopeId = 'child';
     await expect(clocks.clockFor('child')).rejects.toThrow('cycle');
   });

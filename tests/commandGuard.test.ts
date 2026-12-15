@@ -234,8 +234,9 @@ describe('CommandGuard community scope authorization', () => {
     });
   });
 
-  it('disambiguates inherited and physical scopes for group commands', async () => {
+  it('resolves a directly attached profile within the one unit for the chat', async () => {
     const db = {
+      unitChat: { findUnique: async () => ({ unitId: 'community-unit' }) },
       groupRegistry: {
         findUnique: vi.fn(async ({ where }: {
           where: { runtimeBindingId_chatId: { chatId: string } };
@@ -256,7 +257,7 @@ describe('CommandGuard community scope authorization', () => {
                   inheritedFromCommunityGroupId: 'community-group'
                 },
                 {
-                  botProfileId: 'child-scope',
+                  botProfileId: 'child-scope', directlyAttached: true,
                   inheritedFromCommunityGroupId: null
                 }
               ]
@@ -272,13 +273,7 @@ describe('CommandGuard community scope authorization', () => {
       plane: 'group_operation',
       mutation: 'none'
     }))).resolves.toMatchObject({
-      allowed: false,
-      privateManagedTargetSelection: {
-        choices: [
-          { id: 'community-scope', scopeId: 'community-scope' },
-          { id: 'child-scope', scopeId: 'child-scope' }
-        ]
-      }
+      allowed: true, scopeId: 'community-unit', groupId: 'child-group', groupWid: 'child@g.us'
     });
   });
 });
@@ -287,12 +282,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
   function reachHarness(reach: Array<{ scopeId: string; allowedGroupIds: string[] }>) {
     const group = managedGroup({ id: 'held-group', chatId: 'held@g.us', displayName: 'Held', scopeId: 'held-scope' });
     const other = managedGroup({ id: 'a-group', chatId: 'a@g.us', displayName: 'A', scopeId: 'held-scope' });
-    const base = privateManagedDb({ accessRecords: [], groups: [group, other], enabledScopes: ['held-scope'] });
-    const findFirst = base.botProfile.findFirst;
-    const db = { ...base, botProfile: { ...base.botProfile, findFirst: vi.fn(async (args: { where: { id?: string; kind?: string }; select?: { chats?: unknown } }) =>
-      args.select?.chats && args.where.id === 'held-scope'
-        ? { id: 'held-scope', name: 'Held', chats: [{ group: other }, { group }] }
-        : findFirst(args)) } };
+    const db = privateManagedDb({ accessRecords: [], groups: [group, other], enabledScopes: ['held-scope'] });
     const source = { reachFor: vi.fn(async (_identityId: string, pluginId: string) => pluginId === 'test.registration' || pluginId === 'official.integration-manager' ? reach : []) };
     const guard = new CommandGuard(db as never, 'test-bot', 'test-bot', undefined, undefined, source);
     const metadata = (pluginId: string, acceptsGrantedReach?: boolean) => resolveCommandMetadata({ plane: 'group_operation', interaction: 'either_same_chat',
@@ -997,7 +987,18 @@ function privateManagedDb(input: {
     }
   }
 
+  const links = input.groups.flatMap(group => group.chatProfiles.map(profile => ({
+    chatId: group.chatId, unitId: profile.botProfileId
+  })));
+  const unitRows = (id: string) => links.filter(link => link.unitId === id);
+  const unit = ({ where }: { where: { id: string } }) => scopes.has(where.id)
+    ? { id: where.id, name: where.id, rootChatId: null, chats: unitRows(where.id) } : null;
   return {
+    unit: { findFirst: vi.fn(unit), findUnique: vi.fn(unit) },
+    unitChat: {
+      findUnique: vi.fn(async ({ where }: { where: { chatId: string } }) => links.find(link => link.chatId === where.chatId) ?? null),
+      findMany: vi.fn(async ({ where }: { where: { unitId: string } }) => unitRows(where.unitId))
+    },
     botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id?: string; kind?: string } }) => {
         if (where.kind === 'GLOBAL') {
@@ -1067,8 +1068,9 @@ function privateManagedDb(input: {
         where: { runtimeBindingId_chatId: { chatId: string } };
       }) => groupsByChatId.get(where.runtimeBindingId_chatId.chatId) ?? null),
       // By chat IDs, or every enrolled group of the binding (effective-scope group resolution).
-      findMany: vi.fn(async ({ where }: {
+      findMany: vi.fn(async ({ where, orderBy }: {
         where: { chatId?: { in: string[] }; runtimeBindingId?: string; enrollmentStatus?: EnrollmentStatus };
+        orderBy?: { id?: 'asc' };
       }) =>
         (where.chatId
           ? where.chatId.in
@@ -1077,14 +1079,15 @@ function privateManagedDb(input: {
           : input.groups)
           .filter((group) => !where.runtimeBindingId || group.whatsAppAccountId === where.runtimeBindingId)
           .filter((group) => !where.enrollmentStatus || group.enrollmentStatus === where.enrollmentStatus)
+          .sort((a, b) => orderBy?.id === 'asc' ? a.id.localeCompare(b.id) : 0)
       )
     },
     chatProfile: {
       findMany: vi.fn(async () => [])
     },
     pluginInstance: {
-      findFirst: vi.fn(async ({ where }: { where: { botProfileId?: { in?: string[] } } }) => {
-        const scopeIds = where.botProfileId?.in ?? [];
+      findFirst: vi.fn(async ({ where }: { where: { botProfileId?: string | { in?: string[] } } }) => {
+        const scopeIds = typeof where.botProfileId === 'string' ? [where.botProfileId] : where.botProfileId?.in ?? [];
         return scopeIds.some((scopeId) => input.enabledScopes.includes(scopeId))
           ? { id: 'plugin-instance', pluginId: 'official.relay' }
           : null;

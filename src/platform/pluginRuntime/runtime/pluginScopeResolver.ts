@@ -1,7 +1,7 @@
 import { EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
-import { UnitResolver } from '../../governance/units/unitResolver';
+import { selectedChatProfile, UnitResolver } from '../../governance/units/unitResolver';
 
 export interface ResolvedPluginScope {
   /** The unit (community or group) plugins see as scopeId. */
@@ -43,7 +43,7 @@ export class PluginScopeResolver {
     });
     const enrolled = group?.enrollmentStatus === EnrollmentStatus.ENROLLED;
     if (!group || group.standsAside || (!lifecycle && !enrolled)) return [];
-    const profile = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0]?.botProfileId;
+    const profile = selectedChatProfile(group.chatProfiles);
     const unitId = profile ? await this.units.unitForChat(groupWid) : null;
     if (!profile || !unitId) return [];
     return [{

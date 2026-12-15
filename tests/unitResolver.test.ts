@@ -96,6 +96,12 @@ describe('unit resolver', () => {
     expect(await new UnitResolver(db as never, 'mag').profileForChat('g1@g.us')).toBe('chosen');
   });
 
+  it.each([true, false])('fails closed on conflicting profile links (direct %s)', async directlyAttached => {
+    const db = fakeDb({ groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled,
+      chatProfiles: [link('a', 'one', directlyAttached), link('b', 'two', directlyAttached)] }] });
+    expect(await new UnitResolver(db as never, 'mag').profileForChat('g1@g.us')).toBeNull();
+  });
+
   it('gives no profile in a group the bot left or stands aside in', async () => {
     const db = fakeDb({ groups: [
       { runtimeBindingId: 'mag', chatId: 'left@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED, chatProfiles: [link('a', 'p')] },

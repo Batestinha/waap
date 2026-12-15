@@ -185,7 +185,7 @@ export class PrivateManagedTargetResolver {
 
   private async scopeDisplayName(scopeId: string): Promise<string | undefined> {
     try {
-      const scope = await this.db.botProfile.findUnique({
+      const scope = await this.db.unit.findUnique({
         where: { id: scopeId },
         select: { name: true }
       });
