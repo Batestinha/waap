@@ -385,8 +385,11 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
         const problem = database.ok === false
           ? stringValue(database.message ?? database.error, pt ? 'Base de dados indisponível' : 'Database unavailable')
           : groupTree.error;
-        const banner = adwaita && problem ? <AdwaitaBanner
-          action={<Button size="small" onClick={refresh}>{pt ? 'Atualizar' : 'Refresh'}</Button>}>{problem}</AdwaitaBanner> : null;
+        const banner = adwaita && (problem || historyReplayRunning) ? <AdwaitaBanner
+          action={problem ? <Button size="small" onClick={refresh}>{pt ? 'Atualizar' : 'Refresh'}</Button>
+            : <Button size="small" onClick={() => setHistoryOpen(true)}>{pt ? 'Ver histórico' : 'View history'}</Button>}>
+          {problem || (pt ? 'A carregar mensagens anteriores' : 'Fetching older messages')}
+        </AdwaitaBanner> : null;
         const emptyTitle = query || !breeze && stateFilter ? (pt ? 'Nenhuma conversa encontrada' : 'No chat matches')
           : (pt ? 'Ainda não há conversas arquivadas' : 'Nothing archived yet');
         return <div className={`m-page m-page-narrow archive-directory-page${adwaita ? ' archive-adwaita-directory' : ''}`}>
@@ -406,7 +409,7 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
           {database.ok !== false && <PageStatus className="archive-directory-status">
             {!desktopStatus && <>{pt ? 'Arquivo a funcionar' : 'Archive working'} · </>}
             {chats.length.toLocaleString(props.language)} {pt ? 'conversas' : 'chats'}
-            {former ? ` (${former.toLocaleString(props.language)} ${pt ? 'anteriores' : adwaita ? 'former' : 'left'})` : ''} · {total.toLocaleString(props.language)} {pt ? 'mensagens' : 'messages'}
+            {former ? ` (${former.toLocaleString(props.language)} ${pt ? 'anteriores' : 'former'})` : ''} · {total.toLocaleString(props.language)} {pt ? 'mensagens' : 'messages'}
             {desktopStatus && <> · {pt ? 'Arquivo a funcionar' : 'Archive working'}</>}
           </PageStatus>}
         </div>;
