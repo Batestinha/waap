@@ -23,3 +23,30 @@ images together. Drain affected work before cutover. Retain the old rows and
 backups through reconciliation. Stop on duplicate processing, missing owners,
 unexpected access or voice contamination. Revert readers to the last compatible
 release before removing any new structures.
+
+## Verification and remaining cutover work
+
+The migration creates one bot per runtime binding except archive-only
+sessions. It creates no self or public PM routes. A voice with a unique
+sender and unit can keep its existing row. The console reports the count
+of unassigned historical voices. Review those records before enabling
+learning. Old assignment rows remain for rollback. Sender-specific consent,
+source references and pending jobs must be reviewed separately.
+
+Use the [rollback fixture](../tests/fixtures/bot-domain/rehearse.sql)
+with psql from the repository root on an empty disposable database at the
+previous migration. It checks an active sender, an archive-only sender, a
+single-unit profile and a shared profile. Run the current migrations on a
+separate test database for the runtime tests. The PostgreSQL suites use
+`WABP_DOMAIN_TEST_DATABASE_URL`, `WABP_PERSONALITY_TEST_DATABASE_URL`,
+`WABP_ARCHIVE_POSTGRES_TEST_DATABASE_URL` and
+`WABP_AI_ROUTING_TEST_DATABASE_URL`. Give the routing preview its own
+empty database because it asserts installation-wide counts.
+
+The compatibility boundary still includes sender-bound runtime processes,
+legacy crew references and operational work queues, account-owned language
+packs and plugin-specific databases. Retain the existing checked transfers
+for those stores. No plugin archive is republished by this change. A release
+still requires the signed deployment workflow, fixture upgrades for affected
+plugins, verification of eligible memberships and delivery, and the normal
+live account pacing and restart checks.
