@@ -1,12 +1,12 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Alert, App, Button, Space, Switch, Typography } from '@m3/ui';
-import { ExternalLink, RefreshCw, RotateCw, ShieldAlert, Square } from 'lucide-react';
+import { Alert, App, Button, Dropdown, Space, Switch, Typography } from '@m3/ui';
+import { Ellipsis, ExternalLink, RefreshCw, RotateCw, ShieldAlert, Square } from 'lucide-react';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { FactList, Section, SettingRow, StatusLabel, Toolbar, formatWhen, type Tone } from '../../components/modern';
+import { FactList, Section, SettingRow, StatusLabel, formatWhen, type Tone } from '../../components/modern';
 import type { WhatsAppWebStatus } from '../../types';
 import { PrimaryDeviceWorkspaceLink } from './PrimaryDeviceWorkspaceLink';
 import { CompatibilityTargetSwitch } from './WhatsAppWebPage';
@@ -52,24 +52,25 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
     const mismatched = status.identityStatus === 'mismatched';
     const choice = status.choices?.linkedDevice;
     return <div className="m-sections whatsapp-web-connection">
-      <Section title="WhatsApp Web" description="A linked device of the account, in a browser on the server. The Native UI's Linked device shows it.">
-        <Toolbar
-          start={<>
-            <StatusLabel tone={lane.tone}>{lane.label}</StatusLabel>
-            {mismatched ? <StatusLabel tone="critical">Signed in as another number</StatusLabel>
-              : signedIn ? <StatusLabel tone="ok">Signed in as this account</StatusLabel>
-              : <StatusLabel tone="neutral">Sign-in not checked yet</StatusLabel>}
-            {open && status.lastFrameAt ? <Typography.Text type="secondary">Last picture {formatWhen(status.lastFrameAt)}</Typography.Text> : null}
-          </>}
-          end={<Space wrap size={6}>
-            <Button type="primary" icon={<ExternalLink size={15} />} disabled={!props.runtimeBindingId || choice?.view === false} onClick={openInNativeUi}>Open in Native UI</Button>
-            <Button icon={<RotateCw size={15} />} disabled={!open || busy !== null} loading={busy === 'reload'}
-              onClick={() => void run('reload', () => api('/api/v1/whatsapp-web/reload', { method: 'POST', bodyJson: body }), 'WhatsApp Web reloaded.')}>Reload</Button>
-            <Button icon={<Square size={15} />} disabled={!open || busy !== null} loading={busy === 'stop'}
-              onClick={() => void run('stop', () => api('/api/v1/whatsapp-web/stop', { method: 'POST', bodyJson: body }), 'WhatsApp Web closed.')}>Close</Button>
-            <Button icon={<RefreshCw size={15} />} aria-label="Refresh WhatsApp Web status" onClick={state.reload}>Refresh</Button>
-          </Space>}
-        />
+      <Section title="WhatsApp Web" actions={<>
+        <Button type="primary" icon={<ExternalLink size={15} />} disabled={!props.runtimeBindingId || choice?.view === false} onClick={openInNativeUi}>Open in Native UI</Button>
+        <Dropdown trigger={['click']} menu={{ items: [
+          { key: 'reload', label: 'Reload', icon: <RotateCw size={16} />, disabled: !open || busy !== null,
+            onClick: () => void run('reload', () => api('/api/v1/whatsapp-web/reload', { method: 'POST', bodyJson: body }), 'WhatsApp Web reloaded.') },
+          { key: 'stop', label: 'Close', icon: <Square size={16} />, disabled: !open || busy !== null,
+            onClick: () => void run('stop', () => api('/api/v1/whatsapp-web/stop', { method: 'POST', bodyJson: body }), 'WhatsApp Web closed.') },
+          { key: 'refresh', label: 'Refresh status', icon: <RefreshCw size={16} />, onClick: state.reload },
+        ] }}>
+          <Button type="text" icon={<Ellipsis size={18} />} aria-label="WhatsApp Web actions" />
+        </Dropdown>
+      </>}>
+        <Space wrap>
+          <StatusLabel tone={lane.tone}>{lane.label}</StatusLabel>
+          {mismatched ? <StatusLabel tone="critical">Signed in as another number</StatusLabel>
+            : signedIn ? <StatusLabel tone="ok">Signed in as this account</StatusLabel>
+            : <StatusLabel tone="neutral">Sign-in not checked yet</StatusLabel>}
+          {open && status.lastFrameAt ? <Typography.Text type="secondary">Last picture {formatWhen(status.lastFrameAt)}</Typography.Text> : null}
+        </Space>
         <FactList facts={[
           { label: 'Account', value: props.label },
           { label: 'Expected number', value: status.expectedAccountPhoneNumber ?? null },

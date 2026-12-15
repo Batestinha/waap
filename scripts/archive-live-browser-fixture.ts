@@ -7,8 +7,30 @@ const row = (id: string, index: number, timestamp: string, text: string) =>
   `<div class="archive-timeline-entry" data-archive-message-id="${id}" data-archive-message-kind="message" data-archive-copy-text="${text}" data-archive-index="${index}" data-archive-timestamp="${Date.parse(timestamp)}" data-archive-day="2026-11-14" tabindex="-1"><div class="day">Today</div><article class="message"><p>${text}</p><button data-archive-host-action="show-message" data-archive-message-id="quoted">Quoted message</button><button data-archive-load-media>Load media</button><img hidden data-archive-media-id="preview-${id}"></article></div>`;
 const html = (rows: string) => `<!doctype html><html lang="en" data-archive-embedded="true" data-archive-initial-order="__ORDER__"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${CHAT_ARCHIVE_HTML_ENHANCEMENT_HASH}'; style-src 'unsafe-inline'; img-src data: blob:"><style>body{margin:0;background:#101b17;color:white}.archive-timeline-entry{min-height:160px;padding:10px;box-sizing:border-box}.day{height:22px}.archive-message-page[hidden],.day[hidden],#media-panel{display:none}.archive-live-divider{height:30px}button{color:inherit;background:#254336}.message-menu-button{float:right}</style></head><body><main><section id="messages-panel"><div id="archive-message-pages"><section class="archive-message-page"><div class="archive-message-page-entries">${rows}</div></section></div></section><section id="media-panel"></section></main><script>${CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT}</script></body></html>`;
 const initial = Array.from({length:20},(_,index)=>row(index===19?'one':`old-${index}`,index,`2026-11-14T00:00:${String(index).padStart(2,'0')}.000Z`,`Retained message ${index}`)).join('');
+const skinRow = (id: string, index: number, isoTime: string, speaker: string, own: boolean, content: string) => {
+  const who = own ? 'Bot' : 'Ana';
+  return `<div class="archive-timeline-entry" data-archive-message-id="${id}" data-archive-message-kind="message" data-archive-speaker="${speaker}" data-archive-copy-text="A message" data-archive-index="${index}" data-archive-timestamp="${Date.parse(isoTime)}" data-archive-day="${isoTime.slice(0, 10)}" tabindex="-1">
+    <div class="day">Original date</div>
+    <div class="message-row ${own ? 'outgoing' : 'incoming'}">
+      <span class="avatar avatar-fallback" aria-label="${who}">${who[0]}</span>
+      <article class="message">
+        <div class="message-head"><span class="author">${who}</span><time datetime="${isoTime}">Original time</time></div>
+        <div class="body">${content}</div>
+      </article>
+    </div>
+  </div>`;
+};
+const skinDate = new Date().toISOString().slice(0, 10);
+const skinHistory = [
+  skinRow('before', 0, skinDate + 'T09:00:00Z', 'ab12345', false, 'A first message'),
+  skinRow('followup', 1, skinDate + 'T09:01:00Z', 'ab12345', false,
+    '<button class="quote quote-link" data-archive-host-action="show-message" data-archive-message-id="before">A quoted message</button><div class="archive-visual"><img src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="A photo"></div><div class="reactions"><span class="reaction">👍 1</span></div>'),
+  skinRow('sent', 2, skinDate + 'T09:02:00Z', '4555bb', true, 'An own message'),
+  skinRow('later', 3, skinDate + 'T09:20:00Z', 'ab12345', false, 'A later message from Ana'),
+].join('');
 const fixture = {
   initial:html(initial),
+  skinHistory:html(skinHistory),
   update:html(row('one',0,'2026-11-14T00:00:19.000Z','Retained message 19')+row('two',1,'2026-11-14T00:01:00.000Z','Automatically arrived message')),
   continuation:html(row('three',0,'2026-11-14T00:01:01.000Z','Second automatic arrival')),
   arrival:html(row('four',0,'2026-11-14T00:02:00.000Z','Another unread arrival')),

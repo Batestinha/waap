@@ -1,4 +1,5 @@
 import * as React from "react";
+import { SkinLabel } from "../lib/title-case.js";
 import { Switch as BaseSwitch } from "@base-ui/react/switch";
 import { Check, Eye, EyeOff, Search as SearchIcon, X, Minus, Plus } from "lucide-react";
 import { cn } from "../lib/cn.js";
@@ -68,7 +69,7 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
       data-ui="input"
       data-floating={floating ? "" : undefined}
       data-populated={floating && (countedText !== "" || rest.placeholder || prefix) ? "" : undefined}
-      className={cn("ui-field", addonBefore || addonAfter ? "flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs" : "", className)}
+      className={cn("ui-field", addonBefore || addonAfter ? "min-w-0 flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs" : "", className)}
       data-size={fieldSize(size)}
       data-disabled={disabled || undefined}
       data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined}
@@ -97,7 +98,7 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
     </span>
   );
   if (!addonBefore && !addonAfter) return field;
-  const addon = "flex items-center border border-outline bg-surface-high px-3 text-body-md text-on-surface-variant";
+  const addon = "flex shrink-0 items-center whitespace-nowrap border border-outline bg-surface-high px-3 text-body-md text-on-surface-variant";
   return (
     <span data-ui="input-group" className="flex w-full items-stretch" style={style}>
       {addonBefore ? <span className={cn(addon, "rounded-s-xs border-e-0")}>{addonBefore}</span> : null}
@@ -242,7 +243,7 @@ export const InputNumber = React.forwardRef<HTMLInputElement, InputNumberProps>(
   const floating = React.useContext(FloatingLabelContext);
   const field = (
     <span data-ui="input-number" data-floating={floating ? "" : undefined} data-populated={floating && (text !== "" || rest.placeholder || prefix) ? "" : undefined}
-      className={cn("ui-field pe-1", (addonAfter || addonBefore) && "flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs", className)}
+      className={cn("ui-field pe-1", (addonAfter || addonBefore) && "min-w-0 flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs", className)}
       data-size={fieldSize(size)} data-disabled={disabled || undefined} data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined}
       style={addonAfter || addonBefore ? undefined : style}>
       {floating ? <OutlinedFieldLabel label={floating} /> : null}
@@ -280,7 +281,7 @@ export const InputNumber = React.forwardRef<HTMLInputElement, InputNumberProps>(
     </span>
   );
   if (!addonAfter && !addonBefore) return field;
-  const addon = "flex items-center border border-outline bg-surface-high px-3 text-body-md text-on-surface-variant";
+  const addon = "flex shrink-0 items-center whitespace-nowrap border border-outline bg-surface-high px-3 text-body-md text-on-surface-variant";
   return (
     <span data-ui="input-group" className="inline-flex w-full items-stretch" style={style}>
       {addonBefore ? <span className={cn(addon, "rounded-s-xs border-e-0")}>{addonBefore}</span> : null}
@@ -575,7 +576,7 @@ export function Segmented<V extends SegmentedValue = SegmentedValue>({ options, 
             disabled={off}
             data-selected={selected || undefined}
             className={cn(
-              "ui-state inline-flex min-w-12 flex-1 items-center justify-center gap-2 whitespace-nowrap px-3 text-label-lg font-medium text-on-surface",
+              "ui-state inline-flex min-w-12 grow shrink-0 items-center justify-center gap-2 whitespace-nowrap px-3 text-label-lg font-medium text-on-surface",
               size === "small" ? "h-8" : "h-10", "pointer-coarse:min-h-12",
               index > 0 && "border-s border-outline",
               selected && "bg-selected text-on-surface",
@@ -586,7 +587,7 @@ export function Segmented<V extends SegmentedValue = SegmentedValue>({ options, 
           >
             {/* M3 segmented button: the selected segment shows a check in place of its icon. */}
             {selected && option.label !== undefined && option.label !== "" ? <Check aria-hidden data-ui="segmented-check" /> : option.icon}
-            {option.label}
+            <SkinLabel>{option.label}</SkinLabel>
           </button>
         );
       })}

@@ -1,10 +1,12 @@
+import { PageChrome } from '../../components/PageSearch';
+import { PageViewSelector } from '../../components/PageViewSelector';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { PluginToolsPicker } from '../plugins/ContextualTools';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
-import { Alert, Button, Descriptions, Select, Space, Tabs, Typography } from '@m3/ui';
+import { Alert, Button, Modal, SkinLabel, Select, Space, Typography } from '@m3/ui';
 import { ChevronLeft, Package } from 'lucide-react';
 import type { ReactElement } from 'react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -36,9 +38,12 @@ function ReadPluginSettings(props: RoutedPageProps) {
   return <AsyncBoundary state={read}>{data => {
     const settings = data.settings ?? [];
     return <Space className="full-width" direction="vertical"><Typography.Title level={2}>{data.settingsPluginName ?? 'Plugin settings'}</Typography.Title>
-      {[...new Set(settings.map(s => s.section))].map(section => <Descriptions column={1} key={section} title={section}
-        items={settings.filter(s => s.section === section).map(s => ({ key: s.label, label: s.label,
-          children: s.value === undefined ? 'Inherited' : String(s.value) }))} />)}
+      {[...new Set(settings.map(s => s.section))].map(section => <section key={section} className="m-section">
+        <h3 className="m-section-title">{section}</h3>
+        <div className="m-setting-rows">{settings.filter(s => s.section === section).map(s => <SettingRow key={s.label} label={s.label}>
+          <Typography.Text>{s.value === undefined ? 'Inherited' : typeof s.value === 'boolean' ? (s.value ? 'On' : 'Off') : String(s.value)}</Typography.Text>
+        </SettingRow>)}</div>
+      </section>)}
       {!settings.length ? <Typography.Text>No readable plugin settings for this entry.</Typography.Text> : null}
     </Space>;
   }}</AsyncBoundary>;
@@ -47,6 +52,7 @@ function ReadPluginSettings(props: RoutedPageProps) {
 function EditablePluginSettings(props: RoutedPageProps) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const [contextOpen, setContextOpen] = useState(false);
   const requestedRuntime = params.get('runtimeBindingId') || '';
   const packagePages = props.manifest.modules.find(module => module.id === `plugin:${props.page.rendererOptions?.pluginId}`)?.pages ?? [];
   const tools = packagePages.filter(page => page.renderer === 'pluginTool');
@@ -77,6 +83,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const scopeId = params.get('scopeId') ?? '';
   const options = asRecord(props.page.rendererOptions);
   const allowAccountDefault = options.allowAccountDefault === true;
+  const profileReplies = options.profileOnly === true;
   const pluginId = stringValue(options.pluginId);
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const scopeRows = asArray(scopes.data).map(asRecord).filter(scope => scope.kind !== 'GLOBAL');
@@ -106,55 +113,60 @@ function EditablePluginSettings(props: RoutedPageProps) {
     .flatMap(module => module.pages.filter(page => page.renderer === 'pluginSettings'))
     .sort((a,b) => a.title.localeCompare(b.title));
   const profilePicker = <div className="plugin-config-scope m-setting-rows">
-        <SettingRow label="Bot Profile" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Bot Profile overrides them.' : 'Each Bot Profile keeps its own plugin settings.'}>
+        <SettingRow label="Bot Profile" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Bot Profile overrides them.' : profileReplies ? 'These replies apply to conversations that use this Bot Profile.' : 'Each Bot Profile keeps its own plugin settings.'}>
           <ProfilePicker aria-label="Bot Profile" value={scopeId || (allowAccountDefault ? '' : null)}
             placeholder="Choose a Bot Profile" options={scopeOptions}
-            onChange={value => choose({ runtimeBindingId, scopeId: value ?? '' })} />
+            onChange={value => { choose({ runtimeBindingId, scopeId: value ?? '' }); setContextOpen(false); }} />
         </SettingRow>
       </div>;
   const settings = <div className="m-page">
     {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
-      {!isPlugin && options.accountSetting !== true && profilePicker}
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
-      {selectedSettings.data && scopeId ? <SettingRow label="Plugin enabled">
+      {selectedSettings.data && scopeId ? <SettingRow label="Use in this Bot Profile" help={instance?.enabled ? 'On: chats using this profile get this plugin.' : 'Off: the settings below are kept but not used.'}>
         <Space>
-          <Typography.Text>{instance?.enabled ? 'Enabled' : 'Disabled'}</Typography.Text>
           <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId} pluginName={props.page.title}
             profileName={scopeOptions.find(option => option.value === scopeId)?.label ?? 'this profile'}
             active={instance?.enabled === true} runAction={lifecycle.runAction} />
         </Space>
       </SettingRow> : null}
-      {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
-        pluginId={pluginId} pluginName={props.page.title} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
+      {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor desktopChrome key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
+        pluginId={pluginId} pluginName={props.page.title} profileReplies={profileReplies} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         onChanged={() => {}} controls={data.controls.filter(control => !toolControls.has(control.descriptor.id))} reloadControls={controls.reload} />}</AsyncBoundary>
-        : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each Bot Profile, and apply to chats using that profile." /> : null}
+        : !scopeId ? <EmptyState icon={<Package size={22} />} title={profileReplies ? "Choose whose replies to edit" : "Choose where these settings apply"} description={profileReplies ? "Select a Bot Profile to see its replies and notices." : "Plugins are set up separately for each Bot Profile, and apply to chats using that profile."} /> : null}
     </>}
   </div>;
   return <div className="m-page plugin-config-page">
-    {isPlugin && <>
-      <header className="plugin-config-header">
+    {(isPlugin || options.accountSetting !== true && runtimeBindingId) && <PageChrome actions={
+      <Button type="text" onClick={() => setContextOpen(true)}
+        aria-label={isPlugin ? 'Choose plugin or Bot Profile' : 'Choose a Bot Profile'}>
+        <SkinLabel>{isPlugin ? 'Choose scope' : 'Bot Profile'}</SkinLabel>
+      </Button>
+    } />}
+    {contextOpen && <Modal title={isPlugin ? 'Plugin and Bot Profile' : 'Choose a Bot Profile'}
+      open footer={null} onCancel={() => setContextOpen(false)}>
+      {isPlugin && <>
         {profilesPage && <Button icon={<ChevronLeft size={15} />} onClick={() => navigate(withQueryParams(profilesPage.path,
           { runtimeBindingId, scopeId }))}>Profile plugins</Button>}
         <Select className="plugin-config-switch" aria-label="Plugin" showSearch value={props.page.path}
-          options={plugins.map(page => ({label: page.title, value: page.path}))}
+          options={plugins.map(page => ({ label: page.title, value: page.path }))}
           filterOption={(query, option) => [option?.label, option?.value].join(' ').toLowerCase().includes(query.trim().toLowerCase())}
           onChange={path => navigate(withQueryParams(path, { runtimeBindingId, scopeId }))} />
-      </header>
+      </>}
       {profilePicker}
-    </>}
-    {isPlugin && tools.length ? <Tabs activeKey={tab} onChange={key => {
-      const next = new URLSearchParams(params); key === 'settings' ? next.delete('tab') : next.set('tab', key); setParams(next, { replace: true });
-    }} items={[
-      { key: 'settings', label: 'Settings', children: settings },
-      { key: 'tools', label: 'Tools', children: <Space direction="vertical" className="full-width">
+    </Modal>}
+    {isPlugin && tools.length > 0 && <PageViewSelector label="Plugin view" value={tab} onChange={key => {
+      const next = new URLSearchParams(params);
+      if (key === 'settings') next.delete('tab'); else next.set('tab', key);
+      setParams(next, { replace: true });
+    }} options={[{ value: 'settings', label: 'Settings' }, { value: 'tools', label: 'Tools' }]} />}
+    {tab === 'tools' && isPlugin ? <Space direction="vertical" className="full-width">
         {!scopeId ? <Alert type="info" message="Choose a Bot Profile to open its tools." /> :
           !validScope ? <Alert type="warning" message="Choose an available Bot Profile." /> :
           <AsyncBoundary state={selectedSettings}>{() => instance?.enabled === true
             ? <PluginToolsPicker key={runtimeBindingId + ':' + scopeId} {...props} pages={tools} pluginId={pluginId}
                 runtimeBindingId={runtimeBindingId} scopeId={scopeId} profileName={scopeOptions.find(row => row.value === scopeId)?.label ?? scopeId} />
             : <Alert type="info" message="This plugin is disabled in this profile." />}</AsyncBoundary>}
-      </Space> }
-    ]} /> : settings}
+      </Space> : settings}
   </div>;
 }

@@ -1,12 +1,13 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Collapse, Input, Space, Switch, Typography } from '@m3/ui';
-import { Play, RotateCw, Search, Server, Settings, Square } from 'lucide-react';
+import { Alert, App, Button, Collapse, Dropdown, Space, Switch, Typography } from '@m3/ui';
+import { Ellipsis, Play, RotateCw, Server, Settings, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import type { RuntimeContextSelection } from '../../types';
+import { PageSearch } from '../../components/PageSearch';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { EmptyState, FactList, Section, SettingRow, StatusLabel, Toolbar, formatWhen, type Tone } from '../../components/modern';
+import { EmptyState, FactList, Section, SettingRow, StatusLabel, formatWhen, type Tone } from '../../components/modern';
 import type { BotContainerStatus, ContainerRuntimeAccountState, ContainerRuntimeState } from '../../types';
 import { api, errorMessage } from '../../api/client';
 import { readableDisplayNameForRecord } from '../../components/value';
@@ -24,13 +25,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
         const accounts = filterAccounts(data.accounts, query);
         return (
           <div className="m-page m-page-narrow">
-            <Input
-              allowClear
-              prefix={<Search size={15} />}
-              placeholder="Find a bot"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
+            <PageSearch query={query} onQuery={setQuery} label="Find a bot" />
             {accounts.length ? accounts.map((account) => (
               <AccountBotCard
                 key={account.whatsAppAccountId}
@@ -187,21 +182,21 @@ function AccountBotCard(props: {
   return (
     <div className="m-sections runtime-panel">
       <Section
-        title="Bot"
+        title={runtimeBotLabel(props.account)}
         description={props.lifecycleActionsAvailable ? undefined : 'This bot is started and stopped by the host release.'}
+        actions={props.lifecycleActionsAvailable ? <Dropdown trigger={['click']} menu={{ items: [
+          { key: 'start', label: 'Start', icon: <Play size={16} />, disabled: !canStart, onClick: () => void requestRuntimeAction('start') },
+          { key: 'stop', label: 'Stop', icon: <Square size={16} />, disabled: !canStop, onClick: () => void requestRuntimeAction('stop') },
+          { key: 'restart', label: 'Restart', icon: <RotateCw size={16} />, disabled: !canRestart, onClick: () => void requestRuntimeAction('restart') },
+        ] }}>
+          <Button type="text" icon={<Ellipsis size={18} />} aria-label={`Actions for ${runtimeBotLabel(props.account)}`} />
+        </Dropdown> : undefined}
       >
-        <Toolbar
-          start={<>
-            <StatusLabel tone={statusTone(status)}>{status === 'running' ? 'Running' : status === 'stopped' ? 'Stopped' : 'Not set up'}</StatusLabel>
-            {runtime?.bot.startedAt ? <Typography.Text type="secondary">Started {formatWhen(runtime.bot.startedAt)}</Typography.Text> : null}
-            {runtime && runtime.desiredRunning !== runtime.bot.running ? <StatusLabel tone="warning">{runtime.desiredRunning ? 'Should be running' : 'Should be stopped'}</StatusLabel> : null}
-          </>}
-          end={props.lifecycleActionsAvailable ? <Space wrap size={6}>
-            <Button type="primary" icon={<Play size={15} />} disabled={!canStart} loading={busyAction === 'start' || pendingAction === 'start'} onClick={() => void requestRuntimeAction('start')}>Start</Button>
-            <Button icon={<Square size={15} />} disabled={!canStop} loading={busyAction === 'stop' || pendingAction === 'stop'} onClick={() => void requestRuntimeAction('stop')}>Stop</Button>
-            <Button icon={<RotateCw size={15} />} disabled={!canRestart} loading={busyAction === 'restart' || pendingAction === 'restart'} onClick={() => void requestRuntimeAction('restart')}>Restart</Button>
-          </Space> : undefined}
-        />
+        <Space wrap>
+          <StatusLabel tone={statusTone(status)}>{status === 'running' ? 'Running' : status === 'stopped' ? 'Stopped' : 'Not set up'}</StatusLabel>
+          {runtime?.bot.startedAt ? <Typography.Text type="secondary">Started {formatWhen(runtime.bot.startedAt)}</Typography.Text> : null}
+          {runtime && runtime.desiredRunning !== runtime.bot.running ? <StatusLabel tone="warning">{runtime.desiredRunning ? 'Should be running' : 'Should be stopped'}</StatusLabel> : null}
+        </Space>
         {lifecycle && !lifecycleResolved ? <LifecycleNotice lifecycle={lifecycle} /> : null}
         {runtime && props.lifecycleActionsAvailable ? <div className="runtime-start-options">
         <SettingRow label="Always on" help="Start the bot again by itself if it stops unexpectedly.">

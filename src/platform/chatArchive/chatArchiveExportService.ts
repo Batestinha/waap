@@ -283,6 +283,7 @@ export class ChatArchiveExportService {
     offerStickerSend?: boolean | undefined;
     generatedAt?: Date | undefined;
     viewerIdentityIds?: readonly string[] | undefined;
+    embeddedOwnMessageIds?: ReadonlySet<string> | undefined;
     privateViewerPerspective?: boolean | undefined;
     snippet?: ArchiveSnippetPresentation | undefined;
     /** Live view only. Keeps the touched bubble and the current reaction set. */
@@ -298,6 +299,7 @@ export class ChatArchiveExportService {
       : new Set(input.viewerIdentityIds);
     const transcriptOptions = {
       viewerIdentityIds,
+      embeddedOwnMessageIds: input.presentation === 'embedded' ? input.embeddedOwnMessageIds : undefined,
       ...(input.privateViewerPerspective ? { privateViewerPerspective: true } : {}),
       ...(input.liveEventTargets && input.transcriptSince
         ? {
@@ -1584,6 +1586,9 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 12px; font-weight: 700; }
     .message-menu-button { display:none; position:absolute; top:2px; right:2px; width:24px; height:24px; padding:0; border:0; border-radius:5px; color:var(--muted); background:var(--incoming); font:20px system-ui; cursor:pointer; opacity:0; }
+    .archive-icon-tooltip { position:fixed; z-index:200; max-width:calc(100vw - 8px); padding:4px 8px; border-radius:4px; background:var(--text); color:var(--app); font:13px/20px Inter,system-ui,sans-serif; pointer-events:none; }
+    [data-skin="breeze"] .archive-icon-tooltip { border-radius:3px; }
+    [data-skin="adwaita"] .archive-icon-tooltip { border-radius:6px; }
     .archive-form-open { display:none; cursor:pointer; padding:6px 12px; color:inherit; border:1px solid currentColor; border-radius:6px; background:transparent; }
     .archive-hosted-controls .archive-form-open { display:block; }
     .native-form ul { margin:.25rem 0 .6rem; padding-inline-start:1.4rem; }
@@ -1924,7 +1929,11 @@ function renderHtmlTimelineEntry(input: {
     : input.message.id;
   const reactionTarget = input.message.reactionEvent?.lineTargetId;
   const liveAttrs = `${input.message.liveRefresh ? ' data-archive-live-target="refresh"' : ''}${input.message.contentSync ? ' data-archive-content-sync="1"' : ''}${input.message.reactionSync ? ' data-archive-reaction-sync="1"' : ''}${reactionTarget ? ` data-archive-reaction-key="${escapeHtml(input.message.reactionEvent?.lineKey ?? domId)}" data-archive-reaction-target="${escapeHtml(reactionTarget)}"` : ''}`;
-  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${liveAttrs}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
+  const speakerKey = input.message.speakerIdentityId ?? input.message.author.reference
+    ?? (input.message.author.name || input.message.id);
+  const speaker = !input.linkedMediaUrlForId || input.message.direction === 'system' ? '' : createHash('sha256')
+    .update(speakerKey).digest('hex').slice(0, 12);
+  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${speaker ? ` data-archive-speaker="${speaker}"` : ''}${liveAttrs}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
     ${renderHtmlMessage(
       input.message,
@@ -2087,7 +2096,7 @@ function renderHtmlMessage(
   operatorForm = false
 ): string {
   if (message.reactionEvent) {
-    return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
+    return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId), locale);
   }
   if (message.objectStateEvent) {
     return renderObjectStateEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
@@ -2242,13 +2251,21 @@ function renderReply(message: ChatArchiveTranscriptMessage, hosted = false): str
   </${tag}>`;
 }
 
-function renderReactionEvent(message: ChatArchiveTranscriptMessage, avatarAssets: Map<string, string>, hosted = false): string {
+function renderReactionEvent(message: ChatArchiveTranscriptMessage, avatarAssets: Map<string, string>, hosted = false, locale?: ArchiveLocale): string {
   const event = message.reactionEvent;
   if (!event) {
     return '';
   }
   const targetText = event.target.text
     || (event.target.hasMedia ? `Attachment · ${event.target.typeLabel}` : event.target.typeLabel);
+  if (hosted) {
+    const action = locale === 'pt-PT' ? 'reagiu' : 'reacted';
+    const article = `<article class="message"><details>
+      <summary class="reaction-event-lead">${escapeHtml(event.emoji)} ${escapeHtml(event.reactor.name)} ${action}</summary>
+      ${renderEventTargetQuote(event.target, targetText, true)}
+    </details></article>`;
+    return renderBubbleRow('system', event.reactor, article, avatarAssets);
+  }
   const article = `<article class="message">
     <div class="reaction-event-lead">${escapeHtml(event.reactor.name)} reacted to:</div>
     ${renderEventTargetQuote(event.target, targetText, hosted)}

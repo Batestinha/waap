@@ -1,12 +1,15 @@
+import { PageViewSelector } from '../../components/PageViewSelector';
+import { PageSearch } from '../../components/PageSearch';
 import { departureImpact, rosterIds } from '../../components/reviewState';
 import { useRef, useState } from 'react';
-import { Alert, App, Button, Empty, Form, Input, Modal, Select, Space, Spin, Tabs } from '@m3/ui';
+import { Alert, App, Button, Empty, Form, Input, Modal, Select, Space, Spin } from '@m3/ui';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { ApiError, errorMessage, withQueryParams } from '../../api/client';
-import { EntityRow, RowIcon, Section, StatusLabel } from '../../components/modern';
+import { AccountAvatar } from '../../components/AccountAvatar';
+import { EntityRow, RowIcon, Section } from '../../components/modern';
 import { ScopeTransferPage } from '../groups/ScopeTransferPage';
 import { CrewCoverage, type CoverageGap } from '../crew/CrewCoverage';
 import { CrewChatsPage } from '../crew/CrewChatsPage';
@@ -17,10 +20,11 @@ type Binding = { id: string; displayName: string | null; desiredRunning?: boolea
 type Crew = { id: string; employerBindingId: string; employer: Binding | null;
   workers: Array<{ bindingId: string; binding: Binding | null; readiness: { groups: { gaps: CoverageGap[] } } }> };
 type Overview = { crews: Crew[]; available: Binding[] };
-type Profile = { id: string; name: string; kind: string; groupCount: number; pluginCount: number };
+type Profile = { id: string; name: string; kind: string };
 
 const nameOf = (binding: Binding) => binding.account?.displayName ?? binding.displayName ?? binding.id;
 const members = (crew: Crew) => [crew.employer, ...crew.workers.map(row => row.binding)].filter((row): row is Binding => Boolean(row));
+const needsAttention = (binding: Binding) => !binding.desiredRunning ? 'Stopped' : !binding.linked ? 'Link required' : null;
 
 export function CrewsPage(props: RoutedPageProps) {
   const [params] = useSearchParams();
@@ -59,43 +63,63 @@ function CrewRoster(props: RoutedPageProps) {
   if (crew || solo) {
     const roster = crew ? members(crew) : [solo!];
     const bindingId = roster[0]?.id;
-    return <Space direction="vertical" className="full-width"><Link to={props.page.path}>Back to bots</Link>
-      {removal && removal.crew.id === crewId && <RemoveMember {...removal}
-        onCancel={() => setRemoval(null)}
-        onRemoved={() => { setRemoval(null); load(); void props.runtimeContext.reload(); }} />}
-      <Tabs activeKey={['coverage', 'chats', 'people'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'members'}
-        onChange={tab => setParams({ crewId: crewId!, tab })} destroyInactiveTabPane items={[
-          { key: 'members', label: 'Members', children: <Section title={crew ? roster.map(nameOf).sort().join(' + ') : nameOf(solo!)}>
-            {roster.map(binding => <EntityRow key={binding.id} title={nameOf(binding)} subtitle={[crew ? binding.id === crew.employerBindingId ? 'Employer' : 'Worker' : 'Solo bot', binding.account?.phoneNumber].filter(Boolean).join(' · ')}
-              meta={<StatusLabel tone={binding.desiredRunning && binding.linked ? 'ok' : 'warning'}>{binding.desiredRunning ? binding.linked ? 'Available' : 'Link required' : 'Stopped'}</StatusLabel>}
+    const panels = [
+          { value: 'members', label: 'Members', children: <Section title={crew ? roster.map(nameOf).sort().join(' + ') : nameOf(solo!)} flush>
+            <div className="m-list roster-identities">{roster.map(binding => <EntityRow key={binding.id} title={nameOf(binding)}
+              leading={<AccountAvatar name={nameOf(binding)} size={36} />}
+              subtitle={[
+                crew ? binding.id === crew.employerBindingId ? 'Employer' : 'Worker' : 'Solo bot',
+                needsAttention(binding)
+              ].filter(Boolean).join(' · ')}
+              tone={needsAttention(binding) ? 'warning' : undefined}
               to={withQueryParams(pagePath(props, 'whatsapp-accounts-providers', '/platform/accounts'), { runtimeBindingId: binding.id, tab: 'linked' })}
-              trailing={crew ? <Button danger type="text" onClick={() => remove(binding)}>Remove</Button> : undefined} />)}
+              trailing={crew ? <Button danger type="text" aria-label={`Remove ${nameOf(binding)}`} onClick={() => remove(binding)}>Remove</Button> : undefined} />)}</div>
             {crew && options.length ? <Space wrap>{picker}<Button loading={busy} disabled={!adding}
               onClick={() => void change('crew.worker.add', { crewId, workerBindingId: adding })}>Add member</Button></Space> : null}
             {solo ? <Button loading={busy} onClick={() => void change('crew.create', { employerBindingId: solo.id }).then(() => select())}>Create crew with this bot</Button> : null}
           </Section> },
-          { key: 'coverage', label: 'Coverage', children: <CrewCoverage crewId={crewId!} refreshKey={props.refreshKey}
+          { value: 'coverage', label: 'Coverage', children: <CrewCoverage crewId={crewId!} refreshKey={props.refreshKey}
             gaps={Object.fromEntries((crew?.workers ?? []).map(member => [member.bindingId, member.readiness.groups.gaps]))}
             onOpen={chatId => setParams({ crewId: crewId!, tab: 'chats', chatId })} /> },
           // USER 12-11: Chats only shows who serves a chat; the editors live here. Each bot's profile, "Doesn't act",
           // test or production and language per chat; a person's private profiles, language and access.
           ...(bindingId ? [
-            { key: 'chats', label: 'Chats', children: <CrewChatsPage {...props} crewBindingId={bindingId} peopleOnly={false} /> },
-            { key: 'people', label: 'People', children: <CrewChatsPage {...props} crewBindingId={bindingId} peopleOnly /> }
+            { value: 'chats', label: 'Chats', children: <CrewChatsPage {...props} crewBindingId={bindingId} peopleOnly={false} /> },
+            { value: 'people', label: 'People', children: <CrewChatsPage {...props} crewBindingId={bindingId} peopleOnly /> }
           ] : [])
-        ]} /></Space>;
+    ];
+    const active = panels.find(item => item.value === params.get('tab')) ?? panels[0];
+    return <Space direction="vertical" className="full-width">
+      {removal && removal.crew.id === crewId && <RemoveMember {...removal}
+        onCancel={() => setRemoval(null)}
+        onRemoved={() => { setRemoval(null); load(); void props.runtimeContext.reload(); }} />}
+      {active && <PageViewSelector label="Crew view" value={active.value}
+        onChange={tab => setParams({ crewId: crewId!, tab })} options={panels} />}
+      {active?.children}
+    </Space>;
   }
   const rows = (profiles.data ?? []).filter(row => row.kind !== 'GLOBAL' && row.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   return <div className="bot-roster-workspace">
-    <Section title="Crews and solo bots">{overview.crews.map(row => <EntityRow key={row.id} leading={<RowIcon><Users size={18}/></RowIcon>}
-      title={members(row).map(nameOf).sort().join(' + ')} subtitle={`${members(row).length} members`} onClick={() => select(row.id)} />)}
-      {overview.available.map(binding => <EntityRow key={binding.id} title={nameOf(binding)} subtitle="Solo bot" onClick={() => select(binding.id)} />)}
+    <div className="m-sections">
+      {overview.crews.length ? <Section title="Crews" flush><div className="m-list roster-identities">
+        {overview.crews.map(row => <EntityRow key={row.id} leading={<RowIcon><Users size={18} aria-hidden="true" /></RowIcon>}
+          title={members(row).map(nameOf).sort().join(' + ')}
+          subtitle={row.employer ? `Led by ${nameOf(row.employer)}` : undefined} onClick={() => select(row.id)} />)}
+      </div></Section> : null}
+      {overview.available.length ? <Section title="Solo bots" flush><div className="m-list roster-identities">
+        {overview.available.map(binding => <EntityRow key={binding.id} title={nameOf(binding)}
+          leading={<AccountAvatar name={nameOf(binding)} size={36} />}
+          subtitle={needsAttention(binding) ?? undefined}
+          tone={needsAttention(binding) ? 'warning' : undefined} onClick={() => select(binding.id)} />)}
+      </div></Section> : null}
       {!overview.crews.length && !overview.available.length ? <Empty description="Connect an account to add a bot." /> : null}
-    </Section>
-    <Section title="Bot Profiles" actions={<Link to={profilesPath}>Manage profiles</Link>}>
-      <Input.Search allowClear aria-label="Find a Bot Profile" placeholder="Find a Bot Profile" value={search} onChange={event => setSearch(event.target.value)} />
-      {rows.map(profile => <EntityRow key={profile.id} title={profile.name} subtitle={`${profile.pluginCount} plugins`}
-        to={withQueryParams(profilesPath, { scopeId: profile.id, runtimeBindingId })} />)}
+    </div>
+    <Section title="Bot Profiles" flush actions={<Link to={profilesPath}>Manage profiles</Link>}>
+      <PageSearch query={search} onQuery={setSearch} label="Find a Bot Profile" />
+      {rows.length ? <div className="m-list roster-identities">
+        {rows.map(profile => <EntityRow key={profile.id} title={profile.name}
+          to={withQueryParams(profilesPath, { scopeId: profile.id, runtimeBindingId })} />)}
+      </div> : null}
       {profiles.error ? <Alert type="error" message={profiles.error} /> : profiles.data && !rows.length ? <Empty description="No matching profiles" /> : null}
     </Section>
   </div>;

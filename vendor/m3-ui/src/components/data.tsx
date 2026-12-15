@@ -1,4 +1,5 @@
 import * as React from "react";
+import { SkinLabel } from "../lib/title-case.js";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronRight as Caret, Check, Upload as UploadIcon } from "lucide-react";
 import { cn } from "../lib/cn.js";
 import { Empty, Skeleton } from "./feedback.js";
@@ -27,6 +28,7 @@ export function Card({ title, extra, size, hoverable, loading, bordered = true, 
   return (
     <div
       data-ui="card"
+      data-row-hover={Boolean(rest.onClick || hoverable) || undefined}
       className={cn(
         "flex min-w-0 flex-col overflow-hidden rounded-lg text-on-surface",
         outlined ? "border border-outline-variant bg-surface [--ui-field-notch:var(--ui-surface)]" : variant === "filled" ? "bg-surface-high [--ui-field-notch:var(--ui-surface-container-high)]" : "bg-surface-container [--ui-field-notch:var(--ui-surface-container)]",
@@ -296,7 +298,7 @@ export function Tabs({ items = [], activeKey, defaultActiveKey, onChange, size, 
                 )}
               >
                 {tab.icon}
-                {tab.label}
+                <SkinLabel>{tab.label}</SkinLabel>
               </button>
             );
           })}
@@ -642,11 +644,26 @@ export function Tree({ treeData = [], selectedKeys, expandedKeys, defaultExpandA
       <li key={node.key} role="treeitem" aria-expanded={hasChildren ? isOpen : undefined} aria-selected={isSelected} className="m-0 list-none">
         <div className={cn("flex min-h-10 items-center gap-1 rounded-full pe-3", isSelected && "bg-selected text-on-primary-container")} style={{ paddingInlineStart: depth * 24 }}>
           {hasChildren ? (
-            <button type="button" aria-label={isOpen ? "Collapse" : "Expand"} className="ui-state inline-flex size-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant" onClick={() => void toggle(node)}>
+            <button type="button" aria-label={isOpen ? "Collapse" : "Expand"}
+              data-roving-item={(node.disabled || node.selectable === false) || undefined}
+              tabIndex={node.disabled || node.selectable === false ? undefined : -1}
+              onKeyDown={event => {
+                if (event.key === "ArrowLeft" && isOpen || event.key === "ArrowRight" && !isOpen) {
+                  event.preventDefault();
+                  void toggle(node);
+                }
+              }}
+              className="ui-state inline-flex size-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant" onClick={() => void toggle(node)}>
               <Caret aria-hidden className={cn("size-4", isOpen && "rotate-90", loading.has(node.key) && "opacity-40")} />
             </button>
           ) : <span className={cn("inline-block w-8 shrink-0", showLine && "border-s border-outline-variant ms-4 w-4")} />}
-          <button type="button" disabled={node.disabled || node.selectable === false}
+          <button type="button" data-roving-item aria-current={isSelected || undefined} disabled={node.disabled || node.selectable === false}
+            onKeyDown={event => {
+              if (hasChildren && (event.key === "ArrowLeft" && isOpen || event.key === "ArrowRight" && !isOpen)) {
+                event.preventDefault();
+                void toggle(node);
+              }
+            }}
             className="ui-state min-h-8 min-w-0 flex-1 truncate rounded-full px-2 text-start text-body-md disabled:cursor-default"
             onClick={() => onSelect?.(isSelected ? [] : [node.key], { node, selected: !isSelected })}>
             {node.icon}{node.title}
@@ -657,7 +674,7 @@ export function Tree({ treeData = [], selectedKeys, expandedKeys, defaultExpandA
     );
   });
   return (
-    <ul data-ui="tree" role="tree" className={cn("m-0 p-0", height !== undefined && "overflow-auto", className)} style={height !== undefined ? { maxHeight: height, ...style } : style} {...rest}>
+    <ul data-ui="tree" data-roving-list role="tree" className={cn("m-0 p-0", height !== undefined && "overflow-auto", className)} style={height !== undefined ? { maxHeight: height, ...style } : style} {...rest}>
       {render(treeData, 0)}
     </ul>
   );

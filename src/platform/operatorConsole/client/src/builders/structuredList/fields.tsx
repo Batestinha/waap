@@ -163,7 +163,7 @@ function useReveal(key: string) {
   useEffect(() => {
     if (editor.focus?.key !== key) return;
     const frame = window.requestAnimationFrame(() => {
-      element.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      element.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
       element.current?.querySelector<HTMLElement>('[contenteditable="true"], textarea:not(:disabled), input:not(:disabled):not([readonly]), button:not(:disabled)')?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);

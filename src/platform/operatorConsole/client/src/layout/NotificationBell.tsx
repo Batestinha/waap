@@ -13,7 +13,7 @@ import type {
   OperatorConsolePageDescriptor
 } from '../types';
 
-export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]; isMobile: boolean }): ReactElement {
+export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]; isMobile: boolean; menuItem?: boolean }): ReactElement {
   const [summary, setSummary] = useState<OperatorConsoleNotificationSummary | null>(null);
   const [preview, setPreview] = useState<OperatorConsoleNotification[] | null>(null);
   const [open, setOpen] = useState(false);
@@ -84,6 +84,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   const bell = (
     <Button type="text" aria-label="Notifications" aria-expanded={open} onClick={props.isMobile ? () => changeOpen(true) : undefined}>
       <Badge count={summary?.unread ?? 0} size="small" overflowCount={99}><Bell size={18} /></Badge>
+      {props.menuItem && 'Notifications'}
     </Button>
   );
   const heading = (

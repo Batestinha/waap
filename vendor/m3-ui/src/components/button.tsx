@@ -1,4 +1,5 @@
 import * as React from "react";
+import { SkinLabel } from "../lib/title-case.js";
 import { Loader2 } from "lucide-react";
 import { cn } from "../lib/cn.js";
 import { buttonVariants } from "../material/ui/button-variants.js";
@@ -70,7 +71,7 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
   const content = (
     <>
       {loading ? <Loader2 aria-hidden className="shrink-0" /> : icon}
-      {onlyIcon ? null : children}
+      {onlyIcon ? null : <SkinLabel>{children}</SkinLabel>}
     </>
   );
   if (href !== undefined) {
@@ -80,6 +81,8 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
         data-ui="button"
         data-type={type}
         data-danger={danger || undefined}
+        data-icon-only={onlyIcon || undefined}
+        data-size={size}
         href={disabled ? undefined : href}
         target={target}
         rel={rel}
@@ -98,6 +101,8 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
       data-ui="button"
       data-type={type}
       data-danger={danger || undefined}
+        data-icon-only={onlyIcon || undefined}
+        data-size={size}
       type={htmlType}
       disabled={disabled || loading}
       aria-busy={loading || undefined}

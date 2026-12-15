@@ -1,0 +1,265 @@
+/*
+ * Breeze skin (12-14): KDE's Qt "Breeze" shape language for the kit, colours still from the host app's palette roles.
+ * Active when <html data-skin="breeze">. Unlayered on purpose: it overrides the kit's (layered) utilities only here, so
+ * the Material skin is untouched. Breeze reads as framed widgets on a window: 1 px frames, 3 px corners on controls,
+ * 5 px on views and 8 px on windows, 13 px text, compact controls (26-34 px), hover and focus turn the frame the
+ * highlight colour, selection is a highlight tint, tabs carry a 3 px highlight bar. No motion, as in the Material skin.
+ *
+ * Breeze roles on the palette: view = surface, button = surface-container-high, header = --ui-header-colour (the app
+ * palette's, else surface-container-high), frame = outline, soft frame = outline-variant, highlight = --ui-highlight
+ * (the app palette's Breeze highlight, else primary). --ui-primary stays the text accent (links), legible on the view.
+ */
+:root[data-skin="breeze"] {
+  --m3-shape-xs: 3px;
+  --m3-shape-sm: 3px;
+  --m3-shape-md: 5px;
+  --m3-shape-lg: 5px;
+  --m3-shape-lg-increased: 5px;
+  --m3-shape-xl: 8px;
+  --m3-shape-xl-increased: 8px;
+  --m3-shape-2xl: 8px;
+  --m3-shape-full: 3px;
+
+  --ui-text-headline-lg: 24px;
+  --ui-text-headline-lg--line-height: 30px;
+  --ui-text-headline-md: 20px;
+  --ui-text-headline-md--line-height: 26px;
+  --ui-text-headline-sm: 18px;
+  --ui-text-headline-sm--line-height: 24px;
+  --ui-text-title-lg: 16px;
+  --ui-text-title-lg--line-height: 22px;
+  --ui-text-title-md: 14px;
+  --ui-text-title-md--line-height: 20px;
+  --ui-text-title-sm: 13px;
+  --ui-text-title-sm--line-height: 18px;
+  --ui-text-body-lg: 13px;
+  --ui-text-body-lg--line-height: 18px;
+  --ui-text-body-md: 13px;
+  --ui-text-body-md--line-height: 18px;
+  --ui-text-body-sm: 12px;
+  --ui-text-body-sm--line-height: 16px;
+  --ui-text-label-lg: 13px;
+  --ui-text-label-lg--line-height: 18px;
+  --ui-text-label-md: 12px;
+  --ui-text-label-md--line-height: 16px;
+  --ui-text-label-sm: 11px;
+  --ui-text-label-sm--line-height: 14px;
+
+  --ui-field-height: 30px;
+  --ui-control-height: 26px;
+  --ui-frame: var(--ui-outline);
+  --ui-frame-soft: var(--ui-outline-variant);
+  --ui-header: var(--ui-header-colour, var(--ui-surface-container-high));
+  --ui-view: var(--ui-surface);
+  --ui-highlight-tint: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 18%, transparent);
+  --ui-breeze-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+  --ui-button: var(--ui-surface-container-high);
+  --ui-view-alt: var(--ui-surface-container);
+  font-size: 13px;
+}
+/* Light: shadows are lighter. */
+:root[data-skin="breeze"][data-theme="light"] { --ui-breeze-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
+
+/* State layers: Breeze tints hover with the highlight, not with the content colour. */
+[data-skin="breeze"] .ui-state:hover:not(:disabled, [data-disabled])::before { background: var(--ui-highlight, var(--ui-primary)); opacity: 0.1; }
+[data-skin="breeze"] .ui-state:active:not(:disabled, [data-disabled])::before { background: var(--ui-highlight, var(--ui-primary)); opacity: 0.18; }
+
+/* Push buttons: framed, button colour, 30 px, 3 px corners; hover and focus frame in the highlight. */
+[data-skin="breeze"] [data-ui="button"] {
+  height: 30px;
+  min-height: 30px;
+  padding-inline: 12px;
+  gap: 6px;
+  border: 1px solid var(--ui-frame);
+  border-radius: 3px;
+  background: var(--ui-button);
+  color: var(--ui-on-surface);
+  box-shadow: none;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+[data-skin="breeze"] [data-ui="button"]:hover:not(:disabled, [aria-disabled="true"]),
+[data-skin="breeze"] [data-ui="button"]:focus-visible { border-color: var(--ui-highlight, var(--ui-primary)); }
+[data-skin="breeze"] [data-ui="button"][data-icon-only] { width: 30px; min-width: 30px; padding: 0; }
+[data-skin="breeze"] [data-ui="button"] svg[width="24"] { width: 16px; height: 16px; }
+/* The default action: highlight frame and a highlight tint. */
+[data-skin="breeze"] [data-ui="button"][data-type="primary"] {
+  border-color: var(--ui-highlight, var(--ui-primary));
+  background: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 22%, var(--ui-button));
+  color: var(--ui-on-surface);
+}
+[data-skin="breeze"] [data-ui="button"][data-type="tonal"] { background: var(--ui-highlight-tint); }
+[data-skin="breeze"] [data-ui="button"][data-danger] {
+  border-color: var(--ui-error); color: color-mix(in srgb, var(--ui-error) 70%, var(--ui-on-surface));
+}
+[data-skin="breeze"] [data-ui="button"][data-type="primary"][data-danger] {
+  background: color-mix(in srgb, var(--ui-error) 20%, var(--ui-button));
+  color: var(--ui-on-surface);
+}
+/* Tool buttons: flat until hovered. */
+[data-skin="breeze"] [data-ui="button"][data-type="text"] { border-color: transparent; background: transparent; }
+[data-skin="breeze"] [data-ui="button"][data-type="text"]:hover:not(:disabled) { border-color: var(--ui-frame-soft); }
+[data-skin="breeze"] [data-ui="button"][data-type="link"] {
+  height: auto; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--ui-primary); text-decoration: underline;
+}
+[data-skin="breeze"] [data-ui="button"][data-type="dashed"] { border-style: dashed; }
+[data-skin="breeze"] [data-ui="button"][data-size="small"] { height: 26px; min-height: 26px; padding-inline: 8px; }
+[data-skin="breeze"] [data-ui="button"][data-size="small"][data-icon-only] { width: 26px; min-width: 26px; }
+[data-skin="breeze"] [data-ui="button"][data-size="large"] { height: 34px; min-height: 34px; padding-inline: 16px; }
+[data-skin="breeze"] [data-ui="button"]:disabled,
+[data-skin="breeze"] [data-ui="button"][aria-disabled="true"] {
+  border-color: var(--ui-frame-soft); background: var(--ui-button); color: var(--ui-on-surface-muted); opacity: 0.6;
+}
+
+/* Line edits, spin boxes and combo boxes: label above the frame (Form.Item), no floating label, 30 px. */
+[data-skin="breeze"] .ui-field {
+  min-height: 30px;
+  padding-inline: 8px;
+  gap: 6px;
+  border-color: var(--ui-frame);
+  border-radius: 3px;
+  background: var(--ui-view);
+  font-size: 13px;
+  line-height: 18px;
+}
+[data-skin="breeze"] .ui-field[data-size="small"] { min-height: 26px; padding-inline: 6px; font-size: 13px; }
+[data-skin="breeze"] .ui-field[data-size="large"] { min-height: 34px; }
+[data-skin="breeze"] .ui-field:not([data-floating]):not([data-size="large"]) { min-height: 30px; }
+[data-skin="breeze"] .ui-field:hover:not([data-disabled]) { border-color: var(--ui-highlight, var(--ui-primary)); }
+[data-skin="breeze"] .ui-field:focus-within { border-color: var(--ui-highlight, var(--ui-primary)); box-shadow: none; }
+[data-skin="breeze"] .ui-field[data-invalid]:focus-within { box-shadow: none; }
+[data-skin="breeze"] .ui-field > input,
+[data-skin="breeze"] .ui-field > textarea { padding-block: 4px; }
+[data-skin="breeze"] .ui-field[data-floating] { margin-top: 20px; }
+[data-skin="breeze"] .ui-field > .ui-field-label,
+[data-skin="breeze"] .ui-field:focus-within > .ui-field-label,
+[data-skin="breeze"] .ui-field[data-populated] > .ui-field-label {
+  top: -20px;
+  translate: 0 0;
+  inset-inline-start: 0;
+  padding: 0;
+  background: none;
+  color: var(--ui-on-surface);
+  font-size: 13px;
+  line-height: 18px;
+}
+[data-skin="breeze"] .ui-field[data-multiline] > .ui-field-label { top: -20px; }
+[data-skin="breeze"] .ui-field[data-floating]:not([data-populated]):not(:focus-within) input::placeholder,
+[data-skin="breeze"] .ui-field[data-floating]:not([data-populated]):not(:focus-within) textarea::placeholder { color: var(--ui-on-surface-muted); }
+[data-skin="breeze"] .ui-field[data-floating]:not([data-populated]):not(:focus-within) [data-ui="select-placeholder"] { visibility: visible; }
+
+/* Menus and popups: a framed view with 5 px corners and a small shadow. */
+[data-skin="breeze"] .ui-menu,
+[data-skin="breeze"] .ui-popup {
+  border: 1px solid var(--ui-frame);
+  border-radius: 5px;
+  background: var(--ui-view);
+  box-shadow: var(--ui-breeze-shadow);
+  --ui-field-notch: var(--ui-view);
+}
+[data-skin="breeze"] .ui-menu { padding-block: 4px; }
+[data-skin="breeze"] .ui-menu-item { min-height: 26px; padding-inline: 8px; gap: 8px; font-size: 13px; line-height: 18px; }
+[data-skin="breeze"] .ui-menu-item[data-highlighted] { background: var(--ui-highlight-tint); }
+[data-skin="breeze"] .ui-menu-item[data-selected] { background: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 30%, transparent); color: var(--ui-on-surface); }
+[data-skin="breeze"] [data-ui="tooltip"] {
+  border: 1px solid var(--ui-frame);
+  border-radius: 3px;
+  background: var(--ui-view);
+  color: var(--ui-on-surface);
+  box-shadow: var(--ui-breeze-shadow);
+}
+
+/* Tabs: tab text in the window text colour, the current tab carries a 3 px highlight bar. */
+[data-skin="breeze"] [data-ui="tab"] { height: 32px; padding-inline: 12px; font-size: 13px; font-weight: 400; color: var(--ui-on-surface); }
+[data-skin="breeze"] [data-ui="tab"][aria-selected="true"] { color: var(--ui-on-surface); }
+[data-skin="breeze"] [data-ui="tab"][aria-selected="true"]::after { inset-inline: 0; height: 3px; border-radius: 0; background: var(--ui-highlight, var(--ui-primary)); }
+[data-skin="breeze"] [data-ui="tabs"] [role="tablist"] { border-bottom: 1px solid var(--ui-frame-soft); }
+
+/* Check boxes 3 px squares; radio buttons and switches stay round, as Breeze draws them. */
+[data-skin="breeze"] [data-ui="checkbox"],
+[data-skin="breeze"] [data-ui="radio"] { min-height: 26px; gap: 6px; margin-inline-end: 12px; font-size: 13px; }
+[data-skin="breeze"] [data-ui="checkbox"] input,
+[data-skin="breeze"] [data-ui="checkbox"] [role="checkbox"] { border-width: 1px; border-radius: 3px; }
+[data-skin="breeze"] [data-ui="radio"] [role="radio"],
+[data-skin="breeze"] [data-ui="radio"] input { border-width: 1px; border-radius: 9999px; }
+[data-skin="breeze"] [data-ui="switch"] [role="switch"] { height: 18px; width: 36px; border-width: 1px; border-radius: 9999px; }
+[data-skin="breeze"] [data-ui="switch"] [role="switch"] > span { width: 12px; height: 12px; margin-inline-start: 2px; border-radius: 9999px; }
+[data-skin="breeze"] [data-ui="switch"] [role="switch"][data-checked] > span { width: 14px; height: 14px; margin-inline-start: 19px; }
+
+/* Segmented controls: a framed button row, the current one highlight-tinted, no check mark. */
+[data-skin="breeze"] [data-ui="segmented"] { border-color: var(--ui-frame); border-radius: 3px; background: var(--ui-button); }
+[data-skin="breeze"] [data-ui="segmented"] > button { height: 28px; min-height: 28px; font-size: 13px; font-weight: 400; border-color: var(--ui-frame); }
+[data-skin="breeze"] [data-ui="segmented"] > button[data-selected] { background: var(--ui-highlight-tint); box-shadow: inset 0 0 0 1px var(--ui-highlight, var(--ui-primary)); }
+[data-skin="breeze"] [data-ui="segmented-check"] { display: none; }
+[data-skin="breeze"] [data-ui="radio-button"] { height: 30px; border-color: var(--ui-frame); font-size: 13px; }
+[data-skin="breeze"] [data-ui="radio-button"]:first-child { border-start-start-radius: 3px; border-end-start-radius: 3px; }
+[data-skin="breeze"] [data-ui="radio-button"]:last-child { border-start-end-radius: 3px; border-end-end-radius: 3px; }
+
+/* Group boxes and views: soft frame, view colour, 5 px corners; lists are rows on one view with soft dividers. */
+[data-skin="breeze"] [data-ui="card"] { border: 1px solid var(--ui-frame-soft); border-radius: 5px; background: var(--ui-view); }
+[data-skin="breeze"] [data-ui="card-title"] { font-size: 13px; font-weight: 600; }
+[data-skin="breeze"] [data-ui="collapse"] { gap: 0; border: 1px solid var(--ui-frame-soft); border-radius: 5px; overflow: hidden; }
+[data-skin="breeze"] [data-ui="collapse-item"] { border-radius: 0; background: var(--ui-view); }
+[data-skin="breeze"] [data-ui="collapse-item"] + [data-ui="collapse-item"] { border-top: 1px solid var(--ui-frame-soft); }
+[data-skin="breeze"] [data-ui="collapse-header"] { min-height: 32px; font-size: 13px; background: var(--ui-header); }
+[data-skin="breeze"] [data-ui="tag"] {
+  height: 22px; padding-inline: 6px; border: 1px solid var(--ui-frame-soft); border-radius: 3px; font-size: 12px; font-weight: 400;
+}
+[data-skin="breeze"] [data-ui="descriptions-label"] { font-size: 12px; }
+[data-skin="breeze"] [data-ui="alert"] { border: 1px solid currentColor; border-radius: 3px; }
+
+/* Item views (Dolphin, System Settings lists): one framed view, rows on it, soft divider lines, alternating rows, a
+   highlight tint on hover and a stronger one with a highlight frame on selection. No separate tiles. */
+[data-skin="breeze"] [data-ui="list"] > ul:has(> [data-ui="list-item"]) {
+  gap: 0; overflow: hidden; border: 1px solid var(--ui-frame-soft); border-radius: 3px; background: var(--ui-view);
+}
+[data-skin="breeze"] [data-ui="list-item"] {
+  min-height: 34px; padding: 4px 10px; gap: 10px; border-radius: 0; background: transparent;
+  --ui-field-notch: var(--ui-view);
+}
+[data-skin="breeze"] [data-ui="list-item"] + [data-ui="list-item"] { border-top: 1px solid var(--ui-frame-soft); }
+[data-skin="breeze"] [data-ui="list-item"]:nth-child(even) { background: var(--ui-view-alt, var(--ui-surface-container)); }
+[data-skin="breeze"] [data-ui="list-item"]:hover { background: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 12%, var(--ui-view)); }
+[data-skin="breeze"] [data-ui="list-item"][aria-selected="true"],
+[data-skin="breeze"] [data-ui="list-item"][data-selected] {
+  background: color-mix(in srgb, var(--ui-highlight, var(--ui-primary)) 26%, var(--ui-view));
+  box-shadow: inset 0 0 0 1px var(--ui-highlight, var(--ui-primary));
+}
+[data-skin="breeze"] [data-ui="list-item-meta"] { gap: 10px; }
+[data-skin="breeze"] [data-ui="list-item-meta"] .text-body-lg { font-size: 13px; line-height: 18px; }
+[data-skin="breeze"] [data-ui="list-item-meta"] .text-body-md { font-size: 12px; line-height: 16px; }
+[data-skin="breeze"] [data-ui="list"] > div:first-child:not(:only-child) { font-size: 13px; font-weight: 600; }
+/* Tables: header row in the header colour, alternating rows, 3 px frame. */
+[data-skin="breeze"] [data-ui="table"] > div { border-color: var(--ui-frame-soft); border-radius: 3px; background: var(--ui-view); }
+[data-skin="breeze"] [data-ui="table"] thead { background: var(--ui-header); }
+[data-skin="breeze"] [data-ui="table"] th { font-size: 12px; font-weight: 600; color: var(--ui-on-surface); }
+[data-skin="breeze"] [data-ui="table"] tbody tr:nth-child(even) { background: var(--ui-view-alt, var(--ui-surface-container)); }
+[data-skin="breeze"] [data-ui="table"] td,
+[data-skin="breeze"] [data-ui="table"] th { padding-block: 5px; }
+/* Empty views: a grey icon and a line of text, no tonal badge. */
+[data-skin="breeze"] [data-ui="empty"] { gap: 4px; font-size: 13px; }
+[data-skin="breeze"] [data-ui="progress"] { --ui-progress-track: var(--ui-frame-soft); }
+/* Scroll bars: thin, a groove that shows on hover, the handle in the highlight while dragged. */
+[data-skin="breeze"] * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ui-on-surface) 35%, transparent) transparent; }
+
+/* Windows: dialogs and drawers with 8 px corners, a header strip and a framed edge. */
+[data-skin="breeze"] [data-ui="modal"] { border: 1px solid var(--ui-frame); border-radius: 8px; background: var(--ui-surface); box-shadow: 0 4px 16px rgb(0 0 0 / 0.3); }
+[data-skin="breeze"] [data-ui="modal-title"],
+[data-skin="breeze"] [data-ui="drawer-title"] { font-size: 14px; line-height: 20px; font-weight: 600; }
+[data-skin="breeze"] [data-ui="drawer"] { border-inline-end: 1px solid var(--ui-frame); }
+[data-skin="breeze"] [data-ui="menu-item"] { min-height: 30px; border-radius: 3px; font-size: 13px; }
+[data-skin="breeze"] [data-ui="pagination"] button { height: 26px; min-width: 26px; border-radius: 3px; }
+
+/* Touch screens: controls stay tappable (36 px), as Plasma Mobile sizes Breeze controls. */
+@media (pointer: coarse) {
+  [data-skin="breeze"] [data-ui="button"]:not([data-type="link"]) { min-height: 36px; }
+  [data-skin="breeze"] [data-ui="button"][data-icon-only] { min-width: 36px; }
+  [data-skin="breeze"] .ui-field { min-height: 36px; }
+  [data-skin="breeze"] .ui-menu-item { min-height: 36px; }
+  [data-skin="breeze"] [data-ui="segmented"] > button { min-height: 36px; }
+}
+
+/* Count badges on the negative colour: Breeze Dark's #da4453 under white text is 4.15:1, so the pill goes a shade darker. */
+[data-skin="breeze"][data-theme="dark"] [data-ui="badge-count"][style*="--ui-error"] { background: color-mix(in srgb, var(--ui-error) 80%, #000) !important; }

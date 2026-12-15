@@ -4,7 +4,7 @@ import { sessionDrafts } from './sessionDrafts';
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt, setAuthProductLabel } from "../api/browser-auth";
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App as AntApp, Button, ConfigProvider, Result, Spin } from '@m3/ui';
+import { App as AntApp, Button, ConfigProvider, Result, SkinProvider, Spin, type AppearanceSync } from '@m3/ui';
 import { consoleTheme } from './consoleTheme';
 import { RefreshCw } from 'lucide-react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
@@ -22,21 +22,30 @@ const RUNTIME_SELECTION_STORAGE_KEY = 'operator-console.selectedRuntimeBindingId
 const FRONTEND_UPDATE_NOTIFICATION_KEY = 'operator-console.frontend-update';
 const FRONTEND_STALE_CHECK_INTERVAL_MS = 60000;
 
+const appearancePath = '/api/v1/operator-console/appearance';
+const syncAppearance: Omit<AppearanceSync, 'owner'> = {
+  load: signal => api(appearancePath, { signal }),
+  patch: (profile, fields, signal) => api(`${appearancePath}/${profile}`, { method: 'PATCH', bodyJson: fields, signal })
+};
+
 export function App(): ReactElement {
+  const [appearanceOwner, setAppearanceOwner] = useState<string | null>();
   return (
-    <ConfigProvider theme={consoleTheme}>
-      <AntApp>
-        <OperatorEditActivityProvider>
-          <BrowserRouter>
-            <OperatorConsoleApp />
-          </BrowserRouter>
-        </OperatorEditActivityProvider>
-      </AntApp>
-    </ConfigProvider>
+    <SkinProvider app="wabp-console" sync={{ ...syncAppearance, owner: appearanceOwner }}>
+      <ConfigProvider theme={consoleTheme}>
+        <AntApp>
+          <OperatorEditActivityProvider>
+            <BrowserRouter>
+              <OperatorConsoleApp onAppearanceOwner={setAppearanceOwner} />
+            </BrowserRouter>
+          </OperatorEditActivityProvider>
+        </AntApp>
+      </ConfigProvider>
+    </SkinProvider>
   );
 }
 
-function OperatorConsoleApp(): ReactElement {
+function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: string | null | undefined) => void }): ReactElement {
   const authEpoch = useRef(0);
   const principalKey = useRef('');
   const lastManifest = useRef<OperatorConsoleManifest | null>(null);
@@ -45,6 +54,10 @@ function OperatorConsoleApp(): ReactElement {
   const [manifest, setManifest] = useState<OperatorConsoleManifest | null>(null);
   const [session, setSession] = useState<OperatorConsoleSession | null>(null);
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (authenticated === false) onAppearanceOwner(null);
+    if (authenticated === true && session) onAppearanceOwner(`${session.provider}:${session.operatorId}`);
+  }, [authenticated, onAppearanceOwner, session]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [bootstrapError, setBootstrapError] = useState('');
   const [runtimeContext, setRuntimeContext] = useState<RuntimeContextState | null>(null);

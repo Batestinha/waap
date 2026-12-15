@@ -1,11 +1,11 @@
 // Offline only. Pass a built client directory and an optional screenshot directory.
 const fs = require('node:fs');
-const { stripTypeScriptTypes } = require('node:module');
 const puppeteer = require('puppeteer');
 const assert = require('node:assert/strict');
 const baseline = process.env.BASELINE === '1';
 const [dir, shots] = process.argv.slice(2);
-const present = Function(stripTypeScriptTypes(fs.readFileSync('src/platform/operatorConsole/workspacePresentation.ts','utf8')).replace('export function','function')+';return workspacePresentation')();
+require('tsx/cjs');
+const { workspacePresentation: present } = require('../src/platform/operatorConsole/workspacePresentation.ts');
 const pages = [
   ['chat-archive','Chats','conversations'],['crews','Roster','crews'],['scopes','Bot Profiles','scopes'],
   ['whatsapp-web','Native UI','whatsAppWeb'],['whatsapp-accounts-providers','Accounts','whatsAppAccountsProviders'],
@@ -227,14 +227,15 @@ async function run(browser,width,lang){
   const reply=await shot('reply');
   if(!baseline){
     assert.match(reply,/Send as\s*Birch\s*Alba is not in this group/);
-    await page.click('.crew-bar-all');
+    const crewPicker = width <= 760 ? '.crew-bar-compact' : '.crew-bar-all';
+    await page.click(crewPicker);
     await wait();
     await page.focus('input[aria-label="Find a crew or bot"]');
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BUTTON');
     await shot('context');
     await cancel();
-    assert(await page.evaluate(()=>document.activeElement.classList.contains('crew-bar-all')));
+    assert(await page.evaluate(selector => document.activeElement.matches(selector), crewPicker));
   }
   const pluginFrame = async (selector, pluginName) => {
     const actual = await page.$eval(selector, element => ({
@@ -278,7 +279,7 @@ async function run(browser,width,lang){
     assert(!await page.$('.whatsapp-info-block.is-plugin'));
     await button('Events'); await wait();
     assert.match(await shot('inline-calendar'), /Riverside walk/);
-    await pluginFrame('section:not([hidden]) > .plugin-contribution','Club Calendar');
+    assert.match(await page.$eval('.whatsapp-info-detail-header', el => el.textContent), /From Club Calendar/);
     await page.click('button[aria-label="Back to Settings"]'); await wait();
     await button('Members'); await wait();
     await page.click('section:not([hidden]) > div > .chat-panel-list [data-ui=collapse-header]'); await wait(500);
@@ -286,13 +287,13 @@ async function run(browser,width,lang){
     await page.click('.member-list button.m-row-main'); await wait();
     await page.click('.member-list .chat-panel-list [data-ui=collapse-header]'); await wait(500);
     assert.match(await shot('inline-participant'), /Alex has confirmed attendance/);
-    await pluginFrame('.member-list .plugin-collapse','Club Calendar');
+    assert.match(await page.$eval('.member-list .chat-panel-disclosure', el => el.textContent), /From Club Calendar/);
     await page.click('button[aria-label="Back to Settings"]'); await wait();
     await button('Permissions'); await wait();
     await page.click('section:not([hidden]) > div > .chat-panel-list [data-ui=collapse-header]'); await wait(500);
     const policy = await shot('inline-permissions');
     assert.match(policy,/Send archive notices/);
-    await pluginFrame('section:not([hidden]) .plugin-collapse','Club Calendar');
+    assert.match(policy, /From Club Calendar/);
     assert.match(policy,/See affected chats/);
     assert.doesNotMatch(policy,/Additional notice option/);
     await page.click('[id="control-plugin.sample0.notices"] [role=switch]');
@@ -339,7 +340,7 @@ async function run(browser,width,lang){
     await page.click('#tab-settings'); await wait(500);
     await button('Events');
     assert.match(await shot('plugin-events-settings'), /Riverside walk/);
-    await pluginFrame('section:not([hidden]) > .plugin-contribution','Event Manager');
+    assert.match(await page.$eval('.whatsapp-info-detail-header', el => el.textContent), /From Event Manager/);
     await page.click('a[data-chat-return][href*="sample-tool"]');
     await page.waitForFunction(() => location.pathname === '/sample-tool');
     assert.equal(new URL(page.url()).searchParams.get('runtimeBindingId'), 'b1');

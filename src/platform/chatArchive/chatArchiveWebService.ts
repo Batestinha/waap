@@ -13,6 +13,9 @@ import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema, type Chat
 import { logger } from '../logging/logger';
 import type { MemberReader } from './archiveMemberReader';
 import { browserArchivePage } from './chatArchiveBrowserPage';
+import { archiveOwnedMessages } from './chatArchiveOwnership';
+import { archiveMessageKey } from './chatArchiveMessageKey';
+import { canonicalArchiveQuery, type ArchiveBindingWindow, type CanonicalArchiveFilters, type CanonicalArchiveQuery } from './chatArchiveWebMessageQuery';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { confinedScopeGroups } from '../governance/access/accessRestrictionService';
 import type { ChatReadConfinementSource } from '../governance/access/chatReadConfinements';
@@ -22,19 +25,17 @@ const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024;
 const DEFAULT_MEDIA_PAGE_SIZE = 24;
 const PREVIEW_CHARACTERS = 1200;
 const DETAIL_CHARACTERS = 1_000_000;
-interface Window {
-  chatId: string;
-  /**
-   * The binding whose archive this window reads. A community moved to another bot account keeps its
-   * history: the earlier bot's links end at the move and the new bot's start there, all scope-owned.
-   */
-  runtimeBindingId: string;
+interface Window extends ArchiveBindingWindow {
   displayName?: string | null;
   linkedParentChatId?: string | null;
   isHidden?: boolean | null;
   visibilityObservedAt?: Date | null;
-  validFrom: Date | null;
-  validUntil: Date | null;
+}
+interface ChatDocuments {
+  base: Prisma.WaMessageSearchDocumentWhereInput;
+  where: Prisma.WaMessageSearchDocumentWhereInput;
+  canonical: CanonicalArchiveQuery | undefined;
+  filters: CanonicalArchiveFilters;
 }
 type WebArchiveReader = Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages' | 'messagePreviewsById' | 'conversationAvatarDataUrls' | 'visibleTimelineTargetWaMsgIds' | 'latestChatActivity'>;
 
@@ -165,8 +166,12 @@ export class ChatArchiveWebService {
     if (!chat || !authorized.some(window => window.chatId === chat.chatId) || personal !== (chat.context === 'PRIVATE')) throw notFound();
     const windows = personal ? authorized.filter(window => window.chatId === chat.chatId && window.runtimeBindingId === chat.runtimeBindingId) : authorized;
     if (!windows.length) throw notFound();
-    const base = await this.predicate(windows.filter(window => window.chatId === chat.chatId), now);
+    const chatWindows = windows.filter(window => window.chatId === chat.chatId);
+    const base = await this.predicate(chatWindows, now);
     const where: Prisma.WaMessageSearchDocumentWhereInput = { AND: [base, { chatId: chat.chatId }, ...filterPredicates(request)] };
+    const canonical = personal ? undefined : canonicalArchiveQuery(this.options.db, chatWindows, this.options.runtimeBindingId, now);
+    const filters = archiveFilters(request);
+    const documents: ChatDocuments = { base, where, canonical, filters };
     if (request.op === 'locate-page') {
       const snapshot = request.snapshot ? new Date(request.snapshot) : now;
       if (snapshot > now) throw new ChatArchiveWebError(400, 'invalid_snapshot', 'Invalid page snapshot.');
@@ -176,17 +181,20 @@ export class ChatArchiveWebService {
         AND: [where, { firstArchivedAt: { lte: snapshot } },
           ...(request.section === 'media' ? [{ message: { is: { hasMedia: true } } }] : [])]
       };
-      const total = await this.options.db.waMessageSearchDocument.count({ where: selectedWhere });
+      const pageFilters = { ...filters, snapshot, mediaOnly: request.section === 'media' };
+      const total = canonical ? await canonical.count(pageFilters)
+        : await this.options.db.waMessageSearchDocument.count({ where: selectedWhere });
       const pageCount = Math.max(1, Math.ceil(total / size));
       const page = Math.min(request.page, pageCount);
       const offset = (page - 1) * size;
-      const [boundary] = offset ? await this.options.db.waMessageSearchDocument.findMany({
+      const [boundary] = !offset ? [] : canonical ? await canonical.page(pageFilters, order, 1, { offset: offset - 1 })
+        : await this.options.db.waMessageSearchDocument.findMany({
         where: selectedWhere,
         select: { id: true, paginationTimestamp: true },
         orderBy: [{ paginationTimestamp: order }, { id: order }],
         skip: offset - 1,
         take: 1
-      }) : [];
+      });
       const viewRequest = chatArchiveWebRequestSchema.parse({
         schemaVersion: 1,
         actor: request.actor,
@@ -212,20 +220,25 @@ export class ChatArchiveWebService {
     }
     if (request.op === 'locate-message') {
       const selectedWhere = { AND: [where, { firstArchivedAt: { lte: now } }] };
-      const target = await this.options.db.waMessageSearchDocument.findFirst({
+      const pageFilters = { ...filters, snapshot: now };
+      const target = canonical ? await canonical.document(request.messageId, pageFilters)
+        : await this.options.db.waMessageSearchDocument.findFirst({
         where: { AND: [selectedWhere, { id: request.messageId }] }, select: { id: true, paginationTimestamp: true }
       });
       if (!target) throw notFound();
       const order = request.order ?? 'desc';
       const ahead = order === 'desc' ? 'gt' : 'lt';
-      const rank = await this.options.db.waMessageSearchDocument.count({ where: { AND: [selectedWhere,
+      const rank = canonical ? await canonical.count({ ...pageFilters,
+        seek: { at: target.paginationTimestamp, id: target.id, direction: ahead } })
+        : await this.options.db.waMessageSearchDocument.count({ where: { AND: [selectedWhere,
         { OR: [{ paginationTimestamp: { [ahead]: target.paginationTimestamp } },
           { paginationTimestamp: target.paginationTimestamp, id: { [ahead]: target.id } }] }] } });
       const size = request.pageSize ?? 50;
       const offset = Math.floor(rank / size) * size;
-      const [boundary] = offset ? await this.options.db.waMessageSearchDocument.findMany({ where: selectedWhere,
+      const [boundary] = !offset ? [] : canonical ? await canonical.page(pageFilters, order, 1, { offset: offset - 1 })
+        : await this.options.db.waMessageSearchDocument.findMany({ where: selectedWhere,
         select: { id: true, paginationTimestamp: true }, orderBy: [{ paginationTimestamp: order }, { id: order }],
-        skip: offset - 1, take: 1 }) : [];
+        skip: offset - 1, take: 1 });
       const viewRequest = chatArchiveWebRequestSchema.parse({ schemaVersion: 1, actor: request.actor,
         op: 'view', selection: request.selection, chatId: request.chatId, pageSize: size, order });
       await this.assertStillAuthorized(request, windows, authorization);
@@ -234,15 +247,17 @@ export class ChatArchiveWebService {
           ? encodePageCursor(viewRequest, boundary.id, boundary.paginationTimestamp.toISOString(), now) : null } };
     }
     if (request.op === 'messages' || request.op === 'view') {
-      const selectedWhere = request.op === 'view' && request.includeTimelineEvents
-        ? await this.withTimelineEventTargets(where, request, windows)
-        : where;
-      return { kind: 'json', body: await this.messages(request, chat, windows, selectedWhere, now, grants.identityIds, authorization) };
+      const selected = request.op === 'view' && request.includeTimelineEvents
+        ? await this.withTimelineEventTargets(documents, request, chatWindows)
+        : documents;
+      return { kind: 'json', body: await this.messages(request, chat, windows, selected, now, grants.identityIds, authorization) };
     }
-    if (request.op === 'media-view') return { kind: 'json', body: await this.mediaView(request, chat, windows, where, now, grants.identityIds, authorization) };
+    if (request.op === 'media-view') return { kind: 'json', body: await this.mediaView(request, chat, windows, documents, now, grants.identityIds, authorization) };
     if (request.op === 'message' || request.op === 'send-sticker' || request.op === 'send-sticker-pack') {
+      const messageId = canonical ? (await canonical.document(request.messageId, filters))?.id : request.messageId;
+      if (!messageId) throw notFound();
       const row = await this.options.db.waMessageSearchDocument.findFirst({
-        where: { AND: [where, { id: request.messageId }] },
+        where: { AND: [where, { id: messageId }] },
         select: {
           id: true, runtimeBindingId: true, timestamp: true, fromMe: true, messageType: true, bodyText: true,
           message: { select: {
@@ -272,7 +287,8 @@ export class ChatArchiveWebService {
         return { kind: 'json', body: { schemaVersion: 1, message: this.actionProjection(row, chat.id, now), ...this.stickerActions(decision, request.locale) } };
       }
       if (request.op !== 'message') return { kind: 'json', body: { schemaVersion: 1, result: 'refused' } };
-      const message = await this.detail(row, chat, windows, base, now);
+      const [message] = await this.details([row], chat, windows, documents, now);
+      if (!message) throw notFound();
       const decision = await this.stickerDecision(request, chat.chatId, grants, message, now);
       await this.assertStillAuthorized(request, windows, authorization);
       return { kind: 'json', body: { schemaVersion: 1, message: this.project(message, chat.id, DETAIL_CHARACTERS, now), ...this.stickerActions(decision, request.locale) } };
@@ -287,18 +303,20 @@ export class ChatArchiveWebService {
       await this.assertStillAuthorized(request, windows, authorization);
       return { kind: 'binary', buffer: media.buffer, mimeType: normalizedArchiveMediaMimeType(media.media.mimeType), filename: media.media.filename || 'archive-file' };
     }
-    const count = await this.options.db.waMessageSearchDocument.count({ where });
-    const candidates = await this.options.db.waMessageSearchDocument.findMany({ where,
+    const count = canonical ? await canonical.count(filters) : await this.options.db.waMessageSearchDocument.count({ where });
+    const candidates = canonical ? await canonical.page(filters, 'desc', MAX_CHAT_ARCHIVE_EXPORT_MESSAGES + 1, { timestamp: true })
+      : await this.options.db.waMessageSearchDocument.findMany({ where,
       select: { id: true, timestamp: true }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
       take: MAX_CHAT_ARCHIVE_EXPORT_MESSAGES + 1 });
     const omittedBoundary = candidates[MAX_CHAT_ARCHIVE_EXPORT_MESSAGES];
     const rows = candidates.slice(0, MAX_CHAT_ARCHIVE_EXPORT_MESSAGES).reverse();
-    const [oldest] = omittedBoundary ? await this.options.db.waMessageSearchDocument.findMany({ where,
-      select: { id: true, timestamp: true }, orderBy: [{ timestamp: 'asc' }, { id: 'asc' }], take: 1 }) : [];
+    const [oldest] = !omittedBoundary ? [] : canonical ? await canonical.page(filters, 'asc', 1, { timestamp: true })
+      : await this.options.db.waMessageSearchDocument.findMany({ where,
+        select: { id: true, timestamp: true }, orderBy: [{ timestamp: 'asc' }, { id: 'asc' }], take: 1 });
     const details: ChatArchiveSearchResult[] = [];
     // Bound each projection and resolve shared author/event data once per batch.
     for (let offset = 0; offset < rows.length; offset += 100) {
-      details.push(...await this.details(rows.slice(offset, offset + 100), chat, windows, base, now, request.until));
+      details.push(...await this.details(rows.slice(offset, offset + 100), chat, windows, documents, now, request.until));
     }
     const avatarDataUrls = await this.archiveFor(windows).avatarDataUrlsForMessages([...details].reverse(), {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS,
@@ -542,8 +560,10 @@ export class ChatArchiveWebService {
       AND: [buildPredicate(candidateWindows), ...dateFilters,
         ...(request.query ? [{ OR: [{ searchText: { contains: request.query, mode: 'insensitive' as const } }, ...titleMatches] }] : [])]
     };
-    const grouped = await this.options.db.waMessageSearchDocument.groupBy({ by: personal ? ['chatId', 'runtimeBindingId'] : ['chatId'],
-      where, _count: { _all: true }, _min: { timestamp: true }, _max: { timestamp: true } });
+    const canonical = personal ? undefined : canonicalArchiveQuery(this.options.db, candidateWindows, this.options.runtimeBindingId, now);
+    const grouped = canonical ? await canonical.groups({ ...archiveFilters(request), titleMatches: titleMatches.map(match => match.chatId) })
+      : await this.options.db.waMessageSearchDocument.groupBy({ by: personal ? ['chatId', 'runtimeBindingId'] : ['chatId'],
+        where, _count: { _all: true }, _min: { timestamp: true }, _max: { timestamp: true } });
     const byChat = new Map(grouped.map(group => [keyOf(group), group]));
     const items: ChatArchiveWebChat[] = candidates.flatMap(({ chat, title, retired }): ChatArchiveWebChat[] => {
       const group = byChat.get(keyOf(chat));
@@ -562,10 +582,13 @@ export class ChatArchiveWebService {
     for (let offset = 0; offset < page.length; offset += 8) {
       await Promise.all(page.slice(offset, offset + 8).map(async item => {
         const record = recordById.get(item.id)!;
-        const row = await this.options.db.waMessageSearchDocument.findFirst({
-          where: { AND: [buildPredicate(windowsByChat.get(keyOf(record)) ?? []), ...dateFilters, predicateFor(record)] },
-          orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], select: { id: true }
-        });
+        const selected = windowsByChat.get(keyOf(record)) ?? [];
+        const copies = personal ? undefined : canonicalArchiveQuery(this.options.db, selected, this.options.runtimeBindingId, now);
+        const row = copies ? (await copies.page({ since: request.since, until: request.until }, 'desc', 1, { timestamp: true }))[0]
+          : await this.options.db.waMessageSearchDocument.findFirst({
+            where: { AND: [buildPredicate(selected), ...dateFilters, predicateFor(record)] },
+            orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], select: { id: true }
+          });
         if (row) previewIds.set(item.id, row.id);
       }));
     }
@@ -591,7 +614,7 @@ export class ChatArchiveWebService {
     return { schemaVersion: 1 as const, items: enriched, pageInfo: pageInfo(request, page.at(-1)?.id, page.at(-1)?.lastMessageAt ?? undefined, remaining.length > page.length) };
   }
 
-  private async messages(request: Extract<ChatArchiveWebRequest, { op: 'messages' | 'view' }>, chat: SelectedChat, windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date, viewerIdentityIds: readonly string[], authorization?: ChatArchiveBackendAuthorization) {
+  private async messages(request: Extract<ChatArchiveWebRequest, { op: 'messages' | 'view' }>, chat: SelectedChat, windows: Window[], documents: ChatDocuments, now: Date, viewerIdentityIds: readonly string[], authorization?: ChatArchiveBackendAuthorization) {
     const cursor = decodeCursor(request);
     const snapshot = cursor?.asOf ? new Date(cursor.asOf)
       : 'snapshot' in request && request.snapshot ? new Date(request.snapshot) : now;
@@ -600,15 +623,25 @@ export class ChatArchiveWebService {
     const backward = cursor?.d === 'backward';
     const queryOrder = backward ? (order === 'desc' ? 'asc' : 'desc') : order;
     const seek = queryOrder === 'desc' ? 'lt' : 'gt';
+    const { where, canonical, filters } = documents;
     const selectedWhere = { AND: [where, { firstArchivedAt: { lte: snapshot } }] };
-    const total = await this.options.db.waMessageSearchDocument.count({ where: selectedWhere });
+    const selectedFilters = { ...filters, snapshot };
+    const total = canonical ? await canonical.count(selectedFilters)
+      : await this.options.db.waMessageSearchDocument.count({ where: selectedWhere });
     const mediaTotal = request.op === 'view' && request.includeMediaTotal
-      ? await this.options.db.waMessageSearchDocument.count({ where: { AND: [selectedWhere, { message: { is: { hasMedia: true } } }] } })
+      ? canonical ? await canonical.count({ ...selectedFilters, mediaOnly: true })
+        : await this.options.db.waMessageSearchDocument.count({ where: { AND: [selectedWhere, { message: { is: { hasMedia: true } } }] } })
       : undefined;
-    const rows = await this.options.db.waMessageSearchDocument.findMany({ where: { AND: [selectedWhere, ...(cursor ? [{ OR: [{ paginationTimestamp: { [seek]: new Date(cursor.t) } }, { paginationTimestamp: new Date(cursor.t), id: { [seek]: cursor.id } }] }] : [])] }, select: { id: true, timestamp: true, paginationTimestamp: true }, orderBy: [{ paginationTimestamp: queryOrder }, { id: queryOrder }], take: (request.pageSize ?? 50) + 1 });
+    const rows = canonical ? await canonical.page({ ...selectedFilters,
+      seek: cursor ? { at: new Date(cursor.t), id: cursor.id, direction: seek } : undefined }, queryOrder, (request.pageSize ?? 50) + 1)
+      : await this.options.db.waMessageSearchDocument.findMany({
+        where: { AND: [selectedWhere, ...(cursor ? [{ OR: [{ paginationTimestamp: { [seek]: new Date(cursor.t) } }, { paginationTimestamp: new Date(cursor.t), id: { [seek]: cursor.id } }] }] : [])] },
+        select: { id: true, timestamp: true, paginationTimestamp: true },
+        orderBy: [{ paginationTimestamp: queryOrder }, { id: queryOrder }], take: (request.pageSize ?? 50) + 1
+      });
     const page = rows.slice(0, request.pageSize ?? 50);
     if (backward) page.reverse();
-    const details = await this.details(page, chat, windows, await this.predicate(windows.filter(window => window.chatId === chat.chatId), now), now, request.until);
+    const details = await this.details(page, chat, windows, documents, now, request.until, snapshot);
     const metadata = { schemaVersion: 1 as const, total, ...(mediaTotal !== undefined ? { mediaTotal } : {}),
       pageInfo: bidirectionalPageInfo(request, page, rows.length > page.length, snapshot, Boolean(cursor), backward) };
     if (request.op === 'view') {
@@ -617,8 +650,11 @@ export class ChatArchiveWebService {
       const avatarDataUrls = await this.archiveFor(windows).avatarDataUrlsForMessages(details, {
         maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
       });
+      const bindings = [...new Set([this.options.runtimeBindingId, ...windowBindings(windows.filter(window => window.chatId === chat.chatId))])];
+      const embeddedOwnMessageIds = request.presentation === 'embedded'
+        ? await archiveOwnedMessages(this.options.db, bindings, details) : undefined;
       const document = await this.options.exporter.exportAuthorizedMessages({
-        avatarDataUrls,
+        avatarDataUrls, embeddedOwnMessageIds,
         chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: 'html',
         messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES,
         viewerIdentityIds,
@@ -639,7 +675,7 @@ export class ChatArchiveWebService {
     const items = { ...metadata, items: details.map(detail => this.project(detail, chat.id, PREVIEW_CHARACTERS, now)) };
     if (request.pageSize !== 1 || cursor || request.query || order !== 'desc') return items;
     const head = page[0];
-    const activity = await this.archiveFor(windows).latestChatActivity({
+    const activity = await this.archiveFor(windows.filter(window => window.chatId === chat.chatId)).latestChatActivity({
       chatId: chat.chatId,
       ...(head ? { message: { id: head.id, at: head.paginationTimestamp } } : {})
     });
@@ -648,30 +684,34 @@ export class ChatArchiveWebService {
 
   /** Old targets stay in the live page when a reaction or object-state row moved inside since/until. */
   private async withTimelineEventTargets(
-    where: Prisma.WaMessageSearchDocumentWhereInput,
+    documents: ChatDocuments,
     request: Extract<ChatArchiveWebRequest, { op: 'view' }>,
     windows: readonly Window[]
-  ): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
-    if (!request.since && !request.until) return where;
+  ): Promise<ChatDocuments> {
+    if (!request.since && !request.until) return documents;
     const since = request.since ? new Date(request.since) : undefined;
     const until = request.until ? new Date(request.until) : undefined;
+    const chatId = windows[0]!.chatId;
     const targets = await this.archiveFor(windows).visibleTimelineTargetWaMsgIds({
+      chatId,
       ...(since ? { since } : {}),
       ...(until ? { until } : {})
     });
-    if (!targets.length) return where;
+    if (!targets.length) return documents;
+    const { where } = documents;
     const and = Array.isArray(where.AND) ? where.AND.filter((clause) => !clause || !('timestamp' in clause)) : [where];
     const window = { ...(since ? { gte: since } : {}), ...(until ? { lt: until } : {}) };
     return {
-      AND: [
+      ...documents, filters: { ...documents.filters, timelineTargetKeys: targets.map(id => archiveMessageKey(chatId, id)) },
+      where: { AND: [
         ...and,
         { OR: [{ timestamp: window }, { message: { waMsgId: { in: targets } } }] }
-      ]
+      ] }
     };
   }
 
   private async mediaView(request: Extract<ChatArchiveWebRequest, { op: 'media-view' }>, chat: SelectedChat,
-    windows: Window[], where: Prisma.WaMessageSearchDocumentWhereInput, now: Date,
+    windows: Window[], documents: ChatDocuments, now: Date,
     viewerIdentityIds: readonly string[], authorization?: ChatArchiveBackendAuthorization) {
     const cursor = decodeCursor(request);
     const snapshot = cursor?.asOf ? new Date(cursor.asOf) : request.snapshot ? new Date(request.snapshot) : now;
@@ -680,12 +720,17 @@ export class ChatArchiveWebService {
     const backward = cursor?.d === 'backward';
     const queryOrder = backward ? (order === 'desc' ? 'asc' : 'desc') : order;
     const seek = queryOrder === 'desc' ? 'lt' : 'gt';
+    const { where, canonical, filters } = documents;
     const selectedWhere: Prisma.WaMessageSearchDocumentWhereInput = {
       AND: [where, { firstArchivedAt: { lte: snapshot } }, { message: { is: { hasMedia: true } } }]
     };
     const pageSize = request.pageSize ?? DEFAULT_MEDIA_PAGE_SIZE;
-    const total = await this.options.db.waMessageSearchDocument.count({ where: selectedWhere });
-    const rows = await this.options.db.waMessageSearchDocument.findMany({
+    const selectedFilters = { ...filters, snapshot, mediaOnly: true };
+    const total = canonical ? await canonical.count(selectedFilters)
+      : await this.options.db.waMessageSearchDocument.count({ where: selectedWhere });
+    const rows = canonical ? await canonical.page({ ...selectedFilters,
+      seek: cursor ? { at: new Date(cursor.t), id: cursor.id, direction: seek } : undefined }, queryOrder, pageSize + 1)
+      : await this.options.db.waMessageSearchDocument.findMany({
       where: { AND: [selectedWhere, ...(cursor ? [{ OR: [
         { paginationTimestamp: { [seek]: new Date(cursor.t) } },
         { paginationTimestamp: new Date(cursor.t), id: { [seek]: cursor.id } }
@@ -696,7 +741,7 @@ export class ChatArchiveWebService {
     });
     const page = rows.slice(0, pageSize);
     if (backward) page.reverse();
-    const details = await this.details(page, chat, windows, await this.predicate(windows.filter(window => window.chatId === chat.chatId), now), now, request.until);
+    const details = await this.details(page, chat, windows, documents, now, request.until, snapshot);
     const mediaDetails = await this.withUnavailableMedia(details, now);
     const avatarDataUrls = await this.archiveFor(windows).avatarDataUrlsForMessages(mediaDetails, {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
@@ -790,7 +835,7 @@ export class ChatArchiveWebService {
     });
   }
 
-  private async loadDetails(rows: { id: string; timestamp: Date }[], chat: SelectedChat, windows: Window[], now: Date, until?: string): Promise<Map<string, ChatArchiveSearchResult>> {
+  private async loadDetails(rows: { id: string; timestamp: Date; runtimeBindingId?: string }[], chat: SelectedChat, windows: Window[], now: Date, until?: string): Promise<Map<string, ChatArchiveSearchResult>> {
     const groups = new Map<number, { cutoff: Date; rows: typeof rows }>();
     for (const row of rows) {
       const cutoff = this.detailCutoff(row, chat, windows, now, until);
@@ -805,38 +850,39 @@ export class ChatArchiveWebService {
     return byId;
   }
 
-  private async details(rows: { id: string; timestamp: Date }[], chat: SelectedChat, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, until?: string): Promise<ChatArchiveSearchResult[]> {
-    const byId = await this.loadDetails(rows, chat, windows, now, until);
+  private async details(rows: { id: string; timestamp: Date; runtimeBindingId?: string }[], chat: SelectedChat, windows: Window[], documents: ChatDocuments, now: Date, until?: string, snapshot?: Date): Promise<ChatArchiveSearchResult[]> {
+    const chatWindows = windows.filter(window => window.chatId === chat.chatId);
+    const byId = await this.loadDetails(rows, chat, chatWindows, now, until);
     const ordered = rows.map(row => { const detail = byId.get(row.id); if (!detail) throw notFound(); return detail; });
     const targetIds = [...new Set(ordered.flatMap(detail => detail.replyTo ? [detail.replyTo.messageId] : []))];
-    const targetRows = targetIds.length ? await this.options.db.waMessageSearchDocument.findMany({
-      where: { AND: [base, { chatId: chat.chatId, message: { is: { waMsgId: { in: targetIds } } } }] },
-      select: { id: true, timestamp: true, message: { select: { waMsgId: true } } }
-    }) : [];
-    const targetDetails = await this.loadDetails(targetRows, chat, windows, now, until);
+    const targetKey = (id: string) => documents.canonical ? archiveMessageKey(chat.chatId, id) : id;
+    const targetKeys = [...new Set(targetIds.map(targetKey))];
+    const targetRows = !targetKeys.length ? [] : documents.canonical
+      ? await documents.canonical.page({ targetKeys, snapshot }, 'asc', targetKeys.length)
+      : (await this.options.db.waMessageSearchDocument.findMany({
+        where: { AND: [documents.base, { chatId: chat.chatId, message: { is: { waMsgId: { in: targetKeys } } } }] },
+        select: { id: true, timestamp: true, message: { select: { waMsgId: true } } }
+      })).map(row => ({ ...row, messageKey: row.message.waMsgId }));
+    const targetDetails = await this.loadDetails(targetRows, chat, chatWindows, now, until);
     const targetsById = new Map(targetRows.flatMap(target => {
       const detail = targetDetails.get(target.id);
-      return detail ? [[target.message.waMsgId, detail] as const] : [];
+      return detail ? [[target.messageKey, detail] as const] : [];
     }));
     return ordered.map(detail => {
       const { replyTo, ...safe } = detail;
-      const target = replyTo ? targetsById.get(replyTo.messageId) : undefined;
+      const target = replyTo ? targetsById.get(targetKey(replyTo.messageId)) : undefined;
       return target && replyTo ? { ...safe, replyTo: { messageId: target.searchDocumentId,
         bodyText: publicMessageText(target.bodyText, target.mentions), messageType: target.messageType,
         authorIdentity: target.authorIdentity ?? replyTo.authorIdentity, hasMedia: target.hasMedia } } : safe;
     });
   }
 
-  private detailCutoff(row: { timestamp: Date }, chat: SelectedChat, windows: Window[], now: Date, until?: string): Date {
-    const applicable = windows.filter(window => window.chatId === chat.chatId && (!window.validFrom || row.timestamp >= window.validFrom) && (!window.validUntil || row.timestamp < window.validUntil));
+  private detailCutoff(row: { timestamp: Date; runtimeBindingId?: string }, chat: SelectedChat, windows: Window[], now: Date, until?: string): Date {
+    const applicable = windows.filter(window => window.chatId === chat.chatId
+      && (!row.runtimeBindingId || window.runtimeBindingId === row.runtimeBindingId)
+      && (!window.validFrom || row.timestamp >= window.validFrom) && (!window.validUntil || row.timestamp < window.validUntil));
     if (!applicable.length) throw notFound();
     return new Date(Math.min(now.getTime(), until ? new Date(until).getTime() - 1 : now.getTime(), Math.max(...applicable.map(window => window.validUntil ? window.validUntil.getTime() - 1 : now.getTime()))));
-  }
-
-  private async detail(row: { id: string; timestamp: Date }, chat: SelectedChat, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput, now: Date, until?: string): Promise<ChatArchiveSearchResult> {
-    const [detail] = await this.details([row], chat, windows, base, now, until);
-    if (!detail) throw notFound();
-    return detail;
   }
 
   private project(detail: ChatArchiveSearchResult, chatId: string, maxText: number, now: Date): ChatArchiveWebMessage {
@@ -928,8 +974,12 @@ function chatMetadata(chat: SelectedChat, windows: Window[]): { title: string; r
   selected.sort((left, right) => (right.validUntil?.getTime() ?? Number.MAX_SAFE_INTEGER) - (left.validUntil?.getTime() ?? Number.MAX_SAFE_INTEGER));
   return { title: selected.find(window => window.displayName)?.displayName || 'WhatsApp', retired };
 }
+function archiveFilters(input: object): CanonicalArchiveFilters {
+  const { query, since, until } = input as CanonicalArchiveFilters;
+  return { query, since, until };
+}
 function filterPredicates(input: object): Prisma.WaMessageSearchDocumentWhereInput[] {
-  const request = input as { query?: string; since?: string; until?: string; op?: string };
+  const request = archiveFilters(input);
   if (request.since && request.until && request.since >= request.until) throw new ChatArchiveWebError(400, 'invalid_range', 'The start date must precede the end date.');
   return [
     ...(request.query ? [{ searchText: { contains: request.query, mode: 'insensitive' as const } }] : []),
@@ -993,7 +1043,8 @@ function publicObjectView(detail: ChatArchiveSearchResult): { objectView?: ChatA
 }
 function sanitizedExportMessage(detail: ChatArchiveSearchResult, chatId: string, now: Date,
   includeUnavailableMedia = false): ChatArchiveSearchResult {
-  const identity = publicIdentity(detail.authorIdentity, authorName(detail), detail.searchDocumentId);
+  // An unresolved author has a public label, but no stable speaker identity.
+  const identity = publicIdentity(detail.authorIdentity, authorName(detail), '');
   const actorIds = new Map<string, string>();
   const publicActorId = (event: NonNullable<ChatArchiveSearchResult['objectStateEvents']>[number], index: number) => {
     if (!event.actorWid) return null;

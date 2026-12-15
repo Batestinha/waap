@@ -1,3 +1,5 @@
+import { loadCentralAppearanceToken } from '../integrations/centralAppearance';
+import { OperatorAppearanceService } from './appearance';
 import { CompanionRoutes } from './companionRoutes';
 import { WhatsAppWebCompatibilityMonitor } from '../webCompatibility/monitor';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
@@ -107,8 +109,12 @@ async function main(): Promise<void> {
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })
     : null;
+  const proxyToken = await loadCentralAppearanceToken(config.authProvider);
+  const appearance = new OperatorAppearanceService(prisma, {
+    issuer: config.oidc?.issuer, centralSessionUrl: config.sessionProjectionUrl, proxyToken
+  });
   const server = createOperatorConsoleServer({
-    config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications, primaryDeviceOnboarding,
+    config, auth, accountRuntimes, operations, registry, appearance, whatsappLinks, whatsappWeb, notifications, primaryDeviceOnboarding,
     primaryDevice: primaryDeviceManagement, dovecote
   });
 

@@ -30,6 +30,7 @@ import { archivedStickerActionLabel, archivedStickerPackActionLabel } from '../c
 import { MAX_EMBEDDED_AVATAR_DATA_URL_CHARS } from '../chatArchive/chatArchiveExportService';
 import { chatArchiveNoticeTemplateSchema } from '../chatArchive/chatArchiveNoticeTemplate';
 import { browserArchivePage } from '../chatArchive/chatArchiveBrowserPage';
+import { archiveOwnedMessages } from '../chatArchive/chatArchiveOwnership';
 import { TemplateMentionDirectory } from './templateMentionDirectory';
 import type { PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
 import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginConsoleOperations';
@@ -3354,8 +3355,9 @@ export class OperatorConsoleOperationsService {
     const avatarDataUrls = await archive.avatarDataUrlsForMessages(renderedDetails, {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
     });
+    const embeddedOwnMessageIds = await archiveOwnedMessages(this.db, [context.runtimeBindingId], renderedDetails);
     const document = await exporter.exportAuthorizedMessages({
-      avatarDataUrls,
+      avatarDataUrls, embeddedOwnMessageIds,
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
       operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:detail.fromMe,senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),

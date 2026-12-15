@@ -28,6 +28,28 @@ export type ConfiguredAccountAddressMatch =
   | { ok: true; identityId: string; accountWid: string; phoneNumber: string | null }
   | { ok: false; expected: string; actual: string };
 
+/** Match observed senders to the accounts behind the supplied runtime bindings using persisted evidence. */
+export async function readRuntimeAccountIdentityMatcher(
+  db: Pick<PrismaClient, 'runtimeBinding'>,
+  bindingIds: readonly string[]
+): Promise<(identityId: string | undefined, observedWids: readonly string[]) => boolean> {
+  const bindings = await db.runtimeBinding.findMany({
+    where: { id: { in: [...bindingIds] } },
+    select: {
+      whatsAppSession: { select: { wid: true } },
+      account: { select: { wid: true, identityId: true, identity: { select: {
+        wid: true, aliases: { select: { wid: true } },
+      } } } },
+    },
+  });
+  const identityIds = new Set(bindings.flatMap(({ account }) => account.identityId ? [account.identityId] : []));
+  const knownWids = new Set(normalizedAliases(bindings.flatMap(({ account, whatsAppSession }) => [
+    account.wid, whatsAppSession.wid, account.identity?.wid, ...(account.identity?.aliases.map(alias => alias.wid) ?? []),
+  ]).map(wid => wid?.toLowerCase())));
+  return (identityId, observedWids) => (identityId !== undefined && identityIds.has(identityId))
+    || observedWids.some(wid => knownWids.has(normalizeDeviceWid(wid).toLowerCase()));
+}
+
 /**
  * Authoritative owner of WhatsApp private identity/address mapping.
  *

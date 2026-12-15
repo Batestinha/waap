@@ -1,0 +1,323 @@
+/* Libadwaita: window, view, header bar and card colours. The same roles serve both archive hosts. */
+:root[data-skin="adwaita"] {
+  color-scheme: light;
+  --adw-window: #fafafb;
+  --adw-view: #fff;
+  --adw-header: #fff;
+  --adw-sidebar: #ebebed;
+  --adw-card: #fff;
+  --adw-popover: #fff;
+  --adw-border: rgba(0, 0, 6, .15);
+  --adw-divider: rgba(0, 0, 6, .09);
+  --adw-text: #242424;
+  --adw-dim: #5e5e61;
+  --adw-hover: rgba(0, 0, 6, .07);
+  --adw-selected: rgba(0, 0, 6, .13);
+  --adw-accent: #3584e4;
+  --adw-accent-text: #1a5fb4;
+  --adw-accent-fill: #2672cc;
+  --adw-destructive: #e01b24;
+  --adw-error-text: #ab1a22;
+  --adw-success: #2ec27e;
+  --adw-success-text: #176f45;
+  --adw-warning: #e5a50a;
+  --adw-warning-text: #795300;
+  --adw-card-shadow: 0 1px 3px rgba(0, 0, 6, .14), 0 1px 1px rgba(0, 0, 6, .06);
+  --adw-font: "Adwaita Sans", Cantarell, Inter, system-ui, sans-serif;
+  --ui-surface: var(--adw-window);
+  --ui-surface-container-low: var(--adw-view);
+  --ui-surface-container: var(--adw-card);
+  --ui-surface-container-high: var(--adw-popover);
+  --ui-surface-container-highest: var(--adw-hover);
+  --ui-on-surface: var(--adw-text);
+  --ui-on-surface-variant: var(--adw-dim);
+  --ui-on-surface-muted: var(--adw-dim);
+  --ui-outline: var(--adw-border);
+  --ui-outline-variant: var(--adw-divider);
+  --ui-primary: var(--adw-accent-fill);
+  --ui-on-primary: #fff;
+  --ui-primary-container: color-mix(in srgb, var(--adw-accent) 18%, var(--adw-view));
+  --ui-on-primary-container: var(--adw-accent-text);
+  --ui-error: var(--adw-error-text);
+  --ui-error-container: color-mix(in srgb, var(--adw-destructive) 15%, var(--adw-view));
+  --ui-warning: var(--adw-warning-text);
+  --ui-success: var(--adw-success-text);
+  --ui-info: var(--adw-accent-text);
+  --ui-info-container: var(--ui-primary-container);
+  --ui-hover: var(--adw-hover);
+  --ui-selected: var(--adw-selected);
+  --ui-focus: var(--adw-accent);
+  --ui-scrim: rgba(0, 0, 0, .45);
+  --m3-shape-xs: 6px;
+  --m3-shape-sm: 6px;
+  --m3-shape-md: 12px;
+  --m3-shape-lg: 12px;
+  --m3-shape-xl: 15px;
+}
+:root[data-skin="adwaita"][data-theme="dark"] {
+  color-scheme: dark;
+  --adw-window: #222226;
+  --adw-view: #1d1d20;
+  --adw-header: #2e2e32;
+  --adw-sidebar: #2e2e32;
+  --adw-card: rgba(255, 255, 255, .08);
+  --adw-popover: #36363a;
+  --adw-border: rgba(255, 255, 255, .16);
+  --adw-divider: rgba(255, 255, 255, .10);
+  --adw-text: #f6f5f4;
+  --adw-dim: #c0bfbc;
+  --adw-hover: rgba(255, 255, 255, .09);
+  --adw-selected: rgba(255, 255, 255, .18);
+  --adw-accent-text: #99c1f1;
+  --adw-error-text: #ff9a9e;
+  --adw-success-text: #8ff0a4;
+  --adw-warning-text: #f8e45c;
+  --adw-card-shadow: 0 1px 3px rgba(0, 0, 0, .30);
+}
+
+[data-skin="adwaita"] body { color: var(--adw-text); font-family: var(--adw-font); }
+[data-skin="adwaita"] :is([data-ui="button"], [data-ui="input"], [data-ui="input-number"], [data-ui="select"], [data-ui="segmented"]) {
+  border-radius: 6px;
+}
+[data-skin="adwaita"] [data-ui="button"][data-type="default"] {
+  color: var(--adw-text);
+  background: var(--adw-hover);
+  border-color: transparent;
+  box-shadow: none;
+}
+[data-skin="adwaita"] [data-ui="button"][data-type="default"]:hover { background: var(--adw-selected); }
+[data-skin="adwaita"] [data-ui="button"]:is([data-type="text"], [data-type="link"]):not([data-danger]) { color: var(--adw-accent-text); }
+[data-skin="adwaita"] [data-ui="button"][data-danger] { color: var(--adw-error-text); }
+[data-skin="adwaita"] [data-ui="button"][data-type="primary"][data-danger] { background: var(--adw-destructive); color: #fff; }
+[data-skin="adwaita"] .ui-field {
+  min-height: 34px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--adw-hover);
+}
+[data-skin="adwaita"] .ui-field:focus-within { border-color: var(--adw-accent); }
+[data-skin="adwaita"] .ui-field[data-invalid] { border-color: var(--adw-destructive); }
+
+[data-skin="adwaita"] [data-ui="adwaita-headerbar"] {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  align-items: center;
+  min-height: 48px;
+  padding: 5px 8px;
+  gap: 6px;
+  background: var(--adw-header);
+  border-bottom: 1px solid var(--adw-border);
+}
+[data-skin="adwaita"] [data-adwaita-header] { min-width: 0; }
+[data-skin="adwaita"] [data-adwaita-header="start"],
+[data-skin="adwaita"] [data-adwaita-header="end"] {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+[data-skin="adwaita"] [data-adwaita-header="end"] { justify-content: flex-end; }
+[data-skin="adwaita"] [data-adwaita-header="title"] {
+  overflow: hidden;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+}
+[data-skin="adwaita"] [data-adwaita-header="title"] :is(h1, h2) {
+  font: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 0;
+}
+[data-skin="adwaita"] [data-ui="adwaita-window-title"] > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--adw-dim);
+  font-size: 11px;
+  font-weight: 400;
+}
+[data-skin="adwaita"] [data-adwaita-header="navigation"] {
+  grid-column: 1 / -1;
+  justify-self: center;
+  max-inline-size: 100%;
+}
+[data-skin="adwaita"] [data-ui="adwaita-headerbar"] [data-ui="button"] {
+  min-height: 34px;
+  min-width: 34px;
+  height: 34px;
+}
+[data-skin="adwaita"] [data-ui="adwaita-headerbar"] [data-ui="button"]:not([data-primary-action]):not([data-danger]) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--adw-text);
+}
+[data-skin="adwaita"] [data-ui="adwaita-headerbar"] [data-ui="button"]:not([data-primary-action]):hover,
+[data-skin="adwaita"] [data-ui="adwaita-headerbar"] [data-ui="button"][aria-expanded="true"] { background: var(--adw-hover); }
+[data-skin="adwaita"] [data-ui="adwaita-headerbar"] [data-ui="page-action-toolbar"] { gap: 3px; }
+
+[data-skin="adwaita"] [data-ui="adwaita-navigation"] { display: flex; padding: 6px; gap: 4px; }
+[data-skin="adwaita"] [data-ui="adwaita-navigation"] :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 6px;
+  min-height: 36px;
+  padding: 5px 9px;
+  color: var(--adw-text);
+  font-size: 13px;
+  text-decoration: none;
+  text-align: left;
+}
+[data-skin="adwaita"] [data-ui="adwaita-navigation"] :is(a, button):hover { background: var(--adw-hover); }
+[data-skin="adwaita"] [data-ui="adwaita-navigation"] :is(a[aria-current="page"], button[aria-pressed="true"]) { background: var(--adw-selected); font-weight: 700; }
+[data-skin="adwaita"] [data-ui="adwaita-navigation"][data-variant="sidebar"] { flex-direction: column; }
+[data-skin="adwaita"] [data-ui="adwaita-navigation"][data-variant="inline"] {
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--adw-hover);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+[data-skin="adwaita"] [data-ui="adwaita-navigation"][data-variant="inline"] a { white-space: nowrap; min-height: 30px; }
+[data-skin="adwaita"] .adwaita-navigation-icon { display: inline-flex; align-items: center; flex: 0 0 auto; }
+[data-skin="adwaita"] .adwaita-navigation-icon svg { width: 16px; height: 16px; }
+[data-skin="adwaita"] [data-ui="adwaita-navigation"][data-variant="bottom"] {
+  justify-content: center;
+  padding: 4px 4px max(4px, env(safe-area-inset-bottom));
+  background: var(--adw-header);
+  border-top: 1px solid var(--adw-border);
+}
+[data-skin="adwaita"] [data-ui="adwaita-navigation"][data-variant="bottom"] :is(a, button) {
+  flex: 1 1 0;
+  flex-direction: column;
+  text-align: center;
+  justify-content: center;
+  gap: 4px;
+  padding-inline: 3px;
+  min-height: 48px;
+  font-size: 11px;
+}
+[data-skin="adwaita"] [data-ui="adwaita-navigation"][data-variant="bottom"] .adwaita-navigation-icon svg { width: 19px; height: 19px; }
+
+[data-skin="adwaita"] [data-workspace-shell="adwaita"] { display: flex; flex-direction: row; }
+[data-skin="adwaita"] [data-workspace-area="adwaita-sidebar"] {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(186px, 19vw, 260px);
+  min-height: 0;
+  overflow: auto;
+  background: var(--adw-sidebar);
+  border-inline-end: 1px solid var(--adw-border);
+}
+[data-skin="adwaita"] [data-workspace-area="adwaita-sidebar"] > [data-ui="adwaita-headerbar"] { grid-template-columns: minmax(0, 1fr); background: transparent; }
+[data-skin="adwaita"] [data-workspace-area="adwaita-sidebar"] [data-adwaita-header="title"] { text-align: start; padding-inline: 8px; }
+[data-skin="adwaita"] [data-workspace-area="adwaita-sidebar"] [data-adwaita-header]:empty { display: none; }
+[data-skin="adwaita"] [data-ui="adwaita-searchbar"] {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--adw-border);
+  background: var(--adw-header);
+}
+[data-skin="adwaita"] [data-ui="adwaita-searchbar"] > * { max-width: 640px; margin-inline: auto; }
+[data-skin="adwaita"] [data-ui="adwaita-banner"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--adw-warning) 21%, var(--adw-header));
+  border-bottom: 1px solid var(--adw-border);
+  color: var(--adw-text);
+  font-weight: 600;
+  text-align: center;
+}
+[data-skin="adwaita"] [data-ui="adwaita-status-page"] {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: clamp(24px, 9vh, 85px) 20px;
+  text-align: center;
+}
+[data-skin="adwaita"] [data-adwaita-status-icon] { color: var(--adw-dim); }
+[data-skin="adwaita"] [data-adwaita-status-icon] svg { width: 52px; height: 52px; stroke-width: 1.5; }
+[data-skin="adwaita"] [data-ui="adwaita-status-page"] h2 { font-size: 22px; font-weight: 800; margin: 0; }
+[data-skin="adwaita"] [data-ui="adwaita-status-page"] p { max-width: 38ch; margin: 0; color: var(--adw-dim); }
+[data-skin="adwaita"] [data-adwaita-status-action] [data-ui="button"] { border-radius: 999px; padding-inline: 18px; }
+
+[data-skin="adwaita"] :is([data-ui="popover"], [data-ui="dropdown"], [data-ui="modal"], [data-ui="drawer"][data-placement="bottom"]) {
+  background: var(--adw-popover);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .23);
+  border: 1px solid var(--adw-border);
+}
+[data-skin="adwaita"] [data-ui="modal"] { border-radius: 15px; }
+[data-skin="adwaita"] [data-adwaita-alert-dialog] [data-ui="modal-title"] { font-size: 17px; font-weight: 800; text-align: center; }
+[data-skin="adwaita"] [data-adwaita-alert-dialog] [data-ui="modal-body"] { text-align: center; }
+[data-skin="adwaita"] [data-adwaita-alert-dialog] [data-ui="modal-footer"] { flex-wrap: nowrap; }
+[data-skin="adwaita"] [data-adwaita-alert-dialog] [data-ui="modal-footer"] [data-ui="button"] { flex: 1; background: var(--adw-hover); }
+[data-skin="adwaita"] [data-adwaita-alert-dialog] [data-ui="modal-footer"] [data-type="primary"] { background: var(--adw-accent-fill); color: #fff; }
+[data-skin="adwaita"] [data-adwaita-alert-dialog] [data-ui="modal-footer"] [data-danger] { background: var(--adw-destructive); color: #fff; }
+[data-skin="adwaita"] [data-ui="toast"] {
+  display: flex;
+  align-items: center;
+  max-width: min(91vw, 36rem);
+  border-radius: 999px;
+  background: #37373b;
+  color: #fff;
+  box-shadow: var(--adw-card-shadow);
+}
+[data-skin="adwaita"] [data-ui="toast"] [data-ui="button"] { color: #fff; }
+[data-skin="adwaita"] [data-adwaita-toast-actions] { display: flex; gap: 4px; }
+[data-skin="adwaita"] [data-ui="toasts"] { bottom: var(--adw-toast-inset, 0px); }
+
+[data-skin="adwaita"] :is([data-ui="adwaita-boxed-list"], [data-ui="directory-section"] > div, [data-ui="workspace-collection"]) {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: var(--adw-card);
+  border-radius: 12px;
+  border: 1px solid var(--adw-divider);
+  box-shadow: var(--adw-card-shadow);
+}
+[data-skin="adwaita"] [data-ui="directory-section"] { width: 100%; max-width: 720px; margin-inline: auto; }
+[data-skin="adwaita"] [data-ui="directory-heading"] { padding: 0 2px 6px; font-size: 14px; font-weight: 700; }
+[data-skin="adwaita"] :is([data-ui="directory-section"] > div, [data-ui="workspace-collection"]) > * + * {
+  border-top: 1px solid var(--adw-divider);
+}
+
+[data-skin="adwaita"] [data-ui="adwaita-preferences-page"] { width: 100%; max-width: 720px; margin-inline: auto; }
+[data-skin="adwaita"] [data-ui="adwaita-preferences-group"] { min-width: 0; }
+[data-skin="adwaita"] [data-ui="adwaita-preferences-group"] > h3 { font-weight: 700; font-size: 15px; padding-inline: 2px; margin: 0 0 8px; }
+[data-skin="adwaita"] [data-ui="adwaita-preferences-group"] > p { padding-inline: 2px; margin: 0 0 8px; color: var(--adw-dim); }
+[data-skin="adwaita"] [data-ui="adwaita-boxed-list"] > * + * { border-top: 1px solid var(--adw-divider); }
+[data-skin="adwaita"] [data-ui="preference-row"] {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, auto);
+  gap: 8px 12px;
+  min-height: 54px;
+  padding: 10px 12px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+}
+[data-skin="adwaita"] [data-ui="preference-row"] .preference-label { font-weight: 500; }
+[data-skin="adwaita"] [data-ui="preference-row"] .preference-help { color: var(--adw-dim); }
+[data-skin="adwaita"] [data-ui="preference-row"] .preference-editor { min-width: 0; justify-self: end; }
+[data-skin="adwaita"] [data-preference-kind="switch"] { grid-template-columns: minmax(0, 1fr) auto; }
+[data-skin="adwaita"] [data-preference-kind="switch"] [data-ui="switch"] { min-height: 24px; }
+[data-skin="adwaita"] [data-ui="adwaita-expander"] > summary { cursor: pointer; list-style: none; }
+[data-skin="adwaita"] [data-ui="adwaita-expander"] > summary:hover { background: var(--adw-hover); }
+[data-skin="adwaita"] [data-ui="adwaita-expander"] > summary svg { justify-self: end; }
+[data-skin="adwaita"] [data-ui="adwaita-expander"][open] > summary svg { rotate: 180deg; }
+[data-skin="adwaita"] [data-ui="adwaita-expander"] > .preference-editor { padding: 10px 12px; background: var(--adw-hover); }
+
+@media (max-width: 599px) {
+  [data-skin="adwaita"] [data-ui="adwaita-headerbar"] { gap: 3px; padding-inline: 5px; }
+  [data-skin="adwaita"] [data-ui="adwaita-headerbar"] [data-ui="button"] { min-height: 38px; min-width: 38px; }
+  [data-skin="adwaita"] [data-ui="adwaita-navigation"][data-variant="inline"] a { gap: 3px; padding-inline: 6px; }
+}
+[data-skin="adwaita"] [data-workspace-shell="adwaita"] > [hidden] { display: none; }
+[data-skin="adwaita"] [data-workspace-area="adwaita-stack"] { min-height: 0; overflow: auto; }

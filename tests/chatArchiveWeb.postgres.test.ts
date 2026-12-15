@@ -50,13 +50,174 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, id, id));
     const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db, archive, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now });
     const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { scopeId: scope.id }, chatId: chat.id, ...extra });
-    async function message(input: { chatId?: string; text: string; timestamp?: Date; waMsgId?: string; reply?: string }) {
+    async function message(input: { chatId?: string; text: string; timestamp?: Date; waMsgId?: string; reply?: string; fromMe?: boolean }) {
       const waMsgId = input.waMsgId ?? randomUUID();
-      const stored = await db.waMessage.create({ data: { runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, waMsgId, timestamp: input.timestamp ?? past, messageType: 'chat', ...(input.reply ? { reply: { create: { targetWaMsgId: input.reply, targetBodyText: 'UNAUTHORIZED QUOTE SNAPSHOT' } } } : {}) } });
-      return db.waMessageSearchDocument.create({ data: { waMessageId: stored.id, runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, timestamp: input.timestamp ?? past, messageType: 'chat', bodyText: input.text, searchText: input.text, bodyLength: input.text.length } });
+      const stored = await db.waMessage.create({ data: { runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, waMsgId, fromMe: input.fromMe ?? false, timestamp: input.timestamp ?? past, messageType: 'chat', ...(input.reply ? { reply: { create: { targetWaMsgId: input.reply, targetBodyText: 'UNAUTHORIZED QUOTE SNAPSHOT' } } } : {}) } });
+      return db.waMessageSearchDocument.create({ data: { waMessageId: stored.id, runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, fromMe: input.fromMe ?? false, timestamp: input.timestamp ?? past, messageType: 'chat', bodyText: input.text, searchText: input.text, bodyLength: input.text.length } });
     }
     return { id, actor, identity, scope, membership, group, chat, buffers, archive, service, request, message };
   }
+
+  it('paginates, searches and exports one authorized copy of a group message across overlapping bindings', async () => {
+    const serving = await fixture();
+    const observer = await fixture();
+    const chatId = serving.chat.chatId;
+    await db.waChat.create({ data: {
+      runtimeBindingId: observer.id, chatId, context: 'GROUP', displayName: 'Earlier copy'
+    } });
+    // The serving window comes from the scope's existing archive-link trigger.
+    await db.waChatArchiveScopeLink.create({ data: {
+      whatsAppAccountId: observer.id, runtimeBindingId: observer.id, chatId, scopeId: serving.scope.id,
+      provenance: 'fixture', evidenceKey: `overlap:${observer.id}`
+    } });
+    const service = new ChatArchiveWebService({
+      allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive',
+      db, archive: serving.archive, exporter: new ChatArchiveExportService(serving.archive, new ChatArchiveAccessService(db, serving.id, serving.id)),
+      whatsAppAccountId: serving.id, runtimeBindingId: serving.id, issuer, allowedScopeIds: [serving.scope.id],
+      externalAccess: async id => id === serving.scope.id,
+      memberReader: async (identities, unit) => new Set(unit === serving.scope.id && identities.includes(serving.identity.id) ? [chatId] : []),
+      now: () => now
+    });
+    const shared = 'DUPLICATE-STANZA';
+    const at = new Date('2020-06-05T00:00:00Z');
+    const preferred = await serving.message({ waMsgId: shared, timestamp: at, text: 'Recorded by serving bot' });
+    const duplicate = await observer.message({ chatId, waMsgId: shared, timestamp: at, text: 'Recorded by observer' });
+    await db.waMessageSearchDocument.update({ where: { id: duplicate.id }, data: { firstArchivedAt: new Date('2021-01-01') } });
+    await db.waMessageSearchDocument.update({ where: { id: preferred.id }, data: { firstArchivedAt: new Date('2022-01-01') } });
+    for (const [binding, document, filename] of [[serving, preferred, 'serving.jpg'], [observer, duplicate, 'observer.jpg']] as const) {
+      await db.waMessage.update({ where: { id: document.waMessageId }, data: { hasMedia: true } });
+      await db.waMessageMedia.create({ data: {
+        waMessageId: document.waMessageId, runtimeBindingId: binding.id, filename, mimeType: 'image/jpeg'
+      } });
+      const source = await db.waMessage.create({ data: {
+        runtimeBindingId: binding.id, chatId, waMsgId: 'REACTION-STANZA', timestamp: at, messageType: 'reaction'
+      } });
+      await db.waMessageReaction.create({ data: {
+        runtimeBindingId: binding.id, sourceWaMessageId: source.id, targetWaMsgId: shared,
+        reactorWid: binding === serving ? serving.identity.wid : `${serving.id}@lid`, emoji: '👍', reactedAt: at
+      } });
+    }
+    const older = await observer.message({ chatId, fromMe: true, text: 'Observer-only earlier message' });
+    const latest = await serving.message({ timestamp: new Date('2020-06-06'), fromMe: true, text: 'Latest reply', reply: shared });
+    for (const row of [preferred, duplicate, older, latest]) {
+      await db.waMessageSearchDocument.update({ where: { id: row.id }, data: { paginationTimestamp: row.timestamp } });
+    }
+    const read = (input: object) => service.read(serving.request(input));
+
+    await expect(read({ op: 'chats' })).resolves.toMatchObject({ body: { items: [
+      { id: serving.chat.id, messageCount: 3, lastMessage: { text: 'Latest reply' } }
+    ] } });
+    await expect(read({ op: 'chats', query: 'Recorded' })).resolves.toMatchObject({ body: { items: [
+      { id: serving.chat.id, messageCount: 1 }
+    ] } });
+    await expect(read({ op: 'messages', query: 'Recorded' })).resolves.toMatchObject({ body: { total: 1, items: [
+      { id: preferred.id, text: 'Recorded by serving bot' }
+    ] } });
+    const head = await read({ op: 'messages', pageSize: 1 });
+    expect(head).toMatchObject({ body: { total: 3, items: [{ id: latest.id, reply: { messageId: preferred.id, text: 'Recorded by serving bot' } }] } });
+    const headPage = chatArchiveWebMessagesSchema.parse((head as { body: unknown }).body);
+    const earlier = await read({ op: 'messages', pageSize: 1, cursor: headPage.pageInfo.nextCursor });
+    const secondPage = chatArchiveWebMessagesSchema.parse((earlier as { body: unknown }).body);
+    expect(secondPage.items.map(item => item.id)).toEqual([preferred.id]);
+    await expect(read({ op: 'messages', pageSize: 1, cursor: secondPage.pageInfo.nextCursor })).resolves
+      .toMatchObject({ body: { total: 3, items: [{ id: older.id }], pageInfo: { hasNextPage: false } } });
+    await expect(read({ op: 'messages', pageSize: 1, cursor: secondPage.pageInfo.previousCursor })).resolves
+      .toMatchObject({ body: { total: 3, items: [{ id: latest.id }] } });
+    await expect(read({ op: 'locate-message', messageId: duplicate.id, pageSize: 1 })).resolves
+      .toMatchObject({ body: { messageId: preferred.id, page: 2 } });
+    await expect(read({ op: 'locate-page', section: 'messages', page: 4, pageSize: 1 })).resolves
+      .toMatchObject({ body: { page: 3, pageCount: 3 } });
+    await expect(read({ op: 'locate-page', section: 'media', page: 2, pageSize: 1 })).resolves
+      .toMatchObject({ body: { page: 1, pageCount: 1 } });
+    await expect(read({ op: 'message', messageId: duplicate.id })).resolves
+      .toMatchObject({ body: { message: { id: preferred.id, text: 'Recorded by serving bot' } } });
+
+    const history = await read({ op: 'view', presentation: 'embedded', deferredMedia: true, includeMediaTotal: true });
+    const transcript = chatArchiveWebViewSchema.parse((history as { body: unknown }).body);
+    if (!('html' in transcript)) throw new Error('Expected a rendered transcript.');
+    expect(transcript).toMatchObject({ total: 3, mediaTotal: 1 });
+    expect(transcript.html).toContain('message-row outgoing');
+    expect(transcript.html.match(/data-archive-copy-text="Recorded by serving bot"/g)).toHaveLength(1);
+    for (const text of ['Observer-only earlier message', 'Latest reply']) {
+      expect(transcript.html.match(new RegExp(`data-archive-copy-text="${text}"`, 'g'))).toHaveLength(1);
+    }
+    expect(transcript.html.match(/class="reaction-event-lead"/g)).toHaveLength(1);
+    expect(transcript.html.match(/class="reaction"/g)).toHaveLength(1);
+    expect(transcript.html).not.toContain('Recorded by observer');
+    const media = await read({ op: 'media-view', presentation: 'embedded' });
+    expect(media).toMatchObject({ body: { total: 1, html: expect.stringContaining('serving.jpg') } });
+    const document = await read({ op: 'export', format: 'html' });
+    expect(document.kind).toBe('binary');
+    if (document.kind !== 'binary') throw new Error('Expected an HTML export.');
+    expect(document.buffer.toString()).not.toContain('Recorded by observer');
+    expect(document.buffer.toString()).toContain('Recorded by serving bot');
+    expect(await db.waMessage.count({ where: { chatId, waMsgId: shared } })).toBe(2);
+
+    const laterObserver = await fixture();
+    await db.waChat.create({ data: {
+      runtimeBindingId: laterObserver.id, chatId, context: 'GROUP', displayName: 'Later copy'
+    } });
+    await db.waChatArchiveScopeLink.create({ data: {
+      whatsAppAccountId: laterObserver.id, runtimeBindingId: laterObserver.id, chatId, scopeId: serving.scope.id,
+      provenance: 'fixture', evidenceKey: `overlap:${laterObserver.id}`
+    } });
+    const laterCopy = await laterObserver.message({ chatId, waMsgId: shared, timestamp: at, text: 'Recorded by later observer' });
+    await db.waMessageSearchDocument.update({ where: { id: laterCopy.id }, data: { firstArchivedAt: new Date('2021-02-01') } });
+    const oldSnapshot = await read({ op: 'view', snapshot: '2021-07-01T00:00:00.000Z' });
+    expect(oldSnapshot).toMatchObject({ body: { total: 1, html: expect.stringContaining('Recorded by observer') } });
+
+    // A suppression on one binding must also cover the observer's copy and its quotes.
+    const sensitiveId = `false_${chatId}_SUPPRESSEDSTANZA`;
+    await observer.message({ chatId, waMsgId: sensitiveId, text: 'Rare suppression marker' });
+    await observer.message({ chatId, reply: sensitiveId, text: 'Rare suppression marker in quote' });
+    await db.sensitiveMessageSuppression.create({ data: {
+      runtimeBindingId: serving.id, providerMessageId: 'SUPPRESSEDSTANZA', purpose: 'fixture'
+    } });
+    await expect(read({ op: 'messages', query: 'Rare suppression marker' })).resolves
+      .toMatchObject({ body: { total: 0, items: [] } });
+
+    // The sending bot's copy wins even when the serving bot recorded the same stanza first.
+    const stanza = '3EB0E84936535CF1209575';
+    const participant = '219606660714619@lid';
+    const outgoingId = `true_${chatId}_${stanza}_${participant}`;
+    const incomingId = `false_${chatId}_${stanza}_${participant}`;
+    const botSentAt = new Date('2020-06-07T00:00:00Z');
+    const incoming = await serving.message({ waMsgId: incomingId, timestamp: botSentAt, text: 'Observed bot send' });
+    await db.waIdentity.update({ where: { id: observer.identity.id }, data: { displayName: 'Sending bot' } });
+    const outgoing = await observer.message({ chatId, waMsgId: outgoingId, fromMe: true, timestamp: botSentAt, text: 'Original bot send' });
+    const variant = await laterObserver.message({
+      chatId, waMsgId: `false_${chatId}_${stanza}_219606660714619:75@lid`, timestamp: botSentAt, text: 'Device alias copy'
+    });
+    const reply = await serving.message({ text: 'Reply to bot send', reply: incomingId });
+    const reactionAt = new Date('2020-06-08T00:00:00Z');
+    const reaction = await db.waMessage.create({ data: {
+      runtimeBindingId: serving.id, chatId, waMsgId: `true_${chatId}_BOTREACTION_${participant}`,
+      timestamp: reactionAt, messageType: 'reaction'
+    } });
+    await db.waMessageReaction.create({ data: {
+      runtimeBindingId: serving.id, sourceWaMessageId: reaction.id, targetWaMsgId: incomingId,
+      reactorWid: serving.identity.wid, emoji: '💚', reactedAt: reactionAt
+    } });
+
+    await expect(read({ op: 'messages' })).resolves.toMatchObject({ body: { total: 5, items: expect.arrayContaining([
+      { id: reply.id, reply: expect.objectContaining({ messageId: outgoing.id, text: 'Original bot send' }) },
+      { id: outgoing.id, fromMe: true, author: { name: 'Sending bot' }, text: 'Original bot send' },
+      { id: older.id, fromMe: true }, { id: latest.id, fromMe: true }
+    ].map(fields => expect.objectContaining(fields))) } });
+    for (const id of [incoming.id, variant.id]) {
+      await expect(read({ op: 'locate-message', messageId: id })).resolves.toMatchObject({ body: { messageId: outgoing.id } });
+    }
+    await expect(read({ op: 'messages', query: 'bot send' })).resolves.toMatchObject({ body: { total: 2 } });
+    const update = await read({ op: 'view', presentation: 'embedded', deferredMedia: true, since: reactionAt.toISOString(),
+      until: '2020-06-09T00:00:00Z', includeTimelineEvents: true });
+    const updatedTranscript = chatArchiveWebViewSchema.parse((update as { body: unknown }).body);
+    if (!('html' in updatedTranscript)) throw new Error('Expected the refreshed transcript.');
+    expect(updatedTranscript.total).toBe(1);
+    expect(updatedTranscript.html.match(/class="reaction-event-lead"/g)).toHaveLength(1);
+    expect(updatedTranscript.html).toContain(`data-archive-reaction-target="${outgoing.id}"`);
+    const sendMarkup = updatedTranscript.html.split('data-archive-copy-text="Original bot send"')[1];
+    expect(sendMarkup?.split('</article>')[0]).toContain('message-row outgoing');
+  });
 
   it('uses central membership while preserving local scope, private ownership and identity boundaries', async () => {
     const f = await fixture();

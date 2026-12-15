@@ -65,8 +65,11 @@ const CENTRAL_REQUEST_HEADERS = new Set([
   'origin',
   TOPOMARE_CSRF_HEADER
 ]);
-const CENTRAL_ROUTE_METHODS = new Map<string, 'GET' | 'POST'>([
+const CENTRAL_ROUTE_METHODS = new Map<string, 'GET' | 'POST' | 'PATCH'>([
   ['/v1/integrations/operator-console/session', 'GET'],
+  ['/v1/auth/appearance', 'GET'],
+  ['/v1/auth/appearance/phone', 'PATCH'],
+  ['/v1/auth/appearance/desktop', 'PATCH'],
   ['/v1/auth/login', 'GET'],
   ['/v1/auth/callback', 'GET'],
   ['/v1/auth/logout', 'POST'],
@@ -88,6 +91,7 @@ export function createOperatorConsoleCentralFetch(
     const target = new URL(inputRequest?.url ?? String(input));
     const method = (init?.method ?? inputRequest?.method ?? 'GET').toUpperCase();
     const expectedMethod = CENTRAL_ROUTE_METHODS.get(target.pathname);
+    const appearance = target.pathname === '/v1/auth/appearance' || expectedMethod === 'PATCH';
     if (
       target.origin !== TOPOMARE_BROWSER_CONTROL_ORIGIN ||
       target.username ||
@@ -96,29 +100,32 @@ export function createOperatorConsoleCentralFetch(
       expectedMethod === undefined ||
       method !== expectedMethod ||
       ((target.pathname === '/v1/integrations/operator-console/session' ||
-        target.pathname === '/v1/auth/logout' || target.pathname === '/v1/auth/logout/workspace' || target.pathname === '/v1/auth/hub') && target.search)
+        target.pathname === '/v1/auth/logout' || target.pathname === '/v1/auth/logout/workspace' || target.pathname === '/v1/auth/hub' || appearance) && target.search)
     ) {
       throw new Error(
         `Refusing a request outside the Central browser-control contract rooted at ${OPERATOR_CONSOLE_SESSION_URL}.`
       );
     }
-    if (
-      (inputRequest !== null && inputRequest.body !== null) ||
-      (init?.body !== undefined && init.body !== null)
-    ) {
-      throw new Error('Central browser-control requests must not carry a request body.');
+    const body = method === 'PATCH' && typeof init?.body === 'string' ? init.body : undefined;
+    if ((inputRequest !== null && inputRequest.body !== null) ||
+        (method === 'PATCH' ? !body || Buffer.byteLength(body) > 512 : init?.body != null)) {
+      throw new Error('Invalid Central browser-control request body.');
     }
 
     const headers = new Headers(inputRequest?.headers);
     new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
     const requestHeaders: Record<string, string> = {};
     headers.forEach((value, name) => {
-      if (!CENTRAL_REQUEST_HEADERS.has(name)) {
+      const appearanceHeader = appearance && (name === 'x-topomare-appearance-proxy' || (method === 'PATCH' && name === 'content-type'));
+      if (!CENTRAL_REQUEST_HEADERS.has(name) && !appearanceHeader) {
         throw new Error(`Refusing unsupported Central request header ${name}.`);
       }
       requestHeaders[name] = value;
     });
 
+    if (body && requestHeaders['content-type'] !== 'application/json') throw new Error('Central appearance requires JSON.');
+    if (body) requestHeaders['content-length'] = String(Buffer.byteLength(body));
+    if (appearance && !requestHeaders['x-topomare-appearance-proxy']) throw new Error('Central appearance proxy credential is required.');
     return new Promise<Response>((resolve, reject) => {
       let settled = false;
       const fail = (error: unknown) => {
@@ -179,7 +186,7 @@ export function createOperatorConsoleCentralFetch(
         });
       });
       request.once('error', fail);
-      request.end();
+      request.end(body);
     });
   }) as typeof fetch;
 }

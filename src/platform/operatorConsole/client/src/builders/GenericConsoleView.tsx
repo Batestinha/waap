@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { ItemDetails } from '../components/ItemDetails';
 import { CollectionPreview } from '../components/CollectionPreview';
-import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from '@m3/ui';
+import { Alert, App, Button, Checkbox, Empty, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, SkinLabel, Space, Switch, Table, Typography } from '@m3/ui';
 import { RefreshCw } from 'lucide-react';
 import {
   consoleViewActionNotice,
@@ -42,8 +43,9 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
     ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...(context.target && context.targetId ? { target: context.target, targetId: context.targetId, consoleTool: context.consoleTool, contextKey: context.contextKey, memberWid: context.memberWid } : {}), runtimeBindingId: context.runtimeBindingId })
     : null;
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
-  return <ReadPanel.Provider value={setQuery}><Card size="small" title={props.control.descriptor.label}
-    extra={<Button size="small" aria-label="Refresh" icon={<RefreshCw size={14} />} onClick={state.reload}>Refresh</Button>}>
+  return <ReadPanel.Provider value={setQuery}><section className="m-section view-panel" aria-label={props.control.descriptor.label}>
+    <div className="m-section-header"><div className="m-section-heading"><h3 className="m-section-title"><SkinLabel>{props.control.descriptor.label}</SkinLabel></h3></div>
+      <div className="m-section-actions"><Button size="small" type="text" aria-label="Refresh" title="Refresh" icon={<RefreshCw size={16} />} onClick={state.reload} /></div></div>
     <AsyncBoundary state={state}>{(raw) => {
       const parsed = parseConsoleView(raw, Object.keys(endpoints));
       if (!parsed.ok) return <Alert type="error" showIcon message="This panel sent a view the console cannot show" description={parsed.reason} />;
@@ -56,7 +58,7 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
       });
       return <ConsoleViewBody view={{ ...parsed.view, blocks }} endpoints={endpoints} context={context} onDone={() => { state.reload(); props.onChanged(); }} />;
     }}</AsyncBoundary>
-  </Card></ReadPanel.Provider>;
+  </section></ReadPanel.Provider>;
 }
 
 function ConsoleViewBody(props: { view: ConsoleView; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
@@ -73,10 +75,11 @@ function ViewBlock(props: { block: ConsoleViewBlock; endpoints: Record<string, s
     case 'heading': return <Typography.Title level={5} style={{ margin: 0 }}>{block.text}</Typography.Title>;
     case 'text': { const type = textType(block.tone); return <Typography.Paragraph {...(type ? { type } : {})} style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{block.text}</Typography.Paragraph>; }
     case 'alert': return <Alert type={block.tone} showIcon message={block.title} {...(block.text ? { description: block.text } : {})} />;
-    case 'stats': return <Descriptions size="small" column={{ xs: 1, sm: 2, md: 3 }} items={block.items.map((item, index) => ({
-      key: String(index), label: item.label,
-      children: item.tone && item.tone !== 'default' && item.tone !== 'muted' ? <Tag color={tagColor(item.tone)}>{String(item.value)}</Tag> : String(item.value)
-    }))} />;
+    case 'stats': return <div className="view-stats">{block.items.map((item, index) =>
+      <div key={index} className="view-stat" data-tone={item.tone ?? 'default'}>
+        <span className="view-stat-value">{typeof item.value === 'number' ? item.value.toLocaleString() : item.value}</span>
+        <span className="view-stat-label">{item.label}</span>
+      </div>)}</div>;
     case 'table': return <ViewTable block={block} endpoints={props.endpoints} context={props.context} onDone={props.onDone} />;
     case 'form': return <ViewForm endpoints={props.endpoints} context={props.context} onDone={props.onDone} block={block} />;
     case 'actions': return <Space wrap>{block.items.map((action, index) => <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} />)}</Space>;
@@ -91,53 +94,68 @@ export function tableFits(width: number, columns: number, withActions: boolean):
 
 const CARD_PAGE = 20;
 
-/** A table where it fits; otherwise each row becomes a card of label/value pairs with its buttons below. */
+/**
+ * A plugin's rows (USER 12-14: not records). By default a list: each item is a line with its name, the one or two
+ * facts that say what it is, and its main action; the other columns and actions are under "Details". A table is an
+ * explicit comparison view on wide screens, for when the operator compares rows.
+ */
 function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
   const [search, setSearch] = useState('');
+  const [compare, setCompare] = useState(false);
   const needle = search.trim().toLocaleLowerCase();
   const block = !needle ? props.block : { ...props.block, rows: props.block.rows.filter(row =>
     [row.id, ...Object.values(row.cells)].some(value => String(value ?? '').toLocaleLowerCase().includes(needle))) };
   const phone = useIsPhone();
-  const holder = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const element = holder.current;
-    if (!element) return undefined;
-    const measure = () => setWidth(element.clientWidth);
-    measure();
-    if (typeof ResizeObserver !== 'function') return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
   const withActions = block.rows.some((row) => row.actions?.length);
-  const cards = phone || (width > 0 && !tableFits(width, block.columns.length, withActions));
-  const buttons = (row: typeof block.rows[number]) => (row.actions ?? []).map((action, index) =>
+  const buttons = (actions: ConsoleViewAction[]) => actions.map((action, index) =>
     <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />);
   const empty = <Empty description={block.emptyText ?? 'Nothing here yet.'} />;
-  return <div ref={holder} className="full-width"><Space direction="vertical" className="full-width">
-    {props.block.rows.length > 8 || search ? <Input.Search allowClear aria-label="Search results" placeholder="Search results"
-      value={search} onChange={event => setSearch(event.target.value)} /> : null}
-    {!block.rows.length ? empty : cards ? (
-      <CollectionPreview key={needle} rows={block.rows} label="results" previewSize={8} pageSize={CARD_PAGE}>
-        {rows => <Space direction="vertical" className="full-width">{rows.map((row) => <Card key={row.id} size="small">
-          <Descriptions size="small" column={width >= 560 ? 2 : 1} items={block.columns.map((column) => {
-            const value = cellText(row.cells[column.key]);
-            // Short values such as times never break in the middle; long ones wrap inside the card.
-            return { key: column.key, label: column.label, children: <span style={value.length <= 24 ? { whiteSpace: 'nowrap' } : { overflowWrap: 'anywhere' }}>{value}</span> };
-          })} />
-          {row.actions?.length ? <Space wrap style={{ marginTop: 8 }}>{buttons(row)}</Space> : null}
-        </Card>)}</Space>}
-      </CollectionPreview>
-    ) : <Table size="small" rowKey="id" pagination={block.rows.length > CARD_PAGE ? { pageSize: CARD_PAGE } : false} scroll={{ x: true }}
+  const canCompare = !phone && props.block.columns.length >= 3 && props.block.rows.length >= 2;
+  const [titleColumn, ...rest] = block.columns;
+  const summary = rest.slice(0, 2);
+  const more = rest.slice(2);
+  const fact = (column: { key: string; label: string }, value: ConsoleViewCell | undefined) =>
+    typeof value === 'string' && value.trim() && value.length > 3 ? value : `${column.label} ${cellText(value)}`;
+  return <div className="view-items-holder">
+    {props.block.rows.length > 8 || search || canCompare ? <div className="view-items-tools">
+      {props.block.rows.length > 8 || search ? <Input.Search allowClear aria-label="Search results" placeholder="Search"
+        value={search} onChange={event => setSearch(event.target.value)} /> : null}
+      {canCompare ? <Segmented size="small" aria-label="Show as" value={compare ? 'compare' : 'list'} onChange={value => setCompare(value === 'compare')}
+        options={[{ value: 'list', label: 'List' }, { value: 'compare', label: 'Compare' }]} /> : null}
+    </div> : null}
+    {!block.rows.length ? empty : compare && canCompare ? <Table size="small" rowKey="id" pagination={block.rows.length > CARD_PAGE ? { pageSize: CARD_PAGE } : false} scroll={{ x: true }}
       locale={{ emptyText: empty }} dataSource={block.rows}
       columns={[
-        ...block.columns.map((column) => ({ key: column.key, title: <span style={{ whiteSpace: 'nowrap' }}>{column.label}</span>,
+        ...block.columns.map((column) => ({ key: column.key, title: <span style={{ whiteSpace: 'nowrap' }}>{column.label}</span>, sorter: (a: typeof block.rows[number], b: typeof block.rows[number]) =>
+          String(a.cells[column.key] ?? '').localeCompare(String(b.cells[column.key] ?? ''), undefined, { numeric: true }),
           render: (_: unknown, row: typeof block.rows[number]) => cellText(row.cells[column.key]) })),
-        ...(withActions ? [{ key: '__actions', title: '', render: (_: unknown, row: typeof block.rows[number]) => <Space wrap>{buttons(row)}</Space> }] : [])
-      ]} />}
+        ...(withActions ? [{ key: '__actions', title: '', render: (_: unknown, row: typeof block.rows[number]) => <Space wrap>{buttons(row.actions ?? [])}</Space> }] : [])
+      ]} />
+    : <CollectionPreview key={needle} rows={block.rows} label="items" previewSize={12} pageSize={CARD_PAGE}>
+      {rows => <ul className="view-items">{rows.map((row) => {
+        const [main, ...others] = row.actions ?? [];
+        const hidden = more.filter(column => row.cells[column.key] !== null && row.cells[column.key] !== undefined && row.cells[column.key] !== '');
+        const title = titleColumn ? cellText(row.cells[titleColumn.key]) : row.id;
+        const line = <div className="view-item-line">
+            <div className="view-item-copy">
+              <span className="view-item-title">{title}</span>
+              {summary.length ? <span className="view-item-facts">{summary.filter(column => row.cells[column.key] !== null && row.cells[column.key] !== undefined && row.cells[column.key] !== '')
+                .map(column => fact(column, row.cells[column.key])).join(' · ')}</span> : null}
+            </div>
+            {main ? <div className="view-item-action">{buttons([main])}</div> : null}
+          </div>;
+        return <li key={row.id} className="view-item">
+          {hidden.length || others.length ? <ItemDetails title={title}
+            label={others.length ? 'Details and actions' : 'Details'}
+            details={<>
+              {hidden.length ? <dl>{hidden.map(column => <div key={column.key}><dt>{column.label}</dt><dd>{cellText(row.cells[column.key])}</dd></div>)}</dl> : null}
+              {others.length ? <Space wrap>{buttons(others)}</Space> : null}
+            </>}>{line}</ItemDetails> : line}
+        </li>;
+      })}</ul>}
+    </CollectionPreview>}
     {block.truncated ? <Typography.Text type="secondary">Only the first {block.rows.length} rows are shown.</Typography.Text> : null}
-  </Space></div>;
+  </div>;
 }
 
 function ViewForm(props: { block: Extract<ConsoleViewBlock, { type: 'form' }>; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
@@ -350,6 +368,4 @@ function textType(tone: ConsoleViewTone | undefined): 'secondary' | 'success' | 
   return undefined;
 }
 
-function tagColor(tone: ConsoleViewTone): string {
-  return tone === 'success' ? 'green' : tone === 'warning' ? 'orange' : tone === 'error' ? 'red' : 'blue';
-}
+

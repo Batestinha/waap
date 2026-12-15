@@ -1,13 +1,16 @@
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
+import { PageChrome } from '../../components/PageSearch';
 import { PluginAttribution, PluginContribution } from '../../components/PluginContribution';
 import { pluginPageOwner } from '../../app/pluginPageOwner';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, Empty, Select, Space, Tabs, Typography } from '@m3/ui';
+import { Alert, Button, Empty, Modal, Select, SkinLabel, Space, Tabs, Typography } from '@m3/ui';
 import { Navigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { withQueryParams } from '../../api/client';
 import { OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
+import { EntityRow, Section, SettingRow } from '../../components/modern';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import type { ControlValueResponse, OperatorConsolePageDescriptor } from '../../types';
@@ -156,7 +159,9 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
 }
 
 export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
+  const statusBar = useHeaderSlot('status');
   const [params, setParams] = useSearchParams();
+  const [profilePickerOpen, setProfilePickerOpen] = useState(false);
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null,
     props.refreshKey, props.onAuthLost);
@@ -170,17 +175,28 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   if (!runtimeBindingId) return <Empty description="Choose an account with a linked runtime to view its queues." />;
   if (scopes.error) return <Alert type="error" showIcon message="Unable to load Bot Profiles" description={scopes.error} />;
   if (scopes.data && !choices.length) return <Empty description="This account has no Bot Profiles." />;
-  return <Space direction="vertical" className="full-width">
+  return <div className="m-page m-page-narrow work-queues">
     {requestedScope && scopeId && requestedScope !== scopeId && <Alert showIcon type="warning"
       message={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
-    <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile"
-      options={choices.map(row => ({ value: stringValue(row.id), label: stringValue(row.name) }))}
-      onChange={(id: string) => { const next = new URLSearchParams(params); next.set('scopeId', id); setParams(next); }} />
+    <PageChrome actions={<Button type="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
+      <SkinLabel>Bot Profile</SkinLabel>
+    </Button>} />
+    {profilePickerOpen && <Modal title="Choose a Bot Profile" open footer={null} onCancel={() => setProfilePickerOpen(false)}>
+      <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile"
+        options={choices.map(row => ({ value: stringValue(row.id), label: stringValue(row.name) }))}
+        onChange={(id: string) => {
+          const next = new URLSearchParams(params);
+          next.set('scopeId', id);
+          setParams(next);
+          setProfilePickerOpen(false);
+        }} />
+    </Modal>}
+    {statusBar && scopeId && <PageStatus>{stringValue(choices.find(row => row.id === scopeId)?.name)} · {queues.length} work queues</PageStatus>}
     {profile.error ? <Alert type="error" showIcon message="Unable to load this profile’s queues" description={profile.error} /> : null}
     {queues.map(({page, queue}) => <WorkQueue key={page.id + stringValue(queue.id)} {...props} tool={page}
       scopeId={scopeId} runtimeBindingId={runtimeBindingId} label={stringValue(queue.label)} operation={stringValue(queue.stateOperation)} />)}
     {profile.data && !queues.length ? <Empty description="No enabled plugin declares a work queue in this profile." /> : null}
-  </Space>;
+  </div>;
 }
 
 function WorkQueue(props: RoutedPageProps & { tool: OperatorConsolePageDescriptor; scopeId: string; runtimeBindingId: string; label: string; operation: string }) {
@@ -190,13 +206,24 @@ function WorkQueue(props: RoutedPageProps & { tool: OperatorConsolePageDescripto
     withQueryParams(`/api/v1/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(props.scopeId)}/operations/${encodeURIComponent(props.operation)}`, { runtimeBindingId: props.runtimeBindingId }),
     props.refreshKey, props.onAuthLost);
   const owner = pluginPageOwner(props.manifest, props.tool);
-  const queue = <AsyncBoundary state={state}>{data => {
+  return <AsyncBoundary state={state}>{data => {
     const items = asArray(data.items).map(asRecord).filter(item => typeof item.id === 'string' && typeof item.label === 'string' && typeof item.targetId === 'string'
       && asArray(props.tool.rendererOptions?.targets).includes(item.target));
-    return items.length ? <ul>{items.map(item => <li key={stringValue(item.id)}><Link to={withQueryParams(props.tool.path, {
-      scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId, target: stringValue(item.target), targetId: stringValue(item.targetId),
-      returnTo: location.pathname + location.search })}>{stringValue(item.label)}</Link></li>)}</ul> : <Typography.Text type="secondary">No pending work</Typography.Text>;
+    if (!items.length) return <details className="work-queue-quiet">
+      <summary><SkinLabel>{props.label}</SkinLabel> · No pending work</summary>
+      {owner ? <Typography.Text type="secondary">From {owner}</Typography.Text> : null}
+    </details>;
+    const itemRow = (item: ReturnType<typeof asRecord>) => <EntityRow key={stringValue(item.id)} title={stringValue(item.label)}
+      to={withQueryParams(props.tool.path, {
+        scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId, target: stringValue(item.target), targetId: stringValue(item.targetId),
+        returnTo: location.pathname + location.search
+      })} />;
+    return <Section title={props.label} description={`${items.length} waiting${owner ? ` · From ${owner}` : ''}`} flush>
+      <div className="m-list work-queue-items">{itemRow(items[0]!)}</div>
+      {items.length > 1 ? <details>
+        <summary><SkinLabel>More pending work</SkinLabel> ({items.length - 1})</summary>
+        <div className="m-list work-queue-items">{items.slice(1).map(itemRow)}</div>
+      </details> : null}
+    </Section>;
   }}</AsyncBoundary>;
-  return owner ? <PluginContribution name={owner} title={props.label}>{queue}</PluginContribution>
-    : <section><Typography.Title level={5}>{props.label}</Typography.Title>{queue}</section>;
 }

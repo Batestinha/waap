@@ -1,13 +1,16 @@
-import { Alert, Button, Input, Space, Typography } from '@m3/ui';
-import { Cable, ChevronRight, Monitor, Phone, Smartphone } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
+import { PageSearch } from '../../components/PageSearch';
+import { PageActions } from '../../components/PageActions';
+import { Alert, Button, ListSearch, ListSection, Space, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
+import { Cable, ChevronRight, Monitor, Phone, Plus, Smartphone } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { accountNavigationParams } from '../../app/accountSelection';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { withQueryParams } from '../../api/client';
 import { AccountAvatar } from '../../components/AccountAvatar';
-import { EmptyState, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
+import { EmptyState, EntityRow, RowIcon, Section, formatWhen, type Tone } from '../../components/modern';
 import { appName, slotState, type SlotView } from '../primaryDevice/primaryDeviceModel';
 import { accountReadiness, type WhatsAppAccountGroup } from './accountModel';
 
@@ -70,13 +73,69 @@ function numberStage(account: WhatsAppAccountGroup, inventory: NumberInventory |
   return { label: account.whatsAppAccountPhoneNumber ? 'External number' : 'Number pending', tone: 'neutral' };
 }
 
+function AccountDirectoryItem(props: {
+  account: WhatsAppAccountGroup;
+  path: string;
+  activeTab?: DeviceTab | undefined;
+  linkedDevice?: LinkedDevice | undefined;
+  selected?: boolean | undefined;
+}) {
+  const { account, path } = props;
+  const link = useRef<HTMLAnchorElement>(null);
+  const wasSelected = useRef(props.selected);
+  useEffect(() => {
+    if (wasSelected.current && !props.selected && window.matchMedia('(width < 840px)').matches) {
+      link.current?.focus();
+    }
+    wasSelected.current = props.selected;
+  }, [props.selected]);
+  const bot = botLinkStage(account);
+  const number = account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber;
+  const phone = number !== account.displayLabel ? number : null;
+  return <EntityRow
+    linkRef={link} selected={props.selected}
+    to={lifecycleDestination(path, account, props.activeTab, props.linkedDevice)}
+    title={account.displayLabel}
+    leading={<AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={36} />}
+    subtitle={[phone, `Bot · ${bot.label}`].filter(Boolean).join(' · ')}
+    tone={bot.tone === 'warning' || bot.tone === 'critical' ? bot.tone : undefined}
+    trailing={<ChevronRight size={16} aria-hidden="true" />}
+  />;
+}
+
+function AccountConnections(props: {
+  account: WhatsAppAccountGroup; path: string; numbers: NumberInventory | null; phone: PhoneInventory | null;
+  numbersFailed: boolean; phoneFailed: boolean;
+}) {
+  const { account, path } = props;
+  const number = account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber;
+  const connections = [
+    { title: 'Telephony', Icon: Phone, stage: numberStage(account, props.numbers, props.numbersFailed),
+      context: number, to: lifecycleDestination(path, account, 'telephony') },
+    { title: 'Primary device', Icon: Smartphone, stage: phoneStage(account.whatsAppAccountId, props.phone, props.phoneFailed),
+      to: lifecycleDestination(path, account, 'primary') },
+    { title: 'Bot connection', Icon: Cable, stage: botLinkStage(account), to: lifecycleDestination(path, account, 'linked', 'bot') },
+    { title: 'WhatsApp Web viewer', Icon: Monitor, stage: viewerLinkStage(account), to: lifecycleDestination(path, account, 'linked', 'web') }
+  ];
+  return <div className="m-list account-connections">{connections.map(({ title, Icon, stage, context, to }) =>
+    <EntityRow key={title} to={to} title={title}
+      leading={<RowIcon tone={stage.tone}><Icon size={18} aria-hidden="true" /></RowIcon>}
+      subtitle={[stage.label, context, stage.detail].filter(Boolean).join(' · ')}
+      trailing={<ChevronRight size={16} aria-hidden="true" />} />
+  )}</div>;
+}
+
 export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshKey' | 'onAuthLost'> & {
-  accounts: WhatsAppAccountGroup[]; named?: boolean; connect?: string | null;
+  accounts: WhatsAppAccountGroup[]; activeTab?: DeviceTab | undefined; linkedDevice?: LinkedDevice | undefined;
+  named?: boolean; compact?: boolean | undefined; selectedId?: string | undefined; connect?: string | null;
   onConnect?: (number: string) => ReactNode; onCloseConnect?: () => void;
 }) {
   const { page, refreshKey, onAuthLost } = props;
-  const numbers = useOptionalPageData<NumberInventory>('/api/v1/dovecote/inventory', refreshKey, onAuthLost);
-  const phone = useOptionalPageData<PhoneInventory>('/api/v1/primary-device/inventory', refreshKey, onAuthLost);
+  const { skin } = useSkin();
+  const desktop = Boolean(useHeaderSlot('search'));
+  const statusBar = useHeaderSlot('status');
+  const numbers = useOptionalPageData<NumberInventory>(props.compact ? null : '/api/v1/dovecote/inventory', refreshKey, onAuthLost);
+  const phone = useOptionalPageData<PhoneInventory>(props.compact ? null : '/api/v1/primary-device/inventory', refreshKey, onAuthLost);
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const term = query.trim().toLowerCase();
@@ -86,36 +145,30 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
   const chosen = available.find(number => number.id === props.connect);
   const pool = !props.named && !phone.error && phone.data?.available ? phone.data.slots ?? [] : [];
   const free = pool.filter(slot => slot.takesAccount).length;
+  const selected = props.named ? props.accounts[0] : undefined;
+  const directoryRows = (accounts: WhatsAppAccountGroup[]) => accounts.map(account =>
+    <AccountDirectoryItem key={account.id} account={account} path={page.path} activeTab={props.activeTab} linkedDevice={props.linkedDevice} selected={props.selectedId === account.id} />);
+  const withRuntime = skin === 'breeze' ? visible.filter(account => account.runtimeCount > 0) : [];
+  const withoutRuntime = skin === 'breeze' ? visible.filter(account => account.runtimeCount === 0) : [];
   return <>
-    <Section title={props.named ? 'Account lifecycle' : 'Accounts'} actions={props.named ? undefined :
-      <Button type="primary" onClick={() => navigate(withQueryParams(page.path, { connect: 'external' }))}>Connect account</Button>}>
-      {!props.named && props.accounts.length > 1 ? <Input.Search allowClear aria-label="Find an account" placeholder="Find an account by name or number"
-        value={query} onChange={event => setQuery(event.target.value)} /> : null}
+    {!props.named && (!props.compact || desktop) && <PageActions primary={{ id: 'connect-account', label: 'Connect account', icon: <Plus size={18} />,
+      run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
+    {!props.named && statusBar && <PageStatus>{props.accounts.length} {props.accounts.length === 1 ? 'account' : 'accounts'}</PageStatus>}
+    <Section flush title={props.named ? 'Connections' : desktop ? undefined : 'Accounts'}>
+      {!props.named && props.accounts.length > 1 ? desktop || skin === 'adwaita'
+        ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} />
+        : <ListSearch aria-label="Find an account" placeholder={skin === 'm3' ? 'Search in accounts' : 'Find an account by name or number'}
+          value={query} onChange={event => setQuery(event.target.value)} /> : null}
       {numbers.error ? <Alert type="warning" message="Number inventory unavailable" description={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
       {phone.error ? <Alert type="warning" message="Primary device inventory unavailable" description={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
-      <div className="account-lifecycle-list">{visible.map(account => {
-        const stages = [
-          { title: 'Telephony', Icon: Phone, stage: numberStage(account, numbers.data, Boolean(numbers.error)), path: lifecycleDestination(page.path, account, 'telephony') },
-          { title: 'Primary device', Icon: Smartphone, stage: phoneStage(account.whatsAppAccountId, phone.data, Boolean(phone.error)), path: lifecycleDestination(page.path, account, 'primary') },
-          { title: 'Bot connection', engine: 'whatsmeow', Icon: Cable, stage: botLinkStage(account), path: lifecycleDestination(page.path, account, 'linked', 'bot') },
-          { title: 'WhatsApp Web viewer', engine: 'Chromium', Icon: Monitor, stage: viewerLinkStage(account), path: lifecycleDestination(page.path, account, 'linked', 'web') }
-        ];
-        return <article className="account-lifecycle" aria-label={account.displayLabel} key={account.id}>
-          {!props.named && <Link className="account-lifecycle-name" to={lifecycleDestination(page.path, account)}>
-            <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={34} />
-            <strong>{account.displayLabel}</strong><ChevronRight size={16} />
-          </Link>}
-          <div className="account-lifecycle-stages">{stages.map(({ title, Icon, stage, path, engine }) =>
-            <Link key={title} to={path} aria-label={account.displayLabel + ' · ' + title + ' · ' + stage.label}>
-              <span className="account-lifecycle-stage-title"><Icon size={15} />{title}</span>
-              <StatusLabel tone={stage.tone}>{stage.label}</StatusLabel>
-              {title === 'Telephony' && <span>{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber}</span>}
-              {engine && <span>{engine}</span>}
-              {stage.detail && <span>{stage.detail}</span>}
-            </Link>)}</div>
-        </article>;
-      })}</div>
-      {!visible.length ? <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} /> : null}
+      {selected ? <AccountConnections account={selected} path={page.path} numbers={numbers.data} phone={phone.data}
+        numbersFailed={Boolean(numbers.error)} phoneFailed={Boolean(phone.error)} />
+        : visible.length > 0 ? <WorkspaceCollection className="m-list account-directory">
+          {skin === 'breeze' ? <>
+            {withRuntime.length > 0 && <ListSection title="Accounts with bot runtimes">{directoryRows(withRuntime)}</ListSection>}
+            {withoutRuntime.length > 0 && <ListSection title="Accounts without bot runtimes">{directoryRows(withoutRuntime)}</ListSection>}
+          </> : directoryRows(visible)}
+        </WorkspaceCollection> : <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />}
     </Section>
     {pool.length > 0 && <Section title="Primary device capacity"><div className="account-number-choice">
       <span>{free} of {pool.length} slots can accept an account</span>

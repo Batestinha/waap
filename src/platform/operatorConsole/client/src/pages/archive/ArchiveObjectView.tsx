@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Alert, Button, Card, Descriptions, List, Progress, Space, Tag, Timeline, Typography } from '@m3/ui';
+import { Alert, Button, Card, List, Progress, Space, Tag, Timeline, Typography } from '@m3/ui';
 import { Download, ExternalLink, MapPin } from 'lucide-react';
 import { asArray, asRecord, stringValue } from '../../components/value';
 
@@ -186,31 +186,26 @@ function PollView(props: { view: Record<string, unknown> }): ReactElement {
 function EventView(props: { view: Record<string, unknown> }): ReactElement {
   const location = asRecord(props.view.location);
   const rsvp = asRecord(props.view.rsvp);
+  const cancelled = props.view.cancelled === true;
+  const when = [stringValue(props.view.startsAt), stringValue(props.view.endsAt)].filter(Boolean).join(' – ');
+  const answers = Object.keys(rsvp).length > 0 ? [
+    `${numberValue(rsvp.going)} going`, `${numberValue(rsvp.maybe)} maybe`, `${numberValue(rsvp.notGoing)} not going`,
+    ...(numberValue(rsvp.extraGuests) > 0 ? [`+${numberValue(rsvp.extraGuests)} guests`] : [])
+  ].join(' · ') : '';
+  // USER 12-14: an invitation, read top to bottom, not a form of labelled fields.
   return (
-    <Card title={stringValue(props.view.title, 'Event')} extra={props.view.cancelled === true ? <Tag color="red">Cancelled</Tag> : <Tag color="green">Scheduled</Tag>}>
-      <Descriptions column={1} size="small">
-        {props.view.description ? <Descriptions.Item label="Description">{stringValue(props.view.description)}</Descriptions.Item> : null}
-        {props.view.startsAt ? <Descriptions.Item label="Starts">{stringValue(props.view.startsAt)}</Descriptions.Item> : null}
-        {props.view.endsAt ? <Descriptions.Item label="Ends">{stringValue(props.view.endsAt)}</Descriptions.Item> : null}
-        {Object.keys(location).length > 0 ? <Descriptions.Item label="Location"><LocationSummary location={location} /></Descriptions.Item> : null}
-        {props.view.joinLink ? (
-          <Descriptions.Item label="Join">
-            <Button type="link" size="small" icon={<ExternalLink size={14} />} href={stringValue(props.view.joinLink)} target="_blank" rel="noreferrer">Open link</Button>
-          </Descriptions.Item>
-        ) : null}
-        <Descriptions.Item label="Extra guests">{props.view.extraGuestsAllowed === true ? 'Allowed' : 'Not allowed'}</Descriptions.Item>
-        {Object.keys(rsvp).length > 0 ? (
-          <Descriptions.Item label="RSVP snapshot">
-            <Space wrap>
-              <Tag color="green">{numberValue(rsvp.going)} going</Tag>
-              <Tag color="gold">{numberValue(rsvp.maybe)} maybe</Tag>
-              <Tag>{numberValue(rsvp.notGoing)} not going</Tag>
-              {numberValue(rsvp.extraGuests) > 0 ? <Tag color="blue">+{numberValue(rsvp.extraGuests)} guests</Tag> : null}
-            </Space>
-          </Descriptions.Item>
-        ) : null}
-      </Descriptions>
-    </Card>
+    <article className={cancelled ? 'object-event is-cancelled' : 'object-event'}>
+      <header className="object-event-head">
+        <span className="object-event-kind">{cancelled ? 'Cancelled event' : 'Event'}</span>
+        <h3 className="object-event-title">{stringValue(props.view.title, 'Event')}</h3>
+        {when ? <p className="object-event-when">{when}</p> : null}
+      </header>
+      {Object.keys(location).length > 0 ? <div className="object-event-place"><MapPin size={16} aria-hidden="true" /><LocationSummary location={location} /></div> : null}
+      {props.view.description ? <p className="object-event-text">{stringValue(props.view.description)}</p> : null}
+      {answers ? <p className="object-event-answers">{answers}</p> : null}
+      <p className="object-event-meta">{props.view.extraGuestsAllowed === true ? 'Guests may bring others.' : 'No extra guests.'}
+        {props.view.joinLink ? <> <Button type="link" size="small" icon={<ExternalLink size={14} />} href={stringValue(props.view.joinLink)} target="_blank" rel="noreferrer">Join link</Button></> : null}</p>
+    </article>
   );
 }
 
@@ -276,14 +271,15 @@ function ContactsView(props: { view: Record<string, unknown> }): ReactElement {
 }
 
 function InteractiveResponseView(props: { view: Record<string, unknown> }): ReactElement {
+  const label = stringValue(props.view.selectedLabel);
   return (
-    <Card title="Interactive response" extra={<Tag>{stringValue(props.view.controlType, 'control')}</Tag>}>
-      <Descriptions column={1} size="small">
-        {props.view.selectedLabel ? <Descriptions.Item label="Selected">{stringValue(props.view.selectedLabel)}</Descriptions.Item> : null}
-        {props.view.selectedId ? <Descriptions.Item label="Stable ID"><Typography.Text code copyable>{stringValue(props.view.selectedId)}</Typography.Text></Descriptions.Item> : null}
-        {props.view.selectedIndex !== undefined ? <Descriptions.Item label="Index">{numberValue(props.view.selectedIndex)}</Descriptions.Item> : null}
-      </Descriptions>
-    </Card>
+    <article className="object-event">
+      <p className="object-event-text">{label ? <>Chose <strong>{label}</strong></> : 'Answered'} <Typography.Text type="secondary">· {stringValue(props.view.controlType, 'control')}</Typography.Text></p>
+      {props.view.selectedId || props.view.selectedIndex !== undefined ? <details className="object-more"><summary>Details</summary>
+        {props.view.selectedId ? <p>Stable ID <Typography.Text code copyable>{stringValue(props.view.selectedId)}</Typography.Text></p> : null}
+        {props.view.selectedIndex !== undefined ? <p>Option {numberValue(props.view.selectedIndex)}</p> : null}
+      </details> : null}
+    </article>
   );
 }
 

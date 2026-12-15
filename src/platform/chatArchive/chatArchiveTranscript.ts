@@ -29,6 +29,8 @@ export interface ChatArchiveTranscriptMessage {
   nativeContent?: import('../whatsappControls/nativeContent').NativeContent;
   /** Presentation-only annotation for a single-match search export. */
   archiveSearchMatch?: boolean | undefined;
+  /** Server-side identity for grouping; the HTML renderer emits only a hash. */
+  speakerIdentityId?: string | undefined;
   id: string;
   timestamp: Date;
   kind: 'message' | 'reaction-event' | 'object-state-event';
@@ -113,6 +115,7 @@ export function buildChatArchiveTranscript(
      */
     liveEventTargets?: boolean | undefined;
     viewerIdentityIds?: ReadonlySet<string> | undefined;
+    embeddedOwnMessageIds?: ReadonlySet<string> | undefined;
     privateViewerPerspective?: boolean | undefined;
   } = {}
 ): ChatArchiveTranscript {
@@ -124,7 +127,8 @@ export function buildChatArchiveTranscript(
       message,
       options.avatarDataUrls,
       options.viewerIdentityIds,
-      options.privateViewerPerspective
+      options.privateViewerPerspective,
+      options.embeddedOwnMessageIds
     );
     const live = options.liveEventTargets === true && options.since !== undefined;
     const messageInWindow = timestampInTranscriptWindow(message.timestamp, options);
@@ -326,11 +330,12 @@ function transcriptMessage(
   message: ChatArchiveSearchResult,
   avatarDataUrls: Map<string, string> | undefined,
   viewerIdentityIds: ReadonlySet<string> | undefined,
-  privateViewerPerspective: boolean | undefined
+  privateViewerPerspective: boolean | undefined,
+  embeddedOwnMessageIds: ReadonlySet<string> | undefined
 ): ChatArchiveTranscriptMessage {
   const hidePollVoters = message.payload?.kind === 'poll' && message.payload.poll.hideParticipantName;
   const archiveDisposition = classifyChatArchiveRow(message).disposition;
-  const outgoing = privateViewerPerspective
+  const outgoing = embeddedOwnMessageIds ? embeddedOwnMessageIds.has(message.searchDocumentId) : privateViewerPerspective
     ? !message.fromMe
     : viewerIdentityIds === undefined
       ? message.fromMe
@@ -344,6 +349,7 @@ function transcriptMessage(
       ? 'system'
       : outgoing ? 'outgoing' : 'incoming',
     author: transcriptIdentity(message.authorWid, message.authorIdentity, outgoing, avatarDataUrls),
+    ...(message.authorIdentity?.identityId ? { speakerIdentityId: message.authorIdentity.identityId } : {}),
     type: message.messageType,
     typeLabel: chatArchiveMessageTypeLabel(message.messageType),
     text: displayMentions(message.bodyText, message.mentions),

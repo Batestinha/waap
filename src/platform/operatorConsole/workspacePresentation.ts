@@ -5,7 +5,7 @@ const workspaces = {
   whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'whatsapp', order: 10 },
   bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
   plugins: { id: 'plugins', label: 'WABS', icon: 'extension', order: 30 },
-  accounts: { id: 'accounts', label: 'Accounts & Devices', icon: 'devices', order: 40 },
+  accounts: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts', icon: 'devices', order: 40 },
   nativeUi: { id: 'native-ui', label: 'Native UI', icon: 'whatsapp-qr', order: 50 },
   platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 60 },
   operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 70 }
@@ -54,6 +54,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'group-control-traffic' ? { title: 'Pacing', path: '/platform/pacing', navHidden: false,
         runtimeContext: 'hidden' as const, routeAliases: [...(page.routeAliases ?? []), { path: page.path }],
         controlFilter: { ids: TRAFFIC_CONTROL_GROUPS.flatMap(group => group.ids) },
+        rendererOptions: { ...page.rendererOptions, preferenceRows: true },
         description: 'One policy for all bots. Each account keeps its own counters and cooldowns.' } : {}),
       ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
@@ -83,11 +84,11 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     page.renderer='crewChats'; page.title='People'; page.description='Contacts and private conversations across the selected crew.'; page.rendererOptions={directory:'people'};
   }
   if (archive) archive.routeAliases = [...(archive.routeAliases ?? []), { path: '/bot/people/groups' }];
-  if(archive)presented.push({...archive,id:'archive-management',title:'Archive management',navLabel:'Archive management',path:'/operations/archive',routeAliases:[],workspace:workspaces.operations,contextPicker:'account',order:42.5,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'management'}});
+  if(archive)presented.push({...archive,id:'archive-management',title:'Archive management',navLabel:'Archive management',description:'Browse, export or remove saved conversations and fetch older messages.',path:'/operations/archive',routeAliases:[],workspace:workspaces.operations,contextPicker:'account',order:42.5,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'management'}});
   const pacing = presented.find(page => page.id === 'group-control-traffic');
   if (pacing) presented.push({ ...pacing, id: 'message-formats', title: 'Message formats', navLabel: 'Message formats',
     order: 33, path: '/platform/message-formats', routeAliases: [], controlFilter: { ids: NATIVE_CONTROL_IDS },
-    rendererOptions: {}, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
+    rendererOptions: { preferenceRows: true }, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
   const replies = presented.find(page => page.id === 'platform-messages');
   if (replies) presented.push({ ...replies, id: 'profile-replies', title: 'Profile replies', navLabel: 'Replies',
     description: 'Core replies and notices for this Bot Profile.', path: '/bots/profile-replies', navHidden: true, contextPicker: 'account', routeAliases: [{ path: replies.path }], workspace: workspaces.bots,

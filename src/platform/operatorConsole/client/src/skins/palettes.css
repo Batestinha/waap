@@ -1,0 +1,130 @@
+/* Console colour aliases from the WhatsApp roles shared with Chat Archive. */
+:root {
+  --m-ink: var(--wa-foreground);
+  --m-bg: var(--wa-background);
+  --m-surface: var(--wa-card);
+  --m-surface-2: var(--ui-surface-container);
+  --m-surface-3: var(--ui-surface-container-low);
+  --m-raised: var(--ui-surface-container-highest);
+  --m-header: var(--wa-sidebar);
+  --m-hover: var(--wa-hover);
+  --m-selected: var(--wa-secondary);
+  --m-accent: var(--wa-primary-text);
+  --m-highlight: var(--wa-primary);
+  --m-on-highlight: var(--wa-primary-foreground);
+  --m-on-accent: var(--wa-primary-foreground);
+  --m-accent-soft: var(--wa-secondary);
+  --m-on-accent-soft: var(--wa-primary-text);
+  --m-border: var(--wa-frame);
+  --m-border-strong: var(--wa-frame);
+  --m-border-raised: var(--wa-frame);
+  --m-divider: var(--wa-border);
+  --m-text: var(--wa-foreground);
+  --m-text-soft: var(--wa-muted-text);
+  --m-text-muted: var(--wa-muted-text);
+  --m-text-faint: var(--wa-muted-text);
+  --m-ok: var(--wa-success-text);
+  --m-warning: var(--wa-warning-text);
+  --m-critical: var(--wa-error-text);
+  --m-info: var(--wa-info-text);
+  --m-branch-2: var(--wa-info-text);
+  --m-branch-3: var(--wa-warning-text);
+}
+
+:root[data-skin="breeze"] {
+  --m-surface-2: var(--wa-muted);
+  --m-surface-3: var(--wa-card);
+  --m-raised: var(--wa-sidebar);
+}
+
+/* Every look: tones that the console's own CSS used as literals, derived from the roles above. */
+:root[data-skin] {
+  --m-tone-0591ff: var(--m-highlight);
+  --m-tone-20624b: var(--m-highlight);
+  --m-tone-4080ff: var(--m-highlight);
+  --m-tone-5388df: var(--m-highlight);
+  --m-tone-4f8cff: var(--m-info);
+  --m-tone-4c76ae: var(--m-info);
+  --m-tone-7c9bbf: var(--m-info);
+  --m-tone-309577: var(--m-accent);
+  --m-tone-54b894: var(--m-accent);
+  --m-tone-52c41a: var(--m-ok);
+  --m-tone-faad14: var(--m-warning);
+  --m-tone-ff4d4f: var(--m-critical);
+  --m-tone-c94141: var(--m-critical);
+  --m-tone-141414: var(--m-surface-3);
+  --m-tone-1b2521: var(--m-surface-2);
+  --m-tone-23392e: var(--m-raised);
+  --m-tone-242424: var(--m-raised);
+  --m-tone-c5d5cc: var(--m-surface-2);
+  --m-tone-162b21: color-mix(in srgb, var(--m-accent) 12%, var(--m-surface));
+  --m-tone-1b3328: color-mix(in srgb, var(--m-accent) 16%, var(--m-bg));
+  --m-tone-1f4d36: var(--m-accent-soft);
+  --m-tone-244a73: color-mix(in srgb, var(--m-info) 22%, var(--m-surface));
+  --m-tone-4d3a17: color-mix(in srgb, var(--m-warning) 20%, var(--m-surface));
+  --m-tone-2c3833: var(--m-border);
+  --m-tone-303030: var(--m-border);
+  --m-tone-32433d: var(--m-border);
+  --m-tone-34423c: var(--m-border);
+  --m-tone-d9d9d9: var(--m-border);
+  --m-tone-424242: var(--m-border-strong);
+  --m-tone-7f7f7f: var(--m-border-strong);
+  --m-tone-85948b: var(--m-border-strong);
+  --m-tone-2f5a47: color-mix(in srgb, var(--m-accent) 40%, var(--m-border));
+  --m-tone-4a6b5c: color-mix(in srgb, var(--m-accent) 60%, var(--m-border));
+  --m-tone-5a4a2f: color-mix(in srgb, var(--m-warning) 45%, var(--m-border));
+  --m-tone-5f3a35: color-mix(in srgb, var(--m-critical) 45%, var(--m-border));
+  --m-tone-a07a2c: color-mix(in srgb, var(--m-warning) 65%, var(--m-border));
+  --m-tone-7a7f87: var(--m-text-faint);
+  --m-tone-888888: var(--m-text-faint);
+  --m-tone-93a39b: var(--m-text-faint);
+  --m-tone-a3b2aa: var(--m-text-soft);
+  --m-tone-80b59b: var(--m-text-soft);
+  --m-tone-d6f5e8: var(--m-text);
+  --m-tone-c9f2d8: var(--m-on-accent-soft);
+  --m-tone-b6d9ff: var(--m-text);
+  --m-tone-f3dfb5: var(--m-text);
+  --m-tone-a6ecce: color-mix(in srgb, var(--m-accent) 65%, var(--m-text));
+  --m-tone-b7e6d2: color-mix(in srgb, var(--m-accent) 45%, var(--m-text));
+  --m-tone-9fe0c4: color-mix(in srgb, var(--m-ok) 70%, var(--m-text));
+  --m-tone-a9c8ff: color-mix(in srgb, var(--m-info) 70%, var(--m-text));
+  --m-tone-f0cf7c: color-mix(in srgb, var(--m-warning) 70%, var(--m-text));
+  --m-tone-ffa3a3: color-mix(in srgb, var(--m-critical) 75%, var(--m-text));
+  --m-tone-ffb0b0: color-mix(in srgb, var(--m-critical) 75%, var(--m-text));
+  --m-tone-d7b27a: color-mix(in srgb, var(--m-warning) 70%, var(--m-text));
+  --m-tone-e59a8f: color-mix(in srgb, var(--m-critical) 70%, var(--m-text));
+  --m-tone-b392f0: var(--m-branch-2);
+  --m-tone-f08bb4: var(--m-branch-3);
+  --m-tone-25d366: var(--wa-accent);
+  --m-tone-0b1a13: var(--wa-accent-foreground);
+}
+:root[data-skin] body { color: var(--m-text); }
+
+/* The page sits on the window / surface colour; the kit's Layout would otherwise paint it in the view colour. */
+[data-skin] .operator-shell,
+[data-skin] .operator-shell > [data-ui="layout"],
+[data-skin] .operator-shell [data-ui="layout-content"] { background: var(--m-bg); }
+
+/* The archive's roles (archive-ui: the Chats list, the embedded archive) follow the console look, wherever they are
+   drawn; outside .topomare-archive they had no value and fell back to the dark archive greys. */
+:root[data-skin],
+[data-skin] .topomare-archive,
+[data-skin] .topomare-archive[data-theme] {
+  --archive-e9edef: var(--m-text);
+  --archive-111b21: var(--m-bg);
+  --archive-202c33: var(--m-surface-2);
+  --archive-34434b: var(--m-border-strong);
+  --archive-173d35: var(--m-selected);
+  --archive-a4b2b9: var(--m-text-soft);
+  --archive-00a884: var(--m-accent);
+}
+[data-skin] .conversation-rail .chat-list-panel,
+[data-skin] .conversation-rail .chat-list-panel[data-theme] {
+  --chat-list-accent: var(--m-accent); --chat-list-divider: var(--m-divider); --chat-list-hover: var(--m-hover);
+  --chat-list-selected: var(--m-selected); --chat-list-surface: var(--m-surface); --chat-list-muted: var(--m-text-muted);
+  --chat-list-soft: var(--m-text-soft); --chat-list-text: var(--m-text); --chat-list-raised: var(--m-surface-2);
+  /* Count badges: a neutral pill that keeps the row text readable on it. */
+  --chat-list-muted-strong: var(--wa-muted);
+  --chat-list-test: var(--m-accent); --chat-list-test-border: var(--m-accent);
+  --chat-list-plugin: var(--m-text-soft); --chat-list-plugin-border: var(--m-border);
+}

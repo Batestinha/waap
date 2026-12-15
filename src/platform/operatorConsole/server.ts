@@ -1,3 +1,4 @@
+import { APPEARANCE_BODY_LIMIT, APPEARANCE_PATH, parseAppearancePatch, profileSchema, type OperatorAppearanceService } from './appearance';
 import { isPlatformTransportSetting } from '../config/configModel';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../pluginRuntime/manager/pluginIntegrationSettings';
 import type { Readable } from 'node:stream';
@@ -75,6 +76,7 @@ export interface OperatorConsoleServerDeps {
   accountRuntimes: OperatorConsoleAccountRuntimeService;
   operations: OperatorConsoleOperationsService;
   registry: OperatorConsoleModuleRegistry;
+  appearance?: OperatorAppearanceService | undefined;
   whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
   whatsappWeb?: OperatorConsoleWhatsAppWebSessionService | undefined;
   controlCatalog?: ControlCatalogService | undefined;
@@ -144,6 +146,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
           return reply.code(403).send({ error: 'Machine browser reader cannot access this API.' });
         }
         if (pathname === '/api/v1/operator-console/session') return reply.send(principal);
+        if (pathname === APPEARANCE_PATH) return;
         if (pathname === '/api/v1/operator-console/manifest') {
           const readable = deps.config.machineReadRuntimeBindingId
             ? machineReadablePlugins(await deps.operations.pluginStoreOverview({ runtimeBindingId: deps.config.machineReadRuntimeBindingId }))
@@ -296,6 +299,27 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/settings', async () => deps.accountRuntimes.launcherState());
   server.get('/api/v1/operator-console/session', async (request) =>
     requireAuthenticatedPrincipal(authenticatedPrincipals, request));
+  const appearanceQuery = z.object({}).strict();
+  server.get(APPEARANCE_PATH, async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    if (!appearanceQuery.safeParse(request.query).success) return reply.code(400).send({ error: 'Invalid appearance request.' });
+    if (!deps.appearance) return reply.code(503).send({ error: 'Appearance synchronization is unavailable.' });
+    return deps.appearance.get(requireAuthenticatedPrincipal(authenticatedPrincipals, request), request);
+  });
+  server.patch(`${APPEARANCE_PATH}/:profile`, { bodyLimit: APPEARANCE_BODY_LIMIT }, async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
+      return reply.code(415).send({ error: 'Expected application/json.' });
+    }
+    const profile = profileSchema.safeParse((request.params as { profile: unknown }).profile);
+    if (!profile.success || !appearanceQuery.safeParse(request.query).success) {
+      return reply.code(400).send({ error: 'Invalid appearance profile.' });
+    }
+    const fields = parseAppearancePatch(profile.data, request.body);
+    if (!fields.success) return reply.code(400).send({ error: 'Invalid appearance settings.' });
+    if (!deps.appearance) return reply.code(503).send({ error: 'Appearance synchronization is unavailable.' });
+    return deps.appearance.patch(requireAuthenticatedPrincipal(authenticatedPrincipals, request), request, profile.data, fields.data);
+  });
   server.get('/api/v1/operator-console/manifest', async (request) =>
     deps.registry.manifest(deps.config, await pluginPages.moduleManifests(), frontendStatusForRequest(frontendBuild, request)));
   server.get('/api/v1/operator-console/catalog', async () => catalog.catalog());

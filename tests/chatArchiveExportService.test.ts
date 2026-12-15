@@ -102,6 +102,41 @@ describe('ChatArchiveExportService', () => {
     await withArchiveHtmlPage(html,async page=>{expect(await page.$eval('[data-archive-menu-context]',node=>JSON.parse(node.getAttribute('data-archive-menu-context')!))).toMatchObject({providerMessageId:'private-provider-id',senderName:'Ana'});});
   });
 
+  it('uses embedded ownership and distinct speaker identities without changing downloaded direction', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const row = (id: string, fromMe: boolean) => message(id, {
+      waMsgId: id, searchDocumentId: id, fromMe,
+      authorIdentity: { identityId: id + '-identity', displayName: 'Same display name', wids: [], lids: [], aliases: [] },
+    });
+    const input = {
+      chatId: 'group@g.us', chatTitle: 'Ownership', format: 'html' as const, deferredMedia: true,
+      messages: [row('crew-bot', false), row('same-name', false), row('viewer', true)],
+      embeddedOwnMessageIds: new Set(['crew-bot']),
+    };
+    const html = (await service.exportAuthorizedMessages({ ...input, presentation: 'embedded' })).buffer.toString();
+    const rowHtml = (id: string) => html.split(`data-archive-message-id="${id}"`)[1]?.split('class="archive-timeline-entry"')[0] ?? '';
+    expect(rowHtml('crew-bot')).toContain('class="message-row outgoing"');
+    expect(rowHtml('viewer')).toContain('class="message-row incoming"');
+    expect(rowHtml('crew-bot').match(/data-archive-speaker="[^"]+"/)?.[0])
+      .not.toBe(rowHtml('same-name').match(/data-archive-speaker="[^"]+"/)?.[0]);
+    expect(html).not.toContain('crew-bot-identity');
+
+    const download = (await service.exportAuthorizedMessages(input)).buffer.toString();
+    expect(download.match(/class="message-row outgoing"/g)).toHaveLength(1);
+    expect(download).toMatch(/class="message-row outgoing"[\s\S]*?>viewer</u);
+  });
+
+  it('shares a speaker token across embedded messages from an unresolved sender', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const messages = ['first', 'second'].map(text => message(text, { authorWid: undefined, authorIdentity: undefined }));
+    const { buffer } = await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Unresolved sender', format: 'html', presentation: 'embedded', deferredMedia: true, messages,
+    });
+    const tokens = [...buffer.toString().matchAll(/data-archive-speaker="([a-f0-9]{12})"/gu)].map(match => match[1]);
+    const expected = createHash('sha256').update('Unknown participant').digest('hex').slice(0, 12);
+    expect(tokens).toEqual([expected, expected]);
+  });
+
   it('exports message IDs and progressive context controls for text-only messages',async()=>{
     const service=new ChatArchiveExportService({} as never,{} as never);
     const html=(await service.exportAuthorizedMessages({chatId:'group@g.us',chatTitle:'Menu',format:'html',presentation:'embedded',deferredMedia:true,messages:[message('Text-only',{searchDocumentId:'doc-menu',reactions:[{sourceMessageId:'reaction-activity',reactorWid:'bob@c.us',emoji:'👍',removed:false,timestamp:new Date('2026-11-06T18:42:00Z')}]})]})).buffer.toString();
@@ -111,6 +146,10 @@ describe('ChatArchiveExportService', () => {
     expect(html).not.toContain('bob@c.us');
     await withArchiveHtmlPage(html,async page=>{
       await page.waitForSelector('.message-menu-button');
+      const reaction = '[data-archive-reaction-target="doc-menu"] details';
+      expect(await page.$eval(reaction, node => (node as HTMLDetailsElement).open)).toBe(false);
+      await page.click(reaction + ' summary');
+      expect(await page.$eval(reaction + ' .quote-link', node => node.getAttribute('data-archive-message-id'))).toBe('msg-Text-only');
       expect(await page.$$eval('.message-menu-button',nodes=>nodes.length)).toBe(1);
       expect(await page.$eval('.message-menu-button',node=>node.getAttribute('aria-label'))).toBe('Message actions');
       expect(await page.$eval('.message-menu-button',node=>node.closest('[data-archive-copy-text]')?.getAttribute('data-archive-copy-text'))).toBe('Text-only');

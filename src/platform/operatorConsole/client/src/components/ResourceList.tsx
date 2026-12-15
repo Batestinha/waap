@@ -1,7 +1,8 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
-import { Button, Empty, Input, Space, Typography } from '@m3/ui';
+import { Button, DirectorySearch, DirectorySearchButton, Empty, Space, Typography } from '@m3/ui';
 import { Eye } from 'lucide-react';
+import { ItemDetails } from './ItemDetails';
 import { CollectionPreview } from './CollectionPreview';
 import { asRecord, displayNameForRecord, formatCell, referenceIdsForRecord, rowKey, searchableText, shortCell, titleCase } from './value';
 
@@ -16,6 +17,7 @@ export function ResourceList(props: {
   searchThreshold?: number;
 }): ReactElement {
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const searchable = props.searchable === true || (props.searchable !== false && props.rows.length >= (props.searchThreshold ?? 8));
   const filteredRows = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -31,14 +33,12 @@ export function ResourceList(props: {
   const fields = buildFields(filteredRows.length ? filteredRows : props.rows, props.preferredColumns, props.hiddenColumns);
   return (
     <Space direction="vertical" size="middle" className="full-width resource-list-frame">
-      {searchable ? (
-        <Input.Search
-          allowClear
-          value={query}
-          placeholder={props.searchPlaceholder ?? 'Search by name, label, or ID'}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      ) : null}
+      {searchable && <header className="resource-list-tools">
+        {searchOpen ? <DirectorySearch value={query} onChange={setQuery}
+          label={props.searchPlaceholder ?? 'Search results'}
+          onClose={() => { setSearchOpen(false); setQuery(''); }} />
+          : <DirectorySearchButton open={false} onClick={() => setSearchOpen(true)} label="Search results" />}
+      </header>}
       {filteredRows.length ? (
         <CollectionPreview key={query.trim().toLowerCase()} rows={filteredRows} label="results" previewSize={6} pageSize={12}>
           {(rows, offset) => scalarRows ? (
@@ -59,32 +59,30 @@ export function ResourceList(props: {
             </div>
           ) : (
             <div className="resource-list">
-              {rows.map((row, index) => (
-                <article className="resource-list-item" key={rowKey(row, offset + index)}>
-                  <div className="resource-list-heading">
-                    <div className="resource-list-title">
-                      <Typography.Text strong>{resourceTitle(row, offset + index)}</Typography.Text>
-                      <Typography.Text type="secondary">{resourceSubtitle(row)}</Typography.Text>
-                    </div>
-                    {props.actions || props.onInspect ? (
-                      <Space size={4} wrap>
-                        {props.onInspect ? (
-                          <Button type="text" size="small" icon={<Eye size={16} />} aria-label="Inspect row" onClick={() => props.onInspect?.(row)} />
-                        ) : null}
-                        {props.actions?.(row)}
-                      </Space>
-                    ) : null}
+              {rows.map((row, index) => {
+                const title = resourceTitle(row, offset + index);
+                const record = asRecord(row);
+                const visibleFields = fields.filter(field => record[field] !== undefined && record[field] !== null);
+                const key = rowKey(row, offset + index);
+                const entry = <div className="resource-list-entry">
+                  <div>
+                    <Typography.Text strong>{title}</Typography.Text>
+                    <Typography.Text type="secondary">{resourceSubtitle(row)}</Typography.Text>
                   </div>
-                  <dl className="resource-list-fields">
-                    {fields.map((field) => (
-                      <div className="resource-list-field" key={field}>
-                        <dt>{titleCase(field)}</dt>
-                        <dd>{formatCell(asRecord(row)[field])}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </article>
-              ))}
+                  {props.actions?.(row)}
+                </div>;
+                if (!visibleFields.length && !props.onInspect) return <div key={key}>{entry}</div>;
+                return <ItemDetails key={key} title={title}
+                  actions={props.onInspect ? [{ key: 'inspect', label: 'Inspect', icon: <Eye size={16} />,
+                    onClick: () => props.onInspect?.(row) }] : []}
+                  details={<dl className="resource-list-fields">
+                    {visibleFields.map(field => <div className="resource-list-field" key={field}>
+                      <dt>{titleCase(field)}</dt><dd>{formatCell(record[field])}</dd>
+                    </div>)}
+                  </dl>}>
+                  {entry}
+                </ItemDetails>;
+              })}
             </div>
           )}
         </CollectionPreview>

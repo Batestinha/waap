@@ -66,8 +66,11 @@ describe('machine reader plugin catalog', () => {
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`${query === 'view=store' ? '/plugins/wabs' : '/platform/plugins'}?${query}`]}>
       <PluginsPage {...props} mode={query === 'view=store' ? 'catalog' : 'installed'} page={{ ...props.page, rendererOptions: {} }} />
     </MemoryRouter>);
-    expect(html).toContain(query === 'view=store' ? 'plugin-store-grid' : 'plugin-inventory');
-    expect(Array.from(html.matchAll(/<h4\b[^>]*>([^<]+)<\/h4>/g), match => match[1])).toEqual(expected);
+    const names = query === 'view=store'
+      ? Array.from(html.matchAll(/aria-label="(?:View|Manage) ([^"]+)"/g), match => match[1])
+      : Array.from(html.matchAll(/<h4\b[^>]*>([^<]+)<\/h4>/g), match => match[1]);
+    expect(html).toContain(query === 'view=store' ? 'plugin-compact-directory' : 'plugin-inventory');
+    expect(names).toEqual(expected);
   });
 
   it('shows package readiness, provenance and usage without storefront copy or per-plugin requests', () => {
@@ -125,7 +128,7 @@ describe('machine reader plugin catalog', () => {
     loading:false,error:'',reload:vi.fn()});
     const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?plugin=example.photos&scopeId=scope-a']}>
       <PluginsPage {...props} mode="installed" page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
-    for (const label of ['Plugin relationships','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
+    for (const label of ['Works with','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
       'Publishes album dates to the calendar.','Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;scopeId=scope-a']) expect(html).toContain(label);
   });
 
@@ -142,8 +145,8 @@ describe('machine reader plugin catalog', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
     expect(html).toContain('Group Administration Assistant');
-    expect(html).toMatch(/<a [^>]*class="plugin-open-link"[^>]*>Manage<\/a>/);
-    expect(html).not.toMatch(/<a [^>]*class="plugin-open-link"[^>]*>\s*<button/);
+    expect(html).toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*aria-label="Manage Group Administration Assistant"/);
+    expect(html).not.toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*>\s*<button/);
     expect(html).not.toContain('View plugin');
     expect(html).toContain('/platform/plugins?plugin=official.community-admin');
     for (const label of ['Plugin runtime status', 'Sources', 'Updates (', 'Installed (', 'Sideload']) expect(html).not.toContain(label);
@@ -170,7 +173,8 @@ describe('machine reader plugin catalog', () => {
       }]}} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
     expect(html).toContain('/bot/plugins/example.photos/settings?runtimeBindingId=runtime-2&amp;scopeId=profile-b');
     expect(html).toContain('Bookings · Second bot');
-    expect(html).toContain('Set trust');
+    expect(html).toContain('aria-label="Manage plugin"');
+    expect(html).not.toContain('<summary>Manage plugin</summary>');
     expect(html).not.toContain('>Install<');
   });
 });

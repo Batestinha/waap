@@ -3,7 +3,7 @@ import { renderSVG } from "uqr";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "../lib/cn.js";
 import { DisabledContext } from "./form-context.js";
-import { OverlayHost, PortalTargetContext, message, modal, notification } from "./overlays.js";
+import { OverlayHost, PortalTargetContext, WorkspaceFeedbackTarget, message, modal, notification } from "./overlays.js";
 
 /* theme --------------------------------------------------------------------------------------- */
 
@@ -76,10 +76,11 @@ const appApi = { message, modal, notification };
 const AppContext = React.createContext(appApi);
 export interface AppProps extends React.HTMLAttributes<HTMLDivElement> { component?: React.ElementType | false | undefined }
 function AppRoot({ component = "div", className, children, ...rest }: AppProps) {
+  const [inlineTarget, setInlineTarget] = React.useState<HTMLDivElement | null>(null);
   const body = (
     <AppContext.Provider value={appApi}>
-      {children}
-      <OverlayHost />
+      <WorkspaceFeedbackTarget.Provider value={setInlineTarget}>{children}</WorkspaceFeedbackTarget.Provider>
+      <OverlayHost inlineTarget={inlineTarget} />
     </AppContext.Provider>
   );
   if (component === false) return body;

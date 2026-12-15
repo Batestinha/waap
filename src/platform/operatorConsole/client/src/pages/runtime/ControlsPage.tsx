@@ -1,12 +1,14 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Form } from '@m3/ui';
-import { Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { Alert, App, Button, Form, Modal, SkinLabel } from '@m3/ui';
+import { Check, ChevronDown, ChevronRight, Gauge } from 'lucide-react';
+import { PageChrome } from '../../components/PageSearch';
 import { Section } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { SchemaForm } from '../../components/SchemaForm';
+import { PreferenceSession } from '../../components/PreferenceSession';
 import type { ControlValueResponse, OperatorConsoleControlFilter } from '../../types';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { queueControlMutation } from '../../api/controlMutations';
@@ -15,6 +17,7 @@ type ControlLayout = {
   groups?: Array<{ title: string; collapsed?: boolean; description?: string; ids: string[] }>;
   presets?: Array<{ id: string; label: string; description: string; values: Record<string, unknown> }>;
   presetActionId?: string;
+  preferenceRows?: boolean;
 };
 
 export function ControlsPage(props: RoutedPageProps): ReactElement {
@@ -37,6 +40,7 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
   const { message } = App.useApp();
   const [controls, setControls] = useState(props.controls);
   const [saving, setSaving] = useState(false);
+  const [presetOpen, setPresetOpen] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => setControls(props.controls), [props.controls]);
   const saved = (control: ControlValueResponse) => setControls((current) => current.map((item) => item.descriptor.id === control.descriptor.id ? control : item));
@@ -52,43 +56,54 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
           method: 'POST', bodyJson: { presetId, runtimeBindingId: props.runtimeBindingId }
         }));
       setControls(result.controls);
+      setPresetOpen(false);
     } catch (nextError) { setError(errorMessage(nextError)); }
     finally { setSaving(false); }
   };
-  const form = (rows: ControlValueResponse[]) => <Form layout="vertical" component="div" className="settings-form"><SchemaForm controls={rows}
-    {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
-    showSectionTitles={!props.layout?.groups} onSaved={saved} onChanged={() => undefined} onMessage={(type, text) => void message[type](text)} /></Form>;
+  const preferenceRows = props.layout?.preferenceRows !== false;
+  const form = (rows: ControlValueResponse[]) => {
+    const fields = <SchemaForm controls={rows}
+      {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
+      preferenceRows={preferenceRows}
+      showSectionTitles={!props.layout?.groups}
+      onSaved={saved} onChanged={() => undefined} onMessage={(type, text) => void message[type](text)} />;
+    return preferenceRows ? <div className="operator-preferences">{fields}</div>
+      : <Form layout="vertical" component="div" className="settings-form">{fields}</Form>;
+  };
   const groups = props.layout?.groups;
-  return <>
-    {presets.length ? <Section title="Speed" description={selected ? selected.description : 'You have changed individual values below. Pick a preset to replace them all.'}>
-      <div className="preset-cards" role="radiogroup" aria-label="Preset">
-        {presets.map((preset) => {
+  const content = <>
+    {presets.length > 0 && <PageChrome actions={<Button type="text" icon={<Gauge size={17} />}
+      aria-label={`Speed preset: ${selected?.label ?? 'Custom'}`} onClick={() => setPresetOpen(true)}><SkinLabel>Speed</SkinLabel></Button>} />}
+    {presetOpen && <Modal title="Speed preset" open footer={null} onCancel={() => setPresetOpen(false)}>
+      <p>{selected?.description ?? 'Choose a preset to replace your custom pacing values.'}</p>
+      <div className="pacing-preset-list" role="group" aria-label="Speed presets">
+        {presets.map(preset => {
           const active = preset.id === selected?.id;
-          return <button key={preset.id} type="button" role="radio" aria-checked={active} disabled={saving}
-            className={`preset-card ${active ? 'selected' : ''}`} onClick={() => { if (!active) void selectPreset(preset.id); }}>
-            <span className="preset-card-title">{active ? <Check size={15} /> : null}{preset.label}</span>
-            <span className="preset-card-description">{preset.description}</span>
+          return <button key={preset.id} type="button" aria-pressed={active} disabled={saving}
+            onClick={() => { if (!active) void selectPreset(preset.id); }}>
+            <span><strong><SkinLabel>{preset.label}</SkinLabel></strong><span>{preset.description}</span></span>
+            {active ? <Check size={17} aria-hidden /> : null}
           </button>;
         })}
-        {!selected ? <div className="preset-card selected custom" aria-checked role="radio"><span className="preset-card-title"><Check size={15} />Custom</span><span className="preset-card-description">Your own values.</span></div> : null}
       </div>
-      {error ? <Alert type="error" showIcon message={error} /> : null}
-    </Section> : null}
+      {error && <Alert type="error" showIcon message={error} />}
+    </Modal>}
     {groups ? groups.map((group) => {
       const rows = controls.filter((control) => group.ids.includes(control.descriptor.id));
       return group.collapsed
-        ? <CollapsibleSection key={group.title} title={group.title} description={group.description}>{form(rows)}</CollapsibleSection>
-        : <Section key={group.title} title={group.title}>{form(rows)}</Section>;
-    }) : <Section>{form(controls)}</Section>}
+        ? <CollapsibleSection key={group.title} title={group.title} description={group.description} preferences={preferenceRows}>{form(rows)}</CollapsibleSection>
+        : <Section key={group.title} className={preferenceRows ? "operator-preference-section" : undefined} title={group.title} description={group.description} flush={preferenceRows}>{form(rows)}</Section>;
+    }) : <Section flush={preferenceRows}>{form(controls)}</Section>}
   </>;
+  return preferenceRows ? <PreferenceSession>{content}</PreferenceSession> : content;
 }
 
-function CollapsibleSection(props: { title: string; description?: string | undefined; children: ReactElement }): ReactElement {
+function CollapsibleSection(props: { title: string; description?: string | undefined; children: ReactElement; preferences: boolean }): ReactElement {
   const [open, setOpen] = useState(false);
-  return <Section className="collapsible-section" title={<button type="button" className="section-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+  return <Section className={props.preferences ? "collapsible-section operator-preference-section" : "collapsible-section"} title={<button type="button" className="section-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
     {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}{props.title}
-  </button>} description={open ? undefined : props.description ?? 'Fine-tuning for unusual cases. The presets above set these for you.'}>
-    {open ? props.children : null}
+  </button>} description={open ? undefined : props.description}>
+    <div hidden={!open}>{props.children}</div>
   </Section>;
 }
 

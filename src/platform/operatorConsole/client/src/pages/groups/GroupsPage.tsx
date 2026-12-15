@@ -8,8 +8,8 @@ import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsA
 import { CollectionPreview } from '../../components/CollectionPreview';
 import type { ReactElement, ReactNode } from 'react';
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Avatar, Badge, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tag, Tooltip, Typography } from '@m3/ui';
-import { DangerRow, EntityRow, StatusLabel, sentenceCase } from '../../components/modern';
+import { Alert, App, Avatar, Badge, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tooltip, Typography } from '@m3/ui';
+import { DangerRow, EntityRow, sentenceCase } from '../../components/modern';
 import { Bell, GitBranch, Link2, MessageSquare, Pencil, Play, Plus, RefreshCw, Settings, Shield, ShieldAlert, Trash2, Users } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -641,10 +641,10 @@ function EmbeddedGroupSettings(props: {
       detail: live?.linkedGroups?.length,
       content: <Space direction="vertical" className="full-width">
         {props.groupDirectory?.(live?.linkedGroups)}
-        <Collapse items={[{ key: 'add', label: 'Add group', children: <Space direction="vertical" className="full-width">
-          {props.createChild && canCreate ? <Button icon={<Plus size={16} />} onClick={props.createChild}>Create group</Button> : null}
+        {props.createChild && canCreate ? <Button type="primary" icon={<Plus size={16} />} onClick={props.createChild}>Create group</Button> : null}
+        <Collapse ghost items={[{ key: 'add', label: 'Attach an existing group', children: <>
           <NativeControlsPanel {...controlProps} ids={['community.groups.attachExisting']} />
-        </Space> }]} />
+        </> }]} />
       </Space> }] : []),
     { id: 'permissions', title: 'Permissions', icon: Shield,
       detail: parentRoleMissing ? 'Community permissions unavailable' : undefined,
@@ -702,25 +702,29 @@ function MembersTab(props: {
   const [picked, setPicked] = useState('');
   const participants = props.live?.participants ?? [];
   const needle = props.query.trim().toLocaleLowerCase();
-  const matches = participants.filter(participant =>
-    [memberDisplayName(participant, props.live?.contacts), participant.wid, participant.identityId]
-      .some(value => value.toLocaleLowerCase().includes(needle))
-  );
+  const memberTools = host?.panels.some(panel => panel.placement === 'member');
+  const matches = participants.map(participant => ({
+    participant,
+    name: memberDisplayName(participant, props.live?.contacts)
+  })).filter(({ name, participant }) =>
+    [name, participant.wid, participant.identityId].some(value => value.toLocaleLowerCase().includes(needle))
+  ).sort((left, right) => left.name.localeCompare(right.name));
   return (
     <Space direction="vertical" size="middle" className="full-width">
       {matches.length ? (
         <CollectionPreview key={needle} rows={matches} label="members">
-          {rows => <div className="m-list member-list">{rows.map((participant) => {
-            const displayName = memberDisplayName(participant, props.live?.contacts);
+          {rows => <div className="m-list member-list">{rows.map(({ participant, name: displayName }) => {
             const phone = /@(s\.whatsapp\.net|c\.us)$/.test(participant.wid) ? `+${participant.wid.split('@')[0]?.split(':')[0]}` : '';
             const named = displayName !== participant.wid;
+            const title = named ? displayName : phone || 'Unknown member';
+            const role = participant.isSuperAdmin ? 'Owner' : participant.isAdmin ? 'Admin' : null;
             return (
               <div key={participant.identityId}>
-              <EntityRow onClick={host && !participant.isBot ? () => setPicked(picked === participant.identityId ? '' : participant.identityId) : undefined}
+              <EntityRow onClick={memberTools && !participant.isBot ? () => setPicked(picked === participant.identityId ? '' : participant.identityId) : undefined}
                 leading={<Avatar size={34}>{named ? displayName.replace(/[^\p{L}]/gu, '').slice(0, 1).toUpperCase() : '?'}</Avatar>}
-                title={named ? displayName : phone || 'Unknown member'}
-                subtitle={[participant.memberTag, named && phone ? phone : ''].filter(Boolean).join(' · ') || undefined}
-                meta={participant.isSuperAdmin ? <StatusLabel tone="warning">Owner</StatusLabel> : participant.isAdmin ? <StatusLabel tone="ok">Admin</StatusLabel> : null} />
+                title={title}
+                subtitle={[role, participant.memberTag, named && phone ? phone : null].filter(Boolean).join(' · ') || undefined}
+                ariaLabel={memberTools && !participant.isBot ? `Tools for ${title}` : undefined} />
               {picked === participant.identityId && <MemberPanels member={participant} />}
               </div>
             );
@@ -801,17 +805,13 @@ export function ScopesTab(props: {
         <Button type="primary" htmlType="submit" disabled={!available.length} loading={saving}>Add to a Bot Profile</Button>
       </Form>
       {attached.length ? (
-        <div className="scope-chip-list">
+        <div className="m-list">
           {attached.map((scope) => (
-            <Space key={scope.id} wrap>
-              <Tag>{scope.name} / {scope.kind}</Tag>
-              {scope.directlyAttached ? <Tag color="blue">Direct</Tag> : null}
-              {scope.inheritedFromCommunityChatId ? (
-                <Tag color="purple">
-                  Inherited from {scope.inheritedFromCommunityName || scope.inheritedFromCommunityChatId}
-                </Tag>
-              ) : null}
-              {scope.directlyAttached ? (
+            <EntityRow key={scope.id} title={scope.name} subtitle={[
+              scope.directlyAttached ? 'Added to this group' : null,
+              scope.inheritedFromCommunityChatId ? `Follows ${scope.inheritedFromCommunityName || 'the community'}` : null,
+              scope.kind === 'GLOBAL' ? 'Global profile' : null
+            ].filter(Boolean).join(' · ')} trailing={scope.directlyAttached ? (
                 <Popconfirm
                   title="Remove this Bot Profile link?"
                   description={scope.inheritedFromCommunityChatId
@@ -828,8 +828,7 @@ export function ScopesTab(props: {
                 >
                   <Button size="small" danger disabled={saving} icon={<Trash2 size={14} />}>Detach</Button>
                 </Popconfirm>
-              ) : null}
-            </Space>
+              ) : null} />
           ))}
         </div>
       ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Bot Profile linked" />}
@@ -1000,10 +999,8 @@ export function CreateCommunityChildGroupDrawer(props: {
           }
         }}
       >
-        <Descriptions size="small" column={1} className="operator-form-context">
-          <Descriptions.Item label="Parent community">{props.parentCommunity?.displayName || props.parentCommunity?.chatId || 'Unavailable'}</Descriptions.Item>
-          {props.parentCommunity?.displayName ? <Descriptions.Item label="Reference">{props.parentCommunity.chatId}</Descriptions.Item> : null}
-        </Descriptions>
+        <p className="operator-form-context">In <strong>{props.parentCommunity?.displayName || props.parentCommunity?.chatId || 'an unavailable community'}</strong>
+          {props.parentCommunity?.displayName ? <Typography.Text type="secondary" copyable={{ text: props.parentCommunity.chatId }}> · {props.parentCommunity.chatId}</Typography.Text> : null}</p>
         {memberLoadError ? <Alert type="error" showIcon message="Could not load community members" description={memberLoadError} /> : null}
         <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
         <Form.Item name="visibility" label="Who can find this group" initialValue="visible">

@@ -3,6 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import './ui.css';
 import './styles.css';
+import './skins/palettes.css';
+import './skins/m3.css';
+import './skins/breeze.css';
+import './skins/ai-routing.css';
+import './skins/shell.css';
+import './skins/mobile.css';
+import './skins/adwaita.css';
 
 const root = document.getElementById('root');
 

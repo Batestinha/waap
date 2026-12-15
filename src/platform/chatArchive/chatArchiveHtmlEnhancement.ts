@@ -27,6 +27,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
 
   const pages = Array.from(pageRoot.querySelectorAll('.archive-message-page'));
   const pageCount = Math.max(1, pages.length);
+  const archiveChannel = 'topomare.archive';
   const embedded = root.dataset.archiveEmbedded === 'true';
   const mediaBrowser = root.dataset.archiveMediaBrowser === 'true';
   const initialStart = root.dataset.archiveInitialOrder === 'asc' ? 'oldest' : 'newest';
@@ -65,7 +66,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (cached) { revealMedia(element, cached); return; }
     if (pendingMedia.has(mediaId)) return;
     pendingMedia.add(mediaId);
-    window.parent.postMessage({ channel: 'topomare.archive', version: 1,
+    window.parent.postMessage({ channel: archiveChannel, version: 1,
       type: 'request-media', mediaId }, '*');
   };
   const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(records => {
@@ -88,7 +89,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   };
   const postPackSheet = () => {
     if (!embedded || !hostedControls) return;
-    window.parent.postMessage({ channel: 'topomare.archive', version: 1, type: 'sticker-sheet',
+    window.parent.postMessage({ channel: archiveChannel, version: 1, type: 'sticker-sheet',
       open: document.querySelector('details.sticker-pack.sticker-pack-sheet-open') instanceof HTMLDetailsElement }, '*');
   };
   const packSendButton = (messageId) => {
@@ -161,7 +162,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const postHostState = () => {
     if (!hostedControls) return;
     window.parent.postMessage({
-      channel: 'topomare.archive',
+      channel: archiveChannel,
       version: 1,
       type: 'state',
       view: state.view,
@@ -264,6 +265,127 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
   }
 
+  const requestedSkin = root.dataset.skin;
+  const skin = embedded && ['m3', 'breeze', 'adwaita'].includes(requestedSkin) ? requestedSkin : '';
+  if (skin) {
+    let tooltipTarget;
+    let tooltip;
+    let tooltipTimer;
+    const hideTooltip = () => {
+      clearTimeout(tooltipTimer);
+      tooltip?.remove();
+      tooltip = undefined;
+      tooltipTarget = undefined;
+    };
+    const showTooltip = event => {
+      if (event.pointerType === 'touch' || !(event.target instanceof Element)) return;
+      const button = event.target.closest('button[aria-label]');
+      if (!button || button === tooltipTarget || button.disabled
+        || (!button.querySelector('svg') && button.textContent.trim().length > 1)
+        || (event.type === 'focusin' && !button.matches(':focus-visible'))) return;
+      hideTooltip();
+      tooltipTarget = button;
+      tooltipTimer = setTimeout(() => {
+        if (!button.getClientRects().length) return;
+        const shortcut = button.getAttribute('aria-keyshortcuts');
+        tooltip = document.createElement('span');
+        tooltip.className = 'archive-icon-tooltip';
+        tooltip.setAttribute('role', 'tooltip');
+        tooltip.textContent = button.getAttribute('aria-label') + (shortcut ? ' (' + shortcut + ')' : '');
+        document.body.append(tooltip);
+        const rect = button.getBoundingClientRect();
+        const { width, height } = tooltip.getBoundingClientRect();
+        tooltip.style.left = Math.max(4, Math.min(innerWidth - width - 4, rect.left + (rect.width - width) / 2)) + 'px';
+        tooltip.style.top = (rect.top >= height + 10 ? rect.top - height - 6 : Math.min(innerHeight - height - 4, rect.bottom + 6)) + 'px';
+      }, 500);
+    };
+    const leaveTooltip = event => {
+      if (tooltipTarget?.contains(event.target) && !tooltipTarget.contains(event.relatedTarget)) hideTooltip();
+    };
+    document.addEventListener('pointerover', showTooltip);
+    document.addEventListener('focusin', showTooltip);
+    document.addEventListener('pointerout', leaveTooltip);
+    document.addEventListener('focusout', leaveTooltip);
+    document.addEventListener('pointerdown', hideTooltip);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTooltip(); });
+    window.addEventListener('scroll', hideTooltip, { passive: true });
+  }
+  const locale = root.lang === 'pt-PT' ? 'pt-PT' : 'en-GB';
+  const dateLabels = new Intl.DateTimeFormat(locale, { day:'numeric', month:'short', timeZone:'UTC' });
+  const datedLabels = new Intl.DateTimeFormat(locale, { day:'numeric', month:'short', year:'numeric', timeZone:'UTC' });
+  const clock = new Intl.DateTimeFormat(locale, { hour:'2-digit', minute:'2-digit', hourCycle:'h23', timeZone:'UTC' });
+  const near = (a, b) => a && b && a.dataset.archiveSpeaker && a.dataset.archiveSpeaker === b.dataset.archiveSpeaker
+    && a.dataset.archiveDay === b.dataset.archiveDay
+    && Math.abs(Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)) <= 300000
+    && a.querySelector('.archive-message-row')?.classList.contains('outgoing') === b.querySelector('.archive-message-row')?.classList.contains('outgoing');
+  const labelDay = (separator, day) => {
+    if (!separator || !day) return;
+    const date = new Date(day + 'T00:00:00Z');
+    if (!Number.isFinite(date.getTime())) return;
+    const today = new Date().toISOString().slice(0, 10);
+    separator.title ||= separator.textContent;
+    separator.textContent = day === today ? (locale === 'pt-PT' ? 'Hoje' : 'Today')
+      : (day.slice(0, 4) === today.slice(0, 4) ? dateLabels : datedLabels).format(date);
+  };
+  const groupConversation = container => {
+    if (!skin || !container) return;
+    const children = [...container.children];
+    let day = '';
+    children.forEach((entry, index) => {
+      if (!entry.matches('.archive-timeline-entry')) return;
+      const separator = entry.querySelector(':scope > .day');
+      if (separator) {
+        separator.hidden = day === entry.dataset.archiveDay;
+        if (!separator.hidden) labelDay(separator, entry.dataset.archiveDay);
+      }
+      day = entry.dataset.archiveDay;
+      const row = entry.querySelector('.archive-message-row');
+      if (!row) return;
+      row.toggleAttribute('data-run-first', !near(entry, children[index - 1]));
+      row.toggleAttribute('data-run-last', !near(entry, children[index + 1]));
+    });
+  };
+  const arrangeConversationRow = (entry, bubble) => {
+    if (!skin) return;
+    const row = bubble.parentElement;
+    const header = bubble.querySelector(':scope > .message-head');
+    const time = header?.querySelector('time');
+    if (!row?.matches('.message-row:not(.system)') || !time?.dateTime) return;
+    const date = new Date(time.dateTime);
+    if (!Number.isFinite(date.getTime())) return;
+    time.title = time.textContent;
+    time.textContent = clock.format(date);
+    header.className = 'archive-run-header';
+    const tail = time.cloneNode(true);
+    tail.className = 'archive-run-time';
+    const stack = document.createElement('div');
+    stack.className = 'archive-run-content';
+    bubble.before(stack);
+    stack.append(header, bubble, tail);
+    row.classList.add('archive-message-row');
+    if (skin === 'breeze') {
+      const speakerColors = ['primary', 'info', 'warning', 'error'];
+      const colorIndex = parseInt(entry.dataset.archiveSpeaker || '0', 16) % speakerColors.length;
+      header.style.setProperty('--archive-speaker-color', 'var(--archive-speaker-' + speakerColors[colorIndex] + ', var(--text))');
+    }
+    const toolbar = document.createElement('div');
+    toolbar.className = 'archive-message-tools';
+    if (skin === 'breeze') {
+      row.append(toolbar);
+      const quote = bubble.querySelector('.quote-link[data-archive-host-action="show-message"]');
+      if (quote instanceof HTMLButtonElement) {
+        const jump = document.createElement('button');
+        jump.type = 'button';
+        jump.className = 'archive-quote-action';
+        jump.textContent = '↪';
+        jump.setAttribute('aria-label', locale === 'pt-PT' ? 'Ir para a mensagem citada' : 'Go to quoted message');
+        jump.addEventListener('click', () => quote.click());
+        toolbar.append(jump);
+      }
+    } else bubble.append(toolbar);
+    return toolbar;
+  };
+
   const render = () => {
     if (renderedOrder !== state.start) {
       renderedOrder = state.start;
@@ -282,6 +404,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
           previousDay = entry.dataset.archiveDay;
           entryPages.set(entry.dataset.archiveIndex, pageIndex + 1);
         });
+        groupConversation(container);
       });
     }
     const direction = state.start === 'newest' ? -1 : 1;
@@ -439,11 +562,11 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       if (!embedded || !hostedControls) return;
       const action = control.dataset.archiveHostAction;
       if (action === 'show-message' && control.dataset.archiveMessageId) {
-        window.parent.postMessage({ channel: 'topomare.archive', version: 1,
+        window.parent.postMessage({ channel: archiveChannel, version: 1,
           type: 'show-message', messageId: control.dataset.archiveMessageId, scrollTop: window.scrollY }, '*');
       }
       if (action === 'download-media' && control.dataset.archiveMediaId) {
-        window.parent.postMessage({ channel: 'topomare.archive', version: 1,
+        window.parent.postMessage({ channel: archiveChannel, version: 1,
           type: 'download-media', mediaId: control.dataset.archiveMediaId }, '*');
       }
       if (action === 'send-sticker-pack' && control.dataset.archiveMessageId) {
@@ -458,12 +581,12 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
           }
         }
         markPackSending(control);
-        window.parent.postMessage({ channel: 'topomare.archive', version: 1,
+        window.parent.postMessage({ channel: archiveChannel, version: 1,
           type: 'send-sticker-pack', messageId: control.dataset.archiveMessageId,
           ...(mediaIds.length ? { mediaIds } : {}) }, '*');
       }
   });
-  const dismissMessageMenu = () => { if (embedded && hostedControls) window.parent.postMessage({channel:'topomare.archive',version:1,type:'dismiss-menu'}, '*'); };
+  const dismissMessageMenu = () => { if (embedded && hostedControls) window.parent.postMessage({channel:archiveChannel,version:1,type:'dismiss-menu'}, '*'); };
   document.addEventListener('pointerdown', event => { if (!(event.target instanceof Element) || !event.target.closest('.message-menu-button')) dismissMessageMenu(); });
   const closeEnlarge = () => document.getElementById('archive-enlarge')?.remove();
   document.addEventListener('click', event => {
@@ -501,37 +624,78 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     video.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
   }, true);
   document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.repeat) return;
+    const editing = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]');
+    const key = event.key.toLowerCase();
+    const search = (event.ctrlKey || event.metaKey) && key === 'k';
+    const unmodified = !event.ctrlKey && !event.metaKey;
+    const shortcut = search || unmodified && !editing && (key === '/' || key === '?');
+    if (shortcut && embedded && hostedControls) {
+      event.preventDefault();
+      window.parent.postMessage({channel:archiveChannel,version:1,type:'keyboard-shortcut',key,ctrlKey:search}, '*');
+      return;
+    }
     if (event.key !== 'Escape') return;
+    const enlargeOpen = Boolean(document.getElementById('archive-enlarge'));
     closeEnlarge();
-    dismissMessageMenu();
     const sheet = document.querySelector('details.sticker-pack.sticker-pack-sheet-open');
     if (sheet instanceof HTMLDetailsElement) {
       sheet.open = false;
       sheet.classList.remove('sticker-pack-sheet-open');
     }
+    if (embedded && hostedControls && !enlargeOpen && !sheet) {
+      window.parent.postMessage({channel:archiveChannel,version:1,type:'keyboard-shortcut',key:'Escape'}, '*');
+    } else dismissMessageMenu();
   });
   function messageMenu(entry, x, y) {
     if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
     const messageType = entry.dataset.archiveMessageType;
-    window.parent.postMessage({ channel:'topomare.archive', version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y, ...(typeof messageType === 'string' && /^[a-z0-9_-]{1,64}$/.test(messageType) ? { messageType } : {}) }, '*');
+    window.parent.postMessage({ channel:archiveChannel, version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y, ...(typeof messageType === 'string' && /^[a-z0-9_-]{1,64}$/.test(messageType) ? { messageType } : {}) }, '*');
   }
+  const messageEntry = target =>
+    target instanceof Element && target.closest('.message, .message-menu-button')
+      ? target.closest('.archive-timeline-entry[data-archive-message-kind="message"][data-archive-message-id]')
+      : null;
+  document.addEventListener('contextmenu', event => {
+    if (!embedded || !hostedControls || !(event.target instanceof Element)
+      || event.target.closest('a, input, textarea, video, audio')) return;
+    const entry = messageEntry(event.target);
+    if (!entry) return;
+    event.preventDefault();
+    messageMenu(entry, event.clientX, event.clientY);
+  });
+  document.addEventListener('keydown', event => {
+    if (!embedded || !hostedControls || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+    const entry = messageEntry(event.target);
+    const button = entry?.querySelector('.message-menu-button');
+    if (!button) return;
+    event.preventDefault();
+    const rect = button.getBoundingClientRect();
+    messageMenu(entry, rect.right, rect.bottom);
+  });
   const enhanceEntries = items => { for (const entry of items) {
     if (entry.dataset.archiveMessageKind !== 'message' || !entry.dataset.archiveMessageId) continue;
     const bubble = entry.querySelector('.message');
-    if (!(bubble instanceof HTMLElement) || bubble.querySelector('.message-menu-button')) continue;
+    if (!(bubble instanceof HTMLElement) || entry.querySelector('.message-menu-button')) continue;
     const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [name, value] of Object.entries({ viewBox:'0 0 24 24', width:'16', height:'16', 'aria-hidden':'true' })) icon.setAttribute(name, value);
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    for (const [name, value] of Object.entries({ d:'m6 9 6 6 6-6', fill:'none', stroke:'currentColor', 'stroke-width':'2' })) path.setAttribute(name, value);
+    const glyph = skin
+      ? { d: skin === 'm3' ? 'M12 6h.01 M12 12h.01 M12 18h.01' : 'M6 12h.01 M12 12h.01 M18 12h.01',
+          'stroke-linecap':'round', 'stroke-width':'3' }
+      : { d:'m6 9 6 6 6-6', 'stroke-width':'2' };
+    for (const [name, value] of Object.entries({ ...glyph, fill:'none', stroke:'currentColor' })) path.setAttribute(name, value);
     icon.append(path); button.append(icon);
-    button.setAttribute('aria-label', document.documentElement.lang === 'pt-PT' ? 'Ações da mensagem' : 'Message actions');
+    const actionLabel = document.documentElement.lang === 'pt-PT' ? 'Ações da mensagem' : 'Message actions';
+    button.setAttribute('aria-label', actionLabel);
+    button.setAttribute('aria-keyshortcuts', 'Shift+F10');
     button.addEventListener('click', event => { const rect=button.getBoundingClientRect(); messageMenu(entry,rect.right,rect.bottom); event.stopPropagation(); });
     const formButton = bubble.querySelector('.archive-form-open');
     formButton?.addEventListener('click', () => {
       if (embedded && hostedControls) window.parent.postMessage({channel:'wabp.forms',version:1,type:'open-form',messageId:entry.dataset.archiveMessageId}, '*');
     });
-    bubble.append(button);
-    bubble.addEventListener('contextmenu', event => { if (!embedded || !hostedControls) return; event.preventDefault(); messageMenu(entry,event.clientX,event.clientY); });
+    const toolbar = arrangeConversationRow(entry, bubble);
+    (toolbar || bubble).append(button);
   } };
   enhanceEntries(entries);
   let liveDivider, latestLiveEntry, liveUnread = false;
@@ -545,7 +709,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (!liveUnread || !latestLiveVisible || document.hidden || state.view !== 'messages') return;
     liveUnread = false;
     stopWatchingLiveRead();
-    window.parent.postMessage({ channel:'topomare.archive', version:1, type:'live-read' }, '*');
+    window.parent.postMessage({ channel:archiveChannel, version:1, type:'live-read' }, '*');
   };
   const watchLiveRead = () => {
     liveReadObserver?.disconnect(); latestLiveVisible = false;
@@ -596,7 +760,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
   };
   const appendLive = message => {
-    const reply = (count, error) => window.parent.postMessage({ channel:'topomare.archive', version:1,
+    const reply = (count, error) => window.parent.postMessage({ channel:archiveChannel, version:1,
       type:'live-appended', requestId:message.requestId, count, unread:liveUnread, ...(error ? {error} : {}) }, '*');
     const container = pages[state.page - 1]?.querySelector('.archive-message-page-entries');
     if (!Number.isSafeInteger(message.requestId) || typeof message.html !== 'string'
@@ -706,6 +870,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     const refreshed = mounted.concat(added);
     importAvatarRules(parsed, refreshed);
     enhanceEntries(refreshed);
+    groupConversation(container);
     for (const entry of refreshed) watchImages(entry);
     // Keep the same visible message at the same pixel. A refreshed bubble
     // replaces that one entry. Other nodes, selections and playback stay.
@@ -725,7 +890,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   window.addEventListener('message', event => {
     if (!embedded || event.source !== window.parent || !event.data || typeof event.data !== 'object') return;
     const message = event.data;
-    if (message.channel !== 'topomare.archive' || message.version !== 1) return;
+    if (message.channel !== archiveChannel || message.version !== 1) return;
     if (message.type === 'host-ready') {
       hostedControls = true;
       root.classList.add('archive-hosted-controls');
@@ -813,7 +978,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   root.classList.add('archive-enhanced');
   state = stateFromHash();
   render();
-  if (embedded) window.parent.postMessage({ channel: 'topomare.archive', version: 1, type: 'ready', liveUpdates: true }, '*');
+  if (embedded) window.parent.postMessage({ channel: archiveChannel, version: 1, type: 'ready', liveUpdates: true }, '*');
   requestAnimationFrame(() => { if (initialPositionPending) positionCurrentView(false); });
   window.addEventListener('load', () => {
     if (initialPositionPending) positionCurrentView(false);

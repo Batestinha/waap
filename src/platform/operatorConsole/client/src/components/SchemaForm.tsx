@@ -5,15 +5,16 @@ import { TemplateMentionScopeContext } from './TemplateMentionEditor';
 import { useRowKeys } from './rowKeys';
 import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SelectProps } from '@m3/ui';
-import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Tooltip, Typography } from '@m3/ui';
+import { AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, Select, SkinLabel, Space, Switch, Tooltip, Typography, modal, useSkin } from '@m3/ui';
 import { ArrowDown, ArrowUp, CircleHelp, Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { BuilderTokenTemplateInput } from './GuidedBuilder';
 import { sentenceCase } from './modern';
+import { PreferenceSession, usePreferenceDraft } from './PreferenceSession';
 
 export function SchemaForm(props: {
   controls: ControlValueResponse[];
@@ -23,9 +24,12 @@ export function SchemaForm(props: {
   onSaved?: ((control: ControlValueResponse) => void) | undefined;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
   showSectionTitles?: boolean | undefined;
+  preferenceRows?: boolean | undefined;
   sectionOrder?: 'alphabetical' | 'control' | undefined;
   renderAfterControl?: (control: ControlValueResponse) => ReactNode;
 }): ReactElement {
+  const { skin } = useSkin();
+  const boxed = skin === 'adwaita' && props.preferenceRows;
   const visible = useMemo(() => props.controls
     .filter((control) => control.descriptor.visibility !== 'internal')
     .sort((left, right) => props.sectionOrder === 'control'
@@ -43,33 +47,37 @@ export function SchemaForm(props: {
     sections.set(control.descriptor.section, rows);
   }
 
-  return (
-    <Space direction="vertical" size="large" className="full-width">
-      {[...sections.entries()].map(([section, controls]) => (
-        <section key={section}>
-          {props.showSectionTitles !== false ? <h3 className="schema-form-section-title">{sentenceCase(section)}</h3> : null}
-          <Space direction="vertical" size="middle" className="full-width">
-            {controls.map((control) => (
-              <Fragment key={control.descriptor.id}>
-                {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <ControlField
-                  control={control}
-                  onChanged={props.onChanged}
-                  onSaved={props.onSaved}
-                  onMessage={props.onMessage}
-                  {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
-                  {...(props.scopeId ? { scopeId: props.scopeId } : {})}
-                />}
-                {props.renderAfterControl?.(control)}
-              </Fragment>
-            ))}
-          </Space>
-        </section>
-      ))}
+  const form = (
+    <Space direction="vertical" size="large" className="full-width" data-ui={boxed ? 'adwaita-preferences-page' : 'space'}>
+      {[...sections.entries()].map(([section, controls]) => {
+        const title = props.showSectionTitles !== false ? <SkinLabel>{sentenceCase(section)}</SkinLabel> : null;
+        const fields = controls.map((control) => (
+          <Fragment key={control.descriptor.id}>
+            {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <ControlField
+              control={control}
+              onChanged={props.onChanged}
+              onSaved={props.onSaved}
+              preferenceRow={props.preferenceRows}
+              onMessage={props.onMessage}
+              {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
+              {...(props.scopeId ? { scopeId: props.scopeId } : {})}
+            />}
+            {props.renderAfterControl?.(control)}
+          </Fragment>
+        ));
+        return boxed ? <AdwaitaPreferencesGroup key={section} title={title}>{fields}</AdwaitaPreferencesGroup> :
+          <section key={section} data-roving-list={props.preferenceRows || undefined}>
+            {title ? <h3 className="schema-form-section-title" data-ui={props.preferenceRows ? "preference-section-title" : undefined}>{title}</h3> : null}
+            <Space direction="vertical" size={props.preferenceRows ? 0 : "middle"} className="full-width">{fields}</Space>
+          </section>;
+      })}
     </Space>
   );
+  return props.preferenceRows ? <PreferenceSession>{form}</PreferenceSession> : form;
 }
 
 function ControlField(props: {
+  preferenceRow?: boolean | undefined;
   control: ControlValueResponse;
   runtimeBindingId?: string;
   scopeId?: string;
@@ -78,8 +86,10 @@ function ControlField(props: {
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
 }): ReactElement {
   const { descriptor } = props.control;
+  const { skin } = useSkin();
   const [draft, setDraft] = useState<unknown>(() => controlDraft(props.control));
   const baselineDraft = useRef<unknown>(controlDraft(props.control));
+  const confirming = useRef(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -101,12 +111,18 @@ function ControlField(props: {
   }, [props.control]);
 
   const save = async (value: unknown = draft) => {
-    if (!descriptor.configurable || saving) {
+    if (!descriptor.configurable || saving || confirming.current || sameDraftValue(value, baselineDraft.current)) {
       return;
     }
     let confirmed = false;
     if (descriptor.dangerous) {
-      if (!window.confirm(descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`)) {
+      const question = descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`;
+      confirming.current = true;
+      const accepted = skin === 'adwaita' ? await new Promise<boolean>(resolve => {
+        void modal.confirm({ title: `Apply ${descriptor.label}?`, content: descriptor.confirmation?.message, okText: 'Apply', okType: 'danger' }).then(resolve);
+      }) : window.confirm(question);
+      confirming.current = false;
+      if (!accepted) {
         setDraft(baselineDraft.current);
         return;
       }
@@ -141,6 +157,20 @@ function ControlField(props: {
     }
   };
 
+  const fieldId = useId();
+  const defaultValue = props.control.defaultValue === undefined ? undefined
+    : normalizeForSchema(props.control.defaultValue, descriptor.schema);
+  const canDefault = descriptor.configurable && !props.control.redacted && defaultValue !== undefined
+    && !sameDraftValue(draft, defaultValue);
+  usePreferenceDraft(fieldId, props.preferenceRow === true && descriptor.ui.widget !== 'builder', {
+    dirty: descriptor.configurable && dirty,
+    busy: saving,
+    canDefault,
+    apply: () => void save(),
+    reset: () => { setDraft(baselineDraft.current); setSaveError(''); },
+    defaults: () => { setDraft(defaultValue); setSaveError(''); },
+  });
+
   const disabled = !descriptor.configurable || descriptor.dangerous && saving;
   const help = [
     descriptor.description,
@@ -151,17 +181,15 @@ function ControlField(props: {
   const helpText = descriptor.ui.helpText?.trim();
   const tooltip = helpText && !help.includes(helpText) ? helpText : undefined;
 
-  return (
-    <Form.Item
-      colon={false}
-      label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
-      className={`schema-form-item${inlineControl(props.control) ? ' schema-form-item-inline' : ''}`}
-      validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
-      help={saveError || (saving ? 'Saving…' : saved && !dirty ? 'Saved' : undefined)}
-      {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
-    >
-      <div
+  const inline = inlineControl(props.control);
+  const stackPreference = !inline || descriptor.schema.type === 'array' || descriptor.ui.widget === 'tags'
+    || Boolean(descriptor.ui.templateDialect || descriptor.ui.textSurface);
+  const feedback = saveError || (saving ? 'Saving…' : saved && !dirty ? 'Saved' : undefined);
+  const editor = <div
         data-operator-editor
+        className={props.preferenceRow ? "schema-preference-editor" : undefined}
+        role={props.preferenceRow ? "group" : undefined}
+        aria-label={props.preferenceRow ? descriptor.label : undefined}
         onFocusCapture={() => setFocused(true)}
         onBlurCapture={(event) => {
           const nextTarget = event.relatedTarget;
@@ -172,11 +200,46 @@ function ControlField(props: {
       >
         <TemplateMentionScopeContext.Provider value={{ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId,
           pluginId: descriptor.storage.kind === 'plugin-scope-config' ? descriptor.storage.pluginId : undefined }}>
-          {renderControlInput({ control: props.control, draft, disabled, setDraft, save })}
+          {renderControlInput({ control: props.control, draft, disabled, setDraft, save, compact: props.preferenceRow === true && !stackPreference })}
         </TemplateMentionScopeContext.Provider>
-      </div>
+      </div>;
+  if (props.preferenceRow) {
+    const toggle = descriptor.schema.type === 'boolean' || descriptor.ui.widget === 'toggle';
+    const kind = stackPreference ? 'expander' : toggle ? 'switch'
+      : descriptor.schema.type === 'number' ? 'spin'
+      : ['select', 'segmented', 'entity-picker'].includes(descriptor.ui.widget) || descriptor.schema.type === 'enum' ? 'combo'
+      : 'entry';
+    return <PreferenceField label={descriptor.label} help={[help, tooltip].filter(Boolean).join(' ')}
+      inline={toggle} fullWidth={stackPreference} kind={kind}
+      summary={preferenceSummary(props.control, draft)}
+      feedback={feedback ? <Typography.Text type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : 'status'}>{feedback}</Typography.Text> : null}>
+      {editor}
+    </PreferenceField>;
+  }
+  return (
+    <Form.Item
+      colon={false}
+      label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
+      className={`schema-form-item${inline ? ' schema-form-item-inline' : ''}`}
+      validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
+      help={feedback}
+      {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
+    >
+      {editor}
     </Form.Item>
   );
+}
+
+function preferenceSummary(control: ControlValueResponse, value: unknown): string {
+  const { schema, ui } = control.descriptor;
+  if (control.redacted || schema.type === 'secret' || ui.widget === 'secret') return value || control.redacted ? 'Configured' : 'Unset';
+  if (schema.type === 'number' && typeof value === 'number') return [value, schema.unit ? unitLabel(schema.unit) : ''].filter(part => part !== '').join(' ');
+  if (Array.isArray(value)) return `${value.length} ${value.length === 1 ? 'item' : 'items'}`;
+  if (isLocalizedText(value)) return value.$text[value.defaultLocale] || 'Unset';
+  if (typeof value !== 'string' || value === '') return value ? 'Configured' : 'Unset';
+  return control.dynamicOptions?.find(option => option.value === value)?.label
+    ?? (ui.options ?? schema.enum)?.find(option => option.value === value)?.label
+    ?? value;
 }
 
 /** Short values sit beside their label like a settings row; lists, editors and builders keep the full width. */
@@ -195,6 +258,7 @@ function renderControlInput(input: {
   disabled: boolean;
   setDraft: (value: unknown) => void;
   save: (value?: unknown) => Promise<void>;
+  compact: boolean;
 }): ReactElement {
   const descriptor = input.control.descriptor;
   if (descriptor.ui.widget === 'localized-text' && isLocalizedText(input.draft)) {
@@ -221,6 +285,7 @@ function renderControlInput(input: {
       disabled={Boolean(input.disabled)}
       redacted={input.control.redacted}
       stringOptions={input.control.dynamicOptions}
+      compact={input.compact}
       onChange={input.setDraft}
       onCommit={(value) => void input.save(value)}
     />
@@ -253,6 +318,7 @@ export function SchemaValueInput(props: {
   stringOptions?: ControlValueOption[] | undefined;
   stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
   path?: string[] | undefined;
+  compact?: boolean | undefined;
   onChange: (value: unknown) => void;
   onCommit: (value: unknown) => void;
 }): ReactElement {
@@ -363,6 +429,7 @@ export function SchemaValueInput(props: {
   if (props.schema.type === 'number' || props.ui?.widget === 'number' || props.ui?.widget === 'port' || props.ui?.widget === 'duration') {
     return (
       <InputNumber
+        style={props.compact ? { width: 'min(100%, 14rem)' } : undefined}
         disabled={Boolean(props.disabled)}
         value={typeof props.value === 'number' ? props.value : Number(props.value)}
         onChange={(value) => props.onChange(value)}
@@ -404,6 +471,7 @@ export function SchemaValueInput(props: {
   }
   return (
     <Input
+      style={props.compact ? { width: 'min(100%, 24rem)' } : undefined}
       disabled={Boolean(props.disabled)}
       value={String(props.value ?? '')}
       onChange={(event) => props.onChange(event.target.value)}
