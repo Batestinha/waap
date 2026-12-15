@@ -329,7 +329,7 @@ export function SchemaValueInput(props: {
       <StringListInput
         value={jsonStringArray(props.value)}
         disabled={Boolean(props.disabled)}
-        placeholder={props.redacted ? 'Configured; add replacement values' : 'Add values'}
+        placeholder={props.redacted ? 'Replace saved values' : 'Add values'}
         options={stringOptions}
         autoCommit={props.autoCommitStringLists}
         onChange={(value) => props.onChange(value)}
@@ -463,7 +463,7 @@ export function SchemaValueInput(props: {
         maxLength={props.schema.max}
         surface={props.ui.textSurface}
         integrationSets={props.ui.templateIntegrationSets}
-        placeholder={props.redacted ? 'Configured; enter a new value to replace' : props.ui.placeholder}
+        placeholder={props.redacted ? 'Replace saved value' : props.ui.placeholder}
         onChange={props.onChange}
         onCommit={props.onCommit}
       />
@@ -480,7 +480,7 @@ export function SchemaValueInput(props: {
       {...(props.ui?.textSurface ? { showCount: true, count: {
         max: WHATSAPP_TEXT_SURFACES[props.ui.textSurface].maxCodepoints, strategy: (text: string) => whatsAppTextLength(text)
       } } : {})}
-      placeholder={props.redacted ? 'Configured; enter a new value to replace' : props.ui?.placeholder}
+      placeholder={props.redacted ? 'Replace saved value' : props.ui?.placeholder}
     />
   );
 }

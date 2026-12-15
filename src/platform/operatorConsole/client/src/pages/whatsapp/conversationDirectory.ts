@@ -113,3 +113,12 @@ export function conversationSections(visible: ConversationEntry[], directory = v
     .map(item => item.lastMessageAt ?? '').sort().at(-1) ?? '';
   return [...sections.values()].sort((a, b) => latest(b).localeCompare(latest(a)) || a.title.localeCompare(b.title));
 }
+
+export function conversationAddress(text: string) {
+  const value = text.trim();
+  if (/^\d+@lid$/i.test(value)) return value.toLowerCase();
+  if (/^[1-9]\d{5,14}@(s\.whatsapp\.net|c\.us)$/i.test(value)) return value.toLowerCase();
+  if (!/^\+?[\d(). -]+$/.test(value)) return '';
+  const phone = value.replace(/\D/g, '');
+  return /^[1-9]\d{5,14}$/.test(phone) ? `${phone}@s.whatsapp.net` : '';
+}

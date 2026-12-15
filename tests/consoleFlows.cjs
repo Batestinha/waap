@@ -136,6 +136,11 @@ async function run(browser,width,lang){
     let payload=fixtures[key];
     let status=200;
     if (checkCommunity && key === 'crew.inbox') inboxReads++;
+    if (process.env.CHAT_LAYOUT && key === 'crew.inbox' && JSON.parse(req.postData()).query === 'unlisted') {
+      const example = payload.result.items[0].chat;
+      const chat = { ...example, id: 'unlisted@g.us', title: 'Unlisted ' + 'x'.repeat(85) };
+      payload = { result: { ...payload.result, items: [{ type: 'chat', chat }] } };
+    }
     if (checkCommunity && f === communityLivePath) {
       communityReads++;
       payload = { linkedGroups:[{chatId:'club@g.us',displayName:'Riverside club'}] };
@@ -203,6 +208,64 @@ async function run(browser,width,lang){
     return text;
   };
   const cancel=async()=>{await page.keyboard.press('Escape');await wait(400)};
+  if (process.env.CHAT_LAYOUT) {
+    for (const skin of ['m3', 'breeze', 'adwaita']) {
+      fixtures.appearance = { phone: { skin, theme: 'light' }, desktop: { skin, theme: 'light', density: 'compact' } };
+      await page.goto('http://test.invalid/chats?inbox=list');
+      await page.waitForFunction(skin => document.documentElement.dataset.skin === skin &&
+        document.querySelectorAll('.chat-list-chips button').length === 4, {}, skin);
+      const fits = async selector => {
+        await page.waitForSelector(selector, { visible: true, timeout: 3500 });
+        const clipped = await page.$$eval(selector, nodes => nodes.filter(node => {
+          const r = node.getBoundingClientRect();
+          if (!r.width || !r.height) return true;
+          if (r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) return true;
+          return !node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }).map(node => node.innerText || node.getAttribute('aria-label')));
+        assert.deepEqual(clipped, [], skin + ' ' + width + ' ' + selector + ' clipped ' + clipped);
+      };
+      await wait();
+      await shot(skin + '-list');
+      await fits('.chat-list-chips button');
+      await fits('.chat-list-toolbar button');
+      assert(await page.$eval('.conversation-rail', rail => {
+        const list = rail.querySelector('.conversation-list').getBoundingClientRect();
+        const bounds = rail.getBoundingClientRect();
+        return list.left >= bounds.left - 1 && list.right <= bounds.right + 1;
+      }), skin + ' chat list crossed the divider');
+      await button('People');
+      assert.equal(new URL(page.url()).searchParams.get('filter'), 'people');
+      await button('Filters');
+      await fits('.chat-list-filter-panel [data-ui="segmented"] button');
+      await button('Production');
+      assert.equal(new URL(page.url()).searchParams.get('fixtures'), 'production');
+      await cancel();
+      await page.click('[aria-label="New chat"]');
+      await wait(400);
+      await fits('input[aria-label="Search people and groups"]');
+      await fits('.conversation-suggestions button');
+      await page.type('input[aria-label="Search people and groups"]', 'unlisted');
+      await page.waitForSelector('.conversation-suggestions button', { visible: true, timeout: 3500 });
+      await fits('.conversation-suggestions button');
+      assert(await page.$eval('.conversation-suggestions button', node =>
+        node.innerText.toLowerCase().includes('unlisted') && node.scrollWidth <= node.clientWidth + 1));
+      await page.click('.new-chat-picker [data-ui="segmented"] button:last-child');
+      if (width < 760) await page.setViewport({ width, height: 360 });
+      await wait();
+      await fits('#chat-number');
+      assert(await page.$('.new-chat-picker button:disabled'));
+      await page.type('#chat-number', '+12025550101');
+      await wait();
+      await fits('.new-chat-picker [data-ui="modal-footer"] button');
+      assert.equal(await page.$('.new-chat-picker button:disabled'), null);
+      await shot(skin + '-phone');
+      await cancel();
+      if (width < 760) await page.setViewport({ width, height: 800 });
+    }
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    return;
+  }
   if (checkCommunity) {
     await go('/chats?chatId=' + encodeURIComponent(communityChatId));
     await page.waitForSelector('#panel-chat .community-chat-link', {visible:true});
@@ -369,9 +432,7 @@ async function run(browser,width,lang){
     await page.click('.whatsapp-composer button[aria-label*="ttach"], .whatsapp-composer button[aria-label^="Anex"]');
     await wait();await shot('attachments');await cancel();
     await go('/chats?inbox=list');
-    await page.click('[aria-label="New conversation or group"]');
-    await wait();
-    await page.evaluate(()=>[...document.querySelectorAll('[data-ui=dropdown-item]')].find(x=>x.innerText.includes('New conversation'))?.click());
+    await page.click('[aria-label="New chat"]');
     await wait();await shot('new-chat');await cancel();
   }
   await go('/chats?inbox=list');await button('Filters');await shot('filters');

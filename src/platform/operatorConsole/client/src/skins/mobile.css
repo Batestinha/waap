@@ -25,7 +25,29 @@
   .crew-bar-compact-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .crew-bar-compact .crew-bar-crew-meta { color: var(--m-text-soft); font-size: 12px; }
   .operator-content:has(.conversation-workspace) .crew-bar.is-compact { border-bottom: 1px solid var(--m-divider); }
-  .conversation-workspace { height: auto !important; }
+  .conversation-workspace { height: auto !important; overflow: clip; }
+  .conversation-rail .chat-list-chips { flex-wrap: wrap; gap: 4px; }
+  .conversation-rail .chat-list-chips button { min-width: 0; padding-inline: 8px; }
+  .operator-chrome-panel [data-ui="directory-tool-group"] { flex-wrap: wrap; }
+  .account-linked-choice [data-ui="segmented"] { max-width: 100%; }
+  .account-linked-choice [data-ui="segmented"] button { min-width: 0; padding-inline: 10px; }
+  .language-page .m-row { flex-direction: column; align-items: stretch; }
+  .language-page .m-row-main { flex-basis: auto; width: 100%; }
+  .language-page .m-row-trailing { flex-wrap: wrap; padding-inline: 12px; }
+  :is(.language-page, .primary-device-page) .m-row-heading strong {
+    white-space: normal; overflow-wrap: anywhere; max-width: 100%; flex: 0 1 auto;
+  }
+  :is(.language-page, .primary-device-page) .m-row-meta { max-width: 100%; white-space: normal; flex-wrap: wrap; }
+  .personality-actions[data-ui="space-compact"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .personality-actions[data-ui="space-compact"] > * { width: 100%; min-width: 0; margin: 0; }
+  [data-skin="adwaita"] .operator-preferences [data-ui="preference-row"]:has(.schema-preference-editor):not([data-preference-kind="switch"]) {
+    display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  }
+  [data-skin="adwaita"] .operator-preferences [data-ui="preference-row"]:has(.schema-preference-editor):not([data-preference-kind="switch"])
+      :is(.preference-copy, .preference-editor, .schema-preference-editor, [data-ui="input-group"], [data-ui="input-number"]) {
+    min-width: 0; width: 100%; max-width: 100%; flex: 0 1 auto; box-sizing: border-box;
+  }
+  [data-skin="adwaita"] .schema-preference-editor [data-ui="input-group"] { flex-wrap: wrap; }
 
   /* Chat rows: name, last message and time; exceptional states stay, routine detail goes. */
   .conversation-rail .chat-row-size, .conversation-rail .chat-row-role, .conversation-rail .chat-row-bots,
@@ -50,17 +72,10 @@
   [data-skin="m3"] .conversation-rail .chat-list-panel .ui-field:has(input[aria-label="Search chats and people"]) {
     min-height: 56px; border: 0; border-radius: 28px; background: var(--ui-surface-container-high); padding-inline: 16px;
   }
-  [data-skin="m3"] .conversation-rail .chat-list-chips { flex-wrap: nowrap; overflow-x: auto; gap: 8px; scrollbar-width: none; }
-  [data-skin="m3"] .conversation-rail .chat-list-chips [data-ui="button"] {
-    flex: 0 0 auto; min-height: 32px !important; min-width: 0 !important; padding: 0 16px; border: 1px solid var(--m-border-strong) !important; border-radius: 8px !important;
-    background: transparent !important; color: var(--m-text-soft) !important; font-size: 14px; font-weight: 500; box-shadow: none !important;
+  [data-skin="m3"] .conversation-rail .chat-list-chips [data-ui="workspace-filter-chip"] {
+    border: 1px solid var(--m-border-strong); border-radius: 8px; min-block-size: 40px;
   }
-  [data-skin="m3"] .conversation-rail .chat-list-chips [data-ui="button"][data-type="primary"] { border-color: transparent !important; background: var(--m-accent-soft) !important; color: var(--m-on-accent-soft) !important; }
-  [data-skin="m3"] .conversation-rail .chat-list-chips { padding-block: 8px; }
-  [data-skin="m3"] .conversation-rail .chat-new-button {
-    position: fixed; right: 16px; bottom: 16px; z-index: 30; width: 56px !important; height: 56px !important; min-width: 56px; border-radius: 16px !important;
-    background: var(--m-accent-soft) !important; color: var(--m-on-accent-soft) !important; box-shadow: 0 3px 6px rgba(0, 0, 0, .25);
-  }
+  [data-skin="m3"] .conversation-rail .chat-list-chips [aria-pressed="true"] { border-color: transparent; }
   [data-skin="m3"] .conversation-rail .chat-row-main { min-height: 72px; padding: 8px 16px; gap: 16px; }
   [data-skin="m3"] .conversation-rail .chat-row-heading strong { font-size: 16px; font-weight: 500; }
   [data-skin="m3"] .conversation-rail .chat-row { border-bottom: 0; }
@@ -75,15 +90,13 @@
   [data-skin="breeze"] .operator-local-nav { margin: 0 0 8px; padding-inline: 4px; overflow-x: auto; flex-wrap: nowrap; }
   [data-skin="breeze"] .crew-bar-compact { background: var(--m-surface); }
   [data-skin="breeze"] .conversation-rail { background: var(--m-surface) !important; padding-top: 6px !important; }
-  [data-skin="breeze"] .conversation-rail .chat-list-panel .ui-field:has(input[aria-label="Search chats and people"]) { min-height: 36px; border-radius: 3px; }
+  [data-skin="breeze"] .conversation-rail :is(.chat-list-chips, .chat-list-toolbar) button { min-block-size: 38px; min-height: 38px; }
+  [data-skin="breeze"] .conversation-rail .chat-list-panel .ui-field:has(input[aria-label="Search chats and people"]) { margin-inline: 12px; min-height: 36px; border-radius: 3px; }
   [data-skin="breeze"] .conversation-rail .chat-row-main { min-height: 56px; padding: 6px 12px; gap: 10px; }
   [data-skin="breeze"] .conversation-rail .chat-row { border-bottom: 1px solid var(--m-divider); }
   [data-skin="breeze"] .conversation-rail .chat-row.selected { background: var(--breeze-select); box-shadow: inset 0 0 0 1px var(--m-highlight); }
-  [data-skin="breeze"] .kirigami-actionbar {
-    position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-around; gap: 4px; min-height: 52px; padding: 2px 8px;
-    border-top: 1px solid var(--m-border-strong); background: var(--m-header);
-  }
-  [data-skin="breeze"] .kirigami-actionbar > * { flex: 0 0 auto; }
-  [data-skin="breeze"] .kirigami-actionbar [data-ui="button"] { border-color: transparent; background: transparent; box-shadow: none; min-height: 48px; min-width: 48px; }
-  [data-skin="breeze"] .kirigami-actionbar [data-ui="button"]:hover { background: var(--breeze-tint); }
+  .operator-page-tools .operator-context-switcher { padding-inline: 8px; min-height: 40px; }
+  .operator-page-tools .operator-context-switcher > .operator-context-switcher-label { display: inline; }
+  .operator-page-tools .operator-window-context-arrow { display: inline; }
+  .operator-page-tools .operator-chrome-actions { flex: 1 1 auto; }
 }

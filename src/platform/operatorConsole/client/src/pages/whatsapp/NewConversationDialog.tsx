@@ -1,41 +1,67 @@
-import { useState } from 'react';
-import { Button, Input, Modal } from '@m3/ui';
+import { useEffect, useState } from 'react';
+import { Button, Input, Modal, Segmented } from '@m3/ui';
+import { conversationAddress } from './conversationDirectory';
 
-interface ConversationChoice {
+export interface ConversationChoice {
   id: string;
   label: string;
+  phone?: string | undefined;
+  aliases?: string[] | undefined;
 }
 
 export function NewConversationDialog(props: {
   open: boolean;
   choices: ConversationChoice[];
+  onSearch: (query: string) => void;
+  searching: boolean;
+  error: string;
   onClose: () => void;
   onOpen: (id: string) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState<ConversationChoice>();
-  const value = query.trim();
+  const [number, setNumber] = useState('');
+  const [byNumber, setByNumber] = useState(false);
+  const value = (byNumber ? number : query).trim();
   const search = value.toLowerCase();
-  const matches = !selected && search ? props.choices.filter(choice =>
-    choice.label.toLowerCase().includes(search) || choice.id.toLowerCase().includes(search)).slice(0, 8) : [];
-  const phone = /^[+()0-9 .-]+$/.test(value) ? value.replace(/\D/g, '') : '';
-  const address = selected?.id ?? props.choices.find(choice => choice.id.toLowerCase() === search)?.id
-    ?? (/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid)$/.test(value) ? value : '');
-  const target = address || (phone ? `${phone}@s.whatsapp.net` : '');
-  const open = () => { if (target) props.onOpen(target); };
+  const digits = /^\+?[\d(). -]+$/.test(search) ? search.replace(/\D/g, '') : '';
+  const directoryQuery = byNumber || !props.open ? '' : digits || search;
+  const { onSearch } = props;
+  useEffect(() => {
+    if (directoryQuery.length < 2) { onSearch(''); return; }
+    const timer = window.setTimeout(() => onSearch(directoryQuery), 250);
+    return () => window.clearTimeout(timer);
+  }, [directoryQuery, onSearch]);
 
-  return <Modal className="conversation-dialog" open={props.open} destroyOnHidden title="New conversation" onCancel={props.onClose}
-    afterClose={() => { setQuery(''); setSelected(undefined); }}
-    onOk={open} okText="Open chat" okButtonProps={{ disabled: !target }}>
-    <p>Suggestions cover loaded chats only. Enter a full WhatsApp number to start a new chat.</p>
-    <Input autoFocus aria-label="Contact, group or WhatsApp number"
-      placeholder="Search people and groups, or enter a WhatsApp number"
-      value={query} onChange={event => { setSelected(undefined); setQuery(event.target.value); }}
-      onPressEnter={open} />
-    {matches.length > 0 && <ul aria-label="Matching conversations" className="conversation-suggestions">
-      {matches.map(choice => <li key={choice.id}>
-        <Button type="text" block onClick={() => { setSelected(choice); setQuery(choice.label); }}>{choice.label}</Button>
-      </li>)}
-    </ul>}
+  const matches = byNumber ? [] : props.choices.filter(choice =>
+    choice.label.toLowerCase().includes(search)
+    || [choice.id, ...(choice.aliases ?? [])].some(id => id.toLowerCase().includes(digits || search))
+    || (digits && choice.phone?.replace(/\D/g, '').includes(digits))).slice(0, 30);
+  const address = conversationAddress(value);
+  const target = byNumber ? address : matches.find(choice => choice.id.toLowerCase() === search)?.id || address;
+  const submit = () => { if (target) props.onOpen(target); };
+
+  return <Modal className="conversation-dialog new-chat-picker" open={props.open} destroyOnHidden title="New chat" onCancel={props.onClose}
+    afterClose={() => { setQuery(''); setNumber(''); setByNumber(false); }}
+    footer={byNumber || target ? <Button type="primary" disabled={!target} onClick={submit}>Open chat</Button> : null}>
+    <Segmented block aria-label="Choose a recipient" value={byNumber ? 'number' : 'directory'}
+      options={[{ value: 'directory', label: 'Chats' }, { value: 'number', label: 'Phone number' }]}
+      onChange={mode => setByNumber(mode === 'number')} />
+    {byNumber ? <>
+      <label htmlFor="chat-number">WhatsApp number with country code</label>
+      <Input key="number" id="chat-number" autoFocus type="tel" inputMode="tel" autoComplete="off"
+        placeholder="+…" value={number} onChange={event => setNumber(event.target.value)} onPressEnter={submit} />
+      {value && !target && <span role="status">Enter 6 to 15 digits, starting with the country code.</span>}
+    </> : <>
+      <Input key="search" autoFocus aria-label="Search people and groups" placeholder="Name or number"
+        value={query} onChange={event => setQuery(event.target.value)} onPressEnter={submit} />
+      {props.error && <span role="alert">{props.error}</span>}
+      {matches.length ? <ul aria-label="Matching conversations" className="conversation-suggestions">
+        {matches.map(choice => <li key={choice.id}>
+          <Button type="text" block onClick={() => props.onOpen(choice.id)}>
+            <span>{choice.label}{choice.phone && choice.phone !== choice.label && <small>{choice.phone}</small>}</span>
+          </Button>
+        </li>)}
+      </ul> : <span role="status">{props.searching ? 'Searching…' : 'No matches. Try another name or a phone number.'}</span>}
+    </>}
   </Modal>;
 }

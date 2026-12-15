@@ -13,7 +13,7 @@
 
 .operator-native-ui-button { position: relative; display: inline-flex; align-items: center; gap: 8px; border: 1px solid transparent; background: transparent;
   color: var(--m-text); font: inherit; cursor: pointer; white-space: nowrap; }
-.operator-native-ui-button .whatsapp-web-overlay-button-icon { display: inline-flex; }
+[data-skin="breeze"] .operator-native-ui-button .whatsapp-web-overlay-button-icon { width: 26px; height: 26px; }
 .operator-native-ui-button .whatsapp-web-status-dot { width: 8px; height: 8px; }
 
 .account-menu { display: flex; flex-direction: column; gap: 12px; min-width: 260px; max-width: 320px; }
@@ -178,17 +178,20 @@
 .conversation-rail .chat-row-main { position: relative; }
 .conversation-rail .chat-list-preview-meta { display: contents; }
 .conversation-rail .chat-list-preview-meta > :not(time) { display: none; }
-.conversation-rail .chat-list-preview-meta time { position: absolute; bottom: 8px; right: 12px; font-size: 12px; line-height: 16px; color: var(--m-text-soft); white-space: nowrap; }
-.conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-list-preview-excerpt { padding-right: 7rem; }
+/* Reserve the actual localized timestamp width, including inside indented groups. */
+.conversation-rail .chat-row-copy:has(.chat-list-preview-meta time) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 6px;
+}
+.conversation-rail .chat-list-preview:has(.chat-list-preview-meta time) { display: contents; }
+.conversation-rail .chat-row-copy:has(.chat-list-preview-meta time) .chat-row-heading { grid-column: 1 / -1; }
+.conversation-rail .chat-list-preview-meta time {
+  grid-column: 2; grid-row: 2; font-size: 12px; line-height: 16px; color: var(--m-text-soft); white-space: nowrap;
+}
+.conversation-rail .chat-list-preview:has(.chat-list-preview-meta time) .chat-list-preview-excerpt { grid-column: 1; grid-row: 2; }
 @media (max-width: 760px) {
-  .conversation-rail .chat-list-preview-meta time { top: 10px; bottom: auto; }
-  .conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-list-preview-excerpt { padding-right: 0; }
-  .conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-row-heading { padding-right: 7.5rem; }
-  [data-skin="m3"] .conversation-rail .chat-list-preview-meta time { top: 14px; right: 16px; }
+  .conversation-rail .chat-row-copy:has(.chat-list-preview-meta time) .chat-row-heading { grid-column: 1; }
+  .conversation-rail .chat-list-preview-meta time { grid-row: 1; }
+  .conversation-rail .chat-list-preview:has(.chat-list-preview-meta time) .chat-list-preview-excerpt { grid-column: 1 / -1; }
 }
 .scope-hierarchy-row-meta { padding-left: 36px; }
 [data-skin="breeze"] .scope-hierarchy-row-meta { padding-left: 30px; }
-@media (max-width: 760px) {
-  [data-skin="breeze"] .conversation-rail .chat-list-preview-meta time { right: 14px; }
-  [data-skin="breeze"] .conversation-rail .chat-row-main:has(.chat-list-preview-meta time) .chat-row-heading { padding-right: 8.25rem; }
-}

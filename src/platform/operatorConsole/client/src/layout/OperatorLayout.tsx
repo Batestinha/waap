@@ -50,6 +50,7 @@ export function OperatorLayout(props: {
   const [bannerSlot, setBannerSlot] = useState<HTMLElement | null>(null);
   const screens = Grid.useBreakpoint();
   const isMobile = screens.lg === false || (screens.lg === undefined && window.innerWidth < 992);
+  const mobileBreeze = isMobile && breeze;
   const desktopBreeze = !isMobile && breeze;
   const compactAdwaita = isMobile && adwaita;
   const conversationSplit = useConversationSplit();
@@ -334,9 +335,9 @@ export function OperatorLayout(props: {
   const pageContext = <>
     {back && (!isMobile || breeze || isDetail) && <Button type="text" aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} icon={<ArrowLeft size={18}/>}
       onClick={() => origin && origin === back ? navigate(-1) : navigate(back, { replace: true })} />}
-    {crewContext}
+    {!mobileBreeze && crewContext}
     <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />
-    {pageScope}
+    {!mobileBreeze && pageScope}
   </>;
   const windowToolbar = <Header ref={headerRef} className="operator-window-toolbar" aria-label="Page toolbar">
     {sidebarToggle}
@@ -356,8 +357,8 @@ export function OperatorLayout(props: {
       {pageContext}
     </Space>
     <div className="operator-header-actions">
-      <div className="operator-chrome-actions" ref={setChromeSlot} />
-      {!(isMobile && breeze) && <div className="operator-page-actions" ref={setActionsSlot} />}
+      {!mobileBreeze && <div className="operator-chrome-actions" ref={setChromeSlot} />}
+      {!mobileBreeze && <div className="operator-page-actions" ref={setActionsSlot} />}
       <div className="operator-header-tools" ref={setToolsSlot} />
       {!machineRead && <NotificationBell pages={props.pages} isMobile={isMobile} />}
       {accountMenu}
@@ -458,6 +459,10 @@ export function OperatorLayout(props: {
       chromePanel={desktopBreeze ? <div className="operator-page-banner" ref={setBannerSlot} /> : <div className="operator-chrome-panel">
         <div className={adwaita ? 'operator-adwaita-banner operator-page-banner' : 'operator-page-banner'} ref={setBannerSlot} />
         {!isMobile && <div className="operator-desktop-search" ref={setSearchSlot} />}
+        {mobileBreeze && <div className="operator-page-tools">
+          {crewContext}{pageScope}
+          <div className="operator-chrome-actions" ref={setChromeSlot} />
+        </div>}
         <div className="operator-desktop-filters" ref={setFiltersSlot} />
       </div>}
       mobileNavigation={<WorkspaceMobileBar destinations={mobileDestinations} label="Workspaces" moreLabel="More"
