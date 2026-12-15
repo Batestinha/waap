@@ -24,7 +24,7 @@ provenance entry, dependency path, and contract tests.
 ## Shared archive browser
 
 Current: `topomare-archive-ui-0.1.29.464d09471bdd.tgz`, built from Platform
-`3c16a342` (branch feat/ui-kit-skins-20261214: skin-aware timelines (Material bubbles, Breeze NeoChat-style, Adwaita Fractal-style); the open chat reads as a conversation, oldest to newest,
+`90d1f63d` (branch feat/ui-kit-skins-20261214: skin-aware timelines (Material bubbles, Breeze NeoChat-style, Adwaita Fractal-style); the open chat reads as a conversation, oldest to newest,
 with "Load earlier messages" and "Jump to latest"; refresh, downloads, order and page navigation sit
 in the overflow menu; Material and Breeze skins).
 

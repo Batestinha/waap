@@ -58,7 +58,7 @@ x-topomare-operator-console-environment: &topomare-operator-console-environment
   TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_URL:?TOPOMARE_OPERATOR_CONSOLE_SESSION_URL is required}
   TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS:-3000}
   TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS:-15000}
-  TOPOMARE_OPERATOR_APPEARANCE_PROXY_TOKEN_FILE: ${TOPOMARE_OPERATOR_APPEARANCE_PROXY_TOKEN_FILE:-}
+  TOPOMARE_OPERATOR_APPEARANCE_PROXY_TOKEN_FILE: /run/secrets/operator-appearance-proxy
 
 x-wabp-production-application: &wabp-production-application
   build: !reset null
@@ -193,7 +193,7 @@ services:
     # nothing else changes. The host selects it in runtime.env, and the bots never see it.
     image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
     restart: "no"
-    secrets: [wabp-web-turn-token]
+    secrets: [wabp-web-turn-token, operator-appearance-proxy]
     # The console backend and its on-demand WhatsApp Web Chromium share this budget.
     mem_limit: 2g
     memswap_limit: 2560m
@@ -362,3 +362,7 @@ networks:
   topomare-browser-control:
     name: topomare-browser-control
     external: true
+
+secrets:
+  operator-appearance-proxy:
+    file: ${TOPOMARE_APPEARANCE_SECRET_SOURCE:-/etc/topomare/platform/secrets/operator-appearance-proxy}
