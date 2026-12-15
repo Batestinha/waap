@@ -600,7 +600,10 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [name, value] of Object.entries({ viewBox:'0 0 24 24', width:'16', height:'16', 'aria-hidden':'true' })) icon.setAttribute(name, value);
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    for (const [name, value] of Object.entries({ d:'m6 9 6 6 6-6', fill:'none', stroke:'currentColor', 'stroke-width':'2' })) path.setAttribute(name, value);
+    const glyph = skin === 'adwaita'
+      ? { d:'M6 12h.01 M12 12h.01 M18 12h.01', 'stroke-linecap':'round', 'stroke-width':'3' }
+      : { d:'m6 9 6 6 6-6', 'stroke-width':'2' };
+    for (const [name, value] of Object.entries({ ...glyph, fill:'none', stroke:'currentColor' })) path.setAttribute(name, value);
     icon.append(path); button.append(icon);
     button.setAttribute('aria-label', document.documentElement.lang === 'pt-PT' ? 'Ações da mensagem' : 'Message actions');
     button.addEventListener('click', event => { const rect=button.getBoundingClientRect(); messageMenu(entry,rect.right,rect.bottom); event.stopPropagation(); });
