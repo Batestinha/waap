@@ -84,7 +84,7 @@ const archiveUpdatePageSchema = z.object({
 export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
-  const { resolvedTheme } = useSkin();
+  const { resolvedTheme, skin } = useSkin();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const conversation = useRef(props.conversation);
   conversation.current = props.conversation;
@@ -178,7 +178,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
       }}>{text.back}</Button>
       <Select aria-label="Language / Idioma" value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} />
     </Space>}
-    {management ? <ArchiveManagementPage {...props} /> : <ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+    {management ? <ArchiveManagementPage {...props} /> : <ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} skin={skin} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
       actions={!props.conversation ? <><Select aria-label="Language / Idioma" style={{ minWidth: 100 }} value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} /><Tooltip title={text.manage}><Button aria-label={text.manage} icon={<Settings size={16} />} onClick={() => { const params = new URLSearchParams(location.search); params.set('manage', 'archive'); params.delete('tab'); onNavigate(params); }} /></Tooltip></> : undefined}
       {...(!props.conversation ? { onInspect: (chat: {id:string}, filters: Record<string,string>) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); } } : {})}
     />}

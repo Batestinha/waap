@@ -264,6 +264,82 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
   }
 
+  const skin = embedded && (root.dataset.skin === 'breeze' || root.dataset.skin === 'm3') ? root.dataset.skin : '';
+  const locale = root.lang === 'pt-PT' ? 'pt-PT' : 'en-GB';
+  const dateLabels = new Intl.DateTimeFormat(locale, { day:'numeric', month:'short', timeZone:'UTC' });
+  const datedLabels = new Intl.DateTimeFormat(locale, { day:'numeric', month:'short', year:'numeric', timeZone:'UTC' });
+  const clock = new Intl.DateTimeFormat(locale, { hour:'2-digit', minute:'2-digit', hourCycle:'h23', timeZone:'UTC' });
+  const near = (a, b) => a && b && a.dataset.archiveSpeaker && a.dataset.archiveSpeaker === b.dataset.archiveSpeaker
+    && a.dataset.archiveDay === b.dataset.archiveDay
+    && Math.abs(Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)) <= 300000
+    && a.querySelector('.archive-message-row')?.classList.contains('outgoing') === b.querySelector('.archive-message-row')?.classList.contains('outgoing');
+  const labelDay = (separator, day) => {
+    if (!separator || !day) return;
+    const date = new Date(day + 'T00:00:00Z');
+    if (!Number.isFinite(date.getTime())) return;
+    const today = new Date().toISOString().slice(0, 10);
+    separator.title ||= separator.textContent;
+    separator.textContent = day === today ? (locale === 'pt-PT' ? 'Hoje' : 'Today')
+      : (day.slice(0, 4) === today.slice(0, 4) ? dateLabels : datedLabels).format(date);
+  };
+  const groupConversation = container => {
+    if (!skin || !container) return;
+    const children = [...container.children];
+    let day = '';
+    children.forEach((entry, index) => {
+      if (!entry.matches('.archive-timeline-entry')) return;
+      const separator = entry.querySelector(':scope > .day');
+      if (separator) {
+        separator.hidden = day === entry.dataset.archiveDay;
+        if (!separator.hidden) labelDay(separator, entry.dataset.archiveDay);
+      }
+      day = entry.dataset.archiveDay;
+      const row = entry.querySelector('.archive-message-row');
+      if (!row) return;
+      row.toggleAttribute('data-run-first', !near(entry, children[index - 1]));
+      row.toggleAttribute('data-run-last', !near(entry, children[index + 1]));
+    });
+  };
+  const arrangeConversationRow = (entry, bubble) => {
+    if (!skin) return;
+    const row = bubble.parentElement;
+    const header = bubble.querySelector(':scope > .message-head');
+    const time = header?.querySelector('time');
+    if (!row?.matches('.message-row:not(.system)') || !time?.dateTime) return;
+    const date = new Date(time.dateTime);
+    if (!Number.isFinite(date.getTime())) return;
+    time.title = time.textContent;
+    time.textContent = clock.format(date);
+    header.className = 'archive-run-header';
+    const tail = time.cloneNode(true);
+    tail.className = 'archive-run-time';
+    const stack = document.createElement('div');
+    stack.className = 'archive-run-content';
+    bubble.before(stack);
+    stack.append(header, bubble, tail);
+    row.classList.add('archive-message-row');
+    if (skin === 'breeze') {
+      const hue = parseInt(entry.dataset.archiveSpeaker || '0', 16) % 360;
+      header.style.setProperty('--archive-speaker-color', 'color-mix(in srgb, hsl(' + hue + ' 64% 52%) 55%, var(--text))');
+    }
+    const toolbar = document.createElement('div');
+    toolbar.className = 'archive-message-tools';
+    if (skin === 'breeze') {
+      row.append(toolbar);
+      const quote = bubble.querySelector('.quote-link[data-archive-host-action="show-message"]');
+      if (quote instanceof HTMLButtonElement) {
+        const jump = document.createElement('button');
+        jump.type = 'button';
+        jump.className = 'archive-quote-action';
+        jump.textContent = '↪';
+        jump.setAttribute('aria-label', locale === 'pt-PT' ? 'Ir para a mensagem citada' : 'Go to quoted message');
+        jump.addEventListener('click', () => quote.click());
+        toolbar.append(jump);
+      }
+    } else bubble.append(toolbar);
+    return toolbar;
+  };
+
   const render = () => {
     if (renderedOrder !== state.start) {
       renderedOrder = state.start;
@@ -282,6 +358,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
           previousDay = entry.dataset.archiveDay;
           entryPages.set(entry.dataset.archiveIndex, pageIndex + 1);
         });
+        groupConversation(container);
       });
     }
     const direction = state.start === 'newest' ? -1 : 1;
@@ -518,7 +595,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const enhanceEntries = items => { for (const entry of items) {
     if (entry.dataset.archiveMessageKind !== 'message' || !entry.dataset.archiveMessageId) continue;
     const bubble = entry.querySelector('.message');
-    if (!(bubble instanceof HTMLElement) || bubble.querySelector('.message-menu-button')) continue;
+    if (!(bubble instanceof HTMLElement) || entry.querySelector('.message-menu-button')) continue;
     const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [name, value] of Object.entries({ viewBox:'0 0 24 24', width:'16', height:'16', 'aria-hidden':'true' })) icon.setAttribute(name, value);
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -530,7 +607,8 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     formButton?.addEventListener('click', () => {
       if (embedded && hostedControls) window.parent.postMessage({channel:'wabp.forms',version:1,type:'open-form',messageId:entry.dataset.archiveMessageId}, '*');
     });
-    bubble.append(button);
+    const toolbar = arrangeConversationRow(entry, bubble);
+    (toolbar || bubble).append(button);
     bubble.addEventListener('contextmenu', event => { if (!embedded || !hostedControls) return; event.preventDefault(); messageMenu(entry,event.clientX,event.clientY); });
   } };
   enhanceEntries(entries);
@@ -706,6 +784,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     const refreshed = mounted.concat(added);
     importAvatarRules(parsed, refreshed);
     enhanceEntries(refreshed);
+    groupConversation(container);
     for (const entry of refreshed) watchImages(entry);
     // Keep the same visible message at the same pixel. A refreshed bubble
     // replaces that one entry. Other nodes, selections and playback stay.
