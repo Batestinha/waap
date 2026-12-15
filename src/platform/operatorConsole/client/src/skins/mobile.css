@@ -256,7 +256,13 @@ html[data-skin], html[data-skin] body { background-color: var(--m-bg); }
   [data-skin="m3"] .operator-phone-actions [data-ui="page-fab"] { width: 56px; min-width: 56px; height: 56px; }
 }
 [data-skin] .operator-mobile-nav .workspace-navigation::before { content: none; }
-/* Make the entire field, including the space around the chevron, clickable.
+/* Draw keyboard focus around the full trigger, including the chevron. */
+[data-skin] .operator-shell [data-ui="select"]:has(button[role="combobox"]:focus-visible) {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}
+[data-skin] .operator-shell [data-ui="select"] button[role="combobox"]:focus-visible { outline: none; }
+/* Extend the searchable field's chevron over the surrounding padding.
    Keep the clear button, tag buttons and the editable input above the hit area. */
 [data-skin] [data-ui="select"] > button[aria-hidden="true"]:last-child::before {
   content: "";
@@ -264,7 +270,7 @@ html[data-skin], html[data-skin] body { background-color: var(--m-bg); }
   inset: 0;
 }
 [data-skin] [data-ui="select"] > button[aria-hidden="true"]:last-child { position: static; }
-[data-skin] [data-ui="select"] :is(button:not([aria-hidden]), input:not([type="hidden"]), [data-ui="select-tag"]) {
+[data-skin] [data-ui="select"] :is(button:not([aria-hidden], [role="combobox"]), input:not([type="hidden"]), [data-ui="select-tag"]) {
   position: relative;
   z-index: 1;
 }

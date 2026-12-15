@@ -94,7 +94,10 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
   const multiple = mode === "multiple" || mode === "tags";
   const flat = React.useMemo(() => flatten(options), [options]);
   const [inner, setInner] = React.useState<unknown>(defaultValue ?? (multiple ? [] : null));
-  const raw = value !== undefined ? value : inner;
+  // Clearing a controlled field can set its value to undefined. Falling back to
+  // inner then would redisplay the previous selection after the filter cleared.
+  const controlled = "value" in control;
+  const raw = controlled ? value : inner;
   const unwrap = (v: unknown) => (labelInValue && v && typeof v === "object" && "value" in (v as object) ? (v as { value: unknown }).value : v);
   const selectedValues: unknown[] = multiple ? (Array.isArray(raw) ? raw.map(unwrap) : []) : raw === null || raw === undefined ? [] : [unwrap(raw)];
   const [query, setQuery] = React.useState("");
@@ -125,11 +128,11 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
     if (multiple) {
       const limited = maxCount !== undefined ? next.slice(0, maxCount) : next;
       const out = limited.map(wrap);
-      if (value === undefined) setInner(out);
+      if (!controlled) setInner(out);
       onChange?.(out as V, limited.map((v) => byValue.get(v) ?? { value: v, label: String(v) }));
     } else {
       const v = next[0] ?? undefined;
-      if (value === undefined) setInner(v ?? null);
+      if (!controlled) setInner(v ?? null);
       onChange?.((v === undefined ? undefined : wrap(v)) as V, v === undefined ? undefined : byValue.get(v));
     }
   };
@@ -152,6 +155,8 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
     </Combobox.List>
   );
   const renderPopup = popupRender ?? dropdownRender;
+  const arrowClass = "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-on-surface-variant [&_svg]:size-[18px]";
+  const arrow = suffixIcon ?? <ChevronDown aria-hidden />;
 
   return (
     <Combobox.Root
@@ -235,7 +240,8 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
             autoFocus={autoFocus}
             id={id}
             aria-label={control["aria-label"]}
-            className="min-w-0 flex-1 truncate border-0 bg-transparent py-1 text-start text-inherit outline-none"
+            aria-labelledby={control["aria-labelledby"]}
+            className="static min-w-0 flex-1 truncate border-0 bg-transparent py-1 text-start text-inherit outline-none after:absolute after:inset-0"
             onFocus={onFocus as React.FocusEventHandler<HTMLButtonElement>}
             onBlur={onBlur as React.FocusEventHandler<HTMLButtonElement>}
           >
@@ -246,14 +252,18 @@ export function Select<V = any, O extends object = SelectOption>(props: SelectPr
         )}
         </div>
         {allowClear && selectedValues.length && !disabled ? (
-          <button type="button" aria-label="Clear" className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-hover [&_svg]:size-4"
+          <button type="button" aria-label="Clear" className="relative z-10 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-hover [&_svg]:size-4"
             onClick={(event) => { event.stopPropagation(); emit([]); setQuery(""); }}>
             <X aria-hidden />
           </button>
         ) : null}
-        <Combobox.Trigger aria-hidden tabIndex={-1} className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-on-surface-variant [&_svg]:size-[18px]">
-          {suffixIcon ?? <ChevronDown aria-hidden />}
-        </Combobox.Trigger>
+        {/* Base UI tracks one trigger for mouseup and focus return. Fixed choices
+            already have a named trigger whose hit area covers the entire field. */}
+        {searchable ? (
+          <Combobox.Trigger aria-hidden tabIndex={-1} className={arrowClass}>{arrow}</Combobox.Trigger>
+        ) : (
+          <span aria-hidden className={cn(arrowClass, "pointer-events-none")}>{arrow}</span>
+        )}
       </div>
       <Combobox.Portal container={container}>
         <Combobox.Positioner anchor={fieldRef} sideOffset={4} align="start" style={{ zIndex: popupZ }}>

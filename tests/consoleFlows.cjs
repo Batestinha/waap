@@ -55,7 +55,7 @@ Object.assign(fixtures,{
 });
 fixtures.capabilities.attachmentControls=[{key:'media',label:'Photo or video'},{key:'poll',label:'Poll'},{key:'event',label:'Event'}];
 async function run(browser,width,lang){
-  if (process.env.CONTEXTUAL) {
+  if (process.env.CONTEXTUAL || process.env.FIELD_CLICKS) {
     fixtures.capabilities.messageKinds = ['text', 'event', 'poll'];
     fixtures['chat-surfaces'] = {
       chatId: 'club@g.us', runtimeBindingId: 'b1', profileId: 'club',
@@ -72,7 +72,7 @@ async function run(browser,width,lang){
         contextKey: 'club', input: {type: 'object', properties: id === 'event' ? { title: { type: 'string', label: 'Title' } } : {} } }))
     };
   }
-  if (process.env.INLINE_PANELS) {
+  if (process.env.INLINE_PANELS || process.env.FIELD_CLICKS) {
     const surfaces = fixtures['chat-surfaces'];
     fixtures.live = {participants:[{wid:'10001@lid',identityId:'alex',displayName:'Alex',isBot:false,isAdmin:false,isSuperAdmin:false}],
       contacts:[{wid:'10001@lid',identityId:'alex',displayName:'Alex'}],capabilities:{botIsMember:true,canApproveMembers:false},
@@ -208,6 +208,64 @@ async function run(browser,width,lang){
     return text;
   };
   const cancel=async()=>{await page.keyboard.press('Escape');await wait(400)};
+  if (process.env.FIELD_CLICKS) {
+    manifest.modules[1].pages[1].rendererOptions.controlIds = ['plugin.sample0.agenda'];
+    const choice = (key, label, values = ['omitted', 'optional', 'required']) => ({
+      kind: 'select', key, label, value: values[0], options: values.map(value => ({ value, label: value }))
+    });
+    fixtures.agenda = { kind: 'console-view.v1', title: 'Edit event profile', blocks: [{
+      type: 'form', id: 'properties', fields: [
+        choice('location','Location'), choice('end','End time'),
+        choice('target','Post reminder in',['group','subgroup'])
+      ], submit: {label:'Save',endpoint:'state'}
+    }] };
+    const touch = width < 760;
+    if (touch) await page.setViewport({width, height:800, isMobile:true, hasTouch:true});
+    const option = '[data-ui=select-option]';
+    const trigger = name => '[data-ui=select] button[aria-label="' + name + '"]';
+    for (const skin of ['m3','breeze','adwaita']) {
+      fixtures.appearance = { phone:{skin,theme:'dark'}, desktop:{skin,theme:'dark',density:'compact'} };
+      await page.goto('http://test.invalid/sample-tool?scopeId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us');
+      await page.waitForSelector(trigger('Location'), {visible:true});
+      await page.waitForFunction(skin => document.documentElement.dataset.skin === skin, {}, skin);
+      // A synthesized click skips the mouseup that used to dismiss wide fields.
+      for (const [label, part, expected] of [
+        ['Location','text','optional'], ['End time','arrow','optional'],
+        ['End time','text','required'], ['Location','padding','required'],
+        ['Post reminder in','middle','subgroup']
+      ]) {
+        const selector = trigger(label);
+        const [x,y] = await page.$eval(selector, (el,part) => {
+          const field = el.closest('[data-ui=select]');
+          field.scrollIntoView({block:'nearest'});
+          const b = field.getBoundingClientRect();
+          return [part === 'text' ? b.left+28 : part === 'arrow' ? b.right-22 :
+            part === 'padding' ? b.left+4 : b.left+b.width/2, b.top+b.height/2];
+        },part);
+        if (touch) await page.touchscreen.tap(x,y);
+        else await page.mouse.click(x,y,{delay:55});
+        await wait(160);
+        assert.equal(await page.$eval(selector, el=>el.getAttribute('aria-expanded')), 'true', [width,skin,label,part].join(' '));
+        const item = option + ':nth-child(' + (expected === 'required' ? 3 : 2) + ')';
+        if (touch) await page.tap(item);
+        else await page.click(item);
+        await page.waitForFunction((selector,expected) => {
+          const el = document.querySelector(selector);
+          return el?.textContent === expected && el.getAttribute('aria-expanded') === 'false';
+        }, {timeout:3000}, selector, expected);
+      }
+      const location = trigger('Location');
+      await page.focus(location);
+      await page.keyboard.press('ArrowDown');
+      await page.waitForSelector(option,{visible:true});
+      await cancel();
+      assert(await page.$eval(location, el => el === document.activeElement && el.getAttribute('aria-expanded') === 'false'));
+      await shot(skin+'-fields');
+    }
+    await browserContext.close();
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if (process.env.SECTION_LAYOUT) {
     const mobile = width < 600;
     const available = manifest.modules[0].pages;
@@ -377,6 +435,17 @@ async function run(browser,width,lang){
       await fits('.chat-list-filter-panel [data-ui="segmented"] button');
       await button('Production');
       assert.equal(new URL(page.url()).searchParams.get('fixtures'), 'production');
+      const state = '.chat-list-filter-panel button[aria-label="State"]';
+      await page.click(state,{delay:55});
+      await page.waitForSelector('[data-ui=select-option]', {visible:true,timeout:3000});
+      await page.click('[data-ui=select-option]');
+      const clearState = '.chat-list-filter-panel [data-ui=select]:has(button[aria-label="State"]) button[aria-label="Clear"]';
+      await page.waitForSelector(clearState, {visible:true,timeout:3000});
+      assert.equal(await page.$eval(state,el=>el.textContent),'Left');
+      await page.click(clearState);
+      await page.waitForSelector(clearState, {hidden:true,timeout:3000});
+      assert.equal(await page.$eval(state,el=>el.textContent),'Any state');
+      assert.equal(await page.$eval(state,el=>el.getAttribute('aria-expanded')),'false');
       await cancel();
       await page.click('[aria-label="New chat"]');
       await wait(400);
