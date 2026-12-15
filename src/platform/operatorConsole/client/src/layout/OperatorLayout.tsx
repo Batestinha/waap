@@ -1,3 +1,4 @@
+import { useConversationSplit } from '@topomare/archive-ui';
 import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -6,7 +7,7 @@ import { ArrowLeft, Ellipsis, List, Menu as MenuIcon, PanelLeft } from 'lucide-r
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
-import { pageIdForPath, routeForPage } from '../app/paths';
+import { inboxListSearch, pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
 import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
@@ -60,6 +61,7 @@ export function OperatorLayout(props: {
   const isMobile = screens.lg === false || (screens.lg === undefined && window.innerWidth < 992);
   const desktopBreeze = !isMobile && breeze;
   const compactAdwaita = isMobile && adwaita;
+  const conversationSplit = useConversationSplit();
   const compactM3 = isMobile && skin === 'm3';
   const compactMenu = compactAdwaita || compactM3;
   const headerRef = useRef<HTMLElement>(null);
@@ -111,7 +113,7 @@ export function OperatorLayout(props: {
   if (returnPage && (!standaloneArchive || returnPage.renderer === 'conversations')) parent = target;
   else if (standaloneArchive) parent = '';
   else if (activePage?.renderer === 'conversations' && params.has('chatId')) {
-    fallback.set('inbox', 'list'); parent = activePage.path + '?' + fallback;
+    if (!conversationSplit) parent = activePage.path + '?' + inboxListSearch(params);
   } else if (activePage?.renderer === 'pluginTool') {
     const settings = props.pages.find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === activePage.rendererOptions?.pluginId);
     if (settings) { fallback.set('tab', 'tools'); if (params.has('scopeId')) fallback.set('scopeId', params.get('scopeId')!); parent = settings.path + '?' + fallback; }

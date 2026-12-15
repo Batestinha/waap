@@ -1,4 +1,5 @@
 import './conversation-adwaita.css';
+import { inboxListSearch } from '../../app/paths';
 import { HeaderSlot, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageActions } from '../../components/PageActions';
 import { PluginAttribution } from '../../components/PluginContribution';
@@ -8,7 +9,7 @@ import { resolveChatSender } from './chatSender';
 import { PanelTabs } from '../../components/modern';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
-import { ConversationAvatar, ConversationSplitPane } from "@topomare/archive-ui";
+import { ConversationAvatar, ConversationSplitPane, useConversationSplit } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, Space, Typography, useSkin } from '@m3/ui';
@@ -61,8 +62,8 @@ function entryOf(chat: InboxChat): ConversationEntry {
 export function ConversationsPage(props: RoutedPageProps) {
   const { message, modal } = App.useApp();
   const { skin } = useSkin();
-  const desktop = Boolean(useHeaderSlot('search'));
-  const phoneAppBar = Boolean(useHeaderSlot('detailHeading'));
+  const split = useConversationSplit();
+  const phoneAppBar = Boolean(useHeaderSlot('detailHeading')) && !split;
   const crew = useCrew(props);
   const crewId = crew?.crewId ?? '';
   const employer = crew?.bindingId ?? '';
@@ -182,7 +183,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const select = (id: string) => {
     update({ chatId: id }, false, ['inbox', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit']);
   };
-  const showList = () => update({ inbox: 'list' }, false, ['chatId', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit']);
+  const showList = () => setParams(inboxListSearch(params));
   const selectPanel = (value: string) => update({ panel: value }, false, ['pluginSection', 'info']);
   const [creatingConversation, setCreatingConversation] = useState(false);
   const newConversation = () => setCreatingConversation(true);
@@ -285,8 +286,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     options={senders.map(bot => ({ value: bot.bindingId, label: `${bot.name}${bot.standing === 'employer' ? ' · employer' : ''}` }))} /> : <strong>{senderName}</strong>;
 
   const adwaita = skin === 'adwaita';
-  const focusedConversation = desktop && skin === 'm3' && Boolean(selected);
-  const breezePane = desktop && skin === 'breeze';
+  const breezePane = split && skin === 'breeze';
   const actionsInPane = adwaita || breezePane || phoneAppBar;
   const communityParent = selected?.parentId || (found?.community?.root.id !== selected?.id ? found?.community?.root.id : undefined);
   const communityName = selected?.parentName ?? found?.community?.root.title ?? 'Community';
@@ -338,14 +338,14 @@ export function ConversationsPage(props: RoutedPageProps) {
       }] : [])]}
       extra={<SyncChatsAndContacts compact runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
     />
-    <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}${focusedConversation ? ' focused-conversation' : ''}`}
-      resizable={!focusedConversation} initialWidth={380} storageKey="wabp-conversation-list-width">
-    {!focusedConversation && <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''}
+    <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`}
+      initialWidth={380} storageKey="wabp-conversation-list-width">
+    <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       onFilters={setFilters} onSelect={chat => select(chat.id)}
       onMore={() => { if (page.data?.nextCursor) { setEarlier(current => [...current, ...(page.data?.items ?? [])]); setCursor(page.data.nextCursor); } }}
-      />}
+      />
     <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>
         {phoneAppBar ? <>

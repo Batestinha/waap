@@ -21,3 +21,10 @@ export function pageIdForPath(pathname: string, pages: OperatorConsolePageDescri
   }
   return '';
 }
+
+export function inboxListSearch(params: URLSearchParams): URLSearchParams {
+  const list = new URLSearchParams(params);
+  for (const key of ['chatId', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit']) list.delete(key);
+  list.set('inbox', 'list');
+  return list;
+}

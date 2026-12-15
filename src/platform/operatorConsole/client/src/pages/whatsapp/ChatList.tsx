@@ -51,6 +51,7 @@ export function ChatList(props: {
   loading: boolean;
   error: string | null;
   selectedId: string;
+  focusedChat?: InboxChat | undefined;
   query: string;
   onQuery: (text: string) => void;
   filters: ChatListFilters;
@@ -80,8 +81,11 @@ export function ChatList(props: {
       [item.community.root, ...item.community.children, ...item.community.former.flatMap(group => group.chats)].forEach(remember);
       return block(item.community);
     });
+    if (props.focusedChat && !byId.has(props.focusedChat.id)) {
+      list.push({ type: 'chat', chat: entry(remember(props.focusedChat)) });
+    }
     return { blocks: list, chats: byId };
-  }, [props.inbox]);
+  }, [props.inbox, props.focusedChat]);
 
   const presence = (shown: ChatListEntry) => {
     const chat = chats.get(shown.id);

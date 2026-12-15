@@ -19,6 +19,20 @@
   font-size: 11px;
 }
 [data-skin="adwaita"] .conversation-adwaita-count { padding: 8px; color: var(--adw-dim); font-size: 12px; }
-@media (max-width: 760px) {
+@media (width < 840px) {
   [data-workspace-shell="adwaita"] .conversation-adwaita-header .conversation-back { display: none; }
+}
+@media (min-width: 840px) {
+  [data-skin="adwaita"] .conversation-main {
+    container: conversation-reader / inline-size;
+  }
+  @container conversation-reader (max-width: 32rem) {
+    [data-skin="adwaita"] .conversation-adwaita-header .archive-adwaita-views-wide { display: none; }
+    [data-skin="adwaita"] .conversation-main .archive-adwaita-views-narrow:not(:empty) {
+      display: block;
+      padding: 4px 8px;
+      border-block-start: 1px solid var(--adw-border);
+      background: var(--adw-header);
+    }
+  }
 }

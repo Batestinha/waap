@@ -2856,13 +2856,13 @@ dt {
   --archive-00a884: var(--m-accent);
 }
 .operator-content .topomare-archive .archive-layout { max-height: 52dvh; }
-@media (max-width: 760px) {
+@media (width < 840px) {
   html.topomare-archive-reader-open:has(.operator-shell),
   html.topomare-archive-reader-open:has(.operator-shell) body {
     overflow: auto;
     overscroll-behavior: auto;
   }
-  .operator-content .topomare-archive .archive-layout.archive-reading {
+  .operator-content .topomare-archive:not([data-archive-embedded]) .archive-layout.archive-reading {
     position: relative;
     inset: auto;
     z-index: auto;
@@ -2874,7 +2874,7 @@ dt {
 }
 
 /* Conversations own the WhatsApp workspace; settings keep its selected chat. */
-.conversation-workspace { display:grid; grid-template-columns:var(--conversation-list-width,310px) minmax(0,1fr); height:calc(100dvh - 108px); min-height:560px; border:1px solid var(--m-border); border-radius:var(--m-r-12); overflow:hidden; background:var(--m-bg); }
+.conversation-workspace { display:grid; grid-template-columns:var(--conversation-list-width,310px) minmax(0,1fr); grid-template-rows:minmax(0,1fr); border:1px solid var(--m-border); border-radius:var(--m-r-12); overflow:hidden; background:var(--m-bg); }
 .conversation-rail { display:flex; flex-direction:column; min-height:0; min-width:0; background:var(--m-surface); border-right:1px solid var(--m-border); padding:14px 10px 0; gap:12px; }
 .conversation-rail-header { display:flex; align-items:center; justify-content:space-between; padding:0 6px; }
 .conversation-rail-header h4 { margin:0 !important; }
@@ -2914,9 +2914,9 @@ dt {
 .community-chat-link { justify-content:flex-start; gap:12px; height:auto; white-space:normal; text-align:left; }
 .conversation-suggestions { max-height:min(30dvh, 220px); overflow:auto; margin:8px 0 0; padding:0; list-style:none; }
 .conversation-welcome { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; color:var(--m-tone-80b59b); }
-@media (max-width:1100px) { .conversation-workspace { grid-template-columns:260px minmax(0,1fr); } .conversation-header { padding:10px; gap:8px; } }
-@media (max-width:760px) {
- .conversation-workspace { display:flex; height:calc(100dvh - 145px); min-height:460px; margin:-8px; border-radius:0; }
+@media (max-width:1100px) { .conversation-header { padding:10px; gap:8px; } }
+@media (width < 840px) {
+ .conversation-workspace { display:flex; border:0; border-radius:0; }
  .conversation-rail { width:100%; border:0; }
  .conversation-main { display:none; }
  .conversation-workspace.has-conversation .conversation-rail { display:none; }
@@ -2949,7 +2949,6 @@ dt {
 .conversation-section-title { padding:12px 14px 6px; color:var(--m-text-soft); font-size:12px; font-weight:600; }
 .conversation-retired .conversation-row { opacity:.8; }
 
-@media(max-width:980px) { .conversation-workspace > .conversation-split-divider { display:none; } }
 .whatsapp-composer-bar { display:flex; align-items:flex-end; gap:5px; padding:5px 8px; border-radius:var(--m-r-28); background:var(--m-tone-23392e); }
 .composer-reply { display:flex; gap:10px; justify-content:space-between; border-left:4px solid var(--m-accent); background:var(--m-tone-162b21); border-radius:var(--m-r-8); padding:8px 12px; margin-bottom:8px; }
 .composer-reply > div { display:flex; flex-direction:column; gap:3px; min-width:0; }
@@ -4499,28 +4498,20 @@ button.conversation-preview-message {
   min-block-size: 32px;
   padding-block: 3px;
 }
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation) {
-  display: block;
-  overflow-y: auto;
+@media (min-width: 840px) {
+  [data-skin="m3"] .conversation-workspace {
+    background: transparent;
+    border: 0;
+    gap: 8px;
+  }
+  [data-skin="m3"] .conversation-rail { border: 0; }
+  [data-skin="m3"] .conversation-rail,
+  [data-skin="m3"] .conversation-main {
+    background: var(--m-surface);
+    border-radius: 16px;
+    overflow: hidden;
+  }
 }
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation) .conversation-main { display: none; }
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation) .conversation-rail {
-  border: 0;
-  padding: 0 0 76px;
-  background: transparent;
-}
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation) .chat-list {
-  display: grid;
-  align-items: start;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
-  gap: 12px;
-}
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation) .chat-list > :is(.chat-row, .chat-community, .chat-fold) {
-  background: var(--ui-surface-container-high);
-  border-radius: 16px;
-  padding: 5px;
-}
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation) .chat-list > :not(.chat-row, .chat-community, .chat-fold) { grid-column: 1 / -1; }
 [data-workspace-desktop="rail"] .profile-library-browse .m-split {
   display: block;
   border: 0;
@@ -4547,8 +4538,6 @@ button.conversation-preview-message {
   color: inherit;
 }
 [data-workspace-desktop="rail"] .archive-directory-page .m-row-subtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation) :is(.chat-community, .chat-community-children, .chat-fold) { display: contents; }
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation) .chat-fold-head { grid-column: 1 / -1; }
 [data-workspace-desktop="window"] .archive-desktop-panes > [data-list-pane="detail"] {
   padding: 14px 16px;
   background: var(--m-surface);
@@ -4562,12 +4551,10 @@ button.conversation-preview-message {
 [data-workspace-shell][data-workspace-desktop="rail"].operator-shell {
   background: var(--m-surface-2);
 }
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation),
 [data-workspace-desktop="window"] .conversation-workspace {
   border: 0;
   border-radius: 0;
 }
-[data-workspace-desktop="rail"] .conversation-workspace:not(.has-conversation) { background: transparent; }
 
 [data-workspace-desktop="window"] .activity-browser-page { min-height: 100%; }
 [data-workspace-desktop="window"] .activity-browser {
@@ -4582,7 +4569,6 @@ button.conversation-preview-message {
   background: transparent;
 }
 
-[data-workspace-desktop="rail"] .conversation-workspace.focused-conversation,
 [data-workspace-desktop="rail"] .profile-library-detail .m-split {
   grid-template-columns: minmax(0, 1fr);
   border: 0;
