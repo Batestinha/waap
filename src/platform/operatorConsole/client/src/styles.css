@@ -2897,7 +2897,7 @@ dt {
  .conversation-workspace.has-conversation .conversation-main { display:flex; width:100%; }
  .conversation-back { display:inline-flex; }
  .conversation-header { gap:8px; padding:10px; }
- .conversation-header-actions { width:100%; justify-content:flex-end; }
+ .conversation-header-actions[role="tablist"] { width:100%; justify-content:flex-end; }
  .conversation-title { min-width:100px; }
  .conversation-settings { padding:14px; }
  .conversation-history .topomare-archive .archive-layout.archive-reading { height:100% !important; min-height:0 !important; }

@@ -5,6 +5,12 @@
  * Breeze: Kirigami - frameless full-width list, a search field, frequent actions in a bottom tool bar.
  */
 @media (max-width: 760px) {
+  /* The kit clears the navigation bar. Leave room for the floating action above it, too. */
+  :root[data-skin="m3"]:has([data-ui="page-fab"]) [data-ui="toasts"] {
+    bottom: calc(132px + env(safe-area-inset-bottom));
+  }
+  [data-ui="select"] button[role="combobox"] { min-height: 24px; }
+  [data-skin="breeze"] [data-ui="collapse-header"] { margin-inline: 0; }
   /* App bar: one row; the title only (the workspace and the description live in the drawer and on the page). */
   .operator-header { flex-wrap: nowrap !important; align-items: center !important; min-height: 56px; padding: 4px 4px 4px 4px !important; gap: 4px !important; }
   .operator-header-main { flex: 1 1 auto !important; min-width: 0; max-width: none !important; align-items: center !important; }
@@ -31,9 +37,11 @@
   .operator-chrome-panel [data-ui="directory-tool-group"] { flex-wrap: wrap; }
   .account-linked-choice [data-ui="segmented"] { max-width: 100%; }
   .account-linked-choice [data-ui="segmented"] button { min-width: 0; padding-inline: 10px; }
-  .language-page .m-row { flex-direction: column; align-items: stretch; }
-  .language-page .m-row-main { flex-basis: auto; width: 100%; }
-  .language-page .m-row-trailing { flex-wrap: wrap; padding-inline: 12px; }
+  .primary-device-page .m-row-subtitle { display: block; overflow-wrap: anywhere; }
+  .primary-device-app .m-row-main { padding-inline: 8px 26px; gap: 8px; }
+  :is(.language-page .m-row, .primary-device-page .m-row:has(.m-row-trailing button)) { flex-direction: column; align-items: stretch; }
+  :is(.language-page .m-row, .primary-device-page .m-row:has(.m-row-trailing button)) .m-row-main { flex-basis: auto; width: 100%; }
+  :is(.language-page, .primary-device-page) .m-row-trailing:has(button) { flex-wrap: wrap; padding: 0 12px 10px; }
   :is(.language-page, .primary-device-page) .m-row-heading strong {
     white-space: normal; overflow-wrap: anywhere; max-width: 100%; flex: 0 1 auto;
   }
