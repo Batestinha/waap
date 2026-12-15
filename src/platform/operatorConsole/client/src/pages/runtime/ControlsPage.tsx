@@ -7,6 +7,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { SchemaForm } from '../../components/SchemaForm';
+import { PreferenceSession } from '../../components/PreferenceSession';
 import type { ControlValueResponse, OperatorConsoleControlFilter } from '../../types';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { queueControlMutation } from '../../api/controlMutations';
@@ -56,18 +57,19 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
     } catch (nextError) { setError(errorMessage(nextError)); }
     finally { setSaving(false); }
   };
+  const preferenceRows = props.layout?.preferenceRows !== false;
   const form = (rows: ControlValueResponse[]) => {
     const fields = <SchemaForm controls={rows}
       {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
-      preferenceRows={props.layout?.preferenceRows}
-      showSectionTitles={!props.layout?.groups && !props.layout?.preferenceRows}
+      preferenceRows={preferenceRows}
+      showSectionTitles={!props.layout?.groups}
       onSaved={saved} onChanged={() => undefined} onMessage={(type, text) => void message[type](text)} />;
-    return props.layout?.preferenceRows ? <div className="operator-preferences">{fields}</div>
+    return preferenceRows ? <div className="operator-preferences">{fields}</div>
       : <Form layout="vertical" component="div" className="settings-form">{fields}</Form>;
   };
   const groups = props.layout?.groups;
-  return <>
-    {presets.length ? <Section title="Speed" flush={Boolean(props.layout?.preferenceRows)} description={selected ? selected.description : 'You have changed individual values below. Pick a preset to replace them all.'}>
+  const content = <>
+    {presets.length ? <Section className="operator-preference-section" title="Speed" flush={preferenceRows} description={selected ? selected.description : 'You have changed individual values below. Pick a preset to replace them all.'}>
       <div className="preset-cards" role="radiogroup" aria-label="Preset">
         {presets.map((preset) => {
           const active = preset.id === selected?.id;
@@ -84,18 +86,19 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
     {groups ? groups.map((group) => {
       const rows = controls.filter((control) => group.ids.includes(control.descriptor.id));
       return group.collapsed
-        ? <CollapsibleSection key={group.title} title={group.title} description={group.description}>{form(rows)}</CollapsibleSection>
-        : <Section key={group.title} title={group.title} description={group.description} flush={Boolean(props.layout?.preferenceRows)}>{form(rows)}</Section>;
-    }) : <Section flush={Boolean(props.layout?.preferenceRows)}>{form(controls)}</Section>}
+        ? <CollapsibleSection key={group.title} title={group.title} description={group.description} preferences={preferenceRows}>{form(rows)}</CollapsibleSection>
+        : <Section key={group.title} className={preferenceRows ? "operator-preference-section" : undefined} title={group.title} description={group.description} flush={preferenceRows}>{form(rows)}</Section>;
+    }) : <Section flush={preferenceRows}>{form(controls)}</Section>}
   </>;
+  return preferenceRows ? <PreferenceSession>{content}</PreferenceSession> : content;
 }
 
-function CollapsibleSection(props: { title: string; description?: string | undefined; children: ReactElement }): ReactElement {
+function CollapsibleSection(props: { title: string; description?: string | undefined; children: ReactElement; preferences: boolean }): ReactElement {
   const [open, setOpen] = useState(false);
-  return <Section className="collapsible-section" title={<button type="button" className="section-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+  return <Section className={props.preferences ? "collapsible-section operator-preference-section" : "collapsible-section"} title={<button type="button" className="section-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
     {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}{props.title}
   </button>} description={open ? undefined : props.description}>
-    {open ? props.children : null}
+    <div hidden={!open}>{props.children}</div>
   </Section>;
 }
 

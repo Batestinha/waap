@@ -4197,3 +4197,12 @@ button.conversation-preview-message {
   background: var(--m-surface);
 }
 [data-skin="breeze"] .operator-bottom-actions:not(:has(.operator-page-actions:not(:empty))) { display: none; }
+
+[data-skin="m3"] .operator-preference-section .m-section-title { color: var(--m-accent); }
+[data-skin="breeze"] .operator-preference-section .m-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+[data-skin="breeze"] .operator-preference-section .m-section-title::after { content: ''; flex: 1; border-block-end: 1px solid var(--m-divider); }
+[data-skin="breeze"] .operator-preference-section .m-section-heading { width: 100%; }

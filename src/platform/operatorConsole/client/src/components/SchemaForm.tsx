@@ -5,15 +5,16 @@ import { TemplateMentionScopeContext } from './TemplateMentionEditor';
 import { useRowKeys } from './rowKeys';
 import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SelectProps } from '@m3/ui';
-import { Alert, Button, Card, Form, Input, InputNumber, Select, SkinLabel, Space, Switch, Tooltip, Typography } from '@m3/ui';
+import { Alert, Button, Card, Form, Input, InputNumber, PreferenceField, Select, SkinLabel, Space, Switch, Tooltip, Typography } from '@m3/ui';
 import { ArrowDown, ArrowUp, CircleHelp, Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { BuilderTokenTemplateInput } from './GuidedBuilder';
-import { SettingRow, sentenceCase } from './modern';
+import { sentenceCase } from './modern';
+import { PreferenceSession, usePreferenceDraft } from './PreferenceSession';
 
 export function SchemaForm(props: {
   controls: ControlValueResponse[];
@@ -44,11 +45,11 @@ export function SchemaForm(props: {
     sections.set(control.descriptor.section, rows);
   }
 
-  return (
+  const form = (
     <Space direction="vertical" size="large" className="full-width">
       {[...sections.entries()].map(([section, controls]) => (
         <section key={section}>
-          {props.showSectionTitles !== false ? <h3 className="schema-form-section-title">{sentenceCase(section)}</h3> : null}
+          {props.showSectionTitles !== false ? <h3 className="schema-form-section-title" data-ui={props.preferenceRows ? "preference-section-title" : undefined}><SkinLabel>{sentenceCase(section)}</SkinLabel></h3> : null}
           <Space direction="vertical" size={props.preferenceRows ? 0 : "middle"} className="full-width">
             {controls.map((control) => (
               <Fragment key={control.descriptor.id}>
@@ -69,6 +70,7 @@ export function SchemaForm(props: {
       ))}
     </Space>
   );
+  return props.preferenceRows ? <PreferenceSession>{form}</PreferenceSession> : form;
 }
 
 function ControlField(props: {
@@ -104,7 +106,7 @@ function ControlField(props: {
   }, [props.control]);
 
   const save = async (value: unknown = draft) => {
-    if (!descriptor.configurable || saving) {
+    if (!descriptor.configurable || saving || sameDraftValue(value, baselineDraft.current)) {
       return;
     }
     let confirmed = false;
@@ -144,6 +146,20 @@ function ControlField(props: {
     }
   };
 
+  const fieldId = useId();
+  const defaultValue = props.control.defaultValue === undefined ? undefined
+    : normalizeForSchema(props.control.defaultValue, descriptor.schema);
+  const canDefault = descriptor.configurable && !props.control.redacted && defaultValue !== undefined
+    && !sameDraftValue(draft, defaultValue);
+  usePreferenceDraft(fieldId, props.preferenceRow === true && descriptor.ui.widget !== 'builder', {
+    dirty: descriptor.configurable && dirty,
+    busy: saving,
+    canDefault,
+    apply: () => void save(),
+    reset: () => { setDraft(baselineDraft.current); setSaveError(''); },
+    defaults: () => { setDraft(defaultValue); setSaveError(''); },
+  });
+
   const disabled = !descriptor.configurable || descriptor.dangerous && saving;
   const help = [
     descriptor.description,
@@ -177,11 +193,12 @@ function ControlField(props: {
         </TemplateMentionScopeContext.Provider>
       </div>;
   if (props.preferenceRow) {
-    return <SettingRow label={<SkinLabel>{descriptor.label}</SkinLabel>}
-      help={[help, tooltip].filter(Boolean).join(' ')} stacked={stackPreference}>
+    return <PreferenceField label={descriptor.label} help={[help, tooltip].filter(Boolean).join(' ')}
+      inline={descriptor.schema.type === 'boolean' || descriptor.ui.widget === 'toggle'} fullWidth={stackPreference}
+      summary={preferenceSummary(props.control, draft)}
+      feedback={feedback ? <Typography.Text type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : 'status'}>{feedback}</Typography.Text> : null}>
       {editor}
-      {feedback ? <Typography.Text type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : 'status'}>{feedback}</Typography.Text> : null}
-    </SettingRow>;
+    </PreferenceField>;
   }
   return (
     <Form.Item
@@ -195,6 +212,18 @@ function ControlField(props: {
       {editor}
     </Form.Item>
   );
+}
+
+function preferenceSummary(control: ControlValueResponse, value: unknown): string {
+  const { schema, ui } = control.descriptor;
+  if (control.redacted || schema.type === 'secret' || ui.widget === 'secret') return value || control.redacted ? 'Configured' : 'Unset';
+  if (schema.type === 'number' && typeof value === 'number') return [value, schema.unit ? unitLabel(schema.unit) : ''].filter(part => part !== '').join(' ');
+  if (Array.isArray(value)) return `${value.length} ${value.length === 1 ? 'item' : 'items'}`;
+  if (isLocalizedText(value)) return value.$text[value.defaultLocale] || 'Unset';
+  if (typeof value !== 'string' || value === '') return value ? 'Configured' : 'Unset';
+  return control.dynamicOptions?.find(option => option.value === value)?.label
+    ?? (ui.options ?? schema.enum)?.find(option => option.value === value)?.label
+    ?? value;
 }
 
 /** Short values sit beside their label like a settings row; lists, editors and builders keep the full width. */
