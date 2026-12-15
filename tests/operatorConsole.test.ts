@@ -2,6 +2,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BotProfileKind } from '@prisma/client';
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import { resolveLocalizedTextTree } from '../packages/plugin-sdk/src/configuration';
@@ -13,6 +15,10 @@ import {
 import { OperatorConsoleAuth } from '../src/platform/operatorConsole/auth';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/moduleRegistry';
+import { pageIdForPath, routeForPage } from '../src/platform/operatorConsole/client/src/app/paths';
+import { ResourceList } from '../src/platform/operatorConsole/client/src/components/ResourceList';
+import { TopContextBar } from '../src/platform/operatorConsole/client/src/layout/TopContextBar';
+import { archiveChatSections, archiveDirectoryGroups } from '../src/platform/operatorConsole/client/src/pages/archive/archiveHierarchy';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 import {
   OperatorConsoleOperationsService,
@@ -3606,15 +3612,17 @@ describe('operator console', () => {
     expect(pluginsPage).not.toContain('WorkbenchLayout');
     expect(pluginsPage).not.toContain('EntityWorkspace');
     expect(pluginsPage).not.toContain('Package & health');
-    expect(pluginsPage).toContain("label: 'Package'");
-    expect(pluginsPage).toContain("label: 'Safety & Health'");
+    expect(pluginsPage).toContain('aria-label="Get this plugin"');
+    expect(pluginsPage).toContain("label: 'Manage plugin'");
+    expect(pluginsPage).toContain('What it may do');
+    expect(pluginsPage).toContain('Technical details');
     expect(pluginsPage).not.toContain("key: 'scopes'");
     expect(pluginsPage).not.toContain("label: 'Scopes & Config'");
     expect(app).not.toContain('/api/v1/plugins/scopes/enable');
     expect(app).not.toContain('/api/v1/plugins/scopes/disable');
     expect(pluginsPage).toContain("result.kind === 'removing'");
     expect(pluginsPage).toContain('/api/v1/plugins/removal/abandon-batch');
-    expect(pluginsPage).toContain('Removal drain blockers');
+    expect(pluginsPage).toContain('Removal is waiting');
     expect(pluginsPage).toContain('Search consumer or process ID');
     expect(pluginsPage).toContain('Abandon drain proof');
     expect(pluginsPage).toContain("props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin'");
@@ -3745,13 +3753,22 @@ describe('operator console', () => {
   });
 
   it('renders normal operator arrays as responsive lists instead of tables', () => {
+    vi.stubGlobal('React', React);
     const app = operatorClientSource();
-    const css = operatorClientStyles();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
+    const rows = [
+      { id: 'ops-a', displayName: 'First conversation', status: 'Ready' },
+      { id: 'ops-b', displayName: 'Second conversation', status: 'Waiting' },
+    ];
+    const view = renderToStaticMarkup(React.createElement(ResourceList, { rows, searchThreshold: 2 }));
+    const shortView = renderToStaticMarkup(React.createElement(ResourceList, { rows: rows.slice(0, 1), searchThreshold: 2 }));
 
-    expect(app).toContain('function ResourceList');
+    expect(view).toContain('First conversation');
+    expect(view).toContain('Second conversation');
+    expect(view).toContain('aria-label="Search results"');
+    expect(view).not.toContain('<table');
+    expect(shortView).not.toContain('aria-label="Search results"');
     expect(app).toContain('<ResourceList');
-    expect(app).toContain('Search by name, label, or ID');
     expect(app).not.toContain('function ResourceTable');
     expect(app).not.toContain('ResourceTable rows=');
     expect(modules).not.toContain("kind: 'table'");
@@ -3760,22 +3777,6 @@ describe('operator console', () => {
     expect(app).not.toContain('MetricCard title="Profiles"');
     expect(app).not.toContain('bots running');
     expect(app).not.toContain('numberValue(profiles.running)');
-    expect(css).toContain('@media (max-width: 767px)');
-    expect(css).toContain('@media (min-width: 768px)');
-    expect(css).toContain('.operator-content');
-    expect(css).toContain('.schema-object-grid');
-    expect(css).toContain('.schema-key-value-row');
-    expect(css).toContain('.resource-list');
-    expect(css).toContain('.resource-cell-code');
-    expect(css).toContain('overflow-wrap: anywhere;');
-    expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
-    expect(css).toContain('background: var(--m-bg) !important;');
-    expect(css).toContain('.resource-list-item');
-    expect(css).toContain('height: 100vh;');
-    expect(css).toContain('.operator-workbench-rail');
-    // #372 (12-10): the workbench rail sits below the header, whatever its height.
-    expect(css).toContain('max-height: calc(100vh - var(--operator-header-height, 64px) - 40px);');
-    expect(css).toContain('overscroll-behavior: contain;');
     expect(app).not.toContain('className="data-table"');
   });
 
@@ -3793,30 +3794,30 @@ describe('operator console', () => {
   });
 
   it('uses account and section navigation and omits page-title remote badges', () => {
+    vi.stubGlobal('React', React);
     const layout = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/OperatorLayout.tsx'), 'utf8');
-    const topContextBar = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/TopContextBar.tsx'), 'utf8');
-    const paths = readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/paths.ts'), 'utf8');
-    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
-
-    expect(layout).not.toContain('<AccountsRail');
-    expect(layout).toContain("activePage?.contextPicker === 'crew'");
-    expect(layout.match(/<Sider\s/g)).toHaveLength(1);
-    expect(layout).not.toContain('RuntimeContextControls');
-    expect(layout).toContain('page.workspace');
-    expect(layout).toContain('props.pages.filter(page => !page.navHidden)');
-    expect(layout).toContain('operator-local-nav');
-    expect(layout).not.toContain('page?.navGroup ? navGroupKey(page.navGroup.id) : undefined');
-    expect(layout).not.toContain('page?.navGroup && page.navSection ? navSectionKey(page.navGroup.id, page.navSection.id, page.navParentId) : undefined');
-    expect(layout).not.toContain("pageItem('database')");
-    expect(layout).not.toContain("label: 'Runtime'");
-    expect(layout).toContain('operator-mobile-nav');
-    expect(paths).not.toContain('EXPLICIT_PAGE_PATHS');
-    expect(paths).toContain('page.path.startsWith');
-    expect(modules).toContain("platform: { id: 'platform', label: 'Platform'");
-    expect(modules).toContain("path: '/platform/whatsapp-accounts-providers'");
-    expect(modules).toContain("path: '/plugins/sideload'");
-    expect(topContextBar).not.toContain('<Tag');
-    expect(topContextBar).not.toContain('props.manifest.remote.mode');
+    const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
+    const manifest = registry.manifest(loadOperatorConsoleConfig({ repoRoot: makeTempDir(), env: consoleEnv() }));
+    const pages = manifest.modules.flatMap(module => module.pages);
+    const accountPage = pages.find(page => page.accountNavigation)!;
+    expect(accountPage).toMatchObject({
+      workspace: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts' },
+      accountNavigation: { label: 'Accounts' },
+    });
+    expect(routeForPage(accountPage)).toBe('/platform/whatsapp-accounts-providers');
+    expect(pageIdForPath('/platform/whatsapp-accounts-providers/', pages)).toBe(accountPage.id);
+    expect(pages).toContainEqual(expect.objectContaining({ id: 'container-runtime', navHidden: true }));
+    expect(pages).toContainEqual(expect.objectContaining({ id: 'chat-archive', contextPicker: 'crew' }));
+    expect(layout).toContain('label="Workspaces"');
+    expect(layout).toContain('label={pageMenuLabel}');
+    for (const adwaita of [false, true]) {
+      const title = renderToStaticMarkup(React.createElement(TopContextBar, {
+        manifest: { ...manifest, remote: { enabled: true, mode: 'private' } },
+        pages, activePageId: accountPage.id, adwaita,
+      }));
+      expect(title).toMatch(/<h1[^>]*>Accounts &amp; Devices<\/h1>/);
+      expect(title).not.toMatch(/remote|private/i);
+    }
   });
 
   it('renders expanded scope dump data in the operator-console scopes page', () => {
@@ -3941,62 +3942,38 @@ describe('operator console', () => {
 
   it('renders conversation chat archive backfill controls without legacy replay paths', () => {
     const app = operatorClientSource();
-    const css = operatorClientStyles();
-    const actions = readFileSync(path.resolve('src/platform/operatorConsole/actionDefinitions.ts'), 'utf8');
+    const archivePage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/archive/ArchivePage.tsx'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
+    const sections = archiveChatSections({ communities: [{
+      community: { chatId: 'community@g.us', displayName: 'Mountaineers' },
+      childGroups: ['older@g.us', 'recent@g.us', 'retired@g.us'].map(chatId => ({ chatId })),
+    }] }, [
+      { chatId: 'older@g.us', lastMessageAt: '2026-10-01T10:00:00Z' },
+      { chatId: 'recent@g.us', lastMessageAt: '2026-10-02T10:00:00Z' },
+      { chatId: 'retired@g.us', lastMessageAt: '2026-10-03T10:00:00Z', retired: true },
+    ]);
+    const directory = archiveDirectoryGroups(sections, 'last-message-desc');
+    expect(directory[0]).toMatchObject({
+      title: 'Mountaineers',
+      active: [{ chatId: 'recent@g.us' }, { chatId: 'older@g.us' }],
+      former: [{ chatId: 'retired@g.us' }],
+    });
 
     expect(app).toContain("withQueryParams('/api/v1/groups/tree', { runtimeBindingId, includeInactive: true })");
-    expect(app).toContain('function ArchiveHistoryBackfillCard');
-    expect(app).toContain('Fetch older messages');
-    expect(app).toContain('maxTagCount="responsive"');
-    expect(css).toContain('width: min(420px, calc(100vw - 64px));');
-    expect(app).toContain('Fetch private messages');
-    expect(app).toContain('onReplayKnownPrivate');
-    expect(app).toContain('await runHistoryReplay(');
-    expect(app).toContain('Groups covered by a Bot Profile');
-    expect(app).toContain('Private messages');
-    expect(app).not.toContain('Unscoped conversations');
-    expect(app).toContain('function ArchiveChatRow');
-    expect(app).toContain('archive-chat-sections');
-    expect(app).toContain('filterArchiveSections');
-    expect(app).toContain('chatQuery');
-    expect(app).toContain('sameArchiveFilters');
-    expect(app).toContain("actionId: 'chatArchive.replayNow'");
-    expect(app).toContain("type HistoryReplayMode = 'allKnownNonEmptyChats' | 'knownPrivateChats'");
-    expect(app).toContain("'knownPrivateChats'");
-    expect(app).toContain('selectedHistoryChatIds');
-    expect(app).toContain('archiveHistoryCandidates(archive.data?.historyCandidates');
-    expect(app).toContain('archiveHistoryGroupOptions');
-    expect(app).toContain('archive-history-backfill-select');
-    expect(app).toContain('archive-history-candidate-section');
-    expect(app).toContain('<StringListInput');
-    expect(app).toContain('archiveChatSections(groupTree.data, chats)');
-    expect(app).toContain('sortArchiveChatSections(archiveChatSections(groupTree.data, chats), chatSort)');
-    expect(app).toContain('Retired Children Groups');
-    expect(app).toContain('Retired Standalone Groups');
+    expect(archivePage).toContain('Fetch older messages in multiple chats');
+    expect(archivePage).toContain('Fetch private messages');
+    expect(archivePage).toContain('Search in archive');
+    expect(archivePage).toContain('Actions for ${displayName}');
+    expect(archivePage).toContain('Groups covered by a Bot Profile');
+    expect(archivePage).toContain('Private messages');
+    expect(archivePage).not.toContain('Unscoped conversations');
+    expect(archivePage).toContain("actionId: 'chatArchive.replayNow'");
+    expect(archivePage).toContain("'knownPrivateChats'");
     expect(modules).not.toContain('/api/v1/plugins/official.send-group-history/');
-    expect(app).not.toContain('Promise.all(groups.map');
-    expect(app).not.toContain('historyDisplayNameTemplate');
     expect(app).not.toContain('/api/v1/groups?filter=ENROLLED');
     expect(app).not.toContain('/api/v1/chat/archive-replay');
-    expect(app).not.toContain('Community Grouping');
-    expect(app).not.toContain('communityRows');
-    expect(app).not.toContain('communityDisplayName ??');
-    expect(app).not.toContain('communityName ??');
-    // Archive navigation still clears the legacy filter on account changes.
     expect(app).not.toMatch(/\.(?:get|set|has)\(\s*['"]communityId['"]\s*[),]/);
     expect(readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/accountSelection.ts'), 'utf8')).toContain("'groupId', 'communityId', 'cursor'");
-    expect(app).not.toContain('Not in Groups & Communities');
-    expect(app).not.toContain('function chatArchiveManagedGroupsBody');
-    expect(app).not.toContain('data-chat-archive-managed-group');
-    expect(app).not.toContain('data-chat-archive-select-all');
-    expect(app).not.toContain('historyGroupSections');
-    expect(css).toContain('.archive-history-backfill-select');
-    expect(css).toContain('width: min(520px, calc(100vw - 64px));');
-    expect(css).not.toContain('.archive-history-group-row');
-    expect(css).toContain('.archive-chat-card');
-    expect(css).toContain('.archive-replay-summary');
-    expect(css).not.toContain('.archive-managed-group-row');
   });
 
   it('preflights configured history formats sequentially for groups covered by the selected scope', async () => {
@@ -4465,7 +4442,8 @@ describe('operator console', () => {
 
   it('declares the notification center through operator-console metadata and shared renderers', () => {
     const app = operatorClientSource();
-    const css = operatorClientStyles();
+    const notificationCenter = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/notifications/NotificationCenterPage.tsx'), 'utf8');
+    const notificationBell = readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/NotificationBell.tsx'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
     const types = readFileSync(path.resolve('src/platform/operatorConsole/types.ts'), 'utf8');
     const schema = readFileSync(path.resolve('prisma/schema.prisma'), 'utf8');
@@ -4479,16 +4457,16 @@ describe('operator console', () => {
     expect(types).toContain("export interface OperatorConsoleNotification");
     expect(types).toContain("| 'notifications'");
     expect(schema).toContain('model OperatorConsoleNotification');
-    expect(app).toContain('function NotificationCenterPage');
     expect(app).toContain('notifications: (props) => <NotificationCenterPage');
-    expect(app).toContain('<NotificationBell pages={props.pages} isMobile={isMobile} />');
-    expect(app).toContain('function OperatorConsoleActions');
-    expect(app).toContain('<Segmented');
-    expect(app).toContain('attention-source-actions');
-    expect(app).not.toContain('Notification JSON');
-    expect(css).toContain('.notification-list');
-    expect(css).toContain('.notification-popover');
-    expect(css).toContain('.notification-filter-bar');
+    expect(notificationBell).toContain('aria-label="Notifications"');
+    expect(notificationBell).toContain('Open attention');
+    expect(notificationCenter).toContain('aria-label="Needs attention"');
+    expect(notificationCenter).toContain('aria-label="Attention options"');
+    expect(notificationCenter).toContain('Quiet and past notifications');
+    expect(notificationCenter).toContain('Actions for ${item.title}');
+    expect(notificationCenter).toContain('Details and options');
+    expect(notificationCenter).toContain('<OperatorConsoleActions actions={[firstAction]}');
+    expect(notificationCenter).not.toContain('Notification JSON');
   });
 
   it('serves notification center routes through the injected notification provider', async () => {

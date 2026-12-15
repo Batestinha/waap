@@ -1,13 +1,13 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from '../governance/crews/crewRegistry';
-import { normalizeDeviceWid } from '../identity/identityAddressService';
+import { normalizeDeviceWid, readRuntimeAccountIdentityMatcher } from '../identity/identityAddressService';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey, whatsAppMessageIdLookup } from '../transport/messageIds';
 import type { ChatArchiveSearchResult } from './chatArchiveService';
 
 type OwnershipDb = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'waMessage'>;
 
-function accountAddress(value: string | null | undefined): string {
-  return normalizeDeviceWid(value ?? '').toLowerCase().replace(/@s\.whatsapp\.net$/, '@c.us');
+function observedAddress(value: string | null | undefined): string {
+  return normalizeDeviceWid(value ?? '').toLowerCase();
 }
 
 function messageStanza(waMsgId: string, chatId: string): string {
@@ -22,7 +22,7 @@ function authorAddresses(message: ChatArchiveSearchResult): string[] {
     message.authorWid, key?.remoteChatId === message.chatId ? key.participantWid : undefined,
     author?.canonicalWid, author?.referenceWid,
     ...(author?.wids ?? []), ...(author?.lids ?? []),
-  ].map(accountAddress).filter(Boolean);
+  ].map(observedAddress).filter(Boolean);
 }
 
 /** Classify the authorized page before projecting away account and author identifiers. */
@@ -42,24 +42,12 @@ export async function archiveOwnedMessages(
     }
   }
   const bindings = [...ownBindings];
-  const accounts = await db.runtimeBinding.findMany({
-    where: { id: { in: bindings } },
-    select: {
-      whatsAppSession: { select: { wid: true } },
-      account: { select: { wid: true, identityId: true, identity: { select: {
-        wid: true, aliases: { select: { wid: true } },
-      } } } },
-    },
-  });
-  const principalIds = new Set(accounts.flatMap(({ account }) => account.identityId ? [account.identityId] : []));
-  const addresses = new Set(accounts.flatMap(({ account, whatsAppSession }) => [
-    account.wid, whatsAppSession.wid, account.identity?.wid, ...(account.identity?.aliases.map(alias => alias.wid) ?? []),
-  ]).map(accountAddress).filter(Boolean));
+  const matchesAccount = await readRuntimeAccountIdentityMatcher(db, bindings);
   const owned = new Set<string>();
   const unresolved = [];
   for (const message of messages) {
     const author = authorAddresses(message);
-    if (principalIds.has(message.authorIdentity?.identityId ?? '') || author.some(wid => addresses.has(wid))) {
+    if (matchesAccount(message.authorIdentity?.identityId, author)) {
       owned.add(message.searchDocumentId);
     } else {
       unresolved.push({ message, author, stanza: messageStanza(message.waMsgId, message.chatId) });
@@ -95,22 +83,23 @@ export async function archiveOwnedMessages(
   });
   const confirmedIds = new Set<string>();
   const confirmedStanzas = new Set<string>();
+  const confirmedLids = new Set<string>();
   for (const row of rows) {
     const key = stanzaKey(row.chatId, messageStanza(row.waMsgId, row.chatId));
     if (!requestedStanzas.has(key) && !recordedIds.has(row.id)) continue;
     confirmedIds.add(row.id);
     confirmedStanzas.add(key);
-    const wid = accountAddress(row.authorWid);
-    if (wid.endsWith('@lid')) addresses.add(wid);
+    const wid = observedAddress(row.authorWid);
+    if (wid.endsWith('@lid')) confirmedLids.add(wid);
   }
   for (const { message, author, stanza } of unresolved) {
     if (!confirmedIds.has(message.waMessageId) && !confirmedStanzas.has(stanzaKey(message.chatId, stanza))) continue;
     owned.add(message.searchDocumentId);
     // The reader can have the LID even when the sender stored a phone-number JID.
-    for (const wid of author) if (wid.endsWith('@lid')) addresses.add(wid);
+    for (const wid of author) if (wid.endsWith('@lid')) confirmedLids.add(wid);
   }
   for (const { message, author } of unresolved) {
-    if (author.some(wid => addresses.has(wid))) owned.add(message.searchDocumentId);
+    if (author.some(wid => confirmedLids.has(wid))) owned.add(message.searchDocumentId);
   }
   return owned;
 }

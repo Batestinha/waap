@@ -58,13 +58,19 @@ describe('shared operator archive browser', () => {
   });
 
   it('keeps bot-session direction and loads page avatars in the WABP archive viewer', async () => {
-    const operations = new OperatorConsoleOperationsService({} as never, loadConfig({ DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1', SECRET_ENCRYPTION_KEY: '0'.repeat(64), WHATSAPP_ACCOUNT_ID: 'fixture-account', RUNTIME_BINDING_ID: 'fixture-runtime' }));
+    const recordedMessage = { id: 'stored-message-1', chatId: 'group@g.us', waMsgId: 'message-1', authorWid: null };
+    const db = {
+      botSetting: { findUnique: vi.fn(async () => null) },
+      runtimeBinding: { findMany: vi.fn(async () => []) },
+      waMessage: { findMany: vi.fn(async () => [recordedMessage]) },
+    };
+    const operations = new OperatorConsoleOperationsService(db as never, loadConfig({ DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1', SECRET_ENCRYPTION_KEY: '0'.repeat(64), WHATSAPP_ACCOUNT_ID: 'fixture-account', RUNTIME_BINDING_ID: 'fixture-runtime' }));
     const archive = {
       listMessagePage: vi.fn(async () => ({
         items: [{ searchDocumentId: 'message-1' }],
         pageInfo: { asOf: '2026-10-10T18:00:00.000Z', nextCursor: null, hasNextPage: false, previousCursor: null, hasPreviousPage: false }
       })),
-      getMessageDetails: vi.fn(async () => [{ searchDocumentId: 'message-1', waMsgId: 'message-1', chatId: 'group@g.us', bodyText: 'Bot reply', fromMe: true, timestamp: new Date('2026-10-10T17:59:00.000Z'), messageType: 'text', media: [], mentions: [], reactions: [] }]),
+      getMessageDetails: vi.fn(async () => [{ searchDocumentId: 'message-1', waMessageId: recordedMessage.id, waMsgId: 'message-1', chatId: 'group@g.us', bodyText: 'Bot reply', fromMe: true, timestamp: new Date('2026-10-10T17:59:00.000Z'), messageType: 'text', media: [], mentions: [], reactions: [] }]),
       resolveMessageDocumentIds: vi.fn(async () => new Map()),
       listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Principal' }]),
       countMessages: vi.fn(async () => 1),
@@ -83,7 +89,14 @@ describe('shared operator archive browser', () => {
 
     await operations.chatArchiveView({ runtimeBindingId: 'fixture-runtime', chatId: 'group@g.us' });
 
-    expect(exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ messages: expect.any(Array), avatarDataUrls: new Map([['bot', 'data:image/png;base64,aGVsbG8=']]) }));
+    expect(db.waMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      runtimeBindingId: { in: ['fixture-runtime'] }, fromMe: true,
+      OR: expect.arrayContaining([{ id: { in: [recordedMessage.id] } }]),
+    }) }));
+    expect(exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({
+      messages: expect.any(Array), avatarDataUrls: new Map([['bot', 'data:image/png;base64,aGVsbG8=']]),
+      embeddedOwnMessageIds: new Set(['message-1']),
+    }));
     expect(archive.avatarDataUrlsForMessages).toHaveBeenCalledWith([expect.objectContaining({ searchDocumentId: 'message-1' })],
       { maxDataUrlCharacters: 2 * 1024 * 1024, prioritizeMessageOrder: true });
     expect(exportAuthorizedMessages.mock.calls[0]?.[0]).not.toHaveProperty('viewerIdentityIds');
