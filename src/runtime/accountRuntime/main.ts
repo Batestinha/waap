@@ -1,3 +1,4 @@
+import { personalAssistant } from '../../plugins/official/nl-assistant/personal';
 import { dispatchConversation } from '../../platform/bots/conversations';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { PrivateFlowContinuations } from '../../platform/governance/crews/privateFlowContinuations';
@@ -575,6 +576,7 @@ async function main(): Promise<void> {
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   const loadedPlugins = pluginRuntime.plugins;
+  const directAssistant = personalAssistant(prisma, config);
   const loadedPluginManifests = loadedPlugins.map((plugin) => plugin.manifest);
   // Bot Profiles v2: the crew's folder for crew-shared plugin data (undefined until the crew's data moved there).
   const pluginManager = new PluginManager(
@@ -3609,9 +3611,14 @@ async function main(): Promise<void> {
             const actorAddress = requireStableIdentityAddress(actor);
             const dispatchIndependent = (groupProfile?: string) => dispatchConversation({
               db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID,
-              plugins: loadedPlugins, message: actorMessage, actorId: actorAddress.identityId, selfId: currentBotIdentityId,
+              plugins: loadedPlugins, directAssistant, message: actorMessage, actorId: actorAddress.identityId, selfId: currentBotIdentityId,
               peer: async chatId => (await identityAddresses.resolveStableIdentity(chatId)).identityId,
               origins: botSendOrigins, transport, contexts: privateContexts, groupProfile,
+              ownsGroupWork: async pluginId => {
+                if (await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: actorMessage.chatId })) return false;
+                return await crewWork.decide({ chatId: actorMessage.chatId, workKey: crewMessageWorkKey('command', actorMessage),
+                  pluginId, paceClass: 'groupMessage' }) !== 'theirs';
+              },
               translator: async () => {
                 const locale = await i18n.resolveLocale({ message: actorMessage, actor });
                 return i18n.translator(locale.locale, locale.languagePackScopes);

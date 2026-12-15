@@ -165,6 +165,16 @@ export class PluginRuntimeLoader {
     const plugin = extractBotPlugin(moduleValue);
     validatePluginManifest(plugin.manifest);
     assertRuntimeManifestMatchesPackage(plugin.manifest, packageManifest);
+    if (plugin.manifest.execution) {
+      if (typeof plugin.onExecution !== 'function') throw new Error('Bot plugins must export onExecution.');
+      if (plugin.registerCommands || plugin.registerHooks || plugin.registerAssistantTools || plugin.registerServices ||
+        plugin.registerDurable || plugin.registerExternalActions || plugin.resolveGroupTimezone || plugin.registerCancellations) {
+        throw new Error('Execution v1 cannot be combined with legacy runtime hooks.');
+      }
+      if (plugin.manifest.requiredPermissions.length || plugin.manifest.requiredBotCapabilities.length) {
+        throw new Error('Execution v1 only provides scoped storage and plain replies.');
+      }
+    }
     registerPluginConfigControls(plugin.manifest, pluginPackageControlDescriptors({
       pluginId: packageManifest.pluginId,
       pluginName: packageManifest.name,

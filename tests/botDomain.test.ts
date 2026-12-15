@@ -1,0 +1,151 @@
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { describe, it, expect, afterAll, vi } from 'vitest';
+import { heartbeat, notes, support, registration } from '../examples/bot-plugins/examples';
+import { validatePluginManifest } from '../packages/plugin-sdk/src/manifest';
+import { pluginPackageManifestSchema, assertRuntimeManifestMatchesPackage } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
+import { acceptsInput, runBotTask, verifiedSelfChat } from '../src/platform/bots/execution';
+import { createBot, copyProfile, changeAccount, setBotRoute } from '../src/platform/bots/botService';
+import { dispatchConversation } from '../src/platform/bots/conversations';
+import { PrivateContextResolver } from '../src/platform/governance/units/privateContextResolver';
+import { UnitResolver } from '../src/platform/governance/units/unitResolver';
+import { selectedVoice } from '../src/platform/nlAssistant/namedVoices';
+import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
+
+const message: NormalizedMessage = { id: 'm1', chatId: 'private@c.us', senderWid: 'private@c.us', timestamp: new Date(),
+  fromMe: true, fromPrimaryPhone: true, body: '/note test', context: 'private', type: 'chat', hasMedia: false, links: [], mentions: [] };
+
+it('validates matching SDK and package declarations for the four examples', () => {
+  for (const { manifest } of [heartbeat, support, notes, registration]) {
+    expect(validatePluginManifest(manifest)).toBe(manifest);
+    const pkg = pluginPackageManifestSchema.parse({ ...manifest, description: manifest.name, entrypoint: 'index.js', schemaVersion: 3 });
+    assertRuntimeManifestMatchesPackage(manifest, pkg);
+    expect(() => assertRuntimeManifestMatchesPackage({ ...manifest, execution: { version: 1, environments: ['console'] } }, pkg)).toThrow();
+  }
+  expect(() => validatePluginManifest({ ...heartbeat.manifest, coreApiRange: '*' })).toThrow();
+  expect(() => validatePluginManifest({ ...heartbeat.manifest, execution: { version: 1, environments: [] } })).toThrow();
+});
+
+it('limits self-chat to verified fresh non-echo messages and explicit plugin commands by default', () => {
+  expect(verifiedSelfChat(message, 'me', 'me', false)).toBe(true);
+  for (const patch of [{ isHistoryMessage: true }, { fromPrimaryPhone: false }, { fromMe: false }]) {
+    expect(verifiedSelfChat({ ...message, ...patch }, 'me', 'me', false)).toBe(false);
+  }
+  expect(verifiedSelfChat(message, 'me', 'other', false)).toBe(false);
+  expect(verifiedSelfChat(message, 'me', 'me', true)).toBe(false);
+  expect(acceptsInput(notes, 'self', '/note hello', false, false)).toBe(true);
+  expect(acceptsInput(notes, 'self', 'private', false, false)).toBe(false);
+  expect(acceptsInput(notes, 'self', 'private', true, false)).toBe(true);
+  expect(acceptsInput(notes, 'private', '/note hello', true, false)).toBe(false);
+});
+
+const url = process.env.WABP_DOMAIN_TEST_DATABASE_URL;
+describe.skipIf(!url)('persistent bots with a disposable database', () => {
+  const db = new PrismaClient({ datasourceUrl: url ?? 'postgresql://unused@localhost:1/unused' });
+  afterAll(() => db.$disconnect());
+  async function sender() {
+    const id = randomUUID();
+    const actor = await db.waIdentity.create({ data: { wid: id + '@c.us' } });
+    const account = await db.whatsAppAccount.create({ data: { id, identityId: actor.id } });
+    await db.whatsAppSession.create({ data: { id, whatsAppAccountId: id, localAuthPath: '' } });
+    await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
+    return { id: account.id, actor: actor.id };
+  }
+  async function setup() {
+    const bot = await createBot(db, { name: 'Mag' });
+    const profile = await db.botProfile.create({ data: { kind: 'GROUP_BUNDLE', name: 'Independent',
+      pluginInstances: { create: [heartbeat, notes, support, registration].map(p => ({ pluginId: p.manifest.pluginId, enabled: true })) } } });
+    return { bot, profile };
+  }
+  it('runs without an account and separates shared configuration from data', async () => {
+    const { bot, profile } = await setup();
+    const second = await createBot(db, { name: 'Giz' });
+    for (const botId of [bot.id, second.id]) await setBotRoute(db, { botId, profileId: profile.id, surface: 'bot' });
+    const run = await runBotTask(db, heartbeat, bot.id, 'background');
+    expect(run?.reply).toMatch(/^\d{4}-/);
+    expect(await runBotTask(db, heartbeat, bot.id, 'console')).toEqual(run);
+    expect((await runBotTask(db, heartbeat, second.id, 'console'))?.reply).toEqual('No check recorded.');
+    const copy = await copyProfile(db, profile.id, 'Independent copy');
+    await db.pluginInstance.updateMany({ where: { botProfileId: profile.id }, data: { enabled: false } });
+    expect(await runBotTask(db, heartbeat, bot.id, 'background')).toBeUndefined();
+    expect(await db.pluginInstance.count({ where: { botProfileId: copy.id, enabled: true } })).toBe(4);
+  });
+  it('keeps voice and duties across account replacement and rejects stale handovers', async () => {
+    const { bot, profile } = await setup();
+    const a = await sender(), b = await sender();
+    const swap = (accountId: string, revision: number) => changeAccount(db, { actor: 'operator', botId: bot.id, accountId, revision });
+    await swap(a.id, 1);
+    const unit = await db.unit.findFirstOrThrow({ where: { ownerBotId: bot.id } });
+    const voice = await db.assistantScopePersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'ACTIVE' } });
+    await setBotRoute(db, { surface: 'self', botId: bot.id, profileId: profile.id });
+    await expect(swap(b.id, 1)).rejects.toThrow();
+    await swap(b.id, 2);
+    expect((await selectedVoice(db, { botIdentityId: b.actor, scopeId: unit.id }))?.id).toBe(voice.id);
+    expect(await selectedVoice(db, { botIdentityId: a.actor, scopeId: unit.id })).toBeNull();
+    expect(await db.botRoute.count({ where: { botId: bot.id, profileId: profile.id } })).toBe(1);
+    expect(await db.botAccountChange.count({ where: { botId: bot.id } })).toBe(2);
+  });
+  it('keeps public PMs closed by default, honours explicit opt-out and handles self input independently', async () => {
+    const { bot, profile } = await setup();
+    const a = await sender(), person = await sender();
+    await changeAccount(db, { actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
+    const sendText = vi.fn(async () => ({ messageId: randomUUID() }));
+    const contexts = new PrivateContextResolver(db, a.id, new UnitResolver(db, a.id));
+    const receive = (msg: NormalizedMessage) => dispatchConversation({ db, accountId: a.id, bindingId: a.id,
+      actorId: msg.fromMe ? a.actor : person.actor, selfId: a.actor, peer: async () => a.actor,
+      message: msg, plugins: [notes, support], translator: async () => key => key, transport: { sendText },
+      contexts, origins: { record: async () => {}, lookup: async () => new Map() } });
+    const pm = { ...message, fromMe: false, fromPrimaryPhone: false, body: '/support' };
+    expect(await receive(pm)).toBe(false);
+    await setBotRoute(db, { surface: 'public_pm', botId: bot.id, profileId: profile.id });
+    expect(await receive(pm)).toBe(true);
+    await db.privateChatProfile.create({ data: { runtimeBindingId: a.id, identityId: person.actor } });
+    expect(await receive(pm)).toBe(false);
+    await setBotRoute(db, { surface: 'self', botId: bot.id, profileId: profile.id });
+    expect(await receive(message)).toBe(true);
+    expect(await receive({ ...message, body: 'unrelated note' })).toBe(false);
+    expect(sendText).toHaveBeenCalledTimes(2);
+  });
+  it('binds a private continuation to one actor and unit despite a shared profile and rechecks access', async () => {
+    const { bot, profile } = await setup();
+    const a = await sender(), person = await sender();
+    await changeAccount(db, { actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
+    const contexts = new PrivateContextResolver(db, a.id, new UnitResolver(db, a.id));
+    const replies: string[] = [];
+    async function receive(chatId: string, body: string, actorId = person.actor) {
+      return dispatchConversation({ db, accountId: a.id, bindingId: a.id, actorId, selfId: a.actor, peer: async () => actorId,
+        message: { ...message, id: randomUUID(), fromMe: false, fromPrimaryPhone: false, body, chatId,
+          context: chatId.endsWith('@g.us') ? 'group' : 'private' }, plugins: [registration], groupProfile: profile.id,
+        translator: async () => key => registration.manifest.defaultMessages[key] ?? key,
+        transport: { sendText: async (_, text) => { replies.push(text); return { messageId: randomUUID() }; } },
+        contexts, origins: { record: async () => {}, lookup: async () => new Map() } });
+    }
+    const invite = async () => {
+      const chatId = randomUUID() + '@g.us';
+      const unit = await db.unit.create({ data: { kind: 'COMMUNITY', name: chatId,
+        chats: { create: { chatId, origin: 'ROOT' } } } });
+      const group = await db.groupRegistry.create({ data: { chatId, displayName: chatId, enrollmentStatus: 'ENROLLED',
+        runtimeBindingId: a.id, chatProfiles: { create: { botProfileId: profile.id, directlyAttached: true } } } });
+      const access = await db.identityAccessRecord.create({ data: { runtimeBindingId: a.id, identityId: person.actor,
+        plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: group.id, scopeId: unit.id } });
+      const voice = await db.assistantScopePersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'REVIEW' } });
+      expect(await receive(chatId, '/join')).toBe(true);
+      const command = replies.at(-1)!.match(/\/confirm w1-\w+/)![0];
+      return { unit, access, command, voice };
+    };
+    const first = await invite(), second = await invite();
+    expect((await selectedVoice(db, { scopeId: second.unit.id, botIdentityId: a.actor }))?.id).toBe(second.voice.id);
+    expect(first.voice.id).not.toBe(second.voice.id);
+    await receive(message.chatId, first.command, a.actor);
+    expect(replies).toHaveLength(2);
+    await receive(message.chatId, first.command);
+    expect(replies.at(-1)).toBe('You are registered.');
+    await receive(message.chatId, first.command);
+    await db.identityAccessRecord.update({ where: { id: second.access.id }, data: { active: false } });
+    await receive(message.chatId, second.command);
+    expect(replies).toHaveLength(3);
+    const records = await db.botPluginRecord.findMany({ where: { botId: bot.id, pluginId: registration.manifest.pluginId } });
+    expect(records.find(r => r.unitId === first.unit.id)?.value).toBe('confirmed');
+    expect(records.find(r => r.unitId === second.unit.id)?.value).toBe('pending');
+  });
+});

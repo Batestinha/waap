@@ -38,6 +38,13 @@ export interface BotExecutionContext {
   };
   t(key: string, values?: Record<string, string>): string;
 }
+export interface BotResult {
+  reply?: string;
+  /** Accept a quoted answer to this self-chat prompt for up to 30 minutes. */
+  expectReply?: boolean;
+  /** In a group reply, replace {continuation} with a one-use private command for this actor. */
+  continuePrivatelyWith?: string;
+}
 export interface BotHandler {
-  onExecution?(context: BotExecutionContext): Promise<{ reply?: string } | void>;
+  onExecution?(context: BotExecutionContext): Promise<BotResult | void>;
 }

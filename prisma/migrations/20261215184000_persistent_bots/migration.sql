@@ -115,7 +115,8 @@ ALTER TABLE "BotRoute" ADD CONSTRAINT "bot_surface"
 -- Archive-only senders are not runnable bots.
 INSERT INTO "Bot" (id, name, "whatsAppAccountId", "updatedAt")
 SELECT gen_random_uuid()::text, coalesce(nullif(trim(a."displayName"),''),nullif(trim(r."displayName"),''),'Bot'), a.id, now()
-FROM "RuntimeBinding" r JOIN "WhatsAppAccount" a ON a.id=r."whatsAppAccountId";
+FROM "RuntimeBinding" r JOIN "WhatsAppAccount" a ON a.id=r."whatsAppAccountId"
+JOIN "WhatsAppSession" session ON session.id=r."whatsAppSessionId" AND session.role <> 'ARCHIVE_ONLY';
 INSERT INTO "BotAccountChange" (id,"botId","toAccountId",actor)
 SELECT gen_random_uuid()::text,id,"whatsAppAccountId",'domain-migration' FROM "Bot";
 UPDATE "Unit" u SET "ownerBotId"=b.id FROM "Bot" b

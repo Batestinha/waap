@@ -430,6 +430,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   if (!isSemverRange(manifest.coreApiRange)) {
     throw new Error(`Invalid coreApiRange for ${manifest.pluginId}: ${manifest.coreApiRange}`);
   }
+  if (manifest.execution && manifest.kind !== 'bot') throw new Error('Execution requires kind bot.');
   validateExecution(manifest);
   const eventSubscriptions = manifest.eventSubscriptions ?? [];
   for (const subscription of eventSubscriptions) {
