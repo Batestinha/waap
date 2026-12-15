@@ -801,6 +801,7 @@ export interface OperatorConsoleControlFilter {
 export interface OperatorConsoleNavGroup {
   id: string;
   label: string;
+  mobileLabel?: string | undefined;
   order: number;
   icon?: OperatorConsoleNavIcon | undefined;
 }

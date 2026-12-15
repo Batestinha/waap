@@ -199,6 +199,10 @@ export function OperatorLayout(props: {
     })
     : navPages.map(page => ({ id: page.id, label: page.navLabel, href: hrefFor(page), icon: navIcon(page.accountNavigation?.icon ?? page.workspace?.icon),
       active: page.id === activePageId, onClick: followPage(page) }));
+  const mobileLabels = new Map(groups.map(group => [group.id, group.mobileLabel]));
+  const mobileDestinations = workspaceDestinations.map(destination => ({
+    ...destination, label: mobileLabels.get(destination.id) ?? destination.label,
+  }));
   const pageDestinations = activePage?.workspace && (localPages.length > 1 || activePage.navHidden)
     ? localPages.map(page => ({
       id: page.id, label: page.navLabel, href: hrefFor(page),
@@ -365,12 +369,12 @@ export function OperatorLayout(props: {
           {otherLinks}
         </>,
       } : undefined}
-      chromePanel={desktopBreeze ? undefined : <div className="operator-chrome-panel">
-        {adwaita && <div className="operator-adwaita-banner" ref={setBannerSlot} />}
+      chromePanel={desktopBreeze ? <div className="operator-page-banner" ref={setBannerSlot} /> : <div className="operator-chrome-panel">
+        <div className={adwaita ? 'operator-adwaita-banner operator-page-banner' : 'operator-page-banner'} ref={setBannerSlot} />
         {!isMobile && <div className="operator-desktop-search" ref={setSearchSlot} />}
         <div className="operator-desktop-filters" ref={setFiltersSlot} />
       </div>}
-      mobileNavigation={<WorkspaceMobileBar destinations={workspaceDestinations} label="Workspaces" moreLabel="More"
+      mobileNavigation={<WorkspaceMobileBar destinations={mobileDestinations} label="Workspaces" moreLabel="More"
         moreOpen={mobileNav} allowMore={!machineRead && groups.length > 0} onMore={() => setMobileNav(true)} />}
       mobileActions={<div className="operator-bottom-actions" data-workspace-area="mobile-actions"><div className="operator-page-actions" ref={setActionsSlot} /></div>}>
       {localSignIn ? <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} /> : null}

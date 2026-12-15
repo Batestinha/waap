@@ -1,5 +1,5 @@
 import { useMemo, type ReactElement } from 'react';
-import { Users } from 'lucide-react';
+import { ChevronDown, Users } from 'lucide-react';
 import { AccountAvatar } from '../components/AccountAvatar';
 import { contextCrews, type ContextCrew, type ContextMember } from '../app/accountSelection';
 import type { WhatsAppAccountGroup } from '../pages/sessions/accountModel';
@@ -26,6 +26,7 @@ export function CrewBar(props: {
     trigger={<button type="button" className="operator-context-switcher"
       aria-label={label ? `${label}: choose crew or bot` : 'Choose crew or bot'} title={label ?? 'Choose crew or bot'}>
       {account ? <AccountAvatar name={label ?? account.displayLabel} src={account.profilePictureUrl} size={28} /> : <Users size={20} aria-hidden="true" />}
-      {label && <span>{label}</span>}
+      {label && <span className="operator-context-switcher-label">{label}</span>}
+      <ChevronDown className="operator-window-context-arrow" size={13} aria-hidden="true" />
     </button>} />;
 }

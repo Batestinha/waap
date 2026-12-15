@@ -17,6 +17,9 @@ function harness(
   } = {}
 ) {
   const db = {
+    botSetting: { findUnique: vi.fn(async (_input: unknown) => null as { valueJson: unknown } | null) },
+    runtimeBinding: { findMany: vi.fn(async (_input: unknown) => [] as unknown[]) },
+    waMessage: { findMany: vi.fn(async (_input: unknown) => [] as Array<{ id: string }>) },
     unitChat: { findMany: vi.fn().mockResolvedValue([]) },
     federatedSubjectLink: { findFirst: vi.fn(async () => actor as typeof actor | null), findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
@@ -179,6 +182,37 @@ describe('archive web service authorization', () => {
     archive.avatarDataUrlsForMessages.mockClear();
     await expect(service.read(request({ op, selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
     expect(archive.avatarDataUrlsForMessages).not.toHaveBeenCalled();
+  });
+
+  it('classifies archive and crew senders before removing their private addresses from the embedded response', async () => {
+    const { db, archive, exporter, service } = harness();
+    const timestamp = new Date('2026-08-03T00:00:00Z');
+    const ids = ['employer', 'worker', 'same-name', 'older-own', 'earlier-foreign'];
+    db.waMessageSearchDocument.count.mockResolvedValue(ids.length);
+    db.waMessageSearchDocument.findMany.mockResolvedValue(ids.map(id => ({ id, timestamp, paginationTimestamp: timestamp })) as never);
+    db.botSetting.findUnique.mockResolvedValue({ valueJson: { crews: [{ id: 'crew', employerBindingId: 'runtime', workers: [{ bindingId: 'worker-binding' }] }] } });
+    db.runtimeBinding.findMany.mockResolvedValue([
+      { account: { identityId: 'employer-identity', wid: '111@c.us', identity: { wid: '111@c.us', aliases: [] } }, whatsAppSession: { wid: '111:4@s.whatsapp.net' } },
+      { account: { identityId: 'worker-identity', wid: '222@c.us', identity: { wid: '222@c.us', aliases: [{ wid: '900@lid' }] } }, whatsAppSession: { wid: '222:3@s.whatsapp.net' } },
+    ]);
+    db.waMessage.findMany.mockResolvedValue([{ id: 'row-older-own' }]);
+    archive.getMessageDetail.mockImplementation(async ({ searchDocumentId }) => ({
+      searchDocumentId, waMessageId: 'row-' + searchDocumentId, waMsgId: 'raw-' + searchDocumentId,
+      chatId: 'retired@g.us', timestamp, messageType: 'text', bodyText: 'Message', hasMedia: false,
+      mentions: [], reactions: [], fromMe: ['older-own', 'earlier-foreign'].includes(searchDocumentId),
+      ...(searchDocumentId === 'worker' ? { authorWid: '900:3@lid' } : {}),
+      authorIdentity: { identityId: searchDocumentId + '-identity', displayName: 'Alex', wids: [], lids: [], aliases: [] },
+    }));
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>history</html>') });
+
+    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', presentation: 'embedded' }));
+
+    const rendered = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
+    expect(rendered.embeddedOwnMessageIds).toEqual(new Set(['employer', 'worker', 'older-own']));
+    expect(rendered.messages.every((message: { authorWid?: string }) => message.authorWid === undefined)).toBe(true);
+    expect(db.waMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      runtimeBindingId: { in: ['runtime', 'worker-binding'] }, fromMe: true,
+    }) }));
   });
 
   it('revalidates revisions, ignores observation refresh, and rejects real revocation before an unchanged response', async () => {

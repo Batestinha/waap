@@ -389,13 +389,15 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
           action={problem ? <Button size="small" onClick={refresh}>{pt ? 'Atualizar' : 'Refresh'}</Button>
             : <Button size="small" onClick={() => setHistoryOpen(true)}>{pt ? 'Ver histórico' : 'View history'}</Button>}>
           {problem || (pt ? 'A carregar mensagens anteriores' : 'Fetching older messages')}
-        </AdwaitaBanner> : null;
+        </AdwaitaBanner> : problem ? <Alert banner showIcon type={database.ok === false ? 'error' : 'warning'}
+          message={database.ok === false ? (pt ? 'Problema no arquivo' : 'Archive problem')
+            : (pt ? 'Não foi possível carregar as conversas' : 'Could not load the conversation list')}
+          description={problem}
+          action={<Button size="small" onClick={refresh}>{pt ? 'Atualizar' : 'Refresh'}</Button>} /> : null;
         const emptyTitle = query || !breeze && stateFilter ? (pt ? 'Nenhuma conversa encontrada' : 'No chat matches')
           : (pt ? 'Ainda não há conversas arquivadas' : 'Nothing archived yet');
         return <div className={`m-page m-page-narrow archive-directory-page${adwaita ? ' archive-adwaita-directory' : ''}`}>
           {banner && (bannerSlot ? <HeaderSlot name="banner">{banner}</HeaderSlot> : banner)}
-          {!adwaita && database.ok === false && <Alert showIcon type="error" message={pt ? 'Problema no arquivo' : 'Archive problem'} description={problem} />}
-          {!adwaita && groupTree.error && <Alert type="warning" showIcon message="The group list could not be loaded." description={groupTree.error} />}
           {groupTree.loading && !groupTree.data && !displayed.length ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
           {!displayed.length && !groupTree.loading && (adwaita
             ? <AdwaitaStatusPage icon={<History />} title={emptyTitle} />

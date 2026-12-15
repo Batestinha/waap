@@ -283,6 +283,7 @@ export class ChatArchiveExportService {
     offerStickerSend?: boolean | undefined;
     generatedAt?: Date | undefined;
     viewerIdentityIds?: readonly string[] | undefined;
+    embeddedOwnMessageIds?: ReadonlySet<string> | undefined;
     privateViewerPerspective?: boolean | undefined;
     snippet?: ArchiveSnippetPresentation | undefined;
     /** Live view only. Keeps the touched bubble and the current reaction set. */
@@ -298,6 +299,7 @@ export class ChatArchiveExportService {
       : new Set(input.viewerIdentityIds);
     const transcriptOptions = {
       viewerIdentityIds,
+      embeddedOwnMessageIds: input.presentation === 'embedded' ? input.embeddedOwnMessageIds : undefined,
       ...(input.privateViewerPerspective ? { privateViewerPerspective: true } : {}),
       ...(input.liveEventTargets && input.transcriptSince
         ? {
@@ -1925,7 +1927,7 @@ function renderHtmlTimelineEntry(input: {
   const reactionTarget = input.message.reactionEvent?.lineTargetId;
   const liveAttrs = `${input.message.liveRefresh ? ' data-archive-live-target="refresh"' : ''}${input.message.contentSync ? ' data-archive-content-sync="1"' : ''}${input.message.reactionSync ? ' data-archive-reaction-sync="1"' : ''}${reactionTarget ? ` data-archive-reaction-key="${escapeHtml(input.message.reactionEvent?.lineKey ?? domId)}" data-archive-reaction-target="${escapeHtml(reactionTarget)}"` : ''}`;
   const speaker = !input.linkedMediaUrlForId || input.message.direction === 'system' ? '' : createHash('sha256')
-    .update(input.message.author.reference ?? input.message.author.name).digest('hex').slice(0, 12);
+    .update(input.message.speakerIdentityId ?? input.message.author.reference ?? input.message.id).digest('hex').slice(0, 12);
   return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${speaker ? ` data-archive-speaker="${speaker}"` : ''}${liveAttrs}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
     ${renderHtmlMessage(

@@ -5,7 +5,7 @@ const workspaces = {
   whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'whatsapp', order: 10 },
   bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
   plugins: { id: 'plugins', label: 'WABS', icon: 'extension', order: 30 },
-  accounts: { id: 'accounts', label: 'Accounts & Devices', icon: 'devices', order: 40 },
+  accounts: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts', icon: 'devices', order: 40 },
   nativeUi: { id: 'native-ui', label: 'Native UI', icon: 'whatsapp-qr', order: 50 },
   platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 60 },
   operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 70 }

@@ -13,6 +13,7 @@ import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema, type Chat
 import { logger } from '../logging/logger';
 import type { MemberReader } from './archiveMemberReader';
 import { browserArchivePage } from './chatArchiveBrowserPage';
+import { archiveOwnedMessages } from './chatArchiveOwnership';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { confinedScopeGroups } from '../governance/access/accessRestrictionService';
 import type { ChatReadConfinementSource } from '../governance/access/chatReadConfinements';
@@ -582,8 +583,11 @@ export class ChatArchiveWebService {
       const avatarDataUrls = await this.archiveFor(windows).avatarDataUrlsForMessages(details, {
         maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
       });
+      const bindings = [...new Set([this.options.runtimeBindingId, ...windowBindings(windows.filter(window => window.chatId === chat.chatId))])];
+      const embeddedOwnMessageIds = request.presentation === 'embedded'
+        ? await archiveOwnedMessages(this.options.db, bindings, details) : undefined;
       const document = await this.options.exporter.exportAuthorizedMessages({
-        avatarDataUrls,
+        avatarDataUrls, embeddedOwnMessageIds,
         chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: 'html',
         messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES,
         viewerIdentityIds,

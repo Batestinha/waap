@@ -285,6 +285,8 @@ export function ConversationsPage(props: RoutedPageProps) {
 
   const adwaita = skin === 'adwaita';
   const focusedConversation = desktop && skin === 'm3' && Boolean(selected);
+  const breezePane = desktop && skin === 'breeze';
+  const actionsInPane = adwaita || breezePane;
   const titleContext = selected && <Space className="conversation-title-context" size={4} wrap>
     {selected.parentId || found?.community && found.community.root.id !== selected.id
       ? <Button type="link" size="small" onClick={() => select(selected.parentId ?? found!.community!.root.id)}>
@@ -301,11 +303,12 @@ export function ConversationsPage(props: RoutedPageProps) {
   const panelTabs = <PanelTabs label="Conversation" className="conversation-header-actions" active={panel} onChange={selectPanel}
     items={tabs.map(item => ({ id: stringValue(item.id), label: stringValue(item.label),
       icon: item.id === 'chat' ? <MessageCircle size={16} /> : <Settings size={16} /> }))} />;
-  const adwaitaPanelActions = tabs.filter(item => item.id !== panel).map(item => {
+  const paneActions = tabs.filter(item => item.id !== panel).map(item => {
     const id = stringValue(item.id);
     const label = stringValue(item.label);
     return <Button key={id} type="text" aria-label={label} title={label}
-      icon={id === 'chat' ? <MessageCircle size={18} /> : <Settings size={18} />} onClick={() => selectPanel(id)} />;
+      icon={id === 'chat' ? <MessageCircle size={16} /> : <Settings size={16} />}
+      onClick={() => selectPanel(id)}>{breezePane && label}</Button>;
   });
   const back = <Button className="conversation-back" type="text" aria-label="Back to chats" icon={<ArrowLeft size={20} />} onClick={showList} />;
   return <>
@@ -340,17 +343,19 @@ export function ConversationsPage(props: RoutedPageProps) {
         {adwaita ? <div className="conversation-adwaita-header"><AdwaitaHeaderBar
           title={<div className="conversation-adwaita-title"><strong title={title}>{title}</strong>{titleContext}</div>}
           start={<>{back}<ConversationAvatar size={32} src={selected.avatarDataUrl} kind={selected.kind} label={title} /></>}
-          end={<>{adwaitaPanelActions}{chatTools}<div ref={setHistoryHeaderTarget} /></>} /></div>
+          end={<>{paneActions}{chatTools}<div ref={setHistoryHeaderTarget} /></>} /></div>
           : <header className="conversation-header">
             {back}
-            <ConversationAvatar size={40} src={selected.avatarDataUrl} kind={selected.kind} label={title} />
+            <ConversationAvatar size={breezePane ? 30 : 40} src={selected.avatarDataUrl} kind={selected.kind} label={title} />
             <div className="conversation-title"><Typography.Text strong ellipsis title={title}>{title}</Typography.Text>{titleContext}</div>
             {chatTools}
-            {panelTabs}
+            {breezePane ? <div className="conversation-breeze-pane-tools" role="toolbar" aria-label="Conversation actions">
+              {paneActions}<div ref={setHistoryHeaderTarget} />
+            </div> : panelTabs}
           </header>}
         <div className="conversation-body">
-          <section id="panel-chat" role={adwaita ? undefined : 'tabpanel'}
-            aria-labelledby={adwaita ? undefined : 'tab-chat'} aria-label={adwaita ? 'Messages' : undefined}
+          <section id="panel-chat" role={actionsInPane ? undefined : 'tabpanel'}
+            aria-labelledby={actionsInPane ? undefined : 'tab-chat'} aria-label={actionsInPane ? 'Messages' : undefined}
             className="conversation-chat" hidden={panel !== 'chat'}>
             {selected.kind === 'community' ? (panel === 'chat' ? <div className="conversation-settings">
               <Typography.Title level={4}>Community conversations</Typography.Title>
@@ -364,7 +369,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
                 <Button size="small" className="history-toggle" aria-expanded={historyOpen}
                   onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{reader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: reader }}
-                key={`${reader}:${chatId}:${messageRevision}`} historyHeaderTarget={adwaita ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
+                key={`${reader}:${chatId}:${messageRevision}`} historyHeaderTarget={actionsInPane && panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
@@ -377,8 +382,8 @@ export function ConversationsPage(props: RoutedPageProps) {
                     onQueued={() => { page.reload(); arrivals.notify(); }}/></>}
             </>}
           </section>
-          <section hidden={!settingsOpen} role={adwaita ? undefined : 'tabpanel'} id="panel-settings"
-            aria-labelledby={adwaita ? undefined : 'tab-settings'} aria-label={adwaita ? 'Conversation settings' : undefined}
+          <section hidden={!settingsOpen} role={actionsInPane ? undefined : 'tabpanel'} id="panel-settings"
+            aria-labelledby={actionsInPane ? undefined : 'tab-settings'} aria-label={actionsInPane ? 'Conversation settings' : undefined}
             className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
             {surfaces.error ? <Alert showIcon type="warning" message="Chat plugin tools are unavailable"
               action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
