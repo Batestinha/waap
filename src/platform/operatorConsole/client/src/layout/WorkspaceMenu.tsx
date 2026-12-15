@@ -94,6 +94,19 @@ function WorkspaceRow({ group, collapsed, editing, selected, href, onNavigate }:
       {!collapsed && <span><SkinLabel>{group.label}</SkinLabel></span>}
     </Link>
     {editing ? <Button ref={setActivatorNodeRef} type="text" className="workspace-drag-handle" icon={<GripVertical size={17} />}
-      {...attributes} {...listeners} aria-label={`Drag ${group.label}`} title={`Drag ${group.label}`} /> : null}
+      {...attributes} {...listeners}
+      onKeyDown={event => {
+        // The modal drawer consumes arrow keys before the document-level keyboard drag sensor gets them.
+        if (isDragging && event.currentTarget.closest('[role="dialog"]') && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.ownerDocument.dispatchEvent(new KeyboardEvent('keydown', {
+            key: event.key, code: event.code, bubbles: true, cancelable: true
+          }));
+        } else {
+          listeners?.onKeyDown?.(event);
+        }
+      }}
+      aria-label={`Drag ${group.label}`} title={`Drag ${group.label}`} /> : null}
   </li>;
 }

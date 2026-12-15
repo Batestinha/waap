@@ -22,7 +22,7 @@ if (out)
             await page.locator('.whatsapp-web-mode-button').click();
             // The portal is replaced while the floating toolbar settles after a resize. Hit-test and click the same row.
             await page.waitForFunction(label => {
-                const menu = '[data-ui=dropdown] [role="menuitem"]';
+                const menu = '[data-ui=dropdown-item][role="menuitem"]';
                 const item = [...document.querySelectorAll(menu)].find(item => item.getClientRects().length
                     && item.querySelector('.whatsapp-web-mode-menu-item strong')?.textContent === label);
                 if (!item || item.getAttribute('aria-disabled') === 'true') return false;
@@ -35,7 +35,7 @@ if (out)
                 const state = await page.evaluate(() => ({ viewport: [innerWidth, innerHeight],
                     triggers: [...document.querySelectorAll('.whatsapp-web-mode-button')]
                         .filter(button => button.getClientRects().length).map(button => button.getAttribute('aria-label')),
-                    options: [...document.querySelectorAll('[data-ui=dropdown] .whatsapp-web-mode-menu-item strong')]
+                    options: [...document.querySelectorAll('[data-ui=dropdown-item] .whatsapp-web-mode-menu-item strong')]
                         .filter(option => option.getClientRects().length).map(option => option.textContent) }));
                 throw new Error(`Could not select ${label} in workspace: ${JSON.stringify(state)}`, { cause: error });
             });
@@ -60,25 +60,35 @@ if (out)
             if (!firefox && width < 768) {
                 // Touch navigation must not leave a tooltip floating over the
                 // page after its source drawer has closed.
-                await page.tap('[aria-label="Toggle navigation"]');
+                await page.tap('[aria-label="Open workspaces"]');
                 await page.waitForSelector('.operator-mobile-nav .workspace-navigation a', { visible: true });
                 const menus = await page.$$eval('.operator-mobile-nav .workspace-navigation a', items => items.map(item => item.textContent.trim()));
                 assert.deepEqual(menus, defaultOrder);
+                assert.equal(await page.$('.operator-mobile-nav .workspace-drag-handle'), null);
+                await page.tap('.operator-mobile-nav .workspace-edit-order');
                 assert.equal(await page.$$('.operator-mobile-nav .workspace-drag-handle').then(handles => handles.length), menus.length);
                 await page.waitForFunction(() => [...document.querySelectorAll('[data-ui=drawer]')].some(node => node.getBoundingClientRect().x >= -0.1));
                 await page.tap('.operator-mobile-nav [data-ui=drawer-close] button');
                 await page.waitForSelector('.ui-backdrop', { hidden: true });
                 const layout = await page.evaluate(() => ({
-                    header: document.querySelector('.operator-header').getBoundingClientRect().height,
+                    header: document.querySelector('.operator-phone-app-bar').getBoundingClientRect().height,
                     tooltips: [...document.querySelectorAll('[role="tooltip"]')].filter(n => n.getBoundingClientRect().height && getComputedStyle(n).visibility !== 'hidden').length
                 }));
                 assert.equal(layout.tooltips, 0, 'closed workspace drawer leaves no tooltip');
                 assert.ok(layout.header <= 88, 'mobile account header stays compact');
             }
             if (width === 1440) {
-                assert.equal(await page.$$eval('.operator-sider', rails => rails.length), 1);
+                assert.equal(await page.$$eval('[data-ui=workspace-navigation-rail]', rails => rails.length), 1);
                 assert.equal(await page.$('.operator-context-picker'), null, 'the account detail provides its own context');
+                const openDrawer = async () => {
+                    await page.click('[data-ui=workspace-navigation-rail] [aria-label="Open navigation"]');
+                    await page.waitForSelector('.operator-mobile-nav .workspace-edit-order', { visible: true });
+                    await page.waitForFunction(() => document.querySelector('[data-ui=drawer]').getBoundingClientRect().left >= -0.1);
+                };
+                await openDrawer();
                 assert.deepEqual(await workspaceLabels(), defaultOrder);
+                assert.equal(await page.$('.workspace-drag-handle'), null);
+                await page.click('.workspace-edit-order');
                 assert.equal(await page.$('[aria-label="Reorder workspaces"]'), null);
                 const chatsGrip = '[aria-label="Drag Chats"]';
                 const accountsGrip = '[aria-label="Drag Accounts & Devices"]';
@@ -102,7 +112,9 @@ if (out)
                 await expectOrder(reordered);
                 assert.equal(page.url(), startUrl, 'dragging a handle does not open the workspace');
                 await page.reload({ waitUntil: 'networkidle0' });
+                await openDrawer();
                 await expectOrder(reordered);
+                await page.click('.workspace-edit-order');
                 await page.focus(chatsGrip);
                 await page.keyboard.press('Space');
                 await page.waitForSelector('.workspace-nav-row.is-dragging');
@@ -114,6 +126,8 @@ if (out)
                 await page.keyboard.press('Space');
                 await expectOrder(defaultOrder);
                 assert.equal(page.url(), startUrl, 'keyboard reordering keeps the current workspace open');
+                await page.click('.operator-mobile-nav [data-ui=drawer-close] button');
+                await page.waitForSelector('.ui-backdrop', { hidden: true });
                 const info = '[aria-label="Native UI information"]';
                 const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
                 await page.click(info);
@@ -124,15 +138,27 @@ if (out)
                 await page.waitForFunction(s => document.querySelector(s)?.getAttribute('aria-checked') === 'false', {}, toggle);
                 await page.click(info);
             }
-            assert.equal(await page.$('.whatsapp-web-overlay-button'), null, 'no duplicate launcher on the dedicated tab');
+            assert.equal(await page.$('[aria-label="Open native UI overlay"]'), null, 'no duplicate launcher on the dedicated tab');
             await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open native UI').click());
             await page.waitForSelector('.whatsapp-web-frame');
-            await page.waitForFunction(() => { const n = document.querySelector('.whatsapp-web-frame-shell'); return Math.abs(n.getBoundingClientRect().bottom - innerHeight) < 2; }, { timeout: 5000 }).catch(() => { });
-            const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), headerHeight: document.querySelector('.operator-header-main').getBoundingClientRect().height, headerContentOverlap: Math.max(0, document.querySelector('.operator-header-main .top-context').getBoundingClientRect().right - document.querySelector('.operator-header-actions').getBoundingClientRect().left), toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
+            const m = await page.evaluate(() => {
+                const rect = selector => document.querySelector(selector)?.getBoundingClientRect();
+                const frame = rect('.whatsapp-web-frame-shell');
+                const heading = rect('.operator-header-main .top-context') ?? rect('.operator-phone-heading');
+                const actions = rect('.operator-header-actions') ?? rect('.operator-phone-actions');
+                const toolbar = document.querySelector('.whatsapp-web-workspace-toolbar');
+                const navigation = rect('[data-ui=workspace-mobile-bar]');
+                return { width: innerWidth, height: innerHeight, frame: frame.toJSON(),
+                    availableBottom: navigation?.top ?? rect('[data-workspace-area=main]').bottom,
+                    documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight],
+                    scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })),
+                    headerHeight: rect('.operator-header, .operator-phone-app-bar').height,
+                    headerContentOverlap: Math.max(0, heading.right - actions.left), toolbarOverflow: toolbar.scrollWidth - toolbar.clientWidth };
+            });
             measurements.push(m);
             console.log(JSON.stringify(m));
             assert.deepEqual(m.documentOverflow, [0, 0], 'workspace has no page scrolling');
-            assert.ok(m.frame.bottom <= m.height + 1 && m.frame.bottom >= m.height - 1, 'viewer fills available height');
+            assert.ok(Math.abs(m.frame.bottom - m.availableBottom) <= 1, 'viewer fills available height');
             assert.ok(m.scrollAreas.every(s => s.x <= 1 && s.y <= 1), 'workspace ancestors do not scroll');
             assert.ok(m.headerHeight <= 92, 'account and viewer controls stay compact');
             assert.equal(m.headerContentOverlap, 0, 'page heading never overlaps the account and navigation controls');
@@ -163,8 +189,8 @@ if (out)
         assert.equal(await page.evaluate(() => fixture.inputs.filter(n => n.kind === 'resize').at(-1).width), 650, 'latest size is delivered');
         await page.setViewport({ width: 1440, height: 1000 });
         await page.goto('http://127.0.0.1:18764/whatsapp/archive', { waitUntil: 'networkidle0' });
-        await page.waitForSelector('.whatsapp-web-overlay-button');
-        await page.click('.whatsapp-web-overlay-button');
+        await page.waitForSelector('[aria-label="Open native UI overlay"]');
+        await page.click('[aria-label="Open native UI overlay"]');
         await page.waitForSelector('.whatsapp-web-floating');
         // The production row of tools: the place picker on Linked device, then media, tools and connected events.
         await page.evaluate(() => {
@@ -248,9 +274,9 @@ if (out)
         await page.click('[aria-label="Close native UI overlay"]');
         await page.click('a[href*="/platform/whatsapp-web"]');
         await page.waitForSelector('.whatsapp-web-workspace');
-        assert.equal(await page.$('.whatsapp-web-overlay-button'), null);
+        assert.equal(await page.$('[aria-label="Open native UI overlay"]'), null);
         await page.evaluate(() => window.fixtureNavigate('/whatsapp/archive'));
-        await page.waitForSelector('.whatsapp-web-overlay-button');
+        await page.waitForSelector('[aria-label="Open native UI overlay"]');
         assert.equal(await page.$('.whatsapp-web-workspace'), null, 'other account tabs regain normal layout');
         assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--whatsapp-web-viewport-height')), '', 'viewport listener cleans up');
         assert.deepEqual(errors, []);
