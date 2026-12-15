@@ -21,8 +21,9 @@ export function PageActions({ primary, secondary, menu, extra }: {
     {extra}
   </div>;
   if (menuSlot) return <>
-    {primary && createPortal(<Button type="primary" data-primary-action icon={primary.icon} aria-label={primary.label}
-      title={primary.label} onClick={primary.run} disabled={primary.disabled} danger={primary.danger} />, toolbar)}
+    {primary && (skin === 'm3' ? <FloatingPageAction action={primary} /> :
+      createPortal(<Button type="primary" data-primary-action icon={primary.icon} aria-label={primary.label}
+        title={primary.label} onClick={primary.run} disabled={primary.disabled} danger={primary.danger} />, toolbar))}
     {createPortal(<>
       {secondary?.map(action => <Button key={action.id} type="text" icon={action.icon} disabled={action.disabled}
         danger={action.danger} onClick={() => { dismissMenu?.(); action.run(); }}>{action.label}</Button>)}

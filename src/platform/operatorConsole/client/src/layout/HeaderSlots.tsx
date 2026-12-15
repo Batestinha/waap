@@ -9,6 +9,8 @@ export interface HeaderSlotElements {
   tools: HTMLElement | null;
   chrome: HTMLElement | null;
   searchAction: HTMLElement | null;
+  detailHeading: HTMLElement | null;
+  detailActions: HTMLElement | null;
   filters: HTMLElement | null;
   search: HTMLElement | null;
   status: HTMLElement | null;
@@ -16,7 +18,7 @@ export interface HeaderSlotElements {
   banner: HTMLElement | null;
 }
 export const HeaderSlotContext = createContext<HeaderSlotElements & { dismissMenu?: (() => void) | undefined }>({
-  actions: null, menuActions: null, tools: null, chrome: null, searchAction: null, filters: null,
+  actions: null, menuActions: null, tools: null, chrome: null, searchAction: null, detailHeading: null, detailActions: null, filters: null,
   search: null, status: null, railAction: null, banner: null,
 });
 

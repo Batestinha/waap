@@ -1,5 +1,5 @@
 import './conversation-adwaita.css';
-import { useHeaderSlot } from '../../layout/HeaderSlots';
+import { HeaderSlot, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageActions } from '../../components/PageActions';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { ChatPanelsContext, InlinePanel, integratedPages, type PanelHost } from './ChatPanels';
@@ -62,6 +62,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const { message, modal } = App.useApp();
   const { skin } = useSkin();
   const desktop = Boolean(useHeaderSlot('search'));
+  const phoneAppBar = Boolean(useHeaderSlot('detailHeading'));
   const crew = useCrew(props);
   const crewId = crew?.crewId ?? '';
   const employer = crew?.bindingId ?? '';
@@ -286,18 +287,21 @@ export function ConversationsPage(props: RoutedPageProps) {
   const adwaita = skin === 'adwaita';
   const focusedConversation = desktop && skin === 'm3' && Boolean(selected);
   const breezePane = desktop && skin === 'breeze';
-  const actionsInPane = adwaita || breezePane;
+  const actionsInPane = adwaita || breezePane || phoneAppBar;
+  const communityParent = selected?.parentId || (found?.community?.root.id !== selected?.id ? found?.community?.root.id : undefined);
+  const communityName = selected?.parentName ?? found?.community?.root.title ?? 'Community';
   const titleContext = selected && <Space className="conversation-title-context" size={4} wrap>
-    {selected.parentId || found?.community && found.community.root.id !== selected.id
-      ? <Button type="link" size="small" onClick={() => select(selected.parentId ?? found!.community!.root.id)}>
-        {selected.parentName ?? found?.community?.root.title ?? 'Community'} <ChevronRight size={12} />
+    {communityParent
+      ? <Button type="link" size="small" onClick={() => select(communityParent)}>
+        {communityName} <ChevronRight size={12} />
       </Button>
       : <Typography.Text type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
   </Space>;
-  const chatTools = chatMenu.length > 0 && <Dropdown trigger={['click']} menu={{ items: chatMenu.map((slot, i) => ({
-    key: String(i), label: <span className="plugin-menu-label">{slot.title}<PluginAttribution name={slot.pluginName} /></span>,
+  const chatToolItems = chatMenu.map((slot, i) => ({
+    key: 'chat-tool-' + i, label: <span className="plugin-menu-label">{slot.title}<PluginAttribution name={slot.pluginName} /></span>,
     onClick: () => modal.info({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }),
-  })) }}>
+  }));
+  const chatTools = chatToolItems.length > 0 && <Dropdown trigger={['click']} menu={{ items: chatToolItems }}>
     <Button type="text" aria-label="Chat tools" icon={adwaita ? <Ellipsis size={17} /> : undefined}>{!adwaita && '•••'}</Button>
   </Dropdown>;
   const panelTabs = <PanelTabs label="Conversation" className="conversation-header-actions" active={panel} onChange={selectPanel}
@@ -310,7 +314,8 @@ export function ConversationsPage(props: RoutedPageProps) {
       icon={id === 'chat' ? <MessageCircle size={16} /> : <Settings size={16} />}
       onClick={() => selectPanel(id)}>{breezePane && label}</Button>;
   });
-  const back = <Button className="conversation-back" type="text" aria-label="Back to chats" icon={<ArrowLeft size={20} />} onClick={showList} />;
+  const back = <Button className={phoneAppBar ? undefined : 'conversation-back'} type="text" aria-label="Back to chats"
+    icon={<ArrowLeft size={phoneAppBar ? 22 : 20} />} onClick={showList} />;
   return <>
     <PageActions
       primary={selected ? undefined : { id: 'new-message', label: 'New message', icon: <Plus size={20} />, run: newConversation }}
@@ -327,6 +332,9 @@ export function ConversationsPage(props: RoutedPageProps) {
         onClick: () => navigate(withQueryParams(archiveManagement.path, {
           runtimeBindingId: reader || employer, returnTo: location.pathname + location.search,
         })),
+      }] : []), ...(phoneAppBar && selected ? chatToolItems : []), ...(phoneAppBar && communityParent ? [{
+        key: 'open-community', label: 'Open ' + communityName, icon: <Users size={16} />,
+        onClick: () => select(communityParent),
       }] : [])]}
       extra={<SyncChatsAndContacts compact runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
     />
@@ -340,7 +348,13 @@ export function ConversationsPage(props: RoutedPageProps) {
       />}
     <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>
-        {adwaita ? <div className="conversation-adwaita-header"><AdwaitaHeaderBar
+        {phoneAppBar ? <>
+          <HeaderSlot name="detailHeading">
+            {back}
+            <h1 className="top-context-title" title={title}>{title}</h1>
+          </HeaderSlot>
+          <HeaderSlot name="detailActions">{paneActions}</HeaderSlot>
+        </> : adwaita ? <div className="conversation-adwaita-header"><AdwaitaHeaderBar
           title={<div className="conversation-adwaita-title"><strong title={title}>{title}</strong>{titleContext}</div>}
           start={<>{back}<ConversationAvatar size={32} src={selected.avatarDataUrl} kind={selected.kind} label={title} /></>}
           end={<>{paneActions}{chatTools}<div ref={setHistoryHeaderTarget} /></>} /></div>
@@ -369,7 +383,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
                 <Button size="small" className="history-toggle" aria-expanded={historyOpen}
                   onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{reader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: reader }}
-                key={`${reader}:${chatId}:${messageRevision}`} historyHeaderTarget={actionsInPane && panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
+                key={`${reader}:${chatId}:${messageRevision}`} historyHeaderTarget={(adwaita || breezePane) && panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former

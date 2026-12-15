@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Drawer, Modal, Popover, Select, useMediaQuery, useSkin } from '@m3/ui';
-import { Home, Info, KeyRound, LogOut, RefreshCw } from 'lucide-react';
+import { EllipsisVertical, Home, Info, KeyRound, LogOut, RefreshCw } from 'lucide-react';
 import { SkinIcon } from '../components/SkinIcon';
 import { authCopy } from '../api/browser-auth';
 import type { OperatorConsoleSession } from '../types';
@@ -16,7 +16,7 @@ export type DesktopDensity = 'comfortable' | 'compact';
 
 /**
  * The session's and the console's own settings in one place (USER 12-14 review: global and session actions leave the
- * header). Material opens it from an account avatar; Breeze from the application menu button at the tool bar's end.
+ * header). The compact Material app bar opens it from overflow, and desktop Material uses the account avatar.
  */
 export function AccountMenu(props: {
   session?: OperatorConsoleSession | undefined;
@@ -67,14 +67,15 @@ export function AccountMenu(props: {
       <button type="button" role="menuitem" className="account-menu-item" onClick={props.logout}><LogOut size={18} aria-hidden="true" /><span>{authCopy().logout}</span></button>
     </div>
   </div>;
-  const menuName = skin === 'adwaita' ? 'Main Menu' : 'Application menu';
+  const menuName = skin === 'adwaita' ? 'Main Menu' : props.mobileMenu ? 'More options' : 'Application menu';
   const trigger = skin !== 'm3'
     ? <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />} aria-label={menuName} title={menuName} />
     : <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`} title={name}>
       <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
     </button>;
   if (skin !== 'breeze' && (phone || props.mobileMenu)) return <>
-    {skin === 'adwaita' ? <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />}
+    {skin === 'adwaita' || props.mobileMenu ? <Button type="text" className="account-menu-trigger"
+      icon={skin === 'adwaita' ? <SkinIcon name="menu" /> : <EllipsisVertical size={22} />}
       aria-label={menuName} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} /> :
     <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
