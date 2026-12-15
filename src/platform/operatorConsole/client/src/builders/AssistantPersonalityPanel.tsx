@@ -160,13 +160,13 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
           key: 'reset', label: <span><RotateCcw size={15} />Reset learning</span>,
           children: <Space wrap>
             <Popconfirm title={`Start fresh in ${state.scope.name}?`}
-              description="Clear learned habits and history imports, then learn again from new group activity. Your reply style settings are kept."
+              description="Clear learned habits and history imports, then learn again from new eligible activity. Your reply style settings are kept."
               okText="Start fresh" okButtonProps={{ danger: true }} disabled={disabled}
               onConfirm={() => change('START_FRESH', { confirm: true })}>
               <Button icon={<RotateCcw size={14} />} disabled={disabled}>Start fresh</Button>
             </Popconfirm>
             <Popconfirm title={`Forget learning in ${state.scope.name}?`}
-              description="Clear all habits and evidence learned under this Bot Profile and turn learning off."
+              description="Clear habits and evidence for this bot and unit and turn learning off."
               okText="Forget learning" okButtonProps={{ danger: true }} disabled={!state.expected || disabled}
               onConfirm={() => change('FORGET', { confirm: true })}>
               <Button danger icon={<Trash2 size={14} />} disabled={!state.expected || disabled}>Forget learning</Button>

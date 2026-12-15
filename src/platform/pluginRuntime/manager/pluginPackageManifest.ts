@@ -694,10 +694,11 @@ export function assertPluginPackageDeclaresRelationships(packageManifest: Plugin
 }
 
 export function assertRegistryRelationshipsMatchPackage(
-  release: Pick<PluginPackageManifest, 'dependencies' | 'integrations' | 'memberSubscriptions' | 'aiTasks'
+  release: Pick<PluginPackageManifest, 'execution' | 'dependencies' | 'integrations' | 'memberSubscriptions' | 'aiTasks'
     | 'operationCatalogVersion' | 'operationPermissions'>,
   packageManifest: PluginPackageManifest
 ): void {
+  compareJson('execution', release.execution, packageManifest.execution, 'Registry');
   compareJson('aiTasks', release.aiTasks ?? [], packageManifest.aiTasks ?? [], 'Registry');
   compareJson('memberSubscriptions', release.memberSubscriptions, packageManifest.memberSubscriptions, 'Registry');
   if (release.operationCatalogVersion === 1 || packageManifest.operationCatalogVersion === 1) {

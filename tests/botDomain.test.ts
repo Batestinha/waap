@@ -6,7 +6,7 @@ import { PrismaClient } from '@prisma/client';
 import { describe, it, expect, afterAll, vi } from 'vitest';
 import { heartbeat, notes, support, registration } from '../examples/bot-plugins/examples';
 import { validatePluginManifest } from '../packages/plugin-sdk/src/manifest';
-import { pluginPackageManifestSchema, assertRuntimeManifestMatchesPackage } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
+import { pluginPackageManifestSchema, assertRuntimeManifestMatchesPackage, assertRegistryRelationshipsMatchPackage } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
 import { acceptsInput, runBotTask, verifiedSelfChat } from '../src/platform/bots/execution';
 import { createBot, copyProfile, changeAccount, setBotRoute } from '../src/platform/bots/botService';
 import { dispatchConversation } from '../src/platform/bots/conversations';
@@ -23,6 +23,8 @@ it('validates matching SDK and package declarations for the four examples', () =
     expect(validatePluginManifest(manifest)).toBe(manifest);
     const pkg = pluginPackageManifestSchema.parse({ ...manifest, description: manifest.name, entrypoint: 'index.js', schemaVersion: 3 });
     assertRuntimeManifestMatchesPackage(manifest, pkg);
+    assertRegistryRelationshipsMatchPackage(pkg, pkg);
+    expect(() => assertRegistryRelationshipsMatchPackage({ ...pkg, execution: undefined }, pkg)).toThrow();
     expect(() => assertRuntimeManifestMatchesPackage({ ...manifest, execution: { version: 1, environments: ['console'] } }, pkg)).toThrow();
   }
   expect(() => validatePluginManifest({ ...heartbeat.manifest, coreApiRange: '*' })).toThrow();
