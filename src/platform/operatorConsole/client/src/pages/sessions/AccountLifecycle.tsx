@@ -1,5 +1,7 @@
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
+import { PageSearch } from '../../components/PageSearch';
 import { PageActions } from '../../components/PageActions';
-import { Alert, Button, ListSearch, ListSection, Space, Typography, useSkin } from '@m3/ui';
+import { Alert, Button, ListSearch, ListSection, Space, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
 import { Cable, ChevronRight, Monitor, Phone, Plus, Smartphone } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -115,6 +117,8 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
 }) {
   const { page, refreshKey, onAuthLost } = props;
   const { skin } = useSkin();
+  const desktop = Boolean(useHeaderSlot('search'));
+  const statusBar = useHeaderSlot('status');
   const numbers = useOptionalPageData<NumberInventory>(props.compact ? null : '/api/v1/dovecote/inventory', refreshKey, onAuthLost);
   const phone = useOptionalPageData<PhoneInventory>(props.compact ? null : '/api/v1/primary-device/inventory', refreshKey, onAuthLost);
   const [query, setQuery] = useState('');
@@ -132,21 +136,24 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
   const withRuntime = skin === 'breeze' ? visible.filter(account => account.runtimeCount > 0) : [];
   const withoutRuntime = skin === 'breeze' ? visible.filter(account => account.runtimeCount === 0) : [];
   return <>
-    {!props.named && !props.compact && <PageActions primary={{ id: 'connect-account', label: 'Connect account', icon: <Plus size={18} />,
+    {!props.named && (!props.compact || desktop) && <PageActions primary={{ id: 'connect-account', label: 'Connect account', icon: <Plus size={18} />,
       run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
-    <Section flush title={props.named ? 'Connections' : 'Accounts'}>
-      {!props.named && props.accounts.length > 1 ? <ListSearch aria-label="Find an account" placeholder={skin === 'm3' ? 'Search in accounts' : 'Find an account by name or number'}
-        value={query} onChange={event => setQuery(event.target.value)} /> : null}
+    {!props.named && statusBar && <PageStatus>{props.accounts.length} {props.accounts.length === 1 ? 'account' : 'accounts'}</PageStatus>}
+    <Section flush title={props.named ? 'Connections' : desktop ? undefined : 'Accounts'}>
+      {!props.named && props.accounts.length > 1 ? desktop
+        ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} />
+        : <ListSearch aria-label="Find an account" placeholder={skin === 'm3' ? 'Search in accounts' : 'Find an account by name or number'}
+          value={query} onChange={event => setQuery(event.target.value)} /> : null}
       {numbers.error ? <Alert type="warning" message="Number inventory unavailable" description={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
       {phone.error ? <Alert type="warning" message="Primary device inventory unavailable" description={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
       {selected ? <AccountConnections account={selected} path={page.path} numbers={numbers.data} phone={phone.data}
         numbersFailed={Boolean(numbers.error)} phoneFailed={Boolean(phone.error)} />
-        : visible.length > 0 ? <div className="m-list account-directory">
+        : visible.length > 0 ? <WorkspaceCollection className="m-list account-directory">
           {skin === 'breeze' ? <>
             {withRuntime.length > 0 && <ListSection title="Accounts with bot runtimes">{directoryRows(withRuntime)}</ListSection>}
             {withoutRuntime.length > 0 && <ListSection title="Accounts without bot runtimes">{directoryRows(withoutRuntime)}</ListSection>}
           </> : directoryRows(visible)}
-        </div> : <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />}
+        </WorkspaceCollection> : <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />}
     </Section>
     {pool.length > 0 && <Section title="Primary device capacity"><div className="account-number-choice">
       <span>{free} of {pool.length} slots can accept an account</span>

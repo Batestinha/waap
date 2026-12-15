@@ -72,7 +72,8 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
   };
   const groups = props.layout?.groups;
   const content = <>
-    {presets.length > 0 && <PageChrome actions={<Button type="text" icon={<Gauge size={17} />}
+    {presets.length > 0 && <PageChrome
+      commands={{ settings: [{ key: 'pacing-preset', label: 'Speed preset…', icon: <Gauge size={16} />, onClick: () => setPresetOpen(true) }] }} actions={<Button type="text" icon={<Gauge size={17} />}
       aria-label={`Speed preset: ${selected?.label ?? 'Custom'}`} onClick={() => setPresetOpen(true)}><SkinLabel>Speed</SkinLabel></Button>} />}
     {presetOpen && <Modal title="Speed preset" open footer={null} onCancel={() => setPresetOpen(false)}>
       <p>{selected?.description ?? 'Choose a preset to replace your custom pacing values.'}</p>

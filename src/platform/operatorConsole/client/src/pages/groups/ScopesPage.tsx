@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography } from '@m3/ui';
+import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
 import type { DataNode } from '@m3/ui';
 import { Copy, Eye, Pencil, Play, Plus, Puzzle, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, RowIcon, Section, SplitWorkspace, StatusLabel, useIsPhone } from '../../components/modern';
@@ -15,6 +15,10 @@ import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { PageActions } from '../../components/PageActions';
+import { PageViewSelector } from '../../components/PageViewSelector';
+import { PageSearch } from '../../components/PageSearch';
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
@@ -28,6 +32,8 @@ type ScopeConfigDrawer = 'plugins' | 'language' | 'ai' | 'usage' | 'receipts' | 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const phone = useIsPhone();
+  const { skin } = useSkin();
+  const desktop = Boolean(useHeaderSlot('search'));
   const [scopeParams, setScopeParams] = useSearchParams();
   const selectedScopeId = scopeParams.get('scopeId');
   const setSelectedScopeId = (id: string | null) => { const next = new URLSearchParams(scopeParams); id ? next.set('scopeId', id) : next.delete('scopeId'); setScopeParams(next); };
@@ -58,11 +64,11 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   }, [runtimeBindingId]);
 
   useEffect(() => {
-    if (!phone && !selectedScopeId && scopeRows.length) {
+    if (!phone && skin === 'breeze' && !selectedScopeId && scopeRows.length) {
       const first = scopeRows.find((scope) => stringValue(scope.kind) !== 'GLOBAL') ?? scopeRows[0];
       if (first) { const next = new URLSearchParams(scopeParams); next.set('scopeId', stringValue(first.id)); setScopeParams(next, { replace: true }); }
     }
-  }, [phone, selectedScopeId, scopeRows]);
+  }, [phone, skin, selectedScopeId, scopeRows]);
 
   if (!runtimeBindingId) {
     return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its Bot Profiles." />;
@@ -70,15 +76,25 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
 
   return (
     <>
-      <div className="m-page shared-settings-page">
+      <PageActions primary={{ id: 'new-profile', label: 'New profile', icon: <Plus size={17} />, run: () => setScopeActionDrawer('create') }}
+        secondary={[
+          ...(selectedScopeIsRenamable ? [
+            { id: 'rename-profile', label: 'Rename', icon: <Pencil size={16} />, run: () => setScopeActionDrawer('rename') },
+            { id: 'copy-profile', label: 'Duplicate', icon: <Copy size={16} />, run: () => setScopeActionDrawer('duplicate') },
+          ] : []),
+          { id: 'refresh-profiles', label: 'Refresh', icon: <RefreshCw size={16} />, run: reloadAll, menu: 'view' },
+        ]}
+        menu={selectedScopeIsDeletable ? [{
+          key: 'remove-profile', label: 'Delete this Bot Profile…', icon: <Trash2 size={16} />, danger: true, onClick: () => setScopeActionDrawer('delete'),
+        }] : []} />
+      {desktop && skin === 'breeze' && scopes.data && <PageStatus>{scopeRows.length} Bot Profiles</PageStatus>}
+      <div className={`m-page shared-settings-page${desktop && skin === 'm3' && !selectedScopeId ? ' profile-library-browse' : ''}`}>
         <SplitWorkspace
           className="shared-settings-split"
           railWidth={320}
           hasDetail={Boolean(phone && selectedScopeId)}
           rail={<>
-            <RailHeader title="Bot Profiles" actions={<Button type="primary" size="small" icon={<Plus size={15} />} onClick={() => setScopeActionDrawer('create')}>New</Button>}>
-              <span className="m-section-description">The settings library: plugins, language, time zone and AI. Any bot of any crew can use a profile in any chat.</span>
-            </RailHeader>
+            {!desktop && <RailHeader title="Bot Profiles" />}
             <RailList label="Bot Profiles">
               <AsyncBoundary state={tree}>
                 {(data) => (
@@ -99,7 +115,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
               leading={<span className="profile-avatar" aria-hidden="true">{profileInitials(stringValue(selectedScope.name, 'Bot Profile'))}</span>}
               title={stringValue(selectedScope.name) || 'Bot Profile'}
               subtitle={selectedScopeKind === 'GLOBAL' ? 'Account defaults' : profileSentence(selectedScope)}
-              actions={<Space size={4} wrap>
+              actions={!desktop && <Space size={4} wrap>
                 <Button icon={<Pencil size={15} />} disabled={!selectedScopeIsRenamable} onClick={() => setScopeActionDrawer('rename')} aria-label="Rename"><span className="m-label">Rename</span></Button>
                 <Button icon={<Copy size={15} />} disabled={selectedScopeKind === 'GLOBAL'} onClick={() => setScopeActionDrawer('duplicate')} aria-label="Duplicate"><span className="m-label">Duplicate</span></Button>
               </Space>}
@@ -127,7 +143,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                   action={<Button danger icon={<Trash2 size={15} />} onClick={() => setScopeActionDrawer('delete')}>Delete</Button>} />
               </DangerZone> : null}
             </DetailBody>
-          </> : <EmptyState icon={<Settings size={22} />} title="Choose a Bot Profile" description="Choose plugins, replies, language and read receipts for the chats that use this profile." />}
+          </> : desktop && skin === 'm3' ? undefined : <EmptyState icon={<Settings size={22} />} title="Choose a Bot Profile" description="Choose plugins, replies, language and read receipts for the chats that use this profile." />}
         />
       </div>
       <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} onCreated={setSelectedScopeId} />
@@ -165,6 +181,7 @@ function ScopeHierarchy(props: {
   const [query, setQuery] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<Key[]>([]);
   const detailsById = useMemo(() => new Map(props.scopes.map((scope) => [stringValue(scope.id), scope])), [props.scopes]);
+  const desktop = Boolean(useHeaderSlot('search'));
   const filteredRoots = useMemo(() => filterScopeTree(props.roots, query, detailsById), [detailsById, props.roots, query]);
   const treeData = useMemo(() => filteredRoots.map((root) => scopeNode(root, props.selectedScopeId, detailsById)), [detailsById, filteredRoots, props.selectedScopeId]);
   const visibleKeys = useMemo(() => scopeTreeKeys(filteredRoots), [filteredRoots]);
@@ -180,13 +197,20 @@ function ScopeHierarchy(props: {
 
   return (
     <Space direction="vertical" size="middle" className="full-width scope-hierarchy-panel">
-      <ListSearch
-        aria-label="Search Bot Profiles"
-        value={query}
-        placeholder="Search in Bot Profiles"
-        onChange={(event) => setQuery(event.target.value)}
-      />
-      {treeData.length ? (
+      {desktop ? <PageSearch query={query} onQuery={setQuery} label="Search Bot Profiles" /> :
+        <ListSearch aria-label="Search Bot Profiles" value={query} placeholder="Search in Bot Profiles"
+          onChange={event => setQuery(event.target.value)} />}
+      {desktop && <WorkspaceCollection className="profile-directory">
+        {flattenScopeTreeRecords(filteredRoots).map(scope => {
+          const id = stringValue(scope.id);
+          const title = stringValue(scope.name, 'Bot Profile');
+          return <EntityRow key={id} title={title} selected={id === props.selectedScopeId}
+            onClick={() => props.onSelectScope(id)}
+            leading={<span className="profile-avatar" aria-hidden="true">{profileInitials(title)}</span>}
+            subtitle={profileSentence(detailsById.get(id) ?? scope)} />;
+        })}
+      </WorkspaceCollection>}
+      {!desktop && treeData.length ? (
         <Tree
           blockNode
           showLine
@@ -202,9 +226,9 @@ function ScopeHierarchy(props: {
             }
           }}
         />
-      ) : (
+      ) : !treeData.length ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching Bot Profiles" />
-      )}
+      ) : null}
     </Space>
   );
 }
@@ -570,16 +594,10 @@ export function ScopeDetail(props: {
     setActiveDrawer(linkedTab);
   }, [scopeId, linkedTab]);
 
+  const desktopBreeze = Boolean(useHeaderSlot('status'));
   const isGlobal = stringValue(props.scope.kind) === 'GLOBAL';
 
-  return <Space direction="vertical" size="large" className="full-width">
-    <ScopeSummaryPanel scope={props.scope} />
-    <Typography.Text type="secondary">Editing this profile changes every chat that uses it.</Typography.Text>
-    {!reviewed && asArray(props.scope.settingsReview).length > 0 && <Alert type="warning" message="Review migrated settings"
-      description={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
-      action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { scopeId },
-        refreshOnSuccess: false, onSuccess: () => setReviewed(true), successMessage: 'Review complete.' })}>Mark reviewed</Button>} />}
-    <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={[
+  const panels = [
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel settingsPaths={props.settingsPaths} runAction={lifecycle.runAction} scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
       ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<Button href={withQueryParams('/bots/profile-replies', {
         scopeId, runtimeBindingId: props.runtimeBindingId
@@ -592,7 +610,20 @@ export function ScopeDetail(props: {
       </Space> },
       { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
       ...(isGlobal ? [] : [{ key:'usage', label:'Used in', children:<ProfileUsagePanel key={scopeId} botProfileId={scopeId} /> }]),
-    ]} />
+  ];
+
+  return <Space direction="vertical" size="large" className="full-width">
+    <ScopeSummaryPanel scope={props.scope} />
+    <Typography.Text type="secondary">Editing this profile changes every chat that uses it.</Typography.Text>
+    {!reviewed && asArray(props.scope.settingsReview).length > 0 && <Alert type="warning" message="Review migrated settings"
+      description={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
+      action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { scopeId },
+        refreshOnSuccess: false, onSuccess: () => setReviewed(true), successMessage: 'Review complete.' })}>Mark reviewed</Button>} />}
+    {desktopBreeze ? <>
+      <PageViewSelector label="Bot Profile settings" options={panels.map(panel => ({ value: panel.key, label: panel.label }))}
+        value={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} />
+      {panels.find(panel => panel.key === activeDrawer)?.children}
+    </> : <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={panels} />}
   </Space>;
 }
 

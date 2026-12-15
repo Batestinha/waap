@@ -8,9 +8,10 @@ import '@topomare/archive-ui/styles.css';
 import { z } from 'zod';
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, DirectoryItem, DirectorySection, DirectoryToolGroup, Drawer, Dropdown, Form, Input, InputNumber, Modal, Select, Skeleton, SkinLabel, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography, useSkin, type MenuItem } from '@m3/ui';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, DirectoryItem, DirectorySection, Drawer, Dropdown, Form, Input, InputNumber, ListDetail, Modal, Select, Skeleton, SkinLabel, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography, WorkspaceCollection, WorkspaceFilterChips, useSkin, type MenuItem } from '@m3/ui';
 import { ArrowLeft, Check, CheckSquare, ChevronsUpDown, Download, Ellipsis, ExternalLink, Eye, History, Info, MessageCircle, RefreshCw, Search, Settings, Trash2, UserRound, Users, X } from 'lucide-react';
 import { EmptyState, EntityRow, Section, SettingRow } from '../../components/modern';
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageSearch } from '../../components/PageSearch';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
@@ -187,6 +188,10 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
 
 function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLanguage; onLanguageChange: (language: ArchiveLanguage) => void; onBack?: (() => void) | undefined }): ReactElement {
   const { skin } = useSkin();
+  const desktopStatus = useHeaderSlot('status');
+  const [selectedArchiveId, setSelectedArchiveId] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
+  const [downloadChatId, setDownloadChatId] = useState('');
   const pt = props.language === 'pt';
   const breeze = skin === 'breeze';
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -220,6 +225,7 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
 
   useEffect(() => {
     setSelectedHistoryChatIds([]);
+    setSelectedArchiveId('');
   }, [runtimeBindingId]);
 
   useEffect(() => {
@@ -281,38 +287,46 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
   const sortItems: MenuItem[] = ARCHIVE_CHAT_SORT_OPTIONS.map(({ value, label }) => ({
     key: value, label, icon: value === chatSort ? <Check size={16} aria-hidden /> : undefined, onClick: () => setChatSort(value),
   }));
-  const overflow: MenuItem[] = [
-    ...(breeze ? [{ key: 'sort', label: pt ? 'Ordenar' : 'Sort', children: sortItems }]
-      : [{ key: 'refresh', label: pt ? 'Atualizar' : 'Refresh', icon: <RefreshCw size={16} />, onClick: refresh }]),
-    { key: 'language', label: pt ? 'Idioma' : 'Language', children: (['en', 'pt'] as const).map(language => ({
-      key: language, label: language === 'pt' ? 'Português' : 'English',
-      icon: language === props.language ? <Check size={16} aria-hidden /> : undefined,
-      onClick: () => props.onLanguageChange(language),
-    })) },
-    { key: 'history', label: pt ? 'Carregar histórico de várias conversas' : 'Fetch older messages in multiple chats',
-      icon: <History size={16} />, onClick: () => setHistoryOpen(true) },
-  ];
+  const languageMenu: MenuItem = { key: 'language', label: pt ? 'Idioma' : 'Language', children: (['en', 'pt'] as const).map(language => ({
+    key: language, label: language === 'pt' ? 'Português' : 'English',
+    icon: language === props.language ? <Check size={16} aria-hidden /> : undefined,
+    onClick: () => props.onLanguageChange(language),
+  })) };
+  const sortMenu: MenuItem = { key: 'sort', label: pt ? 'Ordenar' : 'Sort', children: sortItems };
+  const refreshMenu: MenuItem = { key: 'refresh', label: pt ? 'Atualizar' : 'Refresh', icon: <RefreshCw size={16} />, onClick: refresh };
+  const historyMenu: MenuItem = { key: 'history', label: pt ? 'Carregar histórico de várias conversas' : 'Fetch older messages in multiple chats',
+    icon: <History size={16} />, onClick: () => setHistoryOpen(true) };
+  const overflow = [breeze ? sortMenu : refreshMenu, languageMenu, historyMenu];
+  const exportChoices = exportOpen ? archiveDirectoryGroups(
+    archiveChatSections(groupTree.data ?? {}, asArray(archive.data?.chats).map(asRecord)), chatSort,
+  ).flatMap(group => [...group.active, ...group.former].map(chat => ({
+    value: chat.chatId, label: chat.displayName,
+  }))) : [];
   return <>
     <PageSearch query={chatQuery} onQuery={setChatQuery} label={pt ? 'Pesquisar no arquivo' : 'Search in archive'}
-      actionLabel={pt ? 'Pesquisar' : 'Search'} actions={<>
+      actionLabel={pt ? 'Pesquisar' : 'Search'}
+      commands={{
+        view: [refreshMenu, sortMenu], settings: [languageMenu], edit: [historyMenu],
+        file: exportApiPath && asArray(archive.data?.chats).length ? [{
+          key: 'download-archive', label: pt ? 'Descarregar conversa…' : 'Download a conversation…',
+          icon: <Download size={16} />, onClick: () => setExportOpen(true),
+        }] : [],
+      }} actions={<>
         {props.onBack && <Button type="text" icon={<ArrowLeft size={18} />} aria-label={archiveCopy[props.language].back} onClick={props.onBack} />}
         {breeze && <Button className="archive-header-refresh" type="text" icon={<RefreshCw size={17} />} aria-label={pt ? 'Atualizar' : 'Refresh'} onClick={refresh}>{pt ? 'Atualizar' : 'Refresh'}</Button>}
         <Dropdown trigger={['click']} menu={{ items: overflow }} placement="bottomRight">
           <Button type="text" icon={<Ellipsis size={20} />} aria-label={pt ? 'Opções do arquivo' : 'Archive actions'} />
         </Dropdown>
       </>}
-      controls={!breeze && <DirectoryToolGroup label={pt ? 'Filtros do arquivo' : 'Archive filters'}>
+      controls={!breeze && <WorkspaceFilterChips label={pt ? 'Filtros do arquivo' : 'Archive filters'} value={stateFilter}
+        options={[{ value: 'active', label: pt ? 'Ativas' : 'Active' }, { value: 'former', label: pt ? 'Anteriores' : 'Former' }]}
+        onChange={state => setStateFilter(current => current === state ? null : state)}>
         <Dropdown trigger={['click']} menu={{ items: sortItems }}>
           <Button size="small" icon={<ChevronsUpDown size={14} />} aria-label="Sort archived chats">
             {ARCHIVE_CHAT_SORT_OPTIONS.find(option => option.value === chatSort)?.label}
           </Button>
         </Dropdown>
-        {(['active', 'former'] as const).map(state => <Button key={state} size="small"
-          type={stateFilter === state ? 'primary' : 'default'} aria-pressed={stateFilter === state}
-          onClick={() => setStateFilter(current => current === state ? null : state)}>
-          {state === 'active' ? pt ? 'Ativas' : 'Active' : pt ? 'Anteriores' : 'Former'}
-        </Button>)}
-      </DirectoryToolGroup>}
+      </WorkspaceFilterChips>}
     />
     <AsyncBoundary state={archive}>
       {data => {
@@ -334,6 +348,16 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
             : [...active, ...former].sort((a, b) => compareArchiveEntriesBy(chatSort, a, b));
           return entries.length ? [{ key: group.key, title: group.title, entries }] : [];
         });
+        const entries = displayed.flatMap(section => section.entries);
+        const selected = desktopStatus ? entries.find(entry => entry.chatId === selectedArchiveId) ?? entries[0] : undefined;
+        const directory = displayed.map(section => <DirectorySection key={section.key} title={section.title}>
+          <WorkspaceCollection>
+            {section.entries.map(entry => <ArchiveChatRow key={entry.key} entry={entry} language={props.language}
+              runtimeBindingId={runtimeBindingId} exportApiPath={exportApiPath} onDeleted={archive.reload} onFetch={() => setReplayChat(entry)}
+              selected={entry.chatId === selected?.chatId}
+              onSelect={desktopStatus ? () => setSelectedArchiveId(entry.chatId) : undefined} />)}
+          </WorkspaceCollection>
+        </DirectorySection>);
         return <div className="m-page m-page-narrow archive-directory-page">
           {database.ok === false && <Alert showIcon type="error" message={pt ? 'Problema no arquivo' : 'Archive problem'}
             description={stringValue(database.message ?? database.error, pt ? 'Base de dados indisponível' : 'Database unavailable')} />}
@@ -341,17 +365,27 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
           {groupTree.loading && !groupTree.data && !displayed.length ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
           {!displayed.length && !groupTree.loading && <EmptyState compact icon={<History size={22} />}
             title={query || !breeze && stateFilter ? 'No chat matches' : 'Nothing archived yet'} />}
-          {displayed.map(section => <DirectorySection key={section.key} title={section.title}>
-            {section.entries.map(entry => <ArchiveChatRow key={entry.key} entry={entry} language={props.language}
-              runtimeBindingId={runtimeBindingId} exportApiPath={exportApiPath} onDeleted={archive.reload} onFetch={() => setReplayChat(entry)} />)}
-          </DirectorySection>)}
-          {database.ok !== false && <footer className="archive-directory-status" role="status">
-            {pt ? 'Arquivo a funcionar' : 'Archive working'} · {chats.length.toLocaleString(props.language)} {pt ? 'conversas' : 'chats'}
+          {desktopStatus && selected ? <ListDetail selected className="archive-desktop-panes"
+            list={directory}
+            detail={<Section title={selected.displayName} actions={<Button href={archiveConversationHref(runtimeBindingId, selected.chatId)}
+              icon={<MessageCircle size={16} />}>{pt ? 'Abrir conversa' : 'Open conversation'}</Button>}>
+              <ArchiveChatFacts entry={selected} language={props.language} />
+            </Section>} /> : directory}
+          {database.ok !== false && <PageStatus className="archive-directory-status">
+            {!desktopStatus && <>{pt ? 'Arquivo a funcionar' : 'Archive working'} · </>}
+            {chats.length.toLocaleString(props.language)} {pt ? 'conversas' : 'chats'}
             {former ? ` (${former.toLocaleString(props.language)} ${pt ? 'anteriores' : 'left'})` : ''} · {total.toLocaleString(props.language)} {pt ? 'mensagens' : 'messages'}
-          </footer>}
+            {desktopStatus && <> · {pt ? 'Arquivo a funcionar' : 'Archive working'}</>}
+          </PageStatus>}
         </div>;
       }}
     </AsyncBoundary>
+    {exportOpen && <Modal title={pt ? 'Descarregar conversa' : 'Download a conversation'} open footer={null} onCancel={() => setExportOpen(false)}>
+      <Select showSearch optionFilterProp="label" aria-label="Conversation to download" placeholder="Choose a conversation"
+        options={exportChoices} onChange={chatId => { setDownloadChatId(chatId); setExportOpen(false); }} />
+    </Modal>}
+    {downloadChatId && exportApiPath && <ArchiveExportDialog initialFormat="html" close={() => setDownloadChatId('')}
+      chatId={downloadChatId} filters={DEFAULT_ARCHIVE_FILTERS} runtimeBindingId={runtimeBindingId} exportApiPath={exportApiPath} />}
     {historyOpen && <Modal title="Fetch older messages in multiple chats" open onCancel={() => setHistoryOpen(false)} width={680} footer={null}>
       <ArchiveHistoryBackfillCard groups={historyConversations} loading={groupTree.loading} error={groupTree.error}
         selectedChatIds={selectedHistoryChatIds} options={historyReplayOptions} replayResult={archiveActions.result} running={historyReplayRunning}
@@ -638,6 +672,8 @@ function ArchiveChatRow(props: {
   entry: ArchiveChatEntry;
   language: ArchiveLanguage;
   onFetch: () => void;
+  selected?: boolean | undefined;
+  onSelect?: (() => void) | undefined;
   runtimeBindingId: string;
   exportApiPath: string | null;
   onDeleted: () => void;
@@ -650,7 +686,6 @@ function ArchiveChatRow(props: {
   const chatId = props.entry.chatId;
   const displayName = props.entry.displayName;
   const chat = props.entry.chat;
-  const count = Number(chat.archivedMessageCount ?? chat.messageCount ?? 0);
   const lastMessageAt = stringValue(chat.lastMessageAt);
   const isPrivate = props.entry.kind === 'Private chat';
   const deleteArchive = (): void => {
@@ -694,18 +729,29 @@ function ArchiveChatRow(props: {
   return <>
     <DirectoryItem actions={actions} label={pt ? `Opções de ${displayName}` : `Actions for ${displayName}`}>
       <EntityRow leading={<ConversationAvatar size={36} src={stringValue(chat.avatarDataUrl) || undefined} kind={isPrivate ? 'personal' : 'group'} label={displayName} />}
-        title={displayName} to={`/chats?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, chatId })}`}
+        title={displayName} selected={props.selected} onClick={props.onSelect}
+        to={props.onSelect ? undefined : archiveConversationHref(props.runtimeBindingId, chatId)}
         subtitle={last ? `${pt ? 'Última mensagem' : 'Last message'} ${last}` : (pt ? 'Sem data da última mensagem' : 'Last message time unavailable')} />
     </DirectoryItem>
     {download && props.exportApiPath && <ArchiveExportDialog initialFormat={download} close={() => setDownload(null)}
       chatId={chatId} filters={DEFAULT_ARCHIVE_FILTERS} runtimeBindingId={props.runtimeBindingId} exportApiPath={props.exportApiPath} />}
     {details && <Modal title={displayName} open footer={null} onCancel={() => setDetails(false)}>
-      <dl className="archive-directory-facts">
-        <dt>{pt ? 'Mensagens' : 'Messages'}</dt><dd>{count.toLocaleString(props.language)}</dd>
-        <dt>{pt ? 'Perfis do bot' : 'Bot Profiles'}</dt><dd>{props.entry.scopes.join(', ') || (pt ? 'Nenhum' : 'None')}</dd>
-      </dl>
+      <ArchiveChatFacts entry={props.entry} language={props.language} />
     </Modal>}
   </>;
+}
+
+function archiveConversationHref(runtimeBindingId: string, chatId: string) {
+  return `/chats?${new URLSearchParams({ runtimeBindingId, chatId })}`;
+}
+
+function ArchiveChatFacts({ entry, language }: { entry: ArchiveChatEntry; language: ArchiveLanguage }) {
+  const pt = language === 'pt';
+  const count = Number(entry.chat.archivedMessageCount ?? entry.chat.messageCount ?? 0);
+  return <dl className="archive-directory-facts">
+    <dt>{pt ? 'Mensagens' : 'Messages'}</dt><dd>{count.toLocaleString(language)}</dd>
+    <dt>{pt ? 'Perfis do bot' : 'Bot Profiles'}</dt><dd>{entry.scopes.join(', ') || (pt ? 'Nenhum' : 'None')}</dd>
+  </dl>;
 }
 
 function deleteArchiveConfirmationText(entry: ArchiveChatEntry, displayName: string): string {

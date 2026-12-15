@@ -1,3 +1,4 @@
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageChrome } from '../../components/PageSearch';
 import { PluginAttribution, PluginContribution } from '../../components/PluginContribution';
 import { pluginPageOwner } from '../../app/pluginPageOwner';
@@ -158,6 +159,7 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
 }
 
 export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
+  const statusBar = useHeaderSlot('status');
   const [params, setParams] = useSearchParams();
   const [profilePickerOpen, setProfilePickerOpen] = useState(false);
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
@@ -176,7 +178,7 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   return <div className="m-page m-page-narrow work-queues">
     {requestedScope && scopeId && requestedScope !== scopeId && <Alert showIcon type="warning"
       message={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
-    <PageChrome actions={<Button type="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
+    <PageChrome commands={{ view: [{ key: 'choose-profile', label: 'Choose a Bot Profile…', onClick: () => setProfilePickerOpen(true) }] }} actions={<Button type="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
       <SkinLabel>Bot Profile</SkinLabel>
     </Button>} />
     {profilePickerOpen && <Modal title="Choose a Bot Profile" open footer={null} onCancel={() => setProfilePickerOpen(false)}>
@@ -189,6 +191,7 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
           setProfilePickerOpen(false);
         }} />
     </Modal>}
+    {statusBar && scopeId && <PageStatus>{stringValue(choices.find(row => row.id === scopeId)?.name)} · {queues.length} work queues</PageStatus>}
     {profile.error ? <Alert type="error" showIcon message="Unable to load this profile’s queues" description={profile.error} /> : null}
     {queues.map(({page, queue}) => <WorkQueue key={page.id + stringValue(queue.id)} {...props} tool={page}
       scopeId={scopeId} runtimeBindingId={runtimeBindingId} label={stringValue(queue.label)} operation={stringValue(queue.stateOperation)} />)}

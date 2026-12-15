@@ -1,9 +1,12 @@
 import { useMemo, type ReactElement, type ReactNode } from 'react';
+import { archiveCopy, CHAT_LIST_SORTS } from '@topomare/archive-ui';
+import { PageSearch } from '../../components/PageSearch';
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, Drawer, ListSearch, Popover, Segmented, Select, Space, Tooltip, Typography, useSkin } from '@m3/ui';
-import { SlidersHorizontal } from 'lucide-react';
+import { Button, DirectoryToolGroup, Drawer, Dropdown, ListSearch, Modal, Popover, Segmented, Select, Space, Tooltip, Typography, useSkin } from '@m3/ui';
+import { ArrowDownUp, Check, SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
 
@@ -62,6 +65,8 @@ export function ChatList(props: {
   actions?: ReactNode;
 }): ReactElement {
   const phone = useIsPhone();
+  const desktop = Boolean(useHeaderSlot('search'));
+  const hasStatusBar = Boolean(useHeaderSlot('status'));
   const bots = props.inbox?.bots ?? [];
   const { filters } = props;
   const extraFilters = [filters.fixtures !== 'both', filters.when !== 'both', Boolean(filters.state), Boolean(filters.savedBy),
@@ -122,25 +127,54 @@ export function ChatList(props: {
   const trigger = <Button size="small" type={extraFilters ? 'primary' : 'text'} ghost={Boolean(extraFilters)}
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={14} />}
     onClick={phone ? () => props.onFiltersOpen(true) : undefined}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
+  const modes = props.filterChips.map(chip => ({
+    key: chip.id, label: chip.label, icon: filters.filter === chip.id ? <Check size={14} /> : undefined,
+    onClick: () => props.onFilters({ filter: chip.id }),
+  }));
+  const sortItems = CHAT_LIST_SORTS.map(sort => ({
+    key: sort, label: archiveCopy.en.chatList.sorts[sort], icon: filters.sort === sort ? <Check size={14} /> : undefined,
+    onClick: () => props.onFilters({ sort }),
+  }));
+  const popupItems = [
+    { key: 'chat-type', label: 'Chats to show', children: modes },
+    { key: 'sort-chats', label: 'Sort chats', children: sortItems },
+    { key: 'chat-filters', label: 'Filters…', onClick: () => props.onFiltersOpen(true) },
+  ];
+  const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
   return <aside className="conversation-rail" aria-label="Chats">
+    {desktop && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" commands={{ view: popupItems }}
+      actions={skin === 'breeze'
+        ? <Dropdown trigger={['click']} menu={{ items: popupItems }}>
+            <Button icon={<ArrowDownUp size={16} />} aria-label="Chat list options">Chats</Button>
+          </Dropdown>
+        : <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label="Filters" onClick={() => props.onFiltersOpen(true)} />}
+      controls={skin === 'm3' && <DirectoryToolGroup label="Chat filters">
+        {modes.map(mode => <Button key={mode.key} size="small" type={filters.filter === mode.key ? 'primary' : 'default'}
+          icon={mode.icon} aria-pressed={filters.filter === mode.key} onClick={mode.onClick}>{mode.label}</Button>)}
+        <Dropdown trigger={['click']} menu={{ items: sortItems }}>
+          <Button size="small" icon={<ArrowDownUp size={14} />} aria-label="Sort chats">{archiveCopy.en.chatList.sorts[filters.sort]}</Button>
+        </Dropdown>
+      </DirectoryToolGroup>} />}
+    {desktop && hasStatusBar && count && <PageStatus>{count}</PageStatus>}
     <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
-      header={<>
+      header={!desktop && <>
         {phone ? null : <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>}
         <ListSearch aria-label="Search chats and people" placeholder={skin === 'm3' ? 'Search in chats' : 'Search chats, people or groups'} value={props.query}
           onChange={event => props.onQuery(event.target.value)} />
       </>}
-      chips={{ value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
-      sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
-      toolbar={kirigami ? undefined : phone ? <>{trigger}{props.actions}</> : <Popover trigger="click" placement="bottom" open={props.filtersOpen}
+      chips={desktop ? undefined : { value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
+      sort={desktop ? undefined : { value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
+      toolbar={desktop || kirigami ? undefined : phone ? <>{trigger}{props.actions}</> : <Popover trigger="click" placement="bottom" open={props.filtersOpen}
         onOpenChange={props.onFiltersOpen} content={filterPanel} title="Filters">{trigger}</Popover>}
-      count={props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined}
+      count={desktop && hasStatusBar ? undefined : count}
       rowAside={presence}
       error={props.error ? <Typography.Text type="danger">{props.error}</Typography.Text> : undefined}
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.loading}
       listClassName="conversation-list" aria-label="Chats and people" />
     {kirigami ? <div className="kirigami-actionbar" role="toolbar" aria-label="Chat actions">{props.actions}{trigger}</div> : null}
-    {phone && <Drawer title="Filters" width="100%" open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
+    {desktop && props.filtersOpen && <Modal title="Filters" open footer={null} onCancel={() => props.onFiltersOpen(false)}>{filterPanel}</Modal>}
+    {!desktop && phone && <Drawer title="Filters" width="100%" open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
       extra={<Button type="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</Drawer>}
   </aside>;
 }

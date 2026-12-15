@@ -83,7 +83,7 @@ export function EntityRow(props: {
   </>;
   if (props.onClick || props.to) {
     return <div className={className}>
-      {props.to ? <Link to={props.to} className="m-row-main" aria-label={props.ariaLabel} aria-current={props.selected ? 'page' : undefined}>{body}</Link> :
+      {props.to ? <Link to={props.to} className="m-row-main" aria-label={props.ariaLabel} aria-current={props.selected ? 'page' : undefined} data-workspace-directory-selection={props.selected || undefined}>{body}</Link> :
       <button type="button" className="m-row-main" onClick={props.onClick} aria-label={props.ariaLabel} aria-current={props.selected ? 'true' : undefined}>{body}</button>}
       {props.trailing ? <span className="m-row-trailing">{props.trailing}</span> : null}
     </div>;
@@ -158,7 +158,7 @@ export function DangerRow(props: { title: ReactNode; description: ReactNode; act
 
 export function SplitWorkspace(props: {
   rail: ReactNode;
-  detail: ReactNode;
+  detail?: ReactNode;
   hasDetail: boolean;
   className?: string | undefined;
   railWidth?: number | undefined;

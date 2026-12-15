@@ -1,3 +1,7 @@
+import { ItemDetails } from '../../components/ItemDetails';
+import { EntityRow } from '../../components/modern';
+import { PageSearch } from '../../components/PageSearch';
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageActions } from '../../components/PageActions';
 import { installedPluginsPath, wabsPath } from '../../../../pluginNavigation';
@@ -8,7 +12,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Switch, Checkbox, Drawer, Dropdown, Empty, Form, Input, List, ListDetail, ListSearch, ListSection, Modal, Select, SkinLabel, Space, Tag, Typography, useSkin } from '@m3/ui';
+import { Alert, App, Button, Card, Switch, Checkbox, Drawer, Dropdown, Empty, Form, Input, List, ListDetail, ListSearch, ListSection, Modal, Select, SkinLabel, Space, Tag, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
 import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Download, Package, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
@@ -29,6 +33,8 @@ function pluginTitle(plugin: JsonRecord): string {
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
   const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
   const { skin } = useSkin();
+  const desktop = Boolean(useHeaderSlot('search'));
+  const statusBar = useHeaderSlot('status');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | undefined>();
   const [search, setSearch] = useSearchParams();
@@ -89,6 +95,22 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
               <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
           </Card>;
     };
+    const catalogFilters = [
+      { key: 'category', label: category || 'Category', children: [
+        { key: 'all', label: 'All categories', onClick: () => setCategory(undefined) },
+        ...categories.map(value => ({ key: value, label: value, onClick: () => setCategory(value) })),
+      ] },
+      { key: 'sort', label: sortDescending ? 'Sort by name A to Z' : 'Sort by name Z to A',
+        icon: sortDescending ? <ArrowUpZA size={17} /> : <ArrowDownAZ size={17} />,
+        onClick: () => updateQuery({ sort: sortDescending ? null : 'desc' }) },
+    ];
+    const sideloadAction = management && sideloadQuery ? [{
+      key: 'sideload', label: 'Sideload plugin…', icon: <Plus size={16} />,
+      onClick: () => updateQuery({ [sideloadQuery]: '1' }),
+    }] : [];
+    const filterButton = <Dropdown trigger={['click']} menu={{ items: [...catalogFilters, ...sideloadAction] }}>
+      <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
+    </Dropdown>;
     const directory = <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
       {management && <PageViewSelector label="Plugin directory view" value={view} onChange={key => updateQuery({ view: key })} options={[
         { value: 'installed', label: `Installed (${packages.length})` },
@@ -100,23 +122,14 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         onAuthLost={props.onAuthLost} onUpdated={packagesChanged} /> : null}
       {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
         {management && data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open Operations → Diagnostics for runtime status." /> : null}
-        <header className="plugin-store-toolbar" aria-label="Plugin list tools">
-          <ListSearch aria-label="Search plugins" placeholder={skin === 'm3' ? 'Search in plugins' : 'Search plugins'}
-            value={query} onChange={event => setQuery(event.target.value)} />
-          <Dropdown trigger={['click']} menu={{ items: [
-            { key: 'category', label: category || 'Category', children: [
-              { key: 'all', label: 'All categories', onClick: () => setCategory(undefined) },
-              ...categories.map(value => ({ key: value, label: value, onClick: () => setCategory(value) })),
-            ] },
-            { key: 'sort', label: sortDescending ? 'Sort by name A to Z' : 'Sort by name Z to A',
-              icon: sortDescending ? <ArrowUpZA size={17} /> : <ArrowDownAZ size={17} />,
-              onClick: () => updateQuery({ sort: sortDescending ? null : 'desc' }) },
-            ...(management && sideloadQuery ? [{ key: 'sideload', label: 'Sideload plugin', icon: <Plus size={16} />,
-              onClick: () => updateQuery({ [sideloadQuery]: '1' }) }] : []),
-          ] }}>
-            <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
-          </Dropdown>
-        </header>
+        {desktop ? <PageSearch query={query} onQuery={setQuery} label="Search plugins" actions={filterButton}
+          commands={{ view: catalogFilters, file: sideloadAction }} />
+          : <header className="plugin-store-toolbar" aria-label="Plugin list tools">
+            <ListSearch aria-label="Search plugins" placeholder={skin === 'm3' ? 'Search in plugins' : 'Search plugins'}
+              value={query} onChange={event => setQuery(event.target.value)} />
+            {filterButton}
+          </header>}
+        {statusBar && <PageStatus>{filtered.length} {filtered.length === 1 ? 'plugin' : 'plugins'}</PageStatus>}
         {!filtered.length ? <Empty description={view === 'updates' && !packages.some(plugin => plugin.updateAvailable)
           ? 'No updates available' : 'No plugins match this view'} /> :
           split ? <PluginDirectory plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} /> :
@@ -170,7 +183,7 @@ function PluginDirectory({ plugins, selection, search, group }: {
       </span>
     </Link>;
   };
-  if (!group) return <div className="plugin-compact-directory">{plugins.map(row)}</div>;
+  if (!group) return <WorkspaceCollection className="plugin-compact-directory">{plugins.map(row)}</WorkspaceCollection>;
 
   return <div className="plugin-compact-directory">{[...pluginGroups(plugins)].map(([title, rows]) =>
     <ListSection key={title} title={title}>{rows.map(row)}</ListSection>)}</div>;
@@ -346,15 +359,19 @@ function formatActivationTime(value: string): string {
 
 function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () => void }): ReactElement {
   const { message } = App.useApp();
+  const [addOpen, setAddOpen] = useState(false);
   const registries = asArray(props.data.registries).map(asRecord);
   return (
     <Space direction="vertical" size="large" className="full-width">
+      <PageActions primary={{ id: 'add-source', label: 'Add plugin source', icon: <Plus size={18} />, run: () => setAddOpen(true) }} />
+      {addOpen && <Modal title="Add plugin source" open footer={null} onCancel={() => setAddOpen(false)}>
       <Form
         layout="vertical"
         onFinish={async (values) => {
           try {
             await api('/api/v1/plugin-store/registries', { method: 'POST', bodyJson: { ...values, enabled: true } });
             message.success('Plugin source added.');
+            setAddOpen(false);
             props.onChanged();
           } catch (error) {
             message.error(errorMessage(error));
@@ -366,10 +383,11 @@ function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () =
         <Form.Item name="trustLabel" label="Trust label"><Input /></Form.Item>
         <Button htmlType="submit" icon={<Plus size={15} />}>Add plugin source</Button>
       </Form>
-      <Space direction="vertical" className="full-width">
+      </Modal>}
+      <WorkspaceCollection>
         {registries.map((registry, index) => <PluginRegistryCard key={stringValue(registry.id, String(index))} registry={registry} onChanged={props.onChanged} />)}
         {!registries.length ? <Typography.Text type="secondary">No plugin sources configured.</Typography.Text> : null}
-      </Space>
+      </WorkspaceCollection>
     </Space>
   );
 }
@@ -417,8 +435,11 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
       props.onChanged();
     }
   });
-  return (
-    <Card size="small" title={name || url || id} extra={<StatusTag value={props.registry.ok ? 'OK' : props.registry.lastStatus ?? 'not checked'} />}>
+  const title = name || url || id;
+  return <ItemDetails title={title} label="Source settings" actions={[
+    { key: 'check-source', label: 'Check source', icon: <CheckCircle2 size={16} />, onClick: () => void check() },
+    ...(mutable ? [{ key: 'delete-source', label: 'Delete source…', danger: true, icon: <Trash2 size={16} />, onClick: remove }] : []),
+  ]} details={<>
       <Form layout="vertical" className="compact-form-grid">
         <Form.Item label="Name"><Input disabled={!mutable} value={name} onChange={(event) => setName(event.target.value)} onBlur={() => void patch({ name: name.trim() || null })} /></Form.Item>
         <Form.Item label="URL"><Input disabled={!mutable} value={url} onChange={(event) => setUrl(event.target.value)} onBlur={() => url.trim() ? void patch({ url: url.trim() }) : undefined} /></Form.Item>
@@ -427,12 +448,10 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
         <span>{enabled ? 'Enabled' : 'Disabled'}</span>
       </Form>
       {props.registry.lastError ? <Typography.Text type="danger">{stringValue(props.registry.lastError)}</Typography.Text> : null}
-      <Space wrap>
-        <Button icon={<CheckCircle2 size={15} />} onClick={() => void check()}>Check</Button>
-        <Button danger disabled={!mutable} icon={<Trash2 size={15} />} onClick={remove}>Delete</Button>
-      </Space>
-    </Card>
-  );
+  </>}>
+    <EntityRow title={title} subtitle={url || (enabled ? 'Enabled' : 'Disabled')}
+      trailing={<StatusTag value={props.registry.ok ? 'OK' : props.registry.lastStatus ?? 'not checked'} />} />
+  </ItemDetails>;
 }
 
 /** The author a plugin declares about itself; WABP never substitutes anything else. */

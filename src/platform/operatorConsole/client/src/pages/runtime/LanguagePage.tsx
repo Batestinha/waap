@@ -1,5 +1,6 @@
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { useState, type ReactElement } from 'react';
-import { Alert, Button, Checkbox, Drawer, Form, Input, Modal, Select, SkinLabel, Space, Switch } from '@m3/ui';
+import { Alert, Button, Checkbox, Drawer, Form, Input, Modal, Select, SkinLabel, Space, Switch, WorkspaceCollection } from '@m3/ui';
 import { FileCog, PackageCheck, Plus, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -31,6 +32,7 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
   const panel = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/language-packs/control-panel', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const actions = useOperatorActionRunner(panel.reload, runtimeBindingId);
   const [generateOpen, setGenerateOpen] = useState(false);
+  const statusBar = useHeaderSlot('status');
   if (!runtimeBindingId) {
     return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its language." />;
   }
@@ -44,6 +46,7 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
           ? <div className="m-page m-page-narrow language-page">
               <InstalledPacksSection data={data} runAction={actions.runAction} />
               <SourcePacksSection data={data} runAction={actions.runAction} />
+              {statusBar && <PageStatus>{asArray(data.installedPacks).length} installed · {asArray(data.sourcePacks).length} available</PageStatus>}
             </div>
           : <div className="m-page m-page-narrow language-page">
               <DefaultLanguageSection data={data} runAction={actions.runAction} />
@@ -145,7 +148,7 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
   });
   return (
     <Section title="Installed languages" flush>
-      {packs.length ? <div className="m-list">
+      {packs.length ? <WorkspaceCollection className="m-list">
         {packs.map((pack) => {
           const enabled = pack.enabled !== false;
           const revisions = asArray(pack.revisions).map(asRecord);
@@ -186,7 +189,7 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
             />
           </ItemDetails>;
         })}
-      </div> : <EmptyState compact icon={<PackageCheck size={22} />} title="Only the built-in language" description="Generate or install a pack under Platform → Language packs." />}
+      </WorkspaceCollection> : <EmptyState compact icon={<PackageCheck size={22} />} title="Only the built-in language" description="Generate or install a pack under Platform → Language packs." />}
     </Section>
   );
 }
@@ -195,7 +198,7 @@ function SourcePacksSection(props: { data: JsonRecord; runAction: RunAction }): 
   const packs = asArray(props.data.sourcePacks).map(asRecord);
   return (
     <Section title="Packs ready to install" flush>
-      {packs.length ? <div className="m-list">
+      {packs.length ? <WorkspaceCollection className="m-list">
         {packs.map((pack) => {
           const valid = pack.valid !== false;
           const locale = stringValue(pack.locale);
@@ -226,7 +229,7 @@ function SourcePacksSection(props: { data: JsonRecord; runAction: RunAction }): 
               trailing={valid && !installed ? <Button size="small" onClick={() => void install()}><SkinLabel>Install</SkinLabel></Button> : undefined} />
           </ItemDetails>;
         })}
-      </div> : <EmptyState compact icon={<FileCog size={22} />} title="No packs in the folder" description="Generated packs appear here before they are installed." />}
+      </WorkspaceCollection> : <EmptyState compact icon={<FileCog size={22} />} title="No packs in the folder" description="Generated packs appear here before they are installed." />}
     </Section>
   );
 }

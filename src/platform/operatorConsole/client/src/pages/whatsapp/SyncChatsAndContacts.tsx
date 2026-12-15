@@ -1,12 +1,15 @@
+import { usePageCommands } from '../../layout/PageCommands';
+import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { useState } from 'react';
 import { App, Button } from '@m3/ui';
 import { RefreshCw } from 'lucide-react';
 import { api, errorMessage, runOperatorAction } from '../../api/client';
 
 /** `runtimeBindingIds`: a crew's bots, each synced (USER 12-11: Chats is crew-wide). */
-export function SyncChatsAndContacts(props: { runtimeBindingId: string; runtimeBindingIds?: string[] | undefined; compact?: boolean; onSynced: () => void }) {
+export function SyncChatsAndContacts(props: { runtimeBindingId: string; runtimeBindingIds?: string[] | undefined; compact?: boolean; pageCommand?: boolean; onSynced: () => void }) {
   const { message } = App.useApp();
   const [syncing, setSyncing] = useState(false);
+  const desktopBreeze = Boolean(useHeaderSlot('status'));
   async function sync() {
     setSyncing(true);
     try {
@@ -26,7 +29,11 @@ export function SyncChatsAndContacts(props: { runtimeBindingId: string; runtimeB
       setSyncing(false);
     }
   }
+  usePageCommands(props.pageCommand ? { view: [{
+    key: 'sync-chats-and-contacts', label: 'Sync chats and contacts', icon: <RefreshCw size={16} />,
+    disabled: syncing, onClick: () => void sync(),
+  }] } : {});
   return <Button type={props.compact ? 'text' : 'default'} aria-label="Sync chats and contacts"
     title={props.compact ? 'Sync chats and contacts' : undefined} icon={<RefreshCw size={17} />}
-    loading={syncing} onClick={() => void sync()}>{props.compact ? null : 'Sync chats and contacts'}</Button>;
+    loading={syncing} onClick={() => void sync()}>{props.compact ? desktopBreeze ? 'Sync' : null : 'Sync chats and contacts'}</Button>;
 }

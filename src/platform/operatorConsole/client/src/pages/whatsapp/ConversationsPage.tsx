@@ -295,7 +295,7 @@ export function ConversationsPage(props: RoutedPageProps) {
           runtimeBindingId: reader || employer, returnTo: location.pathname + location.search,
         })),
       }] : [])]}
-      extra={<SyncChatsAndContacts compact runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
+      extra={<SyncChatsAndContacts compact pageCommand runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
     />
     <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={380} storageKey="wabp-conversation-list-width">
     <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''}

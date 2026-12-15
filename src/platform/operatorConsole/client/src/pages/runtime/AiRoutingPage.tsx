@@ -82,7 +82,7 @@ function RoutePreview(props: RoutedPageProps) {
     setParams(next, { replace: true });
   }
   return <Space direction="vertical" size="middle" className="full-width">
-    <PageChrome actions={<Button type="text" aria-label="Configure route preview" onClick={() => setConfigOpen(true)}>Configure</Button>} />
+    <PageChrome commands={{ settings: [{ key: 'preview', label: 'Configure route preview…', onClick: () => setConfigOpen(true) }] }} actions={<Button type="text" aria-label="Configure route preview" onClick={() => setConfigOpen(true)}>Configure</Button>} />
     {configOpen && <Modal title="Configure route preview" open footer={null} onCancel={() => setConfigOpen(false)}>
       <Space wrap>
         <Select showSearch allowClear aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}

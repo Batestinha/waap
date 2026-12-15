@@ -1,10 +1,11 @@
+import { PageStatus } from '../../layout/HeaderSlots';
 import { useSearchParams } from 'react-router-dom';
 import { NativeOperationStatus } from '../groups/NativeOperationStatus';
 import { redactAuditValue } from '../../../../../audit/redaction';
 import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, DirectoryToolGroup, Dropdown, Modal, Segmented, Select, Skeleton, SkinLabel, Typography, useSkin } from '@m3/ui';
+import { Alert, Button, Dropdown, Modal, Select, Skeleton, SkinLabel, Typography, WorkspaceFilterChips, useSkin } from '@m3/ui';
 import { AlertTriangle, Bot, Ellipsis, History, MessageSquare, Puzzle, RefreshCw, Settings, SlidersHorizontal, Smartphone } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';
@@ -261,24 +262,26 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
     setRows(null); setActor(undefined); setView(value);
   };
   const clearFilters = () => { setQuery(''); setActor(undefined); };
+  const refreshActivity = () => setRefresh(value => value + 1);
+  const filters = [
+    ...views.map(option => ({ key: option.value, label: option.label, onClick: () => changeView(option.value) })),
+    { key: 'person', label: actor ? `Person · ${actor}` : 'Filter by person', onClick: () => setPersonOpen(true) },
+    ...(query.trim() || actor ? [{ key: 'clear', label: 'Clear filters', onClick: clearFilters }] : []),
+  ];
   if (operationId && runtimeBindingId) return <div className="m-page m-page-narrow activity-page">
     <NativeOperationStatus key={`${runtimeBindingId}:${operationId}`} runtimeBindingId={runtimeBindingId} operationId={operationId} />
   </div>;
   return <div className="m-page m-page-narrow activity-page">
     <PageSearch query={query} onQuery={setQuery} label="Search activity"
+      commands={{ view: [{ key: 'refresh-activity', label: 'Refresh', onClick: refreshActivity }, ...filters] }}
       actions={<>
-        <Button type="text" icon={<RefreshCw size={17} />} aria-label="Refresh" onClick={() => setRefresh(value => value + 1)} />
-        {skin === 'breeze' ? <Dropdown trigger={['click']} menu={{ items: [
-          ...views.map(option => ({ key: option.value, label: option.label, onClick: () => changeView(option.value) })),
-          { key: 'person', label: actor ? `Person · ${actor}` : 'Filter by person', onClick: () => setPersonOpen(true) },
-          ...(query.trim() || actor ? [{ key: 'clear', label: 'Clear filters', onClick: clearFilters }] : []),
-        ] }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Activity options" /></Dropdown>
+        <Button type="text" icon={<RefreshCw size={17} />} aria-label="Refresh" onClick={refreshActivity} />
+        {skin === 'breeze' ? <Dropdown trigger={['click']} menu={{ items: filters }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Activity options" /></Dropdown>
           : <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={actor ? `Filter by person: ${actor}` : 'Filter by person'} onClick={() => setPersonOpen(true)} />}
       </>}
-      controls={skin === 'm3' && <DirectoryToolGroup label="Activity filters">
-        <Segmented value={view} onChange={changeView} options={views} />
+      controls={skin === 'm3' && <WorkspaceFilterChips label="Activity filters" value={view} options={views} onChange={changeView}>
         {actor && <Button size="small" onClick={() => setActor(undefined)} aria-label={`Clear person filter: ${actor}`}>{actor} ×</Button>}
-      </DirectoryToolGroup>} />
+      </WorkspaceFilterChips>} />
     {personOpen && <Modal title="Filter activity by person" open footer={null} onCancel={() => setPersonOpen(false)}>
       <Select allowClear showSearch value={actor} onChange={value => { setActor(value); setPersonOpen(false); }} placeholder="Anyone"
         aria-label="Person" options={actors.map(value => ({ value, label: value }))} />
@@ -289,8 +292,8 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
       : groups.length ? <Timeline groups={groups} />
       : query.trim() || actor ? <EmptyState title="No matching activity" action={<Button onClick={clearFilters}>Clear filters</Button>} />
       : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: Bot Profiles, plugins, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
-    {rows?.length ? <Typography.Text type="secondary" className="activity-footnote">
+    {rows?.length ? <PageStatus className="activity-footnote">
       {view === 'console' ? `Showing the latest ${Math.min(rows.length, ALL_LIMIT)} console changes.` : `Showing the latest ${rows.length} events${view === 'problems' ? ' that went wrong' : ''}.`}
-    </Typography.Text> : null}
+    </PageStatus> : null}
   </div>;
 }

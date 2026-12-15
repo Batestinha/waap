@@ -1,3 +1,4 @@
+import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -105,6 +106,7 @@ function NotificationCenterContent(props: {
 }): ReactElement {
   const { message } = App.useApp();
   const phone = useIsPhone();
+  const statusBar = useHeaderSlot('status');
   const [params, setParams] = useSearchParams();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -134,19 +136,23 @@ function NotificationCenterContent(props: {
   const clear = () => {
     props.setQuery(''); props.setSeverity(undefined); props.setDomain(undefined); select(null);
   };
+  const filterActions = [
+    { key: 'filters', label: moreFilters ? `Filters (${moreFilters})` : 'Filters', onClick: () => setFiltersOpen(true) },
+    ...(filtered ? [{ key: 'clear', label: 'Clear filters', onClick: clear }] : []),
+    ...(props.status !== 'active' ? [{ key: 'open', label: 'Show open tasks', onClick: () => props.setStatus('active') }] : []),
+  ];
+  const readAction = { key: 'read', label: 'Mark all read', icon: <CheckCheck size={16} />, disabled: !summary.unread, onClick: () => void markAllRead() };
+  const settings = props.preferencesApiPath ? [{
+    key: 'settings', label: 'Notification settings', icon: <Settings size={16} />, onClick: () => setPreferencesOpen(true),
+  }] : [];
   return (
     <div className="m-page attention-page">
       {summary.collection?.stale ? <Alert type="warning" showIcon message="Some sources are delayed" description={summary.collection.message} /> : null}
       <PageSearch query={props.query} onQuery={props.setQuery} label="Search alerts"
+        commands={{ view: [{ key: 'refresh-alerts', label: 'Refresh', onClick: props.reload }, ...filterActions], edit: [readAction], settings }}
         actions={<>
           <Button type="text" icon={<RefreshCw size={17} />} onClick={props.reload} aria-label="Refresh" />
-          <Dropdown trigger={['click']} menu={{ items: [
-            { key: 'filters', label: moreFilters ? `Filters (${moreFilters})` : 'Filters', onClick: () => setFiltersOpen(true) },
-            ...(filtered ? [{ key: 'clear', label: 'Clear filters', onClick: clear }] : []),
-            ...(props.status !== 'active' ? [{ key: 'open', label: 'Show open tasks', onClick: () => props.setStatus('active') }] : []),
-            { key: 'read', label: 'Mark all read', icon: <CheckCheck size={16} />, disabled: !summary.unread, onClick: () => void markAllRead() },
-            ...(props.preferencesApiPath ? [{ key: 'settings', label: 'Notification settings', icon: <Settings size={16} />, onClick: () => setPreferencesOpen(true) }] : []),
-          ] }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Attention options" /></Dropdown>
+          <Dropdown trigger={['click']} menu={{ items: [...filterActions, readAction, ...settings] }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Attention options" /></Dropdown>
         </>} />
       {filtersOpen && <Modal title="Filter notifications" open footer={null} onCancel={() => setFiltersOpen(false)}>
         <Space direction="vertical">
@@ -155,12 +161,13 @@ function NotificationCenterContent(props: {
           <Select allowClear value={props.domain} onChange={props.setDomain} options={DOMAIN_OPTIONS} placeholder="Any area" aria-label="Area" />
         </Space>
       </Modal>}
-      <Space wrap aria-label="Attention summary">
+      {statusBar ? <PageStatus>{summary.critical} critical · {summary.warning} warnings · {summary.unread} unread · Updated {formatWhen(props.data.generatedAt)}</PageStatus>
+        : <Space wrap aria-label="Attention summary">
         <StatusLabel tone={summary.critical ? 'critical' : props.fresh ? 'ok' : 'neutral'}>{!summary.critical && !props.fresh ? 'Checking critical alerts' : summary.critical ? `${summary.critical} critical` : 'Nothing critical'}</StatusLabel>
         <StatusLabel tone={summary.warning ? 'warning' : 'neutral'}>{summary.warning} {summary.warning === 1 ? 'warning' : 'warnings'}</StatusLabel>
         <StatusLabel tone={summary.unread ? 'info' : 'neutral'}>{summary.unread} unread</StatusLabel>
         <Typography.Text type="secondary">Updated {formatWhen(props.data.generatedAt)}</Typography.Text>
-      </Space>
+      </Space>}
       {todo.length ? <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section> : null}
       {!props.data.notifications.length ? <EmptyState compact icon={<BellOff size={22} />} title={title}
         action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} /> : null}

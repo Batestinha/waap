@@ -129,7 +129,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
             active={instance?.enabled === true} runAction={lifecycle.runAction} />
         </Space>
       </SettingRow> : null}
-      {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
+      {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor desktopChrome key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
         pluginId={pluginId} pluginName={props.page.title} profileReplies={profileReplies} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         onChanged={() => {}} controls={data.controls.filter(control => !toolControls.has(control.descriptor.id))} reloadControls={controls.reload} />}</AsyncBoundary>
@@ -137,7 +137,9 @@ function EditablePluginSettings(props: RoutedPageProps) {
     </>}
   </div>;
   return <div className="m-page plugin-config-page">
-    {(isPlugin || options.accountSetting !== true && runtimeBindingId) && <PageChrome actions={
+    {(isPlugin || options.accountSetting !== true && runtimeBindingId) && <PageChrome commands={{ settings: [{
+      key: 'configure-scope', label: isPlugin ? 'Choose plugin or Bot Profile…' : 'Choose a Bot Profile…', onClick: () => setContextOpen(true),
+    }] }} actions={
       <Button type="text" onClick={() => setContextOpen(true)}
         aria-label={isPlugin ? 'Choose plugin or Bot Profile' : 'Choose a Bot Profile'}>
         <SkinLabel>{isPlugin ? 'Choose scope' : 'Bot Profile'}</SkinLabel>
