@@ -261,7 +261,57 @@ model WhatsmeowCompanion {
   session       WhatsAppSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }
 
+/// Durable actor, independent of the current transport and session.
+model Bot {
+  id                String @id @default(cuid())
+  name              String
+  avatar            String?
+  whatsAppAccountId String? @unique
+  account           WhatsAppAccount? @relation(fields: [whatsAppAccountId], references: [id], onDelete: SetNull)
+  revision          Int @default(1)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  units             Unit[]
+  routes            BotRoute[]
+  changes           BotAccountChange[]
+  voices            AssistantScopePersonality[]
+}
+
+model BotAccountChange {
+  id String @id @default(cuid())
+  botId String
+  bot Bot @relation(fields: [botId], references: [id], onDelete: Restrict)
+  fromAccountId String?
+  toAccountId String?
+  actor String
+  changedAt DateTime @default(now())
+  @@index([botId, changedAt])
+}
+
+/// The sole bot-wide, public PM or self-chat profile. Per-person choices take precedence.
+model BotRoute {
+  botId String
+  surface String
+  profileId String
+  ordinarySelfPlugins String[] @default([])
+  bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
+  profile BotProfile @relation(fields: [profileId], references: [id], onDelete: Restrict)
+  @@id([botId, surface])
+  @@index([profileId])
+}
+
+model BotPluginRecord {
+  botId String
+  unitId String
+  pluginId String
+  key String
+  value Json
+  updatedAt DateTime @updatedAt
+  @@id([botId, unitId, pluginId, key])
+}
+
 model WhatsAppAccount {
+  bot Bot?
   companion                 WhatsmeowCompanion?
   id                        String                             @id @default(cuid())
   identityId                String?                            @unique
@@ -725,6 +775,7 @@ model WhatsAppAccountContact {
 /// A Bot Profile (formerly "scope", shown as "Shared Settings"): the settings a bot uses in a chat.
 /// Stored in the "Scope" table; units (communities/groups) still share these ids until release B splits them.
 model BotProfile {
+  routes BotRoute[]
   groupReadReceipts       Boolean @default(false)
   privateReadReceipts     Boolean @default(false)
   settingsReview          String[] @default([])
@@ -733,7 +784,7 @@ model BotProfile {
   assistantAiPolicy       AssistantProfileAiPolicy?
   timezone                String?
   id                      String                      @id @default(cuid())
-  whatsAppAccountId       String
+  whatsAppAccountId       String?
   parentScopeId           String?
   kind                    BotProfileKind
   name                    String
@@ -741,7 +792,7 @@ model BotProfile {
   memberCollection        Boolean                     @default(false)
   createdByIdentityId     String?
   createdAt               DateTime                    @default(now())
-  account                 WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  account                 WhatsAppAccount?             @relation(fields: [whatsAppAccountId], references: [id], onDelete: SetNull)
   parent                  BotProfile?                 @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
   children                BotProfile[]                @relation("ScopeTree")
   createdBy               WaIdentity?                 @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
@@ -904,6 +955,10 @@ model ChatProfile {
 /// level (the former Global profile's roles and overrides). Units made from a Bot Profile of release A keep its id,
 /// so every stored scope_id, archive link and workspace=scope: link stays valid.
 model Unit {
+  ownerBotId String?
+  ownerBot Bot? @relation(fields: [ownerBotId], references: [id], onDelete: Restrict)
+  voices AssistantScopePersonality[]
+  @@index([ownerBotId, kind])
   id                    String                 @id @default(cuid())
   kind                  UnitKind
   name                  String
@@ -913,7 +968,7 @@ model Unit {
   rootChatId            String?
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
-  account               WhatsAppAccount?       @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  account               WhatsAppAccount?       @relation(fields: [whatsAppAccountId], references: [id], onDelete: SetNull)
   chats                 UnitChat[]
   accessRecords         IdentityAccessRecord[]
   accessRestrictions    AccessRestriction[]
@@ -1077,6 +1132,7 @@ model CrewWorkClaim {
 }
 
 enum UnitKind {
+  PERSONAL
   ACCOUNT
   COMMUNITY
   GROUP
@@ -1304,6 +1360,11 @@ enum AssistantScopeLearningMode {
 }
 
 model AssistantScopePersonality {
+  ownerBotId String?
+  unitId String?
+  ownerBot Bot? @relation(fields: [ownerBotId], references: [id], onDelete: Restrict)
+  unit Unit? @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  @@unique([ownerBotId, unitId])
   id               String                     @id @default(cuid())
   botIdentityId    String?
   scopeId          String?
