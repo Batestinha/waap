@@ -340,7 +340,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     />
     <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`}
       initialWidth={380} storageKey="wabp-conversation-list-width">
-    <ChatList title={crew.name} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
+    <ChatList title={crew.name} crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       onFilters={setFilters} onSelect={chat => select(chat.id)}

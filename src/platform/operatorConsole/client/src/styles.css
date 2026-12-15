@@ -3758,6 +3758,8 @@ button.m-row-main { cursor:pointer; }
 .chat-row-bots { display:inline-flex; gap:2px; flex-shrink:0; }
 .chat-row-bot { display:inline-grid; place-items:center; width:16px; height:16px; border-radius:50%; font-size:9px; font-weight:700; color:var(--m-bg); background:var(--m-accent); }
 .chat-row-bot.is-quiet { background:var(--m-border-strong); color:var(--m-text-soft); }
+[data-skin="m3"] .chat-row-bot { background: var(--m-accent-soft); color: var(--m-on-accent-soft); }
+[data-skin="m3"] .chat-row-bot.is-quiet { background: var(--m-surface-2); color: var(--m-text-muted); }
 .conversation-sender-select { min-width:140px; }
 .conversation-settings-as { display:block; margin-bottom:12px; }
 

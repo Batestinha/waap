@@ -47,6 +47,7 @@ function block(community: InboxCommunity): ChatListBlock {
  */
 export function ChatList(props: {
   title: string;
+  crewId: string;
   inbox: CrewInbox | null;
   loading: boolean;
   error: string | null;
@@ -164,7 +165,7 @@ export function ChatList(props: {
         </Dropdown>
       </DirectoryToolGroup>} />}
     {desktop && hasStatusBar && count && <PageStatus>{count}</PageStatus>}
-    <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" forceOpen={Boolean(props.query.trim())}
+    <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId} forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={listControls && <>
         {phone ? null : <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>}
