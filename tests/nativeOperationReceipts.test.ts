@@ -159,6 +159,7 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
     await writeFile(file, JSON.stringify([b]), { mode: 0o600 });
     vi.stubEnv('WABP_CLOUD_FLOWS_BINDINGS_FILE', file);
     const accountId = randomUUID();
+    const policyId = randomUUID();
     const store = new MemoryPrivateMessageSafetyStore();
     const audit = vi.fn(async (_event: unknown) => {});
     const server = () => {
@@ -242,7 +243,8 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       }}]}]};
       expect((await post(inbound)).statusCode).toBe(200);
       const limit = await client.runtimeSetting.create({
-        data: { whatsAppAccountId: accountId, key: PRIVATE_MESSAGE_SAFETY_SETTING_KEY, valueJson: { privateIntervalMs: 3_600_000, privateBurst: 1 } }
+        // Transport safety is configured once for the platform.
+        data: { id: policyId, whatsAppAccountId: null, key: PRIVATE_MESSAGE_SAFETY_SETTING_KEY, valueJson: { privateIntervalMs: 3_600_000, privateBurst: 1 } }
       });
       // One private message a minute ago used the account's only one per hour.
       const linked = new PrivateMessageSafety({
@@ -282,6 +284,7 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       expect((await result()).json()).toEqual(saved);
     } finally {
       await app.close();
+      await client.runtimeSetting.deleteMany({ where: { id: policyId } });
       await client.whatsAppAccount.deleteMany({ where: { id: accountId } });
       await client.$disconnect();
       await rm(folder, { recursive: true, force: true });
