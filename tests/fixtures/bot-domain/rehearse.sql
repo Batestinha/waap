@@ -12,6 +12,12 @@ INSERT INTO "WhatsAppSession"(id,"whatsAppAccountId","localAuthPath","updatedAt"
 INSERT INTO "RuntimeBinding"(id,"whatsAppAccountId","whatsAppSessionId","updatedAt") VALUES ('binding','sender-account','session',now());
 INSERT INTO "WhatsAppSession"(id,"whatsAppAccountId","localAuthPath","updatedAt",role) VALUES ('archive-session','archive','',now(),'ARCHIVE_ONLY');
 INSERT INTO "RuntimeBinding"(id,"whatsAppAccountId","whatsAppSessionId","updatedAt") VALUES ('archive-binding','archive','archive-session',now());
+INSERT INTO "WaIdentity"(id,wid) VALUES ('disabled','disabled@c.us'),('standby','standby@c.us');
+INSERT INTO "WhatsAppAccount"(id,"identityId","updatedAt") VALUES ('empty',null,now()),('disabled','disabled',now()),('standby','standby',now());
+INSERT INTO "WhatsAppSession"(id,"whatsAppAccountId","localAuthPath","updatedAt",role) VALUES
+ ('empty','empty','',now(),'ACTIVE_ROUTED'), ('disabled','disabled','',now(),'DISABLED'), ('standby','standby','',now(),'STANDBY');
+INSERT INTO "RuntimeBinding"(id,"whatsAppAccountId","whatsAppSessionId","updatedAt")
+ SELECT s,s,s,now() FROM unnest(array['empty','disabled','standby']) s;
 INSERT INTO "Scope"(id,name,kind,"whatsAppAccountId") SELECT s,s,'GROUP_BUNDLE','sender-account' FROM unnest(array['single','shared']) s;
 INSERT INTO "GroupRegistry"(id,"runtimeBindingId","chatId","displayName","updatedAt") SELECT s,'binding',s,s,now() FROM unnest(array['a','b','c']) s;
 INSERT INTO "ScopeGroup"(id,"groupId","scopeId") VALUES ('a','a','single'), ('b','b','shared'), ('c','c','shared');

@@ -56,7 +56,7 @@ export class BotDirectory {
         data: { name: input.name, ...(input.avatar !== undefined && { avatar: input.avatar }), revision: { increment: 1 } } });
       case 'route': return setBotRoute(this.db, { botId: input.botId, surface: input.surface, profileId: input.profileId,
         ordinarySelfPlugins: input.ordinarySelfPlugins });
-      case 'account': return changeAccount(this.db, { ...input, actor });
+      case 'account': return changeAccount(this.db, { ...input, actor, pluginDatabaseDir: this.config.PLUGIN_DATABASE_DIR });
       case 'profile': return input.copyFrom ? copyProfile(this.db, input.copyFrom, input.name)
         : this.db.botProfile.create({ data: { name: input.name, kind: 'GROUP_BUNDLE' } });
       case 'enable':

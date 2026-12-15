@@ -108,11 +108,12 @@ ALTER TABLE "AssistantScopePersonality" ADD CONSTRAINT "voice_complete_owner"
 ALTER TABLE "BotRoute" ADD CONSTRAINT "bot_surface"
   CHECK (surface IN ('bot','self','public_pm') AND (surface='self' OR cardinality("ordinarySelfPlugins")=0));
 
--- Archive-only senders are not runnable bots.
+-- Only a linked, routed sender establishes a bot. Keep standby and unused accounts available.
 INSERT INTO "Bot" (id, name, "whatsAppAccountId", "updatedAt")
 SELECT gen_random_uuid()::text, coalesce(nullif(trim(a."displayName"),''),nullif(trim(r."displayName"),''),'Bot'), a.id, now()
 FROM "RuntimeBinding" r JOIN "WhatsAppAccount" a ON a.id=r."whatsAppAccountId"
-JOIN "WhatsAppSession" session ON session.id=r."whatsAppSessionId" AND session.role <> 'ARCHIVE_ONLY';
+JOIN "WhatsAppSession" session ON session.id=r."whatsAppSessionId" AND session."whatsAppAccountId"=a.id
+WHERE session.role='ACTIVE_ROUTED' AND a."identityId" IS NOT NULL;
 INSERT INTO "BotAccountChange" (id,"botId","toAccountId",actor)
 SELECT gen_random_uuid()::text,id,"whatsAppAccountId",'domain-migration' FROM "Bot";
 UPDATE "Unit" u SET "ownerBotId"=b.id FROM "Bot" b

@@ -57,3 +57,40 @@ for those stores. No plugin archive is republished by this change. A release
 still requires the signed deployment workflow, fixture upgrades for affected
 plugins, verification of eligible memberships and delivery, and the normal
 live account pacing and restart checks.
+
+## Release order and recovery
+
+1. Deploy `20261215183000_bot_readers` with its matching client as a separate
+   signed release. Keep all existing writers in place. Save the verified
+   image and deployment receipt as the recovery point. A reader from before
+   this release fails on a null profile account and on a PERSONAL unit.
+2. On disposable PostgreSQL, upgrade a restored pre-change fixture with both
+   migrations. Run `tests/botReaders.postgres.test.ts` from the reader release
+   against both the reader schema and the upgraded schema, using its own
+   generated Prisma client. The test inserts both new values in a transaction
+   and rolls them back. Verify the upgraded application can still read its own
+   writes after switching back. This test covers row decoding only.
+3. Before deploying writers, rehearse a coordinated backup and restore with the
+   actual installed plugin versions and their stores. Record counts by unit
+   and bot, access decisions, voice consent, pending work and source provenance.
+   Pause learning and drain affected work for the switch. Confirm each linked
+   ACTIVE_ROUTED sender has exactly one bot and one bot-wide unit. Require a
+   review of every unresolved active voice. Public PM and self routes must
+   remain empty until deliberately enabled.
+4. Verify the controller can obey the restart interval during both activation
+   and automatic recovery. Reserve paced checks for all affected accounts.
+   Exercise the signed image with a fixture first. Verify private opt-out,
+   echo suppression, self prompts, accountless jobs, community access,
+   delivery deduplication and consent before moving to live traffic.
+5. On a failure, fence new writes, pause learning and prevent the legacy
+   assistant from serving a shared voice. Stop new plugin invocations and
+   preserve pending work. Recover to the signed reader release within the
+   restart rules. Keep the expanded database and files intact. Reconcile
+   writes, prompts and sender ownership before resuming. Never restore an
+   older database over new messages or evidence. If the reader release
+   cannot safely serve the current assignments, keep the affected paths
+   paused for a forward fix.
+6. Retain recovery material and compare delivery counts, queue lag, runtime
+   leases, assistant access, audit records and plugin errors to the baseline
+   through 24 hours of normal traffic. Investigate every unexpected duplicate,
+   lost assignment or cross-unit read before declaring qualification.

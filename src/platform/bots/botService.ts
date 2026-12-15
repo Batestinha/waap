@@ -1,3 +1,6 @@
+import path from 'node:path';
+import { lstat, readdir } from 'node:fs/promises';
+import { pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { CREWS_SETTING_KEY } from '../governance/crews/crewRegistry';
@@ -82,8 +85,20 @@ async function requireIdle(tx: Prisma.TransactionClient, ids: string[], accounts
   if (outstanding) throw new Error('Drain queued deliveries, workflows and pending operations on both senders first.');
 }
 
+async function requireReconciledFiles(root: string, accountId: string) {
+  const home = path.dirname(pluginDatabaseDirectory(root, accountId, 'plugin'));
+  if (path.dirname(home) !== path.resolve(root)) throw new Error('Invalid sender storage directory.');
+  const directory = await lstat(home).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (directory && (!directory.isDirectory() || (await readdir(home)).length)) {
+    throw new Error('Reconcile account-owned plugin databases before replacing the sender.');
+  }
+}
+
 export async function changeAccount(db: PrismaClient, input: {
-  botId: string; revision: number; accountId: string; actor: string;
+  botId: string; revision: number; accountId: string; actor: string; pluginDatabaseDir: string;
 }) {
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
@@ -106,6 +121,7 @@ export async function changeAccount(db: PrismaClient, input: {
       updatedAt: { gt: new Date(Date.now() - 30 * 60 * 1000) } } }))
       throw new Error('Wait for pending personal prompts to finish before changing senders.');
     if (source) {
+      for (const id of [source.whatsAppAccountId, target.id]) await requireReconciledFiles(input.pluginDatabaseDir, id);
       // Existing community transfer does membership, archive lineage and host-role checks.
       if (await tx.unit.count({ where: { whatsAppAccountId: source.whatsAppAccountId, kind: { in: ['GROUP','COMMUNITY'] }, chats: { some: {} } } }))
         throw new Error('Complete the checked community and plugin data transfers first.');

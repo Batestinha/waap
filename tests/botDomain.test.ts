@@ -1,9 +1,12 @@
+import { mkdirSync } from 'node:fs';
+import { cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
+import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { BotDirectory } from '../src/platform/operatorConsole/botDirectory';
 import { personalAssistant } from '../src/plugins/official/nl-assistant/personal';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { describe, it, expect, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { heartbeat, notes, support, registration } from '../examples/bot-plugins/examples';
 import { validatePluginManifest } from '../packages/plugin-sdk/src/manifest';
 import { pluginPackageManifestSchema, assertRuntimeManifestMatchesPackage, assertRegistryRelationshipsMatchPackage } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
@@ -47,7 +50,9 @@ it('limits self-chat to verified fresh non-echo messages and explicit plugin com
 const url = process.env.WABP_DOMAIN_TEST_DATABASE_URL;
 describe.skipIf(!url)('persistent bots with a disposable database', () => {
   const db = new PrismaClient({ datasourceUrl: url ?? 'postgresql://unused@localhost:1/unused' });
-  afterAll(() => db.$disconnect());
+  let pluginDatabaseDir: string;
+  beforeAll(() => { pluginDatabaseDir = makeTempDir(); });
+  afterAll(async () => { if (pluginDatabaseDir) cleanupDir(pluginDatabaseDir); await db.$disconnect(); });
   async function sender() {
     const id = randomUUID();
     const actor = await db.waIdentity.create({ data: { wid: id + '@c.us' } });
@@ -78,7 +83,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
   it('keeps voice and duties across account replacement and rejects stale handovers', async () => {
     const { bot, profile } = await setup();
     const a = await sender(), b = await sender();
-    const swap = (accountId: string, revision: number) => changeAccount(db, { actor: 'operator', botId: bot.id, accountId, revision });
+    const swap = (accountId: string, revision: number) => changeAccount(db, { pluginDatabaseDir, actor: 'operator', botId: bot.id, accountId, revision });
     await swap(a.id, 1);
     const unit = await db.unit.findFirstOrThrow({ where: { ownerBotId: bot.id } });
     const voice = await db.assistantScopePersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'ACTIVE' } });
@@ -89,6 +94,12 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     } });
     await expect(swap(b.id, 2)).rejects.toThrow('Drain queued deliveries');
     await db.outboxMessage.update({ where: { id: outbox.id }, data: { status: 'SENT' } });
+    for (const account of [a, b]) {
+      const dir = pluginDatabaseDirectory(pluginDatabaseDir, account.id, 'example.notes');
+      mkdirSync(dir, { recursive: true });
+      await expect(swap(b.id, 2)).rejects.toThrow('Reconcile account-owned plugin databases');
+      cleanupDir(dir);
+    }
     await swap(b.id, 2);
     expect((await db.outboxMessage.findUniqueOrThrow({ where: { id: outbox.id } })).runtimeBindingId).toBe(a.id);
     expect((await selectedVoice(db, { botIdentityId: b.actor, scopeId: unit.id }))?.id).toBe(voice.id);
@@ -99,7 +110,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
   it('keeps public PMs closed by default, honours explicit opt-out and handles self input independently', async () => {
     const { bot, profile } = await setup();
     const a = await sender(), person = await sender();
-    await changeAccount(db, { actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
+    await changeAccount(db, { pluginDatabaseDir, actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
     const sendText = vi.fn(async () => ({ messageId: randomUUID() }));
     const contexts = new PrivateContextResolver(db, a.id, new UnitResolver(db, a.id));
     const receive = (msg: NormalizedMessage) => dispatchConversation({ db, accountId: a.id, bindingId: a.id,
@@ -120,7 +131,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
   it('restricts a quoted self prompt to its original plugin, chat and profile exactly once', async () => {
     const { bot, profile } = await setup();
     const a = await sender();
-    await changeAccount(db, { actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
+    await changeAccount(db, { pluginDatabaseDir, actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
     const assign = (profileId: string) => setBotRoute(db, { surface: 'self', botId: bot.id, profileId });
     await assign(profile.id);
     const promptId = randomUUID();
@@ -152,7 +163,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
   it('binds a private continuation to one actor and unit despite a shared profile and rechecks access', async () => {
     const { bot, profile } = await setup();
     const a = await sender(), person = await sender();
-    await changeAccount(db, { actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
+    await changeAccount(db, { pluginDatabaseDir, actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
     const contexts = new PrivateContextResolver(db, a.id, new UnitResolver(db, a.id));
     const replies: string[] = [];
     async function receive(chatId: string, body: string, actorId = person.actor) {
