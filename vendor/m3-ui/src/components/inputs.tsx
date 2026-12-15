@@ -576,7 +576,7 @@ export function Segmented<V extends SegmentedValue = SegmentedValue>({ options, 
             disabled={off}
             data-selected={selected || undefined}
             className={cn(
-              "ui-state inline-flex min-w-12 flex-1 items-center justify-center gap-2 whitespace-nowrap px-3 text-label-lg font-medium text-on-surface",
+              "ui-state inline-flex min-w-12 grow shrink-0 items-center justify-center gap-2 whitespace-nowrap px-3 text-label-lg font-medium text-on-surface",
               size === "small" ? "h-8" : "h-10", "pointer-coarse:min-h-12",
               index > 0 && "border-s border-outline",
               selected && "bg-selected text-on-surface",
