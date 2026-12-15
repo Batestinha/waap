@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Collapse, Select, Space, Typography } from '@m3/ui';
 import { PluginContribution } from '../../components/PluginContribution';
 import { Link, useLocation } from 'react-router-dom';
@@ -79,8 +79,20 @@ export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots:
     const list = groups.get(slot.title) ?? [];
     list.push(slot); groups.set(slot.title, list);
   }
+  const target = useRef<HTMLDivElement>(null);
+  const ready = Boolean(open && groups.has(open));
+  useEffect(() => {
+    if (!ready) return;
+    const frame = requestAnimationFrame(() => {
+      const header = target.current?.querySelector<HTMLButtonElement>('[data-ui="collapse-header"]');
+      header?.scrollIntoView({ block: 'start' });
+      header?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, ready]);
   return <div className="chat-panel-list">
-    {[...groups].map(([title, list]) => <Collapse key={title} ghost className="chat-panel-disclosure"
+    {[...groups].map(([title, list]) => <div key={title} ref={title === open ? target : undefined}>
+      <Collapse key={title === open ? 'linked' : 'local'} ghost className="chat-panel-disclosure"
       defaultActiveKey={open === title ? [title] : []} items={[{
         key: title, label: title,
         extra: <span className="chat-panel-source">From {[...new Set(list.map(slot => slot.pluginName))].join(', ')}</span>,
@@ -89,7 +101,7 @@ export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots:
             key: slot.pluginId + '/' + slot.id, label: slot.pluginName,
             children: <InlinePanel host={host} slot={slot} member={member} insideCollapse />
           }))} />
-      }]} />)}
+      }]} /></div>)}
   </div>;
 }
 

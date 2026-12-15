@@ -14,12 +14,11 @@ export interface HeaderSlotElements {
   filters: HTMLElement | null;
   search: HTMLElement | null;
   status: HTMLElement | null;
-  railAction: HTMLElement | null;
   banner: HTMLElement | null;
 }
 export const HeaderSlotContext = createContext<HeaderSlotElements & { dismissMenu?: (() => void) | undefined }>({
   actions: null, menuActions: null, tools: null, chrome: null, searchAction: null, detailHeading: null, detailActions: null, filters: null,
-  search: null, status: null, railAction: null, banner: null,
+  search: null, status: null, banner: null,
 });
 
 export function useHeaderSlot(name: keyof HeaderSlotElements): HTMLElement | null {

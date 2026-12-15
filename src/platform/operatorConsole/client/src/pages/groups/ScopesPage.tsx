@@ -584,6 +584,7 @@ export function ScopeDetail(props: {
 }): ReactElement {
   const [params] = useSearchParams();
   const scopeId = stringValue(props.scope.id);
+  const navigate = useNavigate();
   const requestedTab = params.get('scopeTab');
   const linkedTab = params.get('scopeId') === scopeId && (requestedTab === 'receipts' || requestedTab === 'ai' || requestedTab === 'language' || requestedTab === 'replies')
     ? requestedTab : 'plugins';
@@ -603,11 +604,14 @@ export function ScopeDetail(props: {
   const desktopBreeze = Boolean(useHeaderSlot('status'));
   const isGlobal = stringValue(props.scope.kind) === 'GLOBAL';
 
+  const repliesPath = withQueryParams('/bots/profile-replies', { scopeId, runtimeBindingId: props.runtimeBindingId });
+  const selectPanel = (key: string) => {
+    if (key === 'replies') navigate(repliesPath);
+    else setActiveDrawer(key as ScopeConfigDrawer);
+  };
   const panels = [
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel settingsPaths={props.settingsPaths} runAction={lifecycle.runAction} scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
-      ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<Button href={withQueryParams('/bots/profile-replies', {
-        scopeId, runtimeBindingId: props.runtimeBindingId
-      })}>Edit profile replies and notices</Button> }] : []),
+      ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<Button href={repliesPath}>Edit profile replies and notices</Button> }] : []),
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'receipts', label:'Read receipts', children:<Space direction="vertical">
         <Typography.Text type="secondary">Send a read receipt after the bot processes a message.</Typography.Text>
@@ -627,9 +631,9 @@ export function ScopeDetail(props: {
         refreshOnSuccess: false, onSuccess: () => setReviewed(true), successMessage: 'Review complete.' })}>Mark reviewed</Button>} />}
     {desktopBreeze ? <>
       <PageViewSelector label="Bot Profile settings" options={panels.map(panel => ({ value: panel.key, label: panel.label }))}
-        value={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} />
+        value={activeDrawer} onChange={selectPanel} />
       {panels.find(panel => panel.key === activeDrawer)?.children}
-    </> : <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={panels} />}
+    </> : <Tabs className="profile-sections" activeKey={activeDrawer} onChange={selectPanel} items={panels} />}
   </Space>;
 }
 

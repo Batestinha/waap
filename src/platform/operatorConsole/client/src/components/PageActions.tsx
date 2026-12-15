@@ -13,7 +13,6 @@ export function PageActions({ primary, secondary, menu, extra }: {
   const toolbar = useHeaderSlot('actions');
   const menuSlot = useHeaderSlot('menuActions');
   const dismissMenu = useDismissHeaderMenu();
-  const rail = useHeaderSlot('railAction');
   const { skin } = useSkin();
   if (!toolbar) return <div className="m-section-actions">
     {primary && <Button type="primary" icon={primary.icon} onClick={primary.run} disabled={primary.disabled} danger={primary.danger}>{primary.label}</Button>}
@@ -35,7 +34,6 @@ export function PageActions({ primary, secondary, menu, extra }: {
   </>;
   return <>
     {skin === 'm3' && primary && <FloatingPageAction action={primary} />}
-    {skin === 'm3' && primary && rail && createPortal(<FloatingPageAction action={primary} rail />, rail)}
     {createPortal(<><PageActionToolbar primary={skin !== 'm3' ? primary : undefined}
       secondary={secondary} menu={menu} />{extra}</>, toolbar)}
   </>;

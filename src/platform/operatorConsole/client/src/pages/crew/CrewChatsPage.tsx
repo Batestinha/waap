@@ -115,7 +115,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
     rowClassName={chat => chat.chatId === selectedId ? 'crew-row-selected' : ''}
     onRow={chat => ({ onClick: () => select(chat.chatId), style: { cursor: 'pointer' } })}
     columns={[
-      { title: 'Chat', key: 'chat', render: (_, chat) => <div className="crew-chat-name">
+      { title: 'Chat', key: 'chat', className: 'crew-chat-identity', width: 184, render: (_, chat) => <div className="crew-chat-name">
         <Space size={4} wrap><Typography.Text strong>{chat.displayName}</Typography.Text>
           {kind === 'both' && (!unit || !unit.fixture || chat.fixture.reason === 'marked') ? <FixtureTag status={chat.fixture} /> : null}
           {chat.former && chat.dismantled ? <DepartureTag departure="dismantled" /> : null}</Space>

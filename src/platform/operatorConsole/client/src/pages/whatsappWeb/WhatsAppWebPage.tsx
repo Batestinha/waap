@@ -94,10 +94,10 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             <p>Messages sent here skip the bot's plugins, rules and speed limits.</p>
             <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh status</Button>
             {!props.linkedOnly && <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />}
-            {open ? <Button size="small" icon={<Square size={15} />} aria-label="Close native UI" onClick={() => { setOpenAt(null); setStreamStatus(null); }}>Close native UI</Button> : null}
           </div>}>
             <Button type="text" size="small" icon={<Info size={16} />} aria-label="Native UI information" />
           </Popover>
+          {open ? <Button size="small" icon={<Square size={15} />} aria-label="Close native UI" title="Close native UI" onClick={() => { setOpenAt(null); setStreamStatus(null); }} /> : null}
         </div>;
         return <section className="whatsapp-web-section" aria-label="Native UI">
           {props.toolbarHost === undefined ? toolbar : props.toolbarHost ? createPortal(toolbar, props.toolbarHost) : null}

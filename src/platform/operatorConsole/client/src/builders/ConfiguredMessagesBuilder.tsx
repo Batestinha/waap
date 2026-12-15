@@ -45,10 +45,10 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
   useEffect(() => { if (target) { setSelectedId(target); setShowEditor(true); } }, [target]);
   const drafts = useRef(new Map<string, string>());
   const revealOnSmallScreen = (target: HTMLDivElement | null) => {
-    if (window.matchMedia('(max-width: 991px)').matches) window.requestAnimationFrame(() => {
-      const header = document.querySelector('.operator-header')?.getBoundingClientRect();
-      if (target) window.scrollBy({ top: target.getBoundingClientRect().top - Math.max(0, header?.bottom ?? 0) - 16 });
-      target?.focus({ preventScroll: true });
+    if (!target || target.closest('.configured-messages-builder')!.clientWidth >= 660) return;
+    window.requestAnimationFrame(() => {
+      target.scrollIntoView({ block: 'nearest' });
+      target.focus({ preventScroll: true });
     });
   };
   const entries = useMemo(() => collectTextEntries(props.config, props.control.descriptor.ui.textDefinitions ?? []), [props.config, props.control]);

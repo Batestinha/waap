@@ -130,8 +130,9 @@ export function ChatList(props: {
   // Material puts "new" in a floating action button; both leave the page title to the app bar.
   const kirigami = phone && skin === 'breeze';
   const adwaita = skin === 'adwaita';
-  const headerSearch = adwaita ? !phone || !props.selectedId : desktop;
-  const listControls = !adwaita && !desktop;
+  const localSearch = desktop && skin === 'm3';
+  const headerSearch = adwaita ? !phone || !props.selectedId : desktop && !localSearch;
+  const listControls = !adwaita && (!desktop || localSearch);
   const trigger = <Button size="small" type={extraFilters ? 'primary' : 'text'} ghost={Boolean(extraFilters)}
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={14} />}
     onClick={phone ? () => props.onFiltersOpen(true) : undefined}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
@@ -165,10 +166,11 @@ export function ChatList(props: {
         </Dropdown>
       </DirectoryToolGroup>} />}
     {desktop && hasStatusBar && count && <PageStatus>{count}</PageStatus>}
+    {props.focusedChat && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
     <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId} forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={listControls && <>
-        {phone ? null : <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>}
+        {phone || localSearch ? null : <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>}
         <ListSearch aria-label="Search chats and people" placeholder={skin === 'm3' ? 'Search in chats' : 'Search chats, people or groups'} value={props.query}
           onChange={event => props.onQuery(event.target.value)} />
       </>}
@@ -183,7 +185,7 @@ export function ChatList(props: {
       listClassName="conversation-list" aria-label="Chats and people" />
     {kirigami ? <div className="kirigami-actionbar" role="toolbar" aria-label="Chat actions">{props.actions}{trigger}</div> : null}
     {adwaita && count && <div className="conversation-adwaita-count">{count}</div>}
-    {(adwaita ? !phone : desktop) && props.filtersOpen && <Modal title="Filters" open footer={null} onCancel={() => props.onFiltersOpen(false)}>{filterPanel}</Modal>}
+    {(adwaita ? !phone : desktop && !localSearch) && props.filtersOpen && <Modal title="Filters" open footer={null} onCancel={() => props.onFiltersOpen(false)}>{filterPanel}</Modal>}
     {(adwaita || !desktop) && phone && <Drawer title="Filters" {...(adwaita ? { placement: 'bottom' as const, height: 'auto' } : { width: '100%' })} open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
       extra={<Button type="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</Drawer>}
   </aside>;

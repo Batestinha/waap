@@ -171,17 +171,26 @@ function PluginDirectory({ plugins, selection, search, group }: {
   plugins: JsonRecord[]; selection: string; search: URLSearchParams; group: boolean;
 }) {
   const navigate = useNavigate();
+  const titles = new Map<string, number>();
+  for (const plugin of plugins) {
+    const title = pluginTitle(plugin);
+    titles.set(title, (titles.get(title) ?? 0) + 1);
+  }
   const row = (plugin: JsonRecord) => {
     const id = stringValue(plugin.pluginId);
     const href = pluginDetailHref(plugin, search);
-    const label = `${plugin.installed ? 'Manage' : 'View'} ${pluginTitle(plugin)}`;
+    const version = stringValue(plugin.installedVersion ?? plugin.latestCompatibleVersion ?? plugin.latestVersion);
+    const identity = (titles.get(pluginTitle(plugin)) ?? 0) > 1
+      ? [stringValue(asRecord(plugin.author).name), stringValue(plugin.installedSourceKind), version, id].filter(Boolean).join(' · ') : '';
+    const label = [plugin.installed ? 'Manage' : 'View', pluginTitle(plugin), identity].filter(Boolean).join(' ');
     return <DirectoryItem key={id} roving label={`Actions for ${pluginTitle(plugin)}`} actions={[
       { key: 'open', label, onClick: () => navigate(href) },
     ]}><Link className="plugin-directory-entry" data-roving-item to={href}
-      aria-label={`${plugin.installed ? 'Manage' : 'View'} ${pluginTitle(plugin)}`}
+      aria-label={label}
       aria-current={id === selection ? 'page' : undefined}>
       <PluginIcon plugin={plugin} />
       <span className="plugin-directory-label"><strong>{pluginTitle(plugin)}</strong>
+        {identity && <span className="plugin-origin">{identity}</span>}
         <span>{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span>
         {plugin.compatible === false ? <span>Not compatible</span> : plugin.updateAvailable === true
           ? <span>Update available</span> : plugin.installed === true ? <span>Installed</span> : null}

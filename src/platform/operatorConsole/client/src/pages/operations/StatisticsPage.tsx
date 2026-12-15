@@ -71,7 +71,7 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
   ];
   return <div className="statistics-page">
     <PageChrome
-      controls={skin === 'm3' && <>
+      controls={skin !== 'breeze' && <>
         <WorkspaceFilterChips label="Traffic" value={traffic} options={classes} onChange={value => filter({ traffic: value })} />
         <WorkspaceFilterChips label="Time range" value={range} options={ranges.map(value => ({ value, label: value }))} onChange={value => filter({ range: value })} />
       </>} actions={<>

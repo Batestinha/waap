@@ -238,6 +238,11 @@ export function ConversationsPage(props: RoutedPageProps) {
     return () => { active = false; window.removeEventListener('message', openForm); };
   }, [chatId, reader, loadMessageMenu, message]);
 
+  const previousTitle = useRef<{ crew: string; id: string; label: string } | null>(null);
+  const knownTitle = found?.chat ? readableChatTitle(found.chat.title, found.chat.id) : '';
+  useEffect(() => {
+    if (knownTitle && chatId) previousTitle.current = { crew: crewId, id: chatId, label: knownTitle };
+  }, [knownTitle, crewId, chatId]);
   if (!crew) return <Alert type="info" message="Choose a crew in the header to open its chats." />;
 
   const communityChildren = groups.data?.communities.find(node => node.community.chatId === chatId);
@@ -276,7 +281,9 @@ export function ConversationsPage(props: RoutedPageProps) {
       runtimeBindingId: surfaceBot, chatId, returnTo: location.pathname + location.search,
       refreshKey: props.refreshKey, onAuthLost: props.onAuthLost
     }), ...integratedPages(panelHost, selected.kind === 'community')] : [];
-  const title = selected ? readableChatTitle(selected.title, selected.id) : '';
+  const last = previousTitle.current;
+  const title = knownTitle || (last && last.crew === crewId && last.id === chatId ? last.label
+    : selected ? readableChatTitle(selected.title, selected.id) : '');
   // Acting for the crew: with several bots, the operator picks which one creates or joins.
   const asBot = (key: string, label: string) => bots.length > 1
     ? { key, label, children: bots.map(bot => ({ key: `${key}:${bot.bindingId}`, label: `As ${bot.name}` })) }
