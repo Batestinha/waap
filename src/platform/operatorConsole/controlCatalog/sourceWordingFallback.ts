@@ -11,8 +11,7 @@ import { flattenValidationIssues } from '../validationIssues';
  *
  * When the parse is refused, translations named by the issues (paths ending with ['$text', locale]) take their
  * source wording and the parse runs again. A plugin that does not name the language gets one more try with every
- * changed text's other languages set to its source wording. Anything else is refused as before. The ids of the
- * fields given source wording are added to `pending`, so the queue translates them again.
+ * changed text's other languages set to its source wording. Anything else is refused as before. The source remains authoritative in each corrected language.
  */
 export function parseKeepingSourceWording<T>(input: {
   parse: (config: Record<string, unknown>) => T;
@@ -20,7 +19,6 @@ export function parseKeepingSourceWording<T>(input: {
   namespace: string;
   /** The stored settings before this save, for plugins that do not name the failing language. */
   previous?: Record<string, unknown> | undefined;
-  pending: string[];
 }): T {
   let candidate = input.config;
   let untaggedTried = false;
@@ -37,7 +35,6 @@ export function parseKeepingSourceWording<T>(input: {
         ids = keepSourceWordingForChangedText(next, input.previous, input.namespace);
       }
       if (!ids.length) throw error;
-      input.pending.push(...ids.filter(id => !input.pending.includes(id)));
       candidate = next;
     }
   }

@@ -5,7 +5,7 @@
   "official.archive-courier.help.delivery.title": "Entregar histórico do grupo",
   "official.archive-courier.help.feature.summary": "Abre /subscriptions e escolhe Ficheiros de arquivo automáticos para ativares ou desativares o envio de ficheiros a novos membros da comunidade. Os administradores podem enviar o arquivo de um grupo a quem tenha acesso.",
   "official.archive-courier.help.feature.title": "Mensageiro do Arquivo",
-  "official.archive-courier.introText": "Aqui esta o historico arquivado deste grupo.",
+  "official.archive-courier.introText": "Aqui está o histórico arquivado deste grupo.",
   "official.archive-courier.omittedFormatsNotice": "Alguns formatos de arquivo pedidos foram omitidos porque não puderam ser preparados ou excederam o limite de entrega: {formats}.",
   "official.archive-courier.subscription.off": "Desativado",
   "official.archive-courier.subscription.on": "Ativo",

@@ -4,6 +4,7 @@ import { protectTemplateSyntax } from './protectedTranslationText';
 import type { AppConfig } from '../config/runtimeConfig';
 import { RoutedTranslationProvider, type TranslationContext } from './routedTranslation';
 import { buildTranslationEntry, validateTranslatedValue, type TranslationProvider } from './languagePackTranslation';
+import { CORE_MESSAGE_NAMESPACE } from './defaultCatalog';
 import { normalizeLocale } from './locale';
 
 type FieldPath = Array<string | number>;
@@ -26,13 +27,17 @@ export function configuredTextTranslationProvider(db: PrismaClient, config: AppC
  * identifiers keep profile/question reordering from looking like a text change. */
 function textFields(config: Record<string, unknown>, namespace: string): TextField[] {
   const messages = configuredMessagesSchema.safeParse(config.messages);
-  if (!messages.success || messages.data.namespace !== namespace) return [];
-  const { defaultLocale, catalogs } = config.messages as typeof messages.data;
-  const fields: TextField[] = Object.entries(catalogs[defaultLocale]!).map(([key, source]) => ({
-    id: key, path: ['messages', 'catalogs', defaultLocale, key], source, sourceLocale: defaultLocale,
-    values: Object.fromEntries(Object.entries(catalogs).flatMap(([locale, catalog]) => typeof catalog[key] === 'string' ? [[locale, catalog[key]!]] : [])),
-    write: (locale, text) => { (catalogs[locale] ??= {})[key] = text; }
-  }));
+  const fields: TextField[] = [];
+  if (messages.success && messages.data.namespace === namespace) {
+    const { defaultLocale, catalogs } = config.messages as typeof messages.data;
+    for (const [key, source] of Object.entries(catalogs[defaultLocale]!)) {
+      fields.push({
+        id: key, path: ['messages', 'catalogs', defaultLocale, key], source, sourceLocale: defaultLocale,
+        values: Object.fromEntries(Object.entries(catalogs).flatMap(([locale, catalog]) => typeof catalog[key] === 'string' ? [[locale, catalog[key]!]] : [])),
+        write: (locale, text) => { (catalogs[locale] ??= {})[key] = text; }
+      });
+    }
+  }
   const walk = (value: unknown, path: FieldPath, identity: FieldPath): void => {
     if (isLocalizedText(value)) {
       localizedTextSchema.parse(value);
@@ -52,66 +57,50 @@ function textFields(config: Record<string, unknown>, namespace: string): TextFie
   return fields;
 }
 
-/**
- * 12-09: a save no longer waits for the AI. Each save used to translate its changed text before it stored
- * anything. With autosave, one edit of an Event Manager group description made 9 saves, 10 translations and
- * 8 refused attempts in 2.5 minutes, and a refusal from every AI account would have failed the save itself.
- * Now the authored text is stored at once and every other language keeps its last translation. The caller
- * queues the returned field ids, and one translation runs once editing has paused
- * (operatorConsole/controlCatalog/textTranslationQueue.ts).
- */
-export function deferChangedConfiguredText(input: {
-  config: Record<string, unknown>; previous: Record<string, unknown>; namespace: string; scopeLocale: string;
-}): string[] {
+/** Whole-object editors may resubmit stale variants. Match by field identity so an
+ * unrelated edit or a reorder preserves the translations of untouched defaults. */
+export function saveChangedPluginText(input: {
+  config: Record<string, unknown>; previous: Record<string, unknown>; namespace: string; scopeLocale?: string | undefined;
+}): void {
   const previous = new Map(textFields(input.previous, input.namespace).map(field => [field.id, field]));
-  return textFields(input.config, input.namespace).flatMap(field => {
+  for (const field of textFields(input.config, input.namespace)) {
     const old = previous.get(field.id);
     if (old?.source === field.source && old.sourceLocale === field.sourceLocale) {
-      // Preserve generated wording through legacy builders that submit whole objects.
-      for (const [locale, text] of Object.entries(old.values)) if (locale !== field.sourceLocale) field.write(locale, text);
-      return [];
+      for (const [locale, text] of Object.entries(old.values)) field.write(locale, text);
+      continue;
     }
-    return deferField(field, translationLocales(input.config, field, input.scopeLocale), old) ? [field.id] : [];
-  });
+    for (const target of translationLocales(input.config, field, input.scopeLocale ?? field.sourceLocale)) {
+      field.write(target, field.source);
+    }
+  }
 }
 
-/** One edited text, optionally with a corrected original language. Its translation is always queued, even for
- * unchanged wording: that is how "Update translations" asks for a fresh one. */
+/** Plugin overrides apply verbatim in every locale. Only platform replies queue a translation. */
 export function deferConfiguredFieldTranslation(input: {
   config: Record<string, unknown>; fieldPath: FieldPath; namespace: string; scopeLocale: string; sourceLocale?: string | undefined;
 }): string[] {
   const field = textFields(input.config, input.namespace).find(field => JSON.stringify(field.path) === JSON.stringify(input.fieldPath));
-  if (!field) throw Object.assign(new Error('Edit the source wording; translations are maintained automatically.'), { statusCode: 400 });
+  if (!field) throw Object.assign(new Error('Edit the source wording.'), { statusCode: 400 });
   const sourceLocale = input.sourceLocale === undefined ? field.sourceLocale : normalizeLocale(input.sourceLocale);
   if (sourceLocale !== field.sourceLocale && !field.setSourceLocale) {
     throw Object.assign(new Error('This message shares its original language with its catalog.'), { statusCode: 400 });
   }
-  // The language describes the authored text, not the existing translation at that key. Never send the
-  // original through a same-language translation; the old key keeps it until its translation arrives.
-  const source = { ...field, sourceLocale };
-  const targets = translationLocales(input.config, source, input.scopeLocale);
+  // Relabel the original without promoting a generated variant.
+  const relabeled = { ...field, sourceLocale };
+  const targets = translationLocales(input.config, relabeled, input.scopeLocale);
   if (sourceLocale !== field.sourceLocale) {
     field.write(sourceLocale, field.source);
     field.setSourceLocale!(sourceLocale);
   }
-  return deferField(source, targets) ? [field.id] : [];
-}
-
-/** Text without words is copied at once. Other text keeps each language's last translation until its own arrives. */
-function deferField(field: TextField, targets: string[], old?: TextField): boolean {
-  if (!targets.length) return false;
-  if (!hasProse(field.source)) {
-    for (const target of targets) field.write(target, field.source);
-    return false;
-  }
-  if (old) for (const target of targets) if (Object.hasOwn(old.values, target)) field.write(target, old.values[target]!);
-  return true;
+  if (input.namespace === CORE_MESSAGE_NAMESPACE && targets.length && hasProse(field.source)) return [field.id];
+  for (const target of targets) field.write(target, field.source);
+  return [];
 }
 
 /**
  * 12-09: a translation must not block a fix of its source. Each issue path ending with ['$text', locale]
  * (localizedTextIssuePath in the SDK) names a translation the plugin refused while its source passed; that language
- * takes the source wording until it is translated again. Returns the ids of the fields changed, for the queue.
+ * takes the source wording. Returns the ids of the fields changed.
  */
 export function keepSourceWordingForIssues(config: Record<string, unknown>, namespace: string,
   issuePaths: ReadonlyArray<ReadonlyArray<string | number>>): string[] {
@@ -131,7 +120,7 @@ export function keepSourceWordingForIssues(config: Record<string, unknown>, name
 
 /**
  * The same for a plugin that does not say which language failed: every text whose authored wording differs from
- * `previous` takes its source wording in all its other languages, until they are translated again.
+ * `previous` takes its source wording in all its other languages.
  */
 export function keepSourceWordingForChangedText(config: Record<string, unknown>, previous: Record<string, unknown>, namespace: string): string[] {
   const before = new Map(textFields(previous, namespace).map(field => [field.id, field]));
@@ -156,6 +145,12 @@ export async function translatePendingConfiguredText(input: {
   const wanted = new Set(input.fieldIds);
   const changes = textFields(input.config, input.namespace).filter(field => wanted.has(field.id))
     .map(field => ({ field, targets: translationLocales(input.config, field, input.scopeLocale) }));
+  // Jobs saved by earlier versions can resume after an upgrade. Finish plugin jobs
+  // locally, using the same optimistic source check as the old background worker.
+  if (input.namespace !== CORE_MESSAGE_NAMESPACE) {
+    for (const { field, targets } of changes) for (const target of targets) field.write(target, field.source);
+    return;
+  }
   await translateFields(changes, input.namespace, input.provider);
 }
 
@@ -196,15 +191,34 @@ function hasProse(source: string): boolean {
   return /\p{L}/u.test(protectTemplateSyntax(source).text.replace(/\{WABP_KEEP_[a-f0-9]+_\d+\}/gu, ''));
 }
 
-/** Prepare a newly selected scope language once, then keep using the stored copy. */
+export function needsConfiguredLocale(config: Record<string, unknown>, namespace: string, locale: string): boolean {
+  return textFields(config, namespace).some(field => !Object.hasOwn(field.values, locale));
+}
+
+/** Only a known package default may go to a provider when adding a plugin language.
+ * Unknown or customized wording falls back to the original, including legacy saves. */
 export async function translateMissingConfiguredLocale(input: {
   config: Record<string, unknown>; namespace: string; locale: string; provider: ConfiguredTextTranslationProvider;
+  defaults?: Record<string, unknown> | undefined;
 }): Promise<boolean> {
-  const changes = textFields(input.config, input.namespace)
-    .filter(field => !Object.hasOwn(field.values, input.locale))
-    .map(field => ({ field, targets: [input.locale] }));
+  const missing = textFields(input.config, input.namespace).filter(field => !Object.hasOwn(field.values, input.locale));
+  if (!missing.length) return false;
+  const defaults = new Map(textFields(input.defaults ?? {}, input.namespace).map(field => [field.id, field]));
+  const changes: Array<{ field: TextField; targets: string[] }> = [];
+  const copies: Array<() => void> = [];
+  for (const field of missing) {
+    const seed = defaults.get(field.id);
+    if (input.namespace !== CORE_MESSAGE_NAMESPACE && seed?.values[field.sourceLocale] !== field.source) {
+      copies.push(() => field.write(input.locale, field.source));
+    } else if (seed?.values[input.locale] !== undefined) {
+      copies.push(() => field.write(input.locale, seed.values[input.locale]!));
+    } else {
+      changes.push({ field, targets: [input.locale] });
+    }
+  }
   await translateFields(changes, input.namespace, input.provider);
-  return changes.length > 0;
+  for (const copy of copies) copy();
+  return true;
 }
 
 function translationLocales(config: Record<string, unknown>, field: TextField, scopeLocale: string): string[] {

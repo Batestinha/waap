@@ -74,7 +74,7 @@ describe('I18nService', () => {
     expect(i18n.translate('pt-BR', 'core.router.commandFailed')).toBe('Command failed. Check the bot logs for details.');
   });
 
-  it('resolves identity preferences before global preferences', async () => {
+  it('resolves identity preferences before profile preferences', async () => {
     const db = createI18nDb();
     const i18n = new I18nService({ db });
     i18n.registerCatalog('pt', 'core', {
@@ -83,10 +83,11 @@ describe('I18nService', () => {
     i18n.registerCatalog('es', 'core', {
       'router.unknownCommand': 'Comando desconocido.'
     });
-    await i18n.setLocalePreference('GLOBAL', 'global', 'es');
+    await i18n.setLocalePreference('SCOPE', 'scope-1', 'es');
     await i18n.setLocalePreference('IDENTITY', USER_IDENTITY_ID, 'pt');
 
     const resolved = await i18n.resolveLocale({
+      scopeId: 'scope-1',
       message: message('user@c.us'),
       actor: actor('user@c.us', USER_IDENTITY_ID)
     });
@@ -471,6 +472,8 @@ function createI18nDb(): PrismaClient {
   ]);
 
   return {
+    $transaction<T>(this: PrismaClient, work: (tx: PrismaClient) => Promise<T>) { return work(this); },
+    pluginInstance: { findMany: vi.fn(async () => []) },
     pluginInstallation: { findMany: vi.fn(async () => []) },
     languagePackInstallation: {
       upsert: vi.fn(async ({ where, create, update }) => {

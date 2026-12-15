@@ -687,7 +687,7 @@ export function storedSourceLocale(stored: unknown): string | undefined {
 
 /**
  * Every use of `target` in the draft item: its source wording, and the stored other languages of each text (the editor
- * cannot change those; they follow once translated again). Selects that point at a removed variable's row count too.
+ * replaces those with the edited source on save). Selects that point at a removed variable's row count too.
  */
 export function findUses(sites: readonly FieldSite[], target: RemovalTarget, options: {
   sourceLocale: string; storedItem?: Item | undefined;

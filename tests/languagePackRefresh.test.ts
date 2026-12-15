@@ -1,7 +1,30 @@
-import { describe, expect, it } from 'vitest';
-import { languageCatalogsSha256, mergeLanguagePackCatalogs } from '../src/platform/i18n/languagePackRefresh';
+import { describe, expect, it, vi } from 'vitest';
+import type { LanguagePackInstallation, Prisma } from '@prisma/client';
+import { languageCatalogsSha256, mergeLanguagePackCatalogs, refreshCopiedSpellings } from '../src/platform/i18n/languagePackRefresh';
 
 describe('persisted language pack source refresh', () => {
+  it('corrects copied spellings only where the profile and pack still match the old source', async () => {
+    const source = { 'example.events': { 'example.events.created': 'Evento nao planeado criado.',
+      'example.events.custom': 'Nao', 'example.events.label': 'Titulo', 'example.events.other': 'Evento' } };
+    const pack = { enabled: true, scopeKind: 'SCOPE', scopeId: 'profile', whatsAppAccountId: 'account', locale: 'pt-PT',
+      sourceCatalogsJson: source, catalogsJson: { 'example.events': { ...source['example.events'], 'example.events.label': 'Outro' } }
+    } as unknown as LanguagePackInstallation;
+    const saved = { ...source['example.events'], 'example.events.custom': 'Nao quero' };
+    const configJson = { messages: { version: 1, namespace: 'example.events', defaultLocale: 'pt-PT', catalogs: { 'pt-PT': saved } } };
+    const row = { id: 'one', pluginId: 'example.events', updatedAt: new Date(), configJson };
+    const pluginInstance = { findMany: vi.fn(async () => [row]), update: vi.fn() };
+    await refreshCopiedSpellings({ pluginInstance } as unknown as Prisma.TransactionClient, pack,
+      { 'example.events': { 'example.events.created': 'Evento não planeado criado.', 'example.events.custom': 'Não',
+        'example.events.label': 'Título', 'example.events.other': 'Novo evento' } });
+    expect(pluginInstance.findMany.mock.calls[0]).toEqual([expect.objectContaining({ where: {
+      botProfileId: 'profile', botProfile: { whatsAppAccountId: 'account' }, pluginId: { in: ['example.events'] }
+    } })]);
+    expect(pluginInstance.update).toHaveBeenCalledWith({ where: { id: 'one', updatedAt: row.updatedAt },
+      data: { configJson: { messages: { ...configJson.messages, catalogs: { 'pt-PT': {
+        ...saved, 'example.events.created': 'Evento não planeado criado.'
+      } } } } } });
+  });
+
   it('advances untouched defaults while preserving customized wording, deletions and retained namespaces', () => {
     const previousSource = { core: { unchanged: 'Old default', custom: 'Old source', deleted: 'Deleted default', retired: 'Retained default' },
       'official.disabled': { greeting: 'Disabled plugin default' } };

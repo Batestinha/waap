@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { flattenValidationIssues, validationIssuesSummary } from '../src/platform/operatorConsole/validationIssues';
 import { parseKeepingSourceWording } from '../src/platform/operatorConsole/controlCatalog/sourceWordingFallback';
-import { deferChangedConfiguredText } from '../src/platform/i18n/configuredTextTranslation';
+import { saveChangedPluginText } from '../src/platform/i18n/configuredTextTranslation';
 import { localizedTextIssuePath, resolveLocalizedTextTree } from '../packages/plugin-sdk/src/configured-text';
 
 // 12-09, T&M: Event Manager 0.48.0 re-wrapped its own Zod error as ONE issue whose message is the JSON of the real
@@ -53,38 +53,32 @@ function everyLanguage(tagged: boolean) {
 }
 
 describe('an old translation never blocks a fix of its source (12-09)', () => {
-  it('stores the source wording in the language the plugin names, and queues it for translation', () => {
-    const pending: string[] = [];
-    const saved = parseKeepingSourceWording({ parse: everyLanguage(true), config: config(stale), namespace, pending }) as ReturnType<typeof config>;
+  it('stores the source wording in the language the plugin names', () => {
+    const saved = parseKeepingSourceWording({ parse: everyLanguage(true), config: config(stale), namespace }) as ReturnType<typeof config>;
     expect(saved.eventProfiles[0]!.poll.titleTemplate.$text).toEqual({ 'pt-PT': "{style} em '{place}'", en: "{style} em '{place}'" });
-    expect(pending).toEqual([JSON.stringify(['eventProfiles', 'topomareevents', 'poll', 'titleTemplate'])]);
   });
 
   it('for a plugin that does not name the language, gives changed texts their source wording once', () => {
-    const pending: string[] = [];
     const previous = config(stale);
     previous.eventProfiles[0]!.poll.titleTemplate.$text['pt-PT'] = "{style} {{#if style == \"Travel\"}}a{{else}}em{{/if}} '{place}'";
-    const saved = parseKeepingSourceWording({ parse: everyLanguage(false), config: config(stale), namespace, previous, pending }) as ReturnType<typeof config>;
+    const saved = parseKeepingSourceWording({ parse: everyLanguage(false), config: config(stale), namespace, previous }) as ReturnType<typeof config>;
     expect(saved.eventProfiles[0]!.poll.titleTemplate.$text.en).toBe("{style} em '{place}'");
-    expect(pending).toHaveLength(1);
   });
 
-  it('survives the deferral that writes the old translation back, as the save path runs it', () => {
+  it('keeps the fixed source through a whole-object save', () => {
     const previous = config(stale);
     previous.eventProfiles[0]!.poll.titleTemplate.$text['pt-PT'] = "{style} {{#if style == \"Travel\"}}a{{else}}em{{/if}} '{place}'";
-    const pending: string[] = [];
-    const first = parseKeepingSourceWording({ parse: everyLanguage(true), config: config(stale), namespace, previous, pending }) as Record<string, unknown>;
-    const deferred = deferChangedConfiguredText({ config: first, previous, namespace, scopeLocale: 'pt-PT' });
-    expect(JSON.stringify(first)).toContain('Travel');
-    const second = parseKeepingSourceWording({ parse: everyLanguage(true), config: first, namespace, previous, pending }) as ReturnType<typeof config>;
+    const first = parseKeepingSourceWording({ parse: everyLanguage(true), config: config(stale), namespace, previous }) as Record<string, unknown>;
+    saveChangedPluginText({ config: first, previous, namespace, scopeLocale: 'pt-PT' });
+    expect(JSON.stringify(first)).not.toContain('Travel');
+    const second = parseKeepingSourceWording({ parse: everyLanguage(true), config: first, namespace, previous }) as ReturnType<typeof config>;
     expect(second.eventProfiles[0]!.poll.titleTemplate.$text.en).toBe("{style} em '{place}'");
-    expect(new Set([...deferred, ...pending]).size).toBe(1);
   });
 
   it('still refuses source wording that is wrong', () => {
     const broken = config(stale);
     broken.eventProfiles[0]!.poll.titleTemplate.$text['pt-PT'] = "{{#if style == \"Travel\"}}a{{/if}}";
-    expect(() => parseKeepingSourceWording({ parse: everyLanguage(true), config: broken, namespace, previous: config(stale), pending: [] })).toThrow();
-    expect(() => parseKeepingSourceWording({ parse: everyLanguage(false), config: broken, namespace, previous: config(stale), pending: [] })).toThrow();
+    expect(() => parseKeepingSourceWording({ parse: everyLanguage(true), config: broken, namespace, previous: config(stale) })).toThrow();
+    expect(() => parseKeepingSourceWording({ parse: everyLanguage(false), config: broken, namespace, previous: config(stale) })).toThrow();
   });
 });
