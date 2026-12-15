@@ -10,7 +10,7 @@ import { pageIdForPath } from '../../app/paths';
 import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
-import { useHeaderSlot } from '../../layout/HeaderSlots';
+import { useDismissHeaderMenu, useHeaderSlot } from '../../layout/HeaderSlots';
 
 const OVERLAY_STORAGE_KEY = 'operator-console.whatsapp-web.overlay.v2';
 const OVERLAY_TITLEBAR_HEIGHT = 48;
@@ -171,8 +171,10 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   const tone = status ? STATUS_COPY[status.state]?.tone ?? 'off' : 'off';
   // USER 12-14 review: the launcher is a header tool, not a floating button over the page; the floating window stays.
   const headerTools = useHeaderSlot('tools');
+  const dismissHeaderMenu = useDismissHeaderMenu();
   const launcherButton = <Tooltip title={`Open the native UI in a floating window (${status ? STATUS_COPY[status.state]?.label ?? 'Stopped' : 'Stopped'})`} placement="bottom">
-    <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'} aria-label="Open native UI overlay" onClick={() => setOpen(true)}>
+    <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'} aria-label="Open native UI overlay"
+      onClick={() => { dismissHeaderMenu?.(); setOpen(true); }}>
       <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><MessageCircle size={18} /></span>
       <span className="whatsapp-web-overlay-button-label">Native UI</span>
       <span className={`whatsapp-web-status-dot ${tone}`} aria-hidden="true" />

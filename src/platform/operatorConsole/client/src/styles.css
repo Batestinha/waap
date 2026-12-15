@@ -2939,6 +2939,8 @@ dt {
  .operator-shell:has(.conversation-workspace) .operator-header-actions { flex:1; width:auto; justify-content:flex-end; flex-wrap:nowrap !important; gap:4px !important; }
  .operator-content:has(.conversation-workspace) { padding:0; }
  .conversation-workspace { margin:0; border:0; }
+ .conversation-rail .conversation-list { margin-inline:0; }
+ .conversation-rail [data-ui="list-section-title"] { margin-inline:8px; }
 }
 
 .conversation-community-children { margin-left:25px; border-left:1px solid var(--m-border-strong); }
@@ -4239,6 +4241,29 @@ button.conversation-preview-message {
 }
 
 .operator-chrome-actions { display: contents; }
+[data-skin="adwaita"] [data-workspace-shell="adwaita"]:not([data-workspace-desktop]) > [data-workspace-area="main"] {
+  min-width: 0;
+}
+[data-skin="adwaita"] [data-workspace-shell="adwaita"]:not([data-workspace-desktop]) > [data-workspace-area="main"] > [data-ui="adwaita-headerbar"] {
+  grid-template-columns: minmax(5rem, 1fr) minmax(0, max-content) minmax(5rem, 1fr);
+}
+.operator-header-search-action { display: contents; }
+[data-skin="adwaita"] .operator-compact-menu {
+  display: grid;
+  gap: 2px;
+  padding-block-end: 8px;
+  border-block-end: 1px solid var(--m-divider);
+}
+[data-skin="adwaita"] .operator-compact-menu > div { display: contents; }
+[data-skin="adwaita"] .operator-compact-menu :is([data-ui="button"], .operator-context-switcher, .operator-native-ui-button) {
+  justify-content: flex-start;
+  min-height: 40px;
+  width: 100%;
+  max-width: 100%;
+  padding-inline: 8px;
+}
+[data-skin="adwaita"] .operator-compact-menu [data-icon-only][aria-label]::after { content: attr(aria-label); }
+[data-skin="adwaita"] .operator-compact-menu :is(.operator-context-switcher-label, .whatsapp-web-overlay-button-label) { display: inline; }
 .operator-header-scope { white-space: nowrap; font-size: 13px; }
 .operator-chrome-panel { flex: 0 0 auto; padding: 6px 12px; min-width: 0; background: var(--m-surface); border-bottom: 1px solid var(--m-divider); }
 .operator-chrome-panel:empty { display: none; }
@@ -4565,6 +4590,9 @@ button.conversation-preview-message {
   padding: 3px 8px;
   background: var(--m-header);
   border-block-end: 1px solid var(--m-border);
+}
+[data-skin="breeze"][data-theme="light"] .conversation-title-context [data-ui="button"][data-type="link"] {
+  color: color-mix(in srgb, var(--m-accent) 76%, var(--m-text));
 }
 [data-workspace-desktop="window"] .conversation-breeze-pane-tools {
   display: flex;

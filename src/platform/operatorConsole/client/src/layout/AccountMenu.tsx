@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Drawer, Modal, Popover, Select, useMediaQuery, useSkin } from '@m3/ui';
 import { Home, Info, KeyRound, LogOut, RefreshCw } from 'lucide-react';
@@ -22,6 +22,7 @@ export function AccountMenu(props: {
   session?: OperatorConsoleSession | undefined;
   logout: () => void;
   onChangePassword: () => void;
+  mobileMenu?: { open: boolean; setOpen: (open: boolean) => void; content: ReactNode } | undefined;
   desktopOptions?: {
     density: DesktopDensity;
     onDensity: (value: DesktopDensity) => void;
@@ -31,7 +32,9 @@ export function AccountMenu(props: {
 }): ReactElement {
   const { skin } = useSkin();
   const phone = useMediaQuery('(max-width: 599px)');
-  const [open, setOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = props.mobileMenu?.open ?? localOpen;
+  const setOpen = props.mobileMenu?.setOpen ?? setLocalOpen;
   const [aboutOpen, setAboutOpen] = useState(false);
   const desktop = props.desktopOptions;
   const name = props.session?.displayName || 'Operator';
@@ -42,6 +45,7 @@ export function AccountMenu(props: {
       <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
       <span className="account-menu-name">{name}</span>
     </div>
+    {props.mobileMenu?.content}
     <div className="account-menu-section" aria-label="Appearance"><div className="account-menu-heading">Appearance</div><AppearanceSettings />
       {desktop && <label className="account-menu-density">Density
         <Select aria-label="Density" value={desktop.density} onChange={desktop.onDensity}
@@ -69,15 +73,15 @@ export function AccountMenu(props: {
     : <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`} title={name}>
       <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
     </button>;
-  if (skin !== 'breeze' && phone) return <>
+  if (skin !== 'breeze' && (phone || props.mobileMenu)) return <>
     {skin === 'adwaita' ? <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />}
       aria-label={menuName} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} /> :
     <button type="button" className="account-menu-trigger account-menu-avatar-button" aria-label={`Account: ${name}`}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
     </button>}
-    <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto" destroyOnClose
-      title="Account and appearance">{content}</Drawer>
+    <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto"
+      forceRender={Boolean(props.mobileMenu)} destroyOnClose title={props.mobileMenu ? menuName : 'Account and appearance'}>{content}</Drawer>
   </>;
   return <>
     <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} content={content} overlayClassName="account-menu-popover">

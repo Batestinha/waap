@@ -31,13 +31,16 @@ export function OperatorLayout(props: {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const localSignIn = props.session?.provider === 'local';
   const [mobileNav, setMobileNav] = useState(false);
+  const [mainMenuOpen, setMainMenuOpen] = useState(false);
   const { skin } = useSkin();
   const breeze = skin === 'breeze';
   const adwaita = skin === 'adwaita';
   const [mobileOrder, setMobileOrder] = useState<readonly string[]>();
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  const [menuActionsSlot, setMenuActionsSlot] = useState<HTMLElement | null>(null);
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const [chromeSlot, setChromeSlot] = useState<HTMLElement | null>(null);
+  const [searchActionSlot, setSearchActionSlot] = useState<HTMLElement | null>(null);
   const [filtersSlot, setFiltersSlot] = useState<HTMLElement | null>(null);
   const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
   const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
@@ -54,6 +57,7 @@ export function OperatorLayout(props: {
   const screens = Grid.useBreakpoint();
   const isMobile = screens.lg === false || (screens.lg === undefined && window.innerWidth < 992);
   const desktopBreeze = !isMobile && breeze;
+  const compactAdwaita = isMobile && adwaita;
   const headerRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const header = headerRef.current;
@@ -65,10 +69,12 @@ export function OperatorLayout(props: {
     return () => observer.disconnect();
   }, [desktopBreeze, adwaita, isMobile]);
   const slots = useMemo(() => ({
-    actions: actionsSlot, tools: toolsSlot, chrome: chromeSlot, filters: filtersSlot, search: searchSlot,
-    status: statusSlot, railAction, banner: bannerSlot,
-  }), [actionsSlot, toolsSlot, chromeSlot, filtersSlot, searchSlot, statusSlot, railAction, bannerSlot]);
+    actions: actionsSlot, menuActions: menuActionsSlot, tools: toolsSlot, chrome: chromeSlot,
+    searchAction: searchActionSlot, filters: filtersSlot, search: searchSlot,
+    status: statusSlot, railAction, banner: bannerSlot, dismissMenu: compactAdwaita ? () => setMainMenuOpen(false) : undefined,
+  }), [actionsSlot, menuActionsSlot, toolsSlot, chromeSlot, searchActionSlot, filtersSlot, searchSlot, statusSlot, railAction, bannerSlot, compactAdwaita]);
   const location = useLocation();
+  useEffect(() => setMainMenuOpen(false), [location.key, compactAdwaita]);
   const navigate = useNavigate();
   const accounts = useAccountContext();
   const selected = accounts.selectedAccount;
@@ -263,15 +269,25 @@ export function OperatorLayout(props: {
     }))} />}</div>}
     {isMobile && breeze && categories}
   </Drawer>;
-  const accountMenu = <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)}
-    desktopOptions={desktopBreeze ? {
-      density, onDensity: chooseDensity, product: props.manifest.product, refresh: props.refresh,
-    } : undefined} />;
   const crewContext = !machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
     bots={bots} selectedBindingId={selectedBindingId} senderBindingId={crewPicker ? params.get('as') : null}
     onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
     onSelectMember={member => accounts.selectAccount(member.account)}
     onSelectAccount={account => accounts.selectAccount(account)} /> : null;
+  const accountMenu = <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)}
+    desktopOptions={desktopBreeze ? {
+      density, onDensity: chooseDensity, product: props.manifest.product, refresh: props.refresh,
+    } : undefined}
+    mobileMenu={compactAdwaita ? {
+      open: mainMenuOpen, setOpen: setMainMenuOpen,
+      content: <div className="operator-compact-menu">
+        {crewContext}
+        <div ref={setMenuActionsSlot} />
+        <div ref={setChromeSlot} />
+        <div ref={setToolsSlot} />
+        {!machineRead && <NotificationBell pages={props.pages} isMobile menuItem />}
+      </div>,
+    } : undefined} />;
   const pageContext = <>
     {back && (!isMobile || breeze || isDetail) && <Button type="text" aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} icon={<ArrowLeft size={18}/>}
       onClick={() => origin && origin === back ? navigate(-1) : navigate(back, { replace: true })} />}
@@ -347,13 +363,15 @@ export function OperatorLayout(props: {
             {adwaitaBack ? <Button type="text" aria-label="Back" icon={<ArrowLeft size={18} />}
               onClick={() => origin === adwaitaBack ? navigate(-1) : navigate(adwaitaBack, { replace: true })} /> :
               isMobile && <Button type="text" aria-label="Workspaces" icon={<PanelLeft size={18} />} onClick={() => setMobileNav(true)} />}
-            {crewContext}
+            {!compactAdwaita && crewContext}
             <div className="operator-page-actions" ref={setActionsSlot} />
           </>}
           end={<>
-            <div className="operator-chrome-actions" ref={setChromeSlot} />
-            <div className="operator-header-tools" ref={setToolsSlot} />
-            {!machineRead && <NotificationBell pages={props.pages} isMobile={isMobile} />}
+            {compactAdwaita ? <div className="operator-header-search-action" ref={setSearchActionSlot} /> : <>
+              <div className="operator-chrome-actions" ref={setChromeSlot} />
+              <div className="operator-header-tools" ref={setToolsSlot} />
+              {!machineRead && <NotificationBell pages={props.pages} isMobile={isMobile} />}
+            </>}
             {accountMenu}
           </>} />,
         bottom: <AdwaitaNavigation variant="bottom" label={viewSwitcher ? pageMenuLabel : 'Workspaces'}

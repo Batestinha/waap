@@ -5,18 +5,27 @@ import { createPortal } from 'react-dom';
 /** Shell destinations for page controls. Actions follow the skin's regular action placement. */
 export interface HeaderSlotElements {
   actions: HTMLElement | null;
+  menuActions: HTMLElement | null;
   tools: HTMLElement | null;
   chrome: HTMLElement | null;
+  searchAction: HTMLElement | null;
   filters: HTMLElement | null;
   search: HTMLElement | null;
   status: HTMLElement | null;
   railAction: HTMLElement | null;
   banner: HTMLElement | null;
 }
-export const HeaderSlotContext = createContext<HeaderSlotElements>({ actions: null, tools: null, chrome: null, filters: null, search: null, status: null, railAction: null, banner: null });
+export const HeaderSlotContext = createContext<HeaderSlotElements & { dismissMenu?: (() => void) | undefined }>({
+  actions: null, menuActions: null, tools: null, chrome: null, searchAction: null, filters: null,
+  search: null, status: null, railAction: null, banner: null,
+});
 
 export function useHeaderSlot(name: keyof HeaderSlotElements): HTMLElement | null {
   return useContext(HeaderSlotContext)[name];
+}
+
+export function useDismissHeaderMenu(): (() => void) | undefined {
+  return useContext(HeaderSlotContext).dismissMenu;
 }
 
 /** Renders its children into the named header place; renders nothing when the layout has no header (tests, member). */
