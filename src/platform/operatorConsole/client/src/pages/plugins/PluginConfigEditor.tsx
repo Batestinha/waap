@@ -16,7 +16,6 @@ import type { OperatorControlBuilderSaveOptions } from '../../builders/operatorC
 import { SchemaForm } from '../../components/SchemaForm';
 import { ConfiguredTextContext, configuredTextFields, textAt, type TextDraft } from '../../components/ConfiguredTextContext';
 import { ConfiguredTextControl, ConfiguredTextSlot } from '../../components/ConfiguredTextEditors';
-import { announceTextSaved, TextTranslationNotice } from '../../components/TextTranslationNotice';
 import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
@@ -93,7 +92,6 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
       if (edit.translateFromSource) next = mergeTranslatedTextField(next, root.join('.'), edit.fieldPath, response.effectiveValue);
       configRef.current = next;
       setConfig(next);
-      announceTextSaved();
       return;
     }
     const currentConfig = submittedBaseline;
@@ -131,7 +129,6 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
           scopeId: props.scopeId
         }
       }));
-      announceTextSaved();
       const normalized = configWithControlPaths(nextConfig, pluginConfigFromControls(savedControls), changedControls);
       const updatedConfig = configWithControlPaths(configRef.current, normalized, changedControls);
       configRef.current = updatedConfig;
@@ -188,8 +185,6 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
     </ConfiguredTextContext.Provider>;
   }
   const sectionFor = (id: string) => sections.find(section => section.controlIds.includes(id));
-  // All of a plugin's settings share one stored configuration, so one control names its translation queue.
-  const translationControlId = pluginControls.find(control => pluginConfigPath(control))?.descriptor.id;
   const results = props.controls.filter(control => (pluginControls.includes(control) || integrationControls.has(control.descriptor.id)) && !control.redacted && !control.descriptor.sensitivity.sensitive).flatMap(control => {
     const descriptor = control.descriptor;
     const section = sectionFor(descriptor.id);
@@ -276,8 +271,6 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
       {tabItems.length > 1 ? <Tabs className="plugin-config-tabs" tabPosition={phone ? 'top' : 'left'} items={tabItems} activeKey={activeTab} onChange={key => {
         const next = new URLSearchParams(settingsParams); next.set('section', key); next.delete('text'); setSettingsParams(next, { replace: true });
       }} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
-      {translationControlId ? <TextTranslationNotice controlId={translationControlId} runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId}
-        onTranslated={() => { props.reloadControls(); }} /> : null}
     </Space>
   </ConfiguredTextContext.Provider>;
 }

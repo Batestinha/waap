@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import type { LanguagePackInstallation, Prisma } from '@prisma/client';
+import { configuredMessagesSchema } from '../../../packages/plugin-sdk/src/configuration';
 import { languagePackCatalogsSchema, messageNamespaceSchema } from './schemas';
 import type { MessageCatalog } from './types';
 
@@ -19,6 +21,49 @@ export interface LanguageCatalogContribution {
   provenance: LanguagePackSourceProvenance[string];
 }
 export type LanguageCatalogSourceProvider = (whatsAppAccountId: string, locale: string, packNamespaces?: ReadonlySet<string>) => Promise<readonly LanguageCatalogContribution[]>;
+
+/** Older plugins saved the complete catalog, including untouched copies of pack text.
+ * Carry spelling corrections through only for exact copies of the previous scoped source. */
+export async function refreshCopiedSpellings(tx: Prisma.TransactionClient, pack: LanguagePackInstallation,
+  incoming: Record<string, MessageCatalog>): Promise<void> {
+  if (!pack.enabled || pack.scopeKind !== 'SCOPE' || !pack.sourceCatalogsJson) return;
+  const previous = languagePackCatalogsSchema.parse(pack.sourceCatalogsJson);
+  const current = languagePackCatalogsSchema.parse(pack.catalogsJson);
+  const unaccented = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '');
+  const corrections = new Map<string, Map<string, string>>();
+  for (const [namespace, messages] of Object.entries(incoming)) {
+    const replacements = new Map<string, string>();
+    for (const [key, next] of Object.entries(messages)) {
+      const old = previous[namespace]?.[key];
+      if (old !== undefined && old !== next && old === current[namespace]?.[key] && unaccented(old) === unaccented(next)) {
+        replacements.set(key, next);
+      }
+    }
+    if (replacements.size) corrections.set(namespace, replacements);
+  }
+  if (!corrections.size) return;
+  const instances = await tx.pluginInstance.findMany({
+    where: { botProfileId: pack.scopeId, botProfile: { whatsAppAccountId: pack.whatsAppAccountId }, pluginId: { in: [...corrections.keys()] } },
+    select: { id: true, pluginId: true, configJson: true, updatedAt: true }
+  });
+  for (const row of instances) {
+    const config = row.configJson as Prisma.JsonObject;
+    const parsed = configuredMessagesSchema.safeParse(config?.messages);
+    if (!parsed.success || parsed.data.namespace !== row.pluginId) continue;
+    const catalog = parsed.data.catalogs[pack.locale];
+    if (!catalog) continue;
+    let updated = false;
+    for (const [key, next] of corrections.get(row.pluginId)!) {
+      if (catalog[key] !== previous[row.pluginId]?.[key]) continue;
+      catalog[key] = next;
+      updated = true;
+    }
+    if (updated) await tx.pluginInstance.update({
+      where: { id: row.id, updatedAt: row.updatedAt },
+      data: { configJson: { ...config, messages: parsed.data } }
+    });
+  }
+}
 
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;

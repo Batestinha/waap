@@ -3,7 +3,7 @@ import { configuredMessagesSchema, isLocalizedText, type LocalizedText } from '.
 /**
  * Wording a plugin ships is a seed. Until a community stores it, its original language is the
  * community's own when the plugin ships that language, so the operator edits the text members
- * read and other languages are translated from it. Stored text keeps the language it was saved
+ * read. Stored text keeps the language it was saved
  * with; only an explicit "Original language" change moves it.
  *
  * `config` is a parsed configuration (mutated in place); `stored` is the raw stored value at the

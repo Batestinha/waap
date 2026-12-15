@@ -213,7 +213,8 @@ export function registerAssistantCommands(
             quotedMessageId: pending.message.replyTo?.messageId, source: context.assistantReplyMedia, idempotencyKey: deliveryKey + ':native'
           }, toolContext.translate);
         }
-        const address = deliveredChat === pending.groupWid && pending.botIdentityId && store?.address(pending.scopeId, deliveredChat, pending.botIdentityId);
+        const address = deliveredChat === pending.groupWid && pending.botIdentityId
+          ? await store?.address(pending.scopeId, deliveredChat, pending.botIdentityId) : undefined;
         if (store && address && 'ticket' in reply && reply.ticket) {
           await store.sent(address, reply.ticket, sent.messageId, reply.text).catch(error =>
             logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not record assistant personality reply'));
@@ -313,7 +314,7 @@ export function registerAssistantCommands(
     const store = context.assistantPersonality;
     const scopeId = requireScopeId(ctx);
     const address = ctx.message.context === 'group' && ctx.groupWid === ctx.message.chatId
-      ? store?.address(scopeId, ctx.groupWid) : undefined;
+      ? await store?.address(scopeId, ctx.groupWid) : undefined;
     const t = ctx.t;
     if (!store || !address) return { handled: true, text: t('official.nl-assistant.personality.unavailable') };
     const args = ctx.command.args.join(' ').trim().toLowerCase();

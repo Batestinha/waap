@@ -4,6 +4,7 @@ import { Prisma, type PrismaClient, type RuntimeSetting } from '@prisma/client';
 import { configuredMessagesSchema, type ConfiguredMessages } from '../../../packages/plugin-sdk/src/configuration';
 import type { PluginTextDefinition } from '../../../packages/plugin-sdk/src/controls-types';
 import { applyTranslatedConfiguredText, deferConfiguredFieldTranslation } from './configuredTextTranslation';
+import { CORE_MESSAGE_NAMESPACE } from './defaultCatalog';
 import type { MessageCatalog } from './types';
 
 export const SAVED_MESSAGE_CATALOG_PREFIX = 'i18n.savedMessages:';
@@ -38,10 +39,15 @@ export function namespacedCatalog(namespace: string, catalog: MessageCatalog): M
 export function seedMessageCatalog(namespace: string, seeds: Record<string, MessageCatalog>, saved?: ConfiguredMessages): ConfiguredMessages {
   if (saved && saved.namespace !== namespace) throw new Error('Saved message namespace does not match its owner.');
   const sourceLocale = saved?.defaultLocale ?? 'en';
-  const source = { ...namespacedCatalog(namespace, seeds[sourceLocale] ?? {}), ...saved?.catalogs[sourceLocale] };
+  const defaults = namespacedCatalog(namespace, seeds[sourceLocale] ?? {});
+  const source = { ...defaults, ...saved?.catalogs[sourceLocale] };
+  // A newly installed language must not hide a custom reply behind the pack default.
+  const overrides = namespace === CORE_MESSAGE_NAMESPACE ? {} : Object.fromEntries(
+    Object.entries(saved?.catalogs[sourceLocale] ?? {}).filter(([key, text]) => text !== defaults[key])
+  );
   const catalogs = Object.fromEntries([...new Set([...Object.keys(seeds), ...Object.keys(saved?.catalogs ?? {})])].map(locale => [locale, {
     ...source, ...namespacedCatalog(namespace, seeds[locale.split('-')[0]!] ?? {}),
-    ...namespacedCatalog(namespace, seeds[locale] ?? {}), ...saved?.catalogs[locale]
+    ...namespacedCatalog(namespace, seeds[locale] ?? {}), ...overrides, ...saved?.catalogs[locale]
   }]));
   return configuredMessagesSchema.parse({ version: 1, namespace, defaultLocale: saved?.defaultLocale ?? 'en', catalogs });
 }
@@ -189,8 +195,7 @@ export class MessageCatalogService {
     throw new Error('Messages changed while initializing. Retry without replacing the saved wording.');
   }
 
-  /** Store one edited source message. Its translations follow in the background: the returned keys are queued
-   * (operatorConsole/controlCatalog/textTranslationQueue.ts) and the other languages keep their last wording until then. */
+  /** Plugin wording applies in every language. Only core messages return keys for the queue. */
   async save(input: {
     namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; scopeId?: string | undefined;
     fieldPath: Array<string | number>; expectedValue: unknown; value: unknown; scopeLocale: string;
@@ -200,7 +205,7 @@ export class MessageCatalogService {
     const [catalogs, locale, key] = input.fieldPath;
     if (input.fieldPath.length !== 3 || catalogs !== 'catalogs' || locale !== messages.defaultLocale || typeof key !== 'string'
       || !Object.hasOwn(namespacedCatalog(input.namespace, input.seeds.en ?? {}), key) || typeof input.value !== 'string') {
-      throw Object.assign(new Error('Edit the source of a declared message; translations are maintained automatically.'), { statusCode: 400 });
+      throw Object.assign(new Error('Edit the source of a declared message.'), { statusCode: 400 });
     }
     if (messages.catalogs[messages.defaultLocale]![key] !== input.expectedValue) {
       throw Object.assign(new Error('This message was edited elsewhere. Your draft has been kept; reopen it before saving.'), { statusCode: 409 });

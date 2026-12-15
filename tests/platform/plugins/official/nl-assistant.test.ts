@@ -119,6 +119,9 @@ describe('official.nl-assistant', () => {
     const presentation = vi.spyOn(personality, 'replyPresentation').mockResolvedValue({ replyStyle: style, learnedPersonality });
     vi.spyOn(personality, 'groupProfile').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
     const sent = vi.spyOn(personality, 'sent').mockResolvedValue();
+    // The store resolves the Bot Profile this bot links in the chat (12-14); here the scope id names it.
+    vi.spyOn(personality, 'address').mockImplementation(async (scopeId, groupWid, expected) =>
+      !expected || expected === 'identity-bot' ? { botIdentityId: 'identity-bot', scopeId, profileId: scopeId, groupWid } : undefined);
     const configure = vi.spyOn(personality, 'configure').mockResolvedValue(true);
     const memberProfile = vi.spyOn(personality, 'memberProfile').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
     const model = fakeModel({ kind: 'final', text: 'The open decision is capacity.' });
@@ -140,7 +143,7 @@ describe('official.nl-assistant', () => {
     await expect(denied.run('/assistant personality active')).resolves.toMatchObject({ text: expect.stringContaining('whole Bot Profile') });
     expect(configure).not.toHaveBeenCalled();
     await harness.run('/assistant personality review');
-    const address = { botIdentityId: 'identity-bot', groupWid: 'group@g.us', scopeId: 'scope-1' };
+    const address = { botIdentityId: 'identity-bot', groupWid: 'group@g.us', scopeId: 'scope-1', profileId: 'scope-1' };
     expect(configure).toHaveBeenCalledWith(address, 'REVIEW');
     await harness.run('/assistant personality forget confirm');
     expect(configure).toHaveBeenCalledWith(address, 'FORGET');

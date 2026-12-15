@@ -6,7 +6,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
-import { resolveLocalizedTextTree } from '../packages/plugin-sdk/src/configuration';
+import { pluginConfigurationPermissionActions, resolveLocalizedTextTree } from '../packages/plugin-sdk/src/configuration';
 import {
   assertAllowedBind,
   loadOperatorConsoleConfig,
@@ -59,7 +59,7 @@ import {
   eventAttendanceLifecycleRequest,
   eventAttendanceSnapshotSha256
 } from '../.cache/official-plugin-tests/community-events/src/attendanceLifecycle';
-import { EVENTS_PLUGIN_ID, eventsDatabases } from '../.cache/official-plugin-tests/community-events/src/manifest';
+import { EVENTS_PLUGIN_ID, eventsDatabases, eventsManifest } from '../.cache/official-plugin-tests/community-events/src/manifest';
 import type { PollAssistantLifecycleSnapshot } from '../.cache/official-plugin-tests/poll-assistant/src/lifecycleServiceApi';
 import {
   eventsDatabase,
@@ -1254,14 +1254,13 @@ describe('operator console', () => {
     expect(JSON.stringify(auditOperatorConsoleControlChange.mock.calls)).not.toContain('must-never-enter-audit-data');
   });
 
-  it('registers official events profile permissions when event profile config is patched', async () => {
+  it('preserves declared permissions and authored wording when event profiles are patched', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
       env: consoleEnv()
     });
     let pluginInstance: unknown;
-    const permissionUpsert = vi.fn(async () => ({}));
     let finishFirstRecovery: (() => void) | undefined;
     const firstRecovery = new Promise<void>((resolve) => {
       finishFirstRecovery = resolve;
@@ -1315,9 +1314,6 @@ describe('operator console', () => {
           };
           return pluginInstance;
         })
-      },
-      permission: {
-        upsert: permissionUpsert
       }
     };
     const service = new ControlCatalogService(config, db as never, undefined, {
@@ -1417,10 +1413,8 @@ describe('operator console', () => {
         template: DEFAULT_EVENT_WEATHER_TEMPLATE
       }
     }]);
-    expect(permissionUpsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { action: 'events.create.night-climb' },
-      create: expect.objectContaining({ action: 'events.create.night-climb' })
-    }));
+    const persisted = (pluginInstance as { configJson: unknown }).configJson;
+    expect(pluginConfigurationPermissionActions(eventsManifest.configuration, persisted)).toContain('events.create.night-climb');
     expect(db.pluginInstance.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         configJson: expect.objectContaining({
@@ -1445,27 +1439,16 @@ describe('operator console', () => {
     const controlId = 'plugin.official.community-events.eventProfiles';
     const scope = { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' };
     const label = () => (pluginInstance as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text;
-    // 12-09: saves never wait for the AI. Translations follow from the background queue once editing pauses.
+    expect(label()).toMatchObject({ en: 'Saved field edit', 'pt-PT': 'Saved field edit' });
+    expect((await service.textTranslationStatus(controlId, scope)).pending).toBe(0);
+    await service.flushTextTranslation(controlId, scope);
+    await service.runDueTextTranslations();
     expect(translationProvider.translateBatch).not.toHaveBeenCalled();
-    expect(label().en).toBe('Saved field edit');
-    expect(label()['pt-PT']).not.toBe('Translated: Saved field edit');
-    expect((await service.textTranslationStatus(controlId, scope)).pending).toBeGreaterThan(0);
-    await service.flushTextTranslation(controlId, scope);
-    await service.runDueTextTranslations();
-    expect(label()['pt-PT']).toBe('Translated: Saved field edit');
-    expect(await service.textTranslationStatus(controlId, scope)).toMatchObject({ pending: 0, attempts: 0 });
-    // A failing AI no longer loses the save: the text is stored, the old translation stays and the translation retries.
-    translationProvider.translateBatch.mockRejectedValueOnce(new Error('provider unavailable'));
-    await service.patchControl(controlId, { ...fieldEdit, expectedValue: 'Saved field edit', value: 'Kept while the AI fails' });
-    await service.flushTextTranslation(controlId, scope);
-    await service.runDueTextTranslations();
-    expect(label()).toMatchObject({ en: 'Kept while the AI fails', 'pt-PT': 'Translated: Saved field edit' });
-    expect(await service.textTranslationStatus(controlId, scope)).toMatchObject({ pending: 1, attempts: 1, lastError: 'No AI account translated it to pt-PT.' });
-    // A translation stored in the background is not a conflict for an editor that still shows the older one.
+    // A whole-object edit from an older client cannot restore a stale translation.
     const shown = structuredClone((await service.controlValue(controlId, scope)).effectiveValue) as Array<{ label: { $text: Record<string, string> } }>;
     shown[0]!.label.$text['pt-PT'] = 'Older generated translation';
     await service.patchControl(controlId, { ...scope, value: shown, expectedValue: shown });
-    expect(label()).toMatchObject({ en: 'Kept while the AI fails', 'pt-PT': 'Translated: Saved field edit' });
+    expect(label()).toMatchObject({ en: 'Saved field edit', 'pt-PT': 'Saved field edit' });
     service.stopBackgroundWork();
     pluginInstance = undefined;
     const initial = await service.controlValue('plugin.official.community-events.eventProfiles', { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' });

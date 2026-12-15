@@ -37,11 +37,11 @@ export function TranslationPreview(props: { values: Record<string, string>; sour
   const selected = languages.includes(locale) ? locale : languages[0] ?? props.source;
   return <Space direction="vertical" className="full-width">
     {props.communityLocale === props.source ? <Typography.Text type="secondary">The community uses your original wording unchanged.</Typography.Text> : null}
-    {languages.length ? <Collapse size="small" items={[{ key: 'translation', label: 'Translated wording', children: <Space direction="vertical" className="full-width">
+    {languages.length ? <Collapse size="small" items={[{ key: 'translation', label: 'Wording by language', children: <Space direction="vertical" className="full-width">
       <Select aria-label="Translation preview language" value={selected} onChange={setLocale}
         options={languages.map(value => ({ value, label: `${languageName(value)}${value === props.communityLocale ? ' · Community language' : ''}` }))} />
-      <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{selected ? props.values[selected] ?? 'No saved translation yet.' : ''}</Typography.Paragraph>
-      <Typography.Text type="secondary">Original: {languageName(props.source)}. Only other languages are translated.</Typography.Text>
+      <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{selected ? props.values[selected] ?? props.values[props.source] : ''}</Typography.Paragraph>
+      <Typography.Text type="secondary">Original language: {languageName(props.source)}.</Typography.Text>
     </Space> }]} /> : null}
   </Space>;
 }
@@ -93,7 +93,7 @@ export function OriginalLanguageControl(props: { path: TextPath; disabled?: bool
         value={value.defaultLocale} loading={saving} disabled={props.disabled || saving}
         options={[...locales].map(locale => ({ value: locale, label: languageName(locale) }))}
         onChange={locale => void change(locale)} style={{ minWidth: 220 }} /></Space>
-    <Typography.Text type="secondary">Choose the language you wrote in. Your original text stays unchanged. Search by name or language tag.</Typography.Text>
+    <Typography.Text type="secondary">Choose the language you wrote in. Your edits appear as written in every language.</Typography.Text>
     {error ? <Alert type="error" message="Original language was not saved" description={error} /> : null}
   </Space>;
 }

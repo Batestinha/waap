@@ -22,7 +22,7 @@ import { MessageCatalogService, messageTextDefinitions, namespacedCatalog } from
 import type { MessageCatalog } from '../../i18n/types';
 import { messageCatalogControl } from './messageCatalogControls';
 import { parseKeepingSourceWording } from './sourceWordingFallback';
-import { applyTranslatedConfiguredText, authoredConfiguredText, configuredTextTranslationProvider, deferChangedConfiguredText,
+import { applyTranslatedConfiguredText, authoredConfiguredText, configuredTextTranslationProvider, saveChangedPluginText,
   deferConfiguredFieldTranslation, translatePendingConfiguredText } from '../../i18n/configuredTextTranslation';
 import { logger } from '../../logging/logger';
 import { MemoryTextTranslationJobStore, PrismaTextTranslationJobStore, TextTranslationQueue, type TextTranslationJobStore,
@@ -1125,35 +1125,32 @@ export class ControlCatalogService {
         ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
         : next;
       // 12-09: an old translation never blocks a save whose source wording is valid (sourceWordingFallback.ts).
-      const translatable = Boolean(manifest.configuration?.configuredMessages && manifest.configuration.localizedText);
+      const translatable = Boolean(manifest.configuration?.configuredMessages || manifest.configuration?.localizedText);
       const previousSeeded = translatable
         ? await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, cloneJsonRecord(existing?.configJson)) : undefined;
-      const sourceWording: string[] = [];
       const parseSettings = (config: Record<string, unknown>) => translatable
         ? parseKeepingSourceWording({ parse: (candidate) => manifest.configSchema.parse(candidate), config, namespace: manifest.pluginId,
-          previous: previousSeeded, pending: sourceWording })
+          previous: previousSeeded })
         : manifest.configSchema.parse(config);
       let parsed = preserveStoredScopeClockDefaults(parseSettings(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, validatedInput)), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
       if (!isRecord(parsed)) {
         throw httpError(400, `Plugin ${storage.pluginId} config schema must resolve to an object.`);
       }
       // Text this scope has not stored yet is a seed: it starts in the scope's language.
-      const scopeLocale = manifest.configuration?.localizedText ? await this.scopeLocale(context) : undefined;
+      const scopeLocale = translatable ? await this.scopeLocale(context) : undefined;
       if (scopeLocale) sourceSeededTextInLocale(parsed, existing?.configJson ?? undefined, scopeLocale);
-      // 12-09: translations follow in the background once editing pauses (textTranslationQueue.ts); the save never waits for the AI.
-      let pendingText: string[] = [];
       if (translatable) {
-        const translation = { config: parsed, namespace: manifest.pluginId, scopeLocale: scopeLocale! };
-        pendingText = context.fieldPath
-          ? deferConfiguredFieldTranslation({ ...translation, sourceLocale: context.sourceLocale,
-            fieldPath: [...storage.path.split('.'), ...context.fieldPath] })
-          : deferChangedConfiguredText({ ...translation,
-            previous: seededPrevious(parsedPrevious(() => manifest.configSchema.parse(structuredClone(previousSeeded!)), previousSeeded!), existing?.configJson, scopeLocale!) });
-        // Validate kept translations, copied wording, lengths, template syntax and allowed variables too.
+        const wording = { config: parsed, namespace: manifest.pluginId, scopeLocale: scopeLocale! };
+        if (context.fieldPath) {
+          deferConfiguredFieldTranslation({ ...wording, sourceLocale: context.sourceLocale,
+            fieldPath: [...storage.path.split('.'), ...context.fieldPath] });
+        } else {
+          const previous = parsedPrevious(() => manifest.configSchema.parse(structuredClone(previousSeeded!)), previousSeeded!);
+          saveChangedPluginText({ ...wording, previous: seededPrevious(previous, existing?.configJson, scopeLocale!) });
+        }
         parsed = preserveStoredScopeClockDefaults(parseSettings(parsed), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
-        pendingText = [...new Set([...pendingText, ...sourceWording])];
       } else if (context.translateFromSource) {
-        throw httpError(400, 'This plugin does not support automatic saved-text translation.');
+        throw httpError(400, 'This plugin does not support localized settings.');
       }
       const publicMessages = manifest.configuration?.configuredMessages
         ? (await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, {})).messages : undefined;
@@ -1175,7 +1172,6 @@ export class ControlCatalogService {
         if (isRecord(error) && error.code === 'P2002') throw httpError(409, 'Configuration was created elsewhere. Your draft has been kept; reopen it before saving.');
         throw error;
       });
-      await this.textTranslations.schedule(target, pendingText);
       return { parsed, enabled: existing?.enabled === true };
     });
     const parsed = saved.parsed;

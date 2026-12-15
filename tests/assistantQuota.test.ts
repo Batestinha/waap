@@ -6,7 +6,7 @@ describe('PrismaAssistantQuotaStore', () => {
     vi.unstubAllEnvs();
   });
 
-  it('records quota usage by runtime binding', async () => {
+  it('records quota usage by runtime binding, keeping the binding under this bot\'s own account', async () => {
     vi.stubEnv('WHATSAPP_SESSION_ID', 'session-1');
     const identity = {
       id: 'identity-1',
@@ -17,8 +17,9 @@ describe('PrismaAssistantQuotaStore', () => {
     };
     const querySql: string[] = [];
     const db = {
+      // The profile the scope names belongs to another bot's account: it must not move this bot's binding (12-14).
       botProfile: {
-        findUnique: vi.fn(async () => ({ whatsAppAccountId: 'profile-1' }))
+        findUnique: vi.fn(async () => ({ whatsAppAccountId: 'other-bot-account' }))
       },
       whatsAppSession: {
         upsert: vi.fn(async () => ({}))
@@ -43,7 +44,7 @@ describe('PrismaAssistantQuotaStore', () => {
         return [{ requestCount: 1 }];
       })
     };
-    const store = new PrismaAssistantQuotaStore(db as never, 'profile-fallback', 'runtime-1');
+    const store = new PrismaAssistantQuotaStore(db as never, 'own-account', 'runtime-1');
 
     await expect(store.reserve({
       actorIdentityId: 'identity-1',
@@ -62,9 +63,12 @@ describe('PrismaAssistantQuotaStore', () => {
 
     expect(db.runtimeBinding.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'runtime-1' },
-      create: expect.objectContaining({ id: 'runtime-1', whatsAppAccountId: 'profile-1' }),
-      update: expect.objectContaining({ whatsAppAccountId: 'profile-1' })
+      create: expect.objectContaining({ id: 'runtime-1', whatsAppAccountId: 'own-account' }),
+      update: expect.objectContaining({ whatsAppAccountId: 'own-account' })
     }));
+    expect(db.whatsAppSession.upsert).not.toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ whatsAppAccountId: 'other-bot-account' }) }));
+    expect(db.botProfile.findUnique).not.toHaveBeenCalled();
     expect(querySql).not.toHaveLength(0);
     expect(querySql.every((sql) => sql.includes('"runtimeBindingId"'))).toBe(true);
     expect(querySql.some((sql) => sql.includes('"whatsAppAccountId"'))).toBe(false);

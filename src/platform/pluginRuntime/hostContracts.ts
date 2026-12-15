@@ -9,7 +9,10 @@ export const HOST_CONTRACTS = {
   /** Decides archive-website access per scope and feature (service method `resolve`). */
   chatArchiveAccess: 'host.chat-archive.access.v1',
   /** Delivers archived group history to members (manual send, member preferences, automatic history). */
-  historyCourier: 'host.history-courier.v1'
+  historyCourier: 'host.history-courier.v1',
+  /** Says which chats that left a community are its retired subgroups (service method `retiredSubgroups`): the archive nests
+   * them under it only then (USER 12-14: a governance behaviour, never the archive's own outside governed communities). */
+  retiredSubgroups: 'host.retired-subgroups.v1'
 } as const;
 
 /**
