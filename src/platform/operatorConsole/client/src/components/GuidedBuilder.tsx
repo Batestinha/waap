@@ -112,7 +112,7 @@ export function BuilderTokenTemplateInput(props: BuilderTokenTemplateInputProps)
   const element = useRef<HTMLDivElement>(null);
   const target = props.textPath ? `field:${JSON.stringify([...prefix, ...props.textPath])}` : undefined;
   useEffect(() => {
-    if (target && context?.target === target) element.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (target && context?.target === target) element.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
   }, [target, context?.target]);
   return <div ref={element} data-configured-text={target}><Space direction="vertical" className="full-width">
     {(props.templateDialect ?? capabilities.dialect) === 'conditional-values-v2'

@@ -37,7 +37,7 @@ export function ConfiguredTextSlot(props: { owners: ControlValueResponse[]; sect
     if (!selected) return;
     setOpen(previous => [...new Set([...previous, selected.definition.placement!.groupId])]);
     setEntries(previous => [...new Set([...previous, selected.definition.key])]);
-    const timer = window.setTimeout(() => document.getElementById(`text-${selected.definition.key}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 100);
+    const timer = window.setTimeout(() => document.getElementById(`text-${selected.definition.key}`)?.scrollIntoView({ block: 'center', behavior: 'instant' }), 100);
     return () => window.clearTimeout(timer);
   }, [context?.target, selected?.definition.key]);
   if (!context || !definitions.length) return null;
