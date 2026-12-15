@@ -2,17 +2,26 @@ import { Inbox } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import type { WorkspaceDestination } from "./workspace-shell.js";
 
-export function AdwaitaHeaderBar({ title, start, end, headerRef }: {
+export function AdwaitaHeaderBar({ title, start, end, navigation, headerRef }: {
   title: ReactNode;
   start?: ReactNode;
   end?: ReactNode;
+  navigation?: ReactNode;
   headerRef?: Ref<HTMLElement> | undefined;
 }) {
   return <header data-ui="adwaita-headerbar" ref={headerRef}>
     <div data-adwaita-header="start">{start}</div>
     <div data-adwaita-header="title">{title}</div>
     <div data-adwaita-header="end">{end}</div>
+    {navigation && <div data-adwaita-header="navigation">{navigation}</div>}
   </header>;
+}
+
+export function AdwaitaWindowTitle({ title, subtitle }: { title: string; subtitle?: string | undefined }) {
+  return <div data-ui="adwaita-window-title">
+    <h1 title={title}>{title}</h1>
+    {subtitle && <span title={subtitle}>{subtitle}</span>}
+  </div>;
 }
 
 export function AdwaitaNavigation({ destinations, label, variant = "sidebar", trailing }: {

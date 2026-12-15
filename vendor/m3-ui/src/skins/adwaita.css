@@ -86,6 +86,7 @@
   box-shadow: none;
 }
 [data-skin="adwaita"] [data-ui="button"][data-type="default"]:hover { background: var(--adw-selected); }
+[data-skin="adwaita"] [data-ui="button"]:is([data-type="text"], [data-type="link"]):not([data-danger]) { color: var(--adw-accent-text); }
 [data-skin="adwaita"] [data-ui="button"][data-danger] { color: var(--adw-error-text); }
 [data-skin="adwaita"] [data-ui="button"][data-type="primary"][data-danger] { background: var(--adw-destructive); color: #fff; }
 [data-skin="adwaita"] .ui-field {
@@ -127,6 +128,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   margin: 0;
+}
+[data-skin="adwaita"] [data-ui="adwaita-window-title"] > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--adw-dim);
+  font-size: 11px;
+  font-weight: 400;
+}
+[data-skin="adwaita"] [data-adwaita-header="navigation"] {
+  grid-column: 1 / -1;
+  justify-self: center;
+  max-inline-size: 100%;
 }
 [data-skin="adwaita"] [data-ui="adwaita-headerbar"] [data-ui="button"] {
   min-height: 34px;
