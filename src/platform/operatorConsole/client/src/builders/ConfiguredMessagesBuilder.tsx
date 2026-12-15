@@ -1,7 +1,7 @@
 import type { WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Collapse, Input, List, Select, Space, Tag, Typography } from '@m3/ui';
-import { ArrowLeft, RefreshCw } from 'lucide-react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Input, List, Select, Space, Tag, Typography } from '@m3/ui';
+import { ArrowLeft, ListFilter, RefreshCw } from 'lucide-react';
 import type { TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
 import { isLocalizedText, savedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import { BuilderTokenTemplateInput, type BuilderTemplateVariable } from '../components/GuidedBuilder';
@@ -37,17 +37,28 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
   const [showEditor, setShowEditor] = useState(Boolean(target));
   const pickerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
+  const filterId = useId();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [query, setQuery] = useState('');
+  // A sticky search bar can be thousands of pixels down the list. Bring the
+  // filter controls and first matches back under it without stealing focus.
+  const revealResults = () => {
+    const picker = pickerRef.current;
+    if (picker && picker.getBoundingClientRect().top < 0) picker.scrollIntoView({ block: 'start' });
+  };
   const [topic, setTopic] = useState('');
   const [profile, setProfile] = useState('');
   const [destination, setDestination] = useState('');
+  const filterCount = [topic, profile, destination].filter(Boolean).length;
+  const clearFilters = () => { setTopic(''); setProfile(''); setDestination(''); };
+  const filterLabel = profileReplies ? 'Filter replies' : 'Filter messages';
   const [selectedId, setSelectedId] = useState(target);
   useEffect(() => { if (target) { setSelectedId(target); setShowEditor(true); } }, [target]);
   const drafts = useRef(new Map<string, string>());
-  const revealOnSmallScreen = (target: HTMLDivElement | null) => {
+  const revealOnSmallScreen = (target: HTMLElement | null) => {
     if (!target || target.closest('.configured-messages-builder')!.clientWidth >= 660) return;
     window.requestAnimationFrame(() => {
-      target.scrollIntoView({ block: 'nearest' });
+      target.scrollIntoView({ block: target.tagName === 'BUTTON' ? 'center' : 'start' });
       target.focus({ preventScroll: true });
     });
   };
@@ -65,20 +76,28 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
     : (selected && props.textCapabilities?.(rawProfile, selected.path))
       ?? { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
   return <Space direction="vertical" className="full-width configured-messages-builder" size="middle">
-    <Typography.Text type="secondary">{automatic
-      ? 'Other languages are translated automatically about 30 seconds after you stop editing.'
-      : 'Built-in messages use the recipient’s language. Your edits appear as written in every language.'}</Typography.Text>
     <WorkbenchLayout className={`configured-messages-workbench${showEditor ? ' is-editing' : ''}`}
       rail={<div ref={pickerRef} tabIndex={-1} className="configured-messages-picker"><EntityRail title={profileReplies ? "Replies and notices" : `${visible.length} messages`}>
-        <Space direction="vertical" className="full-width" size="middle">
-          <Input.Search aria-label={profileReplies ? "Search replies" : "Search messages"} placeholder={profileReplies ? "Find a reply by name or wording" : "Search name, key or text"} value={query} onChange={event => setQuery(event.target.value)} />
-          <Collapse ghost={profileReplies} size="small" items={[{ key: 'filters', label: profileReplies ? 'Filter replies' : 'Filter messages', children: <Space direction="vertical" className="full-width">
-            <Select aria-label="Topic" placeholder="All topics" allowClear value={topic || undefined} options={choices('topic')} onChange={value => setTopic(value ?? '')} className="full-width" />
-            <Select aria-label="Profile" placeholder="All profiles" allowClear value={profile || undefined} options={choices('profile')} onChange={value => setProfile(value ?? '')} className="full-width" />
-            <Select aria-label="Destination" placeholder="All destinations" allowClear value={destination || undefined} options={choices('destination')} onChange={value => setDestination(value ?? '')} className="full-width" />
-          </Space> }]} />
+        <div className="message-directory">
+          <div className="message-search-row">
+            <Input.Search aria-label={profileReplies ? "Search replies" : "Search messages"}
+              placeholder={profileReplies ? "Search replies" : `Search ${entries.length} messages`} value={query} onChange={event => { revealResults(); setQuery(event.target.value); }} />
+            <Button icon={<ListFilter size={18} />} title={filterLabel} aria-label={filterCount ? `${filterLabel} (${filterCount} active)` : filterLabel}
+              aria-expanded={filtersOpen} aria-controls={filterId} type={filterCount ? 'primary' : 'default'}
+              onClick={() => { revealResults(); setFiltersOpen(open => !open); }}>{filterCount || null}</Button>
+          </div>
+          <div id={filterId} hidden={!filtersOpen}>
+            <Space direction="vertical" className="full-width">
+              <Select aria-label="Topic" placeholder="All topics" allowClear value={topic || undefined} options={choices('topic')} onChange={value => setTopic(value ?? '')} className="full-width" />
+              <Select aria-label="Profile" placeholder="All profiles" allowClear value={profile || undefined} options={choices('profile')} onChange={value => setProfile(value ?? '')} className="full-width" />
+              <Select aria-label="Destination" placeholder="All destinations" allowClear value={destination || undefined} options={choices('destination')} onChange={value => setDestination(value ?? '')} className="full-width" />
+              {filterCount > 0 && <Button onClick={clearFilters}>Clear filters</Button>}
+            </Space>
+          </div>
+          {visible.length > 0 && (query || filterCount > 0) && <Typography.Text type="secondary" role="status">{visible.length} of {entries.length}</Typography.Text>}
+          {!visible.length && <div role="status">No matches. <Button type="link" onClick={() => { setQuery(''); clearFilters(); }}>Reset search and filters</Button></div>}
           <div className="configured-messages-list" role="region" aria-label="Available messages" tabIndex={0}>
-            <List dataSource={visible} renderItem={entry => <List.Item key={entry.id}>
+            {visible.length > 0 && <List dataSource={visible} renderItem={entry => <List.Item key={entry.id}>
               <Button block type={selected?.id === entry.id ? 'primary' : 'text'} aria-pressed={selected?.id === entry.id}
                 onClick={() => { setSelectedId(entry.id); setShowEditor(true); revealOnSmallScreen(editorRef.current); }}>
                 {profileReplies ? <span className="profile-reply-preview">
@@ -86,13 +105,13 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
                   <span>{entry.values[entry.defaultLocale] || 'Uses the default wording'}</span>
                 </span> : entry.label}
               </Button>
-            </List.Item>} />
+            </List.Item>} />}
           </div>
-        </Space>
+        </div>
       </EntityRail></div>}
       workspace={<div ref={editorRef} tabIndex={-1} className="configured-messages-editor">
-        <Button className="configured-messages-back" icon={<ArrowLeft size={16} />}
-          onClick={() => { setShowEditor(false); revealOnSmallScreen(pickerRef.current); }}>Back to messages</Button>
+        <div className="message-return"><Button className="configured-messages-back" icon={<ArrowLeft size={16} />}
+          onClick={() => { setShowEditor(false); revealOnSmallScreen(pickerRef.current?.querySelector<HTMLButtonElement>('.configured-messages-list [aria-pressed="true"]') ?? pickerRef.current); }}>{profileReplies ? 'Back to replies' : 'Back to messages'}</Button></div>
         <EntityWorkspace title={selected?.label ?? (profileReplies ? 'Choose a reply' : 'Messages')}>
           <Space direction="vertical" className="full-width" size="middle">
             {selected ? <Space wrap><Typography.Text strong>{languageName(selected.defaultLocale)} source</Typography.Text>
@@ -153,14 +172,21 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { automatic: boole
   };
   useEffect(() => { if (!dirty || error) return; const timer = window.setTimeout(() => void save(), 700); return () => window.clearTimeout(timer); }, [draft, dirty, error, saving]);
   return <Space direction="vertical" className="full-width" size="middle">
-    <Typography.Text type="secondary" copyable>{entry.id}</Typography.Text>
-    <Space wrap><Tag>{entry.topic}</Tag><Tag>{entry.destination}</Tag></Space>
     <BuilderTokenTemplateInput label={entry.label} value={draft} variables={props.capabilities.variables} conditionVariables={props.capabilities.variables}
       templateDialect={props.capabilities.dialect ?? entry.dialect} mentions={props.capabilities.mentions}
       templateActivation={props.capabilities.activation} maxLength={props.capabilities.maxLength} surface={props.capabilities.surface} integrationSets={props.capabilities.integrationSets} mentionSupport={Boolean(props.capabilities.mentions)} multiline onCommit={() => void save()} onChange={value => { props.drafts.set(`${entry.id}:${locale}`, value); setDraft(value); }}
       preview={draft.replace(/\{([A-Za-z0-9_]+)\}/gu, (match, token: string) => props.capabilities.variables.find(variable => variable.token === token)?.sampleValue ?? match)} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error} action={<Button onClick={() => { setError(''); void save(true, true); }}>Retry</Button>} />
       : <Typography.Text type="secondary" role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
+    <Typography.Text type="secondary">{props.automatic
+      ? 'Translations update automatically about 30 seconds after editing.'
+      : 'Built-in messages use the recipient’s language. Your edits appear as written in every language.'}</Typography.Text>
+    <details className="message-metadata">
+      <summary>Message details</summary>
+      <Space wrap><Tag>{entry.topic}</Tag><Tag>{entry.destination}</Tag>
+        <Typography.Text type="secondary" copyable>{entry.id}</Typography.Text>
+      </Space>
+    </details>
     {(entry.catalogKey || entry.destination === 'Message') && stringValue(props.context.runtimeBindingId)
       ? <MessageAttachmentRail runtimeBindingId={stringValue(props.context.runtimeBindingId)} scopeId={stringValue(props.context.scopeId)} slotKey={entry.catalogKey ?? `${props.control.descriptor.id}:${entry.id}`} />
       : null}

@@ -157,7 +157,7 @@ function OpenNativeUi(props: { linkedOnly?: boolean; status: WhatsAppWebStatus; 
       const watchOnly = interactLocked(choice);
       return <section className="native-ui-choice" key={place}>
         <h3><text.Icon size={20} />{text.label}</h3>
-        <p>{place === 'web' ? 'WhatsApp Web resizes to fit this window.' : 'Mirror the phone in its original proportions.'}</p>
+        <p>{place === 'web' ? 'Use WhatsApp Web in a desktop layout that resizes with this window.' : 'Mirror the phone at its original proportions. A portrait screen leaves space on either side.'}</p>
         <StatusLabel tone={choice?.open ? 'ok' : 'neutral'}>
           {!choice?.view ? 'Unavailable' : choice.open ? 'Open' : watchOnly ? 'View only' : 'Available'}
         </StatusLabel>
@@ -168,6 +168,8 @@ function OpenNativeUi(props: { linkedOnly?: boolean; status: WhatsAppWebStatus; 
         </Button>
       </section>;
     })}
+    {places.some(place => nativeUiChoice(props.status, place)?.recommended) &&
+      <Typography.Text type="secondary">Recommendations favor a screen you can control without interrupting other viewers.</Typography.Text>}
     {props.handoff ? <Typography.Text type="secondary">The requested WhatsApp panel opens in Linked device.</Typography.Text> : null}
   </div>;
 }

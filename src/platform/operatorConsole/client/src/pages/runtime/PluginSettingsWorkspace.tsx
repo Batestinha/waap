@@ -121,17 +121,22 @@ function EditablePluginSettings(props: RoutedPageProps) {
             onChange={value => { choose({ runtimeBindingId, scopeId: value ?? '' }); setContextOpen(false); }} />
         </SettingRow>
       </div>;
+  const changeView = (key: string) => {
+    const next = new URLSearchParams(params);
+    if (key === 'settings') next.delete('tab'); else next.set('tab', key);
+    setParams(next, { replace: true });
+  };
+  const profileSwitch = selectedSettings.data && scopeId && validScope ? <div className="plugin-profile-toggle">
+    <SettingRow label={activeProfile ? `Use in ${activeProfile}` : 'Use in this Bot Profile'}
+      help={phone ? undefined : instance?.enabled ? 'On: chats using this profile get this plugin.' : 'Off: the settings below are kept but not used.'}>
+      <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId} pluginName={props.page.title}
+        profileName={activeProfile ?? 'this profile'} active={instance?.enabled === true} runAction={lifecycle.runAction} />
+    </SettingRow>
+  </div> : null;
   const settings = <div className="m-page">
     {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
-      {selectedSettings.data && scopeId ? <div className="plugin-profile-toggle"><SettingRow label={activeProfile ? `Use in ${activeProfile}` : 'Use in this Bot Profile'}
-        help={phone ? undefined : instance?.enabled ? 'On: chats using this profile get this plugin.' : 'Off: the settings below are kept but not used.'}>
-        <Space>
-          <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId} pluginName={props.page.title}
-            profileName={scopeOptions.find(option => option.value === scopeId)?.label ?? 'this profile'}
-            active={instance?.enabled === true} runAction={lifecycle.runAction} />
-        </Space>
-      </SettingRow></div> : null}
+      {!phone && profileSwitch}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor desktopChrome key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
         pluginId={pluginId} pluginName={props.page.title} profileReplies={profileReplies} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
@@ -158,11 +163,13 @@ function EditablePluginSettings(props: RoutedPageProps) {
       </>}
       {profilePicker}
     </Modal>}
-    {isPlugin && tools.length > 0 && <PageViewSelector label="Plugin view" value={tab} onChange={key => {
-      const next = new URLSearchParams(params);
-      if (key === 'settings') next.delete('tab'); else next.set('tab', key);
-      setParams(next, { replace: true });
-    }} options={[{ value: 'settings', label: 'Settings' }, { value: 'tools', label: 'Tools' }]} />}
+    {phone && (profileSwitch || isPlugin && tools.length > 0) && <div className="plugin-profile-bar">
+      {profileSwitch}
+      {isPlugin && tools.length > 0 && <Button onClick={() => changeView(tab === 'tools' ? 'settings' : 'tools')}
+        icon={tab === 'tools' ? <ChevronLeft size={16} /> : undefined}>{tab === 'tools' ? 'Settings' : 'Tools'}</Button>}
+    </div>}
+    {!phone && isPlugin && tools.length > 0 && <PageViewSelector label="Plugin view" value={tab} onChange={changeView}
+      options={[{ value: 'settings', label: 'Settings' }, { value: 'tools', label: 'Tools' }]} />}
     {tab === 'tools' && isPlugin ? <Space direction="vertical" className="full-width">
         {!scopeId ? <Alert type="info" message="Choose a Bot Profile to open its tools." /> :
           !validScope ? <Alert type="warning" message="Choose an available Bot Profile." /> :
