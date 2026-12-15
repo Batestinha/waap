@@ -1,9 +1,10 @@
+import * as React from 'react';
 import { createElement as element } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
-import { ChatPanelList, type PanelHost } from '../src/platform/operatorConsole/client/src/pages/whatsapp/ChatPanels';
-import { GroupMembershipActivity } from '../src/platform/operatorConsole/client/src/pages/groups/GroupMembershipActivity';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ChatPanelList, type PanelHost } from './ChatPanels';
+import { GroupMembershipActivity } from '../groups/GroupMembershipActivity';
 
 const host: PanelHost = {
   chatId: 'group', runtimeBindingId: 'fixture', refreshKey: 0, onAuthLost: () => {},
@@ -19,6 +20,8 @@ function panels(query: string) {
 }
 
 describe('chat tool links', () => {
+  beforeAll(() => vi.stubGlobal('React', React));
+  afterAll(() => vi.unstubAllGlobals());
   it('opens only the requested child of a shared heading, even when the heading was renamed', () => {
     const html = panels('pluginSection=Old&linkedPlacement=events&linkedPlugin=second&linkedTool=manage');
     expect(html).toContain('id="collapse-second_list"');
