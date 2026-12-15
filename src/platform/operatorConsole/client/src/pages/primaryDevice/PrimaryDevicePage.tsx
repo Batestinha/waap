@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Popconfirm, Space, Typography } from '@m3/ui';
-import { ChevronRight, RefreshCw, Smartphone, Unplug } from 'lucide-react';
+import { ChevronRight, RefreshCw, ScanLine, Smartphone, Unplug } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useAccountContext } from '../../app/AccountContext';
 import { useOptionalPageData } from '../../app/hooks';
@@ -50,7 +50,7 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
   const runningUsers = device?.androidUsers.filter((user) => user.running).length ?? 0;
   const deviceState = !device ? 'Device status unknown' : !device.reachable ? 'Device offline' : device.booted ? 'Device running' : 'Device starting';
   return <div className="m-page primary-device-page">
-    <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload }]} />
+    <PageActions secondary={[{ id: 'refresh', label: 'Refresh status', icon: <RefreshCw size={17} />, run: props.reload }]} />
     <Space wrap>
         <StatusLabel tone={!device || !device.reachable ? 'critical' : device.booted ? activityTone(status.activity?.kind ?? 'idle') : 'warning'}>
           {deviceState}
@@ -114,8 +114,8 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
     actions={<Popconfirm title="Check the primary device?"
       description={<div className="primary-device-confirm">The device opens each WhatsApp app to read which account it holds. This takes a minute or two; anyone using Primary moves to Linked device meanwhile.</div>}
       okText="Check" onConfirm={() => void startCheck()} disabled={checking || Boolean(props.status.job)}>
-      <Button icon={<RefreshCw size={15} />} loading={starting || checking} disabled={checking || Boolean(props.status.job)}>
-        {checking ? 'Checking the device' : 'Check the device'}
+      <Button icon={<ScanLine size={15} />} loading={starting || checking} disabled={checking || Boolean(props.status.job)}>
+        {checking ? 'Scanning accounts' : 'Scan device accounts'}
       </Button>
     </Popconfirm>}>
     {check?.state === 'failed' ? <Alert type="error" showIcon message="The device check did not finish" description={check.error} /> : null}
@@ -124,7 +124,7 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
       slots={props.slots.filter(slot => slot.androidUser === user)}
       oneAccountPerApp={props.status.placement?.appSharing === 'never'} />)
       : <EmptyState compact icon={<Unplug size={22} />} title="No accounts read yet"
-      description="Check the device to read which accounts its WhatsApp apps hold." />}
+      description="Scan the device to read which accounts its WhatsApp apps hold." />}
   </Section>;
 }
 

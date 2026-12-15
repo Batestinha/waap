@@ -5,7 +5,7 @@ import { ProfileUsagePanel, useProfileUsage } from './ProfileUsagePanel';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, DirectoryItem, Drawer, Empty, Form, Input, InputNumber, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
 import type { DataNode } from '@m3/ui';
 import { Copy, Eye, Pencil, Play, Plus, Puzzle, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
@@ -113,15 +113,9 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           </>}
           detail={selectedScope.id ? <>
             <DetailHeader
-              onBack={phone ? () => setSelectedScopeId(null) : undefined}
-              backLabel="Back to Bot Profiles"
               leading={<span className="profile-avatar" aria-hidden="true">{profileInitials(stringValue(selectedScope.name, 'Bot Profile'))}</span>}
               title={stringValue(selectedScope.name) || 'Bot Profile'}
               subtitle={selectedScopeKind === 'GLOBAL' ? 'Account defaults' : profileSentence(selectedScope)}
-              actions={!desktop && <Space size={4} wrap>
-                <Button icon={<Pencil size={15} />} disabled={!selectedScopeIsRenamable} onClick={() => setScopeActionDrawer('rename')} aria-label="Rename"><span className="m-label">Rename</span></Button>
-                <Button icon={<Copy size={15} />} disabled={selectedScopeKind === 'GLOBAL'} onClick={() => setScopeActionDrawer('duplicate')} aria-label="Duplicate"><span className="m-label">Duplicate</span></Button>
-              </Space>}
             />
             <DetailBody>
               <AsyncBoundary state={scopeDetail}>
@@ -601,6 +595,21 @@ export function ScopeDetail(props: {
     setActiveDrawer(linkedTab);
   }, [scopeId, linkedTab]);
 
+  const sections = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = sections.current?.querySelector<HTMLElement>('[role="tablist"]');
+    if (!list) return;
+    const reveal = () => {
+      const current = list.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+      if (!current) return;
+      const bounds = list.getBoundingClientRect();
+      list.scrollLeft += Math.min(0, current.left - bounds.left) + Math.max(0, current.right - bounds.right);
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [activeDrawer]);
   const desktopBreeze = Boolean(useHeaderSlot('status'));
   const isGlobal = stringValue(props.scope.kind) === 'GLOBAL';
 
@@ -633,7 +642,7 @@ export function ScopeDetail(props: {
       <PageViewSelector label="Bot Profile settings" options={panels.map(panel => ({ value: panel.key, label: panel.label }))}
         value={activeDrawer} onChange={selectPanel} />
       {panels.find(panel => panel.key === activeDrawer)?.children}
-    </> : <Tabs className="profile-sections" activeKey={activeDrawer} onChange={selectPanel} items={panels} />}
+    </> : <div ref={sections} className="profile-section-frame"><Tabs className="profile-sections" activeKey={activeDrawer} onChange={selectPanel} items={panels} /></div>}
   </Space>;
 }
 
@@ -666,6 +675,7 @@ function ScopePluginPanel(props: {
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
   scope: JsonRecord; pluginStore: JsonRecord; runtimeBindingId: string }): ReactElement {
   const [query, setQuery] = useState('');
+  const phone = useIsPhone();
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const scopeId = stringValue(props.scope.id);
@@ -695,9 +705,11 @@ function ScopePluginPanel(props: {
           const pluginName = stringValue(plugin.name ?? pluginId, 'Plugin');
           const instance = instances.find((candidate) => stringValue(candidate.pluginId) === pluginId);
           const enabled = instance?.enabled === true;
+          const settingsUrl = pluginId && scopeId && props.settingsPaths.includes(pluginSettingsPath(pluginId))
+            ? withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId }) : undefined;
           const quotaRows = pluginQuotaRows(props.scope, pluginId);
           return (
-            <EntityRow key={pluginId || index} className="scope-plugin-row"
+            <EntityRow key={pluginId || index} className="scope-plugin-row" to={phone ? settingsUrl : undefined}
               leading={<span className={enabled ? 'profile-plugin-icon is-on' : 'profile-plugin-icon'} aria-hidden="true"><Puzzle size={17} /></span>}
               title={pluginName}
               subtitle={stringValue(plugin.description, 'Settings and tools for this Bot Profile.')}
@@ -706,9 +718,9 @@ function ScopePluginPanel(props: {
                 {pluginId && scopeId && !plugin.removalPending && <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId}
                   pluginName={pluginName} profileName={stringValue(props.scope.name, 'this profile')}
                   active={enabled} runAction={props.runAction} />}
-                {props.settingsPaths.includes(pluginSettingsPath(pluginId)) && <Button size="small" type="text" icon={<Settings size={16} />} disabled={!pluginId || !scopeId}
+                {!phone && props.settingsPaths.includes(pluginSettingsPath(pluginId)) && <Button size="small" type="text" icon={<Settings size={16} />} disabled={!pluginId || !scopeId}
                   aria-label={`${pluginName} settings`} title="Settings"
-                  href={withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId })} />}
+                  href={settingsUrl} />}
               </Space>}
             />
           );

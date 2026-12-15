@@ -108,8 +108,8 @@ async function run(browser,width,lang){
   const checkCommunity = process.env.COMMUNITY_REFRESH === '1';
   const communityChatId = 'community@g.us';
   const communityLivePath = 'api/v1/groups/' + encodeURIComponent(communityChatId) + '/live';
-  if (checkCommunity) {
-    manifest.modules[0].pages.find(page => page.id === 'chat-archive').refreshIntervalMs = 400;
+  if (checkCommunity || process.env.SECTION_LAYOUT) {
+    if(checkCommunity) manifest.modules[0].pages.find(page => page.id === 'chat-archive').refreshIntervalMs = 400;
     const inbox = fixtures['crew.inbox'].result;
     const example = inbox.items.find(item => item.type === 'chat' && item.chat.id === 'club@g.us').chat;
     if (!inbox.items.some(item => item.type === 'community')) {
@@ -208,6 +208,134 @@ async function run(browser,width,lang){
     return text;
   };
   const cancel=async()=>{await page.keyboard.press('Escape');await wait(400)};
+  if (process.env.SECTION_LAYOUT) {
+    const mobile = width < 600;
+    const available = manifest.modules[0].pages;
+    const source = available.find(p=>p.id==='operator-overview');
+    if (!available.some(p=>p.id==='sample-5')) for(let n=5;n<=7;n++) {
+      available.push({...source,id:'sample-'+n,path:'/sample-'+n,navLabel:'Report '+n,order:100+n});
+    }
+    const root = fixtures['crew.inbox'].result.items.find(item=>item.type==='community').community.root;
+    root.bots = root.bots.map(bot=>({...bot,present:true}));
+
+    if (mobile) await page.setViewport({ width, height: 800, isMobile: true, hasTouch: true });
+    fixtures.list[0].name = 'Topo & Maré community profile';
+    fixtures.detail = { ...fixtures.detail, ...fixtures.list[0] };
+    fixtures.installed = { plugins: Array.from({length:9}, (_,i) => ({
+      installed: true, pluginId: 'sample'+i, name: 'Address Book Synchronization '+i,
+      description: 'Keep the list of members synchronized with a shared directory and distribute updates to all operators and assistants.'
+    })) };
+    manifest.modules[1].pages[0].path = '/bot/plugins/sample0/settings';
+    Object.assign(fixtures['whatsapp-accounts-providers'].accounts[0], {
+      displayName:'Very long community support and requests profile', formattedPhoneNumber:'+351 912 345 678 901'
+    });
+    fixtures['cloud-binding'] = {};
+    const bar = '[data-ui="workspace-mobile-bar"]';
+    const drawer = '[aria-label="Open workspaces"]';
+    const press = async selector => {
+      await page.waitForSelector(selector,{visible:true,timeout:3000});
+      if (mobile) await page.tap(selector);
+      else await page.click(selector,{delay:55});
+      await wait(240);
+    };
+    for (const skin of ['m3','breeze','adwaita']) {
+      fixtures.appearance = { phone:{skin,theme:'light'}, desktop:{skin,theme:'light',density:'compact'} };
+      await page.goto('http://test.invalid/settings/bot-profiles?scopeId=club&runtimeBindingId=b0');
+      await page.waitForSelector('.scope-plugin-list [role="switch"]',{visible:true,timeout:5500});
+      const audit = async name => {
+        await shot(skin+'-'+name);
+        const issues = await page.evaluate(mobile => {
+          const issues = [];
+          const fab = document.querySelector('[data-ui="page-fab"]')?.getBoundingClientRect();
+          for (const node of document.querySelectorAll('button,a[href],input:not([type=hidden]),[role=switch],[role=tab],[role=menuitem],summary')) {
+            const b = node.getBoundingClientRect();
+            if (b.width<2 || b.height<2 || b.top<0 || b.bottom>innerHeight || b.left>=innerWidth || b.right<=0 || node.closest('[inert]')) continue;
+            const label = node.getAttribute('aria-label') || node.innerText || node.getAttribute('placeholder') || node.className;
+            if (mobile && (b.width<43.95 || b.height<43.95)) issues.push([label,b.width,b.height]);
+            const pane = node.closest('[data-workspace-area=body]')?.getBoundingClientRect();
+            if (fab && pane && pane.bottom>fab.top && !node.matches('[data-ui=page-fab]') && b.right>fab.left && b.bottom>fab.top && b.top<fab.bottom && b.left<fab.right) issues.push(['FAB',label]);
+          }
+          return issues;
+        },mobile);
+        assert.deepEqual(issues, [],skin+' '+name+' '+JSON.stringify(issues));
+      };
+      const sections = async labels => {
+        const actual = await page.$$eval(bar+' .workspace-destination-label', nodes=>nodes.map(el=>el.textContent.toLowerCase()));
+        assert.deepEqual(actual, mobile ? labels : []);
+      };
+      await audit('profiles');
+      assert(await page.evaluate(()=>document.querySelector('meta[name=theme-color]').content===getComputedStyle(document.documentElement).backgroundColor));
+      await sections(['roster','bot profiles']);
+      assert.equal(!!await page.$('[data-ui=page-fab]'),mobile && skin==='m3');
+      if (mobile) {
+        assert.equal(await page.$$eval('[data-keyboard-back]',nodes=>nodes.length),1);
+        assert(await page.$('.scope-plugin-list a[href*="/sample0/settings"]'));
+        assert(!await page.$('.scope-plugin-list [title=Settings]'));
+        await press('.page-overflow');
+        await audit('overflow');
+        assert.match(await page.$eval('.operator-overflow',el=>el.innerText),/Rename[\s\S]*Duplicate/i);
+        await cancel();
+        await page.$eval('.profile-sections [role=tab]:last-child',el=>el.click());
+        await wait();
+        assert(await page.$eval('.profile-sections [aria-selected=true]',el=>{
+          const b=el.getBoundingClientRect();
+          return b.left>=0 && b.right<=innerWidth;
+        }));
+      } else {
+        for(const label of ['Rename','Duplicate']) assert(await page.$('button[aria-label="'+label+'"][title="'+label+'"]'));
+        assert(await page.$('.scope-plugin-list [title=Settings]'));
+      }
+      await go('/whatsapp-accounts-providers');
+      await audit('accounts');
+      await sections(['accounts','device pool']);
+      assert(await page.$$eval('.account-directory .m-row',rows=>rows.length && rows.every(row=>
+        row.querySelector('.m-row-subtitle').getBoundingClientRect().right<=row.querySelector('.m-row-trailing').getBoundingClientRect().left)));
+      await press('.account-directory a');
+      await audit('account-detail');
+      assert.equal(await page.$$eval('.m-panel-tabs .m-panel-tab-label',nodes=>nodes.filter(n=>n.offsetWidth).length),3);
+      await go('/chats?inbox=list');
+      await audit('chats');
+      await sections([]);
+      await press('.chat-list-toolbar button[aria-haspopup]');
+      await page.waitForSelector('[data-ui=dropdown-item]',{visible:true,timeout:2000});
+      await press('[data-ui=dropdown-item]:nth-child(2)');
+      await audit('sorted');
+      await press('[aria-label="New chat"]');
+      await page.waitForSelector('[aria-label="Search people and groups"]',{visible:true,timeout:2000});
+      await audit('new-chat');
+      await cancel();
+      if(mobile){
+        await press(drawer);
+        await audit('drawer');
+        assert.match(await page.$eval('.operator-mobile-nav',el=>el.innerText),/Bots/i);
+        await cancel();
+      }
+      await go('/crews?tab=move&unitId=club');
+      await audit('transfer');
+      await press('[data-ui=select] button[aria-hidden=true]');
+      await page.waitForSelector('[data-ui=select-option]',{visible:true,timeout:2000});
+      await press('[data-ui=select-option]');
+      await go('/primary-device');
+      await audit('device-pool');
+      if (mobile) {
+        await go('/operator-notifications');
+        await press(bar+' button[aria-haspopup]');
+        await audit('more-sections');
+        assert(await page.$('[data-ui=workspace-page-menu] a[href*="sample-7"]'));
+        await cancel();
+      } else {
+        await go('/chats?chatId=community%40g.us');
+        await audit('community');
+        if(skin==='breeze') {
+          const colors = await page.$$eval('.chat-row.selected .chat-row-bot',nodes=>nodes.map(el=>[getComputedStyle(el).color,getComputedStyle(el).backgroundColor]));
+          assert.deepEqual(colors,[['rgb(21, 43, 66)','rgb(255, 255, 255)'],['rgb(21, 43, 66)','rgb(255, 255, 255)']]);
+        }
+      }
+    }
+    await browserContext.close();
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if (process.env.CHAT_LAYOUT) {
     for (const skin of ['m3', 'breeze', 'adwaita']) {
       fixtures.appearance = { phone: { skin, theme: 'light' }, desktop: { skin, theme: 'light', density: 'compact' } };

@@ -2,14 +2,14 @@
  * Phones (USER 12-14 review): content first. One-row app bar, a compact crew control, chat rows that show only what
  * matters (name, last message, time, exceptional state), community nesting by indentation instead of tree lines.
  * Material: M3 search bar, filter chips, 48 px targets, a floating action button for "new".
- * Breeze: Kirigami - frameless full-width list, a search field, frequent actions in a bottom tool bar.
+ * Breeze: Kirigami - frameless full-width list, a search field, page actions in the header.
  */
 @media (max-width: 760px) {
   /* The kit clears the navigation bar. Leave room for the floating action above it, too. */
   :root[data-skin="m3"]:has([data-ui="page-fab"]) [data-ui="toasts"] {
     bottom: calc(132px + env(safe-area-inset-bottom));
   }
-  [data-ui="select"] button[role="combobox"] { min-height: 24px; }
+  [data-ui="select"] button[role="combobox"] { min-height: 44px; }
   [data-skin="breeze"] [data-ui="collapse-header"] { margin-inline: 0; }
   /* App bar: one row; the title only (the workspace and the description live in the drawer and on the page). */
   .operator-header { flex-wrap: nowrap !important; align-items: center !important; min-height: 56px; padding: 4px 4px 4px 4px !important; gap: 4px !important; }
