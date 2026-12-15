@@ -2,13 +2,15 @@ import type { ReactElement } from 'react';
 import { installedPluginsPath as PLUGINS_PATH } from '../../../../pluginNavigation';
 import { PluginRuntimeActivationPanel } from '../plugins/PluginsPage';
 import type { PluginStoreResponse } from '../../types';
-import { Button, Collapse, SkinLabel, Typography } from '@m3/ui';
+import { Button, Collapse, SkinLabel, Space, Typography } from '@m3/ui';
+import { useNavigate } from 'react-router-dom';
 import { Activity, AlertTriangle, Bell, Database, Puzzle, RefreshCw, Server, Smartphone, Unplug } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { PageActions } from '../../components/PageActions';
 import { OperatorConsoleActions } from '../../components/OperatorConsoleActions';
-import { EmptyState, EntityRow, RowIcon, Section, StatusLabel, TechnicalDetails, Toolbar, formatWhen, toneForSeverity, type Tone } from '../../components/modern';
+import { EmptyState, EntityRow, RowIcon, Section, StatusLabel, TechnicalDetails, formatWhen, toneForSeverity, type Tone } from '../../components/modern';
 import type {
   OperatorConsoleOverviewAction,
   OperatorConsoleOverviewRuntime,
@@ -50,24 +52,22 @@ function overallLabel(status: OperatorConsoleOverviewState['overallStatus']): st
 
 function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & { data: OperatorConsoleOverviewState; reload: () => void }): ReactElement {
   const { data } = props;
+  const navigate = useNavigate();
   const summary = data.summary;
   const database = data.health.database;
   const bridge = data.health.runtimeBridge;
   return (
     <div className="m-page diagnostics-page">
-      <Toolbar
-        start={<>
-          <StatusLabel tone={overallTone(data.overallStatus)}>{overallLabel(data.overallStatus)}</StatusLabel>
-          <Typography.Text type="secondary">Checked {formatWhen(data.generatedAt)}</Typography.Text>
-        </>}
-        end={<>
-          <Button icon={<Bell size={15} />} href={ATTENTION_PATH}>
-            <span className="m-label">Attention</span>{data.incidents.length ? ` (${data.incidents.length})` : ''}
-          </Button>
-          <Button icon={<Activity size={15} />} href={ACTIVITY_PATH} aria-label="Activity"><span className="m-label">Activity</span></Button>
-          <Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />
-        </>}
-      />
+      <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload }]}
+        menu={[
+          { key: 'attention', label: data.incidents.length ? `Attention (${data.incidents.length})` : 'Attention',
+            icon: <Bell size={16} />, onClick: () => navigate(ATTENTION_PATH) },
+          { key: 'activity', label: 'Activity', icon: <Activity size={16} />, onClick: () => navigate(ACTIVITY_PATH) },
+        ]} />
+      <Space wrap>
+        <StatusLabel tone={overallTone(data.overallStatus)}>{overallLabel(data.overallStatus)}</StatusLabel>
+        <Typography.Text type="secondary">Checked {formatWhen(data.generatedAt)}</Typography.Text>
+      </Space>
       {data.incidents.some(incident => incident.severity !== 'info') ? <Section title="Needs attention" flush>
         <div className="m-list diagnostics-list">
           {data.incidents.filter(incident => incident.severity !== 'info').map(incident =>

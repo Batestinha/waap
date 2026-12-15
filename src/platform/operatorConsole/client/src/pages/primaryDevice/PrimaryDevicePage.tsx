@@ -1,15 +1,16 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Popconfirm, Typography } from '@m3/ui';
+import { Alert, App, Button, Popconfirm, Space, Typography } from '@m3/ui';
 import { ChevronRight, RefreshCw, Smartphone, Unplug } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useAccountContext } from '../../app/AccountContext';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
+import { PageActions } from '../../components/PageActions';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { AccountAvatar } from '../../components/AccountAvatar';
 import {
-  EmptyState, EntityRow, FactList, Section, StatusLabel, Toolbar, formatWhen
+  EmptyState, EntityRow, FactList, Section, StatusLabel, formatWhen
 } from '../../components/modern';
 import { OnboardingJobPanel } from '../sessions/PrimaryDeviceConnect';
 import { PlacementSection } from './PlacementSection';
@@ -49,16 +50,14 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
   const runningUsers = device?.androidUsers.filter((user) => user.running).length ?? 0;
   const deviceState = !device ? 'Device status unknown' : !device.reachable ? 'Device offline' : device.booted ? 'Device running' : 'Device starting';
   return <div className="m-page primary-device-page">
-    <Toolbar
-      start={<>
+    <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload }]} />
+    <Space wrap>
         <StatusLabel tone={!device || !device.reachable ? 'critical' : device.booted ? activityTone(status.activity?.kind ?? 'idle') : 'warning'}>
           {deviceState}
         </StatusLabel>
         {status.activity?.text && status.activity.kind !== 'idle' ? <Typography.Text>{status.activity.text}</Typography.Text> : null}
         {device ? <Typography.Text type="secondary">{runningUsers} of {device.androidUsers.length} Android users running</Typography.Text> : null}
-      </>}
-      end={<Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />}
-    />
+    </Space>
     {status.problem ? <Alert type="error" showIcon message={status.problem} /> : null}
     <RunningJob status={status} reload={props.reload} />
     <SlotsSection status={status} slots={slots} reload={props.reload} />

@@ -4,12 +4,13 @@ import { redactAuditValue } from '../../../../../audit/redaction';
 import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Segmented, Select, Skeleton, SkinLabel, Typography } from '@m3/ui';
-import { AlertTriangle, Bot, History, MessageSquare, Puzzle, RefreshCw, Settings, Smartphone } from 'lucide-react';
+import { Alert, Button, DirectoryToolGroup, Dropdown, Modal, Segmented, Select, Skeleton, SkinLabel, Typography, useSkin } from '@m3/ui';
+import { AlertTriangle, Bot, Ellipsis, History, MessageSquare, Puzzle, RefreshCw, Settings, SlidersHorizontal, Smartphone } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';
 import { asRecord, stringValue } from '../../components/value';
-import { EmptyState, FilterBar, RowIcon, StatusLabel, TechnicalDetails, Timeline, Toolbar, dayLabel, formatWhen, type Tone } from '../../components/modern';
+import { PageSearch } from '../../components/PageSearch';
+import { EmptyState, RowIcon, StatusLabel, TechnicalDetails, Timeline, dayLabel, formatWhen, type Tone } from '../../components/modern';
 
 /** One audit row as `audit.recent` returns it (dates arrive as ISO strings). */
 export interface ActivityEvent {
@@ -186,7 +187,9 @@ async function loadActivity(view: View): Promise<ActivityEvent[]> {
 }
 
 export function ActivityPage(props: RoutedPageProps): ReactElement {
-  const [params, setParams] = useSearchParams();
+  const { skin } = useSkin();
+  const [personOpen, setPersonOpen] = useState(false);
+  const [params] = useSearchParams();
   const operationId = params.get('operationId');
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const [view, setView] = useState<View>('console');
@@ -248,30 +251,43 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
     }
     return [...byDay.entries()].map(([label, items]) => ({ label, items }));
   }, [visible]);
+  const views: Array<{ value: View; label: string }> = [
+    { value: 'console', label: 'Console changes' },
+    { value: 'bot', label: 'Everything' },
+    { value: 'problems', label: 'Problems' },
+  ];
+  const changeView = (value: View) => {
+    if (value === view) return;
+    setRows(null); setActor(undefined); setView(value);
+  };
+  const clearFilters = () => { setQuery(''); setActor(undefined); };
   if (operationId && runtimeBindingId) return <div className="m-page m-page-narrow activity-page">
-    <Button onClick={() => {
-      const next = new URLSearchParams(params); next.delete('operationId'); setParams(next);
-    }}>Back to Activity</Button>
     <NativeOperationStatus key={`${runtimeBindingId}:${operationId}`} runtimeBindingId={runtimeBindingId} operationId={operationId} />
   </div>;
   return <div className="m-page m-page-narrow activity-page">
-    <Toolbar
-      start={<Segmented value={view} onChange={value => { setRows(null); setActor(undefined); setView(value as View); }} options={[
-        { value: 'console', label: 'Console changes' },
-        { value: 'bot', label: 'Everything' },
-        { value: 'problems', label: 'Problems' }
-      ]} />}
-      end={<Button icon={<RefreshCw size={15} />} aria-label="Refresh" onClick={() => setRefresh(value => value + 1)} />}
-    />
-    <FilterBar query={query} onQuery={setQuery} placeholder="Search activity"
-      activeMore={actor ? 1 : 0}
-      more={<Select allowClear showSearch value={actor} onChange={setActor} placeholder="Anyone" aria-label="Person" options={actors.map(value => ({ value, label: value }))} />} />
-    {groups.length > 0 && (query.trim() || actor) && <Button onClick={() => { setQuery(''); setActor(undefined); }}>Clear filters</Button>}
+    <PageSearch query={query} onQuery={setQuery} label="Search activity"
+      actions={<>
+        <Button type="text" icon={<RefreshCw size={17} />} aria-label="Refresh" onClick={() => setRefresh(value => value + 1)} />
+        {skin === 'breeze' ? <Dropdown trigger={['click']} menu={{ items: [
+          ...views.map(option => ({ key: option.value, label: option.label, onClick: () => changeView(option.value) })),
+          { key: 'person', label: actor ? `Person · ${actor}` : 'Filter by person', onClick: () => setPersonOpen(true) },
+          ...(query.trim() || actor ? [{ key: 'clear', label: 'Clear filters', onClick: clearFilters }] : []),
+        ] }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Activity options" /></Dropdown>
+          : <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={actor ? `Filter by person: ${actor}` : 'Filter by person'} onClick={() => setPersonOpen(true)} />}
+      </>}
+      controls={skin === 'm3' && <DirectoryToolGroup label="Activity filters">
+        <Segmented value={view} onChange={changeView} options={views} />
+        {actor && <Button size="small" onClick={() => setActor(undefined)} aria-label={`Clear person filter: ${actor}`}>{actor} ×</Button>}
+      </DirectoryToolGroup>} />
+    {personOpen && <Modal title="Filter activity by person" open footer={null} onCancel={() => setPersonOpen(false)}>
+      <Select allowClear showSearch value={actor} onChange={value => { setActor(value); setPersonOpen(false); }} placeholder="Anyone"
+        aria-label="Person" options={actors.map(value => ({ value, label: value }))} />
+    </Modal>}
     {error ? <Alert type="error" showIcon message="Activity could not be loaded" description={error} /> : null}
     {rows === null ? <Skeleton active paragraph={{ rows: 8 }} />
       : error ? null
       : groups.length ? <Timeline groups={groups} />
-      : query.trim() || actor ? <EmptyState title="No matching activity" action={<Button onClick={() => { setQuery(''); setActor(undefined); }}>Clear filters</Button>} />
+      : query.trim() || actor ? <EmptyState title="No matching activity" action={<Button onClick={clearFilters}>Clear filters</Button>} />
       : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: Bot Profiles, plugins, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
     {rows?.length ? <Typography.Text type="secondary" className="activity-footnote">
       {view === 'console' ? `Showing the latest ${Math.min(rows.length, ALL_LIMIT)} console changes.` : `Showing the latest ${rows.length} events${view === 'problems' ? ' that went wrong' : ''}.`}

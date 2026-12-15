@@ -1,11 +1,12 @@
 import { MetricGrid, MetricTile } from '../../components/modern';
-import type { ReactElement } from 'react';
-import { Alert, Button, Card, Col, Empty, List, Row, Segmented, Select, Space, Typography } from '@m3/ui';
-import { RefreshCw } from 'lucide-react';
+import { useState, type ReactElement } from 'react';
+import { Alert, Button, Card, Col, Dropdown, Empty, List, Modal, Row, Select, Typography } from '@m3/ui';
+import { ChevronDown, RefreshCw } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { PageChrome } from '../../components/PageSearch';
 import type { StatisticsReport } from '../../../../../statistics/contracts';
 
 const ranges = ['24h','7d','30d','90d'];
@@ -41,6 +42,7 @@ function Trend({report, metric, label, hourly}: {
 
 export function StatisticsPage(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
+  const [scopeOpen, setScopeOpen] = useState(false);
   const bots = props.runtimeContext.state?.bots ?? [];
   const binding = params.get('statsAccount') || props.runtimeContext.selectedRuntimeBindingId;
   const view = params.get('statsView') ?? (!binding && props.canAggregate ? 'all' : 'account');
@@ -57,9 +59,24 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
     for (const [k,v] of Object.entries(values)) { if (v) next.set(k,v); else next.delete(k); }
     setParams(next);
   }
-  if (!path) return <Empty description="Choose a linked account to view statistics." />;
   return <div className="statistics-page">
-    <Space wrap>
+    <PageChrome actions={<>
+      <Dropdown trigger={['click']} menu={{ items: [
+        { key: 'scope', label: 'Statistics scope', onClick: () => setScopeOpen(true) },
+        { key: 'traffic', label: 'Traffic', children: classes.map(option => ({
+          key: option.value, label: option.label, onClick: () => filter({ traffic: option.value }),
+        })) },
+        { key: 'range', label: 'Time range', children: ranges.map(option => ({
+          key: option, label: option, onClick: () => filter({ range: option }),
+        })) },
+      ] }}>
+        <Button type="text" size="small" icon={<ChevronDown size={16} />} aria-label="Statistics filters">
+          {classes.find(option => option.value === traffic)?.label} · {range}
+        </Button>
+      </Dropdown>
+      <Button type="text" aria-label="Refresh statistics" icon={<RefreshCw size={17} />} onClick={state.reload} disabled={!path} />
+    </>} />
+    {scopeOpen && <Modal title="Statistics scope" open footer={null} onCancel={() => setScopeOpen(false)}>
       <Select showSearch optionFilterProp="label" aria-label="Statistics scope" value={view === 'crew' ? 'crew/' + crew : view === 'account' ? 'account/' + binding : view}
         options={[...bots.map(bot => ({ value: 'account/' + bot.runtimeBindingId, label: bot.whatsAppAccountDisplayName || bot.label })),
           ...(props.canAggregate ? [...(state.data?.crews ?? []).map(c => ({ value: 'crew/' + c.id, label: c.label + ' · Crew' })),
@@ -68,13 +85,11 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
           const slash = value.indexOf('/');
           const kind = slash < 0 ? value : value.slice(0, slash);
           const id = value.slice(slash + 1);
+          setScopeOpen(false);
           filter({ statsView: kind, statsAccount: kind === 'account' ? id : '', crew: kind === 'crew' ? id : '' });
         }} />
-      <Segmented aria-label="Traffic" options={classes} value={traffic} onChange={v=>filter({traffic:String(v)})} />
-      <Segmented aria-label="Time range" options={ranges} value={range} onChange={v=>filter({range:String(v)})} />
-      <Button aria-label="Refresh statistics" icon={<RefreshCw size={16}/>} onClick={state.reload}/>
-    </Space>
-    <AsyncBoundary state={state}>{report=>{
+    </Modal>}
+    {!path ? <Empty description="Choose a linked account to view statistics." /> :     <AsyncBoundary state={state}>{report=>{
       const t=report.totals;
       const operations = [
         ['Recorded messages',t.messages ?? 0], ['Outbox sends',t.sent ?? 0],
@@ -98,6 +113,6 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
         <Card title="Command outcomes"><List dataSource={report.commands} locale={{emptyText:'No commands in this period'}}
             renderItem={c=><List.Item><span>{c.name} · {c.outcome}</span><strong>{number.format(c.count)}</strong></List.Item>}/></Card>
       </>;
-    }}</AsyncBoundary>
+    }}</AsyncBoundary>}
   </div>;
 }
