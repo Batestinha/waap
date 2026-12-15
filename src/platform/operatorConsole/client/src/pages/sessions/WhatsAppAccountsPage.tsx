@@ -14,7 +14,7 @@ import { navIcon } from '../../components/NavigationIcon';
 import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdentity, accountReadiness, linkedConnectionDescription, type WhatsAppAccountGroup } from './accountModel';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Button, Collapse, Drawer, Dropdown, Empty, Input, ListDetail, Segmented, Space, Typography, useSkin } from '@m3/ui';
+import { App, Alert, Button, Collapse, Drawer, Dropdown, Empty, Input, ListDetail, Segmented, Space, Typography, useMediaQuery, useSkin } from '@m3/ui';
 import { ChevronDown, Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
@@ -124,6 +124,7 @@ function AccountDetail(props: {
     ? '/api/v1/scopes/list?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId }) : null, props.routed.refreshKey, props.routed.onAuthLost);
   const toolProfiles = accountProfiles.data?.filter(profile => profile.kind !== 'GLOBAL') ?? [];
   const activeProfile = toolProfiles.find(profile => profile.id === params.get('toolProfile'))?.id;
+  const mobileHeader = useMediaQuery('(max-width: 991px)');
   const compactDevices = useIsPhone() && skin !== 'breeze';
   const devices = [
     { value: 'bot', label: compactDevices ? 'Bot' : 'Bot connection' },
@@ -135,8 +136,8 @@ function AccountDetail(props: {
   };
   const accountPath = lifecycleDestination(props.routed.page.path, props.account);
   return <>
-    <DetailHeader
-      onBack={accountHome ? props.onBack : () => navigate(accountPath)}
+    <DetailHeader visibleTabs
+      onBack={mobileHeader ? undefined : accountHome ? props.onBack : () => navigate(accountPath)}
       backLabel={accountHome ? "Back to accounts" : props.account.displayLabel + " · Account overview"}
       leading={<AccountAvatar name={props.account.displayLabel} src={props.account.profilePictureUrl} size={40} />}
       title={props.account.displayLabel}

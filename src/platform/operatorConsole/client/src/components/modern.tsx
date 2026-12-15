@@ -216,6 +216,7 @@ export function DetailHeader(props: {
   subtitle?: ReactNode;
   onBack?: (() => void) | undefined;
   backLabel?: string | undefined;
+  visibleTabs?: boolean;
   tabs?: PanelTab[] | undefined;
   activeTab?: string | undefined;
   onTab?: ((id: string) => void) | undefined;
@@ -229,11 +230,11 @@ export function DetailHeader(props: {
       <Typography.Text strong ellipsis>{props.title}</Typography.Text>
       {props.subtitle ? <span className="m-detail-subtitle">{props.subtitle}</span> : null}
     </div>
-    {props.tabs?.length ? skin === 'breeze' ? <Dropdown trigger={['click']} menu={{ items: props.tabs.map(tab => ({
+    {props.tabs?.length ? skin === 'breeze' && !props.visibleTabs ? <Dropdown trigger={['click']} menu={{ items: props.tabs.map(tab => ({
       key: tab.id, label: tab.label, icon: tab.icon, onClick: () => props.onTab?.(tab.id),
     })) }}>
       <Button type="text" icon={<ChevronDown size={16} />} aria-label="Panels"><SkinLabel>{props.tabs.find(tab => tab.id === props.activeTab)?.label}</SkinLabel></Button>
-    </Dropdown> : <nav className="m-panel-tabs" aria-label="Panels">
+    </Dropdown> : <nav className="m-panel-tabs" data-visible-tabs={props.visibleTabs} aria-label="Panels">
       {props.tabs.map(tab => <Tooltip key={tab.id} title={tab.label} className="m-panel-tab-tip">
         <Button type={tab.id === props.activeTab ? 'primary' : 'text'} icon={tab.icon} aria-label={tab.label} aria-pressed={tab.id === props.activeTab} onClick={() => props.onTab?.(tab.id)}>
           <span className="m-panel-tab-label">{tab.label}</span>{tab.badge ? <Badge count={tab.badge} size="small" className="m-panel-tab-badge" /> : null}
