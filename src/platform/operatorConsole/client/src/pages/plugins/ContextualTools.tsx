@@ -131,11 +131,12 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
   const locations = asArray(options?.chatLocations).map(asRecord);
   const location = locations.find(slot => asArray(slot.targets).includes(target)
     && (!params.get('panel') || asArray(slot.controlIds).includes(params.get('panel'))));
-  if (active && location && chats && target !== 'person') {
+  if (active && location && chats && target !== 'person' && !(location.placement === 'requests' && target === 'community')) {
     const placement = stringValue(location.placement);
     const info = placement === 'requests' ? 'members' : placement === 'media' && target === 'group' ? 'chat-settings' : placement;
     return <Navigate replace to={withQueryParams(chats.path, { as: runtimeBindingId, runtimeBindingId, chatId: targetId,
-      panel: 'settings', info, pluginSection: stringValue(location.title) })} />;
+      panel: 'settings', info, pluginSection: stringValue(location.title),
+      linkedPlugin: pluginId, linkedTool: stringValue(options?.toolId), linkedPlacement: placement })} />;
   }
   return <Space direction="vertical" className="full-width">
     {valid && <Space wrap>

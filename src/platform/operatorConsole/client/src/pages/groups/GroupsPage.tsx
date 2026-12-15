@@ -2,6 +2,7 @@ import { ChatPanelsContext, MemberPanels } from '../whatsapp/ChatPanels';
 import { failedOperationSteps, nativeControlOperationProgress, OperationResultSummary } from './NativeOperationResult';
 import { CrewChatBots } from './CrewChatBots';
 import { NativeOperationStatus } from './NativeOperationStatus';
+import { useLocation } from 'react-router-dom';
 import { GroupMembershipActivity } from './GroupMembershipActivity';
 import { GroupPhotoInput, NativeTargetPicker } from './nativeControlInputs';
 import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
@@ -700,6 +701,7 @@ function MembersTab(props: {
 }): ReactElement {
   const host = useContext(ChatPanelsContext);
   const [picked, setPicked] = useState('');
+  const requestsLinked = new URLSearchParams(useLocation().search).get('linkedPlacement') === 'requests';
   const participants = props.live?.participants ?? [];
   const needle = props.query.trim().toLocaleLowerCase();
   const memberTools = host?.panels.some(panel => panel.placement === 'member');
@@ -732,10 +734,10 @@ function MembersTab(props: {
         </CollectionPreview>
       ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.loading ? 'Loading members…' : needle ? 'No matching members' : 'WhatsApp did not send the member list'} />}
       {props.runtimeBindingId && props.live?.capabilities?.botIsMember === true && !props.group.communityMetadata?.isCommunity ? (
-        <GroupMembershipActivity runtimeBindingId={props.runtimeBindingId} chatId={props.group.chatId}
+        <GroupMembershipActivity requestsLinked={requestsLinked} runtimeBindingId={props.runtimeBindingId} chatId={props.group.chatId}
           canApprove={props.live.capabilities.canApproveMembers === true}
           contacts={props.live.contacts ?? []} />
-      ) : null}
+      ) : requestsLinked && !props.loading ? <Alert type="info" message="Join requests are unavailable for this group and account." /> : null}
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}

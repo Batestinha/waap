@@ -1,3 +1,4 @@
+import { useLinkedPanel } from '../whatsapp/useLinkedPanel';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { CollectionPreview } from '../../components/CollectionPreview';
 import { ChatPanelsContext } from '../whatsapp/ChatPanels';
@@ -13,6 +14,7 @@ export function GroupMembershipActivity(props: {
   runtimeBindingId: string;
   chatId: string;
   canApprove: boolean;
+  requestsLinked: boolean;
   contacts: { wid: string; displayName?: string }[];
 }) {
   const { modal } = App.useApp();
@@ -22,6 +24,9 @@ export function GroupMembershipActivity(props: {
   const host = useContext(ChatPanelsContext);
   const sources = host?.runtimeBindingId === props.runtimeBindingId && host.chatId === props.chatId
     ? host.panels.filter(slot => slot.placement === 'requests' && slot.contexts.length === 1) : [];
+  const available = props.canApprove || sources.length > 0;
+  const linked = props.requestsLinked && available;
+  const target = useLinkedPanel(linked ? props.chatId : null, '[data-ui="collapse-header"][aria-controls="collapse-requests"]');
   const [policies, setPolicies] = useState<PolicyRequest[]>([]);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -77,7 +82,8 @@ export function GroupMembershipActivity(props: {
 
   return <Space direction="vertical" className="full-width">
     {error ? <Alert type="error" showIcon message={error} /> : null}
-    <Collapse items={[
+    {props.requestsLinked && !available && <Alert type="info" message="Join requests are unavailable for this group and account." />}
+    <div ref={target}><Collapse key={linked ? 'requests' : 'local'} defaultActiveKey={linked ? ['requests'] : []} items={[
       { key: 'past', label: 'Past members', children: <>
         <Typography.Paragraph type="secondary">Departures and removals observed in the last 60 days</Typography.Paragraph>
         <Button loading={busy} onClick={() => void load('past-members')}>{past ? 'Refresh' : 'Load past members'}</Button>
@@ -87,7 +93,7 @@ export function GroupMembershipActivity(props: {
           <Typography.Text type="secondary">{row.reason === 'REMOVED' ? 'Removed' : row.reason === 'LEFT' ? 'Left' : 'Departed'} · {new Date(row.at).toLocaleString()}</Typography.Text>
         </div>)}</CollectionPreview>}
       </> },
-      ...(props.canApprove || sources.length ? [{ key: 'requests', label: 'Pending join requests',
+      ...(available ? [{ key: 'requests', label: 'Pending join requests',
         ...(sources.length ? { className: 'plugin-frame', extra: <span className="plugin-attributions">
           {[...new Set(sources.map(slot => slot.pluginName))].map(name => <PluginAttribution key={name} name={name} />)}
         </span> } : {}), children: <>
@@ -105,6 +111,6 @@ export function GroupMembershipActivity(props: {
             </Space>}
           </div>)}</CollectionPreview>
       </> }] : [])
-    ]} />
+    ]} /></div>
   </Space>;
 }

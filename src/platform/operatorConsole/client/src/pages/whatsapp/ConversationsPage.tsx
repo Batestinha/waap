@@ -184,7 +184,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     update({ chatId: id }, false, ['inbox', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit']);
   };
   const showList = () => setParams(inboxListSearch(params));
-  const selectPanel = (value: string) => update({ panel: value }, false, ['pluginSection', 'info']);
+  const selectPanel = (value: string) => update({ panel: value }, false, ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'info']);
   const [creatingConversation, setCreatingConversation] = useState(false);
   const newConversation = () => setCreatingConversation(true);
   const shareContact = (name: string, phone: string) => {
