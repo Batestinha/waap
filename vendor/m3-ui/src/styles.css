@@ -15,6 +15,7 @@
 @import "./workspace-navigation.css";
 @import "./preferences.css";
 @import "./list-detail.css";
+@import "./directory.css";
 
 :root {
   /* Type scale defaults (Material 3); a skin may override --ui-text-* (skins/breeze.css). */

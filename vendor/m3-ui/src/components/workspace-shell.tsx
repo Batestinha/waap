@@ -1,7 +1,7 @@
-import type { MouseEvent, ReactNode } from "react";
-import { Ellipsis } from "lucide-react";
+import { useState, type MouseEvent, type ReactNode } from "react";
+import { ChevronDown, Ellipsis } from "lucide-react";
 import { Layout } from "./layout.js";
-import { WorkspaceFeedback } from "./overlays.js";
+import { Drawer, WorkspaceFeedback } from "./overlays.js";
 import { useSkin } from "../skin.js";
 import { SkinLabel } from "../lib/title-case.js";
 
@@ -29,6 +29,24 @@ export function WorkspacePages({ destinations, label }: { destinations: readonly
   </nav>;
 }
 
+export function WorkspacePageMenu({ destinations, label }: { destinations: readonly WorkspaceDestination[]; label: string }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className="workspace-page-menu" aria-label={label}
+      aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      <ChevronDown size={18} aria-hidden="true" />
+    </button>
+    <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto" title={label} destroyOnClose>
+      <nav data-ui="workspace-page-menu" aria-label={label}>
+        {destinations.map(destination => <Destination key={destination.id} destination={{
+          ...destination,
+          onClick: event => { destination.onClick?.(event); setOpen(false); },
+        }} />)}
+      </nav>
+    </Drawer>
+  </>;
+}
+
 export function WorkspaceMobileBar({ destinations, label, moreLabel, moreOpen, allowMore, onMore }: {
   destinations: readonly WorkspaceDestination[];
   label: string;
@@ -50,7 +68,7 @@ export function WorkspaceMobileBar({ destinations, label, moreLabel, moreOpen, a
 }
 
 export function WorkspaceShell({
-  className, mobile, detail, header, navigation, pages, mobileNavigation, drawer, mobileActions, children,
+  className, mobile, detail, header, navigation, pages, chromePanel, mobileNavigation, drawer, mobileActions, children,
 }: {
   className?: string | undefined;
   mobile: boolean;
@@ -58,6 +76,7 @@ export function WorkspaceShell({
   header: ReactNode;
   navigation?: ReactNode;
   pages?: ReactNode;
+  chromePanel?: ReactNode;
   mobileNavigation?: ReactNode;
   drawer?: ReactNode;
   mobileActions?: ReactNode;
@@ -71,6 +90,7 @@ export function WorkspaceShell({
       {header}
       {breeze && <WorkspaceFeedback />}
       {!breeze && (!mobile || !detail) && pages}
+      {chromePanel}
       <Layout data-workspace-area="body">
         {breeze && !mobile && pages}
         {children}

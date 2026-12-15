@@ -1,0 +1,100 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, Ellipsis, Search } from "lucide-react";
+import { Button } from "./button.js";
+import { ListSearch } from "./list-detail.js";
+import { Drawer, Dropdown, useMediaQuery, type MenuItem } from "./overlays.js";
+import { useSkin } from "../skin.js";
+import { SkinLabel } from "../lib/title-case.js";
+
+export function DirectorySearchButton({ open, onClick, label = "Search" }: {
+  open: boolean; onClick: () => void; label?: string | undefined;
+}) {
+  const { skin } = useSkin();
+  return <Button data-ui="directory-search-trigger" type="text" icon={<Search size={20} />} aria-label={label}
+    aria-expanded={open} onClick={onClick}>{skin === "breeze" && label}</Button>;
+}
+
+export function DirectorySearch({ value, onChange, onClose, label }: {
+  value: string; onChange: (value: string) => void; onClose: () => void; label: string;
+}) {
+  const { skin } = useSkin();
+  return <div data-ui="directory-search" data-list-skin={skin} role="search" aria-label={label}>
+    <Button type="text" icon={<ArrowLeft size={18} />} aria-label="Close search" onClick={onClose} />
+    <ListSearch value={value} onChange={event => onChange(event.target.value)} aria-label={label} placeholder={label}
+      autoFocus onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }} />
+  </div>;
+}
+
+export function DirectorySection({ title, children }: { title: string; children: ReactNode }) {
+  return <section data-ui="directory-section" aria-label={title}>
+    <h2 data-ui="directory-heading"><SkinLabel>{title}</SkinLabel></h2>
+    <div>{children}</div>
+  </section>;
+}
+
+/** Row actions stay beside the row. The same actions are also available by long-press on touch. */
+export function DirectoryItem({ actions, label, children }: { actions: MenuItem[]; label: string; children: ReactNode }) {
+  const { skin } = useSkin();
+  const phone = useMediaQuery("(max-width: 760px)");
+  const [open, setOpen] = useState(false);
+  const press = useRef<{ id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
+  const suppressClick = useRef(false);
+  useEffect(() => () => { if (press.current) clearTimeout(press.current.timer); }, []);
+  const cancel = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = undefined;
+  };
+  const button = <Button type="text" icon={<Ellipsis size={18} />} aria-label={label} aria-haspopup={phone ? "dialog" : "menu"}
+    aria-expanded={open} />;
+  return <div data-ui="directory-item"
+    onPointerDown={event => {
+      if (event.pointerType !== "touch" || (event.target as Element).closest("[data-directory-actions]")) return;
+      cancel();
+      suppressClick.current = false;
+      const { pointerId, clientX, clientY } = event;
+      press.current = { id: pointerId, x: clientX, y: clientY, timer: setTimeout(() => {
+        suppressClick.current = true;
+        press.current = undefined;
+        setOpen(true);
+      }, 500) };
+    }}
+    onPointerMove={event => {
+      const current = press.current;
+      if (current?.id === event.pointerId && Math.hypot(event.clientX - current.x, event.clientY - current.y) > 10) cancel();
+    }}
+    onPointerUp={cancel} onPointerCancel={cancel} onPointerLeave={cancel}
+    onContextMenu={event => {
+      if (!event.currentTarget.contains(event.target as Node)) return;
+      event.preventDefault();
+      if (press.current) suppressClick.current = true;
+      cancel();
+      setOpen(true);
+    }}
+    onClickCapture={event => {
+      if (suppressClick.current && event.currentTarget.contains(event.target as Node)) {
+        suppressClick.current = false;
+        if (!(event.target as Element).closest("[data-directory-actions]")) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }
+    }}>
+    <div data-directory-content>{children}</div>
+    <div data-directory-actions>
+      {skin === "breeze" && phone ? <>
+        <Button type="text" icon={<Ellipsis size={18} />} aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} />
+        <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto" title={label} destroyOnClose>
+          <div className="directory-action-sheet">{actions.map(item => <Button key={item.key} type="text" icon={item.icon}
+            danger={item.danger} disabled={item.disabled} onClick={() => {
+              setOpen(false);
+              item.onClick?.({ key: String(item.key) });
+            }}><SkinLabel>{item.label}</SkinLabel></Button>)}</div>
+        </Drawer>
+      </> : <Dropdown trigger={["click"]} placement="bottomRight" open={open} onOpenChange={setOpen} menu={{ items: actions }}>{button}</Dropdown>}
+    </div>
+  </div>;
+}
+
+export function DirectoryToolGroup({ label, children }: { label: string; children: ReactNode }) {
+  return <div data-ui="directory-tool-group" role="toolbar" aria-label={label}>{children}</div>;
+}

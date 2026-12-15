@@ -22,3 +22,4 @@ export * from "./components/workspace-shell.js";
 export * from "./components/page-actions.js";
 export * from "./components/preferences.js";
 export * from "./components/list-detail.js";
+export * from "./components/directory.js";
