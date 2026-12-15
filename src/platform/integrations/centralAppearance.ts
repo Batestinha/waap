@@ -12,11 +12,11 @@ const appearanceTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
 export const appearanceUnavailable = () => Object.assign(new Error('Appearance synchronization is unavailable.'), { statusCode: 503 });
 const centralFetch = createOperatorConsoleCentralFetch();
 
-export function usesCentralAppearance(provider: string) {
+export function usesCentralAppearance(provider: string | undefined) {
   return provider === 'topomare-session';
 }
 
-export async function loadCentralAppearanceToken(provider: string) {
+export async function loadCentralAppearanceToken(provider: string | undefined) {
   const appearanceTokenFile = process.env.TOPOMARE_OPERATOR_APPEARANCE_PROXY_TOKEN_FILE?.trim();
   return usesCentralAppearance(provider) && appearanceTokenFile
     ? appearanceTokenSchema.parse((await readFile(appearanceTokenFile, 'utf8')).trim())
