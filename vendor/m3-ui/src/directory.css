@@ -31,3 +31,13 @@
 [data-skin="breeze"] [data-ui="directory-item"] { border-block-end: 1px solid var(--ui-outline-variant); }
 .directory-action-sheet { display: grid; gap: 4px; }
 .directory-action-sheet > button { justify-content: flex-start; }
+
+[data-ui="directory-tool-group"] > button[data-ui="workspace-filter-chip"] {
+  min-block-size: 32px;
+  border-radius: 8px;
+}
+[data-skin="m3"] button[data-ui="workspace-filter-chip"][aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--ui-secondary-container, var(--ui-primary-container));
+  color: var(--ui-on-secondary-container, var(--ui-on-primary-container));
+}

@@ -92,6 +92,12 @@ export const conversationTimelineStyles = `
 [data-skin="m3"] .archive-message-row[data-run-last] .archive-run-time { display: block; padding: 3px 8px 0; }
 [data-skin="m3"] .outgoing .archive-run-time { text-align: end; }
 [data-skin="m3"] .archive-message-row :is(.archive-visual img, .archive-visual video) { border-radius: 16px; }
+[data-skin="m3"] .archive-message-row .quote {
+  border-radius: 12px;
+  border-inline-start: 0;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
 [data-skin="m3"] .archive-message-row:has(.reactions) .archive-run-time { padding-block-start: 13px; }
 [data-skin="m3"] .archive-message-row:has(.reactions) { margin-block-end: 10px; }
 [data-skin="m3"] .archive-message-row .reactions { margin: 4px 0 -18px; }
@@ -128,11 +134,22 @@ export const conversationTimelineStyles = `
   font-weight: 700;
 }
 [data-skin="breeze"] .archive-message-row .archive-run-content > .message {
-  border: 1px solid var(--line);
+  inline-size: auto;
+  max-inline-size: 70ch;
+  margin: 0;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+}
+[data-skin="breeze"] .archive-message-row[data-run-first] .archive-run-content > .message {
+  width: fit-content;
+  padding: 4px 6px;
+  border-color: var(--line);
   border-radius: 5px;
   background: var(--incoming);
 }
-[data-skin="breeze"] .archive-message-row.outgoing .archive-run-content > .message {
+[data-skin="breeze"] .archive-message-row.outgoing[data-run-first] .archive-run-content > .message {
   background: color-mix(in srgb, var(--accent) 15%, var(--incoming));
 }
 [data-skin="breeze"] .archive-message-row:is(:hover, :focus-within) {
@@ -143,7 +160,7 @@ export const conversationTimelineStyles = `
   border-radius: 0;
 }
 [data-skin="breeze"] .archive-message-row .reactions { margin: 5px 0 0; }
-[data-skin="breeze"] .archive-message-tools { grid-area: 1 / 3; align-self: center; }
+[data-skin="breeze"] .archive-message-tools { grid-area: 1 / 3; align-self: start; }
 [data-skin="breeze"] .archive-message-tools > button {
   border: 1px solid var(--line);
   border-radius: 3px;
@@ -153,5 +170,9 @@ export const conversationTimelineStyles = `
 @media (hover: hover) {
   .archive-message-tools { opacity: 0; }
   .archive-message-row:is(:hover, :focus-within) .archive-message-tools { opacity: 1; }
+}
+@media (min-width: 800px) and (pointer: none) {
+  [data-skin="breeze"] .archive-message-tools { opacity: 0; }
+  [data-skin="breeze"] .archive-message-row:is(:hover, :focus-within) .archive-message-tools { opacity: 1; }
 }
 `;

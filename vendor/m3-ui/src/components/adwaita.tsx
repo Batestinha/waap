@@ -1,0 +1,58 @@
+import { Inbox } from "lucide-react";
+import type { ReactNode, Ref } from "react";
+import type { WorkspaceDestination } from "./workspace-shell.js";
+
+export function AdwaitaHeaderBar({ title, start, end, headerRef }: {
+  title: ReactNode;
+  start?: ReactNode;
+  end?: ReactNode;
+  headerRef?: Ref<HTMLElement> | undefined;
+}) {
+  return <header data-ui="adwaita-headerbar" ref={headerRef}>
+    <div data-adwaita-header="start">{start}</div>
+    <div data-adwaita-header="title">{title}</div>
+    <div data-adwaita-header="end">{end}</div>
+  </header>;
+}
+
+export function AdwaitaNavigation({ destinations, label, variant = "sidebar", trailing }: {
+  destinations: readonly WorkspaceDestination[];
+  label: string;
+  variant?: "sidebar" | "inline" | "bottom";
+  trailing?: ReactNode;
+}) {
+  if (!destinations.length && !trailing) return null;
+  return <nav data-ui="adwaita-navigation" data-variant={variant} aria-label={label}>
+    {destinations.map(({ id, href, active, icon, label: name, onClick }) =>
+      <a key={id} href={href} aria-current={active ? "page" : undefined} onClick={onClick}>
+        {icon && <span className="adwaita-navigation-icon" aria-hidden="true">{icon}</span>}
+        <span>{name}</span>
+      </a>)}
+    {trailing}
+  </nav>;
+}
+
+export function AdwaitaSearchBar({ children }: { children: ReactNode }) {
+  return <div data-ui="adwaita-searchbar">{children}</div>;
+}
+
+export function AdwaitaBanner({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return <div data-ui="adwaita-banner">
+    <span role="status">{children}</span>
+    {action}
+  </div>;
+}
+
+export function AdwaitaStatusPage({ icon, title, description, action }: {
+  icon?: ReactNode;
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+}) {
+  return <div data-ui="adwaita-status-page">
+    <span data-adwaita-status-icon aria-hidden="true">{icon ?? <Inbox />}</span>
+    <h2>{title}</h2>
+    {description && <p>{description}</p>}
+    {action && <div data-adwaita-status-action>{action}</div>}
+  </div>;
+}

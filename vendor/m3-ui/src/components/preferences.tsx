@@ -1,11 +1,23 @@
 import { useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Save } from "lucide-react";
 import { Button } from "./button.js";
 import { Modal } from "./overlays.js";
 import { SkinLabel } from "../lib/title-case.js";
 import { useSkin } from "../skin.js";
 
-export function PreferenceField({ label, help, summary, inline, fullWidth, feedback, children }: {
+export function AdwaitaPreferencesGroup({ title, description, children }: {
+  title?: ReactNode;
+  description?: ReactNode;
+  children: ReactNode;
+}) {
+  return <section data-ui="adwaita-preferences-group">
+    {title && <h3>{title}</h3>}
+    {description && <p>{description}</p>}
+    <div data-ui="adwaita-boxed-list">{children}</div>
+  </section>;
+}
+
+export function PreferenceField({ label, help, summary, inline, fullWidth, feedback, children, kind }: {
   label: string;
   help?: ReactNode;
   summary?: ReactNode;
@@ -13,6 +25,7 @@ export function PreferenceField({ label, help, summary, inline, fullWidth, feedb
   fullWidth?: boolean | undefined;
   feedback?: ReactNode;
   children: ReactNode;
+  kind?: "switch" | "combo" | "entry" | "spin" | "expander" | undefined;
 }) {
   const { skin } = useSkin();
   const [editing, setEditing] = useState(false);
@@ -21,6 +34,19 @@ export function PreferenceField({ label, help, summary, inline, fullWidth, feedb
     <span className="preference-label">{title}</span>
     {help && <span className="preference-help">{help}</span>}
   </>;
+  const editor = <div className="preference-editor">
+    {children}
+    {feedback && <div className="preference-feedback">{feedback}</div>}
+  </div>;
+  if (skin === "adwaita" && (fullWidth || kind === "expander")) {
+    return <details data-ui="adwaita-expander">
+      <summary data-ui="preference-row" data-preference-kind="expander">
+        <span className="preference-copy">{description}</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      {editor}
+    </details>;
+  }
   if (skin === "m3" && !inline) {
     return <>
       <button type="button" className="preference-row-button" data-ui="preference-row" aria-haspopup="dialog"
@@ -38,31 +64,34 @@ export function PreferenceField({ label, help, summary, inline, fullWidth, feedb
       </Modal>}
     </>;
   }
-  return <div data-ui="preference-row" data-preference-wide={skin === "breeze" && fullWidth || undefined}>
+  return <div data-ui="preference-row" data-preference-wide={skin === "breeze" && fullWidth || undefined}
+    data-preference-kind={skin === "adwaita" ? kind : undefined}>
     <span className="preference-copy">{description}</span>
-    <div className="preference-editor">
-      {children}
-      {feedback && <div className="preference-feedback">{feedback}</div>}
-    </div>
+    {editor}
   </div>;
 }
 
-export function PreferencesFooter({ busy, dirty, canDefault, onApply, onReset, onDefaults }: {
+export function PreferencesFooter({ busy, dirty, canDefault, onApply, onReset, onDefaults, toolbar = false }: {
   busy: boolean;
   dirty: boolean;
   canDefault: boolean;
   onApply: () => void;
   onReset: () => void;
   onDefaults: () => void;
+  toolbar?: boolean | undefined;
 }) {
   const { skin } = useSkin();
   if (skin !== "breeze") return null;
+  const actions = <div className="preferences-footer-actions">
+    {toolbar && <Button data-primary-action={dirty && !busy || undefined} type="text" icon={<Save size={16} />}
+      disabled={busy || !dirty} onPointerDown={event => event.preventDefault()} onClick={onApply}>Apply</Button>}
+    <Button type="text" disabled={busy || !canDefault} onPointerDown={event => event.preventDefault()} onClick={onDefaults}>Defaults</Button>
+    <Button type={toolbar ? "text" : "default"} disabled={busy || !dirty} onPointerDown={event => event.preventDefault()} onClick={onReset}>Reset</Button>
+    {!toolbar && <Button type="primary" disabled={busy || !dirty} onPointerDown={event => event.preventDefault()} onClick={onApply}>Apply</Button>}
+  </div>;
+  if (toolbar) return actions;
   return <div data-ui="preferences-footer">
     <span role="status">{busy ? "Saving…" : dirty ? "Changes pending" : "Changes save automatically"}</span>
-    <div className="preferences-footer-actions">
-      <Button type="text" disabled={busy || !canDefault} onPointerDown={event => event.preventDefault()} onClick={onDefaults}>Defaults</Button>
-      <Button disabled={busy || !dirty} onPointerDown={event => event.preventDefault()} onClick={onReset}>Reset</Button>
-      <Button type="primary" disabled={busy || !dirty} onPointerDown={event => event.preventDefault()} onClick={onApply}>Apply</Button>
-    </div>
+    {actions}
   </div>;
 }

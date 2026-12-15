@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Ellipsis, Search } from "lucide-react";
+import { ArrowLeft, Check, Ellipsis, Search } from "lucide-react";
 import { Button } from "./button.js";
 import { ListSearch } from "./list-detail.js";
 import { Drawer, Dropdown, useMediaQuery, type MenuItem } from "./overlays.js";
@@ -19,7 +19,7 @@ export function DirectorySearch({ value, onChange, onClose, label }: {
 }) {
   const { skin } = useSkin();
   return <div data-ui="directory-search" data-list-skin={skin} role="search" aria-label={label}>
-    <Button type="text" icon={<ArrowLeft size={18} />} aria-label="Close search" onClick={onClose} />
+    {skin !== "adwaita" && <Button type="text" icon={<ArrowLeft size={18} />} aria-label="Close search" onClick={onClose} />}
     <ListSearch value={value} onChange={event => onChange(event.target.value)} aria-label={label} placeholder={label}
       autoFocus onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }} />
   </div>;
@@ -97,4 +97,21 @@ export function DirectoryItem({ actions, label, children }: { actions: MenuItem[
 
 export function DirectoryToolGroup({ label, children }: { label: string; children: ReactNode }) {
   return <div data-ui="directory-tool-group" role="toolbar" aria-label={label}>{children}</div>;
+}
+
+export function WorkspaceFilterChips<T extends string>({ label, value, options, onChange, children }: {
+  label: string;
+  value: T | null;
+  options: readonly { value: T; label: string }[];
+  onChange: (choice: T) => void;
+  children?: ReactNode;
+}) {
+  return <DirectoryToolGroup label={label}>
+    {options.map(option => <Button key={option.value} size="small"
+      data-ui="workspace-filter-chip" aria-pressed={option.value === value}
+      type={option.value === value ? "primary" : "default"}
+      icon={option.value === value ? <Check size={14} aria-hidden /> : undefined}
+      onClick={() => onChange(option.value)}><SkinLabel>{option.label}</SkinLabel></Button>)}
+    {children}
+  </DirectoryToolGroup>;
 }

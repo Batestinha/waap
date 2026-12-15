@@ -18,6 +18,10 @@ export function ListSection({ title, children }: { title: string; children: Reac
   </section>;
 }
 
+export function WorkspaceCollection({ children, className }: { children: ReactNode; className?: string | undefined }) {
+  return <div data-ui="workspace-collection" className={className}>{children}</div>;
+}
+
 export function ListDetail({ list, detail, selected, className, railClassName, detailClassName, style }: {
   list: ReactNode;
   detail?: ReactNode;

@@ -1,16 +1,16 @@
 /**
- * Skins and themes (12-14). A skin is the shape language (Material 3, or Breeze: KDE's Qt style), a theme is light or
+ * A skin controls the visual language (Material 3, Breeze, or Adwaita), and a theme is light or
  * dark. Both live as attributes on <html> (data-skin, data-theme) so plain CSS can follow them; colours always come from
  * the host app's palette. The host sets the attributes before first paint (see `skinBootScript`) and may let the user
  * change them with `setAppearance`.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
-export type Skin = "m3" | "breeze";
+export type Skin = "m3" | "breeze" | "adwaita";
 export type ThemeChoice = "dark" | "light" | "system";
 export type Appearance = { skin: Skin; theme: ThemeChoice };
 
-const SKINS: readonly Skin[] = ["m3", "breeze"];
+const SKINS: readonly Skin[] = ["m3", "breeze", "adwaita"];
 const THEMES: readonly ThemeChoice[] = ["dark", "light", "system"];
 
 /** Storage keys, per host app (e.g. "wabp-console"). */
@@ -47,7 +47,7 @@ export function skinBootScript(app: string, fallback: Appearance = { skin: "m3",
   const keys = appearanceKeys(app);
   return `(function(){var d=document.documentElement,s=${JSON.stringify(fallback.skin)},t=${JSON.stringify(fallback.theme)};` +
     `try{var a=localStorage.getItem(${JSON.stringify(keys.skin)}),b=localStorage.getItem(${JSON.stringify(keys.theme)});` +
-    `if(a==="m3"||a==="breeze")s=a;if(b==="dark"||b==="light"||b==="system")t=b;}catch(e){}` +
+    `if(${JSON.stringify(SKINS)}.includes(a))s=a;if(${JSON.stringify(THEMES)}.includes(b))t=b;}catch(e){}` +
     `if(t==="system")t=window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";` +
     `d.setAttribute("data-skin",s);d.setAttribute("data-theme",t);})();`;
 }

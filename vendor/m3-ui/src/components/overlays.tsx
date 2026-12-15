@@ -60,6 +60,7 @@ export interface ModalProps {
   centered?: boolean | undefined;
   styles?: { body?: React.CSSProperties | undefined } | undefined;
   okType?: ButtonProps["type"] | "danger";
+  alertDialog?: boolean | undefined;
   children?: React.ReactNode;
 }
 
@@ -68,7 +69,7 @@ export interface ModalProps {
  * (M3 full-screen dialog) so long forms fit phones with the on-screen keyboard.
  */
 export function Modal({ open = false, title, onOk, onCancel, okText = "OK", cancelText = "Cancel", okButtonProps, cancelButtonProps, confirmLoading, footer,
-  width = 520, closable = true, maskClosable = true, destroyOnClose, destroyOnHidden, forceRender, afterClose, className, rootClassName, zIndex, styles, okType = "primary", children }: ModalProps) {
+  width = 520, closable = true, maskClosable = true, destroyOnClose, destroyOnHidden, forceRender, afterClose, className, rootClassName, zIndex, styles, okType = "primary", alertDialog, children }: ModalProps) {
   const container = usePortalContainer();
   const base = usePopupZ();
   const layer = zIndex ?? base;
@@ -77,8 +78,9 @@ export function Modal({ open = false, title, onOk, onCancel, okText = "OK", canc
   const CancelBtn: React.FC = () => <Button type="text" onClick={(e) => onCancel?.(e as React.MouseEvent<HTMLElement>)} {...cancelButtonProps}>{cancelText}</Button>;
   const { skin } = useSkin();
   const material = skin === "m3";
+  const adwaitaAlert = skin === "adwaita" && alertDialog;
   const phone = useMediaQuery("(max-width: 639px)");
-  const defaultFooter = material ? <><CancelBtn /><OkBtn /></> : <><OkBtn /><CancelBtn /></>;
+  const defaultFooter = skin === "breeze" ? <><OkBtn /><CancelBtn /></> : <><CancelBtn /><OkBtn /></>;
   const renderedFooter = footer === undefined ? defaultFooter : typeof footer === "function" ? footer(defaultFooter, { OkBtn, CancelBtn }) : footer;
   return (
     <Dialog.Root
@@ -94,6 +96,8 @@ export function Modal({ open = false, title, onOk, onCancel, okText = "OK", canc
         <Dialog.Backdrop className={cn("ui-backdrop", rootClassName)} style={{ zIndex: layer }} />
         <Dialog.Popup
           data-ui="modal"
+          data-adwaita-alert-dialog={adwaitaAlert || undefined}
+          {...(adwaitaAlert ? { role: "alertdialog" } : {})}
           className={cn(
             "fixed left-1/2 top-1/2 flex max-h-[calc(100dvh-48px)] w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl bg-surface-high [--ui-field-notch:var(--ui-surface-container-high)] text-on-surface",
             material && "max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none",
@@ -178,6 +182,7 @@ function ConfirmDialogs() {
 }
 function ConfirmDialog({ entry }: { entry: ConfirmEntry }) {
   const [busy, setBusy] = React.useState(false);
+  const { skin } = useSkin();
   const kind = entry.type ?? "confirm";
   const icon = entry.icon ?? (kind === "error" ? <AlertCircle className="text-error" /> : kind === "success" ? <CheckCircle2 className="text-success" /> : kind === "info" ? <Info className="text-info" /> : <AlertTriangle className="text-warning" />);
   const finish = async (ok: boolean) => {
@@ -192,7 +197,8 @@ function ConfirmDialog({ entry }: { entry: ConfirmEntry }) {
   return (
     <Modal
       open
-      title={<span className="flex items-center gap-3 [&_svg]:size-6">{icon}{entry.title}</span>}
+      alertDialog
+      title={skin === "adwaita" ? entry.title : <span className="flex items-center gap-3 [&_svg]:size-6">{icon}{entry.title}</span>}
       onCancel={() => void finish(false)}
       onOk={() => void finish(true)}
       okText={entry.okText ?? "OK"}
@@ -251,15 +257,16 @@ const toastIcon: Record<ToastKind, React.ReactNode> = {
   loading: <Info aria-hidden className="text-primary" />,
 };
 
-function ToastCard({ toast, inline }: { toast: Toast; inline?: boolean | undefined }) {
+function ToastCard({ toast, inline, adwaita }: { toast: Toast; inline?: boolean | undefined; adwaita?: boolean | undefined }) {
   return <div data-ui={inline ? "inline-message" : "toast"} data-type={toast.kind} role={toast.kind === "error" ? "alert" : "status"}
     className="pointer-events-auto flex min-w-0 items-start gap-3 px-4 py-3 text-body-md [&_svg]:mt-0.5 [&_svg]:size-5 [&_svg]:shrink-0">
-    {toastIcon[toast.kind]}
+    {!adwaita && toastIcon[toast.kind]}
     <div className="min-w-0 flex-1">
       <div className={cn(toast.description ? "font-medium" : "")}>{toast.content}</div>
       {toast.description ? <div className="mt-1 opacity-80">{toast.description}</div> : null}
-      {toast.actions ? <div className="mt-2 flex flex-wrap justify-end gap-2">{toast.actions}</div> : null}
+      {!adwaita && toast.actions ? <div className="mt-2 flex flex-wrap justify-end gap-2">{toast.actions}</div> : null}
     </div>
+    {adwaita && toast.actions && <div data-adwaita-toast-actions>{toast.actions}</div>}
     <button type="button" aria-label="Dismiss" className="-me-1 opacity-70 hover:opacity-100 [&_svg]:size-4"
       onClick={() => toastStore.remove(toast.id)}><X aria-hidden className="mt-0" /></button>
   </div>;
@@ -277,13 +284,13 @@ function Toasts({ inlineTarget }: { inlineTarget?: HTMLDivElement | null | undef
   const { skin } = useSkin();
   const inline = skin === "breeze" && inlineTarget ? toasts.filter(toast =>
     toast.place === "notification" || toast.kind === "error" || toast.kind === "warning" || toast.kind === "loading") : [];
-  const passive = inline.length ? toasts.filter(toast => !inline.includes(toast)) : toasts;
+  const passive = skin === "adwaita" ? toasts.slice(-1) : inline.length ? toasts.filter(toast => !inline.includes(toast)) : toasts;
   return <>
     {inlineTarget && inline.length > 0 && createPortal(<div aria-live="polite">
       {inline.map(toast => <ToastCard key={toast.id} toast={toast} inline />)}
     </div>, inlineTarget)}
     {passive.length > 0 && <div data-ui="toasts" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-0 z-[900] flex flex-col items-center gap-2 p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
-      {passive.map(toast => <ToastCard key={toast.id} toast={toast} />)}
+      {passive.map(toast => <ToastCard key={toast.id} toast={toast} adwaita={skin === "adwaita"} />)}
     </div>}
   </>;
 }
@@ -534,7 +541,29 @@ export function Popconfirm({ title, description, onConfirm, onCancel, okText = "
   const z = usePopupZ(50);
   const { side, align } = splitPlacement(placement);
   const child = React.isValidElement(children) ? children : <span>{children}</span>;
+  const { skin } = useSkin();
   if (disabled) return <>{children}</>;
+  const cancel = (event?: React.MouseEvent<HTMLElement>) => { onCancel?.(event); setOpen(false); };
+  const confirm = async (event?: React.MouseEvent<HTMLElement>) => {
+    try { setBusy(true); await onConfirm?.(event); setOpen(false); } finally { setBusy(false); }
+  };
+  if (skin === "adwaita") {
+    const trigger = child as React.ReactElement<Pick<React.HTMLAttributes<HTMLElement>, "aria-haspopup" | "onClick">>;
+    return <>
+      {React.cloneElement(trigger, {
+        "aria-haspopup": "dialog",
+        onClick: (event: React.MouseEvent<HTMLElement>) => {
+          trigger.props.onClick?.(event);
+          if (!event.defaultPrevented) setOpen(true);
+        },
+      })}
+      <Modal alertDialog open={open} title={title} width={416} closable={false} maskClosable={false}
+        onCancel={cancel} onOk={event => void confirm(event)} okText={okText} cancelText={cancelText}
+        okType={okType} okButtonProps={okButtonProps} confirmLoading={busy} destroyOnHidden>
+        {description}
+      </Modal>
+    </>;
+  }
   return (
     <BasePopover.Root open={open} onOpenChange={setOpen}>
       <BasePopover.Trigger render={child as React.ReactElement<Record<string, unknown>>} nativeButton={false} />
@@ -549,11 +578,9 @@ export function Popconfirm({ title, description, onConfirm, onCancel, okText = "
               </div>
             </div>
             <div className="mt-3 flex justify-end gap-2">
-              <Button size="small" type="text" onClick={(e) => { onCancel?.(e as React.MouseEvent<HTMLElement>); setOpen(false); }}>{cancelText}</Button>
+              <Button size="small" type="text" onClick={cancel}>{cancelText}</Button>
               <Button size="small" type={okType === "danger" ? "primary" : okType} danger={okType === "danger" || undefined} loading={busy} {...okButtonProps}
-                onClick={async (e) => {
-                  try { setBusy(true); await onConfirm?.(e as React.MouseEvent<HTMLElement>); setOpen(false); } finally { setBusy(false); }
-                }}>
+                onClick={confirm}>
                 {okText}
               </Button>
             </div>
@@ -675,7 +702,7 @@ export function Dropdown({ menu, trigger = ["hover"], open, onOpenChange, disabl
   const { side, align } = splitPlacement(placement);
   const child = React.isValidElement(children) ? children : <span>{children}</span>;
   if (disabled) return <>{children}</>;
-  if (skin === "m3" && phone && !trigger.includes("contextMenu")) return <MenuSheet
+  if (skin !== "breeze" && phone && !trigger.includes("contextMenu")) return <MenuSheet
     menu={menu} trigger={trigger} open={open} onOpenChange={onOpenChange} overlayClassName={overlayClassName}>{children}</MenuSheet>;
   return (
     <BaseMenu.Root {...(open !== undefined ? { open } : {})} onOpenChange={(next) => onOpenChange?.(next)}>
