@@ -161,7 +161,7 @@ export const conversationTimelineStyles = `
   background: var(--incoming);
 }
 [data-skin="breeze"] .archive-message-row.outgoing[data-run-first] .archive-run-content > .message {
-  background: color-mix(in srgb, var(--accent) 15%, var(--incoming));
+  background: var(--outgoing);
 }
 [data-skin="breeze"] .archive-message-row:is(:hover, :focus-within) {
   background: color-mix(in srgb, var(--accent) 12%, transparent);

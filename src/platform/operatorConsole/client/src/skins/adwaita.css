@@ -10,7 +10,7 @@
   --m-selected: var(--adw-selected);
   --m-accent: var(--adw-accent-text);
   --m-highlight: var(--adw-accent);
-  --m-on-accent: #fff;
+  --m-on-accent: var(--wa-primary-foreground);
   --m-accent-soft: var(--ui-primary-container);
   --m-on-accent-soft: var(--adw-accent-text);
   --m-border: var(--adw-border);
@@ -24,9 +24,9 @@
   --m-ok: var(--adw-success-text);
   --m-warning: var(--adw-warning-text);
   --m-critical: var(--adw-error-text);
-  --m-info: var(--adw-accent-text);
-  --m-branch-2: var(--adw-accent-text);
-  --m-branch-3: var(--adw-error-text);
+  --m-info: var(--wa-info-text);
+  --m-branch-2: var(--wa-info-text);
+  --m-branch-3: var(--wa-warning-text);
 }
 [data-skin="adwaita"] body { font-family: var(--adw-font); }
 [data-skin="adwaita"] .operator-shell {

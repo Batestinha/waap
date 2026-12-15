@@ -363,8 +363,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     stack.append(header, bubble, tail);
     row.classList.add('archive-message-row');
     if (skin === 'breeze') {
-      const hue = parseInt(entry.dataset.archiveSpeaker || '0', 16) % 360;
-      header.style.setProperty('--archive-speaker-color', 'color-mix(in srgb, hsl(' + hue + ' 64% 52%) 55%, var(--text))');
+      const speakerColors = ['primary', 'info', 'warning', 'error'];
+      const colorIndex = parseInt(entry.dataset.archiveSpeaker || '0', 16) % speakerColors.length;
+      header.style.setProperty('--archive-speaker-color', 'var(--archive-speaker-' + speakerColors[colorIndex] + ', var(--text))');
     }
     const toolbar = document.createElement('div');
     toolbar.className = 'archive-message-tools';

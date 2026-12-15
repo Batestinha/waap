@@ -1,89 +1,6 @@
 :root {
-  --m-bg: #101b17;
-  --m-surface: #13201b;
-  --m-surface-2: #16231e;
-  --m-surface-3: #14231c;
-  --m-raised: #1c2e25;
-  --m-hover: #1c3027;
-  --m-selected: #254336;
-  --m-accent: #58c59d;
-  --m-accent-soft: #203e32;
-  --m-border: #2a3e35;
-  --m-border-strong: #30493f;
-  --m-border-raised: #30463b;
-  --m-divider: #23372e;
-  --m-text: rgba(255, 255, 255, 0.88);
-  --m-text-soft: #a1b8ab;
-  --m-text-muted: #9bb3a6;
-  --m-text-faint: #93ab9f;
-  --m-ok: #58c59d;
-  --m-warning: #e3b341;
-  --m-critical: #ff7070;
-  --m-info: #74a9ff;
   --m-radius: 12px;
   --m-rail-width: 320px;
-  /* Theme tones (12-14 skins): the dark values are the console's former literals. */
-  --m-ink: #ffffff;
-  --m-tone-0591ff: #0591ff;
-  --m-tone-0b1a13: #0b1a13;
-  --m-on-accent: #0d1512;
-  --m-tone-141414: #141414;
-  --m-tone-162b21: #162b21;
-  --m-tone-1b2521: #1b2521;
-  --m-tone-1b3328: #1b3328;
-  --m-tone-1f4d36: #1f4d36;
-  --m-tone-20624b: #20624b;
-  --m-tone-23392e: #23392e;
-  --m-tone-242424: #242424;
-  --m-tone-244a73: #244a73;
-  --m-tone-25d366: #25d366;
-  --m-tone-2c3833: #2c3833;
-  --m-tone-2f5a47: #2f5a47;
-  --m-tone-303030: #303030;
-  --m-tone-309577: #309577;
-  --m-tone-32433d: #32433d;
-  --m-tone-34423c: #34423c;
-  --m-tone-4080ff: #4080ff;
-  --m-tone-424242: #424242;
-  --m-tone-4a6b5c: #4a6b5c;
-  --m-tone-4c76ae: #4c76ae;
-  --m-tone-4d3a17: #4d3a17;
-  --m-tone-4f8cff: #4f8cff;
-  --m-tone-52c41a: #52c41a;
-  --m-tone-5388df: #5388df;
-  --m-tone-54b894: #54b894;
-  --m-tone-5a4a2f: #5a4a2f;
-  --m-tone-5f3a35: #5f3a35;
-  --m-tone-7a7f87: #7a7f87;
-  --m-tone-7c9bbf: #7c9bbf;
-  --m-tone-7f7f7f: #7f7f7f;
-  --m-tone-80b59b: #80b59b;
-  --m-tone-85948b: #85948b;
-  --m-tone-888888: #888888;
-  --m-on-accent-soft: #8be0bc;
-  --m-tone-93a39b: #93a39b;
-  --m-tone-9fe0c4: #9fe0c4;
-  --m-tone-a07a2c: #a07a2c;
-  --m-tone-a3b2aa: #a3b2aa;
-  --m-tone-a6ecce: #a6ecce;
-  --m-tone-a9c8ff: #a9c8ff;
-  --m-tone-b392f0: #b392f0;
-  --m-tone-b6d9ff: #b6d9ff;
-  --m-tone-b7e6d2: #b7e6d2;
-  --m-tone-c5d5cc: #c5d5cc;
-  --m-tone-c94141: #c94141;
-  --m-tone-c9f2d8: #c9f2d8;
-  --m-tone-d6f5e8: #d6f5e8;
-  --m-tone-d7b27a: #d7b27a;
-  --m-tone-d9d9d9: #d9d9d9;
-  --m-tone-e59a8f: #e59a8f;
-  --m-tone-f08bb4: #f08bb4;
-  --m-tone-f0cf7c: #f0cf7c;
-  --m-tone-f3dfb5: #f3dfb5;
-  --m-tone-faad14: #faad14;
-  --m-tone-ff4d4f: #ff4d4f;
-  --m-tone-ffa3a3: #ffa3a3;
-  --m-tone-ffb0b0: #ffb0b0;
   /* Corner radii (12-14 skins): Material values; the Breeze skin maps them onto 3/5/8 px (skins/breeze.css). */
   --m-r-2: 2px;
   --m-r-4: 4px;
@@ -3868,9 +3785,9 @@ button.m-row-main { cursor:pointer; }
 .people-filter-fields { width:100%; min-width:0; }
 .people-filter-fields label { display:grid; gap:3px; font-size:13px; min-width:0; }
 .chat-list-filter-panel { max-height: min(60dvh, 570px); overflow-y:auto; padding:4px; }
-.plugin-open-link { display:inline-flex; align-items:center; justify-content:center; padding:5px 16px; background:var(--m-accent); color:var(--m-on-accent); border-radius:var(--m-r-9); font-weight:600; }
-.plugin-open-link:hover { color:var(--m-on-accent); background:var(--m-on-accent-soft); }
-.operator-shell :where(button, a, [tabindex]):focus-visible, .context-picker-panel button:focus-visible { outline:2px solid var(--m-on-accent-soft); outline-offset:2px; }
+.plugin-open-link { display:inline-flex; align-items:center; justify-content:center; padding:5px 16px; background:var(--wa-primary); color:var(--m-on-accent); border-radius:var(--m-r-9); font-weight:600; }
+.plugin-open-link:hover { color:var(--m-on-accent-soft); background:var(--m-accent-soft); }
+.operator-shell :where(button, a, [tabindex]):focus-visible, .context-picker-panel button:focus-visible { outline:2px solid var(--wa-ring); outline-offset:2px; }
 @media (max-width:760px) {
   .crew-bar.is-crew .crew-bar-member.is-active .crew-bar-member-role { display:block; font-size:11px; }
   .crew-bar.is-crew .crew-bar-crew { display:none; }
@@ -4477,7 +4394,6 @@ button.conversation-preview-message {
   box-shadow: none;
 }
 [data-workspace-desktop="window"] :is(.m-split, .m-section) { border: 0; }
-[data-workspace-desktop="window"] { --m-on-highlight: #152732; }
 [data-workspace-desktop="window"] :is(.m-row.selected, .plugin-directory-entry[aria-current]),
 [data-workspace-desktop="window"] .chat-list-panel[data-list-skin="breeze"] .chat-row.selected {
   background: var(--m-highlight);

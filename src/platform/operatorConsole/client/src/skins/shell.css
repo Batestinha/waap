@@ -51,7 +51,7 @@
 [data-skin="breeze"] .account-menu-popover { padding: 8px 4px 4px !important; border-radius: 5px !important; }
 [data-skin="breeze"] .account-menu { gap: 8px; min-width: 240px; }
 [data-skin="breeze"] .account-menu-identity, [data-skin="breeze"] .account-menu-section { padding-inline: 8px; }
-[data-skin="breeze"] .account-menu-avatar { width: 28px; height: 28px; font-size: 12px; background: var(--m-highlight); color: #fff; }
+[data-skin="breeze"] .account-menu-avatar { width: 28px; height: 28px; font-size: 12px; background: var(--m-highlight); color: var(--m-on-highlight); }
 [data-skin="breeze"] .account-menu-items { border-top: 1px solid var(--m-border); padding-top: 4px; }
 [data-skin="breeze"] .account-menu-item { min-height: 28px; padding: 0 8px; gap: 8px; border-radius: 3px; font-size: 13px; }
 [data-skin="breeze"] .account-menu-item svg { width: 16px; height: 16px; }
