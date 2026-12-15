@@ -4130,3 +4130,7 @@ button.conversation-preview-message {
 .activity-event-header time, .activity-event-body p { color: var(--m-text-soft); font-size: 13px; }
 .activity-event pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 [data-skin="breeze"] .activity-event { border-radius: 0; background: var(--m-surface); border-bottom: 1px solid var(--m-divider); padding: 8px; }
+
+.operator-preferences .m-setting-row { padding-block: 12px; }
+.operator-preferences .m-setting-control { min-width: 0; }
+[data-skin="breeze"] .operator-preferences .m-setting-row { padding-block: 8px; }

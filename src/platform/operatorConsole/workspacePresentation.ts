@@ -54,6 +54,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'group-control-traffic' ? { title: 'Pacing', path: '/platform/pacing', navHidden: false,
         runtimeContext: 'hidden' as const, routeAliases: [...(page.routeAliases ?? []), { path: page.path }],
         controlFilter: { ids: TRAFFIC_CONTROL_GROUPS.flatMap(group => group.ids) },
+        rendererOptions: { ...page.rendererOptions, preferenceRows: true },
         description: 'One policy for all bots. Each account keeps its own counters and cooldowns.' } : {}),
       ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
@@ -87,7 +88,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   const pacing = presented.find(page => page.id === 'group-control-traffic');
   if (pacing) presented.push({ ...pacing, id: 'message-formats', title: 'Message formats', navLabel: 'Message formats',
     order: 33, path: '/platform/message-formats', routeAliases: [], controlFilter: { ids: NATIVE_CONTROL_IDS },
-    rendererOptions: {}, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
+    rendererOptions: { preferenceRows: true }, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
   const replies = presented.find(page => page.id === 'platform-messages');
   if (replies) presented.push({ ...replies, id: 'profile-replies', title: 'Profile replies', navLabel: 'Replies',
     description: 'Core replies and notices for this Bot Profile.', path: '/bots/profile-replies', navHidden: true, contextPicker: 'account', routeAliases: [{ path: replies.path }], workspace: workspaces.bots,

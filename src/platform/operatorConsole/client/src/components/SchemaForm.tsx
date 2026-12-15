@@ -7,13 +7,13 @@ import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { SelectProps } from '@m3/ui';
-import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Switch, Tooltip, Typography } from '@m3/ui';
+import { Alert, Button, Card, Form, Input, InputNumber, Select, SkinLabel, Space, Switch, Tooltip, Typography } from '@m3/ui';
 import { ArrowDown, ArrowUp, CircleHelp, Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { BuilderTokenTemplateInput } from './GuidedBuilder';
-import { sentenceCase } from './modern';
+import { SettingRow, sentenceCase } from './modern';
 
 export function SchemaForm(props: {
   controls: ControlValueResponse[];
@@ -23,6 +23,7 @@ export function SchemaForm(props: {
   onSaved?: ((control: ControlValueResponse) => void) | undefined;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
   showSectionTitles?: boolean | undefined;
+  preferenceRows?: boolean | undefined;
   sectionOrder?: 'alphabetical' | 'control' | undefined;
   renderAfterControl?: (control: ControlValueResponse) => ReactNode;
 }): ReactElement {
@@ -48,13 +49,14 @@ export function SchemaForm(props: {
       {[...sections.entries()].map(([section, controls]) => (
         <section key={section}>
           {props.showSectionTitles !== false ? <h3 className="schema-form-section-title">{sentenceCase(section)}</h3> : null}
-          <Space direction="vertical" size="middle" className="full-width">
+          <Space direction="vertical" size={props.preferenceRows ? 0 : "middle"} className="full-width">
             {controls.map((control) => (
               <Fragment key={control.descriptor.id}>
                 {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <ControlField
                   control={control}
                   onChanged={props.onChanged}
                   onSaved={props.onSaved}
+                  preferenceRow={props.preferenceRows}
                   onMessage={props.onMessage}
                   {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
                   {...(props.scopeId ? { scopeId: props.scopeId } : {})}
@@ -70,6 +72,7 @@ export function SchemaForm(props: {
 }
 
 function ControlField(props: {
+  preferenceRow?: boolean | undefined;
   control: ControlValueResponse;
   runtimeBindingId?: string;
   scopeId?: string;
@@ -151,17 +154,11 @@ function ControlField(props: {
   const helpText = descriptor.ui.helpText?.trim();
   const tooltip = helpText && !help.includes(helpText) ? helpText : undefined;
 
-  return (
-    <Form.Item
-      colon={false}
-      label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
-      className={`schema-form-item${inlineControl(props.control) ? ' schema-form-item-inline' : ''}`}
-      validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
-      help={saveError || (saving ? 'Saving…' : saved && !dirty ? 'Saved' : undefined)}
-      {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
-    >
-      <div
+  const feedback = saveError || (saving ? 'Saving…' : saved && !dirty ? 'Saved' : undefined);
+  const editor = <div
         data-operator-editor
+        role={props.preferenceRow ? "group" : undefined}
+        aria-label={props.preferenceRow ? descriptor.label : undefined}
         onFocusCapture={() => setFocused(true)}
         onBlurCapture={(event) => {
           const nextTarget = event.relatedTarget;
@@ -174,7 +171,24 @@ function ControlField(props: {
           pluginId: descriptor.storage.kind === 'plugin-scope-config' ? descriptor.storage.pluginId : undefined }}>
           {renderControlInput({ control: props.control, draft, disabled, setDraft, save })}
         </TemplateMentionScopeContext.Provider>
-      </div>
+      </div>;
+  if (props.preferenceRow) {
+    return <SettingRow label={<SkinLabel>{descriptor.label}</SkinLabel>}
+      help={[help, tooltip].filter(Boolean).join(' ')} stacked={!inlineControl(props.control)}>
+      {editor}
+      {feedback ? <Typography.Text type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : 'status'}>{feedback}</Typography.Text> : null}
+    </SettingRow>;
+  }
+  return (
+    <Form.Item
+      colon={false}
+      label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
+      className={`schema-form-item${inlineControl(props.control) ? ' schema-form-item-inline' : ''}`}
+      validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
+      help={feedback}
+      {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
+    >
+      {editor}
     </Form.Item>
   );
 }
