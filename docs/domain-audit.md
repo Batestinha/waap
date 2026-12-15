@@ -33,9 +33,16 @@ of unassigned historical voices. Review those records before enabling
 learning. Old assignment rows remain for rollback. Sender-specific consent,
 source references and pending jobs must be reviewed separately.
 
-Use the [rollback fixture](../tests/fixtures/bot-domain/rehearse.sql)
+When an existing voice has exactly one serving unit and the previous consent
+key still matches, the migration can separate evidence attributed to departed
+groups. Each departed unit gets its own paused record with its original source
+references. Rebuild summaries from the evidence that remains in each unit.
+Any uncertain mapping, conflicting ownership or cross-unit classifier result
+prevents that split. No new learning or external processing is enabled.
+
+Use the [upgrade fixture](../tests/fixtures/bot-domain/rehearse.sql)
 with psql from the repository root on an empty disposable database at the
-previous migration. It checks an active sender, an archive-only sender, a
+previous migration. Use a fresh database named `wabp_domain_fixture_*`. It commits the migration. It checks an active sender, an archive-only sender, a
 single-unit profile and a shared profile. Run the current migrations on a
 separate test database for the runtime tests. The PostgreSQL suites use
 `WABP_DOMAIN_TEST_DATABASE_URL`, `WABP_PERSONALITY_TEST_DATABASE_URL`,

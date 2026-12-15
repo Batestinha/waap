@@ -1,3 +1,5 @@
+BEGIN;
+SET LOCAL lock_timeout='5s';
 -- AlterEnum
 ALTER TYPE "UnitKind" ADD VALUE 'PERSONAL';
 
@@ -155,3 +157,98 @@ WITH origins AS (
 )
 UPDATE "AssistantScopePersonality" v SET "ownerBotId"=c.bot,"unitId"=c.unit
 FROM candidates c WHERE c.voice=v.id AND (SELECT count(*) FROM candidates d WHERE d.bot=c.bot AND d.unit=c.unit)=1;
+
+-- A legacy profile can contain an active community and former groups. Keep
+-- its original voice and consent only when every serving link resolves to
+-- one unit, the consent key still matches, and every record has one source.
+-- Leave missing, multi-author and conflicting mappings unassigned for review.
+CREATE TEMP TABLE voice_split ON COMMIT DROP AS
+WITH serving AS (
+ SELECT v.id voice, b.id bot, a."botIdentityId" sender, a."scopeId" profile, r.id binding,
+   min(c."unitId") current_unit
+ FROM "AssistantVoiceAssignment" a
+ JOIN "AssistantScopePersonality" v ON v.id=a."voiceId" AND v."ownerBotId" IS NULL
+   AND v."botIdentityId"=a."botIdentityId" AND v."scopeId"=a."scopeId"
+ JOIN "WhatsAppAccount" w ON w."identityId"=a."botIdentityId"
+ JOIN "Bot" b ON b."whatsAppAccountId"=w.id
+ JOIN "RuntimeBinding" r ON r."whatsAppAccountId"=w.id
+ JOIN "GroupRegistry" g ON g."runtimeBindingId"=r.id AND g."enrollmentStatus"='ENROLLED' AND NOT g."standsAside"
+ JOIN "ScopeGroup" s ON s."groupId"=g.id AND s."scopeId"=a."scopeId"
+ LEFT JOIN "UnitChat" c ON c."chatId"=g."chatId"
+ WHERE (SELECT count(*) FROM "AssistantVoiceAssignment" x WHERE x."voiceId"=v.id)=1
+ GROUP BY v.id,b.id,a."botIdentityId",a."scopeId",r.id
+ HAVING count(DISTINCT c."unitId")=1 AND count(*)=count(c."unitId") AND min(c."unitId")=a."scopeId"
+), verified AS (
+ SELECT s.* FROM serving s
+ WHERE NOT EXISTS (
+   SELECT FROM "AssistantScopeEvidence" e
+   LEFT JOIN "UnitChat" c ON c."chatId"=e."sourceChatId"
+   LEFT JOIN "GroupRegistry" g ON g."chatId"=e."sourceChatId" AND g."runtimeBindingId"=s.binding
+   LEFT JOIN "ScopeGroup" p ON p."groupId"=g.id AND p."scopeId"=s.profile
+   WHERE e."profileId"=s.voice AND (e."sourceBotIdentityId" IS DISTINCT FROM s.sender
+     OR e."sourceScopeId" IS DISTINCT FROM s.profile OR c."unitId" IS NULL OR p.id IS NULL
+     OR (c."unitId"<>s.current_unit AND (g."enrollmentStatus"<>'LEFT' OR e."semanticCandidateId" IS NOT NULL))))
+ AND NOT EXISTS (
+   SELECT FROM "AssistantHumourCandidate" h LEFT JOIN "UnitChat" c ON c."chatId"=h."chatId"
+   WHERE h."profileId"=s.voice AND (h."sourceBotIdentityId" IS DISTINCT FROM s.sender
+     OR h."sourceScopeId" IS DISTINCT FROM s.profile OR c."unitId" IS DISTINCT FROM s.current_unit))
+ AND EXISTS (
+   SELECT FROM "AssistantScopeEvidence" e JOIN "UnitChat" c ON c."chatId"=e."sourceChatId"
+   WHERE e."profileId"=s.voice AND c."unitId"<>s.current_unit)
+), destinations AS (
+ SELECT voice, bot, current_unit, current_unit unit FROM verified
+ UNION
+ SELECT v.voice, v.bot, v.current_unit, c."unitId" FROM verified v
+ JOIN "AssistantScopeEvidence" e ON e."profileId"=v.voice
+ JOIN "UnitChat" c ON c."chatId"=e."sourceChatId"
+), conflicts AS (
+ SELECT DISTINCT d.voice FROM destinations d
+ WHERE EXISTS (SELECT FROM destinations other WHERE other.bot=d.bot AND other.unit=d.unit AND other.voice<>d.voice)
+ OR EXISTS (SELECT FROM "AssistantScopePersonality" p WHERE p."ownerBotId"=d.bot AND p."unitId"=d.unit)
+)
+SELECT d.*, CASE WHEN d.unit=d.current_unit THEN d.voice ELSE gen_random_uuid()::text END target
+FROM destinations d WHERE NOT EXISTS (SELECT FROM conflicts f WHERE f.voice=d.voice);
+
+-- Preserve the original source fields for audit. No historical API keys,
+-- configuration, conversation cursors, or consent flow to a departed group.
+INSERT INTO "AssistantScopePersonality" (id,"ownerBotId","unitId",mode)
+SELECT target,bot,unit,'PAUSED' FROM voice_split WHERE unit<>current_unit;
+UPDATE "AssistantScopeEvidence" e SET "profileId"=s.target
+FROM voice_split s JOIN "UnitChat" c ON c."unitId"=s.unit
+WHERE e."profileId"=s.voice AND c."chatId"=e."sourceChatId" AND s.unit<>s.current_unit;
+UPDATE "AssistantScopePersonality" v SET "ownerBotId"=s.bot, "unitId"=s.unit,
+ generation=generation+1, summary='[]'::jsonb
+FROM voice_split s WHERE v.id=s.voice AND s.unit=s.current_unit;
+
+-- Recompute the same bounded rolling scores as refreshPersonalitySummary.
+DO $$
+DECLARE dest text;
+BEGIN
+ FOR dest IN SELECT target FROM voice_split LOOP
+    WITH days AS (
+      SELECT practice, "memberKey", "occurredAt"::date AS day,
+        CASE WHEN practice LIKE 'humour|%' THEN max(weight) ELSE greatest(-3, least(3, sum(weight))) END AS score
+      FROM "AssistantScopeEvidence" WHERE "profileId" = dest AND weight <> 0 GROUP BY 1,2,3
+    ), recent AS (
+      SELECT *, row_number() OVER (PARTITION BY practice, "memberKey" ORDER BY day DESC) AS position FROM days
+    ), members AS (
+      SELECT practice, "memberKey", greatest(-4, least(4, sum(score))) AS score FROM recent WHERE position <= 4 GROUP BY 1,2
+    ), occasions AS (
+      SELECT practice, count(DISTINCT day) FILTER (WHERE score > 0)::int AS days,
+        (max(day) FILTER (WHERE score > 0) - min(day) FILTER (WHERE score > 0)) AS span FROM recent WHERE position <= 4 GROUP BY 1
+    ), totals AS (
+    SELECT m.practice, count(*) FILTER (WHERE m.score > 0)::int AS people, sum(m.score)::int AS score, o.days, coalesce(o.span, 0) AS span
+    FROM members m JOIN occasions o USING (practice) GROUP BY m.practice, o.days, o.span
+    HAVING m.practice NOT LIKE 'humour|reference|%' OR (count(*) FILTER (WHERE m.score > 0) >= 2 AND o.days >= 2)
+    ), ranked AS (
+      SELECT *, row_number() OVER (PARTITION BY CASE WHEN practice LIKE 'humour|reference|%' THEN 'reference'
+        WHEN practice LIKE 'humour|subject|%' THEN 'subject' WHEN practice LIKE 'humour|%' THEN 'humour' ELSE 'ordinary' END
+        ORDER BY score DESC, practice) AS rank FROM totals
+    )
+    UPDATE "AssistantScopePersonality" SET summary=coalesce((
+      SELECT jsonb_agg(to_jsonb(r)-'rank' ORDER BY r.score DESC, r.practice)
+      FROM ranked r WHERE rank <= CASE WHEN practice LIKE 'humour|reference|%' THEN 12 ELSE 40 END
+    ),'[]'::jsonb) WHERE id=dest;
+ END LOOP;
+END $$;
+COMMIT;
