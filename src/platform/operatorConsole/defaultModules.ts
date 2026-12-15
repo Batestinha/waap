@@ -164,6 +164,16 @@ export function createDefaultOperatorConsoleModules(options: { primaryDevice?: b
   return [
     overviewModule(),
     platformSettingsModule(),
+    {
+      manifest: {
+        id: 'bot-directory', title: 'Bots', description: 'Bot names, linked accounts and profile assignments.',
+        navOrder: 19, permissions: ['bot.runtime.manage'], actions: [],
+        pages: [{ id: 'bot-directory', title: 'Bot settings', navLabel: 'Bot settings', path: '/bots/settings', apiPath: '/api/v1/bots',
+          description: 'Choose a name, account and profiles for each bot.', renderer: 'botDirectory',
+          runtimeContext: 'hidden', order: 2, mutation: 'durable', permission: 'bot.runtime.manage' }]
+      },
+      registerRoutes() {}
+    },
     aiRoutingModule(),
     containerRuntimeModule(),
     whatsAppAccountsProvidersModule(),

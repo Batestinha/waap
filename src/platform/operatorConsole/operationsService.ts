@@ -1,3 +1,4 @@
+import { BotDirectory } from './botDirectory';
 import { chatSurfaceTarget, chatSurfaceDetailQuery, chatSurfaceDraftRequest, chatSurfaceDraftTarget, chatToolContexts, discoverChatSurfaces, enabledByProfile, validateChatDraftInput, type SurfaceContext } from './chatSurfaceDiscovery';
 import { pluginToolPath } from './pluginPackagePages';
 import { pluginSettingsPath } from './pluginSettingsLayout';
@@ -744,6 +745,7 @@ export class OperatorConsoleOperationsService {
   private readonly pluginStore: PluginStoreService;
   private readonly settings: BotSettingsService;
   readonly assistantAccounts: AssistantAccountsService;
+  readonly botDirectory: BotDirectory;
   readonly assistantPersonality: AssistantPersonalityService;
   private readonly chatArchive: ChatArchiveService;
   private readonly chatArchiveAccess: ChatArchiveAccessService;
@@ -849,6 +851,7 @@ export class OperatorConsoleOperationsService {
   ) {
     this.statistics = new StatisticsService(db);
     this.assistantAccounts = new AssistantAccountsService(db, config, { discoverOnChange: true });
+    this.botDirectory = new BotDirectory(db, config);
     this.assistantPersonality = new AssistantPersonalityService(db);
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.scopes = new ScopeManager(db, config.WHATSAPP_ACCOUNT_ID);

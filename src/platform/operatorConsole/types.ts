@@ -51,9 +51,8 @@ export interface ConsolePersonalityPractice {
   score: number;
 }
 export interface ConsolePersonalityState {
-  library?: {
-    selectedId: string | null;
-    voices: Array<{ id: string; name: string; uses: number }>;
+  voice?: {
+    name?: string | undefined;
     style: unknown;
     fields: Array<{ key: string; label: string; options: Array<{ value: string; label: string }> }>;
   };
@@ -824,6 +823,7 @@ export type OperatorConsolePageRenderer =
   | 'pluginSettings'
   | 'pluginTool'
   | 'workQueues'
+  | 'botDirectory'
   | 'aiRouting'
   | 'whatsAppAccountsProviders'
   | 'containerRuntime'

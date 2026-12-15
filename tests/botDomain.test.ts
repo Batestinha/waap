@@ -1,3 +1,6 @@
+import { BotDirectory } from '../src/platform/operatorConsole/botDirectory';
+import { personalAssistant } from '../src/plugins/official/nl-assistant/personal';
+import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { describe, it, expect, afterAll, vi } from 'vitest';
@@ -147,5 +150,34 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const records = await db.botPluginRecord.findMany({ where: { botId: bot.id, pluginId: registration.manifest.pluginId } });
     expect(records.find(r => r.unitId === first.unit.id)?.value).toBe('confirmed');
     expect(records.find(r => r.unitId === second.unit.id)?.value).toBe('pending');
+  });
+  it('lets an operator enable personal assistance without a group, with ordinary notes kept private', async () => {
+    const a = await sender();
+    const app = { WHATSAPP_ACCOUNT_ID: a.id, RUNTIME_BINDING_ID: a.id } as AppConfig;
+    const directory = new BotDirectory(db, app);
+    const change = (value: unknown) => directory.change(value, 'operator');
+    const bot = await change({ action: 'create', name: 'Private assistant' }) as { id: string };
+    const profile = await change({ action: 'profile', name: 'Personal' }) as { id: string };
+    await change({ action: 'account', botId: bot.id, accountId: a.id, revision: 1, confirm: true });
+    await change({ action: 'route', botId: bot.id, profileId: profile.id, surface: 'self' });
+    const directAssistant = personalAssistant(db, app);
+    const enable = (enabled: boolean) => change({ action: 'enable', profileId: profile.id,
+      pluginId: directAssistant.manifest.pluginId, enabled });
+    const sendText = vi.fn(async () => ({ messageId: randomUUID() }));
+    const receive = (body: string) => dispatchConversation({ db, accountId: a.id, bindingId: a.id, actorId: a.actor,
+      selfId: a.actor, peer: async () => a.actor, message: { ...message, body }, plugins: [], directAssistant,
+      translator: async () => key => key, transport: { sendText },
+      contexts: new PrivateContextResolver(db, a.id, new UnitResolver(db, a.id)),
+      origins: { record: async () => {}, lookup: async () => new Map() } });
+    const question = '/assistant ' + 'x'.repeat(801);
+    expect(await receive(question)).toBe(false);
+    await enable(true);
+    expect((await directory.read()).profiles.find(p => p.id === profile.id)?.pluginInstances).toHaveLength(1);
+    expect(await receive('a private note')).toBe(false);
+    expect(await receive(question)).toBe(true);
+    expect(sendText).toHaveBeenCalledWith(message.chatId, 'official.nl-assistant.questionTooLong');
+    await enable(false);
+    expect(await receive(question)).toBe(false);
+    expect(sendText).toHaveBeenCalledTimes(1);
   });
 });
