@@ -1,14 +1,16 @@
 import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, App, Button, Drawer, Form, Input, InputNumber, Popconfirm, Tabs, Typography } from '@m3/ui';
+import { Alert, App, Button, Drawer, Form, Input, InputNumber, Popconfirm, Space, Typography } from '@m3/ui';
 import { Bell, ChevronRight, MessageSquare, RefreshCw, Smartphone } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
+import { PageViewSelector } from '../../components/PageViewSelector';
+import { PageActions } from '../../components/PageActions';
 import { AsyncBoundary } from '../../components/AsyncState';
 import {
-  EmptyState, EntityRow, FactList, RowIcon, Section, StatusLabel, Toolbar, formatWhen, toneForSeverity
+  EmptyState, EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, toneForSeverity
 } from '../../components/modern';
 import {
   EVENT_NAMES, HOLDER_NAMES, isDovecoteStatusView, lifecycleState, modemTone, money, profileTitle, retentionState, signalText,
@@ -50,6 +52,7 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
   const hello = status.hello;
   const profiles = status.profiles ?? [];
   const [editing, setEditing] = useState<string | null>(null);
+  const [view, setView] = useState('numbers');
   const selected = profiles.find((profile) => profile.id === editing) ?? null;
   if (!status.reachable) {
     return <div className="m-page dovecote-page">
@@ -59,20 +62,17 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
   }
   const signal = hello?.modem.network?.signal;
   return <div className="m-page dovecote-page">
-    <Toolbar
-      start={<>
+    <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload }]} />
+    <Space wrap>
         <StatusLabel tone={modemTone(hello)}>{hello?.modem.present ? signalText(hello) : 'Modem missing'}</StatusLabel>
         {signal != null ? <Typography.Text type="secondary">Signal {signal}%</Typography.Text> : null}
         {hello?.holder ? <Typography.Text>{HOLDER_NAMES[hello.holder]}</Typography.Text> : null}
-      </>}
-      end={<Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />}
-    />
+    </Space>
     {status.problem ? <Alert type="error" showIcon message={status.problem} /> : null}
     {hello && !hello.card.present ? <Alert type="warning" showIcon message="The eSIM card does not answer" /> : null}
-    <Tabs items={[
-      { key: 'numbers', label: 'Numbers', children: <ProfilesSection status={status} onEdit={setEditing} /> },
-      { key: 'activity', label: 'SMS, calls and warnings', children: <ActivitySection status={status} /> }
-    ]} />
+    <PageViewSelector label="Dovecote page" value={view} onChange={setView}
+      options={[{ value: 'numbers', label: 'Numbers' }, { value: 'activity', label: 'SMS, calls and warnings' }]} />
+    {view === 'numbers' ? <ProfilesSection status={status} onEdit={setEditing} /> : <ActivitySection status={status} />}
     <Section title="Modem details" flush>
       <FactList facts={[
         { label: 'Model', value: hello?.modem.model ?? null, technical: true },

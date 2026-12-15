@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
-import { App, Button, Popconfirm, Space } from '@m3/ui';
+import { App, Button, Popconfirm } from '@m3/ui';
+import { PageActions } from '../../components/PageActions';
 import { Play } from 'lucide-react';
 import type { OperatorConsoleActionDescriptor } from '../../types';
 import { errorMessage, runOperatorAction } from '../../api/client';
@@ -10,26 +11,17 @@ export function QuickActions(props: { actions: OperatorConsoleActionDescriptor[]
   if (!quickActions.length) {
     return null;
   }
-  return (
-    <Space wrap>
-      {quickActions.map((action) => (
-        <Button
-          key={action.id}
-          icon={<Play size={15} />}
-          onClick={async () => {
-            try {
-              await runOperatorAction(action.id);
-              message.success(`${action.title} completed.`);
-            } catch (error) {
-              message.error(errorMessage(error));
-            }
-          }}
-        >
-          {action.title}
-        </Button>
-      ))}
-    </Space>
-  );
+  return <PageActions menu={quickActions.map(action => ({
+    key: action.id, label: action.title, icon: <Play size={16} />,
+    onClick: async () => {
+      try {
+        await runOperatorAction(action.id);
+        message.success(`${action.title} completed.`);
+      } catch (error) {
+        message.error(errorMessage(error));
+      }
+    },
+  }))} />;
 }
 
 export function DangerousActionButton(props: {

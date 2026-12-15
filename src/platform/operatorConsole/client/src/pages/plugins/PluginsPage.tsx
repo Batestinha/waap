@@ -1,3 +1,4 @@
+import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageActions } from '../../components/PageActions';
 import { installedPluginsPath, wabsPath } from '../../../../pluginNavigation';
 import { PluginUpdateControls } from './PluginUpdateControls';
@@ -7,8 +8,8 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Switch, Checkbox, Drawer, Empty, Form, Input, List, ListDetail, ListSearch, ListSection, Select, SkinLabel, Space, Tabs, Tag, Typography, useSkin } from '@m3/ui';
-import { ArrowDownAZ, ArrowUpZA, CheckCircle2, ChevronLeft, Download, Package, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { Alert, App, Button, Card, Switch, Checkbox, Drawer, Dropdown, Empty, Form, Input, List, ListDetail, ListSearch, ListSection, Modal, Select, SkinLabel, Space, Tag, Typography, useSkin } from '@m3/ui';
+import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Download, Package, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -71,13 +72,11 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
     }
     const split = !machineRead && Boolean(selectedPluginId);
     const detail = split ? <Space direction="vertical" size="large" className="full-width">
-      <Button icon={<ChevronLeft size={16} />} onClick={() => updateQuery({ plugin: null, tab: null })}>{management ? 'Back to plugins' : 'Back to WABS'}</Button>
       <PluginDetailPage key={selectedPluginId} management={management} pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={packagesChanged} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </Space> : undefined;
     const storeCard = (plugin: JsonRecord) => {
           const pluginId = stringValue(plugin.pluginId);
           const settingsPage = readableSettings.get(pluginId);
-          const action = plugin.installed ? 'Manage' : 'View';
           return <Card className="plugin-store-card" key={pluginId}>
             <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{pluginTitle(plugin)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
             <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
@@ -88,38 +87,36 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
                 : plugin.installed ? 'Installed' : `Version ${stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}`}</span>
             {machineRead && settingsPage && search.get('scopeId') ?
               <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
-            {!machineRead ? <Link className="plugin-open-link" aria-label={`${action} ${pluginTitle(plugin)}`} to={pluginDetailHref(plugin, search)}>{action}</Link> : null}
           </Card>;
     };
     const directory = <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
-      {!management ? null : <Tabs activeKey={view} onChange={key => updateQuery({ view:key })} items={[
-        { key:'installed', label:`Installed (${packages.length})` },
-        { key:'updates', label:`Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
-        { key:'sources', label:'Sources' }
+      {management && <PageViewSelector label="Plugin directory view" value={view} onChange={key => updateQuery({ view: key })} options={[
+        { value: 'installed', label: `Installed (${packages.length})` },
+        { value: 'updates', label: `Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
+        { value: 'sources', label: 'Sources' },
       ]} />}
       {view === 'updates' && !machineRead && updates.policyPath && updates.updateAllPath ? <PluginUpdateControls plugins={plugins}
         policyPath={stringValue(updates.policyPath)} updateAllPath={stringValue(updates.updateAllPath)} refreshKey={props.refreshKey}
         onAuthLost={props.onAuthLost} onUpdated={packagesChanged} /> : null}
       {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
-        {view === 'store' ? <div><Typography.Title level={2}>Find your bot’s next capability</Typography.Title><Typography.Paragraph type="secondary">Explore plugins and install them for your Bot Profiles.</Typography.Paragraph></div> : null}
         {management && data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open Operations → Diagnostics for runtime status." /> : null}
-        <div className="plugin-store-toolbar">
-          <ListSearch aria-label="Search plugins" placeholder={skin === 'm3' ? "Search in plugins" : management ? "Search installed plugins" : "Search plugins by name, author, purpose or ID"} value={query} onChange={event => setQuery(event.target.value)} />
-          <Select aria-label="Plugin category" allowClear placeholder="All categories" value={category} onChange={setCategory} options={categories.map(value => ({value,label:value}))} style={{ minWidth: management ? 0 : 160 }} />
-          {management ? <Button
-            aria-label={sortDescending ? 'Sort by name A to Z' : 'Sort by name Z to A'}
-            title={sortDescending ? 'Name (Z–A)' : 'Name (A–Z)'}
-            icon={sortDescending ? <ArrowUpZA size={17} /> : <ArrowDownAZ size={17} />}
-            onClick={() => updateQuery({ sort: sortDescending ? null : 'desc' })}
-          /> : <Select
-            aria-label="Sort plugins by name"
-            value={sortDescending ? 'desc' : 'asc'}
-            onChange={value => updateQuery({ sort: value === 'desc' ? 'desc' : null })}
-            options={[{ value: 'asc', label: 'Name (A–Z)' }, { value: 'desc', label: 'Name (Z–A)' }]}
-            style={{ minWidth: 145 }}
-          />}
-          {management && sideloadQuery ? <Button icon={<Plus size={16} />} onClick={() => updateQuery({ [sideloadQuery]:'1' })}>Sideload</Button> : null}
-        </div>
+        <header className="plugin-store-toolbar" aria-label="Plugin list tools">
+          <ListSearch aria-label="Search plugins" placeholder={skin === 'm3' ? 'Search in plugins' : 'Search plugins'}
+            value={query} onChange={event => setQuery(event.target.value)} />
+          <Dropdown trigger={['click']} menu={{ items: [
+            { key: 'category', label: category || 'Category', children: [
+              { key: 'all', label: 'All categories', onClick: () => setCategory(undefined) },
+              ...categories.map(value => ({ key: value, label: value, onClick: () => setCategory(value) })),
+            ] },
+            { key: 'sort', label: sortDescending ? 'Sort by name A to Z' : 'Sort by name Z to A',
+              icon: sortDescending ? <ArrowUpZA size={17} /> : <ArrowDownAZ size={17} />,
+              onClick: () => updateQuery({ sort: sortDescending ? null : 'desc' }) },
+            ...(management && sideloadQuery ? [{ key: 'sideload', label: 'Sideload plugin', icon: <Plus size={16} />,
+              onClick: () => updateQuery({ [sideloadQuery]: '1' }) }] : []),
+          ] }}>
+            <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
+          </Dropdown>
+        </header>
         {!filtered.length ? <Empty description={view === 'updates' && !packages.some(plugin => plugin.updateAvailable)
           ? 'No updates available' : 'No plugins match this view'} /> :
           split ? <PluginDirectory plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} /> :
@@ -128,9 +125,8 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
               <PluginInventory plugins={rows} skipped={data.skippedRuntimePlugins} search={search} />
             </ListSection>)
             : <PluginInventory plugins={filtered} skipped={data.skippedRuntimePlugins} search={search} /> :
-          skin === 'breeze' ? [...pluginGroups(filtered)].map(([title, rows]) => <ListSection key={title} title={title}>
-            <div className="plugin-store-grid">{rows.map(storeCard)}</div>
-          </ListSection>) : <div className="plugin-store-grid">{filtered.map(storeCard)}</div>}
+          machineRead ? <div className="plugin-store-grid">{filtered.map(storeCard)}</div> :
+          <PluginDirectory plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} />}
       </>}
       {management && sideloadQuery ? <Drawer title="Sideload plugin" open={Boolean(sideloadQuery && search.get(sideloadQuery) === '1')} onClose={() => updateQuery({[sideloadQuery]:null})} width={560} destroyOnClose>
         <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { updateQuery({[sideloadQuery]:null}); packagesChanged(); }} />
@@ -164,10 +160,14 @@ function PluginDirectory({ plugins, selection, search, group }: {
   const row = (plugin: JsonRecord) => {
     const id = stringValue(plugin.pluginId);
     return <Link key={id} className="plugin-directory-entry" to={pluginDetailHref(plugin, search)}
+      aria-label={`${plugin.installed ? 'Manage' : 'View'} ${pluginTitle(plugin)}`}
       aria-current={id === selection ? 'page' : undefined}>
       <PluginIcon plugin={plugin} />
       <span className="plugin-directory-label"><strong>{pluginTitle(plugin)}</strong>
-        <span>{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span></span>
+        <span>{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span>
+        {plugin.compatible === false ? <span>Not compatible</span> : plugin.updateAvailable === true
+          ? <span>Update available</span> : plugin.installed === true ? <span>Installed</span> : null}
+      </span>
     </Link>;
   };
   if (!group) return <div className="plugin-compact-directory">{plugins.map(row)}</div>;
@@ -500,6 +500,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
   const [trustLevel, setTrustLevel] = useState(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE'));
   const [forceRemove, setForceRemove] = useState(false);
   const [purgeData, setPurgeData] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
   const [removalSearch, setRemovalSearch] = useState('');
   const removalStatus = asRecord(props.detail.removalStatus);
   const pendingConsumers = asArray(removalStatus.pendingConsumers).map(asRecord);
@@ -585,7 +586,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
           secondary={props.management ? [{
             id: 'verify', label: 'Verify', icon: <CheckCircle2 size={16} />,
             run: () => void run('/api/v1/plugins/verify', { pluginId }, 'Plugin verified.'),
-          }] : []}
+          }, { id: 'manage', label: 'Manage plugin', icon: <Settings size={16} />, run: () => setManageOpen(true) }] : []}
         />
       </section>
       {commands.length ? <section className="plugin-about">
@@ -612,8 +613,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
             </>
           : <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />}
       </section>
-      {props.management ? <details className="plugin-more">
-        <summary><SkinLabel>Manage plugin</SkinLabel></summary>
+      {props.management && manageOpen ? <Modal title="Manage plugin" open footer={null} onCancel={() => setManageOpen(false)}>
         <div className="plugin-more-body">
           <label className="plugin-more-row"><span>Trust level</span>
             <Select value={trustLevel} style={{ minWidth: 160 }} options={TRUST_LEVELS.map((value) => ({ value, label: trustLabels[value] ?? value }))} onChange={setTrustLevel} />
@@ -624,7 +624,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
             <Button danger icon={<Trash2 size={15} />} onClick={remove}>Remove</Button>
           </div>
         </div>
-      </details> : null}
+      </Modal> : null}
       <details className="plugin-more" open={props.openDetails || undefined}>
         <summary><SkinLabel>Technical details</SkinLabel></summary>
         <dl className="plugin-facts">

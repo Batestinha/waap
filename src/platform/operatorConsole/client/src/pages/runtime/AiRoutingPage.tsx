@@ -1,4 +1,7 @@
-import { AutoComplete, Button, Form, Select, Space, Tabs, Typography } from '@m3/ui';
+import { useState } from 'react';
+import { PageViewSelector } from '../../components/PageViewSelector';
+import { PageChrome } from '../../components/PageSearch';
+import { AutoComplete, Button, Form, Modal, Select, Space, Typography } from '@m3/ui';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AI_ROUTING_API, type AiRoutingPreview, type TaskRoutePreview } from '../../../../aiRoutingContract';
 import { isValidLocale } from '../../../../../i18n/locale';
@@ -60,6 +63,7 @@ function RouteResult({ row, availability }: { row: TaskRoutePreview; availabilit
 
 function RoutePreview(props: RoutedPageProps) {
   const [params, setParams] = useSearchParams();
+  const [configOpen, setConfigOpen] = useState(false);
   const binding = params.get('previewBot') || '';
   const scopeId = params.get('scopeId') || '';
   const sourceLocale = params.get('sourceLocale') || 'en';
@@ -78,23 +82,26 @@ function RoutePreview(props: RoutedPageProps) {
     setParams(next, { replace: true });
   }
   return <Space direction="vertical" size="middle" className="full-width">
-    <Space wrap>
-      <Select showSearch allowClear aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
-        style={{ minWidth: 180 }} loading={props.runtimeContext.loading} filterOption={filter}
-        options={bots.map(bot => ({ label: bot.label, value: bot.runtimeBindingId }))}
-        onChange={value => choose({ previewBot: value || '', scopeId: '' })} />
-      {binding && <Select showSearch allowClear aria-label="Bot Profile for this preview" placeholder="Choose a Bot Profile" value={scopeId || undefined}
-        loading={scopes.loading} style={{ minWidth: 210 }} filterOption={filter}
-        options={(scopes.data ?? []).map(scope => ({ label: scope.name || scope.id, value: scope.id }))}
-        onChange={value => choose({ scopeId: value || '' })} />}
-    </Space>
+    <PageChrome actions={<Button type="text" aria-label="Configure route preview" onClick={() => setConfigOpen(true)}>Configure</Button>} />
+    {configOpen && <Modal title="Configure route preview" open footer={null} onCancel={() => setConfigOpen(false)}>
+      <Space wrap>
+        <Select showSearch allowClear aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
+          style={{ minWidth: 180 }} loading={props.runtimeContext.loading} filterOption={filter}
+          options={bots.map(bot => ({ label: bot.label, value: bot.runtimeBindingId }))}
+          onChange={value => choose({ previewBot: value || '', scopeId: '' })} />
+        {binding && <Select showSearch allowClear aria-label="Bot Profile for this preview" placeholder="Choose a Bot Profile" value={scopeId || undefined}
+          loading={scopes.loading} style={{ minWidth: 210 }} filterOption={filter}
+          options={(scopes.data ?? []).map(scope => ({ label: scope.name || scope.id, value: scope.id }))}
+          onChange={value => choose({ scopeId: value || '' })} />}
+      </Space>
+      <Form key={sourceLocale + '/' + targetLocale} layout="vertical" initialValues={{ sourceLocale, targetLocale }} onFinish={values => { choose(values); setConfigOpen(false); }}>
+        <Form.Item label="Translate from" name="sourceLocale" rules={languageRules}><AutoComplete aria-label="Source language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Form.Item>
+        <Form.Item label="To" name="targetLocale" rules={languageRules}><AutoComplete aria-label="Target language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Form.Item>
+        <Button htmlType="submit">Preview direction</Button>
+      </Form>
+    </Modal>}
     {binding && !scopeId && <Typography.Text type="secondary" role="status">Preview is installation-wide until you choose a Bot Profile.</Typography.Text>}
     {scopes.error && <Typography.Text type="danger">{scopes.error}</Typography.Text>}
-    <Form key={sourceLocale + '/' + targetLocale} layout="inline" initialValues={{ sourceLocale, targetLocale }} onFinish={choose}>
-      <Form.Item label="Translate from" name="sourceLocale" rules={languageRules}><AutoComplete aria-label="Source language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Form.Item>
-      <Form.Item label="To" name="targetLocale" rules={languageRules}><AutoComplete aria-label="Target language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Form.Item>
-      <Button htmlType="submit">Preview direction</Button>
-    </Form>
     <AsyncBoundary state={preview}>{data => <Space direction="vertical" size="small" className="full-width">
       <Typography.Title level={4}>{data.scope?.name || 'Installation-wide availability'}</Typography.Title>
       <Typography.Text type="secondary">Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.</Typography.Text>
@@ -110,12 +117,12 @@ export function AiRoutingPage(props: RoutedPageProps) {
   const tab = params.get('tab');
   const active = tab === 'accounts' || tab === 'usage' ? tab : 'preview';
   const show = (key: string) => { const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true }); };
-  // The shell already names the page (drawer, header, local tabs), so the page starts with its own tabs.
   return <div className="m-page">
-    <Tabs activeKey={active} destroyOnHidden onChange={show} items={[
-      { key: 'preview', label: 'Route preview', children: <RoutePreview {...props} /> },
-      { key: 'accounts', label: 'Accounts', children: <AssistantAccountsPanel refreshKey={props.refreshKey} view="accounts" onShowUsage={() => show('usage')} /> },
-      { key: 'usage', label: 'Usage', children: <AssistantAccountsPanel refreshKey={props.refreshKey} view="usage" /> }
+    <PageViewSelector label="AI routing view" value={active} onChange={show} options={[
+      { value: 'preview', label: 'Route preview' }, { value: 'accounts', label: 'Accounts' }, { value: 'usage', label: 'Usage' },
     ]} />
+    {active === 'preview' ? <RoutePreview {...props} /> :
+      <AssistantAccountsPanel key={active} refreshKey={props.refreshKey} view={active}
+        {...(active === 'accounts' ? { onShowUsage: () => show('usage') } : {})} />}
   </div>;
 }

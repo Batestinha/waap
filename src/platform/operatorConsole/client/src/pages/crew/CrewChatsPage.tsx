@@ -1,10 +1,11 @@
+import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, namedProfiles, clearPeopleFilters } from '../../components/PeopleFilters';
 import { ConversationLanguage } from '../runtime/LanguagePage';
 import { ContextualTools } from '../plugins/ContextualTools';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Collapse, Empty, Grid, Input, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from '@m3/ui';
+import { Alert, Button, Card, Collapse, Empty, Grid, Modal, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from '@m3/ui';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { X } from 'lucide-react';
+import { SlidersHorizontal, X } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { withQueryParams } from '../../api/client';
@@ -29,6 +30,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
   const crew = useCrew(props, props.crewBindingId);
   const screens = Grid.useBreakpoint();
   const navigate = useNavigate();
+  const [directoryFiltersOpen, setDirectoryFiltersOpen] = useState(false);
   const [params, setParams] = useSearchParams();
   const search = params.get('q') ?? '';
   const [query, setQuery] = useState(search);
@@ -215,26 +217,32 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
 
   return <div className="crew-page">
 
-    <Space wrap className="crew-filters">
-      <Input.Search allowClear aria-label={peopleOnly ? 'Find a person' : 'Find a chat or person'} placeholder={peopleOnly ? 'Find a person' : 'Find a chat or person'} value={query} onChange={event => setQuery(event.target.value)} style={{ width: 300 }} />
-      {peopleOnly && <Button aria-expanded={filtersOpen} onClick={() => updateQuery('filters', filtersOpen ? '' : 'open')}>Filters{activeFilters ? ` · ${activeFilters}` : ''}</Button>}
-      {peopleOnly && filtersOpen && <>
-        <PeopleFilters bots={data.bots} profiles={profiles} state={profileList}
-          values={{ savedBy, inboundTo, profileId, profileSource }} onChange={updateQuery} />
-        <Button disabled={!activeFilters} onClick={() => {
-          const next = new URLSearchParams(params);
-          Object.keys(clearPeopleFilters).forEach(key => next.delete(key));
-          setParams(next, { replace: true });
-        }}>Clear filters</Button>
-      </>}
-      {!peopleOnly && <><div className="crew-filter-scroll"><Segmented<Filter> value={filter} onChange={setFilter} options={[
-        { value: 'all', label: 'All' }, { value: 'communities', label: `Communities ${counts.communities}` }, { value: 'groups', label: `Groups ${counts.groups}` },
-        { value: 'people', label: `People ${counts.people}` }, ...(data.bots.length > 1 ? [{ value: 'differ' as Filter, label: `Profiles differ ${counts.differ}` }] : [])]} /></div>
-      <div className="crew-filter-scroll"><Segmented<Kind> aria-label="Production or test groups" value={kind} onChange={setKind} options={[
-        { value: 'production', label: `Production ${counts.production}` }, { value: 'fixture', label: `Fixtures ${counts.fixture}` }, { value: 'both', label: 'Both' }]} /></div>
-      <div className="crew-filter-scroll"><Segmented<When> aria-label="Current or former chats" value={when} onChange={setWhen} options={[
-        { value: 'current', label: `Current ${counts.current}` }, { value: 'former', label: `Former ${counts.former}` }, { value: 'both', label: 'Both' }]} /></div></>}
-    </Space>
+    <PageSearch query={query} onQuery={setQuery} label={peopleOnly ? 'Find a person' : 'Find a chat or person'} actions={
+      <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label="Crew directory filters" onClick={() => {
+        if (peopleOnly) updateQuery('filters', 'open'); else setDirectoryFiltersOpen(true);
+      }} />
+    } />
+    {(peopleOnly ? filtersOpen : directoryFiltersOpen) && <Modal title="Crew directory filters" open footer={null}
+      onCancel={() => { if (peopleOnly) updateQuery('filters', ''); else setDirectoryFiltersOpen(false); }}>
+      <Space direction="vertical" className="crew-filters">
+        {peopleOnly ? <>
+          <PeopleFilters bots={data.bots} profiles={profiles} state={profileList}
+            values={{ savedBy, inboundTo, profileId, profileSource }} onChange={updateQuery} />
+          <Button disabled={!activeFilters} onClick={() => {
+            const next = new URLSearchParams(params);
+            Object.keys(clearPeopleFilters).forEach(key => next.delete(key));
+            setParams(next, { replace: true });
+          }}>Clear filters</Button>
+        </> : null}
+        {!peopleOnly && <><div className="crew-filter-scroll"><Segmented<Filter> value={filter} onChange={setFilter} options={[
+          { value: 'all', label: 'All' }, { value: 'communities', label: `Communities ${counts.communities}` }, { value: 'groups', label: `Groups ${counts.groups}` },
+          { value: 'people', label: `People ${counts.people}` }, ...(data.bots.length > 1 ? [{ value: 'differ' as Filter, label: `Profiles differ ${counts.differ}` }] : [])]} /></div>
+        <div className="crew-filter-scroll"><Segmented<Kind> aria-label="Production or test groups" value={kind} onChange={setKind} options={[
+          { value: 'production', label: `Production ${counts.production}` }, { value: 'fixture', label: `Fixtures ${counts.fixture}` }, { value: 'both', label: 'Both' }]} /></div>
+        <div className="crew-filter-scroll"><Segmented<When> aria-label="Current or former chats" value={when} onChange={setWhen} options={[
+          { value: 'current', label: `Current ${counts.current}` }, { value: 'former', label: `Former ${counts.former}` }, { value: 'both', label: 'Both' }]} /></div></>}
+      </Space>
+    </Modal>}
     <div className={`crew-chats-layout${panel ? ' has-panel' : ''}`}>
       <div className="crew-chats-list">
         {show('communities') ? communities.map(unit => <Card key={unit.id ?? unit.name} size="small" className="crew-section"

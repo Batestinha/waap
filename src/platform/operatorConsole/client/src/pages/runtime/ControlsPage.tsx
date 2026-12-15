@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Form, SkinLabel } from '@m3/ui';
-import { Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { Alert, App, Button, Form, Modal, SkinLabel } from '@m3/ui';
+import { Check, ChevronDown, ChevronRight, Gauge } from 'lucide-react';
+import { PageChrome } from '../../components/PageSearch';
 import { Section } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -39,6 +40,7 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
   const { message } = App.useApp();
   const [controls, setControls] = useState(props.controls);
   const [saving, setSaving] = useState(false);
+  const [presetOpen, setPresetOpen] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => setControls(props.controls), [props.controls]);
   const saved = (control: ControlValueResponse) => setControls((current) => current.map((item) => item.descriptor.id === control.descriptor.id ? control : item));
@@ -54,6 +56,7 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
           method: 'POST', bodyJson: { presetId, runtimeBindingId: props.runtimeBindingId }
         }));
       setControls(result.controls);
+      setPresetOpen(false);
     } catch (nextError) { setError(errorMessage(nextError)); }
     finally { setSaving(false); }
   };
@@ -69,20 +72,22 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
   };
   const groups = props.layout?.groups;
   const content = <>
-    {presets.length ? <Section className="operator-preference-section" title="Speed" flush={preferenceRows} description={selected ? selected.description : 'You have changed individual values below. Pick a preset to replace them all.'}>
-      <div className="preset-cards" role="radiogroup" aria-label="Preset">
-        {presets.map((preset) => {
+    {presets.length > 0 && <PageChrome actions={<Button type="text" icon={<Gauge size={17} />}
+      aria-label={`Speed preset: ${selected?.label ?? 'Custom'}`} onClick={() => setPresetOpen(true)}><SkinLabel>Speed</SkinLabel></Button>} />}
+    {presetOpen && <Modal title="Speed preset" open footer={null} onCancel={() => setPresetOpen(false)}>
+      <p>{selected?.description ?? 'Choose a preset to replace your custom pacing values.'}</p>
+      <div className="pacing-preset-list" role="group" aria-label="Speed presets">
+        {presets.map(preset => {
           const active = preset.id === selected?.id;
-          return <button key={preset.id} type="button" role="radio" aria-checked={active} disabled={saving}
-            className={`preset-card ${active ? 'selected' : ''}`} onClick={() => { if (!active) void selectPreset(preset.id); }}>
-            <span className="preset-card-title">{active ? <Check size={15} /> : null}<SkinLabel>{preset.label}</SkinLabel></span>
-            <span className="preset-card-description">{preset.description}</span>
+          return <button key={preset.id} type="button" aria-pressed={active} disabled={saving}
+            onClick={() => { if (!active) void selectPreset(preset.id); }}>
+            <span><strong><SkinLabel>{preset.label}</SkinLabel></strong><span>{preset.description}</span></span>
+            {active ? <Check size={17} aria-hidden /> : null}
           </button>;
         })}
-        {!selected ? <div className="preset-card selected custom" aria-checked role="radio"><span className="preset-card-title"><Check size={15} />Custom</span><span className="preset-card-description">Your own values.</span></div> : null}
       </div>
-      {error ? <Alert type="error" showIcon message={error} /> : null}
-    </Section> : null}
+      {error && <Alert type="error" showIcon message={error} />}
+    </Modal>}
     {groups ? groups.map((group) => {
       const rows = controls.filter((control) => group.ids.includes(control.descriptor.id));
       return group.collapsed

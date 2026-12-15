@@ -1540,9 +1540,9 @@ select {
 }
 
 .resource-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .resource-scalar-list {
@@ -3239,14 +3239,11 @@ button.m-row-main { cursor:pointer; }
   .personality-habits-heading .m-filter-bar { flex:1 1 180px; }
 }
 
-.preset-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr)); gap:10px; }
-.preset-card { display:flex; flex-direction:column; gap:6px; padding:14px; border:1px solid var(--m-border); border-radius:var(--m-r-10); background:var(--m-surface-2); color:inherit; font:inherit; text-align:left; cursor:pointer; }
-.preset-card:hover:not(:disabled) { border-color:var(--m-border-strong); background:var(--m-hover); }
-.preset-card.selected { border-color:var(--m-accent); background:var(--m-accent-soft); }
-.preset-card.custom { cursor:default; }
-.preset-card-title { display:inline-flex; align-items:center; gap:6px; font-weight:600; color:var(--m-text); }
-.preset-card-title svg { color:var(--m-accent); }
-.preset-card-description { font-size:12px; color:var(--m-text-muted); line-height:1.45; }
+.pacing-preset-list { display: grid; gap: 4px; }
+.pacing-preset-list > button { display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: start; padding: 8px 12px; border-radius: var(--m-r-8); }
+.pacing-preset-list > button:is(:hover, [aria-pressed="true"]) { background: var(--m-hover); }
+.pacing-preset-list > button > span { display: grid; gap: 2px; }
+.pacing-preset-list > button > span > span { color: var(--m-text-soft); }
 .section-toggle { display:inline-flex; align-items:center; gap:6px; padding:0; border:0; background:transparent; color:inherit; font:inherit; font-weight:600; cursor:pointer; }
 .controls-page > .m-section { gap:6px; }
 
@@ -4294,4 +4291,16 @@ button.conversation-preview-message {
 .archive-directory-facts dd { margin: 0; overflow-wrap: anywhere; }
 
 [data-skin="m3"] .operator-chrome-panel [data-ui="directory-tool-group"] > button { border-radius: 8px; min-height: 36px; }
-[data-skin="m3"] .archive-directory-page [data-ui="directory-heading"] { background: var(--m-surface); }
+[data-skin="m3"] .archive-directory-page [data-ui="directory-heading"] {
+  background: var(--m-bg);
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  line-height: 20px !important;
+}
+@media (max-width: 760px) {
+  [data-skin="breeze"] .operator-content .archive-directory-page { padding-inline: 0; }
+}
+
+.resource-list-tools { min-width: 0; }
+.resource-list-entry { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 8px 12px; }
+.resource-list-entry > div { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }

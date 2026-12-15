@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { ItemDetails } from '../components/ItemDetails';
 import { CollectionPreview } from '../components/CollectionPreview';
 import { Alert, App, Button, Checkbox, Empty, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, SkinLabel, Space, Switch, Table, Typography } from '@m3/ui';
 import { RefreshCw } from 'lucide-react';
@@ -134,20 +135,22 @@ function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>;
       {rows => <ul className="view-items">{rows.map((row) => {
         const [main, ...others] = row.actions ?? [];
         const hidden = more.filter(column => row.cells[column.key] !== null && row.cells[column.key] !== undefined && row.cells[column.key] !== '');
-        return <li key={row.id} className="view-item">
-          <div className="view-item-line">
+        const title = titleColumn ? cellText(row.cells[titleColumn.key]) : row.id;
+        const line = <div className="view-item-line">
             <div className="view-item-copy">
-              <span className="view-item-title">{titleColumn ? cellText(row.cells[titleColumn.key]) : row.id}</span>
+              <span className="view-item-title">{title}</span>
               {summary.length ? <span className="view-item-facts">{summary.filter(column => row.cells[column.key] !== null && row.cells[column.key] !== undefined && row.cells[column.key] !== '')
                 .map(column => fact(column, row.cells[column.key])).join(' · ')}</span> : null}
             </div>
             {main ? <div className="view-item-action">{buttons([main])}</div> : null}
-          </div>
-          {hidden.length || others.length ? <details className="view-item-more">
-            <summary>Details</summary>
-            {hidden.length ? <dl>{hidden.map(column => <div key={column.key}><dt>{column.label}</dt><dd>{cellText(row.cells[column.key])}</dd></div>)}</dl> : null}
-            {others.length ? <Space wrap>{buttons(others)}</Space> : null}
-          </details> : null}
+          </div>;
+        return <li key={row.id} className="view-item">
+          {hidden.length || others.length ? <ItemDetails title={title}
+            label={others.length ? 'Details and actions' : 'Details'}
+            details={<>
+              {hidden.length ? <dl>{hidden.map(column => <div key={column.key}><dt>{column.label}</dt><dd>{cellText(row.cells[column.key])}</dd></div>)}</dl> : null}
+              {others.length ? <Space wrap>{buttons(others)}</Space> : null}
+            </>}>{line}</ItemDetails> : line}
         </li>;
       })}</ul>}
     </CollectionPreview>}

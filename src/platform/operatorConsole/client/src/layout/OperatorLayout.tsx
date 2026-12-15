@@ -96,7 +96,7 @@ export function OperatorLayout(props: {
     directory.delete('tab');
     parent = activePage.path + (directory.size ? '?' + directory : '');
   }
-  else if (activePage && ['unitId','scopeId','chatId','person','operationId'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
+  else if (activePage && ['unitId','scopeId','chatId','person','operationId','crewId'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
   else if (activePage?.navHidden && activePage.navParentId) {
     const parentPage = props.pages.find(page => page.id === activePage.navParentId);
     if (parentPage) parent = routeForPage(parentPage) + (fallback.size ? '?' + fallback : '');
