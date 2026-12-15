@@ -1,4 +1,4 @@
-import { selectedVoice, voiceAssignment, voiceLibrary, voiceSource } from '../nlAssistant/namedVoices';
+import { selectedVoice, voiceSource } from '../nlAssistant/namedVoices';
 import { assistantReplyStyleFields, assistantReplyStyleSchema } from '../nlAssistant/replyStyle';
 import { operatorAuditSubject } from './authProvider';
 import { randomUUID } from 'node:crypto';
@@ -16,7 +16,6 @@ import { humourAccountOptions } from '../nlAssistant/palhacoteCoreSemanticProvid
 import { purgeSemanticHumour } from '../nlAssistant/palhacoteCoreSemanticStore';
 import { semanticHumourState } from './assistantSemanticHumourState';
 import { evidenceQuery, humourLabels, personalityEvidencePage } from './assistantPersonalityEvidence';
-import { usableProfileWhere } from '../governance/units/sharedProfiles';
 import type { ConsolePersonalityPractice, ConsolePersonalityState } from './types';
 
 interface ConsoleScope { runtimeBindingId: string; scopeId: string }
@@ -28,7 +27,6 @@ const previewRequest = target.extend({ filter: historyFilter }).strict();
 const voiceName = z.string().trim().min(1).max(100);
 const changeSchema = z.discriminatedUnion('mode', [
   target.extend({ mode: z.literal('CREATE_VOICE'), name: voiceName }).strict(),
-  target.extend({ mode: z.literal('ASSIGN_VOICE'), voiceId: z.string().min(1).nullable() }).strict(),
   target.extend({ mode: z.literal('RENAME_VOICE'), name: voiceName }).strict(),
   target.extend({ mode: z.literal('VOICE_STYLE'), style: assistantReplyStyleSchema }).strict(),
   target.extend({ mode: z.enum(learningModes) }).strict(),
@@ -50,19 +48,36 @@ function checkTarget(state: ConsolePersonalityState, change: z.infer<typeof targ
 }
 
 /** A shared profile supplies the settings and the selected bot supplies the sender. */
-async function consoleProfile(db: Prisma.TransactionClient, runtimeBindingId: string, scopeId: string) {
+export async function availableUnits(db: Prisma.TransactionClient, runtimeBindingId: string, profileId?: string) {
+  const links = await db.groupRegistry.findMany({ where: { runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false,
+    chatProfiles: { some: profileId ? { botProfileId: profileId } : {} } }, select: { chatId: true } });
+  const bot = await db.bot.findFirst({ where: { account: { runtimeBinding: { id: runtimeBindingId } } },
+    include: { routes: true } });
+  if (!bot) return [];
+  const assigned = await db.privateChatProfile.findMany({ where: { runtimeBindingId,
+    botProfileId: profileId ?? { not: null } }, select: { identityId: true } });
+  const serves = (surface: string) => bot.routes.some(r => r.surface === surface && (!profileId || profileId === r.profileId));
+  const units = await db.unit.findMany({ where: { OR: [
+    { chats: { some: { chatId: { in: links.map(g => g.chatId) } } } },
+    ...(serves('self') ? [{ ownerBotId: bot.id, kind: 'ACCOUNT' as const }] : []),
+    { kind: 'PERSONAL', id: { in: assigned.map(row => 'direct:person:' + row.identityId) } },
+    ...(serves('public_pm') ? [{ kind: 'PERSONAL' as const, voices: { some: { ownerBotId: bot.id } } }] : [])
+  ] }, orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true } });
+  return units;
+}
 
+async function consoleProfile(db: Prisma.TransactionClient, runtimeBindingId: string, scopeId: string) {
   const bot = await db.runtimeBinding.findUnique({ where: { id: runtimeBindingId },
-    select: { whatsAppAccountId: true, displayName: true, account: { select: { identityId: true, displayName: true } } } });
-  const profile = bot && await db.botProfile.findFirst({
-    where: { id: scopeId, ...usableProfileWhere(bot.whatsAppAccountId) }, select: { id: true, name: true } });
-  return bot && profile ? { ...profile, whatsAppAccountId: bot.whatsAppAccountId,
-    account: { ...bot.account, runtimeBinding: { displayName: bot.displayName } } } : null;
+    select: { whatsAppAccountId: true, displayName: true, account: { select: { identityId: true, bot: { select: { id: true, name: true } } } } } });
+  if (!bot?.account.bot) return null;
+  const unit = (await availableUnits(db, runtimeBindingId)).find(unit => unit.id === scopeId);
+  return unit ? { ...unit, whatsAppAccountId: bot.whatsAppAccountId,
+    account: { identityId: bot.account.identityId, displayName: bot.account.bot.name, runtimeBinding: { displayName: bot.displayName } } } : null;
 }
 
 async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scopeId }: ConsoleScope, includeLabels = true): Promise<ConsolePersonalityState> {
   const scope = await consoleProfile(db, runtimeBindingId, scopeId);
-  if (!scope) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
+  if (!scope) throw Object.assign(new Error('This unit is unavailable for the selected bot.'), { statusCode: 404 });
   const { identityId, displayName, runtimeBinding } = scope.account;
   const key = identityId ? { botIdentityId: identityId, scopeId } : undefined;
   const profile = key ? await selectedVoice(db, key) : null;
@@ -99,8 +114,8 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
     by: ['seedBatchId', 'seededAt'], where: { profileId: profile.id, ...voiceSource(key), seedBatchId: { not: null } },
     _count: { _all: true }, orderBy: { seededAt: 'desc' }
   }) : [];
-  const library = includeLabels && db.assistantVoiceAssignment ? await voiceLibrary(db, key) : null;
-  return { ...(library ? { library: { ...library, fields: Object.entries(assistantReplyStyleFields).map(([key, field]) => ({
+  const voice = includeLabels ? { name: profile?.name, style: profile?.replyStyle ?? null } : null;
+  return { ...(voice ? { voice: { ...voice, fields: Object.entries(assistantReplyStyleFields).map(([key, field]) => ({
     key, label: field.label, options: field.options.map(([value, label]) => ({ value, label })) })) } } : {}),
     bot: { identityId, label: displayName || runtimeBinding?.displayName || runtimeBindingId },
     scope: { id: scope.id, name: scope.name }, mode: profile ? profile.mode : 'OFF',
@@ -152,6 +167,9 @@ async function changeImport(tx: Prisma.TransactionClient, context: ConsoleScope,
 export class AssistantPersonalityService {
   constructor(private readonly db: PrismaClient) {}
 
+  units(runtimeBindingId: string, profileId: string) {
+    return availableUnits(this.db, runtimeBindingId, profileId);
+  }
   async state(context: ConsoleScope): Promise<ConsolePersonalityState> {
     return readState(this.db, context);
   }
@@ -186,20 +204,12 @@ export class AssistantPersonalityService {
         const semanticSetting = semanticHumourSetting(scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
         let batch;
         let semanticMode;
-        if (change.mode === 'CREATE_VOICE' || change.mode === 'ASSIGN_VOICE') {
-          const current = await voiceAssignment(tx, key);
-          if (current && change.mode === 'ASSIGN_VOICE' && current.voiceId === change.voiceId) return state;
-          const selected = change.mode === 'CREATE_VOICE'
-            ? await tx.assistantScopePersonality.create({ data: { name: change.name, mode: 'REVIEW', replyStyle: {} }, select: { id: true } })
-            : change.voiceId ? await tx.assistantScopePersonality.findUnique({ where: { id: change.voiceId }, select: { id: true } }) : null;
-          if (change.mode === 'ASSIGN_VOICE' && change.voiceId && !selected) throw conflict();
-          if (state.expected && state.expected.id !== selected?.id) {
-            // Work that started under the previous assignment must not survive a switch away and back.
-            await tx.assistantScopePersonality.update({ where: { id: state.expected.id }, data: { generation: { increment: 1 } } });
-            await tx.runtimeSetting.deleteMany({ where: conversation });
-          }
-          await tx.assistantVoiceAssignment.upsert({ where: { botIdentityId_scopeId: key },
-            create: { ...key, voiceId: selected?.id ?? null }, update: { voiceId: selected?.id ?? null, assignedAt: new Date() } });
+        if (change.mode === 'CREATE_VOICE') {
+          if (state.expected) throw conflict();
+          await setPersonalityMode(tx, key, 'REVIEW');
+          const voice = await selectedVoice(tx, key);
+          if (!voice) throw conflict();
+          await tx.assistantScopePersonality.update({ where: { id: voice.id }, data: { name: change.name } });
         } else if (change.mode === 'RENAME_VOICE' || change.mode === 'VOICE_STYLE') {
           if (!state.expected || !await tx.assistantScopePersonality.updateMany({ where: { id: state.expected.id, generation: state.expected.generation },
             data: { generation: { increment: 1 }, ...(change.mode === 'RENAME_VOICE' ? { name: change.name } : { replyStyle: change.style }) } }).then(row => row.count)) throw conflict();
@@ -209,7 +219,7 @@ export class AssistantPersonalityService {
           const routeChanged = config.mode !== current?.config.mode || config.localAccountId !== current?.config.localAccountId ||
             config.cloudAccountId !== current?.config.cloudAccountId;
           if (config.mode === 'hybrid' && routeChanged && !change.confirmCloud) {
-            throw Object.assign(new Error('Confirm external processing for this Bot Profile.'), { statusCode: 400 });
+            throw Object.assign(new Error('Confirm external processing for this bot and unit.'), { statusCode: 400 });
           }
           if (config.mode !== 'deterministic' && routeChanged) {
             const accounts = await humourAccountOptions(tx);
@@ -276,7 +286,7 @@ export class AssistantPersonalityService {
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError &&
-        (error.code === 'P2034' || (change.mode === 'ASSIGN_VOICE' && error.code === 'P2003'))) throw conflict();
+        (error.code === 'P2034' || error.code === 'P2002')) throw conflict();
       throw error;
     }
   }

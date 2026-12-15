@@ -21,7 +21,7 @@ import type { AssistantToolDescriptor } from './tools';
 import type { AssistantHelpModelContext } from './helpTools';
 import type { CommandPreflight } from '../../adminBot/router/commandRouter';
 
-export type AssistantPlane = 'managed_group' | 'platform_admin';
+export type AssistantPlane = 'managed_group' | 'platform_admin' | 'personal';
 export type AssistantModelContext = AssistantContext | AssistantHelpModelContext | AssistantFlowHelpContext | import('./personality').PersonalityModelContext;
 
 export interface AssistantFlowHelpContext {

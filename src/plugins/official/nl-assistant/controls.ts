@@ -133,6 +133,7 @@ const assistantMessageConditionVariables = [
 
 export const nlAssistantControls: ControlDescriptor[] = [
   control('General', 'enabled', 'Enabled', 'Enable the assistant in this Bot Profile.', 10, { type: 'boolean' }, { widget: 'toggle' }),
+  control('General', 'personalMessages', 'Personal conversations', 'Answer in self-chat and private-only profiles without group access or administrative tools.', 15, { type: 'boolean' }, { widget: 'toggle' }),
   control('General', 'respondToMentions', 'Group mention replies', 'Respond in group chat when the bot is mentioned. A plain mention starts a new assistant thread; a mention plus a reply to a bot assistant message continues from the quoted point.', 20, { type: 'boolean' }, { widget: 'toggle' }),
   defineControl({
     id: 'plugin.official.nl-assistant.personality',

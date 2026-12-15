@@ -273,7 +273,7 @@ export function quotaBlockedText(
   plane: AssistantPlane = 'platform_admin',
   translate?: TranslateFn | undefined
 ): string {
-  if (plane === 'managed_group') {
+  if (plane !== 'platform_admin') {
     return memberQuotaBlockedText(observation, translate);
   }
   const limitText = observation.limit === 0

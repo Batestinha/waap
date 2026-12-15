@@ -1,3 +1,4 @@
+import { availableUnits } from './assistantPersonalityService';
 import { selectedVoice } from '../nlAssistant/namedVoices';
 import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
@@ -122,10 +123,15 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
           : 'Choose classification accounts and allow cloud processing in Personality for each Bot Profile.',
       available.map(account => publicAccount(account, now)));
   }
-  const { identityId, accountId, runtimeBindingId, scopeId } = scope;
+  const { identityId, accountId, runtimeBindingId } = scope;
+  const units = await availableUnits(db, runtimeBindingId, scope.scopeId);
+  if (units.length !== 1) return outcome(task, 'Per unit', units.length
+    ? 'This profile serves multiple units. Review each voice in Personality.'
+    : 'Assign this profile to a unit to configure learning.');
+  const scopeId = units[0]!.id;
   const policy = identityId && await readSemanticHumourPolicy(db, accountId, scopeId, identityId);
   if (!identityId || !policy || policy.config.mode === 'deterministic') {
-    return outcome(task, 'Deterministic only', 'This Bot Profile uses built-in rules to recognise humour.');
+    return outcome(task, 'Deterministic only', 'This unit uses built-in rules to recognise humour.');
   }
   const config = policy.config;
   const [profile, learning, remaining] = await Promise.all([
@@ -148,7 +154,7 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
       { label: 'Selected local account', value: selectedLabel(config.localAccountId) },
       { label: 'Cloud processing', value: config.mode === 'hybrid' ? 'Approved for ' + selectedLabel(config.cloudAccountId) : 'Off' }
     ];
-    if (config.mode === 'hybrid') details.push({ label: 'Bot Profile cloud allowance',
+    if (config.mode === 'hybrid') details.push({ label: 'Unit cloud allowance',
       value: remaining.cloudDailyRemaining + ' left today · ' + remaining.cloudMonthlyRemaining + ' left this month' });
     return { ...outcome(task, status, reason, attempts), details };
   }
