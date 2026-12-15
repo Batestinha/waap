@@ -179,7 +179,7 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
     {requestedScope && scopeId && requestedScope !== scopeId && <Alert showIcon type="warning"
       message={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
     <PageChrome actions={<Button type="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
-      <SkinLabel>Bot Profile</SkinLabel>
+      <span className="queue-profile-name">{stringValue(choices.find(row => row.id === scopeId)?.name, 'Bot Profile')}</span>
     </Button>} />
     {profilePickerOpen && <Modal title="Choose a Bot Profile" open footer={null} onCancel={() => setProfilePickerOpen(false)}>
       <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile"

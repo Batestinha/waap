@@ -44,7 +44,10 @@ function RouteResult({ row, availability }: { row: TaskRoutePreview; availabilit
         : <span className="route-answer">{compatible ? 'Can use ' : 'Answered by '}<strong>{first!.label}</strong> · {first!.model}
           {first!.effort ? <span className="route-soft"> · {first!.effort} effort</span> : null}
           {first!.locality === 'local' ? <span className="route-soft"> · on this server</span> : null}</span>}
-      {!unavailable && fallbacks.length ? <span className="route-fallback">{compatible ? 'Also ' : 'If it fails: '}{fallbacks.map(describe).join(', then ')}</span> : null}
+      {!unavailable && fallbacks.length ? <details className="route-fallback">
+        <summary>{compatible ? 'Other compatible accounts' : 'Fallback order'} ({fallbacks.length})</summary>
+        <ol>{fallbacks.map((account, index) => <li key={index}>{describe(account)}</li>)}</ol>
+      </details> : null}
       {first?.cooling ? <span className="route-attention">{first.label} is resting after errors; the next choice answers meanwhile.</span> : null}
       {unavailable ? <span className="route-attention">{row.reason}</span> : null}
     </div>

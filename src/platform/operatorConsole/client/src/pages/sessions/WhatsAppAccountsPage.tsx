@@ -140,14 +140,14 @@ function AccountDetail(props: {
       tabs={props.tabs}
       activeTab={props.tab}
       onTab={(id) => props.onTab(id as AccountTab)}
-      actions={props.tab === 'linked' ? skin === 'breeze'
+    />
+    <DetailBody>
+      {props.tab === 'linked' ? <div className="account-linked-choice">{skin === 'breeze'
         ? <Dropdown trigger={['click']} menu={{ items: devices.map(device => ({
           key: device.value, label: device.label, onClick: () => selectDevice(device.value),
         })) }}><Button type="text" icon={<ChevronDown size={16} />} aria-label="Linked device">{web ? 'WhatsApp Web' : 'Bot'}</Button></Dropdown>
         : <Segmented className="account-linked-selector" aria-label="Linked device" value={web ? 'web' : 'bot'}
-            options={devices} onChange={selectDevice} /> : undefined}
-    />
-    <DetailBody>
+            options={devices} onChange={selectDevice} />}</div> : null}
       {accountHome ? <AccountLifecycle {...props.routed} named accounts={[props.account]} /> : null}
       {props.tab === 'telephony' ? <AccountTelephony accountId={props.account.whatsAppAccountId}
         number={props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber}

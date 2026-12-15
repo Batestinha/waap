@@ -8,8 +8,10 @@ if (out)
     let browser;
     const firefox = process.argv.includes('--firefox');
     try {
-        require('esbuild').buildSync({ entryPoints: ['tests/fixtures/whatsapp-web-workspace.tsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(root, 'client.js'), loader: { '.svg': 'dataurl' } });
+        require('esbuild').buildSync({ entryPoints: ['src/platform/webCompatibility/workspaceFixture.jsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(root, 'client.js'), loader: { '.svg': 'dataurl', '.css': 'text' } });
         fs.writeFileSync(path.join(root, 'client.css'), require('node:child_process').execFileSync(process.execPath, ['scripts/console-css.mjs'], { maxBuffer: 64 * 1024 * 1024 }));
+        for (const skin of ['palettes', 'm3', 'breeze', 'ai-routing', 'shell', 'mobile', 'adwaita'])
+            fs.appendFileSync(path.join(root, 'client.css'), fs.readFileSync('src/platform/operatorConsole/client/src/skins/' + skin + '.css'));
         fs.copyFileSync('tests/fixtures/whatsapp-web-workspace-api.js', path.join(root, 'client-fixture.js'));
         fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
@@ -83,14 +85,13 @@ if (out)
                 assert.ok(layout.header <= 88, 'mobile account header stays compact');
             }
             if (width === 1440) {
-                assert.equal(await page.$$eval('[data-ui=workspace-navigation-rail]', rails => rails.length), 1);
+                const widthBefore = await page.$eval('.whatsapp-web-workspace', el => el.clientWidth);
                 assert.equal(await page.$('.operator-context-picker'), null, 'the account detail provides its own context');
-                const openDrawer = async () => {
-                    await page.click('[data-ui=workspace-navigation-rail] [aria-label="Open navigation"]');
-                    await page.waitForSelector('.operator-mobile-nav .workspace-edit-order', { visible: true });
-                    await page.waitForFunction(() => document.querySelector('[data-ui=drawer]').getBoundingClientRect().left >= -0.1);
-                };
-                await openDrawer();
+                await page.click('[aria-label="Hide sidebar"]');
+                await page.waitForSelector('#operator-sidebar', { hidden: true });
+                assert.ok(await page.$eval('.whatsapp-web-workspace', el => el.clientWidth) > widthBefore + 150);
+                await page.click('[aria-label="Show sidebar"]');
+                await page.waitForSelector('#operator-sidebar', { visible: true });
                 assert.deepEqual(await workspaceLabels(), defaultOrder);
                 assert.equal(await page.$('.workspace-drag-handle'), null);
                 await page.click('.workspace-edit-order');
@@ -117,7 +118,6 @@ if (out)
                 await expectOrder(reordered);
                 assert.equal(page.url(), startUrl, 'dragging a handle does not open the workspace');
                 await page.reload({ waitUntil: 'networkidle0' });
-                await openDrawer();
                 await expectOrder(reordered);
                 await page.click('.workspace-edit-order');
                 await page.focus(chatsGrip);
@@ -131,8 +131,7 @@ if (out)
                 await page.keyboard.press('Space');
                 await expectOrder(defaultOrder);
                 assert.equal(page.url(), startUrl, 'keyboard reordering keeps the current workspace open');
-                await page.click('.operator-mobile-nav [data-ui=drawer-close] button');
-                await page.waitForSelector('.ui-backdrop', { hidden: true });
+                await page.click('.workspace-edit-order');
                 const info = '[aria-label="Native UI information"]';
                 const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
                 await page.click(info);
@@ -144,7 +143,8 @@ if (out)
                 await page.click(info);
             }
             assert.equal(await page.$('[aria-label="Open native UI overlay"]'), null, 'no duplicate launcher on the dedicated tab');
-            await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open native UI').click());
+            await page.waitForFunction(() => [...document.querySelectorAll('.whatsapp-web-section button')].some(n => n.textContent.toLowerCase() === 'open native ui'));
+            await page.evaluate(() => [...document.querySelectorAll('.whatsapp-web-section button')].find(n => n.textContent.toLowerCase() === 'open native ui').click());
             await page.waitForSelector('.whatsapp-web-frame');
             const m = await page.evaluate(() => {
                 const rect = selector => document.querySelector(selector)?.getBoundingClientRect();
@@ -153,7 +153,7 @@ if (out)
                 const actions = rect('.operator-header-actions') ?? rect('.operator-phone-actions');
                 const toolbar = document.querySelector('.whatsapp-web-workspace-toolbar');
                 const navigation = rect('[data-ui=workspace-mobile-bar]');
-                return { width: innerWidth, height: innerHeight, frame: frame.toJSON(),
+                return { width: innerWidth, height: innerHeight, frame: frame.toJSON(), availableWidth: rect(".operator-content").width,
                     availableBottom: navigation?.top ?? rect('[data-workspace-area=main]').bottom,
                     documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight],
                     scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })),
@@ -163,6 +163,7 @@ if (out)
             measurements.push(m);
             console.log(JSON.stringify(m));
             assert.deepEqual(m.documentOverflow, [0, 0], 'workspace has no page scrolling');
+            assert.ok(m.frame.width >= m.availableWidth - 2, 'viewer uses the full workspace width');
             assert.ok(Math.abs(m.frame.bottom - m.availableBottom) <= 1, 'viewer fills available height');
             assert.ok(m.scrollAreas.every(s => s.x <= 1 && s.y <= 1), 'workspace ancestors do not scroll');
             assert.ok(m.headerHeight <= 92, 'account and viewer controls stay compact');
@@ -284,6 +285,49 @@ if (out)
         await page.waitForSelector('[aria-label="Open native UI overlay"]');
         assert.equal(await page.$('.whatsapp-web-workspace'), null, 'other account tabs regain normal layout');
         assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--whatsapp-web-viewport-height')), '', 'viewport listener cleans up');
+        for (const skin of ['m3', 'breeze', 'adwaita']) {
+            await page.evaluate(value => localStorage.setItem('workspace-fixture-skin', value), skin);
+            await page.setViewport({ width: 1920, height: 940 });
+            await page.goto('http://127.0.0.1:18764/platform/whatsapp-web?runtimeBindingId=fixture&choices=1');
+            await page.waitForSelector('#operator-sidebar', { visible: true });
+            assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), skin);
+            await page.waitForSelector('.native-ui-choice button', { visible: true });
+            assert.equal(await page.$$eval('.native-ui-choice', nodes => nodes.length), 2);
+            await page.click('.native-ui-choice [data-type="primary"]');
+            await page.waitForSelector('.whatsapp-web-frame');
+            const viewer = await page.evaluate(() => ({
+                width: document.querySelector('.whatsapp-web-frame-shell').clientWidth,
+                pane: document.querySelector('.operator-content').clientWidth,
+            }));
+            console.log(skin, viewer);
+            assert.ok(viewer.width > 1500 && viewer.width >= viewer.pane - 2, skin + ' uses the entire pane');
+            await page.click('[aria-label="Close native UI"]');
+            for (const width of [1440, 1024, 390]) {
+                await page.setViewport({ width, height: 940 });
+                await page.goto('http://127.0.0.1:18764/fixture/messages');
+                await page.waitForSelector('.configured-messages-list button', { visible: true });
+                const layout = await page.evaluate(() => {
+                    const list = document.querySelector('.configured-messages-list');
+                    const pane = document.querySelector('.configured-messages-editor').getBoundingClientRect();
+                    const longLabel = list.querySelectorAll('button')[1];
+                    const picker = document.querySelector('.configured-messages-picker');
+                    const main = document.querySelector('.operator-content');
+                    return { gap: pane.width ? pane.left - list.getBoundingClientRect().right : null,
+                        overflow: Math.max(longLabel.scrollHeight - longLabel.clientHeight, main.scrollWidth - main.clientWidth, list.scrollWidth - list.clientWidth,
+                            picker.scrollWidth - picker.clientWidth) };
+                });
+                console.log(skin, width, layout);
+                assert.ok(layout.overflow <= 1, 'message picker fits its column');
+                if (width === 1440) assert.ok(layout.gap >= 12, 'message list and editor are separated');
+                if (width === 390) assert.equal(layout.gap, null, 'only the picker appears initially');
+                if (layout.gap === null) {
+                    await page.click('.configured-messages-list button');
+                    await page.waitForSelector('.configured-messages-editor', { visible: true });
+                    await page.click('.configured-messages-back');
+                    await page.waitForSelector('.configured-messages-list', { visible: true });
+                }
+            }
+        }
         assert.deepEqual(errors, []);
         if (out)
             fs.writeFileSync(path.join(out, (firefox ? 'firefox' : 'chromium') + '-workspace-results.json'), JSON.stringify(measurements, null, 2));

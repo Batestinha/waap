@@ -46,7 +46,8 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
           ? <div className="m-page m-page-narrow language-page">
               <InstalledPacksSection data={data} runAction={actions.runAction} />
               <SourcePacksSection data={data} runAction={actions.runAction} />
-              {statusBar && <PageStatus>{asArray(data.installedPacks).length} installed · {asArray(data.sourcePacks).length} available</PageStatus>}
+              <SourcePacksSection installed data={data} runAction={actions.runAction} />
+              {statusBar && <PageStatus>{asArray(data.installedPacks).length} installed · {asArray(data.sourcePacks).filter(row => !(Number(asRecord(row).installedCount) > 0)).length} available</PageStatus>}
             </div>
           : <div className="m-page m-page-narrow language-page">
               <DefaultLanguageSection data={data} runAction={actions.runAction} />
@@ -194,10 +195,12 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
   );
 }
 
-function SourcePacksSection(props: { data: JsonRecord; runAction: RunAction }): ReactElement {
-  const packs = asArray(props.data.sourcePacks).map(asRecord);
+function SourcePacksSection(props: { installed?: boolean; data: JsonRecord; runAction: RunAction }): ReactElement {
+  const sources = asArray(props.data.sourcePacks).map(asRecord);
+  const packs = sources.filter(pack => (Number(pack.installedCount) > 0) === Boolean(props.installed));
+  if (!packs.length && (props.installed || sources.length)) return <></>;
   return (
-    <Section title="Packs ready to install" flush>
+    <Section title={props.installed ? 'Installed pack files' : 'Packs ready to install'} flush>
       {packs.length ? <WorkspaceCollection className="m-list">
         {packs.map((pack) => {
           const valid = pack.valid !== false;

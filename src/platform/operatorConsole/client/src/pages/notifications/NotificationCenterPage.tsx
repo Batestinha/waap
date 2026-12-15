@@ -150,6 +150,8 @@ function NotificationCenterContent(props: {
   const summary = props.data.summary;
   const moreFilters = (props.severity ? 1 : 0) + (props.domain ? 1 : 0);
   const filtered = Boolean(moreFilters || props.query.trim());
+  const emptyDescription = !filtered && props.status === 'active'
+    ? 'This list shows open notifications. Check Diagnostics for service health and connection details.' : undefined;
   const title = attentionEmpty(props.status, filtered, summary.active, props.fresh);
   const clear = () => {
     props.setQuery(''); props.setSeverity(undefined); props.setDomain(undefined); select(null);
@@ -193,10 +195,10 @@ function NotificationCenterContent(props: {
           {quietHistory(showRow)}
           {loadMore}
         </>}
-        detail={selected ? showTask(selected) : <EmptyState compact title={title} />}
+        detail={selected ? showTask(selected) : <EmptyState compact title={title} description={emptyDescription} />}
       /> : <>
         {todo.length > 0 && <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section>}
-        {!props.data.notifications.length && <EmptyState compact icon={<BellOff size={22} />} title={title}
+        {!props.data.notifications.length && <EmptyState compact icon={<BellOff size={22} />} title={title} description={emptyDescription}
           action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />}
         {quietHistory(showTask)}
         {loadMore}

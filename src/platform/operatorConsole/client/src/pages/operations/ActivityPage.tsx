@@ -214,7 +214,8 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
   }), [rows, actor, query]);
   const desktopBreeze = Boolean(useHeaderSlot('status'));
   const [selectedId, setSelectedId] = useState('');
-  const selected = desktopBreeze ? visible.find(row => row.id === selectedId) ?? visible[0] : undefined;
+  const desktop = Boolean(useHeaderSlot('search'));
+  const selected = desktop ? visible.find(row => row.id === selectedId) ?? visible[0] : undefined;
   const groups = useMemo(() => {
     const byDay = new Map<string, ActivityEvent[]>();
     for (const row of visible) {
@@ -244,7 +245,7 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
   if (operationId && runtimeBindingId) return <div className="m-page m-page-narrow activity-page">
     <NativeOperationStatus key={`${runtimeBindingId}:${operationId}`} runtimeBindingId={runtimeBindingId} operationId={operationId} />
   </div>;
-  return <div className={`m-page activity-page${desktopBreeze && selected ? ' activity-browser-page' : ' m-page-narrow'}`}>
+  return <div className={`m-page activity-page${selected ? ' activity-browser-page' : ' m-page-narrow'}`}>
     <PageSearch query={query} onQuery={setQuery} label="Search activity"
       actions={<>
         <Button type="text" icon={<RefreshCw size={17} />} aria-label="Refresh" onClick={refreshActivity}>
@@ -255,7 +256,7 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
         </Button></Dropdown>
           : <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={actor ? `Filter by person: ${actor}` : 'Filter by person'} onClick={() => setPersonOpen(true)} />}
       </>}
-      controls={skin === 'm3' && <WorkspaceFilterChips label="Activity filters" value={view} options={views} onChange={changeView}>
+      controls={skin !== 'breeze' && <WorkspaceFilterChips label="Activity filters" value={view} options={views} onChange={changeView}>
         {actor && <Button size="small" onClick={() => setActor(undefined)} aria-label={`Clear person filter: ${actor}`}>{actor} ×</Button>}
       </WorkspaceFilterChips>} />
     {personOpen && <Modal title="Filter activity by person" open footer={null} onCancel={() => setPersonOpen(false)}>
