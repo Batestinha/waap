@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Badge, Button, Drawer, Empty, Popover, Space, Spin, Tooltip, Typography } from '@m3/ui';
+import { Alert, Badge, Button, Drawer, Empty, Popover, Space, Spin, Typography } from '@m3/ui';
 import { Bell, Eye } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { routeForPage } from '../app/paths';
@@ -81,10 +81,13 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
     }
   };
 
+  // Popover passes its trigger props and ref to its direct child.
+  const unread = summary?.unread ?? 0;
   const bell = (
-    <Button type="text" aria-label="Notifications" aria-expanded={open} onClick={props.isMobile ? () => changeOpen(true) : undefined}>
-      <Badge count={summary?.unread ?? 0} size="small" overflowCount={99}><Bell size={18} /></Badge>
-      {props.menuItem && 'Notifications'}
+    <Button type="text" aria-label="Notifications" title={props.menuItem ? undefined : 'Notifications'}
+      aria-description={summary ? `${unread} unread` : undefined} aria-expanded={open} aria-haspopup="dialog"
+      onClick={props.isMobile ? () => changeOpen(true) : undefined} icon={<Bell size={18} />}>
+      {props.menuItem || unread > 0 ? <>{props.menuItem && 'Notifications'}<Badge count={unread} size="small" overflowCount={99} /></> : null}
     </Button>
   );
   const heading = (
@@ -133,7 +136,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   return (
     <Popover trigger="click" open={open} onOpenChange={changeOpen} placement="bottomRight"
       content={<div className="notification-popover">{heading}{items}{actions}</div>}>
-      <Tooltip title="Notifications">{bell}</Tooltip>
+      {bell}
     </Popover>
   );
 }

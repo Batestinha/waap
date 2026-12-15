@@ -208,6 +208,41 @@ async function run(browser,width,lang){
     return text;
   };
   const cancel=async()=>{await page.keyboard.press('Escape');await wait(400)};
+  if (process.env.NOTIFICATION_BELL) {
+    const mobile = width < 992;
+    await page.setViewport({width, height:mobile ? 800 : 640, isMobile:mobile, hasTouch:mobile});
+    const bell = 'button[aria-label="Notifications"]';
+    const item = '.notification-popover-item';
+    const press = async selector => {
+      await page.waitForSelector(selector,{visible:true,timeout:4000});
+      if (mobile) await page.tap(selector);
+      else await page.click(selector,{delay:55});
+    };
+    for (const skin of ['m3','breeze','adwaita']) {
+      fixtures.appearance = { phone:{skin,theme:'dark'}, desktop:{skin,theme:'dark',density:'compact'} };
+      fixtures.notifications = fixtures['operator-notifications'];
+      await page.goto('http://test.invalid/chats?inbox=list');
+      await page.waitForFunction(skin => document.documentElement.dataset.skin === skin, {}, skin);
+      if (mobile) await press('.account-menu-trigger');
+      await press(bell);
+      await page.waitForSelector(item,{visible:true,timeout:4000});
+      assert.equal(await page.$eval(bell,el=>el.getAttribute('aria-expanded')),'true');
+      await shot(skin+'-notifications');
+      if (!mobile) {
+        await cancel();
+        assert(await page.$eval(bell,el=>el === document.activeElement && el.getAttribute('aria-expanded') === 'false'));
+        await page.keyboard.press('Enter');
+      }
+      await press(item);
+      await page.waitForFunction(()=>new URLSearchParams(location.search).get('notification') === 'power', {timeout:4000});
+      assert.equal(new URL(page.url()).pathname,'/operator-notifications');
+      await page.waitForSelector(item,{hidden:true,timeout:3000});
+      if (mobile) await page.waitForSelector(bell,{hidden:true,timeout:3000});
+    }
+    await browserContext.close();
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if (process.env.FIELD_CLICKS) {
     manifest.modules[1].pages[1].rendererOptions.controlIds = ['plugin.sample0.agenda'];
     const choice = (key, label, values = ['omitted', 'optional', 'required']) => ({

@@ -123,6 +123,12 @@ select {
   flex-direction: column;
   gap: 12px;
   width: min(380px, calc(100vw - 48px));
+  max-height: calc(var(--available-height, 100dvh) - 40px);
+  overflow-y: auto;
+}
+.notification-popover > .notification-popover-list {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .notification-popover-header,
@@ -141,6 +147,8 @@ select {
 
 .notification-popover-item {
   display: grid;
+  flex: none;
+  overflow-wrap: anywhere;
   grid-template-columns: 10px minmax(0, 1fr);
   gap: 8px;
   width: 100%;
