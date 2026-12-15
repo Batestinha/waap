@@ -2,7 +2,7 @@ import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AdwaitaHeaderBar, AdwaitaNavigation, Button, Drawer, Grid, Layout, Menu, Space, Typography, WorkspaceMobileBar, WorkspaceNavigationRail, WorkspacePageMenu, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
-import { ArrowLeft, List, Menu as MenuIcon, PanelLeft } from 'lucide-react';
+import { ArrowLeft, Ellipsis, List, Menu as MenuIcon, PanelLeft } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
@@ -301,6 +301,7 @@ export function OperatorLayout(props: {
     </div>
   </Header>;
   const viewSwitcher = pageDestinations.length >= 2 && pageDestinations.length <= 5 && !isDetail;
+  const moreWorkspaces = !viewSwitcher && workspaceDestinations.length > 5;
   const closeWorkspaces = () => setMobileNav(false);
   const accountHome = accountDetailHasBack && (params.has('tab') || params.has('device')) ? new URLSearchParams(fallback) : undefined;
   if (accountHome && params.has('session')) accountHome.set('session', params.get('session')!);
@@ -349,7 +350,12 @@ export function OperatorLayout(props: {
             {accountMenu}
           </>} />,
         bottom: <AdwaitaNavigation variant="bottom" label={viewSwitcher ? pageMenuLabel : 'Workspaces'}
-          destinations={viewSwitcher ? pageDestinations : workspaceDestinations.length <= 5 ? workspaceDestinations : []} />,
+          destinations={viewSwitcher ? pageDestinations : workspaceDestinations.slice(0, moreWorkspaces ? 4 : 5)}
+          trailing={moreWorkspaces && <button type="button" aria-pressed={workspaceDestinations.slice(4).some(destination => destination.active)}
+            onClick={() => setMobileNav(true)}>
+            <span className="adwaita-navigation-icon" aria-hidden="true"><Ellipsis size={19} /></span>
+            <span>More</span>
+          </button>} />,
         mobileSidebarOpen: mobileNav,
         mobileSidebar: <>
           <AdwaitaHeaderBar title="Workspaces" start={<Button type="text" aria-label="Back to workspace"
