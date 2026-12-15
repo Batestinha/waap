@@ -5,13 +5,14 @@ import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import { createArrivalSignal, type ArrivalSignal } from '../whatsapp/arrivalSignal';
 import { ArchiveBrowser, ConversationAvatar, archiveCopy, type ArchiveAdapter, type ArchiveLanguage, type MessageMenuLoader } from '@topomare/archive-ui';
 import '@topomare/archive-ui/styles.css';
+import './archive-adwaita.css';
 import { z } from 'zod';
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, DirectoryItem, DirectorySection, Drawer, Dropdown, Form, Input, InputNumber, ListDetail, Modal, Select, Skeleton, SkinLabel, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography, WorkspaceCollection, WorkspaceFilterChips, useSkin, type MenuItem } from '@m3/ui';
-import { ArrowLeft, Check, CheckSquare, ChevronsUpDown, Download, Ellipsis, ExternalLink, Eye, History, Info, MessageCircle, RefreshCw, Search, Settings, Trash2, UserRound, Users, X } from 'lucide-react';
+import { AdwaitaBanner, AdwaitaStatusPage, Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, DirectoryItem, DirectorySection, Drawer, Dropdown, Form, Input, InputNumber, ListDetail, Modal, Select, Skeleton, SkinLabel, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography, WorkspaceCollection, WorkspaceFilterChips, useSkin, type MenuItem } from '@m3/ui';
+import { ArrowLeft, Check, CheckSquare, ChevronRight, ChevronsUpDown, Download, Ellipsis, ExternalLink, Eye, History, Info, MessageCircle, RefreshCw, Search, Settings, Trash2, UserRound, Users, X } from 'lucide-react';
 import { EmptyState, EntityRow, Section, SettingRow } from '../../components/modern';
-import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
+import { HeaderSlot, PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageSearch } from '../../components/PageSearch';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
@@ -83,7 +84,7 @@ const archiveUpdatePageSchema = z.object({
   activity: z.object({ at: z.string().datetime(), key: z.string().min(1).max(200) }).optional()
 });
 
-export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
+export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const { resolvedTheme, skin } = useSkin();
@@ -175,7 +176,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
         const params = new URLSearchParams(location.search);
         for (const key of ['manage', 'tab', 'cursor', 'authorWid', 'pageSize']) params.delete(key);
         onNavigate(params);
-      }} /> : <ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} skin={skin} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+      }} /> : <ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} skin={skin} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
       actions={!props.conversation ? <><Select aria-label="Language / Idioma" style={{ minWidth: 100 }} value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} /><Tooltip title={text.manage}><Button aria-label={text.manage} icon={<Settings size={16} />} onClick={() => { const params = new URLSearchParams(location.search); params.set('manage', 'archive'); params.delete('tab'); onNavigate(params); }} /></Tooltip></> : undefined}
       {...(!props.conversation ? { onInspect: (chat: {id:string}, filters: Record<string,string>) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); } } : {})}
     />}
@@ -189,11 +190,13 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
 function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLanguage; onLanguageChange: (language: ArchiveLanguage) => void; onBack?: (() => void) | undefined }): ReactElement {
   const { skin } = useSkin();
   const desktopStatus = useHeaderSlot('status');
+  const bannerSlot = useHeaderSlot('banner');
   const [selectedArchiveId, setSelectedArchiveId] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
   const [downloadChatId, setDownloadChatId] = useState('');
   const pt = props.language === 'pt';
   const breeze = skin === 'breeze';
+  const adwaita = skin === 'adwaita';
   const [historyOpen, setHistoryOpen] = useState(false);
   const [replayChat, setReplayChat] = useState<ArchiveChatEntry | null>(null);
   const [stateFilter, setStateFilter] = useState<'active' | 'former' | null>(null);
@@ -280,7 +283,10 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
   };
 
   if (!runtimeBindingId) {
-    return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage what its archive keeps." />;
+    const title = pt ? 'Escolher um bot' : 'Choose a bot';
+    const description = pt ? 'Seleciona um bot no cabeçalho para gerir o seu arquivo.' : 'Select a bot in the header to manage its archive.';
+    return adwaita ? <AdwaitaStatusPage icon={<History />} title={title} description={description} />
+      : <Alert type="info" showIcon message="Choose a bot at the top of the page to manage what its archive keeps." />;
   }
 
   const refresh = () => { archive.reload(); groupTree.reload(); };
@@ -296,8 +302,18 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
   const refreshMenu: MenuItem = { key: 'refresh', label: pt ? 'Atualizar' : 'Refresh', icon: <RefreshCw size={16} />, onClick: refresh };
   const historyMenu: MenuItem = { key: 'history', label: pt ? 'Carregar histórico de várias conversas' : 'Fetch older messages in multiple chats',
     icon: <History size={16} />, onClick: () => setHistoryOpen(true) };
+  const stateOptions = [
+    { value: 'active', label: pt ? 'Ativas' : 'Active' },
+    { value: 'former', label: pt ? 'Anteriores' : 'Former' },
+  ] as const;
+  const stateMenu: MenuItem = { key: 'state', label: pt ? 'Mostrar' : 'Show', children: [
+    { key: 'all', label: pt ? 'Todas as conversas' : 'All conversations',
+      icon: stateFilter === null ? <Check size={16} aria-hidden /> : undefined, onClick: () => setStateFilter(null) },
+    ...stateOptions.map(({ value, label }) => ({ key: value, label,
+      icon: stateFilter === value ? <Check size={16} aria-hidden /> : undefined, onClick: () => setStateFilter(value) })),
+  ] };
   const overflow: MenuItem[] = [
-    ...(breeze ? desktopStatus ? [] : [sortMenu] : [refreshMenu]),
+    ...(adwaita ? [sortMenu, stateMenu, refreshMenu] : breeze ? desktopStatus ? [] : [sortMenu] : [refreshMenu]),
     ...(exportApiPath && asArray(archive.data?.chats).length ? [{
       key: 'download-archive', label: pt ? 'Descarregar conversa…' : 'Download a conversation…',
       icon: <Download size={16} />, onClick: () => setExportOpen(true),
@@ -325,8 +341,8 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
           <Button type="text" icon={<Ellipsis size={20} />} aria-label={pt ? 'Opções do arquivo' : 'Archive actions'} />
         </Dropdown>
       </>}
-      controls={!breeze && <WorkspaceFilterChips label={pt ? 'Filtros do arquivo' : 'Archive filters'} value={stateFilter}
-        options={[{ value: 'active', label: pt ? 'Ativas' : 'Active' }, { value: 'former', label: pt ? 'Anteriores' : 'Former' }]}
+      controls={skin === 'm3' && <WorkspaceFilterChips label={pt ? 'Filtros do arquivo' : 'Archive filters'} value={stateFilter}
+        options={stateOptions}
         onChange={state => setStateFilter(current => current === state ? null : state)}>
         <Dropdown trigger={['click']} menu={{ items: sortItems }}>
           <Button size="small" icon={<ChevronsUpDown size={14} />} aria-label="Sort archived chats">
@@ -357,21 +373,30 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
         });
         const entries = displayed.flatMap(section => section.entries);
         const selected = desktopStatus ? entries.find(entry => entry.chatId === selectedArchiveId) ?? entries[0] : undefined;
-        const directory = displayed.map(section => <DirectorySection key={section.key} title={section.title}>
-          <WorkspaceCollection>
-            {section.entries.map(entry => <ArchiveChatRow key={entry.key} entry={entry} language={props.language}
-              runtimeBindingId={runtimeBindingId} exportApiPath={exportApiPath} onDeleted={archive.reload} onFetch={() => setReplayChat(entry)}
-              selected={entry.chatId === selected?.chatId}
-              onSelect={desktopStatus ? () => setSelectedArchiveId(entry.chatId) : undefined} />)}
-          </WorkspaceCollection>
-        </DirectorySection>);
-        return <div className="m-page m-page-narrow archive-directory-page">
-          {database.ok === false && <Alert showIcon type="error" message={pt ? 'Problema no arquivo' : 'Archive problem'}
-            description={stringValue(database.message ?? database.error, pt ? 'Base de dados indisponível' : 'Database unavailable')} />}
-          {groupTree.error && <Alert type="warning" showIcon message="The group list could not be loaded." description={groupTree.error} />}
+        const directory = displayed.map(section => {
+          const rows = section.entries.map(entry => <ArchiveChatRow key={entry.key} entry={entry} language={props.language}
+            runtimeBindingId={runtimeBindingId} exportApiPath={exportApiPath} onDeleted={archive.reload} onFetch={() => setReplayChat(entry)}
+            selected={entry.chatId === selected?.chatId}
+            onSelect={desktopStatus ? () => setSelectedArchiveId(entry.chatId) : undefined} />);
+          return <DirectorySection key={section.key} title={section.title}>
+            {adwaita ? <div className="archive-adwaita-boxed-list">{rows}</div> : <WorkspaceCollection>{rows}</WorkspaceCollection>}
+          </DirectorySection>;
+        });
+        const problem = database.ok === false
+          ? stringValue(database.message ?? database.error, pt ? 'Base de dados indisponível' : 'Database unavailable')
+          : groupTree.error;
+        const banner = adwaita && problem ? <AdwaitaBanner
+          action={<Button size="small" onClick={refresh}>{pt ? 'Atualizar' : 'Refresh'}</Button>}>{problem}</AdwaitaBanner> : null;
+        const emptyTitle = query || !breeze && stateFilter ? (pt ? 'Nenhuma conversa encontrada' : 'No chat matches')
+          : (pt ? 'Ainda não há conversas arquivadas' : 'Nothing archived yet');
+        return <div className={`m-page m-page-narrow archive-directory-page${adwaita ? ' archive-adwaita-directory' : ''}`}>
+          {banner && (bannerSlot ? <HeaderSlot name="banner">{banner}</HeaderSlot> : banner)}
+          {!adwaita && database.ok === false && <Alert showIcon type="error" message={pt ? 'Problema no arquivo' : 'Archive problem'} description={problem} />}
+          {!adwaita && groupTree.error && <Alert type="warning" showIcon message="The group list could not be loaded." description={groupTree.error} />}
           {groupTree.loading && !groupTree.data && !displayed.length ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
-          {!displayed.length && !groupTree.loading && <EmptyState compact icon={<History size={22} />}
-            title={query || !breeze && stateFilter ? 'No chat matches' : 'Nothing archived yet'} />}
+          {!displayed.length && !groupTree.loading && (adwaita
+            ? <AdwaitaStatusPage icon={<History />} title={emptyTitle} />
+            : <EmptyState compact icon={<History size={22} />} title={emptyTitle} />)}
           {desktopStatus && selected ? <ListDetail selected className="archive-desktop-panes"
             list={directory}
             detail={<Section title={selected.displayName} actions={<Button href={archiveConversationHref(runtimeBindingId, selected.chatId)}
@@ -381,7 +406,7 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
           {database.ok !== false && <PageStatus className="archive-directory-status">
             {!desktopStatus && <>{pt ? 'Arquivo a funcionar' : 'Archive working'} · </>}
             {chats.length.toLocaleString(props.language)} {pt ? 'conversas' : 'chats'}
-            {former ? ` (${former.toLocaleString(props.language)} ${pt ? 'anteriores' : 'left'})` : ''} · {total.toLocaleString(props.language)} {pt ? 'mensagens' : 'messages'}
+            {former ? ` (${former.toLocaleString(props.language)} ${pt ? 'anteriores' : adwaita ? 'former' : 'left'})` : ''} · {total.toLocaleString(props.language)} {pt ? 'mensagens' : 'messages'}
             {desktopStatus && <> · {pt ? 'Arquivo a funcionar' : 'Archive working'}</>}
           </PageStatus>}
         </div>;
@@ -686,6 +711,7 @@ function ArchiveChatRow(props: {
   onDeleted: () => void;
 }): ReactElement {
   const { message, modal } = App.useApp();
+  const { skin } = useSkin();
   const [deleting, setDeleting] = useState(false);
   const [download, setDownload] = useState<ChatArchiveDownloadFormat | null>(null);
   const [details, setDetails] = useState(false);
@@ -737,6 +763,7 @@ function ArchiveChatRow(props: {
     <DirectoryItem actions={actions} label={pt ? `Opções de ${displayName}` : `Actions for ${displayName}`}>
       <EntityRow leading={<ConversationAvatar size={36} src={stringValue(chat.avatarDataUrl) || undefined} kind={isPrivate ? 'personal' : 'group'} label={displayName} />}
         title={displayName} selected={props.selected} onClick={props.onSelect}
+        trailing={skin === 'adwaita' ? <ChevronRight size={16} aria-hidden /> : undefined}
         to={props.onSelect ? undefined : archiveConversationHref(props.runtimeBindingId, chatId)}
         subtitle={last ? `${pt ? 'Última mensagem' : 'Last message'} ${last}` : (pt ? 'Sem data da última mensagem' : 'Last message time unavailable')} />
     </DirectoryItem>

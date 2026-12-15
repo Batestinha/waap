@@ -264,7 +264,8 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
   }
 
-  const skin = embedded && (root.dataset.skin === 'breeze' || root.dataset.skin === 'm3') ? root.dataset.skin : '';
+  const requestedSkin = root.dataset.skin;
+  const skin = embedded && ['m3', 'breeze', 'adwaita'].includes(requestedSkin) ? requestedSkin : '';
   const locale = root.lang === 'pt-PT' ? 'pt-PT' : 'en-GB';
   const dateLabels = new Intl.DateTimeFormat(locale, { day:'numeric', month:'short', timeZone:'UTC' });
   const datedLabels = new Intl.DateTimeFormat(locale, { day:'numeric', month:'short', year:'numeric', timeZone:'UTC' });

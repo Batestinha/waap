@@ -6,7 +6,7 @@ import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilter
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
 import { Button, DirectoryToolGroup, Drawer, Dropdown, ListSearch, Modal, Popover, Segmented, Select, Space, Tooltip, Typography, useSkin } from '@m3/ui';
-import { ArrowDownUp, Check, SlidersHorizontal } from 'lucide-react';
+import { ArrowDownUp, Check, Ellipsis, SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
 
@@ -124,6 +124,9 @@ export function ChatList(props: {
   // USER 12-14 review: on phones Breeze follows Kirigami (frequent actions in a bottom tool bar under the list) and
   // Material puts "new" in a floating action button; both leave the page title to the app bar.
   const kirigami = phone && skin === 'breeze';
+  const adwaita = skin === 'adwaita';
+  const headerSearch = adwaita ? !phone || !props.selectedId : desktop;
+  const listControls = !adwaita && !desktop;
   const trigger = <Button size="small" type={extraFilters ? 'primary' : 'text'} ghost={Boolean(extraFilters)}
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={14} />}
     onClick={phone ? () => props.onFiltersOpen(true) : undefined}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
@@ -142,10 +145,11 @@ export function ChatList(props: {
   ];
   const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
   return <aside className="conversation-rail" aria-label="Chats">
-    {desktop && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats"
-      actions={skin === 'breeze'
+    {headerSearch && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats"
+      actions={skin !== 'm3'
         ? <Dropdown trigger={['click']} menu={{ items: popupItems }}>
-            <Button icon={<ArrowDownUp size={16} />} aria-label="Chat list options">Chats</Button>
+            <Button type={adwaita ? 'text' : 'default'} icon={adwaita ? <Ellipsis size={18} /> : <ArrowDownUp size={16} />}
+              aria-label="Chat list options">{!adwaita && 'Chats'}</Button>
           </Dropdown>
         : <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label="Filters" onClick={() => props.onFiltersOpen(true)} />}
       controls={skin === 'm3' && <DirectoryToolGroup label="Chat filters">
@@ -158,23 +162,24 @@ export function ChatList(props: {
     {desktop && hasStatusBar && count && <PageStatus>{count}</PageStatus>}
     <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
-      header={!desktop && <>
+      header={listControls && <>
         {phone ? null : <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>}
         <ListSearch aria-label="Search chats and people" placeholder={skin === 'm3' ? 'Search in chats' : 'Search chats, people or groups'} value={props.query}
           onChange={event => props.onQuery(event.target.value)} />
       </>}
-      chips={desktop ? undefined : { value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
-      sort={desktop ? undefined : { value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
-      toolbar={desktop || kirigami ? undefined : phone ? <>{trigger}{props.actions}</> : <Popover trigger="click" placement="bottom" open={props.filtersOpen}
+      chips={listControls ? { value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) } : undefined}
+      sort={listControls ? { value: filters.sort, onChange: sort => props.onFilters({ sort }) } : undefined}
+      toolbar={!listControls || kirigami ? undefined : phone ? <>{trigger}{props.actions}</> : <Popover trigger="click" placement="bottom" open={props.filtersOpen}
         onOpenChange={props.onFiltersOpen} content={filterPanel} title="Filters">{trigger}</Popover>}
-      count={desktop && hasStatusBar ? undefined : count}
+      count={adwaita || desktop && hasStatusBar ? undefined : count}
       rowAside={presence}
       error={props.error ? <Typography.Text type="danger">{props.error}</Typography.Text> : undefined}
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.loading}
       listClassName="conversation-list" aria-label="Chats and people" />
     {kirigami ? <div className="kirigami-actionbar" role="toolbar" aria-label="Chat actions">{props.actions}{trigger}</div> : null}
-    {desktop && props.filtersOpen && <Modal title="Filters" open footer={null} onCancel={() => props.onFiltersOpen(false)}>{filterPanel}</Modal>}
-    {!desktop && phone && <Drawer title="Filters" width="100%" open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
+    {adwaita && count && <div className="conversation-adwaita-count">{count}</div>}
+    {(adwaita ? !phone : desktop) && props.filtersOpen && <Modal title="Filters" open footer={null} onCancel={() => props.onFiltersOpen(false)}>{filterPanel}</Modal>}
+    {(adwaita || !desktop) && phone && <Drawer title="Filters" {...(adwaita ? { placement: 'bottom' as const, height: 'auto' } : { width: '100%' })} open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
       extra={<Button type="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</Drawer>}
   </aside>;
 }
