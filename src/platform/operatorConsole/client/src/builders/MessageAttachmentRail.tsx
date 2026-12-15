@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Collapse, Input, InputNumber, Select, Space, Typography } from '@m3/ui';
+import { Alert, Button, Checkbox, Collapse, Dropdown, Input, InputNumber, Select, Space, Typography } from '@m3/ui';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { FavoriteStickerPicker } from '../pages/whatsapp/FavoriteStickerPicker';
 import {
@@ -192,10 +192,14 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
       </Space>;
     })}
     <Space wrap>
-      {KINDS.map(item => <Button key={item.kind} size="small" disabled={busy || rows.length >= 30} onClick={() => addKind(item.kind)}>{item.label}</Button>)}
-      <Button size="small" onClick={() => setShowFavourites(value => !value)}>Favourite sticker</Button>
+      <Dropdown trigger={['click']} menu={{ items: [
+        ...KINDS.map(item => ({ key: item.kind, label: item.label, onClick: () => addKind(item.kind) })),
+        { key: 'favourite', label: 'Favourite sticker', onClick: () => setShowFavourites(value => !value) }
+      ] }}>
+        <Button disabled={busy || rows.length >= 30}>Add attachment</Button>
+      </Dropdown>
     </Space>
-    {showFavourites ? <Collapse items={[{ key: 'favourites', label: 'Favourite stickers', children: <FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={async id => {
+    {showFavourites ? <Collapse defaultActiveKey={['favourites']} items={[{ key: 'favourites', label: 'Favourite stickers', children: <FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={async id => {
       setBusy(true);
       try {
         const stored = await api<StoredFile>(`/api/v1/whatsapp/stickers/favorites/${encodeURIComponent(id)}/attachment`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, durable: true } });

@@ -217,6 +217,16 @@ export function OperatorLayout(props: {
   const [sidebarHidden, setSidebarHidden] = useState(() => {
     try { return localStorage.getItem(sidebarKey) === 'hidden'; } catch { return false; }
   });
+  useLayoutEffect(() => {
+    if (isMobile || sidebarHidden) return;
+    const reveal = () => {
+      const current = document.querySelectorAll<HTMLElement>('#operator-sidebar a[aria-current="page"]');
+      current[current.length - 1]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    reveal();
+    window.addEventListener('resize', reveal);
+    return () => window.removeEventListener('resize', reveal);
+  }, [activePageId, isMobile, sidebarHidden, skin]);
   const sidebarToggle = !isMobile && <Button type="text" icon={<PanelLeft size={18} />}
     aria-label={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'} title={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
     aria-expanded={!sidebarHidden} aria-controls="operator-sidebar" onClick={() => {

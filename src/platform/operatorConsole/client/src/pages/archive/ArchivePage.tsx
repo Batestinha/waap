@@ -190,6 +190,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
 function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLanguage; onLanguageChange: (language: ArchiveLanguage) => void; onBack?: (() => void) | undefined }): ReactElement {
   const { skin } = useSkin();
   const desktopStatus = useHeaderSlot('status');
+  const split = Boolean(useHeaderSlot('search'));
   const bannerSlot = useHeaderSlot('banner');
   const [selectedArchiveId, setSelectedArchiveId] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
@@ -372,12 +373,12 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
           return entries.length ? [{ key: group.key, title: group.title, entries }] : [];
         });
         const entries = displayed.flatMap(section => section.entries);
-        const selected = desktopStatus ? entries.find(entry => entry.chatId === selectedArchiveId) ?? entries[0] : undefined;
+        const selected = split ? entries.find(entry => entry.chatId === selectedArchiveId) ?? entries[0] : undefined;
         const directory = displayed.map(section => {
           const rows = section.entries.map(entry => <ArchiveChatRow key={entry.key} entry={entry} language={props.language}
             runtimeBindingId={runtimeBindingId} exportApiPath={exportApiPath} onDeleted={archive.reload} onFetch={() => setReplayChat(entry)}
             selected={entry.chatId === selected?.chatId}
-            onSelect={desktopStatus ? () => setSelectedArchiveId(entry.chatId) : undefined} />);
+            onSelect={split ? () => setSelectedArchiveId(entry.chatId) : undefined} />);
           return <DirectorySection key={section.key} title={section.title}>
             {adwaita ? <div className="archive-adwaita-boxed-list" data-roving-list>{rows}</div> : <WorkspaceCollection>{rows}</WorkspaceCollection>}
           </DirectorySection>;
@@ -396,13 +397,13 @@ function ArchiveManagementPage(props: RoutedPageProps & { language: ArchiveLangu
           action={<Button size="small" onClick={refresh}>{pt ? 'Atualizar' : 'Refresh'}</Button>} /> : null;
         const emptyTitle = query || !breeze && stateFilter ? (pt ? 'Nenhuma conversa encontrada' : 'No chat matches')
           : (pt ? 'Ainda não há conversas arquivadas' : 'Nothing archived yet');
-        return <div className={`m-page m-page-narrow archive-directory-page${adwaita ? ' archive-adwaita-directory' : ''}`}>
+        return <div className={`m-page archive-directory-page${split ? ' archive-split' : ' m-page-narrow'}${adwaita ? ' archive-adwaita-directory' : ''}`}>
           {banner && (bannerSlot ? <HeaderSlot name="banner">{banner}</HeaderSlot> : banner)}
           {groupTree.loading && !groupTree.data && !displayed.length ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
           {!displayed.length && !groupTree.loading && (adwaita
             ? <AdwaitaStatusPage icon={<History />} title={emptyTitle} />
             : <EmptyState compact icon={<History size={22} />} title={emptyTitle} />)}
-          {desktopStatus && selected ? <ListDetail selected className="archive-desktop-panes"
+          {selected ? <ListDetail selected className="archive-desktop-panes"
             list={directory}
             detail={<Section title={selected.displayName} actions={<Button href={archiveConversationHref(runtimeBindingId, selected.chatId)}
               icon={<MessageCircle size={16} />}>{pt ? 'Abrir conversa' : 'Open conversation'}</Button>}>
@@ -768,7 +769,7 @@ function ArchiveChatRow(props: {
     <DirectoryItem actions={actions} roving label={pt ? `Opções de ${displayName}` : `Actions for ${displayName}`}>
       <EntityRow leading={<ConversationAvatar size={36} src={stringValue(chat.avatarDataUrl) || undefined} kind={isPrivate ? 'personal' : 'group'} label={displayName} />}
         title={displayName} selected={props.selected} onClick={props.onSelect}
-        trailing={skin === 'adwaita' ? <ChevronRight size={16} aria-hidden /> : undefined}
+        trailing={skin === 'adwaita' && !props.onSelect ? <ChevronRight size={16} aria-hidden /> : undefined}
         to={props.onSelect ? undefined : archiveConversationHref(props.runtimeBindingId, chatId)}
         subtitle={last ? `${pt ? 'Última mensagem' : 'Last message'} ${last}` : (pt ? 'Sem data da última mensagem' : 'Last message time unavailable')} />
     </DirectoryItem>

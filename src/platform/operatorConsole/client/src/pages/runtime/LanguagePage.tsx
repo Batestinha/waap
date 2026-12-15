@@ -129,8 +129,8 @@ export function ConversationLanguage(props: {
   const actions = useOperatorActionRunner(panel.reload, props.runtimeBindingId);
   return <><AsyncBoundary state={panel}>{data => {
     const current = asArray(data.preferences).map(asRecord).find(row => row.subjectKind === props.subjectKind && row.subjectId === props.subjectId);
-    return <SettingRow label={'Language for ' + props.name}>
-      <Select aria-label="Conversation language" placeholder="Uses inherited language" value={current ? stringValue(current.locale) : undefined}
+    return <SettingRow stacked label={'Language for ' + props.name}>
+      <Select className="full-width" aria-label="Conversation language" placeholder="Uses inherited language" value={current ? stringValue(current.locale) : undefined}
         options={localeChoices(data, stringValue(current?.locale)).map(locale => ({ value: locale, label: localeLabel(data, locale) }))}
         onChange={locale => void actions.runAction({ actionId: 'language.set', body: { subjectKind: props.subjectKind, subjectId: props.subjectId, locale },
           confirm: true, confirmTitle: 'Set the language for ' + props.name + '?', successMessage: 'Conversation language saved.' })} />

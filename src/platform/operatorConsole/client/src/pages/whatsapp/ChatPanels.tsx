@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useLinkedPanel } from './useLinkedPanel';
+import { createContext, useContext, useState } from 'react';
 import { Alert, Button, Collapse, Select, Space, Typography } from '@m3/ui';
 import { PluginContribution } from '../../components/PluginContribution';
 import { Link, useLocation } from 'react-router-dom';
@@ -73,31 +74,30 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
 
 export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots: ChatPlacement[]; member?: Member }) {
   const location = useLocation();
-  const open = new URLSearchParams(location.search).get('pluginSection');
+  const params = new URLSearchParams(location.search);
+  const plugin = params.get('linkedPlugin');
+  const tool = params.get('linkedTool');
+  const linked = slots.find(slot => slot.pluginId === plugin && slot.toolId === tool &&
+    slot.placement === params.get('linkedPlacement'));
+  const open = plugin ? linked?.title : params.get('pluginSection');
   const groups = new Map<string, ChatPlacement[]>();
   for (const slot of slots) {
     const list = groups.get(slot.title) ?? [];
     list.push(slot); groups.set(slot.title, list);
   }
-  const target = useRef<HTMLDivElement>(null);
-  const ready = Boolean(open && groups.has(open));
-  useEffect(() => {
-    if (!ready) return;
-    const frame = requestAnimationFrame(() => {
-      const header = target.current?.querySelector<HTMLButtonElement>('[data-ui="collapse-header"]');
-      header?.scrollIntoView({ block: 'start' });
-      header?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, ready]);
+  const nested = linked && (groups.get(linked.title)?.length ?? 0) > 1 ? linked.pluginId + '/' + linked.id : null;
+  const linkKey = open && groups.has(open) ? JSON.stringify([host.chatId, open, nested, location.key]) : null;
+  const target = useLinkedPanel(linkKey, nested
+    ? '[data-ui="collapse-panel"] [data-ui="collapse-header"][aria-expanded="true"]'
+    : '[data-ui="collapse-header"]');
   return <div className="chat-panel-list">
     {[...groups].map(([title, list]) => <div key={title} ref={title === open ? target : undefined}>
-      <Collapse key={title === open ? 'linked' : 'local'} ghost className="chat-panel-disclosure"
+      <Collapse key={title === open ? linkKey : 'local'} ghost className="chat-panel-disclosure"
       defaultActiveKey={open === title ? [title] : []} items={[{
         key: title, label: title,
         extra: <span className="chat-panel-source">From {[...new Set(list.map(slot => slot.pluginName))].join(', ')}</span>,
         children: list.length === 1 ? <InlinePanel host={host} slot={list[0]!} member={member} insideCollapse />
-          : <Collapse ghost items={list.map(slot => ({
+          : <Collapse ghost defaultActiveKey={title === open && nested ? [nested] : []} items={list.map(slot => ({
             key: slot.pluginId + '/' + slot.id, label: slot.pluginName,
             children: <InlinePanel host={host} slot={slot} member={member} insideCollapse />
           }))} />
