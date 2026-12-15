@@ -64,7 +64,7 @@ export function writeAppearanceCache(app: string, owner: string | null, profiles
 }
 
 /** Inline boot script shared by the hosts' Vite configurations. The server remains the source of truth. */
-export function appearanceProfilesBootScript(app: string): string {
+export function appearanceProfilesBootScript(app: string, fixedSkin?: Skin): string {
   return `(() => {
     const root = document.documentElement;
     const match = query => typeof matchMedia === "function" && matchMedia(query).matches;
@@ -78,7 +78,7 @@ export function appearanceProfilesBootScript(app: string): string {
     } catch { /* Optional display cache. */ }
     const skin = ${JSON.stringify(SKINS)}.includes(profile?.skin) ? profile.skin : "m3";
     const theme = ${JSON.stringify(THEMES)}.includes(profile?.theme) ? profile.theme : "dark";
-    root.dataset.skin = skin;
+    root.dataset.skin = ${fixedSkin ? JSON.stringify(fixedSkin) : "skin"};
     root.dataset.theme = theme === "system" ? (match("(prefers-color-scheme: light)") ? "light" : "dark") : theme;
     root.style.colorScheme = root.dataset.theme;
     if (device === "desktop") root.dataset.appearanceDensity = ${JSON.stringify(DENSITIES)}.includes(profile?.density) ? profile.density : "compact";

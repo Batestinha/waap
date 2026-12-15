@@ -62,15 +62,16 @@ type SkinSettings = Appearance & {
 type SkinState = SkinSettings & { resolvedTheme: "dark" | "light" };
 const SkinContext = createContext<SkinState>({ skin: "m3", theme: "dark", resolvedTheme: "dark", editable: true, setAppearance: () => {} });
 
-type SkinProviderProps = { app: string; fallback?: Appearance; theme?: ThemeChoice; sync?: AppearanceSync; children: ReactNode };
+/** fixedSkin limits the host's presentation without rewriting shared user preferences. */
+type SkinProviderProps = { app: string; fixedSkin?: Skin | undefined; fallback?: Appearance; theme?: ThemeChoice; sync?: AppearanceSync; children: ReactNode };
 export function SkinProvider(props: SkinProviderProps) {
-  if (props.sync) return <SyncedSkinProvider app={props.app} sync={props.sync}>{props.children}</SyncedSkinProvider>;
+  if (props.sync) return <SyncedSkinProvider app={props.app} fixedSkin={props.fixedSkin} sync={props.sync}>{props.children}</SyncedSkinProvider>;
   return <LocalSkinProvider {...props} />;
 }
 
-function SyncedSkinProvider({ app, sync, children }: { app: string; sync: AppearanceSync; children: ReactNode }) {
+function SyncedSkinProvider({ app, sync, children, fixedSkin }: { app: string; fixedSkin?: Skin | undefined; sync: AppearanceSync; children: ReactNode }) {
   const { appearance, ...settings } = useSyncedAppearance(app, sync);
-  return <SkinRoot settings={{ ...appearance, ...settings }}>{children}</SkinRoot>;
+  return <SkinRoot settings={{ ...appearance, ...settings, skin: fixedSkin ?? appearance.skin }}>{children}</SkinRoot>;
 }
 
 function LocalSkinProvider(props: SkinProviderProps) {
@@ -84,7 +85,7 @@ function LocalSkinProvider(props: SkinProviderProps) {
       return merged;
     });
   }, [props.app]);
-  return <SkinRoot settings={{ ...appearance, setAppearance, editable: true }}>{props.children}</SkinRoot>;
+  return <SkinRoot settings={{ ...appearance, skin: props.fixedSkin ?? appearance.skin, setAppearance, editable: true }}>{props.children}</SkinRoot>;
 }
 
 function SkinRoot({ settings, children }: { settings: SkinSettings; children: ReactNode }) {

@@ -1,24 +1,10 @@
-/*
- * Phones (USER 12-14 review): content first. One-row app bar, a compact crew control, chat rows that show only what
- * matters (name, last message, time, exceptional state), community nesting by indentation instead of tree lines.
- * Material: M3 search bar, filter chips, 48 px targets, a floating action button for "new".
- * Breeze: Kirigami - frameless full-width list, a search field, page actions in the header.
- */
 @media (max-width: 760px) {
   /* The kit clears the navigation bar. Leave room for the floating action above it, too. */
-  :root[data-skin="m3"]:has([data-ui="page-fab"]) [data-ui="toasts"] {
-    bottom: calc(132px + env(safe-area-inset-bottom));
-  }
   [data-ui="select"] button[role="combobox"] { min-height: 44px; }
-  [data-skin="breeze"] [data-ui="collapse-header"] { margin-inline: 0; }
   /* App bar: one row; the title only (the workspace and the description live in the drawer and on the page). */
   .operator-header { flex-wrap: nowrap !important; align-items: center !important; min-height: 56px; padding: 4px 4px 4px 4px !important; gap: 4px !important; }
   .operator-header-main { flex: 1 1 auto !important; min-width: 0; max-width: none !important; align-items: center !important; }
-  .operator-header-main .top-context { max-width: none !important; }
-  .operator-header .top-context-workspace, .operator-header .top-context-description { display: none !important; }
-  .operator-header h1.top-context-title { max-width: none !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .operator-header-actions { flex: 0 0 auto !important; width: auto !important; margin: 0 !important; justify-content: flex-end !important; gap: 0 !important; }
-  .operator-shell:has(.conversation-workspace) .top-context { display: block !important; }
   .operator-shell:has(.conversation-workspace) .operator-header-main { flex: 1 1 auto !important; }
   .operator-shell:has(.conversation-workspace) .operator-header-actions { flex: 0 0 auto !important; }
 
@@ -74,38 +60,9 @@
   .conversation-rail [data-ui="button"], .operator-header [data-ui="button"], .crew-bar [data-ui="button"] { min-height: 48px; min-width: 48px; }
   .conversation-rail .chat-community-toggle { min-width: 48px; }
 }
-
-/* Material phones. */
 @media (max-width: 760px) {
-  [data-skin="m3"] .conversation-rail .chat-list-panel .ui-field:has(input[aria-label="Search chats and people"]) {
-    min-height: 56px; border: 0; border-radius: 28px; background: var(--ui-surface-container-high); padding-inline: 16px;
-  }
-  [data-skin="m3"] .conversation-rail .chat-list-chips [data-ui="workspace-filter-chip"] {
-    border: 1px solid var(--m-border-strong); border-radius: 8px; min-block-size: 40px;
-  }
-  [data-skin="m3"] .conversation-rail .chat-list-chips [aria-pressed="true"] { border-color: transparent; }
-  [data-skin="m3"] .conversation-rail .chat-row-main { min-height: 72px; padding: 8px 16px; gap: 16px; }
-  [data-skin="m3"] .conversation-rail .chat-row-heading strong { font-size: 16px; font-weight: 500; }
-  [data-skin="m3"] .conversation-rail .chat-row { border-bottom: 0; }
-  [data-skin="m3"] .crew-bar-compact { margin: 4px 12px; width: calc(100% - 24px); border-radius: 28px; background: var(--ui-surface-container-high); min-height: 56px; }
-  [data-skin="m3"] .operator-content:has(.conversation-workspace) .crew-bar.is-compact { border-bottom: 0; }
-}
-
-/* Breeze phones: Kirigami. */
-@media (max-width: 760px) {
-  [data-skin="breeze"] .operator-content { padding: 0 !important; }
-  [data-skin="breeze"] .operator-content > .m-page, [data-skin="breeze"] .operator-content > div > .m-page { padding: 8px 8px 16px; }
-  [data-skin="breeze"] .operator-local-nav { margin: 0 0 8px; padding-inline: 4px; overflow-x: auto; flex-wrap: nowrap; }
-  [data-skin="breeze"] .crew-bar-compact { background: var(--m-surface); }
-  [data-skin="breeze"] .conversation-rail { background: var(--m-surface) !important; padding-top: 6px !important; }
-  [data-skin="breeze"] .conversation-rail :is(.chat-list-chips, .chat-list-toolbar) button { min-block-size: 38px; min-height: 38px; }
-  [data-skin="breeze"] .conversation-rail .chat-list-panel .ui-field:has(input[aria-label="Search chats and people"]) { margin-inline: 12px; min-height: 36px; border-radius: 3px; }
-  [data-skin="breeze"] .conversation-rail .chat-row-main { min-height: 56px; padding: 6px 12px; gap: 10px; }
-  [data-skin="breeze"] .conversation-rail .chat-row { border-bottom: 1px solid var(--m-divider); }
-  [data-skin="breeze"] .conversation-rail .chat-row.selected { background: var(--breeze-select); box-shadow: inset 0 0 0 1px var(--m-highlight); }
   .operator-page-tools .operator-context-switcher { padding-inline: 8px; min-height: 40px; }
   .operator-page-tools .operator-context-switcher > .operator-context-switcher-label { display: inline; }
-  .operator-page-tools .operator-window-context-arrow { display: inline; }
   .operator-page-tools .operator-chrome-actions { flex: 1 1 auto; }
 }
 
@@ -182,12 +139,11 @@ html[data-skin], html[data-skin] body { background-color: var(--m-bg); }
   border-color: var(--m-divider);
   padding-block-end: calc(6px + env(safe-area-inset-bottom));
 }
-:is([data-skin="breeze"], [data-skin="adwaita"]) [data-ui="workspace-mobile-bar"] :is([aria-current], [data-active]) .workspace-destination-icon {
+[data-skin="adwaita"] [data-ui="workspace-mobile-bar"] :is([aria-current], [data-active]) .workspace-destination-icon {
   color: var(--m-accent);
   background: var(--m-accent-soft);
   border-radius: var(--m-radius);
 }
-[data-skin="breeze"] [data-ui="workspace-mobile-bar"] :is([aria-current], [data-active]) { box-shadow: inset 0 3px var(--m-highlight); }
 [data-skin="adwaita"] [data-ui="workspace-mobile-bar"] :is([aria-current], [data-active]) { font-weight: 700; }
 [data-skin] .operator-shell :is(.account-directory,.account-connections) .m-row-main { padding-inline-end: 36px; }
 [data-skin] .account-directory .m-row-copy { overflow: hidden; min-width: 0; }
@@ -209,16 +165,9 @@ html[data-skin], html[data-skin] body { background-color: var(--m-bg); }
 [data-skin] .m-panel-tabs[data-visible-tabs] .m-panel-tab-label { display: inline; }
 .profile-section-frame, .profile-sections { min-width: 0; max-width: 100%; }
 .profile-sections [role="tab"] { flex-shrink: 0; white-space: nowrap; }
-[data-skin="breeze"] [data-workspace-desktop] .m-row.selected :is(.operator-account-avatar, .profile-avatar),
-[data-skin="breeze"] [data-workspace-desktop] .chat-row.selected .chat-row-bot {
-  background: #fff;
-  color: #152b42;
-  opacity: 1;
-}
 [data-skin="adwaita"] .conversation-rail .chat-list-panel .chat-community-children { margin-inline-start: 18px; }
 [data-skin="adwaita"] .conversation-rail .chat-list-panel .chat-community-children::before,
 [data-skin="adwaita"] .conversation-rail .chat-list-panel .chat-community-children .chat-row::before { content: ''; display: block; }
-[data-skin="m3"] .conversation-rail .chat-list-panel .chat-row-main { padding: 6px 10px; gap: 10px; }
 @media (max-width: 991px) {
   html[data-skin] body :is([data-ui="button"][data-size], button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="combobox"], [role="switch"], a[href], summary) {
     min-height: 44px;
@@ -244,16 +193,6 @@ html[data-skin], html[data-skin] body { background-color: var(--m-bg); }
     white-space: normal;
     overflow: hidden;
   }
-}
-@media (max-width: 767px) {
-  [data-skin="m3"] .operator-shell:has([data-ui="page-fab"]) :is(.m-detail-body, .m-rail-list, .conversation-list, .account-directory, .plugin-directory-list) {
-    padding-block-end: calc(92px + env(safe-area-inset-bottom));
-    scroll-padding-block-end: 92px;
-  }
-  [data-skin="m3"] .operator-shell:has([data-ui="page-fab"]) [data-workspace-area="body"]:has(.scope-plugin-list, .account-directory, .conversation-list) {
-    margin-block-end: 74px;
-  }
-  [data-skin="m3"] .operator-phone-actions [data-ui="page-fab"] { width: 56px; min-width: 56px; height: 56px; }
 }
 [data-skin] .operator-mobile-nav .workspace-navigation::before { content: none; }
 /* Draw keyboard focus around the full trigger, including the chevron. */
@@ -297,13 +236,11 @@ html[data-skin], html[data-skin] body { background-color: var(--m-bg); }
     border: 2px solid var(--m-text-soft);
     border-radius: 100px;
   }
-  html[data-skin="breeze"] body [data-ui="switch"] [role="switch"]::before { height: 22px; border-width: 1px; }
   html[data-skin] body [data-ui="switch"] [role="switch"][data-checked]::before {
     background: var(--m-accent);
     border-color: var(--m-accent);
   }
   html[data-skin] body [data-ui="switch"] [role="switch"] > span { position: relative; }
-  html[data-skin="breeze"] body [data-ui="switch"] [role="switch"][data-checked] > span { margin-inline-start: 25px; }
 }
 @media (max-width: 991px) {
   [data-skin] .operator-shell:not(:has(.whatsapp-web-workspace)) { block-size: 100dvh; min-height: 0; overflow: hidden; }

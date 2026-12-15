@@ -5,7 +5,6 @@ import { WhatsAppIcon } from './WabpMark';
 import { AccountQrIcon, TransportProvidersIcon, WhatsAppQrIcon } from './AccountConnectionIcons';
 import { isSkinIconName, SkinIcon } from './SkinIcon';
 
-/** Workspace icons follow the skin's icon set (USER 12-14 review); brand marks (WhatsApp) stay as they are. */
 export function navIcon(icon: OperatorConsoleNavIcon | undefined): ReactNode {
   if (icon !== 'whatsapp' && icon !== 'whatsapp-qr' && isSkinIconName(icon)) return <SkinIcon name={icon} />;
   return legacyNavIcon(icon);
