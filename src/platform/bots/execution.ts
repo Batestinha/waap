@@ -62,7 +62,7 @@ export async function executePlugin(db: PrismaClient, plugin: BotPlugin, target:
     }
   });
   await check();
-  return result ?? {};
+  return result ?? (target.conversation ? undefined : {});
 }
 
 /** Call from an authenticated operator action, scheduler or integration. No WhatsApp config is loaded. */

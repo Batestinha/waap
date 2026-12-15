@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { CREWS_SETTING_KEY, readCrews } from '../governance/crews/crewRegistry';
+import { CREWS_SETTING_KEY } from '../governance/crews/crewRegistry';
 
 const name = z.string().trim().min(1).max(100);
 export const presentation = z.object({
@@ -57,6 +57,31 @@ export async function copyProfile(db: PrismaClient, id: string, label: string) {
   }, { isolationLevel: 'RepeatableRead' });
 }
 
+// Preserve older and newer crew metadata byte-for-byte at the JSON value level.
+const crewDocument = z.object({ version: z.literal(1), crews: z.array(z.object({
+  employerBindingId: z.string(), workers: z.array(z.object({ bindingId: z.string() }).passthrough())
+}).passthrough()) }).passthrough();
+
+async function requireIdle(tx: Prisma.TransactionClient, ids: string[], accounts: string[]) {
+  const runtimeBindingId = { in: ids };
+  const now = new Date();
+  const outstanding = await tx.outboxMessage.findFirst({ where: {
+    runtimeBindingId, status: { in: ['PENDING', 'RETRYING'] }
+  }, select: { id: true } }) || await tx.workflowRun.findFirst({ where: {
+    runtimeBindingId, status: { notIn: ['completed','failed','cancelled','blocked'] }
+  }, select: { id: true } }) || await tx.crewWorkClaim.findFirst({ where: {
+    runtimeBindingId, doneAt: null, expiresAt: { gt: now }
+  }, select: { id: true } }) || await tx.operationalWork.findFirst({ where: {
+    state: { in: ['EXECUTING','LEASED','WAITING','UNCERTAIN'] },
+    OR: [{ observedBindingId: runtimeBindingId }, { assignment: { routeKind: 'solo', routeId: runtimeBindingId } }]
+  }, select: { id: true } }) || await tx.jobRecord.findFirst({ where: {
+    status: { in: ['PENDING','RUNNING'] },
+    OR: [...ids.map(id => ({ payloadJson: { path: ['runtimeBindingId'], equals: id } })),
+      ...accounts.map(id => ({ payloadJson: { path: ['whatsAppAccountId'], equals: id } }))]
+  }, select: { id: true } });
+  if (outstanding) throw new Error('Drain queued deliveries, workflows and pending operations on both senders first.');
+}
+
 export async function changeAccount(db: PrismaClient, input: {
   botId: string; revision: number; accountId: string; actor: string;
 }) {
@@ -74,6 +99,7 @@ export async function changeAccount(db: PrismaClient, input: {
     if (source?.desiredRunning || next.desiredRunning || await tx.runtimeLease.count({
       where: { runtimeBindingId: { in: ids }, expiresAt: { gt: new Date() } }
     })) throw new Error('Stop both senders and wait for their runtime leases to expire.');
+    await requireIdle(tx, ids, bot.whatsAppAccountId ? [bot.whatsAppAccountId, target.id] : [target.id]);
     if (await tx.flowSession.count({ where: { runtimeBindingId: { in: ids }, status: 'ACTIVE', expiresAt: { gt: new Date() } } }))
       throw new Error('Complete active conversations before changing senders.');
     if (await tx.botPluginRecord.count({ where: { botId: bot.id, pluginId: { in: ['$prompt', '$private'] },
@@ -85,7 +111,8 @@ export async function changeAccount(db: PrismaClient, input: {
         throw new Error('Complete the checked community and plugin data transfers first.');
       if (await tx.privateChatProfile.count({ where: { runtimeBindingId: next.id } }))
         throw new Error('Reconcile existing private assignments on the replacement first.');
-      const crews = await readCrews(tx);
+      const settings = await tx.botSetting.findUnique({ where: { key: CREWS_SETTING_KEY } });
+      const crews = settings ? crewDocument.parse(settings.valueJson) : { version: 1, crews: [] };
       const original = JSON.stringify(crews);
       for (const crew of crews.crews) {
         if (crew.employerBindingId === next.id || crew.workers.some(w => w.bindingId === next.id)) throw new Error('Replacement is already in a crew.');
@@ -93,6 +120,7 @@ export async function changeAccount(db: PrismaClient, input: {
         for (const worker of crew.workers) if (worker.bindingId === source.id) worker.bindingId = next.id;
       }
       if (JSON.stringify(crews) !== original) await tx.botSetting.update({ where: { key: CREWS_SETTING_KEY }, data: { valueJson: JSON.parse(JSON.stringify(crews)) } });
+      await tx.privateContextChoice.deleteMany({ where: { runtimeBindingId: { in: ids } } });
       await tx.privateChatProfile.updateMany({ where: { runtimeBindingId: source.id }, data: { runtimeBindingId: next.id } });
       await tx.operationalAssignment.updateMany({ where: { routeKind: 'solo', routeId: source.id, active: true },
         data: { routeId: next.id, revision: { increment: 1 } } });

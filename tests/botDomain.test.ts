@@ -84,7 +84,13 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const voice = await db.assistantScopePersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'ACTIVE' } });
     await setBotRoute(db, { surface: 'self', botId: bot.id, profileId: profile.id });
     await expect(swap(b.id, 1)).rejects.toThrow();
+    const outbox = await db.outboxMessage.create({ data: {
+      runtimeBindingId: a.id, dedupeKey: randomUUID(), chatId: message.chatId, payloadJson: {}
+    } });
+    await expect(swap(b.id, 2)).rejects.toThrow('Drain queued deliveries');
+    await db.outboxMessage.update({ where: { id: outbox.id }, data: { status: 'SENT' } });
     await swap(b.id, 2);
+    expect((await db.outboxMessage.findUniqueOrThrow({ where: { id: outbox.id } })).runtimeBindingId).toBe(a.id);
     expect((await selectedVoice(db, { botIdentityId: b.actor, scopeId: unit.id }))?.id).toBe(voice.id);
     expect(await selectedVoice(db, { botIdentityId: a.actor, scopeId: unit.id })).toBeNull();
     expect(await db.botRoute.count({ where: { botId: bot.id, profileId: profile.id } })).toBe(1);
@@ -110,6 +116,38 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     expect(await receive(message)).toBe(true);
     expect(await receive({ ...message, body: 'unrelated note' })).toBe(false);
     expect(sendText).toHaveBeenCalledTimes(2);
+  });
+  it('restricts a quoted self prompt to its original plugin, chat and profile exactly once', async () => {
+    const { bot, profile } = await setup();
+    const a = await sender();
+    await changeAccount(db, { actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
+    const assign = (profileId: string) => setBotRoute(db, { surface: 'self', botId: bot.id, profileId });
+    await assign(profile.id);
+    const promptId = randomUUID();
+    const ask = vi.fn(async () => ({ reply: 'Question', expectReply: true }));
+    const other = vi.fn(async () => ({ reply: 'Other' }));
+    const plugins = [
+      { ...notes, onExecution: ask },
+      { manifest: { ...notes.manifest, pluginId: support.manifest.pluginId, commands: ['/other'] }, onExecution: other }
+    ];
+    const sendText = vi.fn(async () => ({ messageId: randomUUID() })).mockResolvedValueOnce({ messageId: promptId });
+    const receive = (msg: NormalizedMessage) => dispatchConversation({ db, accountId: a.id, bindingId: a.id,
+      actorId: a.actor, selfId: a.actor, peer: async () => a.actor, message: msg, plugins,
+      translator: async () => key => key, transport: { sendText },
+      contexts: new PrivateContextResolver(db, a.id, new UnitResolver(db, a.id)),
+      origins: { record: async () => {}, lookup: async () => new Map() } });
+    expect(await receive(message)).toBe(true);
+    const reply = { ...message, body: 'answer', replyTo: { messageId: promptId } };
+    await receive({ ...reply, chatId: 'other@c.us' });
+    await receive({ ...reply, body: '/other' });
+    await assign((await copyProfile(db, profile.id, 'Other')).id);
+    await receive(reply);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+    await assign(profile.id);
+    await Promise.all([receive(reply), receive(reply)]);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(await receive(reply)).toBe(false);
   });
   it('binds a private continuation to one actor and unit despite a shared profile and rechecks access', async () => {
     const { bot, profile } = await setup();

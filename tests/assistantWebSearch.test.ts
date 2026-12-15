@@ -144,6 +144,7 @@ describe('assistant web search', () => {
     expect(sections.map((section) => [section.id, section.controlIds])).toEqual([
       ['general', [
         'plugin.official.nl-assistant.enabled',
+        'plugin.official.nl-assistant.personalMessages',
         'plugin.official.nl-assistant.respondToMentions',
         'plugin.official.nl-assistant.allowCommandExecution',
         'plugin.official.nl-assistant.access.allowScopeMemberMentions',

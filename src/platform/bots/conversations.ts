@@ -12,6 +12,9 @@ import { acceptsInput, executePlugin, verifiedSelfChat } from './execution';
 const continuation = z.object({
   actorId: z.string(), pluginId: z.string(), command: z.string(), profileId: z.string(), conversationId: z.string()
 });
+const selfPrompt = z.object({
+  actorId: z.string(), pluginId: z.string(), profileId: z.string(), chatId: z.string()
+});
 const lifetime = 30 * 60 * 1000;
 
 export async function dispatchConversation(input: {
@@ -80,17 +83,20 @@ export async function dispatchConversation(input: {
   if (!target) return !!token;
   const personal = target.environment === 'self' || target.unitId === 'direct:person:' + actorId;
   const handlers = input.directAssistant && personal ? [...plugins, input.directAssistant] : plugins;
+  const prompt = self && message.replyTo ? await db.botPluginRecord.findUnique({
+    where: { botId_unitId_pluginId_key: { botId, unitId: target.unitId, pluginId: '$prompt', key: message.replyTo.messageId } }
+  }) : null;
+  const owner = prompt ? selfPrompt.safeParse(prompt.value).data : undefined;
+  if (prompt && (!owner || owner.actorId !== actorId || owner.profileId !== target.profileId ||
+    owner.chatId !== message.chatId || prompt.updatedAt.getTime() + lifetime <= Date.now())) return true;
   let handled = false;
   for (const plugin of handlers) {
     if (!plugin.onExecution || !plugin.manifest.execution?.environments.includes(target.environment)) continue;
     if (plugin === input.directAssistant && handled) continue;
     const pluginId = plugin.manifest.pluginId;
-    if (flow && flow.pluginId !== pluginId) continue;
-    const prompt = self && message.replyTo ? await db.botPluginRecord.findUnique({
-      where: { botId_unitId_pluginId_key: { botId, unitId: target.unitId, pluginId: '$prompt', key: message.replyTo.messageId } }
-    }) : null;
+    if ((flow && flow.pluginId !== pluginId) || (owner && owner.pluginId !== pluginId)) continue;
     const matches = (list: string[]) => acceptsInput(plugin, target.environment, message.body, !self || list.includes(pluginId),
-      !!prompt && prompt.value === pluginId && prompt.updatedAt.getTime() + lifetime > Date.now());
+      !!prompt && owner?.pluginId === pluginId && prompt.updatedAt.getTime() + lifetime > Date.now());
     if (!matches(target.ordinary)) continue;
     if (message.context === 'group' && !(await db.pluginInstance.findUnique({
       where: { pluginId_botProfileId: { pluginId, botProfileId: target.profileId } }, select: { enabled: true }
@@ -106,7 +112,7 @@ export async function dispatchConversation(input: {
         if (unit.kind !== 'PERSONAL') continue;
       }
     }
-    const claim = pending ?? (prompt?.value === pluginId ? prompt : null);
+    const claim = pending ?? prompt;
     if (claim && !(await db.botPluginRecord.deleteMany({ where: {
       botId, unitId: claim.unitId, pluginId: claim.pluginId, key: claim.key, updatedAt: claim.updatedAt
     } })).count) return true;
@@ -139,9 +145,9 @@ export async function dispatchConversation(input: {
       }
       const sent = await input.transport.sendText(message.chatId, reply);
       if (self && result.expectReply && sent.messageId) await db.botPluginRecord.create({ data: {
-        botId, unitId: target.unitId, pluginId: '$prompt', key: sent.messageId, value: pluginId
+        botId, unitId: target.unitId, pluginId: '$prompt', key: sent.messageId, value: { actorId, pluginId, profileId: target.profileId, chatId: message.chatId }
       } });
     }
   }
-  return handled || !!token;
+  return handled || !!token || !!prompt;
 }
