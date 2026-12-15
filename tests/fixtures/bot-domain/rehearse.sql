@@ -1,5 +1,5 @@
 -- Run with psql from the repository root on an EMPTY, disposable database
--- at the migration immediately before 20261215184000_persistent_bots.
+-- at the migration immediately before 20261215183000_bot_readers.
 -- The migration commits. Discard the fixture database afterwards.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -47,6 +47,7 @@ SELECT 'mixed','v'||i,'m'||i,CASE WHEN i<489 THEN 'here' ELSE 'elsewhere' END,1,
  'chat'||(CASE WHEN i<489 THEN i%5 ELSE 5+i%31 END),'sender','community' FROM generate_series(0,684) i;
 INSERT INTO "AssistantHumourCandidate"(id,"profileId","chatId","targetId","nextCheckAt","sourceBotIdentityId","sourceScopeId")
 SELECT 'h'||i,'mixed','chat2','target'||i,now(),'sender','community' FROM generate_series(1,11) i;
+\i prisma/migrations/20261215183000_bot_readers/migration.sql
 \i prisma/migrations/20261215184000_persistent_bots/migration.sql
 SELECT (select count(*) from "Bot") bots,(select count(*) from "BotRoute") routes, (select count(*) from "Unit" where "ownerBotId" is not null) owned;
 SELECT mode,count(*) FROM "AssistantScopePersonality" GROUP BY mode;

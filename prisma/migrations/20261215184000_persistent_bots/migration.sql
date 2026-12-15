@@ -1,16 +1,10 @@
 BEGIN;
 SET LOCAL lock_timeout='5s';
--- AlterEnum
-ALTER TYPE "UnitKind" ADD VALUE 'PERSONAL';
-
 -- DropForeignKey
 ALTER TABLE "Scope" DROP CONSTRAINT "Scope_whatsAppAccountId_fkey";
 
 -- DropForeignKey
 ALTER TABLE "Unit" DROP CONSTRAINT "Unit_whatsAppAccountId_fkey";
-
--- AlterTable
-ALTER TABLE "Scope" ALTER COLUMN "whatsAppAccountId" DROP NOT NULL;
 
 -- AlterTable
 ALTER TABLE "Unit" ADD COLUMN     "ownerBotId" TEXT;
