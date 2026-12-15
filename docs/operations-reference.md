@@ -653,24 +653,16 @@ retention, search and export.
 
 ### Persisted plugin wording
 
-Every plugin also exposes its catalog in **Messages**, using the shared source
-editor, variable chips, previews and automatic translations. Platform replies
-have Settings → **Bot replies**, with bot defaults and community/group overrides.
-At startup, WABP saves current package and installed language-pack wording as
-account-owned configuration without calling AI. Existing saved wording wins;
-upgrades seed only new keys. Legacy plugin catalogs use separate host storage,
-preserving their existing configuration and custom builders. Fields start with
-the current wording. A source edit is stored at once, without the AI; a
-concurrent edit preserves the draft and leaves saved text unchanged. Since 12-09
-its translations follow in the background, once editing has paused for 30 s (at
-most 2 minutes after the first change, or at once when the editor is left or
-**Update translations** is pressed). Until then each other language keeps its
-previous translation, and the settings page says which texts are waiting. A
-failed translation never undoes the save: it retries after 1, 2, 5, 10, 30 and
-then every 60 minutes, and the page shows the next try with a **Try now** button.
-The queue is kept in `JobRecord` rows (`configured-text-translation`), so a
-console restart resumes it. Translations stored in the background never count
-as an edit conflict.
+Plugin messages and templates use the wording supplied by the plugin and installed
+language packs until you edit them. A custom message is saved as written for all
+languages, including languages added later. Editing one message keeps the other
+messages in their existing languages. The same rule applies to prompts, labels,
+choices and templates in plugin settings. WABP handles old queued plugin edits
+locally. It sends only verified defaults for translation when adding a language.
+
+Platform replies in Settings → **Bot replies** still support automatic translation
+and **Update translations**. The console retries failed platform translations in
+the background.
 
 Plugins can declare `configuration.configuredMessages` and `configuration.localizedText` using SDK 0.3.25 / core API 0.3.13. Saved community catalogs use `messages` with a version, owning namespace, default language and language catalogs. Authored fields use the SDK localized-text value and remain canonical at their existing config paths. Runtime hydration uses the router's selected language or the scope/identity language for background work. The translator reads fresh saved catalogs when resolving a scoped operation, and never falls back to package wording for a namespace owned by that community.
 
@@ -678,18 +670,11 @@ Configuration migration callbacks receive the original layers plus enabled persi
 
 Older packages organized long settings with the shared `workbench` renderer (`rendererOptions.pluginId` and ordered `settingsSections` of control IDs; controls declare `ui.settingsPath` for Configure links). Current packages declare `operatorConsole.settings.sections` instead; see [the console's plugin vocabulary](operator-console-control-catalog.md#plugin-console-vocabulary). The shared message builder sends segmented field paths with expected values and stable array-item guards, keeping dots in message IDs literal. Autosaves retain active drafts and show conflicts without reloading the workspace.
 
-The Messages workspace edits one source value per message. Other languages are read-only generated copies, persisted with the source in the same optimistic write. Source edits update the scope language and all previously saved languages using a qualified model through AI Accounts. Templates, conditions, mentions, commands and URLs are protected; translation or schema failures keep the draft and leave the stored configuration unchanged. Changes through structural configuration controls also regenerate changed source fields. Changing a scope or global language prepares and validates missing translations before committing the preference. Existing translations remain intact until their source is edited or the operator chooses Update translations.
+The Messages workspace edits one source value per message. **Original language**
+records the language you wrote in. Changing it keeps the original text. The
+**Wording by language** preview shows the saved values for the other languages.
 
-Authored localized templates expose **Original language** beside their editor.
-Select the language the text was written in; you can search existing languages
-or enter another language tag. Correcting a mislabeled original keeps its exact
-text, replaces the conflicting generated copy for that language, and regenerates
-only other languages. It never promotes the old translation to the original.
-The source language is excluded from translation previews; a community using it
-receives the original unchanged. Save an active wording draft before correcting
-its language. Language and text changes use the same guarded, atomic save.
-
-The message list has its own scroll region beside the editor on desktop and tablet. Small screens use list/detail navigation with Back to messages; drafts and selection survive navigation and resizing. A save response merges only the edited source and its generated translations, without reloading the control catalog or remounting the custom text editor.
+The message list has its own scroll region beside the editor on desktop and tablet. Small screens use list/detail navigation with Back to messages; drafts and selection survive navigation and resizing. A save response merges only the edited field and its saved language variants, without reloading the control catalog or remounting the custom text editor.
 
 ### Operator workspaces
 

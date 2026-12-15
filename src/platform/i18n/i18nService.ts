@@ -7,13 +7,13 @@ import { buildTranslationEntry } from './languagePackTranslation';
 import { RoutedTranslationProvider } from './routedTranslation';
 import { isDeepStrictEqual } from 'node:util';
 import { loadConfig } from '../config/runtimeConfig';
-import { configuredTextTranslationProvider, translateMissingConfiguredLocale } from './configuredTextTranslation';
+import { configuredTextTranslationProvider, needsConfiguredLocale, translateMissingConfiguredLocale } from './configuredTextTranslation';
 import type { TranslationProvider } from './languagePackTranslation';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
 import { pluginLoadPolicyFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { installedPluginLanguageCatalogs } from './pluginLanguageCatalogs';
 import { configuredMessagesSchema, type ConfiguredMessages } from '../../../packages/plugin-sdk/src/configuration';
-import { MessageCatalogService, SAVED_MESSAGE_CATALOG_PREFIX, messageCatalogSettingPrefix, messageCatalogSettingKey, savedMessageCatalogSchema, type MessageCatalogSeeds } from './messageCatalogs';
+import { MessageCatalogService, seedMessageCatalog, SAVED_MESSAGE_CATALOG_PREFIX, messageCatalogSettingPrefix, messageCatalogSettingKey, savedMessageCatalogSchema, type MessageCatalogSeeds } from './messageCatalogs';
 import type { PluginManifest } from '../../../packages/plugin-sdk/src/manifest';
 import { languageCatalogsSha256, languagePackRefreshConflictsSchema, languagePackSourceProvenanceSchema, mergeLanguagePackCatalogs, refreshCopiedSpellings, type LanguageCatalogSourceProvider, type LanguagePackRefreshConflict } from './languagePackRefresh';
 import { Prisma, type PrismaClient, type LanguagePackInstallation } from '@prisma/client';
@@ -660,14 +660,17 @@ export class I18nService {
         const candidate = row.configJson as Record<string, unknown>;
         const messages = configuredMessagesSchema.safeParse(candidate?.messages);
         if (!messages.success || messages.data.namespace !== row.pluginId) continue;
-        const config = structuredClone(candidate);
-        const changed = await translateMissingConfiguredLocale({ config, namespace: row.pluginId, locale: normalizedLocale,
-          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: row.pluginId, accountId: this.whatsAppAccountId, scopeId: row.botProfileId }) });
-        if (!changed) continue;
+        if (!needsConfiguredLocale(candidate, row.pluginId, normalizedLocale)) continue;
         const installation = await db.pluginInstallation.findFirst({ where: { pluginId: row.pluginId, status: 'INSTALLED' } });
         const source = installation && await new PluginRuntimeLoader({ db, policy: pluginLoadPolicyFromConfig(loadConfig()) }).loadInstallation(installation);
         if (!source) throw new Error(`Cannot validate saved translations for ${row.pluginId}. The language preference was not changed.`);
-        const parsed = source.plugin.manifest.configSchema.parse(config);
+        const schema = source.plugin.manifest.configSchema;
+        const defaults = schema.safeParse({});
+        const config = structuredClone(candidate);
+        await translateMissingConfiguredLocale({ config, namespace: row.pluginId, locale: normalizedLocale,
+          defaults: defaults.success ? defaults.data : undefined,
+          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: row.pluginId, accountId: this.whatsAppAccountId, scopeId: row.botProfileId }) });
+        const parsed = schema.parse(config);
         translated.push({ id: row.id, updatedAt: row.updatedAt, configJson: parsed as Prisma.InputJsonObject });
       }
     }
@@ -680,7 +683,12 @@ export class I18nService {
       for (const row of rows) {
         const saved = savedMessageCatalogSchema.parse(row.valueJson);
         if (row.key !== messageCatalogSettingKey(saved.messages.namespace, saved.scopeId)) throw new Error('Saved message catalog ownership mismatch.');
-        const changed = await translateMissingConfiguredLocale({ config: { messages: saved.messages }, namespace: saved.messages.namespace, locale: normalizedLocale,
+        const seeds = this.defaultCatalogs.filter(entry => entry.namespace === saved.messages.namespace);
+        const defaults = seeds.some(entry => entry.locale === 'en')
+          ? { messages: seedMessageCatalog(saved.messages.namespace, Object.fromEntries(seeds.map(entry => [entry.locale, entry.catalog]))) }
+          : undefined;
+        const changed = await translateMissingConfiguredLocale({ config: { messages: saved.messages }, namespace: saved.messages.namespace,
+          locale: normalizedLocale, defaults,
           provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: saved.messages.namespace, accountId: this.whatsAppAccountId, scopeId: saved.scopeId }) });
         if (changed) translatedCatalogs.push({ id: row.id, updatedAt: row.updatedAt, valueJson: saved as unknown as Prisma.InputJsonObject });
       }

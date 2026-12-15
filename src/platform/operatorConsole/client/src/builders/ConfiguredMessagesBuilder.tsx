@@ -29,6 +29,7 @@ const languageName = (locale: string) => `${new Intl.DisplayNames(['en'], { type
 
 export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & { communityLocale: string; textCapabilities?: (profile: JsonRecord | undefined, path: Array<string | number>) => TextEditorCapabilities | undefined }) {
   const messages = asRecord(props.config.messages);
+  const automatic = props.control.descriptor.storage.kind === 'message-catalog' && messages.namespace === 'core';
   const locale = stringValue(messages.defaultLocale, 'en');
   const [showEditor, setShowEditor] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -62,7 +63,9 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
     : (selected && props.textCapabilities?.(rawProfile, selected.path))
       ?? { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
   return <Space direction="vertical" className="full-width configured-messages-builder" size="middle">
-    <Typography.Text type="secondary">Write in the message's original language. Other languages are translated automatically about 30 seconds after you stop editing; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
+    <Typography.Text type="secondary">{automatic
+      ? 'Other languages are translated automatically about 30 seconds after you stop editing.'
+      : 'Built-in messages use the recipient’s language. Your edits appear as written in every language.'}</Typography.Text>
     <WorkbenchLayout className={`configured-messages-workbench${showEditor ? ' is-editing' : ''}`}
       rail={<div ref={pickerRef} tabIndex={-1} className="configured-messages-picker"><EntityRail title={`${visible.length} messages`}>
         <Space direction="vertical" className="full-width" size="middle">
@@ -86,16 +89,16 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
         <EntityWorkspace title={selected?.label ?? 'Messages'}>
           <Space direction="vertical" className="full-width" size="middle">
             <Space wrap><Typography.Text strong>{languageName(selected?.defaultLocale ?? locale)} source</Typography.Text>
-              <Tag color="blue">Automatic translation</Tag></Space>
+              {automatic ? <Tag color="blue">Automatic translation</Tag> : null}</Space>
             {selected ? <SavedTextEditor key={`${selected.id}:${selected.defaultLocale}`} {...props}
-              entry={selected} locale={selected.defaultLocale} capabilities={capabilities} drafts={drafts.current} /> : null}
+              automatic={automatic} entry={selected} locale={selected.defaultLocale} capabilities={capabilities} drafts={drafts.current} /> : null}
           </Space>
         </EntityWorkspace>
       </div>} />
   </Space>;
 }
 
-function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry; locale: string; communityLocale: string; capabilities: TextEditorCapabilities; drafts: Map<string, string> }) {
+function SavedTextEditor(props: OperatorControlBuilderProps & { automatic: boolean; entry: TextEntry; locale: string; communityLocale: string; capabilities: TextEditorCapabilities; drafts: Map<string, string> }) {
   const { entry, locale } = props;
   const fallback = stringValue(asRecord(props.config.messages).defaultLocale, 'en');
   const [draft, setDraft] = useState(props.drafts.get(`${entry.id}:${locale}`) ?? entry.values[locale] ?? entry.values[fallback] ?? '');
@@ -135,7 +138,7 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
       saved.current = draft;
       if (props.drafts.get(`${entry.id}:${locale}`) === draft) props.drafts.delete(`${entry.id}:${locale}`);
       // "Update translations" asks for them now, not after the quiet period that follows typing.
-      if (force) await flushTextTranslation({ controlId: control.descriptor.id, runtimeBindingId: stringValue(props.context.runtimeBindingId),
+      if (force && props.automatic) await flushTextTranslation({ controlId: control.descriptor.id, runtimeBindingId: stringValue(props.context.runtimeBindingId),
         scopeId: stringValue(props.context.scopeId) || undefined }).catch(() => undefined);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { pending.current = false; setSaving(false); }
@@ -155,8 +158,8 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
       : null}
     {!entry.catalogKey ? <OriginalLanguageControl path={entry.path.slice(0, -1)} disabled={saving || dirty} /> : null}
     <TranslationPreview values={entry.values} source={entry.defaultLocale} communityLocale={props.communityLocale} />
-    <Button icon={<RefreshCw size={15} />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button>
-    {saving || dirty ? <Typography.Text type="secondary">These are the last translations. New ones follow about 30 seconds after you stop editing.</Typography.Text> : null}
+    {props.automatic ? <Button icon={<RefreshCw size={15} />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button> : null}
+    {props.automatic && (saving || dirty) ? <Typography.Text type="secondary">These are the last translations. New ones follow about 30 seconds after you stop editing.</Typography.Text> : null}
   </Space>;
 }
 

@@ -119,8 +119,8 @@ export function SafeDeleteDialog(props: {
         actions={[<Button key="go" size="small" type="link" onClick={() => props.onGoTo(use.site)}>Go to</Button>]}>
         <List.Item.Meta title={siteLabel(use.site, props.layout)} description={describe(use)} />
       </List.Item>} /> : null}
-      {otherLanguages.length ? <Alert type="info" showIcon message={`${otherLanguages.map(language).join(', ')} wording follows once translated again`}
-        description="The editor changes your own wording. The other languages are translated again about 30 seconds after the save; until then they use your wording." /> : null}
+      {otherLanguages.length ? <Alert type="info" showIcon
+        message={`Your edits will also appear as written in ${otherLanguages.map(language).join(', ')}.`} /> : null}
       {blocking.length ? <Alert type="warning" showIcon message={`Choose another ${noun} where this one is selected, then remove it.`} /> : null}
     </Space>
   </Modal>;

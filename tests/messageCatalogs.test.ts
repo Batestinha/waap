@@ -51,20 +51,20 @@ describe('host-owned editable bot messages', () => {
     const h = harness();
     const prior = { en: { 'flow.choiceLocked': '{voter} locked choice: {choices}.' } };
     const next = { en: { 'flow.choiceLocked': '{voter} chose {choices}.' } };
-    await h.db.runtimeSetting.create({ data: { whatsAppAccountId: 'account-a', key: messageCatalogSettingKey('core'),
-      valueJson: { scopeId: null, messages: seedMessageCatalog('core', prior) } } });
-    await h.service.initialize('core', next);
-    expect((await h.service.read('core', next)).messages.catalogs.en!['core.flow.choiceLocked']).toBe('{voter} chose {choices}.');
-    expect(h.rows.some((row) => row.key === sourceMessageCatalogSettingKey('core'))).toBe(true);
+    await h.db.runtimeSetting.create({ data: { whatsAppAccountId: 'account-a', key: messageCatalogSettingKey('core', 'scope-a'),
+      valueJson: { scopeId: 'scope-a', messages: seedMessageCatalog('core', prior) } } });
+    await h.service.initialize('core', next, 'scope-a');
+    expect((await h.service.read('core', next, 'scope-a')).messages.catalogs.en!['core.flow.choiceLocked']).toBe('{voter} chose {choices}.');
+    expect(h.rows.some((row) => row.key === sourceMessageCatalogSettingKey('core', 'scope-a'))).toBe(true);
   });
   it('keeps an operator edit when no prior source baseline exists', async () => {
     const h = harness();
     const next = { en: { 'flow.choiceLocked': '{voter} chose {choices}.' } };
     const saved = seedMessageCatalog('core', { en: { 'flow.choiceLocked': 'Our choice: {choices}.' } });
-    await h.db.runtimeSetting.create({ data: { whatsAppAccountId: 'account-a', key: messageCatalogSettingKey('core'),
-      valueJson: { scopeId: null, messages: saved } } });
-    await h.service.initialize('core', next);
-    expect((await h.service.read('core', next)).messages.catalogs.en!['core.flow.choiceLocked']).toBe('Our choice: {choices}.');
+    await h.db.runtimeSetting.create({ data: { whatsAppAccountId: 'account-a', key: messageCatalogSettingKey('core', 'scope-a'),
+      valueJson: { scopeId: 'scope-a', messages: saved } } });
+    await h.service.initialize('core', next, 'scope-a');
+    expect((await h.service.read('core', next, 'scope-a')).messages.catalogs.en!['core.flow.choiceLocked']).toBe('Our choice: {choices}.');
   });
   it('refreshes source wording while keeping operator-edited text', () => {
     const saved = seedMessageCatalog('example.plugin', seeds);
@@ -79,18 +79,18 @@ describe('host-owned editable bot messages', () => {
 
   it('persists a source baseline and only updates untouched stored wording', async () => {
     const h = harness();
-    await h.service.initialize('example.plugin', seeds);
+    await h.service.initialize('example.plugin', seeds, 'scope-a');
     const before = h.rows.map((row) => row.updatedAt.getTime());
-    await h.service.initialize('example.plugin', seeds);
+    await h.service.initialize('example.plugin', seeds, 'scope-a');
     expect(h.rows.map((row) => row.updatedAt.getTime())).toEqual(before);
     const next = { en: { 'example.plugin.reply': 'Hello again {name}', 'example.plugin.other': 'New reply' },
       'pt-PT': { 'example.plugin.reply': 'Olá outra vez {name}', 'example.plugin.other': 'Nova resposta' } };
-    await h.service.initialize('example.plugin', next);
-    expect((await h.service.read('example.plugin', next)).messages.catalogs.en!['example.plugin.other']).toBe('New reply');
-    const saved = h.rows.find((row) => row.key === messageCatalogSettingKey('example.plugin'))!;
+    await h.service.initialize('example.plugin', next, 'scope-a');
+    expect((await h.service.read('example.plugin', next, 'scope-a')).messages.catalogs.en!['example.plugin.other']).toBe('New reply');
+    const saved = h.rows.find((row) => row.key === messageCatalogSettingKey('example.plugin', 'scope-a'))!;
     (saved.valueJson as { messages: { catalogs: Record<string, Record<string, string>> } }).messages.catalogs.en!['example.plugin.reply'] = 'Our {name}';
-    await h.service.initialize('example.plugin', { ...next, en: { ...next.en, 'example.plugin.reply': 'Hello once more {name}' } });
-    expect((await h.service.read('example.plugin', next)).messages.catalogs.en!['example.plugin.reply']).toBe('Our {name}');
+    await h.service.initialize('example.plugin', { ...next, en: { ...next.en, 'example.plugin.reply': 'Hello once more {name}' } }, 'scope-a');
+    expect((await h.service.read('example.plugin', next, 'scope-a')).messages.catalogs.en!['example.plugin.reply']).toBe('Our {name}');
   });
   it('seeds every source key and exposes only the variables that the message receives', () => {
     const definitions = messageTextDefinitions('core', CORE_EN_MESSAGES);
@@ -111,12 +111,13 @@ describe('host-owned editable bot messages', () => {
     i18n.registerDefaultCatalog('en', h.edit.namespace, seeds.en);
     i18n.registerCatalog('pt-PT', h.edit.namespace, seeds['pt-PT']);
     i18n.registerScopedCatalog({ kind: 'SCOPE', subjectId: 'scope-a' }, 'pt-PT', h.edit.namespace, { 'example.plugin.reply': 'A nossa resposta {name}' });
+    i18n.registerScopedCatalog({ kind: 'SCOPE', subjectId: 'scope-a' }, 'en', 'core', CORE_EN_MESSAGES);
     const manifests = [{ messageNamespace: h.edit.namespace }, { messageNamespace: 'events', configuration: { configuredMessages: true, permissionDeclarations: [] } }];
     await i18n.initializeMessageCatalogs(manifests);
     expect(h.provider.translateBatch).not.toHaveBeenCalled();
     expect(h.rows.map(row => row.key).sort()).toEqual([
-      messageCatalogSettingKey('core'), messageCatalogSettingKey(h.edit.namespace), messageCatalogSettingKey(h.edit.namespace, 'scope-a'),
-      sourceMessageCatalogSettingKey('core'), sourceMessageCatalogSettingKey(h.edit.namespace), sourceMessageCatalogSettingKey(h.edit.namespace, 'scope-a')
+      messageCatalogSettingKey('core', 'scope-a'), messageCatalogSettingKey(h.edit.namespace, 'scope-a'),
+      sourceMessageCatalogSettingKey('core', 'scope-a'), sourceMessageCatalogSettingKey(h.edit.namespace, 'scope-a')
     ].sort());
     expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs['pt-PT']!['example.plugin.reply']).toBe('A nossa resposta {name}');
     const revisions = h.rows.map(row => row.updatedAt.getTime());
@@ -125,43 +126,37 @@ describe('host-owned editable bot messages', () => {
     await h.service.save(h.edit);
     await i18n.initializeMessageCatalogs(manifests);
     expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs.en!['example.plugin.reply']).toBe('Welcome {name}');
-    const core = (await h.service.read('core', {})).messages;
+    const core = (await h.service.read('core', {}, 'scope-a')).messages;
     expect(Object.keys(core.catalogs.en!)).toHaveLength(Object.keys(CORE_EN_MESSAGES).length);
     expect(Object.values(core.catalogs).every(catalog => Object.keys(catalog).length === Object.keys(CORE_EN_MESSAGES).length)).toBe(true);
   });
 
-  it('stores the edited source at once, queues only its translation, and leaves plugin configuration alone', async () => {
+  it('uses custom plugin replies in every language and preserves unrelated defaults', async () => {
     const h = harness();
-    await h.service.read(h.edit.namespace, seeds, 'scope-a');
-    expect(h.db.runtimeSetting.create).not.toHaveBeenCalled();
     const { messages: saved, pending } = await h.service.save(h.edit);
-    // 12-09: the save never waits for the AI; the other language keeps its last wording until the queue runs.
-    expect(h.provider.translateBatch).not.toHaveBeenCalled();
-    expect(pending).toEqual(['example.plugin.reply']);
+    expect(pending).toEqual([]);
     expect(saved.catalogs.en!['example.plugin.reply']).toBe('Welcome {name}');
-    expect(saved.catalogs['pt-PT']!['example.plugin.reply']).toBe('Olá {name}');
+    expect(saved.catalogs['pt-PT']!['example.plugin.reply']).toBe('Welcome {name}');
+    expect(saved.catalogs['pt-PT']!['example.plugin.other']).toBe('Outra resposta');
+    const expanded = seedMessageCatalog(h.edit.namespace, { ...seeds,
+      fr: { 'example.plugin.reply': 'Bonjour {name}', 'example.plugin.other': 'Autre réponse' } }, saved);
+    expect(expanded.catalogs.fr).toEqual({ 'example.plugin.reply': 'Welcome {name}', 'example.plugin.other': 'Autre réponse' });
     expect(h.rows[0]!.key).toBe(messageCatalogSettingKey('example.plugin', 'scope-a'));
-    const translation = await h.translate(pending);
-    expect(h.provider.translateBatch).toHaveBeenCalledTimes(1);
-    expect(h.provider.translateBatch.mock.calls[0]![0].entries).toHaveLength(1);
-    expect(await translation.apply()).toEqual(['example.plugin.reply']);
-    const stored = (await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages;
-    expect(stored.catalogs['pt-PT']!['example.plugin.reply']).toBe('[pt-PT] Welcome {name}');
-    expect(stored.catalogs['pt-PT']!['example.plugin.other']).toBe('Outra resposta');
     expect(h.db.pluginInstance.findMany).not.toHaveBeenCalled();
   });
 
   it('resolves the bot default language without inventing an empty community scope', async () => {
     const h = harness();
     await h.service.initialize(h.edit.namespace, seeds);
-    await h.service.save({ ...h.edit, scopeId: undefined });
+    await expect(h.service.save({ ...h.edit, scopeId: undefined })).rejects.toThrow('Choose a Bot Profile');
     const i18n = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-a' });
+    i18n.registerDefaultCatalog('en', h.edit.namespace, seeds.en);
     const locale = await i18n.resolveGlobalLocale();
     expect(locale.languagePackScopes).toEqual([{ kind: 'GLOBAL', subjectId: 'global' }]);
-    expect(i18n.translator(locale.locale, locale.languagePackScopes)('example.plugin.reply', { name: 'Sam' })).toBe('Welcome Sam');
+    expect(i18n.translator(locale.locale, locale.languagePackScopes)('example.plugin.reply', { name: 'Sam' })).toBe('Hello Sam');
   });
 
-  it('rejects arbitrary keys, locales and variables, and a failed translation changes nothing', async () => {
+  it('rejects arbitrary keys, locales and variables', async () => {
     const h = harness();
     for (const change of [
       { fieldPath: ['catalogs', 'pt-PT', 'example.plugin.reply'] },
@@ -170,24 +165,22 @@ describe('host-owned editable bot messages', () => {
       { value: 'Hi {secret}' }, { value: '{{if name}}Hi{{/if}}' }
     ]) await expect(h.service.save({ ...h.edit, ...change })).rejects.toThrow();
     expect(h.rows).toEqual([]);
-    const { pending } = await h.service.save(h.edit);
-    const before = structuredClone(h.rows);
-    h.provider.translateBatch.mockRejectedValueOnce(new Error('offline'));
-    await expect(h.translate(pending)).rejects.toThrow('Automatic translation to pt-PT failed');
-    expect(h.rows).toEqual(before);
   });
 
-  it('rejects stale editors, and a translation never replaces a newer edit', async () => {
+  it('finishes pre-upgrade jobs locally and rejects stale edits', async () => {
     const h = harness();
-    const { pending } = await h.service.save(h.edit);
+    await h.service.save(h.edit);
+    const pending = ['example.plugin.reply'];
     await expect(h.service.save(h.edit)).rejects.toThrow('edited elsewhere');
     const translation = await h.translate(pending);
-    // The operator kept typing while the AI worked: that translation is of the old wording.
+    expect(h.provider.translateBatch).not.toHaveBeenCalled();
     await h.service.save({ ...h.edit, expectedValue: 'Welcome {name}', value: 'Again {name}' });
     expect(await translation.apply()).toEqual([]);
     const stored = (await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages;
     expect(stored.catalogs.en!['example.plugin.reply']).toBe('Again {name}');
-    expect(stored.catalogs['pt-PT']!['example.plugin.reply']).toBe('Olá {name}');
+    expect(stored.catalogs['pt-PT']!['example.plugin.reply']).toBe('Again {name}');
+    // A resumed job can still have an outdated variant to replace.
+    (h.rows[0]!.valueJson as { messages: ConfiguredMessages }).messages.catalogs['pt-PT']!['example.plugin.reply'] = 'Anterior {name}';
     h.rows[0]!.updatedAt = new Date(0);
     const later = await h.translate(pending);
     const row = h.rows[0]!; const original = h.db.runtimeSetting.updateMany.getMockImplementation()!;
@@ -197,9 +190,9 @@ describe('host-owned editable bot messages', () => {
 
   it('isolates accounts and scopes, inherits bot defaults and refreshes live translators after edits', async () => {
     const h = harness();
-    await h.service.save({ ...h.edit, scopeId: undefined, value: 'Bot {name}' });
-    expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs.en!['example.plugin.reply']).toBe('Bot {name}');
-    await h.service.save({ ...h.edit, expectedValue: 'Bot {name}', value: 'Community {name}' });
+    await h.service.save({ ...h.edit, scopeId: 'scope-b', value: 'Bot {name}' });
+    expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs.en!['example.plugin.reply']).toBe('Hello {name}');
+    await h.service.save({ ...h.edit, value: 'Community {name}' });
     const i18n = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-a' });
     i18n.registerDefaultCatalog('en', h.edit.namespace, { ...seeds.en, 'example.plugin.new': 'New package key' });
     expect((await i18n.translatorForScope('scope-a'))('example.plugin.reply', { name: 'Ana' })).toBe('Community Ana');
@@ -219,6 +212,7 @@ describe('host-owned editable bot messages', () => {
     await i18n.setLocalePreference('SCOPE', 'scope-a', 'fr');
     expect(h.db.$transaction).toHaveBeenCalledTimes(1);
     expect(h.db.localePreference.upsert).toHaveBeenCalledTimes(1);
-    expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs.fr!['example.plugin.reply']).toBe('[fr] Welcome {name}');
+    expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs.fr!['example.plugin.reply']).toBe('Welcome {name}');
+    expect(h.provider.translateBatch).not.toHaveBeenCalled();
   });
 });

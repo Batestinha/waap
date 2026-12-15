@@ -11,6 +11,7 @@ import type { OperatorControlBuilderProps } from './operatorControlBuilderRegist
 export function MessageCatalogBuilder(props: OperatorControlBuilderProps) {
   const [control, setControl] = useState(props.control);
   useEffect(() => setControl(props.control), [props.control]);
+  const automatic = control.descriptor.storage.kind === 'message-catalog' && control.descriptor.storage.namespace === 'core';
   const runtimeBindingId = stringValue(props.context.runtimeBindingId);
   const scopeId = stringValue(props.context.scopeId);
   const reload = () => {
@@ -18,7 +19,7 @@ export function MessageCatalogBuilder(props: OperatorControlBuilderProps) {
     void api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}?${query.toString()}`).then(setControl).catch(() => undefined);
   };
   return <>
-    <TextTranslationNotice controlId={control.descriptor.id} runtimeBindingId={runtimeBindingId} scopeId={scopeId || undefined} onTranslated={reload} />
+    {automatic ? <TextTranslationNotice controlId={control.descriptor.id} runtimeBindingId={runtimeBindingId} scopeId={scopeId || undefined} onTranslated={reload} /> : null}
     <ConfiguredMessagesBuilder {...props} control={control} controls={[control]}
     config={{ messages: asRecord(control.effectiveValue) }} communityLocale={stringValue(props.context.communityLocale, 'en')}
     onConfigSaved={async (_next, _message, options) => {
@@ -30,7 +31,7 @@ export function MessageCatalogBuilder(props: OperatorControlBuilderProps) {
         });
         setControl(saved);
       });
-      announceTextSaved();
+      if (automatic) announceTextSaved();
     }} />
   </>;
 }

@@ -610,20 +610,19 @@ describe('operator console container runtime catalog', () => {
       subgroupSuggestionConversion: { preFlowNotice: { template: unknown } };
     };
     let stored = db.state.pluginInstances[0]?.configJson as Stored;
-    // The edit is stored as the original at once; English keeps its previous wording until the background translation.
+    // The first edit replaces the corresponding English default in the same save.
     expect(stored.subgroupSuggestionConversion.preFlowNotice.template).toEqual({
-      $text: { 'pt-PT': 'Vou guiar-te na criação do evento.', en: seeded.$text.en },
+      $text: { 'pt-PT': 'Vou guiar-te na criação do evento.', en: 'Vou guiar-te na criação do evento.' },
       defaultLocale: 'pt-PT'
     });
     expect(stored.messages.defaultLocale).toBe('pt-PT');
     expect(stored.eventProfiles.every(profile => profile.label.defaultLocale === 'pt-PT')).toBe(true);
     const scope = { ...SELECTED_RUNTIME, scopeId: 'scope-1' };
-    expect((await service.textTranslationStatus(controlId, scope)).pending).toBe(1);
+    expect((await service.textTranslationStatus(controlId, scope)).pending).toBe(0);
 
     await service.flushTextTranslation(controlId, scope);
     await service.runDueTextTranslations();
     stored = db.state.pluginInstances[0]?.configJson as Stored;
-    // The test provider copies the source wording into every other language.
     expect(stored.subgroupSuggestionConversion.preFlowNotice.template).toEqual({
       $text: { 'pt-PT': 'Vou guiar-te na criação do evento.', en: 'Vou guiar-te na criação do evento.' },
       defaultLocale: 'pt-PT'

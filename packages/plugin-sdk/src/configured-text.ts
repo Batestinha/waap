@@ -67,7 +67,8 @@ export function preserveLocalizedTextTree(next: unknown, previous: unknown): unk
   if (isLocalizedText(next)) return next;
   if (isLocalizedText(previous) && typeof next === 'string') {
     if (Object.values(previous.$text).includes(next)) return previous;
-    return { ...previous, $text: { ...previous.$text, [previous.defaultLocale]: next } };
+    // A changed plain string is a new override. Other locales fall back to it.
+    return { ...previous, $text: { [previous.defaultLocale]: next } };
   }
   if (Array.isArray(next)) return next.map((item, index) => {
     const prior = Array.isArray(previous) ? previous : [];

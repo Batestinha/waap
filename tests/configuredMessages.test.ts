@@ -34,6 +34,8 @@ describe('community-owned wording', () => {
     const resolved = resolveLocalizedTextTree(previous, 'pt-PT') as { profiles: unknown[] };
     resolved.profiles.reverse();
     expect(preserveLocalizedTextTree(resolved, previous)).toEqual({ profiles: [{ id: 'b', label: b }, { id: 'a', label: a }] });
+    const edited = preserveLocalizedTextTree({ label: 'My wording' }, { label: a });
+    expect(resolveLocalizedTextTree(edited, 'pt-PT')).toEqual({ label: 'My wording' });
     expect(resolveLocalizedTextTree({ label: a }, 'pt-BR', ['pt-PT', 'en'])).toEqual({ label: 'Um' });
   });
 });
