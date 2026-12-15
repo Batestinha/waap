@@ -4260,6 +4260,14 @@ button.conversation-preview-message {
   .account-directory-workspace[data-selected] > [data-list-pane="list"] { display: none; }
 }
 @media (min-width: 840px) {
+  .account-settings-workspace { container: account-detail / inline-size; }
+  @container account-detail (max-width: 38rem) {
+    .m-detail-header { flex-wrap: wrap; }
+    .m-detail-header > .m-panel-tabs { flex-basis: 100%; }
+  }
+}
+
+@media (min-width: 840px) {
   .account-directory-workspace[data-has-detail] > [data-list-pane="list"] {
     align-self: start;
     position: sticky;
