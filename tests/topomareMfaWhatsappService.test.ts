@@ -56,6 +56,16 @@ describe('Topomare MFA WhatsApp service', () => {
     expect(JSON.stringify(fixture.registerSuppression.mock.calls)).not.toContain(CODE);
   });
 
+  it('withholds the isolated code if no plugin owns the explanation and none is configured', async () => {
+    const fixture = serviceFixture({ messageSettings: { otpCodeSeparate: true }, withoutExplanationOwner: true });
+    await expect(fixture.service.process(validRequest(), CHALLENGE))
+      .rejects.toMatchObject({ statusCode: 503, publicCode: 'service_unavailable' });
+    expect(fixture.sendText).not.toHaveBeenCalled();
+    expect(fixture.receipts.failed).toEqual([
+      expect.objectContaining({ state: 'FAILED', failureCode: 'message_unavailable' })
+    ]);
+  });
+
   it('sends an isolated code followed by a required quote and never repeats either message on replay', async () => {
     const fixture = serviceFixture({ messageSettings: { otpCodeSeparate: true } });
     await fixture.service.process(validRequest(), CHALLENGE);
@@ -456,6 +466,7 @@ function validRequest() {
 
 function serviceFixture(options: {
   websiteAccountAccess?: () => Promise<boolean>;
+  withoutExplanationOwner?: boolean;
   messageSettings?: Record<string, unknown> | undefined;
   receipts?: MemoryReceiptStore | undefined;
   resolvedPhoneNumber?: string | undefined;
@@ -520,6 +531,7 @@ function serviceFixture(options: {
     },
     receipts, websiteAccountAccess: options.websiteAccountAccess,
     sensitiveMessages: { register: registerSuppression },
+    explanationNamespace: options.withoutExplanationOwner ? undefined : () => 'official.integration-manager',
     resolveMessageSettings: async () => options.messageSettings ?? {},
     identities: { resolveSensitiveStableIdentityReference },
     transport: { isKnownContact, sendText },
