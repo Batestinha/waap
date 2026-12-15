@@ -1,5 +1,5 @@
 import { PageActions } from '../../components/PageActions';
-import { Alert, Button, Input, Space, Typography } from '@m3/ui';
+import { Alert, Button, ListSearch, ListSection, Space, Typography, useSkin } from '@m3/ui';
 import { Cable, ChevronRight, Monitor, Phone, Plus, Smartphone } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -71,12 +71,13 @@ function numberStage(account: WhatsAppAccountGroup, inventory: NumberInventory |
   return { label: account.whatsAppAccountPhoneNumber ? 'External number' : 'Number pending', tone: 'neutral' };
 }
 
-function AccountDirectoryItem(props: { account: WhatsAppAccountGroup; path: string }) {
+function AccountDirectoryItem(props: { account: WhatsAppAccountGroup; path: string; selected?: boolean | undefined }) {
   const { account, path } = props;
   const bot = botLinkStage(account);
   const number = account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber;
   const phone = number !== account.displayLabel ? number : null;
   return <EntityRow
+    selected={props.selected}
     to={lifecycleDestination(path, account)}
     title={account.displayLabel}
     leading={<AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={36} />}
@@ -109,12 +110,13 @@ function AccountConnections(props: {
 }
 
 export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshKey' | 'onAuthLost'> & {
-  accounts: WhatsAppAccountGroup[]; named?: boolean; connect?: string | null;
+  accounts: WhatsAppAccountGroup[]; named?: boolean; compact?: boolean | undefined; selectedId?: string | undefined; connect?: string | null;
   onConnect?: (number: string) => ReactNode; onCloseConnect?: () => void;
 }) {
   const { page, refreshKey, onAuthLost } = props;
-  const numbers = useOptionalPageData<NumberInventory>('/api/v1/dovecote/inventory', refreshKey, onAuthLost);
-  const phone = useOptionalPageData<PhoneInventory>('/api/v1/primary-device/inventory', refreshKey, onAuthLost);
+  const { skin } = useSkin();
+  const numbers = useOptionalPageData<NumberInventory>(props.compact ? null : '/api/v1/dovecote/inventory', refreshKey, onAuthLost);
+  const phone = useOptionalPageData<PhoneInventory>(props.compact ? null : '/api/v1/primary-device/inventory', refreshKey, onAuthLost);
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const term = query.trim().toLowerCase();
@@ -125,18 +127,25 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
   const pool = !props.named && !phone.error && phone.data?.available ? phone.data.slots ?? [] : [];
   const free = pool.filter(slot => slot.takesAccount).length;
   const selected = props.named ? props.accounts[0] : undefined;
+  const directoryRows = (accounts: WhatsAppAccountGroup[]) => accounts.map(account =>
+    <AccountDirectoryItem key={account.id} account={account} path={page.path} selected={props.selectedId === account.id} />);
+  const withRuntime = skin === 'breeze' ? visible.filter(account => account.runtimeCount > 0) : [];
+  const withoutRuntime = skin === 'breeze' ? visible.filter(account => account.runtimeCount === 0) : [];
   return <>
-    {!props.named && <PageActions primary={{ id: 'connect-account', label: 'Connect account', icon: <Plus size={18} />,
+    {!props.named && !props.compact && <PageActions primary={{ id: 'connect-account', label: 'Connect account', icon: <Plus size={18} />,
       run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
     <Section flush title={props.named ? 'Connections' : 'Accounts'}>
-      {!props.named && props.accounts.length > 1 ? <Input.Search allowClear aria-label="Find an account" placeholder="Find an account by name or number"
+      {!props.named && props.accounts.length > 1 ? <ListSearch aria-label="Find an account" placeholder={skin === 'm3' ? 'Search in accounts' : 'Find an account by name or number'}
         value={query} onChange={event => setQuery(event.target.value)} /> : null}
       {numbers.error ? <Alert type="warning" message="Number inventory unavailable" description={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
       {phone.error ? <Alert type="warning" message="Primary device inventory unavailable" description={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
       {selected ? <AccountConnections account={selected} path={page.path} numbers={numbers.data} phone={phone.data}
         numbersFailed={Boolean(numbers.error)} phoneFailed={Boolean(phone.error)} />
         : visible.length > 0 ? <div className="m-list account-directory">
-          {visible.map(account => <AccountDirectoryItem key={account.id} account={account} path={page.path} />)}
+          {skin === 'breeze' ? <>
+            {withRuntime.length > 0 && <ListSection title="Accounts with bot runtimes">{directoryRows(withRuntime)}</ListSection>}
+            {withoutRuntime.length > 0 && <ListSection title="Accounts without bot runtimes">{directoryRows(withoutRuntime)}</ListSection>}
+          </> : directoryRows(visible)}
         </div> : <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />}
     </Section>
     {pool.length > 0 && <Section title="Primary device capacity"><div className="account-number-choice">

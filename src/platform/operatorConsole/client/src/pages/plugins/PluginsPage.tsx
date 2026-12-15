@@ -7,8 +7,8 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Switch, Checkbox, Drawer, Empty, Form, Input, List, Select, SkinLabel, Space, Tabs, Tag, Typography } from '@m3/ui';
-import { ArrowDownAZ, ArrowUpZA, CheckCircle2, ChevronLeft, Download, Package, Plus, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { Alert, App, Button, Card, Switch, Checkbox, Drawer, Empty, Form, Input, List, ListDetail, ListSearch, ListSection, Select, SkinLabel, Space, Tabs, Tag, Typography, useSkin } from '@m3/ui';
+import { ArrowDownAZ, ArrowUpZA, CheckCircle2, ChevronLeft, Download, Package, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, Trash2, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -27,6 +27,7 @@ function pluginTitle(plugin: JsonRecord): string {
 
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
   const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
+  const { skin } = useSkin();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | undefined>();
   const [search, setSearch] = useSearchParams();
@@ -68,11 +69,29 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       if (selected.installed) return <Navigate replace to={installedPluginsPath + '?' + next} />;
       return <Alert type="info" message="This plugin is not installed." action={<Link to={wabsPath + '?' + next}>View in WABS</Link>} />;
     }
-    if (!machineRead && selectedPluginId) return <Space direction="vertical" size="large" className="full-width">
+    const split = !machineRead && Boolean(selectedPluginId);
+    const detail = split ? <Space direction="vertical" size="large" className="full-width">
       <Button icon={<ChevronLeft size={16} />} onClick={() => updateQuery({ plugin: null, tab: null })}>{management ? 'Back to plugins' : 'Back to WABS'}</Button>
       <PluginDetailPage key={selectedPluginId} management={management} pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={packagesChanged} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
-    </Space>;
-    return <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
+    </Space> : undefined;
+    const storeCard = (plugin: JsonRecord) => {
+          const pluginId = stringValue(plugin.pluginId);
+          const settingsPage = readableSettings.get(pluginId);
+          const action = plugin.installed ? 'Manage' : 'View';
+          return <Card className="plugin-store-card" key={pluginId}>
+            <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{pluginTitle(plugin)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
+            <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
+            <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
+            {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
+            <span className="plugin-store-status" data-tone={plugin.compatible === false ? 'error' : plugin.updateAvailable ? 'warning' : plugin.installed ? 'ok' : undefined}>
+              {plugin.compatible === false ? 'Not compatible' : plugin.updateAvailable ? `Update to ${stringValue(plugin.latestCompatibleVersion, 'latest')} available`
+                : plugin.installed ? 'Installed' : `Version ${stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}`}</span>
+            {machineRead && settingsPage && search.get('scopeId') ?
+              <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
+            {!machineRead ? <Link className="plugin-open-link" aria-label={`${action} ${pluginTitle(plugin)}`} to={pluginDetailHref(plugin, search)}>{action}</Link> : null}
+          </Card>;
+    };
+    const directory = <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
       {!management ? null : <Tabs activeKey={view} onChange={key => updateQuery({ view:key })} items={[
         { key:'installed', label:`Installed (${packages.length})` },
         { key:'updates', label:`Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
@@ -85,7 +104,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         {view === 'store' ? <div><Typography.Title level={2}>Find your bot’s next capability</Typography.Title><Typography.Paragraph type="secondary">Explore plugins and install them for your Bot Profiles.</Typography.Paragraph></div> : null}
         {management && data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open Operations → Diagnostics for runtime status." /> : null}
         <div className="plugin-store-toolbar">
-          <Input allowClear prefix={<Search size={16} />} aria-label="Search plugins" placeholder={management ? "Search installed plugins" : "Search plugins by name, author, purpose or ID"} value={query} onChange={event => setQuery(event.target.value)} />
+          <ListSearch aria-label="Search plugins" placeholder={skin === 'm3' ? "Search in plugins" : management ? "Search installed plugins" : "Search plugins by name, author, purpose or ID"} value={query} onChange={event => setQuery(event.target.value)} />
           <Select aria-label="Plugin category" allowClear placeholder="All categories" value={category} onChange={setCategory} options={categories.map(value => ({value,label:value}))} style={{ minWidth: management ? 0 : 160 }} />
           {management ? <Button
             aria-label={sortDescending ? 'Sort by name A to Z' : 'Sort by name Z to A'}
@@ -103,33 +122,58 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         </div>
         {!filtered.length ? <Empty description={view === 'updates' && !packages.some(plugin => plugin.updateAvailable)
           ? 'No updates available' : 'No plugins match this view'} /> :
-          management ? <PluginInventory plugins={filtered} skipped={data.skippedRuntimePlugins} search={search} /> :
-          <div className="plugin-store-grid">{filtered.map(plugin => {
-          const pluginId = stringValue(plugin.pluginId);
-          const settingsPage = readableSettings.get(pluginId);
-          const openQuery = new URLSearchParams(search);
-          openQuery.set('plugin', pluginId);
-          openQuery.delete('view');
-          const action = plugin.installed ? 'Manage' : 'View';
-          return <Card className="plugin-store-card" key={pluginId}>
-            <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{pluginTitle(plugin)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
-            <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
-            <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
-            {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
-            <span className="plugin-store-status" data-tone={plugin.compatible === false ? 'error' : plugin.updateAvailable ? 'warning' : plugin.installed ? 'ok' : undefined}>
-              {plugin.compatible === false ? 'Not compatible' : plugin.updateAvailable ? `Update to ${stringValue(plugin.latestCompatibleVersion, 'latest')} available`
-                : plugin.installed ? 'Installed' : `Version ${stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}`}</span>
-            {machineRead && settingsPage && search.get('scopeId') ?
-              <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
-            {!machineRead ? <Link className="plugin-open-link" aria-label={`${action} ${pluginTitle(plugin)}`} to={`${plugin.installed ? installedPluginsPath : wabsPath}?${openQuery}`}>{action}</Link> : null}
-          </Card>;
-        })}</div>}
+          split ? <PluginDirectory plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} /> :
+          management ? skin === 'breeze'
+            ? [...pluginGroups(filtered)].map(([title, rows]) => <ListSection key={title} title={title}>
+              <PluginInventory plugins={rows} skipped={data.skippedRuntimePlugins} search={search} />
+            </ListSection>)
+            : <PluginInventory plugins={filtered} skipped={data.skippedRuntimePlugins} search={search} /> :
+          skin === 'breeze' ? [...pluginGroups(filtered)].map(([title, rows]) => <ListSection key={title} title={title}>
+            <div className="plugin-store-grid">{rows.map(storeCard)}</div>
+          </ListSection>) : <div className="plugin-store-grid">{filtered.map(storeCard)}</div>}
       </>}
       {management && sideloadQuery ? <Drawer title="Sideload plugin" open={Boolean(sideloadQuery && search.get(sideloadQuery) === '1')} onClose={() => updateQuery({[sideloadQuery]:null})} width={560} destroyOnClose>
         <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { updateQuery({[sideloadQuery]:null}); packagesChanged(); }} />
       </Drawer> : null}
     </Space>;
+    return <ListDetail className="plugin-directory-workspace" list={directory} detail={detail} selected={split} />;
   }}</AsyncBoundary>;
+}
+
+function pluginDetailHref(plugin: JsonRecord, search: URLSearchParams): string {
+  const next = new URLSearchParams(search);
+  next.set('plugin', stringValue(plugin.pluginId));
+  next.delete('view');
+  return `${plugin.installed ? installedPluginsPath : wabsPath}?${next}`;
+}
+
+function pluginGroups(plugins: readonly JsonRecord[]): Map<string, JsonRecord[]> {
+  const categories = new Map<string, JsonRecord[]>();
+  for (const plugin of plugins) {
+    const title = stringValue(plugin.category) || 'Other plugins';
+    const rows = categories.get(title) ?? [];
+    rows.push(plugin);
+    categories.set(title, rows);
+  }
+  return categories;
+}
+
+function PluginDirectory({ plugins, selection, search, group }: {
+  plugins: JsonRecord[]; selection: string; search: URLSearchParams; group: boolean;
+}) {
+  const row = (plugin: JsonRecord) => {
+    const id = stringValue(plugin.pluginId);
+    return <Link key={id} className="plugin-directory-entry" to={pluginDetailHref(plugin, search)}
+      aria-current={id === selection ? 'page' : undefined}>
+      <PluginIcon plugin={plugin} />
+      <span className="plugin-directory-label"><strong>{pluginTitle(plugin)}</strong>
+        <span>{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span></span>
+    </Link>;
+  };
+  if (!group) return <div className="plugin-compact-directory">{plugins.map(row)}</div>;
+
+  return <div className="plugin-compact-directory">{[...pluginGroups(plugins)].map(([title, rows]) =>
+    <ListSection key={title} title={title}>{rows.map(row)}</ListSection>)}</div>;
 }
 
 function PluginIcon({plugin}:{plugin:JsonRecord}):ReactElement {

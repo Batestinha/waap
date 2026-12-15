@@ -4206,3 +4206,48 @@ button.conversation-preview-message {
 }
 [data-skin="breeze"] .operator-preference-section .m-section-title::after { content: ''; flex: 1; border-block-end: 1px solid var(--m-divider); }
 [data-skin="breeze"] .operator-preference-section .m-section-heading { width: 100%; }
+
+[data-ui="list-detail"][data-has-detail] > [data-list-pane="list"] { padding-inline: 8px; }
+[data-ui="list-detail"][data-has-detail] > .m-split-rail { padding-inline: 0; }
+[data-skin="m3"] [data-ui="list-detail"] > .m-split-rail { border-inline-end: 0; }
+.plugin-directory-workspace[data-has-detail] .plugin-store-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plugin-directory-workspace[data-has-detail] .plugin-store-toolbar > [data-ui="list-search"] { flex: 1 1 100%; }
+.plugin-directory-workspace[data-has-detail] > [data-list-pane="detail"],
+.account-directory-workspace[data-has-detail] > [data-list-pane="detail"] { padding-inline-start: 12px; }
+.plugin-compact-directory { display: grid; gap: 2px; min-width: 0; }
+.plugin-directory-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+  padding: 6px 8px;
+  color: var(--m-text);
+  border-radius: var(--m-r-8);
+}
+.plugin-directory-entry:hover { background: var(--m-hover); }
+.plugin-directory-entry[aria-current] { background: var(--m-selected); }
+.plugin-directory-entry .plugin-store-icon { flex: 0 0 36px; width: 36px; height: 36px; }
+.plugin-directory-label { display: grid; gap: 3px; min-width: 0; }
+.plugin-directory-label strong, .plugin-directory-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plugin-directory-label span { color: var(--m-text-soft); font-size: 12px; }
+[data-skin="breeze"] .plugin-directory-entry { min-height: 46px; border-radius: 3px; }
+[data-skin="breeze"] .plugin-directory-entry[aria-current] { box-shadow: inset 0 0 0 1px var(--m-highlight); }
+.account-directory-workspace:has(.whatsapp-web-workspace) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.account-directory-workspace:has(.whatsapp-web-workspace) > [data-list-pane="list"] { display: none; }
+.account-directory-workspace:has(.whatsapp-web-workspace) > [data-list-pane="detail"] {
+  display: flex;
+  flex: 1;
+  padding: 0;
+}
+@media (max-width: 760px) {
+  .plugin-directory-workspace[data-has-detail] > [data-list-pane="detail"],
+  .account-directory-workspace[data-has-detail] > [data-list-pane="detail"] { padding-inline-start: 0; }
+}

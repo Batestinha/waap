@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, Select, Space, Switch, Tabs, Tag, Tree, Typography } from '@m3/ui';
+import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography } from '@m3/ui';
 import type { DataNode } from '@m3/ui';
 import { Copy, Eye, Pencil, Play, Plus, Puzzle, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, RowIcon, Section, SplitWorkspace, StatusLabel, useIsPhone } from '../../components/modern';
@@ -180,10 +180,10 @@ function ScopeHierarchy(props: {
 
   return (
     <Space direction="vertical" size="middle" className="full-width scope-hierarchy-panel">
-      <Input.Search
-        allowClear
+      <ListSearch
+        aria-label="Search Bot Profiles"
         value={query}
-        placeholder="Find a Bot Profile"
+        placeholder="Search in Bot Profiles"
         onChange={(event) => setQuery(event.target.value)}
       />
       {treeData.length ? (

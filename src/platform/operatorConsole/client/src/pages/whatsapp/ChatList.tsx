@@ -2,7 +2,7 @@ import { useMemo, type ReactElement, type ReactNode } from 'react';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, Drawer, Input, Popover, Segmented, Select, Space, Tooltip, Typography, useSkin } from '@m3/ui';
+import { Button, Drawer, ListSearch, Popover, Segmented, Select, Space, Tooltip, Typography, useSkin } from '@m3/ui';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
@@ -127,7 +127,7 @@ export function ChatList(props: {
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={<>
         {phone ? null : <header className="conversation-rail-header"><Typography.Title level={4} ellipsis>{props.title}</Typography.Title>{props.actions}</header>}
-        <Input.Search aria-label="Search chats and people" allowClear placeholder="Search chats, people or groups" value={props.query}
+        <ListSearch aria-label="Search chats and people" placeholder={skin === 'm3' ? 'Search in chats' : 'Search chats, people or groups'} value={props.query}
           onChange={event => props.onQuery(event.target.value)} />
       </>}
       chips={{ value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}

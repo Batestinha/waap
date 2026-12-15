@@ -14,7 +14,7 @@ import { navIcon } from '../../components/NavigationIcon';
 import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdentity, accountReadiness, linkedConnectionDescription, type WhatsAppAccountGroup } from './accountModel';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Button, Collapse, Drawer, Empty, Input, Segmented, Space, Typography } from '@m3/ui';
+import { App, Alert, Button, Collapse, Drawer, Empty, Input, ListDetail, Segmented, Space, Typography } from '@m3/ui';
 import { Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
@@ -85,18 +85,21 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const account = scoped ? context.selectedAccount : null;
   const back = () => setParams({});
   return <AsyncBoundary state={context.state}>
-    {() => account ? <div className="account-settings-workspace">
-      <AccountDetail key={account.id} account={account} tab={tab} tabs={tabs} onBack={back}
-        onTab={nextTab => { const next = new URLSearchParams(params); next.set('tab', nextTab); next.delete('device'); setParams(next); }}
-        runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'} routed={{ ...props, page: accountPage }}
-        onChanged={context.refresh} onDeleted={() => { back(); context.refresh(); }} />
-    </div> : <>
-      {scoped ? <Alert type="warning" message="This account is unavailable." /> : null}
-      <AccountLifecycle {...props} page={accountPage} accounts={context.accounts} connect={params.get('connect')} onCloseConnect={back}
-        onConnect={number => <Drawer title="Connect account" open onClose={back} destroyOnHidden>
-          <LinkWhatsAppAccountForm key={number} initialNumber={number} onStarted={context.selectLinkSession} />
-        </Drawer>} />
-    </>}
+    {() => <ListDetail className="account-directory-workspace" selected={Boolean(account)}
+      list={<>
+        {scoped && !account ? <Alert type="warning" message="This account is unavailable." /> : null}
+        <AccountLifecycle {...props} page={accountPage} accounts={context.accounts} selectedId={account?.id} compact={Boolean(account)}
+          connect={params.get('connect')} onCloseConnect={back}
+          onConnect={number => <Drawer title="Connect account" open onClose={back} destroyOnHidden>
+            <LinkWhatsAppAccountForm key={number} initialNumber={number} onStarted={context.selectLinkSession} />
+          </Drawer>} />
+      </>}
+      detail={account && <div className="account-settings-workspace">
+        <AccountDetail key={account.id} account={account} tab={tab} tabs={tabs} onBack={back}
+          onTab={nextTab => { const next = new URLSearchParams(params); next.set('tab', nextTab); next.delete('device'); setParams(next); }}
+          runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'} routed={{ ...props, page: accountPage }}
+          onChanged={context.refresh} onDeleted={() => { back(); context.refresh(); }} />
+      </div>} />}
   </AsyncBoundary>;
 }
 

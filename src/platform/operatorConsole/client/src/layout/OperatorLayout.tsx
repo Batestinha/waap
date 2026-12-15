@@ -85,6 +85,12 @@ export function OperatorLayout(props: {
     const settings = props.pages.find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === activePage.rendererOptions?.pluginId);
     if (settings) { fallback.set('tab', 'tools'); if (params.has('scopeId')) fallback.set('scopeId', params.get('scopeId')!); parent = settings.path + '?' + fallback; }
   } else if (activePage?.rendererOptions?.accountSetting && accounts.settingsPage) parent = accounts.settingsPage.path + '?' + fallback;
+  else if (activePage?.renderer === 'pluginCatalog' && params.has('plugin')) {
+    const directory = new URLSearchParams(params);
+    directory.delete('plugin');
+    directory.delete('tab');
+    parent = activePage.path + (directory.size ? '?' + directory : '');
+  }
   else if (activePage && ['unitId','scopeId','chatId','person'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
   else if (activePage?.navHidden && activePage.navParentId) {
     const parentPage = props.pages.find(page => page.id === activePage.navParentId);

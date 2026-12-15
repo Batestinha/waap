@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { Badge, Button, Input, SkinLabel, Tooltip, Typography } from '@m3/ui';
+import { Badge, Button, Input, ListDetail, SkinLabel, Tooltip, Typography } from '@m3/ui';
 import { ArrowLeft, ChevronDown, ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
 
 /**
@@ -163,11 +163,10 @@ export function SplitWorkspace(props: {
   className?: string | undefined;
   railWidth?: number | undefined;
 }): ReactElement {
-  return <div className={['m-split', props.hasDetail ? 'has-detail' : '', props.className].filter(Boolean).join(' ')}
-    style={props.railWidth ? { ['--m-rail-width' as string]: `${props.railWidth}px` } : undefined}>
-    <aside className="m-split-rail">{props.rail}</aside>
-    <main className="m-split-detail">{props.detail}</main>
-  </div>;
+  return <ListDetail className={['m-split', props.hasDetail ? 'has-detail' : '', props.className].filter(Boolean).join(' ')}
+    style={props.railWidth ? { ['--m-rail-width' as string]: `${props.railWidth}px` } : undefined}
+    selected={props.hasDetail} railClassName="m-split-rail" detailClassName="m-split-detail"
+    list={props.rail} detail={props.detail} />;
 }
 
 export function RailHeader(props: { title: ReactNode; actions?: ReactNode; children?: ReactNode }): ReactElement {
