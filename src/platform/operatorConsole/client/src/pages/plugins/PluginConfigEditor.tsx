@@ -40,6 +40,11 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
   const sections = pages.flatMap(page => page.sections);
   const [search, setSearch] = useState('');
   const phone = useIsPhone();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchField = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (phone && searchOpen) searchField.current?.querySelector('input')?.focus();
+  }, [phone, searchOpen]);
   const textDrafts = useRef(new Map<string, TextDraft>());
   const relatedActions = relatedControlActions(pluginControls, props.actions);
   const serverConfig = useMemo(() => pluginConfigFromControls(pluginControls), [pluginControls]);
@@ -153,7 +158,7 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
   const renderControl = (control: ControlValueResponse, showBuilder = true) => {
     const id = control.descriptor.id;
     const isBuilder = control.descriptor.ui.widget === 'builder';
-    return <div key={id} id={`control-${id}`}>
+    return <div key={id} id={`control-${id}`} tabIndex={-1}>
       {control.descriptor.ui.widget === 'localized-text' ? <ConfiguredTextControl control={control} /> : <>
         {!isBuilder ? <SchemaForm controls={[control]} showSectionTitles={false} sectionOrder="control"
           runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId} onChanged={() => {}} onSaved={applySavedControl}
@@ -211,15 +216,18 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
     const integration = integrations.find(item => item.id === section.id);
     const statusLabel = { missing: 'not installed', incompatible: 'version does not match',
       disabled: 'turned off here', compatible: 'available' };
-    return { key: section.id, label: integration ? section.title : sentenceCase(section.title), children: <Space direction="vertical" className="full-width plugin-config-rows" size="small">
+    const links: Array<{ value: string; label: string }> = [];
+    return { key: section.id, links, label: integration ? section.title : sentenceCase(section.title), children: <Space direction="vertical" className="full-width plugin-config-rows" size="small">
       {integration?.features.map(feature => <Typography.Text key={feature.id} type="secondary">
         {feature.required ? 'Required' : 'Optional'} · {statusLabel[feature.status]}
       </Typography.Text>)}
       {section.controlIds.flatMap(id => {
         const control = props.controls.find(row => row.descriptor.id === id);
         if (!control) return [];
+        const link = { value: id, label: control.descriptor.label };
         if (!pluginControls.includes(control)) {
-          return [<div key={id} id={`control-${id}`}>
+          links.push(link);
+          return [<div key={id} id={`control-${id}`} tabIndex={-1}>
             <SchemaForm controls={[control]} showSectionTitles={false} sectionOrder="control"
               runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId} onChanged={() => {}}
               onMessage={(type, content) => void message[type](content)} />
@@ -228,6 +236,7 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
         // Declared panels stay distinct and cover their builder's config-path repeats (showBuilderPanel).
         const showBuilder = showBuilderPanel(seenBuilders, control.descriptor, declaredBuilders);
         if (!showBuilder && control.descriptor.ui.widget === 'builder') return [];
+        links.push(link);
         return [renderControl(control, showBuilder)];
       })}
       <ConfiguredTextSlot sectionId={section.id} owners={inlineTexts} />
@@ -245,7 +254,18 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
     };
     const heading = (item: typeof items[number]) => page.id === 'integrations' || items.length > 1 && item.label.toLowerCase() !== page.title.toLowerCase()
       && !(page.id === 'general' && item === items[0]) && !titledPanel(item);
+    const jumps = items.flatMap(item => item.links.map(link => ({
+      ...link, label: heading(item) ? `${item.label} · ${link.label}` : link.label
+    })));
     return [{ key: page.id, label: sentenceCase(page.title), children: <Space direction="vertical" className="full-width" size="large">
+      {jumps.length >= 6 && <div className="settings-jump">
+        <Select<string> className="full-width" aria-label="Jump to setting" showSearch placeholder="Jump to setting…" value={null}
+          options={jumps} onChange={id => requestAnimationFrame(() => {
+            const field = document.getElementById(`control-${id}`);
+            field?.focus({ preventScroll: true });
+            field?.scrollIntoView({ block: 'start' });
+          })} />
+      </div>}
       {items.map(item => <section key={item.key}>{heading(item) ? <Typography.Title level={5}>{item.label}</Typography.Title> : null}{item.children}</section>)}
     </Space> }];
   });
@@ -266,17 +286,23 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
           const row = results.find(result => result.value === value); if (!row) return;
           const next = new URLSearchParams(settingsParams); next.set('section', row.section);
           if (row.text) next.set('text', row.text); else next.delete('text');
-          setSettingsParams(next, { replace: true }); setSearch('');
+          setSettingsParams(next, { replace: true }); setSearch(''); setSearchOpen(false);
           window.setTimeout(() => document.getElementById(`${row.text ? 'text' : 'control'}-${row.value}`)?.scrollIntoView({ block: 'center', behavior: 'auto' }), 150);
         }} />;
   return <ConfiguredTextContext.Provider value={{ config, controls: props.controls, communityLocale: props.communityLocale,
     target: settingsParams.get('text') ?? '', replyPreviews: props.profileReplies, drafts: textDrafts.current, save: saveBuilderConfig, textVariableSets: props.textVariableSets }}>
     <Space direction="vertical" size="middle" className="full-width plugin-config-editor">
-      {!props.profileReplies && (phone ? <details className="plugin-search-disclosure"><summary>Search all settings</summary>{searchControl}</details>
+      {phone && (tabItems.length > 1 || !props.profileReplies) && <div className="plugin-section-bar">
+        {tabItems.length > 1 && <Select<string> className="full-width" aria-label="Settings section" value={activeTab}
+          options={tabItems.map(item => ({ value: item.key, label: item.label }))} onChange={selectTab} />}
+        {!props.profileReplies && <Button icon={<Search size={18} />} aria-label="Search all settings" title="Search all settings"
+          aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setSearch(''); }}>
+          {tabItems.length < 2 && 'Search all settings'}
+        </Button>}
+      </div>}
+      {!props.profileReplies && (phone ? searchOpen && <div ref={searchField}>{searchControl}</div>
         : props.desktopChrome && searchSlot ? createPortal(searchControl, searchSlot) : searchControl)}
       <PluginRelatedActions actions={relatedActions} scopeId={props.scopeId} runAction={props.runAction} />
-      {phone && tabItems.length > 1 && <Select<string> className="full-width" aria-label="Settings section" value={activeTab}
-        options={tabItems.map(item => ({ value: item.key, label: item.label }))} onChange={selectTab} />}
       {tabItems.length > 1 ? <Tabs className={phone ? 'plugin-config-tabs compact-section' : 'plugin-config-tabs'}
         tabPosition={phone ? 'top' : 'left'} items={tabItems} activeKey={activeTab} onChange={selectTab} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
     </Space>

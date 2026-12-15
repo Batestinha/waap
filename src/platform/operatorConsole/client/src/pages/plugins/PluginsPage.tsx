@@ -183,9 +183,11 @@ function PluginDirectory({ catalog, plugins, selection, search, group }: {
     if (catalog && plugin.installed) target.set('returnTo', wabsPath);
     const href = pluginDetailHref(plugin, target);
     const version = stringValue(plugin.installedVersion ?? plugin.latestCompatibleVersion ?? plugin.latestVersion);
-    const identity = (titles.get(pluginTitle(plugin)) ?? 0) > 1
-      ? [stringValue(asRecord(plugin.author).name), stringValue(plugin.installedSourceKind), version, id].filter(Boolean).join(' · ') : '';
-    const label = [plugin.installed ? 'Manage' : 'View', pluginTitle(plugin), identity].filter(Boolean).join(' ');
+    const duplicate = (titles.get(pluginTitle(plugin)) ?? 0) > 1;
+    const source = stringValue(plugin.installedSourceKind);
+    const identity = catalog || duplicate
+      ? [stringValue(asRecord(plugin.author).name), sourceLabels[source] ?? source, version, duplicate ? id : ''].filter(Boolean).join(' · ') : '';
+    const label = [plugin.installed ? 'Manage' : 'View', pluginTitle(plugin), duplicate && identity].filter(Boolean).join(' ');
     return <DirectoryItem key={id} roving label={`Actions for ${pluginTitle(plugin)}`} actions={[
       { key: 'open', label, onClick: () => navigate(href) },
     ]}><Link className="plugin-directory-entry" data-roving-item to={href}
@@ -194,7 +196,7 @@ function PluginDirectory({ catalog, plugins, selection, search, group }: {
       <PluginIcon plugin={plugin} />
       <span className="plugin-directory-label"><strong>{pluginTitle(plugin)}</strong>
         {identity && <span className="plugin-origin">{identity}</span>}
-        <span>{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span>
+        {(stringValue(plugin.description) || !identity) && <span>{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span>}
         {plugin.compatible === false ? <span>Not compatible</span> : plugin.updateAvailable === true
           ? <span>Update available</span> : plugin.installed === true ? <span>Installed</span> : null}
       </span>
@@ -255,7 +257,7 @@ function PluginInventory({plugins, skipped, search}: {
         <div className="plugin-store-identity">
           <PluginIcon plugin={plugin} />
           <div>
-            <h4>{name}</h4>
+            <Link className="inventory-manage" data-roving-item to={path} aria-label={'Manage ' + name}><h4>{name}</h4></Link>
             <div className="inventory-version">
               <span>{stringValue(plugin.installedVersion, 'Version unknown')}</span>
               {plugin.updateAvailable === true && <Link tabIndex={-1} to={path}>Update to {stringValue(plugin.latestCompatibleVersion, 'latest')}</Link>}
@@ -278,9 +280,6 @@ function PluginInventory({plugins, skipped, search}: {
           </span>
         </div>
         <div className="inventory-actions">
-          <Link className="inventory-manage" data-roving-item to={path} aria-label={'Manage ' + name}>
-            <Settings size={16} /><span>Manage</span>
-          </Link>
           <Dropdown trigger={['click']} menu={{ items: [
             { key: 'manage', label: 'Manage ' + name, onClick: () => navigate(path) },
             { key: 'health', label: 'Package health', onClick: () => navigate(path + '&tab=health') },
