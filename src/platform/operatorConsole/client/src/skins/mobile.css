@@ -108,3 +108,9 @@
   .operator-page-tools .operator-window-context-arrow { display: inline; }
   .operator-page-tools .operator-chrome-actions { flex: 1 1 auto; }
 }
+
+/* With the keyboard open the toolbar can be taller than the pane. Scroll it with the results. */
+@media (max-width: 991px) and (max-height: 500px) {
+  .conversation-rail .chat-list-panel { overflow-y: auto; overscroll-behavior: contain; }
+  .conversation-rail .conversation-list { flex: none; overflow: visible; margin-inline: 0; }
+}
