@@ -12,6 +12,9 @@
 
 @import "./material/index.css";
 @import "./skins/breeze.css";
+@import "./workspace-navigation.css";
+@import "./preferences.css";
+@import "./list-detail.css";
 
 :root {
   /* Type scale defaults (Material 3); a skin may override --ui-text-* (skins/breeze.css). */

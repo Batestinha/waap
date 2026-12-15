@@ -55,8 +55,9 @@ export function skinBootScript(app: string, fallback: Appearance = { skin: "m3",
 type SkinState = Appearance & { resolvedTheme: "dark" | "light"; setAppearance: (next: Partial<Appearance>) => void };
 const SkinContext = createContext<SkinState>({ skin: "m3", theme: "dark", resolvedTheme: "dark", setAppearance: () => {} });
 
-export function SkinProvider(props: { app: string; fallback?: Appearance; children: ReactNode }) {
-  const [appearance, setState] = useState<Appearance>(() => readAppearance(props.app, props.fallback));
+export function SkinProvider(props: { app: string; fallback?: Appearance; theme?: ThemeChoice; children: ReactNode }) {
+  const [saved, setState] = useState<Appearance>(() => readAppearance(props.app, props.fallback));
+  const appearance = useMemo(() => ({ skin: saved.skin, theme: props.theme ?? saved.theme }), [saved, props.theme]);
   const [system, setSystem] = useState(() => resolvedTheme("system"));
   useEffect(() => {
     if (typeof matchMedia !== "function") return;

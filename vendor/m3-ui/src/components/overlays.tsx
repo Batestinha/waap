@@ -1,5 +1,6 @@
 import * as React from "react";
 import { SkinLabel } from "../lib/title-case.js";
+import { useSkin } from "../skin.js";
 import { createPortal } from "react-dom";
 import { Dialog } from "@base-ui/react/dialog";
 import { Drawer as BaseDrawer } from "@base-ui/react/drawer";
@@ -74,7 +75,10 @@ export function Modal({ open = false, title, onOk, onCancel, okText = "OK", canc
   const keepMounted = !!forceRender || !(destroyOnClose || destroyOnHidden);
   const OkBtn: React.FC = () => <Button type={okType === "danger" ? "primary" : okType} danger={okType === "danger" || undefined} loading={confirmLoading} onClick={(e) => onOk?.(e as React.MouseEvent<HTMLElement>)} {...okButtonProps}>{okText}</Button>;
   const CancelBtn: React.FC = () => <Button type="text" onClick={(e) => onCancel?.(e as React.MouseEvent<HTMLElement>)} {...cancelButtonProps}>{cancelText}</Button>;
-  const defaultFooter = <><CancelBtn /><OkBtn /></>;
+  const { skin } = useSkin();
+  const material = skin === "m3";
+  const phone = useMediaQuery("(max-width: 639px)");
+  const defaultFooter = material ? <><CancelBtn /><OkBtn /></> : <><OkBtn /><CancelBtn /></>;
   const renderedFooter = footer === undefined ? defaultFooter : typeof footer === "function" ? footer(defaultFooter, { OkBtn, CancelBtn }) : footer;
   return (
     <Dialog.Root
@@ -92,12 +96,12 @@ export function Modal({ open = false, title, onOk, onCancel, okText = "OK", canc
           data-ui="modal"
           className={cn(
             "fixed left-1/2 top-1/2 flex max-h-[calc(100dvh-48px)] w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl bg-surface-high [--ui-field-notch:var(--ui-surface-container-high)] text-on-surface",
-            "max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none",
-            "max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)]",
+            material && "max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none",
+            material && "max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)]",
             "outline-none",
             rootClassName, className,
           )}
-          style={{ maxWidth: typeof width === "number" ? `${width}px` : width, zIndex: layer + 1 }}
+          style={{ maxWidth: typeof width === "number" ? `${width}px` : width, zIndex: layer + 1, ...(material && phone ? { maxWidth: "100vw" } : {}) }}
         >
           <div className={cn("flex items-start gap-2 px-6 pt-6 max-sm:px-4 max-sm:pt-2", closable && "pe-16 max-sm:pe-14")}>
             {title ? <Dialog.Title data-ui="modal-title" className="m-0 min-w-0 flex-1 text-headline-sm max-sm:pt-2 max-sm:text-title-lg">{title}</Dialog.Title> : <span className="flex-1" />}
@@ -247,26 +251,41 @@ const toastIcon: Record<ToastKind, React.ReactNode> = {
   loading: <Info aria-hidden className="text-primary" />,
 };
 
-/** M3 snackbars: inverse surface, bottom centre, at most five. */
-function Toasts() {
-  const toasts = React.useSyncExternalStore(toastStore.subscribe, toastStore.get, toastStore.get);
-  if (!toasts.length) return null;
-  return (
-    <div data-ui="toasts" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-0 z-[1200] flex flex-col items-center gap-2 p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
-      {toasts.map((toast) => (
-        <div key={toast.id} data-ui="toast" data-type={toast.kind} role={toast.kind === "error" ? "alert" : "status"}
-          className="pointer-events-auto flex w-fit max-w-[min(560px,100%)] items-start gap-3 rounded-xs bg-on-surface px-4 py-3 text-body-md text-surface shadow-lg [&_svg]:mt-0.5 [&_svg]:size-5 [&_svg]:shrink-0">
-          {toastIcon[toast.kind]}
-          <div className="min-w-0 flex-1">
-            <div className={cn(toast.description ? "font-medium" : "")}>{toast.content}</div>
-            {toast.description ? <div className="mt-1 opacity-80">{toast.description}</div> : null}
-            {toast.actions ? <div className="mt-2 flex justify-end gap-2">{toast.actions}</div> : null}
-          </div>
-          <button type="button" aria-label="Dismiss" className="-me-1 opacity-70 hover:opacity-100 [&_svg]:size-4" onClick={() => toastStore.remove(toast.id)}><X aria-hidden className="mt-0" /></button>
-        </div>
-      ))}
+function ToastCard({ toast, inline }: { toast: Toast; inline?: boolean | undefined }) {
+  return <div data-ui={inline ? "inline-message" : "toast"} data-type={toast.kind} role={toast.kind === "error" ? "alert" : "status"}
+    className="pointer-events-auto flex min-w-0 items-start gap-3 px-4 py-3 text-body-md [&_svg]:mt-0.5 [&_svg]:size-5 [&_svg]:shrink-0">
+    {toastIcon[toast.kind]}
+    <div className="min-w-0 flex-1">
+      <div className={cn(toast.description ? "font-medium" : "")}>{toast.content}</div>
+      {toast.description ? <div className="mt-1 opacity-80">{toast.description}</div> : null}
+      {toast.actions ? <div className="mt-2 flex flex-wrap justify-end gap-2">{toast.actions}</div> : null}
     </div>
-  );
+    <button type="button" aria-label="Dismiss" className="-me-1 opacity-70 hover:opacity-100 [&_svg]:size-4"
+      onClick={() => toastStore.remove(toast.id)}><X aria-hidden className="mt-0" /></button>
+  </div>;
+}
+
+export const WorkspaceFeedbackTarget = React.createContext<React.RefCallback<HTMLDivElement> | null>(null);
+
+export function WorkspaceFeedback() {
+  const target = React.useContext(WorkspaceFeedbackTarget);
+  return target ? <div data-ui="workspace-feedback" ref={target} /> : null;
+}
+
+function Toasts({ inlineTarget }: { inlineTarget?: HTMLDivElement | null | undefined }) {
+  const toasts = React.useSyncExternalStore(toastStore.subscribe, toastStore.get, toastStore.get);
+  const { skin } = useSkin();
+  const inline = skin === "breeze" && inlineTarget ? toasts.filter(toast =>
+    toast.place === "notification" || toast.kind === "error" || toast.kind === "warning" || toast.kind === "loading") : [];
+  const passive = inline.length ? toasts.filter(toast => !inline.includes(toast)) : toasts;
+  return <>
+    {inlineTarget && inline.length > 0 && createPortal(<div aria-live="polite">
+      {inline.map(toast => <ToastCard key={toast.id} toast={toast} inline />)}
+    </div>, inlineTarget)}
+    {passive.length > 0 && <div data-ui="toasts" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-0 z-[900] flex flex-col items-center gap-2 p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
+      {passive.map(toast => <ToastCard key={toast.id} toast={toast} />)}
+    </div>}
+  </>;
 }
 
 /* A single host for confirm dialogs and toasts, mounted on first use. */
@@ -282,11 +301,11 @@ function ensureHost() {
   for (const l of hostListeners) l();
 }
 /** Rendered by <App> (or <ConfigProvider>) so the dialogs and toasts share the app's React tree and context. */
-export function OverlayHost() {
+export function OverlayHost({ inlineTarget }: { inlineTarget?: HTMLDivElement | null | undefined } = {}) {
   const [, force] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => { hostListeners.add(force); ensureHost(); return () => { hostListeners.delete(force); }; }, []);
   if (!hostElement) return null;
-  return createPortal(<div data-ui=""><ConfirmDialogs /><Toasts /></div>, hostElement);
+  return createPortal(<div data-ui=""><ConfirmDialogs /><Toasts inlineTarget={inlineTarget} /></div>, hostElement);
 }
 
 type MessageArgs = React.ReactNode | { content: React.ReactNode; key?: string | undefined; duration?: number | undefined };
@@ -357,7 +376,7 @@ export interface DrawerProps {
 
 /**
  * Side sheet (left/right) or M3 bottom sheet (bottom: 28 px top corners, drag handle, swipe to dismiss, optional snap points,
- * keeps inputs above the on-screen keyboard). Side sheets turn into bottom sheets on phones.
+ * keeps inputs above the on-screen keyboard). Material side sheets turn into bottom sheets on phones.
  */
 export function Drawer({ open = false, onClose, title, extra, footer, placement = "right", width = 378, height, snapPoints, destroyOnClose, destroyOnHidden, forceRender,
   maskClosable = true, mask = true, closable = true, zIndex, className, rootClassName, id, styles, children }: DrawerProps) {
@@ -365,7 +384,8 @@ export function Drawer({ open = false, onClose, title, extra, footer, placement 
   const base = usePopupZ();
   const layer = zIndex ?? base;
   const phone = useMediaQuery("(max-width: 599px)");
-  const side = placement === "left" || placement === "right" ? (phone ? "bottom" : placement) : placement;
+  const { skin } = useSkin();
+  const side = phone && skin === "m3" && (placement === "left" || placement === "right") ? "bottom" : placement;
   const keepMounted = !!forceRender || !(destroyOnClose || destroyOnHidden);
   const isSheet = side === "bottom" || side === "top";
   const size = isSheet ? { height: height ?? (phone ? "auto" : 378), maxHeight: "calc(100dvh - 48px)" } : { width: typeof width === "number" ? `min(${width}px, 100vw)` : width };
@@ -600,12 +620,63 @@ function renderMenuItems(items: Array<MenuItem | null | false | undefined>, onCl
     );
   });
 }
+function SheetMenuItems({ items, choose }: { items: Array<MenuItem | null | false | undefined>; choose: (item: MenuItem, event: React.SyntheticEvent) => void }) {
+  return items.map((item, index) => {
+    if (!item) return null;
+    if (item.type === "divider") return <hr key={`divider-${index}`} className="border-outline-variant" />;
+    if (item.type === "group") return <div key={item.key} role="group">
+      <div className="px-3 py-1 text-label-md text-on-surface-variant"><SkinLabel>{item.label}</SkinLabel></div>
+      <SheetMenuItems items={item.children ?? []} choose={choose} />
+    </div>;
+    if (item.children?.length) return <details key={item.key}>
+      <summary className="ui-menu-item cursor-pointer">{item.icon}<SkinLabel>{item.label}</SkinLabel></summary>
+      <div className="ps-4"><SheetMenuItems items={item.children} choose={choose} /></div>
+    </details>;
+    return <button key={item.key} type="button" role="menuitem" disabled={item.disabled} data-ui="dropdown-item"
+      className={cn("ui-menu-item w-full text-start", item.danger && "text-error")}
+      onClick={event => choose(item, event)}>{item.icon}<SkinLabel>{item.label}</SkinLabel></button>;
+  });
+}
+
+function MenuSheet({ menu, trigger, open, onOpenChange, overlayClassName, children }: DropdownProps) {
+  const [uncontrolled, setUncontrolled] = React.useState(false);
+  const visible = open ?? uncontrolled;
+  const setOpen = (next: boolean) => {
+    if (open === undefined) setUncontrolled(next);
+    onOpenChange?.(next);
+  };
+  const child = React.isValidElement(children) ? children : <button type="button">{children}</button>;
+  const target = child as React.ReactElement<{
+    onClick?: ((event: React.MouseEvent) => void) | undefined; "aria-haspopup"?: "dialog"; "aria-expanded"?: boolean;
+  }>;
+  return <>
+    {trigger?.length === 0 ? child : React.cloneElement(target, {
+      "aria-haspopup": "dialog",
+      "aria-expanded": visible,
+      onClick: event => { target.props.onClick?.(event); if (!event.defaultPrevented) setOpen(!visible); },
+    })}
+    <Drawer open={visible} onClose={() => setOpen(false)} placement="bottom" height="auto" destroyOnClose
+      className={overlayClassName} title={typeof document !== "undefined" && document.documentElement.lang.startsWith("pt") ? "Ações" : "Actions"}>
+      <div role="menu"><SheetMenuItems items={menu?.items ?? []} choose={(item, event) => {
+        const key = String(item.key);
+        item.onClick?.({ key });
+        menu?.onClick?.({ key, domEvent: event });
+        setOpen(false);
+      }} /></div>
+    </Drawer>
+  </>;
+}
+
 export function Dropdown({ menu, trigger = ["hover"], open, onOpenChange, disabled, placement = "bottomLeft", overlayClassName, children }: DropdownProps) {
+  const { skin } = useSkin();
+  const phone = useMediaQuery("(max-width: 599px)");
   const container = usePortalContainer();
   const z = usePopupZ(50);
   const { side, align } = splitPlacement(placement);
   const child = React.isValidElement(children) ? children : <span>{children}</span>;
   if (disabled) return <>{children}</>;
+  if (skin === "m3" && phone && !trigger.includes("contextMenu")) return <MenuSheet
+    menu={menu} trigger={trigger} open={open} onOpenChange={onOpenChange} overlayClassName={overlayClassName}>{children}</MenuSheet>;
   return (
     <BaseMenu.Root {...(open !== undefined ? { open } : {})} onOpenChange={(next) => onOpenChange?.(next)}>
       <BaseMenu.Trigger openOnHover={trigger.includes("hover") && !trigger.includes("click")} render={child as React.ReactElement<Record<string, unknown>>} nativeButton={false} />
