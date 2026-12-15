@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useState } from 'react';
-import { Button, Drawer, Modal, Popover, Select, showKeyboardShortcuts, useMediaQuery, useSkin } from '@m3/ui';
+import { Button, Drawer, Modal, Popover, showKeyboardShortcuts, useMediaQuery, useSkin } from '@m3/ui';
 import { EllipsisVertical, Home, Info, Keyboard, KeyRound, LogOut, RefreshCw } from 'lucide-react';
 import { SkinIcon } from '../components/SkinIcon';
 import { authCopy } from '../api/browser-auth';
@@ -12,8 +12,6 @@ function initials(name: string): string {
   return ((words[0]?.[0] ?? '') + (words.length > 1 ? words.at(-1)![0] : '')).toUpperCase() || '?';
 }
 
-export type DesktopDensity = 'comfortable' | 'compact';
-
 /**
  * The session's and the console's own settings in one place (USER 12-14 review: global and session actions leave the
  * header). The compact Material app bar opens it from overflow, and desktop Material uses the account avatar.
@@ -24,8 +22,6 @@ export function AccountMenu(props: {
   onChangePassword: () => void;
   mobileMenu?: { open: boolean; setOpen: (open: boolean) => void; content: ReactNode } | undefined;
   desktopOptions?: {
-    density: DesktopDensity;
-    onDensity: (value: DesktopDensity) => void;
     product: { name: string; version: string };
     refresh: () => void;
   } | undefined;
@@ -47,10 +43,6 @@ export function AccountMenu(props: {
     </div>
     {props.mobileMenu?.content}
     <div className="account-menu-section" aria-label="Appearance"><div className="account-menu-heading">Appearance</div><AppearanceSettings />
-      {desktop && <label className="account-menu-density">Density
-        <Select aria-label="Density" value={desktop.density} onChange={desktop.onDensity}
-          options={[{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }]} />
-      </label>}
     </div>
     <div className="account-menu-items">
       <button type="button" role="menuitem" className="account-menu-item" aria-keyshortcuts="?"

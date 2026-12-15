@@ -4,17 +4,17 @@
  * the host app's palette. The host sets the attributes before first paint (see `skinBootScript`) and may let the user
  * change them with `setAppearance`.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 
 import { IconTooltips } from './components/icon-tooltips.js';
 import { installRovingFocus } from './components/roving-focus.js';
 
-export type Skin = "m3" | "breeze" | "adwaita";
-export type ThemeChoice = "dark" | "light" | "system";
-export type Appearance = { skin: Skin; theme: ThemeChoice };
+import { SKINS, THEMES, resolvedTheme, type Appearance, type AppearanceDevice, type AppearancePatch,
+  type DesktopDensity, type Skin, type ThemeChoice } from "./appearance-profiles.js";
+import { useSyncedAppearance, type AppearanceSync } from "./use-synced-appearance.js";
 
-const SKINS: readonly Skin[] = ["m3", "breeze", "adwaita"];
-const THEMES: readonly ThemeChoice[] = ["dark", "light", "system"];
+export * from "./appearance-profiles.js";
+export type { AppearanceSync } from "./use-synced-appearance.js";
 
 /** Storage keys, per host app (e.g. "wabp-console"). */
 export function appearanceKeys(app: string) {
@@ -32,14 +32,10 @@ export function readAppearance(app: string, fallback: Appearance = { skin: "m3",
   };
 }
 
-function resolvedTheme(choice: ThemeChoice): "dark" | "light" {
-  if (choice !== "system") return choice;
-  return typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-}
-
 export function applyAppearance(appearance: Appearance, root: HTMLElement = document.documentElement) {
   root.dataset.skin = appearance.skin;
   root.dataset.theme = resolvedTheme(appearance.theme);
+  root.style.colorScheme = root.dataset.theme;
 }
 
 /**
@@ -55,22 +51,31 @@ export function skinBootScript(app: string, fallback: Appearance = { skin: "m3",
     `d.setAttribute("data-skin",s);d.setAttribute("data-theme",t);})();`;
 }
 
-type SkinState = Appearance & { resolvedTheme: "dark" | "light"; setAppearance: (next: Partial<Appearance>) => void };
-const SkinContext = createContext<SkinState>({ skin: "m3", theme: "dark", resolvedTheme: "dark", setAppearance: () => {} });
+type SkinSettings = Appearance & {
+  device?: AppearanceDevice | undefined;
+  density?: DesktopDensity | undefined;
+  editable: boolean;
+  error?: boolean | undefined;
+  retry?: (() => Promise<void>) | undefined;
+  setAppearance: (next: AppearancePatch) => void;
+};
+type SkinState = SkinSettings & { resolvedTheme: "dark" | "light" };
+const SkinContext = createContext<SkinState>({ skin: "m3", theme: "dark", resolvedTheme: "dark", editable: true, setAppearance: () => {} });
 
-export function SkinProvider(props: { app: string; fallback?: Appearance; theme?: ThemeChoice; children: ReactNode }) {
-  useEffect(() => installRovingFocus(document), []);
+type SkinProviderProps = { app: string; fallback?: Appearance; theme?: ThemeChoice; sync?: AppearanceSync; children: ReactNode };
+export function SkinProvider(props: SkinProviderProps) {
+  if (props.sync) return <SyncedSkinProvider app={props.app} sync={props.sync}>{props.children}</SyncedSkinProvider>;
+  return <LocalSkinProvider {...props} />;
+}
+
+function SyncedSkinProvider({ app, sync, children }: { app: string; sync: AppearanceSync; children: ReactNode }) {
+  const { appearance, ...settings } = useSyncedAppearance(app, sync);
+  return <SkinRoot settings={{ ...appearance, ...settings }}>{children}</SkinRoot>;
+}
+
+function LocalSkinProvider(props: SkinProviderProps) {
   const [saved, setState] = useState<Appearance>(() => readAppearance(props.app, props.fallback));
   const appearance = useMemo(() => ({ skin: saved.skin, theme: props.theme ?? saved.theme }), [saved, props.theme]);
-  const [system, setSystem] = useState(() => resolvedTheme("system"));
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const query = matchMedia("(prefers-color-scheme: light)");
-    const changed = () => setSystem(query.matches ? "light" : "dark");
-    query.addEventListener("change", changed);
-    return () => query.removeEventListener("change", changed);
-  }, []);
-  useEffect(() => { applyAppearance(appearance); }, [appearance, system]);
   const setAppearance = useCallback((next: Partial<Appearance>) => {
     setState((current) => {
       const merged = { ...current, ...next };
@@ -79,9 +84,28 @@ export function SkinProvider(props: { app: string; fallback?: Appearance; theme?
       return merged;
     });
   }, [props.app]);
-  const value = useMemo(() => ({ ...appearance, resolvedTheme: appearance.theme === "system" ? system : appearance.theme, setAppearance }),
-    [appearance, system, setAppearance]);
-  return <SkinContext.Provider value={value}>{props.children}<IconTooltips /></SkinContext.Provider>;
+  return <SkinRoot settings={{ ...appearance, setAppearance, editable: true }}>{props.children}</SkinRoot>;
+}
+
+function SkinRoot({ settings, children }: { settings: SkinSettings; children: ReactNode }) {
+  useEffect(() => installRovingFocus(document), []);
+  const [system, setSystem] = useState(() => resolvedTheme("system"));
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const query = matchMedia("(prefers-color-scheme: light)");
+    const changed = () => setSystem(query.matches ? "light" : "dark");
+    query.addEventListener("change", changed);
+    return () => query.removeEventListener("change", changed);
+  }, []);
+  const { skin, theme, density } = settings;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    applyAppearance({ skin, theme }, root);
+    if (density) root.dataset.appearanceDensity = density;
+    else delete root.dataset.appearanceDensity;
+  }, [skin, theme, density, system]);
+  const value = { ...settings, resolvedTheme: theme === "system" ? system : theme };
+  return <SkinContext.Provider value={value}>{children}<IconTooltips /></SkinContext.Provider>;
 }
 
 export function useSkin() {

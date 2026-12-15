@@ -10,6 +10,7 @@ import {
   OPERATOR_CONSOLE_SESSION_URL
 } from '../src/platform/operatorConsole/config';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
+import { OperatorAppearanceService } from '../src/platform/operatorConsole/appearance';
 
 const canonicalOrigin = 'https://wabp.topomare.de';
 const tailscaleOrigin = 'https://wa-bot-operator-console.example.ts.net';
@@ -57,6 +58,40 @@ describe('operator-console central authorization boundary', () => {
         host: new URL(canonicalOrigin).host
       }
     })).rejects.toThrow(/unsupported Central request header authorization/u);
+  });
+
+  it('proxies only a verified browser session through the appearance routes', async () => {
+    const appearanceToken = 'p'.repeat(43);
+    const handler = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get('x-topomare-appearance-proxy')).toBe(appearanceToken);
+      expect(headers.get('cookie')).toContain(`__Host-topomare-session=${sessionToken}`);
+      expect(headers.has('x-topomare-user-id')).toBe(false);
+      expect(init?.body).toBe(JSON.stringify({ skin: 'breeze' }));
+      return Response.json({ skin: 'breeze', theme: 'dark', density: 'compact' });
+    });
+    const appearance = new OperatorAppearanceService({} as never, {
+      centralSessionUrl: OPERATOR_CONSOLE_SESSION_URL, proxyToken: appearanceToken, fetch: handler
+    });
+    const server = testServer(testConfig(), async () => projectionResponse(canonicalOrigin), Date.now, undefined, undefined, appearance);
+    const path = '/api/v1/operator-console/appearance';
+    const headers = { ...authenticatedHeaders(canonicalOrigin), 'content-type': 'application/json' };
+    try {
+      expect((await server.inject({ method: 'PATCH', url: `${path}/desktop`, headers: { host: headers.host, origin: canonicalOrigin }, payload: { skin: 'breeze' } })).statusCode).toBe(401);
+      expect((await server.inject({ method: 'PATCH', url: `${path}/phone`, headers, payload: { density: 'compact' } })).statusCode).toBe(400);
+      expect((await server.inject({ method: 'PATCH', url: `${path}/desktop`, headers, payload: { userId: 'other', skin: 'breeze' } })).statusCode).toBe(400);
+      expect((await server.inject({ method: 'PATCH', url: `${path}/desktop`, headers, payload: { skin: 'a'.repeat(600) } })).statusCode).toBe(413);
+      expect(handler).not.toHaveBeenCalled();
+      const saved = await server.inject({ method: 'PATCH', url: `${path}/desktop`,
+        headers: { ...headers, 'x-topomare-appearance-proxy': 'browser-value', 'x-topomare-user-id': 'other' }, payload: { skin: 'breeze' } });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({ skin: 'breeze' });
+      expect(handler).toHaveBeenCalledOnce();
+      expect(new URL(String(handler.mock.calls[0]?.[0])).pathname).toBe('/v1/auth/appearance/desktop');
+      await expect(createOperatorConsoleCentralFetch()(OPERATOR_CONSOLE_SESSION_URL, { headers: {
+        'x-topomare-appearance-proxy': appearanceToken
+      } })).rejects.toThrow(/unsupported Central request header/u);
+    } finally { await server.close(); }
   });
 
   it('uses the one exact internal control URL over a real HTTP wire', async () => {
@@ -908,11 +943,13 @@ function testServer(
     controlValue: vi.fn(),
     getActionDescriptor: vi.fn()
   } as never,
-  machineFixture?: { manifest: unknown; runtimeContext: unknown; roles: unknown; pluginStore: unknown }
+  machineFixture?: { manifest: unknown; runtimeContext: unknown; roles: unknown; pluginStore: unknown },
+  appearance?: OperatorAppearanceService
 ) {
   return createOperatorConsoleServer({
     config,
     auth: new OperatorConsoleAuth(config, projectionFetch, now),
+    appearance,
     accountRuntimes: { launcherState: vi.fn(async () => ({ ok: true })),
       runtimeContext: vi.fn(async () => machineFixture?.runtimeContext) } as never,
     operations: { machineReadRoles: vi.fn(async () => machineFixture?.roles),

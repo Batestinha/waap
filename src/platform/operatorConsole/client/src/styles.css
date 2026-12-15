@@ -4416,6 +4416,10 @@ button.conversation-preview-message {
   min-block-size: 32px;
   padding-block: 3px;
 }
+[data-workspace-desktop="window"].operator-density-comfortable :is(.chat-row-main, .m-row-main, .plugin-directory-entry) {
+  min-block-size: 48px;
+  padding-block: 6px;
+}
 @media (min-width: 840px) {
   [data-skin="m3"] .conversation-workspace {
     background: transparent;

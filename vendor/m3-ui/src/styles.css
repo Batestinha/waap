@@ -364,18 +364,28 @@
 }
 
 @media (min-width: 840px) and (hover: hover) and (pointer: fine) {
-  :root[data-skin="m3"] { --ui-field-height: 40px; --ui-control-height: 40px; }
-  [data-skin="m3"] .ui-field:not([data-size="large"]) { min-block-size: 40px; }
-  [data-skin="m3"] [data-ui="button"]:not([data-size="large"], [data-ui="workspace-filter-chip"], [data-type="link"]),
-  [data-skin="m3"] [data-ui="directory-search-trigger"] { min-block-size: 40px; }
-  [data-skin="m3"] [data-ui="button"][data-icon-only]:not([data-size="large"]) { min-inline-size: 40px; }
-  [data-skin="m3"] [data-ui="workspace-filter-chip"] { min-block-size: 32px; }
-  [data-skin="m3"] [data-ui="preference-row"] { min-block-size: 48px; }
+  :root[data-skin="m3"]:not([data-appearance-density="comfortable"]) { --ui-field-height: 40px; --ui-control-height: 40px; }
+  [data-skin="m3"]:not([data-appearance-density="comfortable"]) .ui-field:not([data-size="large"]) { min-block-size: 40px; }
+  [data-skin="m3"]:not([data-appearance-density="comfortable"]) [data-ui="button"]:not([data-size="large"], [data-ui="workspace-filter-chip"], [data-type="link"]),
+  [data-skin="m3"]:not([data-appearance-density="comfortable"]) [data-ui="directory-search-trigger"] { min-block-size: 40px; }
+  [data-skin="m3"]:not([data-appearance-density="comfortable"]) [data-ui="button"][data-icon-only]:not([data-size="large"]) { min-inline-size: 40px; }
+  [data-skin="m3"]:not([data-appearance-density="comfortable"]) [data-ui="workspace-filter-chip"] { min-block-size: 32px; }
+  [data-skin="m3"]:not([data-appearance-density="comfortable"]) [data-ui="preference-row"] { min-block-size: 48px; }
   [data-skin="m3"] :is([data-roving-item], [data-row-hover], [data-ui="workspace-filter-chip"], [data-ui^="workspace-"] a):hover:not(:disabled, [aria-disabled="true"]) {
     background-image: linear-gradient(color-mix(in srgb, currentColor 8%, transparent), color-mix(in srgb, currentColor 8%, transparent));
   }
   [data-skin="m3"] :is([data-roving-item], [data-row-hover], [data-ui="workspace-filter-chip"], [data-ui^="workspace-"] a):active:not(:disabled, [aria-disabled="true"]) {
     background-image: linear-gradient(color-mix(in srgb, currentColor 12%, transparent), color-mix(in srgb, currentColor 12%, transparent));
+  }
+}
+@media (min-width: 840px) {
+  :root[data-appearance-density="comfortable"] .chat-list-panel[data-list-skin="m3"] .chat-row-main {
+    min-block-size: 72px;
+    padding-block: 10px;
+  }
+  :root[data-appearance-density="comfortable"] .chat-list-panel:is([data-list-skin="breeze"], [data-list-skin="adwaita"]) .chat-row-main {
+    min-block-size: 64px;
+    padding-block: 8px;
   }
 }
 @media (width < 840px), (pointer: coarse) {

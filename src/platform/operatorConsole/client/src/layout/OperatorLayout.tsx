@@ -15,7 +15,7 @@ import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
 import { orderedWorkspaces, readWorkspaceOrder, WorkspaceMenu } from './WorkspaceMenu';
 import { navIcon } from '../components/NavigationIcon';
-import { AccountMenu, type DesktopDensity } from './AccountMenu';
+import { AccountMenu } from './AccountMenu';
 import { HeaderSlotContext } from './HeaderSlots';
 
 const { Header, Content } = Layout;
@@ -33,7 +33,7 @@ export function OperatorLayout(props: {
   const localSignIn = props.session?.provider === 'local';
   const [mobileNav, setMobileNav] = useState(false);
   const [mainMenuOpen, setMainMenuOpen] = useState(false);
-  const { skin } = useSkin();
+  const { skin, density } = useSkin();
   const breeze = skin === 'breeze';
   const adwaita = skin === 'adwaita';
   const [mobileOrder, setMobileOrder] = useState<readonly string[]>();
@@ -49,14 +49,6 @@ export function OperatorLayout(props: {
   const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   const [railAction, setRailAction] = useState<HTMLElement | null>(null);
   const [bannerSlot, setBannerSlot] = useState<HTMLElement | null>(null);
-  const [density, setDensity] = useState<DesktopDensity>(() => {
-    try { return localStorage.getItem('wabp-console-density') === 'compact' ? 'compact' : 'comfortable'; }
-    catch { return 'comfortable'; }
-  });
-  const chooseDensity = (value: DesktopDensity) => {
-    setDensity(value);
-    try { localStorage.setItem('wabp-console-density', value); } catch { /* Private browsing can block storage. */ }
-  };
   const screens = Grid.useBreakpoint();
   const isMobile = screens.lg === false || (screens.lg === undefined && window.innerWidth < 992);
   const desktopBreeze = !isMobile && breeze;
@@ -311,7 +303,7 @@ export function OperatorLayout(props: {
     <Typography.Text type="secondary" className="operator-header-scope">All accounts</Typography.Text>;
   const accountMenu = <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)}
     desktopOptions={desktopBreeze ? {
-      density, onDensity: chooseDensity, product: props.manifest.product, refresh: props.refresh,
+      product: props.manifest.product, refresh: props.refresh,
     } : undefined}
     mobileMenu={compactMenu ? {
       open: mainMenuOpen, setOpen: setMainMenuOpen,
@@ -391,7 +383,7 @@ export function OperatorLayout(props: {
   }))} />;
   return <HeaderSlotContext.Provider value={slots}>
     <KeyboardShortcuts canSend onDismiss={dismissDetail} />
-    <WorkspaceShell className={`operator-shell operator-density-${density}`} mobile={isMobile} detail={isDetail}
+    <WorkspaceShell className={`operator-shell${density ? ` operator-density-${density}` : ''}`} mobile={isMobile} detail={isDetail}
       header={desktopBreeze ? null : compactM3 ? materialPhoneHeader : header}
       desktopRail
       navigation={<WorkspaceNavigationRail destinations={workspaceDestinations} label="Workspaces" open={mobileNav} onOpen={() => setMobileNav(true)}

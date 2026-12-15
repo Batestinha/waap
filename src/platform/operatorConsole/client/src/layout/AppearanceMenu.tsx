@@ -1,17 +1,23 @@
 import type { ReactElement } from 'react';
-import { Button, Popover, Segmented, Typography, useSkin, type Skin, type ThemeChoice } from '@m3/ui';
+import { Button, Popover, Segmented, Select, Typography, useSkin, type Skin, type ThemeChoice, type DesktopDensity } from '@m3/ui';
 import { Palette } from 'lucide-react';
 
-/** The operator picks the skin and theme per browser. */
+/** The operator edits the appearance profile for the current viewport. */
 export function AppearanceSettings(): ReactElement {
-  const { skin, theme, setAppearance } = useSkin();
+  const { skin, theme, density, device, editable, error, retry, setAppearance } = useSkin();
   return <div className="appearance-menu">
+    <Typography.Text type="secondary">{device === 'desktop' ? 'On desktop' : 'On this phone'}</Typography.Text>
     <Typography.Text type="secondary">Skin</Typography.Text>
-    <Segmented<Skin> aria-label="Skin" block value={skin} onChange={value => setAppearance({ skin: value })}
+    <Segmented<Skin> aria-label="Skin" block disabled={!editable} value={skin} onChange={value => setAppearance({ skin: value })}
       options={[{ label: 'Material', value: 'm3' }, { label: 'Breeze', value: 'breeze' }, { label: 'Adwaita', value: 'adwaita' }]} />
     <Typography.Text type="secondary">Theme</Typography.Text>
-    <Segmented<ThemeChoice> aria-label="Theme" block value={theme} onChange={value => setAppearance({ theme: value })}
+    <Segmented<ThemeChoice> aria-label="Theme" block disabled={!editable} value={theme} onChange={value => setAppearance({ theme: value })}
       options={[{ label: 'Light', value: 'light' }, { label: 'Dark', value: 'dark' }, { label: 'System', value: 'system' }]} />
+    {device === 'desktop' && <label className="account-menu-density">Density
+      <Select<DesktopDensity> aria-label="Density" value={density} disabled={!editable} onChange={density => setAppearance({ density })}
+        options={[{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }]} />
+    </label>}
+    {error && <span role="status">Couldn’t sync appearance. <Button type="text" onClick={() => void retry?.()}>Retry</Button></span>}
   </div>;
 }
 
