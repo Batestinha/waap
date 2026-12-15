@@ -4144,3 +4144,8 @@ button.conversation-preview-message {
 .diagnostics-list .m-row-heading strong, .work-queue-items .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
 .diagnostics-list .m-row-subtitle { display: block; overflow-wrap: anywhere; }
 [data-skin="breeze"] .diagnostics-list .m-row-main, [data-skin="breeze"] .work-queue-items .m-row-main { min-height: 48px; }
+
+.configured-messages-list button:has(.profile-reply-preview) { height: auto; min-height: 48px; padding-block: 8px; justify-content: flex-start; white-space: normal; }
+.profile-reply-preview { display: grid; gap: 5px; min-width: 0; text-align: start; }
+.profile-reply-preview > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--m-text-soft); font-size: 13px; font-weight: 400; }
+[data-skin="breeze"] .profile-reply-preview { gap: 2px; }

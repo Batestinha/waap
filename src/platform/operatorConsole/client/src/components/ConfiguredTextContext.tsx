@@ -15,6 +15,7 @@ export interface TextDraft { value: string; baseline: string | undefined; error?
 export const ConfiguredTextContext = createContext<{
   config: JsonRecord; controls: ControlValueResponse[]; communityLocale: string; target: string;
   drafts: Map<string, TextDraft>;
+  replyPreviews?: boolean | undefined;
   save: (config: JsonRecord, message?: string, options?: OperatorControlBuilderSaveOptions) => Promise<void>;
   /** Core API 0.3.73: the peers' text variable sets this plugin's texts may offer (integration-text.ts). */
   textVariableSets?: PluginTextVariableSetOffer[] | undefined;

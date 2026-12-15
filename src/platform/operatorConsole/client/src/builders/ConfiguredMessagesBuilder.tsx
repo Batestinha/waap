@@ -30,16 +30,18 @@ const languageName = (locale: string) => `${new Intl.DisplayNames(['en'], { type
 export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & { communityLocale: string; textCapabilities?: (profile: JsonRecord | undefined, path: Array<string | number>) => TextEditorCapabilities | undefined }) {
   const messages = asRecord(props.config.messages);
   const locale = stringValue(messages.defaultLocale, 'en');
-  const [showEditor, setShowEditor] = useState(false);
+  const context = useContext(ConfiguredTextContext);
+  const profileReplies = context?.replyPreviews === true;
+  const target = context?.target ?? '';
+  const [showEditor, setShowEditor] = useState(Boolean(target));
   const pickerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [topic, setTopic] = useState('');
   const [profile, setProfile] = useState('');
   const [destination, setDestination] = useState('');
-  const target = useContext(ConfiguredTextContext)?.target ?? '';
   const [selectedId, setSelectedId] = useState(target);
-  useEffect(() => { if (target) setSelectedId(target); }, [target]);
+  useEffect(() => { if (target) { setSelectedId(target); setShowEditor(true); } }, [target]);
   const drafts = useRef(new Map<string, string>());
   const revealOnSmallScreen = (target: HTMLDivElement | null) => {
     if (window.matchMedia('(max-width: 991px)').matches) window.requestAnimationFrame(() => {
@@ -49,7 +51,7 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
     });
   };
   const entries = useMemo(() => collectTextEntries(props.config, props.control.descriptor.ui.textDefinitions ?? []), [props.config, props.control]);
-  const selected = entries.find(entry => entry.id === selectedId) ?? entries[0];
+  const selected = entries.find(entry => entry.id === selectedId) ?? (profileReplies ? undefined : entries[0]);
   const visible = entries.filter(entry => (!topic || entry.topic === topic) && (!profile || entry.profile === profile) && (!destination || entry.destination === destination)
     && `${entry.label} ${entry.id} ${Object.values(entry.values).join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const choices = (field: 'topic' | 'profile' | 'destination') => [...new Set(entries.map(entry => entry[field]))].map(value => {
@@ -64,10 +66,10 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
   return <Space direction="vertical" className="full-width configured-messages-builder" size="middle">
     <Typography.Text type="secondary">Write in the message's original language. Other languages are translated automatically about 30 seconds after you stop editing; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
     <WorkbenchLayout className={`configured-messages-workbench${showEditor ? ' is-editing' : ''}`}
-      rail={<div ref={pickerRef} tabIndex={-1} className="configured-messages-picker"><EntityRail title={`${visible.length} messages`}>
+      rail={<div ref={pickerRef} tabIndex={-1} className="configured-messages-picker"><EntityRail title={profileReplies ? "Replies and notices" : `${visible.length} messages`}>
         <Space direction="vertical" className="full-width" size="middle">
-          <Input.Search aria-label="Search messages" placeholder="Search name, key or text" value={query} onChange={event => setQuery(event.target.value)} />
-          <Collapse size="small" items={[{ key: 'filters', label: 'Filter messages', children: <Space direction="vertical" className="full-width">
+          <Input.Search aria-label={profileReplies ? "Search replies" : "Search messages"} placeholder={profileReplies ? "Find a reply by name or wording" : "Search name, key or text"} value={query} onChange={event => setQuery(event.target.value)} />
+          <Collapse ghost={profileReplies} size="small" items={[{ key: 'filters', label: profileReplies ? 'Filter replies' : 'Filter messages', children: <Space direction="vertical" className="full-width">
             <Select aria-label="Topic" placeholder="All topics" allowClear value={topic || undefined} options={choices('topic')} onChange={value => setTopic(value ?? '')} className="full-width" />
             <Select aria-label="Profile" placeholder="All profiles" allowClear value={profile || undefined} options={choices('profile')} onChange={value => setProfile(value ?? '')} className="full-width" />
             <Select aria-label="Destination" placeholder="All destinations" allowClear value={destination || undefined} options={choices('destination')} onChange={value => setDestination(value ?? '')} className="full-width" />
@@ -75,7 +77,12 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
           <div className="configured-messages-list" role="region" aria-label="Available messages" tabIndex={0}>
             <List dataSource={visible} renderItem={entry => <List.Item key={entry.id}>
               <Button block type={selected?.id === entry.id ? 'primary' : 'text'} aria-pressed={selected?.id === entry.id}
-                onClick={() => { setSelectedId(entry.id); setShowEditor(true); revealOnSmallScreen(editorRef.current); }}>{entry.label}</Button>
+                onClick={() => { setSelectedId(entry.id); setShowEditor(true); revealOnSmallScreen(editorRef.current); }}>
+                {profileReplies ? <span className="profile-reply-preview">
+                  <strong>{entry.label}</strong>
+                  <span>{entry.values[entry.defaultLocale] || 'Uses the default wording'}</span>
+                </span> : entry.label}
+              </Button>
             </List.Item>} />
           </div>
         </Space>
@@ -83,10 +90,11 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
       workspace={<div ref={editorRef} tabIndex={-1} className="configured-messages-editor">
         <Button className="configured-messages-back" icon={<ArrowLeft size={16} />}
           onClick={() => { setShowEditor(false); revealOnSmallScreen(pickerRef.current); }}>Back to messages</Button>
-        <EntityWorkspace title={selected?.label ?? 'Messages'}>
+        <EntityWorkspace title={selected?.label ?? (profileReplies ? 'Choose a reply' : 'Messages')}>
           <Space direction="vertical" className="full-width" size="middle">
-            <Space wrap><Typography.Text strong>{languageName(selected?.defaultLocale ?? locale)} source</Typography.Text>
-              <Tag color="blue">Automatic translation</Tag></Space>
+            {selected ? <Space wrap><Typography.Text strong>{languageName(selected.defaultLocale)} source</Typography.Text>
+              {profileReplies ? null : <Tag color="blue">Automatic translation</Tag>}</Space>
+              : profileReplies ? <Typography.Text type="secondary">Open a reply to edit its wording and see its translations.</Typography.Text> : null}
             {selected ? <SavedTextEditor key={`${selected.id}:${selected.defaultLocale}`} {...props}
               entry={selected} locale={selected.defaultLocale} capabilities={capabilities} drafts={drafts.current} /> : null}
           </Space>
