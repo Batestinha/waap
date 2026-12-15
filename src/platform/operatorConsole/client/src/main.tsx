@@ -10,7 +10,6 @@ import './skins/ai-routing.css';
 import './skins/shell.css';
 import './skins/mobile.css';
 import './skins/adwaita.css';
-import './skins/navigation.css';
 
 const root = document.getElementById('root');
 
