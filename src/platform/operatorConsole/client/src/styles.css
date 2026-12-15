@@ -4248,6 +4248,12 @@ button.conversation-preview-message {
   min-height: 36px; max-width: 160px; padding: 2px 6px; border-radius: var(--m-r-pill); cursor: pointer;
 }
 .operator-context-switcher > .operator-context-switcher-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+[data-workspace-desktop="rail"] .operator-header-main .operator-context-switcher,
+[data-workspace-desktop="split"] [data-adwaita-header="start"] .operator-context-switcher {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(25vw, 22rem);
+}
 .operator-context-switcher:hover { background: var(--m-hover); }
 [data-skin="breeze"] .operator-context-switcher { border: 1px solid var(--m-divider); border-radius: 3px; }
 @media (max-width: 760px) {
@@ -4393,15 +4399,21 @@ button.conversation-preview-message {
   box-shadow: none;
 }
 [data-workspace-desktop="window"] :is(.m-split, .m-section) { border: 0; }
+[data-workspace-desktop="window"] { --m-on-highlight: #152732; }
 [data-workspace-desktop="window"] :is(.m-row.selected, .plugin-directory-entry[aria-current]),
 [data-workspace-desktop="window"] .chat-list-panel[data-list-skin="breeze"] .chat-row.selected {
   background: var(--m-highlight);
-  color: white;
+  color: var(--m-on-highlight);
   border-radius: 0;
   box-shadow: none;
 }
 [data-workspace-desktop="window"] :is(.m-row.selected, .plugin-directory-entry[aria-current], .chat-row.selected) :is(button, strong, span, time, svg) {
   color: inherit;
+}
+[data-workspace-desktop="window"] .chat-row.selected.is-former > .chat-row-main { opacity: 1; }
+[data-workspace-desktop="window"] .chat-row.selected :is(.chat-row-bot, .chat-row-glyph) {
+  background: var(--m-surface-2);
+  color: var(--m-text);
 }
 [data-workspace-desktop="window"] .conversation-rail { padding: 0; }
 [data-workspace-desktop="window"] .chat-row-main { min-height: 38px; }
@@ -4451,8 +4463,8 @@ button.conversation-preview-message {
 [data-workspace-desktop="window"] .shared-settings-split { flex: 1; }
 
 [data-workspace-desktop="window"] [data-ui="directory-item"]:has(> [data-directory-content] > .m-row.selected) {
-  background: #3daee9;
-  color: white;
+  background: var(--m-highlight);
+  color: var(--m-on-highlight);
 }
 [data-workspace-desktop="window"] [data-ui="directory-item"]:has(> [data-directory-content] > .m-row.selected) [data-directory-actions] button {
   color: inherit;

@@ -199,7 +199,10 @@ export function OperatorLayout(props: {
     })
     : navPages.map(page => ({ id: page.id, label: page.navLabel, href: hrefFor(page), icon: navIcon(page.accountNavigation?.icon ?? page.workspace?.icon),
       active: page.id === activePageId, onClick: followPage(page) }));
-  const mobileLabels = new Map(groups.map(group => [group.id, group.mobileLabel]));
+  // Console-only upgrades can still receive a manifest from a core that predates mobileLabel.
+  const accountLabels = new Map(visiblePages.flatMap(page =>
+    page.workspace && page.accountNavigation?.label ? [[page.workspace.id, page.accountNavigation.label] as const] : []));
+  const mobileLabels = new Map(groups.map(group => [group.id, group.mobileLabel ?? accountLabels.get(group.id)]));
   const mobileDestinations = workspaceDestinations.map(destination => ({
     ...destination, label: mobileLabels.get(destination.id) ?? destination.label,
   }));
@@ -310,7 +313,7 @@ export function OperatorLayout(props: {
   const accountHome = accountDetailHasBack && (params.has('tab') || params.has('device')) ? new URLSearchParams(fallback) : undefined;
   if (accountHome && params.has('session')) accountHome.set('session', params.get('session')!);
   const adwaitaBack = accountDetailHasBack ? location.pathname + (accountHome?.size ? '?' + accountHome : '') : parent;
-  const adwaitaTitle = <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} />;
+  const adwaitaTitle = <TopContextBar pages={props.pages} activePageId={activePageId} manifest={props.manifest} adwaita />;
   const sidebarPages = pageDestinations.length > 0 && <div className="operator-adwaita-sidebar-pages">
       <h2>{activePage?.workspace?.label}</h2>
       <AdwaitaNavigation label={pageMenuLabel} destinations={pageDestinations} />
@@ -336,10 +339,10 @@ export function OperatorLayout(props: {
           {otherLinks}
         </>,
         header: <AdwaitaHeaderBar headerRef={headerRef}
-          title={!isMobile && viewSwitcher ? <>
-            <div className="sr-only">{adwaitaTitle}</div>
+          title={adwaitaTitle}
+          navigation={!isMobile && viewSwitcher &&
             <AdwaitaNavigation variant="inline" label={pageMenuLabel} destinations={pageDestinations} />
-          </> : adwaitaTitle}
+          }
           start={<>
             {adwaitaBack ? <Button type="text" aria-label="Back" icon={<ArrowLeft size={18} />}
               onClick={() => origin === adwaitaBack ? navigate(-1) : navigate(adwaitaBack, { replace: true })} /> :
@@ -354,7 +357,7 @@ export function OperatorLayout(props: {
             {accountMenu}
           </>} />,
         bottom: <AdwaitaNavigation variant="bottom" label={viewSwitcher ? pageMenuLabel : 'Workspaces'}
-          destinations={viewSwitcher ? pageDestinations : workspaceDestinations.slice(0, moreWorkspaces ? 4 : 5)}
+          destinations={viewSwitcher ? pageDestinations : mobileDestinations.slice(0, moreWorkspaces ? 4 : 5)}
           trailing={moreWorkspaces && <button type="button" aria-pressed={workspaceDestinations.slice(4).some(destination => destination.active)}
             onClick={() => setMobileNav(true)}>
             <span className="adwaita-navigation-icon" aria-hidden="true"><Ellipsis size={19} /></span>
