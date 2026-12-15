@@ -196,6 +196,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       }
     }
     for (const row of scopes.filter(row => row.pluginId === piwigoId && legacyPiwigo)) {
+      if (!row.botProfile.whatsAppAccountId) throw new Error("Select an account for the legacy gallery before migrating.");
       const mapped = mapStandaloneGallery(standaloneSettings.get(row.id)!, endpoints.get(row.botProfile.whatsAppAccountId)!);
       if (!scopes.some(s => s.pluginId === connectorId && s.botProfileId === row.botProfileId) && row.enabled) {
         const manager = await tx.pluginInstance.create({ data: { pluginId: managerId, botProfileId: row.botProfileId,

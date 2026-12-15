@@ -1859,7 +1859,7 @@ export class OperatorConsoleOperationsService {
       } } }
     }) : [];
     return { ...detail, enabledProfiles: profiles.map(({ account, ...profile }) => ({
-      ...profile, runtimeBindingId: account.runtimeBinding?.id, botName: account.runtimeBinding?.displayName
+      ...profile, runtimeBindingId: account?.runtimeBinding?.id, botName: account?.runtimeBinding?.displayName
     })) };
   }
 
