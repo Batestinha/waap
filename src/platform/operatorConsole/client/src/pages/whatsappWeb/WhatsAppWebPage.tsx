@@ -2,13 +2,13 @@ import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Input, Popover, Select, Switch, Tooltip, Typography } from '@m3/ui';
+import { Alert, Button, Input, Popover, Select, Switch, Typography } from '@m3/ui';
 import { ArrowLeft, Info, RefreshCw, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { EmptyState, StatusLabel } from '../../components/modern';
+import { StatusLabel } from '../../components/modern';
 import type { NativeUiPlace, RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb, type NativeChatPanel } from './RemoteWhatsAppWeb';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
@@ -86,6 +86,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
           : status.identityStatus === 'matched' ? <StatusLabel tone="ok">Signed in as this account</StatusLabel> : <StatusLabel tone="neutral">Not checked yet</StatusLabel>;
         const running = status.running === true;
         const toolbar = <div className="whatsapp-web-workspace-toolbar">
+          <span className="whatsapp-web-workspace-label" title={props.label}>{props.label}</span>
           <div className="whatsapp-web-workspace-controls" ref={setToolbarTarget} />
           <Popover trigger="click" placement="bottomRight" title="Native UI" content={<div className="whatsapp-web-session-info">
             {identity}
@@ -110,10 +111,14 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             ? <RemoteWhatsAppWeb handoff={props.handoff} runtimeBindingId={props.runtimeBindingId} surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus}
                 display={props.linkedOnly || openAt === 'auto' && props.handoff ? 'web' : openAt ?? 'auto'} />
             : props.linkedOnly ? <OpenNativeUi linkedOnly status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />
-            : <EmptyState icon={<WhatsAppQrIcon size={26} />} title="Choose a screen"
-                description={<>Primary shows the primary device's own screen; Linked device shows WhatsApp Web. You can watch first and take control when needed.
-                  {openElsewhere(status, props.whatsAppSessionId, running) ? <><br />{openElsewhere(status, props.whatsAppSessionId, running)}</> : null}</>}
-                action={<OpenNativeUi status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />} />}
+            : <div className="native-ui-chooser">
+                <div>
+                  <h2>Choose a screen</h2>
+                  <p>{props.label}</p>
+                  <OpenNativeUi status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />
+                  <p>{openElsewhere(status, props.whatsAppSessionId, running)}</p>
+                </div>
+              </div>}
         </section>;
       }}
     </AsyncBoundary>
@@ -150,11 +155,18 @@ function OpenNativeUi(props: { linkedOnly?: boolean; status: WhatsAppWebStatus; 
       const choice = nativeUiChoice(props.status, place);
       const text = NATIVE_UI_PLACES[place];
       const watchOnly = interactLocked(choice);
-      const button = <Button key={place} type={choice?.recommended ? 'primary' : 'default'} icon={<text.Icon size={16} />} disabled={!choice?.view}
-        onClick={() => props.onOpen(place)}>
-        {watchOnly ? `Watch ${text.label}` : `Open ${text.label}`}{choice?.recommended ? ' (recommended)' : ''}
-      </Button>;
-      return choice?.notice ? <Tooltip key={place} title={choice.notice}>{button}</Tooltip> : button;
+      return <section className="native-ui-choice" key={place}>
+        <h3><text.Icon size={20} />{text.label}</h3>
+        <p>{place === 'web' ? 'WhatsApp Web resizes to fit this window.' : 'Mirror the phone in its original proportions.'}</p>
+        <StatusLabel tone={choice?.open ? 'ok' : 'neutral'}>
+          {!choice?.view ? 'Unavailable' : choice.open ? 'Open' : watchOnly ? 'View only' : 'Available'}
+        </StatusLabel>
+        {choice?.notice && <p>{choice.notice}</p>}
+        <Button type={choice?.recommended ? 'primary' : 'default'} disabled={!choice?.view}
+          onClick={() => props.onOpen(place)}>
+          {watchOnly ? `Watch ${text.label}` : `Open ${text.label}`}{choice?.recommended ? ' (recommended)' : ''}
+        </Button>
+      </section>;
     })}
     {props.handoff ? <Typography.Text type="secondary">The requested WhatsApp panel opens in Linked device.</Typography.Text> : null}
   </div>;

@@ -8,7 +8,7 @@ if (out)
     let browser;
     const firefox = process.argv.includes('--firefox');
     try {
-        require('esbuild').buildSync({ entryPoints: ['tests/fixtures/whatsapp-web-workspace.tsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(root, 'client.js'), loader: { '.svg': 'dataurl', '.css': 'text' } });
+        require('esbuild').buildSync({ entryPoints: ['src/platform/webCompatibility/workspaceFixture.jsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(root, 'client.js'), loader: { '.svg': 'dataurl', '.css': 'text' } });
         fs.writeFileSync(path.join(root, 'client.css'), require('node:child_process').execFileSync(process.execPath, ['scripts/console-css.mjs'], { maxBuffer: 64 * 1024 * 1024 }));
         for (const skin of ['palettes', 'm3', 'breeze', 'ai-routing', 'shell', 'mobile', 'adwaita'])
             fs.appendFileSync(path.join(root, 'client.css'), fs.readFileSync('src/platform/operatorConsole/client/src/skins/' + skin + '.css'));
@@ -288,11 +288,12 @@ if (out)
         for (const skin of ['m3', 'breeze', 'adwaita']) {
             await page.evaluate(value => localStorage.setItem('workspace-fixture-skin', value), skin);
             await page.setViewport({ width: 1920, height: 940 });
-            await page.goto('http://127.0.0.1:18764/platform/whatsapp-web?runtimeBindingId=fixture');
+            await page.goto('http://127.0.0.1:18764/platform/whatsapp-web?runtimeBindingId=fixture&choices=1');
             await page.waitForSelector('#operator-sidebar', { visible: true });
             assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), skin);
-            await page.waitForFunction(() => [...document.querySelectorAll('.whatsapp-web-section button')].some(n => n.textContent.toLowerCase() === 'open native ui'));
-            await page.evaluate(() => [...document.querySelectorAll('.whatsapp-web-section button')].find(n => n.textContent.toLowerCase() === 'open native ui').click());
+            await page.waitForSelector('.native-ui-choice button', { visible: true });
+            assert.equal(await page.$$eval('.native-ui-choice', nodes => nodes.length), 2);
+            await page.click('.native-ui-choice [data-type="primary"]');
             await page.waitForSelector('.whatsapp-web-frame');
             const viewer = await page.evaluate(() => ({
                 width: document.querySelector('.whatsapp-web-frame-shell').clientWidth,

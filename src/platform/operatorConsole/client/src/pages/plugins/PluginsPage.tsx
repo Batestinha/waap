@@ -79,6 +79,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
     const split = !machineRead && Boolean(selectedPluginId);
     const focusedPlugin = desktop && skin === 'm3' && split;
     const detail = split ? <Space direction="vertical" size="large" className="full-width">
+      {management && search.get('returnTo') === wabsPath && <Link to={wabsPath}>Back to WABS</Link>}
       <PluginDetailPage key={selectedPluginId} management={management} pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={packagesChanged} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </Space> : undefined;
     const storeCard = (plugin: JsonRecord) => {
@@ -132,14 +133,14 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         {statusBar && <PageStatus>{filtered.length} {filtered.length === 1 ? 'plugin' : 'plugins'}</PageStatus>}
         {!filtered.length ? <Empty description={view === 'updates' && !packages.some(plugin => plugin.updateAvailable)
           ? 'No updates available' : 'No plugins match this view'} /> :
-          split ? <PluginDirectory plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} /> :
+          split ? <PluginDirectory catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} /> :
           management ? skin === 'breeze'
             ? [...pluginGroups(filtered)].map(([title, rows]) => <ListSection key={title} title={title}>
               <PluginInventory plugins={rows} skipped={data.skippedRuntimePlugins} search={search} />
             </ListSection>)
             : <PluginInventory plugins={filtered} skipped={data.skippedRuntimePlugins} search={search} /> :
           machineRead ? <div className="plugin-store-grid">{filtered.map(storeCard)}</div> :
-          <PluginDirectory plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} />}
+          <PluginDirectory catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} />}
       </>}
       {management && sideloadQuery ? <Drawer title="Sideload plugin" open={Boolean(sideloadQuery && search.get(sideloadQuery) === '1')} onClose={() => updateQuery({[sideloadQuery]:null})} width={560} destroyOnClose>
         <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { updateQuery({[sideloadQuery]:null}); packagesChanged(); }} />
@@ -167,8 +168,8 @@ function pluginGroups(plugins: readonly JsonRecord[]): Map<string, JsonRecord[]>
   return categories;
 }
 
-function PluginDirectory({ plugins, selection, search, group }: {
-  plugins: JsonRecord[]; selection: string; search: URLSearchParams; group: boolean;
+function PluginDirectory({ catalog, plugins, selection, search, group }: {
+  catalog: boolean; plugins: JsonRecord[]; selection: string; search: URLSearchParams; group: boolean;
 }) {
   const navigate = useNavigate();
   const titles = new Map<string, number>();
@@ -178,7 +179,9 @@ function PluginDirectory({ plugins, selection, search, group }: {
   }
   const row = (plugin: JsonRecord) => {
     const id = stringValue(plugin.pluginId);
-    const href = pluginDetailHref(plugin, search);
+    const target = new URLSearchParams(search);
+    if (catalog && plugin.installed) target.set('returnTo', wabsPath);
+    const href = pluginDetailHref(plugin, target);
     const version = stringValue(plugin.installedVersion ?? plugin.latestCompatibleVersion ?? plugin.latestVersion);
     const identity = (titles.get(pluginTitle(plugin)) ?? 0) > 1
       ? [stringValue(asRecord(plugin.author).name), stringValue(plugin.installedSourceKind), version, id].filter(Boolean).join(' · ') : '';

@@ -3492,7 +3492,21 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-web-mode-menu-item { display:flex; flex-direction:column; gap:2px; }
 .whatsapp-web-mode-menu-item small { color:var(--m-text-muted); font-size:12px; font-weight:400; }
 /* The ways to open the native UI (Primary, Linked device), the recommended one first. */
-.native-ui-open-choices { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; }
+.native-ui-chooser { display: flex; flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.native-ui-chooser > div { width: min(100%, 760px); margin: auto; text-align: center; }
+.native-ui-chooser h2 { font-size: 22px; font-weight: 600; }
+.native-ui-chooser p { color: var(--m-text-soft); overflow-wrap: anywhere; }
+.native-ui-chooser > div > p { margin-block: 8px 20px; }
+.native-ui-chooser > div > p:empty { display: none; }
+.native-ui-open-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.native-ui-open-choices > :not(section) { grid-column: 1 / -1; }
+.native-ui-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; text-align: start; padding: 20px; background: var(--m-surface-2); border-radius: var(--m-r-16); }
+.native-ui-choice h3 { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.native-ui-choice [data-ui="button"] { margin-top: auto; white-space: normal; height: auto; padding-block: 8px; }
+[data-skin="breeze"] .native-ui-choice { gap: 8px; padding: 12px; border: 1px solid var(--m-divider); border-radius: 4px; }
+[data-skin="adwaita"] .native-ui-choice { border-radius: 12px; background: var(--adw-card); box-shadow: var(--adw-card-shadow); }
+.account-linked-choice { align-self: flex-start; max-width: 100%; }
+.whatsapp-web-workspace-label { min-width: 0; text-align: start; padding-inline-start: 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .whatsapp-web-floating .whatsapp-web-mode-group { flex-wrap:nowrap; gap:3px; }
 .whatsapp-web-floating-heading strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .runtime-start-options { display:grid; grid-template-columns:minmax(0,1fr); }
