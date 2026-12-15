@@ -32,7 +32,8 @@ import {
   type PluginOwnedDataDeclaration
 } from './owned-data';
 
-export type PluginKind = 'managed_group';
+import { validateExecution, type ExecutionDeclaration } from './execution';
+export type PluginKind = 'managed_group' | 'bot';
 
 export const PLUGIN_EVENT_SUBSCRIPTIONS = [
   'message',
@@ -361,6 +362,7 @@ export interface PluginManifest {
   name?: string | undefined;
   author?: PluginAuthor | undefined;
   kind: PluginKind;
+  execution?: ExecutionDeclaration | undefined;
   version: string;
   coreApiRange: string;
   messageNamespace: string;
@@ -428,9 +430,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   if (!isSemverRange(manifest.coreApiRange)) {
     throw new Error(`Invalid coreApiRange for ${manifest.pluginId}: ${manifest.coreApiRange}`);
   }
-  if (manifest.kind !== 'managed_group') {
-    throw new Error(`Invalid plugin kind: ${manifest.kind}`);
-  }
+  validateExecution(manifest);
   const eventSubscriptions = manifest.eventSubscriptions ?? [];
   for (const subscription of eventSubscriptions) {
     if (!isPluginEventSubscription(subscription)) {
@@ -450,7 +450,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     }
   }
   if (
-    manifest.commands.length === 0 &&
+    !manifest.execution && manifest.commands.length === 0 &&
     eventSubscriptions.length === 0 &&
     (manifest.services ?? []).length === 0 &&
     (manifest.externalActions ?? []).length === 0 &&

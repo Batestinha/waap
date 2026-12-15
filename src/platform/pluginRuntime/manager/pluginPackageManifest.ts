@@ -1,3 +1,4 @@
+import { executionSchema, validateExecution } from '../../../../packages/plugin-sdk/src/execution';
 import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { pluginAiTasksSchema, validatePluginAiTasks } from '../../../../packages/plugin-sdk/src/ai';
 import { memberSubscriptionSchema, validateMemberSubscriptions } from '../../../../packages/plugin-sdk/src/member-subscriptions';
@@ -336,7 +337,7 @@ export const pluginPackageManifestSchema = z.object({
   name: z.string().min(1).max(120),
   author: pluginAuthorSchema.optional(),
   description: z.string().min(1).max(1000),
-  kind: z.literal('managed_group'),
+  kind: z.enum(['managed_group', 'bot']),
   version: semverSchema,
   coreApiRange: semverRangeSchema,
   entrypoint: pluginEntrypointSchema,
@@ -366,6 +367,7 @@ export const pluginPackageManifestSchema = z.object({
   workflowActions: z.array(workflowActionDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).optional(),
   integrations: z.array(pluginIntegrationSchema).optional(),
+  execution: executionSchema.optional(),
   crewCollection: z.boolean().optional(),
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
@@ -383,6 +385,7 @@ export const pluginPackageManifestSchema = z.object({
     internalConfigPaths: []
   })
 }).superRefine((manifest, ctx) => {
+  try { validateExecution(manifest); } catch (error) { ctx.addIssue({ code: 'custom', path: ['execution'], message: String(error) }); }
   if (manifest.operationCatalogVersion === 1) {
     if (new Set(manifest.commands.map(command => command.trim().toLowerCase())).size !== manifest.commands.length) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['commands'], message: 'Operation command routes must be unique.' });
@@ -447,7 +450,7 @@ export const pluginPackageManifestSchema = z.object({
     }
   }
   if (
-    manifest.commands.length === 0 &&
+    !manifest.execution && manifest.commands.length === 0 &&
     manifest.eventSubscriptions.length === 0 &&
     manifest.services.length === 0 &&
     manifest.externalActions.length === 0 && manifest.consoleOperations.length === 0
@@ -630,6 +633,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
   return {
     pluginId: packageManifest.pluginId,
     kind: packageManifest.kind,
+    execution: packageManifest.execution,
     version: packageManifest.version,
     coreApiRange: packageManifest.coreApiRange,
     messageNamespace: packageManifest.messageNamespace,
@@ -731,6 +735,7 @@ export function assertRuntimeManifestMatchesPackage(
   if (runtimeManifest.name !== undefined) compareField('name', runtimeManifest.name, packageManifest.name);
   if (runtimeManifest.author !== undefined) compareJson('author', runtimeManifest.author, packageManifest.author ?? null);
   compareField('version', runtimeManifest.version, packageManifest.version);
+  compareJson('execution', runtimeManifest.execution, packageManifest.execution);
   compareField('kind', runtimeManifest.kind, packageManifest.kind);
   compareField('messageNamespace', runtimeManifest.messageNamespace, packageManifest.messageNamespace);
   if (runtimeManifest.defaultMessages) {

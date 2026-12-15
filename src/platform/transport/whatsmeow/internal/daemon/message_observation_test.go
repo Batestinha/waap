@@ -50,6 +50,10 @@ func TestPrimaryPhoneObservationRequiresLiveOwnPrimaryGroupEnvelope(t *testing.T
 	check(false, messageObservationLive, messageDecodeComplete)
 	event.Info.IsFromMe = true
 	event.Info.Chat = own.ToNonAD()
+	check(true, messageObservationLive, messageDecodeComplete)
+	check(false, messageObservationOutbound, messageDecodeComplete)
+	check(false, messageObservationHistory, messageDecodeComplete)
+	event.Info.Chat = types.NewJID("other", types.HiddenUserServer)
 	check(false, messageObservationLive, messageDecodeComplete)
 }
 
