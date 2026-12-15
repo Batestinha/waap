@@ -45,7 +45,7 @@
 [data-skin="adwaita"] .operator-content:has(.conversation-workspace) { padding: 0; }
 [data-skin="adwaita"] .operator-shell [data-ui="adwaita-headerbar"] { flex-shrink: 0; }
 [data-skin="adwaita"] .operator-shell .top-context-workspace { display: none; }
-[data-skin="adwaita"] .operator-shell h1.top-context-title { margin: 0; font: inherit; }
+[data-skin="adwaita"] .operator-shell h1.top-context-title { margin: 0; font: inherit; font-size: inherit !important; }
 [data-skin="adwaita"] .operator-shell .operator-context-switcher { border-radius: 6px; }
 [data-skin="adwaita"] .operator-header-tools:empty,
 [data-skin="adwaita"] .operator-page-actions:empty { display: none; }
@@ -99,14 +99,14 @@
   background: var(--adw-card);
   box-shadow: var(--adw-card-shadow);
 }
-[data-skin="adwaita"] .operator-content :is(.m-list, .plugin-inventory, .attention-tasks, .activity-feed) > * + * {
-  border-top: 1px solid var(--m-divider);
-}
 [data-skin="adwaita"] .operator-content :is(.m-row, .plugin-inventory > li, .attention-task, .activity-event) {
   background: transparent;
   border-radius: 0;
   border: 0;
   box-shadow: none;
+}
+[data-skin="adwaita"] .operator-content :is(.m-list, .plugin-inventory, .attention-tasks, .activity-feed) > * + * {
+  border-block-start: 1px solid var(--m-divider);
 }
 [data-skin="adwaita"] .operator-content :is(.m-row-button, .plugin-inventory > li):hover { background: var(--m-hover); }
 [data-skin="adwaita"] .operator-content .m-row.selected { background: var(--m-selected); }
