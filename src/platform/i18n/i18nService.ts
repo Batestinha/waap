@@ -15,7 +15,7 @@ import { installedPluginLanguageCatalogs } from './pluginLanguageCatalogs';
 import { configuredMessagesSchema, type ConfiguredMessages } from '../../../packages/plugin-sdk/src/configuration';
 import { MessageCatalogService, SAVED_MESSAGE_CATALOG_PREFIX, messageCatalogSettingPrefix, messageCatalogSettingKey, savedMessageCatalogSchema, type MessageCatalogSeeds } from './messageCatalogs';
 import type { PluginManifest } from '../../../packages/plugin-sdk/src/manifest';
-import { languageCatalogsSha256, languagePackRefreshConflictsSchema, languagePackSourceProvenanceSchema, mergeLanguagePackCatalogs, type LanguageCatalogSourceProvider, type LanguagePackRefreshConflict } from './languagePackRefresh';
+import { languageCatalogsSha256, languagePackRefreshConflictsSchema, languagePackSourceProvenanceSchema, mergeLanguagePackCatalogs, refreshCopiedSpellings, type LanguageCatalogSourceProvider, type LanguagePackRefreshConflict } from './languagePackRefresh';
 import { Prisma, type PrismaClient, type LanguagePackInstallation } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
 import { PrismaAuditLogger } from '../audit/auditLog';
@@ -1031,9 +1031,14 @@ export class I18nService {
     if (!alreadyRefreshed(pack)) {
       try {
         // Fence edits made while the source was read; never overwrite a concurrent custom edit.
-        await this.requireDb().languagePackInstallation.update({
-          where: { id: pack.id, whatsAppAccountId: pack.whatsAppAccountId, updatedAt: pack.updatedAt }, data
-        });
+        const db = this.requireDb();
+        const update = { where: { id: pack.id, whatsAppAccountId: pack.whatsAppAccountId, updatedAt: pack.updatedAt }, data };
+        if (pack.scopeKind === 'SCOPE' && pack.enabled && pack.sourceCatalogsJson) {
+          await db.$transaction(async tx => {
+            await tx.languagePackInstallation.update(update);
+            await refreshCopiedSpellings(tx, pack, merged.catalogs);
+          });
+        } else await db.languagePackInstallation.update(update);
       } catch (error) {
         if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2025') throw error;
         const current = await this.requireDb().languagePackInstallation.findFirst({
