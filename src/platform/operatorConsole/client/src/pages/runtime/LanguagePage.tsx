@@ -1,12 +1,13 @@
 import type { ReactElement } from 'react';
-import { Alert, Button, Checkbox, Form, Input, Select, Space } from '@m3/ui';
+import { Alert, Button, Checkbox, Drawer, Form, Input, Select, SkinLabel, Space, Switch } from '@m3/ui';
 import { FileCog, PackageCheck, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
+import { ResourceView } from '../../components/ResourceView';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { EmptyState, EntityRow, RowIcon, Section, SettingRow, SettingsSection, StatusLabel, TechnicalDetails } from '../../components/modern';
+import { EmptyState, EntityRow, RowIcon, Section, SettingRow, SettingsSection, TechnicalDetails } from '../../components/modern';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import { withQueryParams } from '../../api/client';
 
@@ -35,17 +36,39 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
       <AsyncBoundary state={panel}>
         {(data) => mode === 'tools'
           ? <div className="m-page m-page-narrow language-page">
-              <GeneratePackSection account={props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === runtimeBindingId)?.label ?? 'selected account'} runAction={actions.runAction} />
-              <SourcePacksSection data={data} runAction={actions.runAction} />
               <InstalledPacksSection data={data} runAction={actions.runAction} />
+              <SourcePacksSection data={data} runAction={actions.runAction} />
+              <details className="language-pack-options">
+                <summary><SkinLabel>Create a language pack</SkinLabel></summary>
+                <GeneratePackSection account={props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === runtimeBindingId)?.label ?? 'selected account'} runAction={actions.runAction} />
+              </details>
             </div>
           : <div className="m-page m-page-narrow language-page">
               <DefaultLanguageSection data={data} runAction={actions.runAction} />
             </div>}
       </AsyncBoundary>
-      <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
+      {mode === 'tools' ? <LanguageResult result={actions.result} onClose={() => actions.setResult(null)} />
+        : <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />}
     </>
   );
+}
+
+function LanguageResult(props: { result: unknown; onClose: () => void }): ReactElement {
+  const result = asRecord(props.result);
+  const counts = asRecord(asRecord(result.summary).counts);
+  const missing = Number(counts.missingTranslations ?? 0);
+  const stale = Number(counts.staleTranslations ?? 0);
+  const coverage = typeof counts.missingTranslations === 'number';
+  return <Drawer open={props.result !== null} onClose={props.onClose} title={coverage ? 'Translation coverage' : 'Language pack result'} width={640}>
+    {coverage ? <>
+      {missing || stale ? <Alert type="warning" showIcon message="Translations need attention"
+        description={[missing ? `${missing} missing` : null, stale ? `${stale} outdated` : null].filter(Boolean).join(' · ')} />
+        : <Alert type="success" showIcon message="No missing or outdated translations found" />}
+      <details className="language-pack-options"><summary><SkinLabel>Check details</SkinLabel></summary>
+        <ResourceView value={props.result} />
+      </details>
+    </> : <ResourceView value={props.result} />}
+  </Drawer>;
 }
 
 function localeLabel(data: JsonRecord, locale: string): string {
@@ -116,7 +139,7 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
   });
   return (
     <Section
-      title="Installed languages"
+      title="Installed languages" flush
       description="Language packs installed for the selected account."
     >
       {packs.length ? <div className="m-list">
@@ -128,14 +151,20 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
           return <div key={stringValue(pack.id, stringValue(pack.locale))}><EntityRow
             leading={<RowIcon tone={enabled ? 'neutral' : 'warning'}><PackageCheck size={18} /></RowIcon>}
             title={stringValue(pack.displayName, stringValue(pack.locale))}
-            subtitle={[stringValue(pack.locale), stringValue(pack.version) ? `version ${stringValue(pack.version)}` : '', stringValue(pack.scopeKind, 'GLOBAL') === 'GLOBAL' ? 'account-wide' : 'Bot Profile ' + stringValue(pack.scopeId),
-              Number(pack.refreshConflictCount) ? `${stringValue(pack.refreshConflictCount)} conflicts to review` : ''].filter(Boolean).join(' · ')}
-            meta={<StatusLabel tone={enabled ? 'ok' : 'neutral'}>{enabled ? 'On' : 'Off'}</StatusLabel>}
-            trailing={<Space size={4} wrap>
-              <Button size="small" onClick={() => void run(enabled ? 'language.disable' : 'language.enable', pack, enabled ? 'Language turned off.' : 'Language turned on.')}>{enabled ? 'Turn off' : 'Turn on'}</Button>
-              <Button size="small" danger icon={<Trash2 size={14} />} aria-label="Delete language pack" onClick={() => void run('language.uninstall', pack, 'Language pack deleted.')} />
-            </Space>}
+            subtitle={Number(pack.refreshConflictCount) ? `${stringValue(pack.refreshConflictCount)} wording conflicts to review`
+              : enabled ? undefined : 'Turned off'}
+            tone={Number(pack.refreshConflictCount) ? 'warning' : undefined}
+            trailing={<Switch aria-label={`Use ${stringValue(pack.displayName, stringValue(pack.locale))}`} checked={enabled}
+              onChange={next => void run(next ? 'language.enable' : 'language.disable', pack, next ? 'Language turned on.' : 'Language turned off.')} />}
           />
+            <details className="language-pack-options"><summary><SkinLabel>Pack options</SkinLabel></summary>
+              <TechnicalDetails items={[
+                { label: 'Locale', value: stringValue(pack.locale) },
+                { label: 'Version', value: stringValue(pack.version) },
+                { label: 'Applies to', value: stringValue(pack.scopeKind, 'GLOBAL') === 'GLOBAL' ? 'Whole account' : 'Bot Profile ' + stringValue(pack.scopeId) }
+              ]} />
+              <Button size="small" danger icon={<Trash2 size={14} />} onClick={() => void run('language.uninstall', pack, 'Language pack deleted.')}><SkinLabel>Delete pack</SkinLabel></Button>
+            </details>
             {revisions.length > 0 && <details><summary>Translation revisions</summary>
               {revisions.map(revision => <div key={stringValue(revision.id)}>
                 <strong>{stringValue(revision.state)}</strong> · {asArray(revision.changedKeysJson).length} changed keys
@@ -160,22 +189,35 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
 function SourcePacksSection(props: { data: JsonRecord; runAction: RunAction }): ReactElement {
   const packs = asArray(props.data.sourcePacks).map(asRecord);
   return (
-    <Section title="Packs ready to install" description="Packs found in the bot's language pack folder.">
+    <Section title="Packs ready to install" flush>
       {packs.length ? <div className="m-list">
         {packs.map((pack) => {
           const valid = pack.valid !== false;
+          const locale = stringValue(pack.locale);
+          const installed = Number(pack.installedCount) > 0;
+          const install = () => props.runAction({ actionId: 'language.install', body: { sourcePath: stringValue(pack.sourcePath), scope: GLOBAL_SCOPE },
+            confirm: true, successMessage: 'Language pack installed.' });
           return <div key={stringValue(pack.sourcePath, stringValue(pack.packId))} className="language-source-row">
-            <EntityRow
-              leading={<RowIcon tone={valid ? 'neutral' : 'critical'}><FileCog size={18} /></RowIcon>}
-              title={stringValue(pack.displayName, stringValue(pack.locale))}
-              subtitle={[stringValue(pack.locale), stringValue(pack.version) ? `version ${stringValue(pack.version)}` : '', Number(pack.installedCount) ? `installed ${stringValue(pack.installedCount)}×` : 'not installed'].filter(Boolean).join(' · ')}
-              meta={valid ? null : <StatusLabel tone="critical">Has errors</StatusLabel>}
-              trailing={<Button size="small" disabled={!valid} onClick={() => void props.runAction({ actionId: 'language.install', body: { sourcePath: stringValue(pack.sourcePath), scope: GLOBAL_SCOPE }, confirm: true, successMessage: 'Language pack installed.' })}>Install</Button>}
-            />
-            <div className="language-source-technical"><TechnicalDetails items={[
-              { label: 'Pack ID', value: null, copy: stringValue(pack.packId) || undefined },
-              { label: 'File', value: null, copy: stringValue(pack.relativePath, stringValue(pack.sourcePath)) || undefined }
-            ]} /></div>
+            <EntityRow leading={<RowIcon tone={valid ? 'neutral' : 'critical'}><FileCog size={18} /></RowIcon>}
+              title={stringValue(pack.displayName, locale || stringValue(pack.directoryName, 'Unnamed pack'))}
+              subtitle={!valid ? stringValue(pack.error, 'This pack could not be read.') : installed ? 'Already installed' : undefined}
+              tone={valid ? undefined : 'critical'}
+              trailing={valid && !installed ? <Button size="small" onClick={() => void install()}><SkinLabel>Install</SkinLabel></Button> : undefined} />
+            <details className="language-pack-options"><summary><SkinLabel>Pack options</SkinLabel></summary>
+              <Space wrap>
+                {valid && installed ? <Button size="small" onClick={() => void install()}><SkinLabel>Install again</SkinLabel></Button> : null}
+                {valid && locale ? <Button size="small" onClick={() => void props.runAction({
+                  actionId: 'language.generate', body: { locale, outDir: stringValue(pack.relativePath), check: true, translate: false, install: false, scope: GLOBAL_SCOPE },
+                  refreshOnSuccess: false, successMessage: 'Coverage checked.'
+                })}><SkinLabel>Check coverage</SkinLabel></Button> : null}
+              </Space>
+              <TechnicalDetails items={[
+                { label: 'Locale', value: locale },
+                { label: 'Version', value: stringValue(pack.version) },
+                { label: 'Pack ID', value: null, copy: stringValue(pack.packId) || undefined },
+                { label: 'File', value: null, copy: stringValue(pack.relativePath, stringValue(pack.sourcePath)) || undefined }
+              ]} />
+            </details>
           </div>;
         })}
       </div> : <EmptyState compact icon={<FileCog size={22} />} title="No packs in the folder" description="Generated packs appear here before they are installed." />}

@@ -4134,3 +4134,8 @@ button.conversation-preview-message {
 .operator-preferences .m-setting-row { padding-block: 12px; }
 .operator-preferences .m-setting-control { min-width: 0; }
 [data-skin="breeze"] .operator-preferences .m-setting-row { padding-block: 8px; }
+
+.language-pack-options { min-width: 0; padding: 6px 12px 10px; }
+.language-pack-options summary { cursor: pointer; color: var(--m-text-soft); }
+.language-pack-options[open] summary { margin-bottom: 8px; }
+[data-skin="breeze"] .language-pack-options { padding-inline: 8px; }
