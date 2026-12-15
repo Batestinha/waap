@@ -14,32 +14,37 @@ if (out)
         fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
         const page = await browser.newPage(), errors = [], measurements = [];
-        async function windowOption(label) {
-            await page.click('[aria-label="Native UI window options"]');
-            await page.locator('::-p-aria(' + label + ')').click();
-        }
-        async function interactionMode(label) {
-            await page.locator('.whatsapp-web-mode-button').click();
-            // The portal is replaced while the floating toolbar settles after a resize. Hit-test and click the same row.
-            await page.waitForFunction(label => {
-                const menu = '[data-ui=dropdown-item][role="menuitem"]';
-                const item = [...document.querySelectorAll(menu)].find(item => item.getClientRects().length
-                    && item.querySelector('.whatsapp-web-mode-menu-item strong')?.textContent === label);
-                if (!item || item.getAttribute('aria-disabled') === 'true') return false;
-                const bounds = item.getBoundingClientRect();
-                const target = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-                if (!item.contains(target)) return false;
-                item.click();
-                return true;
-            }, { timeout: 15_000 }, label).catch(async error => {
-                const state = await page.evaluate(() => ({ viewport: [innerWidth, innerHeight],
-                    triggers: [...document.querySelectorAll('.whatsapp-web-mode-button')]
-                        .filter(button => button.getClientRects().length).map(button => button.getAttribute('aria-label')),
-                    options: [...document.querySelectorAll('[data-ui=dropdown-item] .whatsapp-web-mode-menu-item strong')]
-                        .filter(option => option.getClientRects().length).map(option => option.textContent) }));
-                throw new Error(`Could not select ${label} in workspace: ${JSON.stringify(state)}`, { cause: error });
+        async function chooseViewerOption(trigger, label, mode = false) {
+            // At the phone breakpoint the menu trigger and its portal are replaced by a sheet.
+            // Wait for the current responsive control and click only a visible, unobstructed choice.
+            await page.waitForFunction(({ trigger, label, mode }) => {
+                const hit = el => {
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+                };
+                const button = document.querySelector(trigger);
+                if (!(button instanceof HTMLButtonElement) || button.disabled) return false;
+                const sheet = matchMedia('(max-width: 599px)').matches;
+                if ((button.getAttribute('aria-haspopup') === 'dialog') !== sheet) return false;
+                const items = [...document.querySelectorAll('[data-ui=dropdown-item][role=menuitem]')];
+                const item = items.find(el => {
+                    const text = mode ? el.querySelector('.whatsapp-web-mode-menu-item strong')?.textContent : el.textContent;
+                    return text?.trim() === label && !el.matches(':disabled,[aria-disabled=true]') && hit(el);
+                });
+                if (item) { item.click(); return true; }
+                if (button.getAttribute('aria-expanded') !== 'true' && hit(button)) button.click();
+                return false;
+            }, { timeout: 15_000 }, { trigger, label, mode }).catch(async error => {
+                const state = await page.evaluate(trigger => ({ width: innerWidth, height: innerHeight,
+                    expanded: document.querySelector(trigger)?.getAttribute('aria-expanded'),
+                    layout: document.querySelector('.whatsapp-web-floating')?.className,
+                    options: [...document.querySelectorAll('[role=menuitem]')].filter(el => el.getClientRects().length).map(el => el.textContent)
+                }), trigger);
+                throw new Error(`Could not select ${label}: ${JSON.stringify(state)}`, { cause: error });
             });
         }
+        const windowOption = label => chooseViewerOption('[aria-label="Native UI window options"]', label);
+        const interactionMode = label => chooseViewerOption('.whatsapp-web-mode-button', label, true);
 
         const workspaceLinks = '.workspace-navigation a';
         const workspaceLabels = () => page.$$eval(workspaceLinks, links => links.map(link => link.textContent.trim()));
