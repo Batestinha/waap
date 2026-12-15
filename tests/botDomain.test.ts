@@ -15,7 +15,7 @@ import { UnitResolver } from '../src/platform/governance/units/unitResolver';
 import { selectedVoice } from '../src/platform/nlAssistant/namedVoices';
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
-const message: NormalizedMessage = { id: 'm1', chatId: 'private@c.us', senderWid: 'private@c.us', timestamp: new Date(),
+const message: NormalizedMessage = { id: 'm1', chatId: 'private@c.us', authorWid: 'private@c.us', senderWid: 'private@c.us', timestamp: new Date(),
   fromMe: true, fromPrimaryPhone: true, body: '/note test', context: 'private', type: 'chat', hasMedia: false, links: [], mentions: [] };
 
 it('validates matching SDK and package declarations for the four examples', () => {
