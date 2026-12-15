@@ -2736,15 +2736,14 @@ dt {
 .plugin-store-identity { display:flex; align-items:center; gap:14px; }
 .plugin-store-icon { position:relative; display:grid; place-items:center; width:52px; height:52px; flex-shrink:0; border-radius:var(--m-r-12); background:var(--m-accent-soft); color:var(--m-accent); overflow:hidden; }
 .plugin-store-icon img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-.plugin-store-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-bottom:20px; }
-
 .plugin-management { container: plugin-management / inline-size; }
-.plugin-management .plugin-store-toolbar {
+.plugin-store-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(150px, 20%) auto auto;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  margin-bottom: 12px;
 }
+.plugin-store-toolbar > [data-ui="list-search"] { min-width: 0; }
 .plugin-inventory { padding: 0; margin: 0; list-style: none; font-size: 13px; color: var(--m-text-soft); }
 /* USER 12-14: a segmented list, not a table: facts flow under the name instead of lining up in columns. */
 .plugin-inventory > li {
@@ -2792,7 +2791,6 @@ dt {
   .inventory-actions { grid-row: 1; }
 }
 @container plugin-management (max-width: 540px) {
-  .plugin-management .plugin-store-toolbar { grid-template-columns: minmax(0, 1fr) auto auto; }
   .inventory-facts { font-size: 12px; gap: 0 12px; }
 }
 .plugin-store-description { flex:1; min-height:44px; }
@@ -4352,12 +4350,6 @@ button.conversation-preview-message {
 [data-ui="list-detail"][data-has-detail] > [data-list-pane="list"] { padding-inline: 8px; }
 [data-ui="list-detail"][data-has-detail] > .m-split-rail { padding-inline: 0; }
 [data-skin="m3"] [data-ui="list-detail"] > .m-split-rail { border-inline-end: 0; }
-.plugin-directory-workspace[data-has-detail] .plugin-store-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.plugin-directory-workspace[data-has-detail] .plugin-store-toolbar > [data-ui="list-search"] { flex: 1 1 100%; }
 .plugin-directory-workspace[data-has-detail] > [data-list-pane="detail"],
 .account-directory-workspace[data-has-detail] > [data-list-pane="detail"] { padding-inline-start: 12px; }
 .plugin-compact-directory { display: grid; gap: 2px; min-width: 0; }
