@@ -154,9 +154,13 @@ function ControlField(props: {
   const helpText = descriptor.ui.helpText?.trim();
   const tooltip = helpText && !help.includes(helpText) ? helpText : undefined;
 
+  const inline = inlineControl(props.control);
+  const stackPreference = !inline || descriptor.schema.type === 'array' || descriptor.ui.widget === 'tags'
+    || Boolean(descriptor.ui.templateDialect || descriptor.ui.textSurface);
   const feedback = saveError || (saving ? 'Saving…' : saved && !dirty ? 'Saved' : undefined);
   const editor = <div
         data-operator-editor
+        className={props.preferenceRow ? "schema-preference-editor" : undefined}
         role={props.preferenceRow ? "group" : undefined}
         aria-label={props.preferenceRow ? descriptor.label : undefined}
         onFocusCapture={() => setFocused(true)}
@@ -169,12 +173,12 @@ function ControlField(props: {
       >
         <TemplateMentionScopeContext.Provider value={{ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId,
           pluginId: descriptor.storage.kind === 'plugin-scope-config' ? descriptor.storage.pluginId : undefined }}>
-          {renderControlInput({ control: props.control, draft, disabled, setDraft, save })}
+          {renderControlInput({ control: props.control, draft, disabled, setDraft, save, compact: props.preferenceRow === true && !stackPreference })}
         </TemplateMentionScopeContext.Provider>
       </div>;
   if (props.preferenceRow) {
     return <SettingRow label={<SkinLabel>{descriptor.label}</SkinLabel>}
-      help={[help, tooltip].filter(Boolean).join(' ')} stacked={!inlineControl(props.control)}>
+      help={[help, tooltip].filter(Boolean).join(' ')} stacked={stackPreference}>
       {editor}
       {feedback ? <Typography.Text type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : 'status'}>{feedback}</Typography.Text> : null}
     </SettingRow>;
@@ -183,7 +187,7 @@ function ControlField(props: {
     <Form.Item
       colon={false}
       label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
-      className={`schema-form-item${inlineControl(props.control) ? ' schema-form-item-inline' : ''}`}
+      className={`schema-form-item${inline ? ' schema-form-item-inline' : ''}`}
       validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
       help={feedback}
       {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
@@ -209,6 +213,7 @@ function renderControlInput(input: {
   disabled: boolean;
   setDraft: (value: unknown) => void;
   save: (value?: unknown) => Promise<void>;
+  compact: boolean;
 }): ReactElement {
   const descriptor = input.control.descriptor;
   if (descriptor.ui.widget === 'localized-text' && isLocalizedText(input.draft)) {
@@ -235,6 +240,7 @@ function renderControlInput(input: {
       disabled={Boolean(input.disabled)}
       redacted={input.control.redacted}
       stringOptions={input.control.dynamicOptions}
+      compact={input.compact}
       onChange={input.setDraft}
       onCommit={(value) => void input.save(value)}
     />
@@ -267,6 +273,7 @@ export function SchemaValueInput(props: {
   stringOptions?: ControlValueOption[] | undefined;
   stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
   path?: string[] | undefined;
+  compact?: boolean | undefined;
   onChange: (value: unknown) => void;
   onCommit: (value: unknown) => void;
 }): ReactElement {
@@ -377,6 +384,7 @@ export function SchemaValueInput(props: {
   if (props.schema.type === 'number' || props.ui?.widget === 'number' || props.ui?.widget === 'port' || props.ui?.widget === 'duration') {
     return (
       <InputNumber
+        style={props.compact ? { width: 'min(100%, 14rem)' } : undefined}
         disabled={Boolean(props.disabled)}
         value={typeof props.value === 'number' ? props.value : Number(props.value)}
         onChange={(value) => props.onChange(value)}
@@ -418,6 +426,7 @@ export function SchemaValueInput(props: {
   }
   return (
     <Input
+      style={props.compact ? { width: 'min(100%, 24rem)' } : undefined}
       disabled={Boolean(props.disabled)}
       value={String(props.value ?? '')}
       onChange={(event) => props.onChange(event.target.value)}

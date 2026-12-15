@@ -4132,7 +4132,7 @@ button.conversation-preview-message {
 [data-skin="breeze"] .activity-event { border-radius: 0; background: var(--m-surface); border-bottom: 1px solid var(--m-divider); padding: 8px; }
 
 .operator-preferences .m-setting-row { padding-block: 12px; }
-.operator-preferences .m-setting-control { min-width: 0; }
+.schema-preference-editor { width: 100%; min-width: 0; }
 [data-skin="breeze"] .operator-preferences .m-setting-row { padding-block: 8px; }
 
 .language-pack-options { min-width: 0; padding: 6px 12px 10px; }
