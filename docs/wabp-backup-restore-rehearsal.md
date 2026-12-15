@@ -69,6 +69,7 @@ authority.
 Run from a clean checkout so the built image and report map to one commit:
 
 ```bash
+npm run test:fixtures
 npm run rehearsal:backup-restore
 ```
 

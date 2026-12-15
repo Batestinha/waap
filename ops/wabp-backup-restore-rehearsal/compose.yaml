@@ -98,7 +98,7 @@ services:
 
   migrate:
     <<: *app-tool
-    command: ["npm", "run", "prisma:migrate"]
+    command: ["sh", "/rehearsal/migrate.sh"]
 
   fixture-writer:
     <<: *app-tool
