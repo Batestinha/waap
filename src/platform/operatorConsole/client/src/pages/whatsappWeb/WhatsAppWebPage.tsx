@@ -86,7 +86,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
           : status.identityStatus === 'matched' ? <StatusLabel tone="ok">Signed in as this account</StatusLabel> : <StatusLabel tone="neutral">Not checked yet</StatusLabel>;
         const running = status.running === true;
         const toolbar = <div className="whatsapp-web-workspace-toolbar">
-          <span className="whatsapp-web-workspace-label" title={props.label}>{props.label}</span>
+          {(props.linkedOnly || props.toolbarHost !== undefined) && <span className="whatsapp-web-workspace-label" title={props.label}>{props.label}</span>}
           <div className="whatsapp-web-workspace-controls" ref={setToolbarTarget} />
           <Popover trigger="click" placement="bottomRight" title="Native UI" content={<div className="whatsapp-web-session-info">
             {identity}
@@ -114,7 +114,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             : <div className="native-ui-chooser">
                 <div>
                   <h2>Choose a screen</h2>
-                  <p>{props.label}</p>
+                  <p className="native-ui-account">{props.label}</p>
                   <OpenNativeUi status={status} handoff={Boolean(props.handoff)} onOpen={setOpenAt} />
                   <p>{openElsewhere(status, props.whatsAppSessionId, running)}</p>
                 </div>

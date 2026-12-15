@@ -253,6 +253,12 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
   const requestedPage = pages.find(page => page.id === requested)
     ?? pages.find(page => page.sections.some(section => section.id === requested || section.title === requested));
   const activeTab = tabItems.find(item => item.key === requestedPage?.id)?.key ?? tabItems[0]?.key ?? '';
+  const selectTab = (key: string) => {
+    const next = new URLSearchParams(settingsParams);
+    next.set('section', key);
+    next.delete('text');
+    setSettingsParams(next, { replace: true });
+  };
   const searchControl = <Select showSearch aria-label="Search plugin settings" placeholder="Find a setting or message…" className="full-width plugin-config-search" suffixIcon={<Search size={15} />}
         searchValue={search} onSearch={setSearch} value={undefined} filterOption={false}
         options={search.trim() ? results.filter(row => row.search.toLowerCase().includes(search.toLowerCase())).slice(0, 50) : []}
@@ -266,11 +272,13 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
   return <ConfiguredTextContext.Provider value={{ config, controls: props.controls, communityLocale: props.communityLocale,
     target: settingsParams.get('text') ?? '', replyPreviews: props.profileReplies, drafts: textDrafts.current, save: saveBuilderConfig, textVariableSets: props.textVariableSets }}>
     <Space direction="vertical" size="middle" className="full-width plugin-config-editor">
-      {!props.profileReplies && (props.desktopChrome && searchSlot ? createPortal(searchControl, searchSlot) : searchControl)}
+      {!props.profileReplies && (phone ? <details className="plugin-search-disclosure"><summary>Search all settings</summary>{searchControl}</details>
+        : props.desktopChrome && searchSlot ? createPortal(searchControl, searchSlot) : searchControl)}
       <PluginRelatedActions actions={relatedActions} scopeId={props.scopeId} runAction={props.runAction} />
-      {tabItems.length > 1 ? <Tabs className="plugin-config-tabs" tabPosition={phone ? 'top' : 'left'} items={tabItems} activeKey={activeTab} onChange={key => {
-        const next = new URLSearchParams(settingsParams); next.set('section', key); next.delete('text'); setSettingsParams(next, { replace: true });
-      }} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
+      {phone && tabItems.length > 1 && <Select<string> className="full-width" aria-label="Settings section" value={activeTab}
+        options={tabItems.map(item => ({ value: item.key, label: item.label }))} onChange={selectTab} />}
+      {tabItems.length > 1 ? <Tabs className={phone ? 'plugin-config-tabs compact-section' : 'plugin-config-tabs'}
+        tabPosition={phone ? 'top' : 'left'} items={tabItems} activeKey={activeTab} onChange={selectTab} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
     </Space>
   </ConfiguredTextContext.Provider>;
 }

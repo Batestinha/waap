@@ -4,7 +4,7 @@ import { ProfilePicker } from '../../components/ProfilePicker';
 import { PluginToolsPicker } from '../plugins/ContextualTools';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { Alert, Button, Modal, SkinLabel, Select, Space, Typography } from '@m3/ui';
-import { ChevronLeft, Package } from 'lucide-react';
+import { ChevronLeft, Package, Settings2 } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
@@ -14,7 +14,7 @@ import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { EmptyState, SettingRow } from '../../components/modern';
+import { EmptyState, SettingRow, useIsPhone } from '../../components/modern';
 import type { ControlValueResponse } from '../../types';
 import { PluginConfigEditor } from '../plugins/PluginConfigEditor';
 import { ProfilePluginToggle } from '../plugins/ProfilePluginToggle';
@@ -52,6 +52,7 @@ function ReadPluginSettings(props: RoutedPageProps) {
 function EditablePluginSettings(props: RoutedPageProps) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const phone = useIsPhone();
   const [contextOpen, setContextOpen] = useState(false);
   const requestedRuntime = params.get('runtimeBindingId') || '';
   const packagePages = props.manifest.modules.find(module => module.id === `plugin:${props.page.rendererOptions?.pluginId}`)?.pages ?? [];
@@ -102,6 +103,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
     ...(stringValue(section.page) ? { page: stringValue(section.page) } : {}) }));
   const scopeOptions = [...(allowAccountDefault ? [{ value: '', label: 'Bot defaults · all chats' }] : []),
     ...scopeRows.map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Bot Profile') }))];
+  const activeProfile = scopeOptions.find(option => option.value === scopeId)?.label;
   const isPlugin = Boolean(pluginId && pluginId !== CORE_PLUGIN_ID);
   if (isPlugin && ['package', 'info', 'health'].includes(requestedTab ?? '')) {
     return <Navigate replace to={withQueryParams(installedPluginsPath, {
@@ -122,13 +124,14 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const settings = <div className="m-page">
     {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
-      {selectedSettings.data && scopeId ? <SettingRow label="Use in this Bot Profile" help={instance?.enabled ? 'On: chats using this profile get this plugin.' : 'Off: the settings below are kept but not used.'}>
+      {selectedSettings.data && scopeId ? <div className="plugin-profile-toggle"><SettingRow label={activeProfile ? `Use in ${activeProfile}` : 'Use in this Bot Profile'}
+        help={phone ? undefined : instance?.enabled ? 'On: chats using this profile get this plugin.' : 'Off: the settings below are kept but not used.'}>
         <Space>
           <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId} pluginName={props.page.title}
             profileName={scopeOptions.find(option => option.value === scopeId)?.label ?? 'this profile'}
             active={instance?.enabled === true} runAction={lifecycle.runAction} />
         </Space>
-      </SettingRow> : null}
+      </SettingRow></div> : null}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor desktopChrome key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
         pluginId={pluginId} pluginName={props.page.title} profileReplies={profileReplies} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
@@ -138,9 +141,9 @@ function EditablePluginSettings(props: RoutedPageProps) {
   </div>;
   return <div className="m-page plugin-config-page">
     {(isPlugin || options.accountSetting !== true && runtimeBindingId) && <PageChrome actions={
-      <Button type="text" onClick={() => setContextOpen(true)}
+      <Button type="text" title={activeProfile} icon={<Settings2 size={16} />} onClick={() => setContextOpen(true)}
         aria-label={isPlugin ? 'Choose plugin or Bot Profile' : 'Choose a Bot Profile'}>
-        <SkinLabel>{isPlugin ? 'Choose scope' : 'Bot Profile'}</SkinLabel>
+        {!phone && <span className="plugin-scope-name">{activeProfile ?? <SkinLabel>{isPlugin ? 'Choose scope' : 'Bot Profile'}</SkinLabel>}</span>}
       </Button>
     } />}
     {contextOpen && <Modal title={isPlugin ? 'Plugin and Bot Profile' : 'Choose a Bot Profile'}

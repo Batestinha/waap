@@ -11,7 +11,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';
 import { asRecord, stringValue } from '../../components/value';
 import { PageSearch } from '../../components/PageSearch';
-import { EmptyState, EntityRow, RowIcon, StatusLabel, TechnicalDetails, Timeline, dayLabel, formatWhen, type Tone } from '../../components/modern';
+import { EmptyState, EntityRow, RowIcon, StatusLabel, TechnicalDetails, dayLabel, formatWhen, type Tone } from '../../components/modern';
 
 /** One audit row as `audit.recent` returns it (dates arrive as ISO strings). */
 export interface ActivityEvent {
@@ -215,17 +215,21 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
   const desktopBreeze = Boolean(useHeaderSlot('status'));
   const [selectedId, setSelectedId] = useState('');
   const desktop = Boolean(useHeaderSlot('search'));
-  const selected = desktop ? visible.find(row => row.id === selectedId) ?? visible[0] : undefined;
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [limit, setLimit] = useState(20);
+  useEffect(() => { setLimit(20); setDetailOpen(false); }, [view, query, actor, desktop]);
+  const chosen = visible.find(row => row.id === selectedId);
+  const selected = desktop ? chosen ?? visible[0] : undefined;
   const groups = useMemo(() => {
     const byDay = new Map<string, ActivityEvent[]>();
-    for (const row of visible) {
+    for (const row of desktop ? visible : visible.slice(0, limit)) {
       const label = dayLabel(row.createdAt);
       const items = byDay.get(label) ?? [];
       items.push(row);
       byDay.set(label, items);
     }
     return [...byDay.entries()].map(([label, items]) => ({ label, items }));
-  }, [visible]);
+  }, [visible, desktop, limit]);
   const views: Array<{ value: View; label: string }> = [
     { value: 'console', label: 'Console changes' },
     { value: 'bot', label: 'Everything' },
@@ -242,6 +246,15 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
     { key: 'person', label: actor ? `Person · ${actor}` : 'Filter by person', onClick: () => setPersonOpen(true) },
     ...(query.trim() || actor ? [{ key: 'clear', label: 'Clear filters', onClick: clearFilters }] : []),
   ];
+  const directory = groups.map(group => <ListSection key={group.label} title={group.label}>
+    {group.items.map(row => <EntityRow key={row.id} title={eventTitle(row)}
+      leading={<RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>}
+      subtitle={`${activityActor(row).label} · ${formatWhen(row.createdAt)}`}
+      selected={row.id === selected?.id} onClick={() => {
+        setSelectedId(row.id);
+        if (!desktop) setDetailOpen(true);
+      }} />)}
+  </ListSection>);
   if (operationId && runtimeBindingId) return <div className="m-page m-page-narrow activity-page">
     <NativeOperationStatus key={`${runtimeBindingId}:${operationId}`} runtimeBindingId={runtimeBindingId} operationId={operationId} />
   </div>;
@@ -267,17 +280,18 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
     {rows === null ? <Skeleton active paragraph={{ rows: 8 }} />
       : error ? null
       : selected ? <ListDetail className="activity-browser" selected
-          list={groups.map(group => <ListSection key={group.label} title={group.label}>
-            {group.items.map(row => <EntityRow key={row.id} title={eventTitle(row)}
-              leading={<RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>}
-              subtitle={`${activityActor(row).label} · ${formatWhen(row.createdAt)}`}
-              selected={row.id === selected.id} onClick={() => setSelectedId(row.id)} />)}
-          </ListSection>)}
+          list={directory}
           detail={<ActivityEventCard key={selected.id} event={selected} />}
         />
-      : groups.length ? <Timeline groups={groups.map(group => ({ label: group.label,
-          items: group.items.map(row => <ActivityEventCard key={row.id} event={row} />),
-        }))} />
+      : groups.length ? <>
+          {directory}
+          {visible.length > limit && <Button onClick={() => setLimit(count => count + 20)}>
+            Show more events ({limit} of {visible.length})
+          </Button>}
+          {detailOpen && chosen && <Modal title="Activity" open footer={null} onCancel={() => setDetailOpen(false)}>
+            <ActivityEventCard key={chosen.id} event={chosen} />
+          </Modal>}
+        </>
       : query.trim() || actor ? <EmptyState title="No matching activity" action={<Button onClick={clearFilters}>Clear filters</Button>} />
       : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: Bot Profiles, plugins, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
     {rows?.length ? <PageStatus className="activity-footnote">

@@ -162,7 +162,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
   </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No people match these filters." />;
 
   const forAccount = data.bots.find(bot => bot.bindingId === (params.get('forAccount') ?? crew.bindingId));
-  const accountChoice = <Select<string> aria-label="Account for this conversation" value={forAccount?.bindingId ?? null}
+  const accountChoice = <Select<string> className="full-width" aria-label="Account for this conversation" value={forAccount?.bindingId ?? null}
     placeholder="Choose an account" options={data.bots.map(bot => ({ value: bot.bindingId, label: bot.name }))}
     onChange={id => updateQuery('forAccount', id)} />;
   const panel = selectedChat || selectedPerson ? <aside className="crew-chat-panel" aria-label="Selected chat">
@@ -188,7 +188,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
             <CrewChatBots key={selectedId} chatId={selectedId} displayName={selectedChat.chat.displayName} runtimeBindingId={crew.bindingId} profiles={profiles} onChanged={() => void load()} />
           </Space>
         : <CrewPersonProfiles key={selectedId} chatId={selectedId} runtimeBindingId={crew.bindingId} profiles={profiles} /> },
-      { key: 'language', label: 'Language', children: <Space direction="vertical">{accountChoice}
+      { key: 'language', label: 'Language', children: <Space className="full-width crew-language" direction="vertical">{accountChoice}
         {forAccount && <ConversationLanguage key={forAccount.bindingId + selectedId} runtimeBindingId={forAccount.bindingId}
           subjectKind={selectedPerson ? 'IDENTITY' : 'GROUP'} subjectId={selectedPerson?.identityId ?? selectedId}
           name={selectedPerson?.name ?? selectedChat!.chat.displayName} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />}</Space> },
