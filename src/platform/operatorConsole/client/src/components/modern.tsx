@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement, ReactNode, Ref } from 'react';
 import { useEffect, useState } from 'react';
 import { AdwaitaStatusPage, Badge, Button, Dropdown, Input, ListDetail, SkinLabel, Tooltip, Typography, useSkin } from '@m3/ui';
 import { ArrowLeft, ChevronDown, ChevronRight, Ellipsis, Search, SlidersHorizontal } from 'lucide-react';
@@ -61,6 +61,7 @@ export function Section(props: {
 }
 
 export function EntityRow(props: {
+  linkRef?: Ref<HTMLAnchorElement>;
   to?: string | undefined;
   leading?: ReactNode;
   title: ReactNode;
@@ -83,7 +84,7 @@ export function EntityRow(props: {
   </>;
   if (props.onClick || props.to) {
     return <div className={className}>
-      {props.to ? <Link to={props.to} className="m-row-main" data-roving-item aria-label={props.ariaLabel} aria-current={props.selected ? 'page' : undefined} data-workspace-directory-selection={props.selected || undefined}>{body}</Link> :
+      {props.to ? <Link ref={props.linkRef} to={props.to} className="m-row-main" data-roving-item aria-label={props.ariaLabel} aria-current={props.selected ? 'page' : undefined} data-workspace-directory-selection={props.selected || undefined}>{body}</Link> :
       <button type="button" className="m-row-main" data-roving-item onClick={props.onClick} aria-label={props.ariaLabel} aria-current={props.selected ? 'true' : undefined}>{body}</button>}
       {props.trailing ? <span className="m-row-trailing">{props.trailing}</span> : null}
     </div>;

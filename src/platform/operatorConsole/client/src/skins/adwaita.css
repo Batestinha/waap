@@ -85,7 +85,7 @@
 [data-skin="adwaita"] .account-menu-item { border-radius: 6px; }
 [data-skin="adwaita"] .account-menu-item:hover { background: var(--m-hover); }
 
-[data-skin="adwaita"] .operator-content .m-page:not(:has(.conversation-workspace)) { max-width: 760px; margin-inline: auto; }
+[data-skin="adwaita"] .operator-content .m-page:not(:has(.conversation-workspace, .account-directory-workspace[data-has-detail])) { max-width: 760px; margin-inline: auto; }
 [data-skin="adwaita"] .operator-content .m-section { border: 0; background: transparent; padding: 0; }
 [data-skin="adwaita"] .operator-content .m-section-header { padding-inline: 2px; }
 [data-skin="adwaita"] .operator-content .m-section-title { font-size: 15px; font-weight: 700; }
@@ -115,8 +115,6 @@
 [data-skin="adwaita"] .operator-content .m-row-trailing { margin-inline-end: 10px; }
 [data-skin="adwaita"] .operator-content .m-row-icon { border-radius: 50%; }
 [data-skin="adwaita"] .operator-content .archive-directory-page :is(.m-row, [data-ui="directory-heading"]) { position: static; }
-[data-skin="adwaita"] .operator-content .account-directory-workspace.focused-directory { display: block; }
-[data-skin="adwaita"] .operator-content .account-directory-workspace.focused-directory > [data-list-pane="list"] { display: none; }
 [data-skin="adwaita"] .operator-content .account-settings-workspace .m-detail-header { padding-inline: 0; border: 0; background: transparent; }
 [data-skin="adwaita"] .operator-content .m-panel-tabs { gap: 2px; border-radius: 8px; padding: 2px; background: var(--m-hover); flex-wrap: wrap; }
 [data-skin="adwaita"] .operator-content .m-panel-tabs [aria-pressed="true"] { background: var(--m-selected); color: var(--m-text); }

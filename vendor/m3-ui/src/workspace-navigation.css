@@ -235,8 +235,8 @@
   background: var(--ui-selected);
 }
 [data-workspace-desktop="window"] :is([aria-current="page"], [aria-selected="true"])[data-workspace-directory-selection] {
-  background: #3daee9;
-  color: white;
+  background: var(--ui-primary);
+  color: var(--ui-on-primary);
 }
 [data-workspace-desktop="window"] :is([aria-current="page"], [aria-selected="true"])[data-workspace-directory-selection] * {
   color: inherit;

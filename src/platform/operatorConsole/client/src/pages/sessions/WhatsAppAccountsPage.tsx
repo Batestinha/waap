@@ -1,4 +1,3 @@
-import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { ContextualTools } from '../plugins/ContextualTools';
 import { AccountTelephony } from '../dovecote/DovecotePage';
@@ -75,8 +74,6 @@ function usesWebViewer(tab: AccountTab | undefined, params: URLSearchParams): bo
 
 function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const context = useAccountContext();
-  const desktop = Boolean(useHeaderSlot('search'));
-  const { skin } = useSkin();
   const [params, setParams] = useSearchParams();
   const accountPage = context.settingsPage ?? props.page;
   const runtimePage = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'containerRuntime');
@@ -86,14 +83,13 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
     : tabParam === 'overview' ? undefined : tabParam || params.has('session') ? 'linked' : undefined;
   const scoped = ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
   const account = scoped ? context.selectedAccount : null;
-  const focusedAccount = (desktop && skin === 'm3' || skin === 'adwaita') && Boolean(account) && !params.has('connect');
   const back = () => setParams({});
   return <AsyncBoundary state={context.state}>
-    {() => <ListDetail className={`account-directory-workspace${focusedAccount ? ' focused-directory' : ''}`} selected={Boolean(account)}
+    {() => <ListDetail className="account-directory-workspace" selected={Boolean(account)}
       list={<>
         {scoped && !account ? <Alert type="warning" message="This account is unavailable." /> : null}
         <AccountLifecycle {...props} page={accountPage} accounts={context.accounts} selectedId={account?.id} compact={Boolean(account)}
-          showSearch={!focusedAccount} connect={params.get('connect')} onCloseConnect={back}
+          activeTab={tab} linkedDevice={tab === 'linked' ? (usesWebViewer(tab, params) ? 'web' : 'bot') : undefined} connect={params.get('connect')} onCloseConnect={back}
           onConnect={number => <Drawer title="Connect account" open onClose={back} destroyOnHidden>
             <LinkWhatsAppAccountForm key={number} initialNumber={number} onStarted={context.selectLinkSession} />
           </Drawer>} />

@@ -132,11 +132,12 @@ export const conversationTimelineStyles = `
 [data-skin="m3"] .archive-message-row.outgoing:not([data-run-first]) .archive-run-content > .message { border-start-end-radius: 4px; }
 [data-skin="m3"] .archive-message-row.outgoing:not([data-run-last]) .archive-run-content > .message { border-end-end-radius: 4px; }
 [data-skin="m3"] .archive-run-header { display: none; }
-[data-skin="m3"][data-archive-group] .archive-message-row[data-run-first]:not(.outgoing) .archive-run-header {
+[data-skin="m3"][data-archive-group] .archive-message-row[data-run-first] .archive-run-header {
   display: flex;
   padding-inline: 8px;
   margin-block-end: 3px;
 }
+[data-skin="m3"] .outgoing .archive-run-header { justify-content: flex-end; }
 [data-skin="m3"] .archive-run-header > time { display: none; }
 [data-skin="m3"] .archive-message-row[data-run-last] .archive-run-time { display: block; padding: 3px 8px 0; }
 [data-skin="m3"] .outgoing .archive-run-time { text-align: end; }

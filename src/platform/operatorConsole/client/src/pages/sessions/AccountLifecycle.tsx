@@ -3,7 +3,7 @@ import { PageSearch } from '../../components/PageSearch';
 import { PageActions } from '../../components/PageActions';
 import { Alert, Button, ListSearch, ListSection, Space, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
 import { Cable, ChevronRight, Monitor, Phone, Plus, Smartphone } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { accountNavigationParams } from '../../app/accountSelection';
 import { useOptionalPageData } from '../../app/hooks';
@@ -73,14 +73,28 @@ function numberStage(account: WhatsAppAccountGroup, inventory: NumberInventory |
   return { label: account.whatsAppAccountPhoneNumber ? 'External number' : 'Number pending', tone: 'neutral' };
 }
 
-function AccountDirectoryItem(props: { account: WhatsAppAccountGroup; path: string; selected?: boolean | undefined }) {
+function AccountDirectoryItem(props: {
+  account: WhatsAppAccountGroup;
+  path: string;
+  activeTab?: DeviceTab | undefined;
+  linkedDevice?: LinkedDevice | undefined;
+  selected?: boolean | undefined;
+}) {
   const { account, path } = props;
+  const link = useRef<HTMLAnchorElement>(null);
+  const wasSelected = useRef(props.selected);
+  useEffect(() => {
+    if (wasSelected.current && !props.selected && window.matchMedia('(width < 840px)').matches) {
+      link.current?.focus();
+    }
+    wasSelected.current = props.selected;
+  }, [props.selected]);
   const bot = botLinkStage(account);
   const number = account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber;
   const phone = number !== account.displayLabel ? number : null;
   return <EntityRow
-    selected={props.selected}
-    to={lifecycleDestination(path, account)}
+    linkRef={link} selected={props.selected}
+    to={lifecycleDestination(path, account, props.activeTab, props.linkedDevice)}
     title={account.displayLabel}
     leading={<AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={36} />}
     subtitle={[phone, `Bot · ${bot.label}`].filter(Boolean).join(' · ')}
@@ -112,7 +126,8 @@ function AccountConnections(props: {
 }
 
 export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshKey' | 'onAuthLost'> & {
-  accounts: WhatsAppAccountGroup[]; showSearch?: boolean; named?: boolean; compact?: boolean | undefined; selectedId?: string | undefined; connect?: string | null;
+  accounts: WhatsAppAccountGroup[]; activeTab?: DeviceTab | undefined; linkedDevice?: LinkedDevice | undefined;
+  named?: boolean; compact?: boolean | undefined; selectedId?: string | undefined; connect?: string | null;
   onConnect?: (number: string) => ReactNode; onCloseConnect?: () => void;
 }) {
   const { page, refreshKey, onAuthLost } = props;
@@ -132,7 +147,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
   const free = pool.filter(slot => slot.takesAccount).length;
   const selected = props.named ? props.accounts[0] : undefined;
   const directoryRows = (accounts: WhatsAppAccountGroup[]) => accounts.map(account =>
-    <AccountDirectoryItem key={account.id} account={account} path={page.path} selected={props.selectedId === account.id} />);
+    <AccountDirectoryItem key={account.id} account={account} path={page.path} activeTab={props.activeTab} linkedDevice={props.linkedDevice} selected={props.selectedId === account.id} />);
   const withRuntime = skin === 'breeze' ? visible.filter(account => account.runtimeCount > 0) : [];
   const withoutRuntime = skin === 'breeze' ? visible.filter(account => account.runtimeCount === 0) : [];
   return <>
@@ -140,7 +155,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
       run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
     {!props.named && statusBar && <PageStatus>{props.accounts.length} {props.accounts.length === 1 ? 'account' : 'accounts'}</PageStatus>}
     <Section flush title={props.named ? 'Connections' : desktop ? undefined : 'Accounts'}>
-      {!props.named && props.showSearch !== false && props.accounts.length > 1 ? desktop || skin === 'adwaita'
+      {!props.named && props.accounts.length > 1 ? desktop || skin === 'adwaita'
         ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} />
         : <ListSearch aria-label="Find an account" placeholder={skin === 'm3' ? 'Search in accounts' : 'Find an account by name or number'}
           value={query} onChange={event => setQuery(event.target.value)} /> : null}

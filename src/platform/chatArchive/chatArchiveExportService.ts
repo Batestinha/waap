@@ -2096,7 +2096,7 @@ function renderHtmlMessage(
   operatorForm = false
 ): string {
   if (message.reactionEvent) {
-    return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
+    return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId), locale);
   }
   if (message.objectStateEvent) {
     return renderObjectStateEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
@@ -2251,13 +2251,21 @@ function renderReply(message: ChatArchiveTranscriptMessage, hosted = false): str
   </${tag}>`;
 }
 
-function renderReactionEvent(message: ChatArchiveTranscriptMessage, avatarAssets: Map<string, string>, hosted = false): string {
+function renderReactionEvent(message: ChatArchiveTranscriptMessage, avatarAssets: Map<string, string>, hosted = false, locale?: ArchiveLocale): string {
   const event = message.reactionEvent;
   if (!event) {
     return '';
   }
   const targetText = event.target.text
     || (event.target.hasMedia ? `Attachment · ${event.target.typeLabel}` : event.target.typeLabel);
+  if (hosted) {
+    const action = locale === 'pt-PT' ? 'reagiu' : 'reacted';
+    const article = `<article class="message"><details>
+      <summary class="reaction-event-lead">${escapeHtml(event.emoji)} ${escapeHtml(event.reactor.name)} ${action}</summary>
+      ${renderEventTargetQuote(event.target, targetText, true)}
+    </details></article>`;
+    return renderBubbleRow('system', event.reactor, article, avatarAssets);
+  }
   const article = `<article class="message">
     <div class="reaction-event-lead">${escapeHtml(event.reactor.name)} reacted to:</div>
     ${renderEventTargetQuote(event.target, targetText, hosted)}

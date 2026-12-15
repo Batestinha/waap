@@ -4,9 +4,9 @@ import { loadComposerCapabilities, type ConversationCapabilities as Capability }
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Modal, Checkbox, Collapse, Dropdown, Form, Input, InputNumber, Popover, Segmented, Select, Space, Tag, Typography } from '@m3/ui';
-import { Mic, Square, Send, Upload, Paperclip, Smile, MoreHorizontal, X, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { Alert, App, Button, Card, Modal, Checkbox, Collapse, Form, Input, InputNumber, Popover, Segmented, Select, Space, Tag, Typography, useSkin } from '@m3/ui';
+import { Mic, Square, Send, Upload, Smile, Ellipsis, Reply, X, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from 'lucide-react';
 import type { TextAreaRef } from '@m3/ui';
 import { WhatsAppText, whatsAppPlainText } from '@topomare/archive-ui';
 import { applyComposerFormat, composerShortcut, type ComposerFormat } from './composerFormatting';
@@ -33,8 +33,9 @@ import { NativeActionsPanel } from './NativeActionsPanel';
 import { PluginComposerTool } from './PluginComposerTool';
 import type { ChatSurfaceComposerTool, ComposerDraft } from '../../../../chatSurfacesContract';
 
-export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;onAuthLost?:()=>void}):ReactElement {
+export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
   const {message} = App.useApp();
+  const { skin } = useSkin();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
   const [eventEnds,setEventEnds]=useState('');
@@ -258,49 +259,114 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const failureAlert = failure ? <Alert showIcon type="error" message={failure}
     action={retrySend && <Button loading={busy} disabled={recording || !capability?.canSend}
       onClick={() => void submit()}>Retry send</Button>} /> : null;
-  if(props.compact)return <Card className="message-composer compact-composer whatsapp-composer">
-    {capabilityAlert}
-    {failureAlert}
-    {capability&&!capability.canSend&&<Alert showIcon type="warning" message="This account cannot send to this conversation."/>}
-    {replyTo&&<div className="composer-reply"><div><strong>{replyContext?.author??'Reply'}</strong><span>{replyContext?.text!==undefined?<WhatsAppText inline links={false} text={replyContext.text}/>:messageOptions.find(item=>item.value===replyTo)?.label??'Selected message'}</span></div><Button type="text" aria-label="Cancel reply" icon={<X size={16}/>} onClick={()=>{setReplyTo(undefined);setReplyContext(null);}}/></div>}
-    {kind!=='text'&&<div className="composer-content-editor"><Tag closable onClose={()=>{setKind('text');setAttachment(null);setPackAttachments([]);}}>{LABELS[kind]}</Tag>
-      {packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}
-      {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={()=>fileInput.current?.click()}>Choose file</Button>)}
-      {kind === 'event' && availableTools.filter(tool => tool.placement === 'event').map(tool =>
-        <Button className="plugin-frame plugin-tool-button" key={identifyTool(tool)} onClick={() => setPluginToolKey(identifyTool(tool))}>
-          {tool.label}<PluginAttribution name={tool.pluginName} />
-        </Button>)}
-      {kind === 'poll' && pollTool && props.panelHost && <>
-        <Button className="plugin-frame plugin-tool-button" onClick={() => setManaged(true)}>
-          Managed poll<PluginAttribution name={pollTool.pluginName} />
-        </Button>
-        <Modal open={managed} title={pollTool.title} destroyOnHidden onCancel={() => setManaged(false)} footer={null}>
-          <InlinePanel host={props.panelHost} slot={pollTool} />
-        </Modal></>}
-      {kind==='poll'&&<><StringListInput value={options} onChange={setOptions} placeholder="Poll option"/><Checkbox checked={multipleAnswers} onChange={event=>setMultipleAnswers(event.target.checked)}>Allow multiple answers</Checkbox></>}
-      {kind==='event'&&<Space direction="vertical" className="full-width"><label>Starts ({Intl.DateTimeFormat().resolvedOptions().timeZone})<Input type="datetime-local" aria-label="Event start" value={eventStarts} onChange={event=>setEventStarts(event.target.value)}/></label><label>Ends (optional)<Input type="datetime-local" aria-label="Event end" value={eventEnds} onChange={event=>setEventEnds(event.target.value)}/></label><Input aria-label="Event location" placeholder="Location (optional)" value={eventLocation} onChange={event=>setEventLocation(event.target.value)}/><Input.TextArea aria-label="Event description" placeholder="Description (optional)" value={eventDescription} onChange={event=>setEventDescription(event.target.value)}/></Space>}
-      {kind==='location'&&<Space wrap><InputNumber aria-label="Latitude" placeholder="Latitude" min={-90} max={90} value={latitude} onChange={setLatitude}/><InputNumber aria-label="Longitude" placeholder="Longitude" min={-180} max={180} value={longitude} onChange={setLongitude}/></Space>}
-      {kind==='contacts'&&<Space wrap><Input aria-label="Contact name" placeholder="Contact name" value={cardName} onChange={event=>setCardName(event.target.value)}/><Input aria-label="Contact number" placeholder="Number" value={cardPhone} onChange={event=>setCardPhone(event.target.value)}/><Button disabled={!cardName.trim()||!cardPhone.replace(/\D/g,'')} onClick={()=>{setOptions(old=>[...old,`BEGIN:VCARD\nVERSION:3.0\nFN:${cardName.replace(/[\r\n;:\\]/g,' ')}\nTEL;TYPE=CELL:+${cardPhone.replace(/\D/g,'')}\nEND:VCARD`]);setCardName('');setCardPhone('');}}>Add contact</Button>{options.map((card,index)=><Tag closable key={index} onClose={()=>setOptions(old=>old.filter((_,i)=>i!==index))}>{card.split('\n').find(line=>line.startsWith('FN:'))?.slice(3)??'Contact'}</Tag>)}</Space>}
-    </div>}
-    <input hidden ref={fileInput} type="file" multiple={kind==='sticker-pack'} accept={fileAccept} capture={camera?'environment':undefined} onChange={event=>{const files=Array.from(event.target.files??[]);void (async()=>{for(const file of files.slice(0,kind==='sticker-pack'?Math.max(0,60-packAttachments.length):1))await upload(file);})();event.target.value='';}}/>
-    {pluginPanel}
-    <Modal title="Replace the current draft?" open={Boolean(pluginTool && replacement?.toolKey === pluginToolKey)}
-      okText="Replace draft" onCancel={() => setReplacement(null)}
-      onOk={() => { if (pluginTool && replacement?.toolKey === pluginToolKey) useDraft(replacement.draft); }}>
-      <p>The prepared draft will replace the text, reply and attachments in the message box.</p>
-    </Modal>
-    <div className="whatsapp-composer-bar">
-      <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()} attachments={{items:capability?.attachmentControls??[],choose:chooseAttachment,disabled:busy}}
-        plugins={availableTools.length ? {tools:availableTools.filter(tool => tool.placement !== 'event'),choose:tool => setPluginToolKey(identifyTool(tool))} : undefined}/>
-      <Popover open={picker} onOpenChange={setPicker} trigger="click" placement="topLeft" content={<div className="composer-picker"><Segmented value={pickerTab} onChange={setPickerTab} options={[{value:'emoji',label:'Emoji'},{value:'gif',label:'GIF'},{value:'stickers',label:'Stickers'}]}/>{pickerTab==='stickers'?<FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={favorite}/>:pickerTab==='gif'?<div className="composer-gif-upload"><p>Choose a GIF or short video.</p><Button onClick={()=>{chooseAttachment('media');setGif(true);setPicker(false);}}>Upload GIF or video</Button></div>:<div className="composer-emoji-grid">{['😀','😃','😄','😁','😂','🤣','😊','😍','🥰','😘','😎','🤔','😮','😢','😭','😡','👍','👎','👏','🙏','💪','❤️','🔥','🎉','✅','🤝','👀','🙌','🧗','🏔️','☀️','🌧️'].map(emoji=><button type="button" aria-label={`Insert ${emoji}`} key={emoji} onClick={()=>updateText(text+emoji)}>{emoji}</button>)}</div>}</div>}><Button type="text" aria-label="Emoji, GIFs and stickers" icon={<Smile size={22}/>}/></Popover>
-      <Input.TextArea ref={textArea} aria-label={kind==='poll'?'Poll question':kind==='sticker-pack'?'Sticker pack name':'Message'} placeholder={recording?'Recording…':kind==='poll'?'Ask a question':kind==='sticker'?'Sticker selected':kind==='sticker-pack'?'Sticker pack name':kind==='event'?'Event title':'Type a message'} autoSize={{minRows:1,maxRows:6}} disabled={busy||recording||kind==='sticker'||kind==='contacts'} value={text} onChange={event=>updateText(event.target.value)} onKeyDown={composerKeyDown} />
-      <Popover trigger="click" placement="topRight" content={<Space direction="vertical" style={{maxWidth:320}}>{formattable&&!recording?formatBar:null}{capability?.mentionOptions?.length?<><StringListInput value={mentions} options={capability.mentionOptions} mode="multiple" placeholder="Mention group members" onChange={setMentions}/><Checkbox checked={mentionAll} onChange={event=>setMentionAll(event.target.checked)}>Mention all</Checkbox></>:null}{kind==='media'&&attachment?.mimeType.startsWith('video/')?<Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox>:null}{kind==='media'&&/^(image|video)\//.test(attachment?.mimeType??'')?<Checkbox checked={viewOnce} onChange={event=>setViewOnce(event.target.checked)}>View once</Checkbox>:null}{delivery.slice(0,5).map(row=><span key={row.id}>{row.status}{row.lastError?` · ${row.lastError}`:''}</span>)}</Space>}><Button type="text" aria-label="Message options" icon={<MoreHorizontal size={20}/>}/></Popover>
-      {(recording||(!text.trim()&&kind==='text'&&typeof MediaRecorder!=='undefined'))?<Button type="text" danger={recording} aria-label={recording?'Stop recording':'Record voice message'} icon={recording?<Square size={21}/>:<Mic size={22}/>} disabled={busy} onClick={()=>void record()}/>:<Button type="primary" shape="circle" aria-label="Send" aria-keyshortcuts="Control+Enter" icon={<Send size={20}/>} loading={busy} disabled={sendDisabled} onClick={()=>void submit()}/>}
-    </div>
-  </Card>;
-  return <Card className={`message-composer${props.compact ? " compact-composer" : ""}`} title={props.compact ? undefined : `Message ${props.label ?? props.chatId}`}>
+  if (props.compact) {
+    const attachments = <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()} attachments={{items:capability?.attachmentControls??[],choose:chooseAttachment,disabled:busy}}
+        plugins={availableTools.length ? {tools:availableTools.filter(tool => tool.placement !== 'event'),choose:tool => setPluginToolKey(identifyTool(tool))} : undefined}/>;
+    const emoji = <Popover open={picker} onOpenChange={setPicker} trigger="click" placement="topLeft" content={
+      <div className="composer-picker">
+        <Segmented value={pickerTab} onChange={setPickerTab} options={[
+          { value: 'emoji', label: 'Emoji' }, { value: 'gif', label: 'GIF' }, { value: 'stickers', label: 'Stickers' }
+        ]}/>
+        {pickerTab === 'stickers' ? <FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={favorite}/>
+          : pickerTab === 'gif' ? <div className="composer-gif-upload">
+            <p>Choose a GIF or short video.</p>
+            <Button onClick={() => { chooseAttachment('media'); setGif(true); setPicker(false); }}>Upload GIF or video</Button>
+          </div>
+          : <div className="composer-emoji-grid">
+            {['😀','😃','😄','😁','😂','🤣','😊','😍','🥰','😘','😎','🤔','😮','😢','😭','😡',
+              '👍','👎','👏','🙏','💪','❤️','🔥','🎉','✅','🤝','👀','🙌','🧗','🏔️','☀️','🌧️'].map(emoji =>
+              <button type="button" aria-label={`Insert ${emoji}`} key={emoji} onClick={() => updateText(text + emoji)}>{emoji}</button>)}
+          </div>}
+      </div>
+    }><Button type="text" aria-label="Emoji, GIFs and stickers" icon={<Smile size={22}/>}/></Popover>;
+    const entry = <Input.TextArea className="composer-textarea" ref={textArea}
+      aria-label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'}
+      placeholder={recording ? 'Recording…' : kind === 'poll' ? 'Ask a question' : kind === 'sticker' ? 'Sticker selected'
+        : kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'event' ? 'Event title' : 'Type a message'}
+      autoSize={{ minRows: 1, maxRows: 6 }} disabled={busy || recording || kind === 'sticker' || kind === 'contacts'}
+      value={text} onChange={event => updateText(event.target.value)} onKeyDown={composerKeyDown}/>;
+    const optionsMenu = <Popover trigger="click" placement="topRight" content={
+      <Space direction="vertical" style={{ maxWidth: 320 }}>
+        {formattable && !recording && formatBar}
+        {capability?.mentionOptions?.length ? <>
+          <StringListInput value={mentions} options={capability.mentionOptions} mode="multiple"
+            placeholder="Mention group members" onChange={setMentions}/>
+          <Checkbox checked={mentionAll} onChange={event => setMentionAll(event.target.checked)}>Mention all</Checkbox>
+        </> : null}
+        {kind === 'media' && attachment?.mimeType.startsWith('video/') &&
+          <Checkbox checked={gif} onChange={event => setGif(event.target.checked)}>Send as GIF</Checkbox>}
+        {kind === 'media' && /^(image|video)\//.test(attachment?.mimeType ?? '') &&
+          <Checkbox checked={viewOnce} onChange={event => setViewOnce(event.target.checked)}>View once</Checkbox>}
+        {delivery.slice(0, 5).map(row => <span key={row.id}>{row.status}{row.lastError ? ` · ${row.lastError}` : ''}</span>)}
+      </Space>
+    }><Button type="text" aria-label="Message options" icon={<Ellipsis size={20}/>}/></Popover>;
+    const voiceControl = (recording || (kind === 'text' && !text.trim() && typeof MediaRecorder !== 'undefined'))
+      && <Button type="text" danger={recording} aria-label={recording ? 'Stop recording' : 'Record voice message'}
+        icon={recording ? <Square size={18}/> : <Mic size={18}/>} disabled={busy} onClick={() => void record()}/>;
+    const send = <Button className="composer-send" type={skin === 'breeze' ? 'default' : 'primary'}
+      shape={skin === 'breeze' ? 'default' : 'circle'} aria-label="Send" aria-keyshortcuts="Control+Enter"
+      icon={<Send size={18}/>} loading={busy} disabled={sendDisabled} onClick={() => void submit()}>
+      {skin === 'breeze' ? 'Send' : undefined}
+    </Button>;
+    return <section className="message-composer compact-composer whatsapp-composer" aria-label="Message composer">
+      {capabilityAlert}
+      {failureAlert}
+      {capability&&!capability.canSend&&<Alert showIcon type="warning" message="This account cannot send to this conversation."/>}
+      {kind!=='text'&&<div className="composer-content-editor"><Tag closable onClose={()=>{setKind('text');setAttachment(null);setPackAttachments([]);}}>{LABELS[kind]}</Tag>
+        {packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}
+        {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={()=>fileInput.current?.click()}>Choose file</Button>)}
+        {kind === 'event' && availableTools.filter(tool => tool.placement === 'event').map(tool =>
+          <Button className="plugin-frame plugin-tool-button" key={identifyTool(tool)} onClick={() => setPluginToolKey(identifyTool(tool))}>
+            {tool.label}<PluginAttribution name={tool.pluginName} />
+          </Button>)}
+        {kind === 'poll' && pollTool && props.panelHost && <>
+          <Button className="plugin-frame plugin-tool-button" onClick={() => setManaged(true)}>
+            Managed poll<PluginAttribution name={pollTool.pluginName} />
+          </Button>
+          <Modal open={managed} title={pollTool.title} destroyOnHidden onCancel={() => setManaged(false)} footer={null}>
+            <InlinePanel host={props.panelHost} slot={pollTool} />
+          </Modal></>}
+        {kind==='poll'&&<><StringListInput value={options} onChange={setOptions} placeholder="Poll option"/><Checkbox checked={multipleAnswers} onChange={event=>setMultipleAnswers(event.target.checked)}>Allow multiple answers</Checkbox></>}
+        {kind==='event'&&<Space direction="vertical" className="full-width"><label>Starts ({Intl.DateTimeFormat().resolvedOptions().timeZone})<Input type="datetime-local" aria-label="Event start" value={eventStarts} onChange={event=>setEventStarts(event.target.value)}/></label><label>Ends (optional)<Input type="datetime-local" aria-label="Event end" value={eventEnds} onChange={event=>setEventEnds(event.target.value)}/></label><Input aria-label="Event location" placeholder="Location (optional)" value={eventLocation} onChange={event=>setEventLocation(event.target.value)}/><Input.TextArea aria-label="Event description" placeholder="Description (optional)" value={eventDescription} onChange={event=>setEventDescription(event.target.value)}/></Space>}
+        {kind==='location'&&<Space wrap><InputNumber aria-label="Latitude" placeholder="Latitude" min={-90} max={90} value={latitude} onChange={setLatitude}/><InputNumber aria-label="Longitude" placeholder="Longitude" min={-180} max={180} value={longitude} onChange={setLongitude}/></Space>}
+        {kind==='contacts'&&<Space wrap><Input aria-label="Contact name" placeholder="Contact name" value={cardName} onChange={event=>setCardName(event.target.value)}/><Input aria-label="Contact number" placeholder="Number" value={cardPhone} onChange={event=>setCardPhone(event.target.value)}/><Button disabled={!cardName.trim()||!cardPhone.replace(/\D/g,'')} onClick={()=>{setOptions(old=>[...old,`BEGIN:VCARD\nVERSION:3.0\nFN:${cardName.replace(/[\r\n;:\\]/g,' ')}\nTEL;TYPE=CELL:+${cardPhone.replace(/\D/g,'')}\nEND:VCARD`]);setCardName('');setCardPhone('');}}>Add contact</Button>{options.map((card,index)=><Tag closable key={index} onClose={()=>setOptions(old=>old.filter((_,i)=>i!==index))}>{card.split('\n').find(line=>line.startsWith('FN:'))?.slice(3)??'Contact'}</Tag>)}</Space>}
+      </div>}
+      <input hidden ref={fileInput} type="file" multiple={kind==='sticker-pack'} accept={fileAccept} capture={camera?'environment':undefined} onChange={event=>{const files=Array.from(event.target.files??[]);void (async()=>{for(const file of files.slice(0,kind==='sticker-pack'?Math.max(0,60-packAttachments.length):1))await upload(file);})();event.target.value='';}}/>
+      {pluginPanel}
+      <Modal title="Replace the current draft?" open={Boolean(pluginTool && replacement?.toolKey === pluginToolKey)}
+        okText="Replace draft" onCancel={() => setReplacement(null)}
+        onOk={() => { if (pluginTool && replacement?.toolKey === pluginToolKey) useDraft(replacement.draft); }}>
+        <p>The prepared draft will replace the text, reply and attachments in the message box.</p>
+      </Modal>
+      <div className="composer-controls">
+        {props.senderControl}
+        {props.senderReason && <span className="sender-reason" role="status">{props.senderReason}</span>}
+        <div className="composer-secondary-actions">{voiceControl}{optionsMenu}</div>
+      </div>
+      {replyTo && <aside className="composer-reply" aria-label="Reply preview">
+        {skin === 'adwaita' && <Reply className="composer-reply-icon" size={16} aria-hidden />}
+        <div>
+          <strong>{replyContext?.author ?? 'Reply'}</strong>
+          <span>{replyContext?.text !== undefined
+            ? <WhatsAppText inline links={false} text={replyContext.text}/>
+            : messageOptions.find(item => item.value === replyTo)?.label ?? 'Selected message'}</span>
+        </div>
+        <Button type="text" aria-label="Cancel reply" icon={<X size={16}/>}
+          onClick={() => { setReplyTo(undefined); setReplyContext(null); }}/>
+      </aside>}
+      <div className="whatsapp-composer-bar">
+        {skin === 'm3'
+          ? <div className="composer-entry">{attachments}{emoji}{entry}</div>
+          : skin === 'breeze'
+            ? <>{attachments}{emoji}{entry}</>
+            : <>{attachments}<div className="composer-entry">{entry}{emoji}</div></>}
+        {send}
+      </div>
+    </section>;
+  }
+  return <Card className="message-composer" title={`Message ${props.label ?? props.chatId}`}>
     <Space direction="vertical" className="full-width" size="middle">
-      {!props.compact ? <Typography.Text type="secondary">Send as the selected WhatsApp account.</Typography.Text> : null}
+      <Typography.Text type="secondary">Send as the selected WhatsApp account.</Typography.Text>
       <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()}/>
       {capabilityAlert}
       {failureAlert}

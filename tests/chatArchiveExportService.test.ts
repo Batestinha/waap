@@ -146,6 +146,10 @@ describe('ChatArchiveExportService', () => {
     expect(html).not.toContain('bob@c.us');
     await withArchiveHtmlPage(html,async page=>{
       await page.waitForSelector('.message-menu-button');
+      const reaction = '[data-archive-reaction-target="doc-menu"] details';
+      expect(await page.$eval(reaction, node => (node as HTMLDetailsElement).open)).toBe(false);
+      await page.click(reaction + ' summary');
+      expect(await page.$eval(reaction + ' .quote-link', node => node.getAttribute('data-archive-message-id'))).toBe('msg-Text-only');
       expect(await page.$$eval('.message-menu-button',nodes=>nodes.length)).toBe(1);
       expect(await page.$eval('.message-menu-button',node=>node.getAttribute('aria-label'))).toBe('Message actions');
       expect(await page.$eval('.message-menu-button',node=>node.closest('[data-archive-copy-text]')?.getAttribute('data-archive-copy-text'))).toBe('Text-only');

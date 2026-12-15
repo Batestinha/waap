@@ -12,8 +12,8 @@ import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane, useConversationSplit } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, Space, Typography, useSkin } from '@m3/ui';
-import { Archive, ArrowLeft, ChevronRight, Ellipsis, MessageCircle, Plus, Settings, Users, RefreshCw } from 'lucide-react';
+import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, SkinLabel, Space, Typography, useSkin } from '@m3/ui';
+import { Archive, ArrowLeft, Check, ChevronDown, ChevronRight, Ellipsis, MessageCircle, Plus, Settings, UserRound, Users, RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { api, withQueryParams } from '../../api/client';
@@ -281,9 +281,29 @@ export function ConversationsPage(props: RoutedPageProps) {
   const asBot = (key: string, label: string) => bots.length > 1
     ? { key, label, children: bots.map(bot => ({ key: `${key}:${bot.bindingId}`, label: `As ${bot.name}` })) }
     : { key: `${key}:${employer}`, label };
+  const senderOptions = senders.map(bot => ({ value: bot.bindingId, label: `${bot.name}${bot.standing === 'employer' ? ' · employer' : ''}` }));
   const senderSwitch = senders.length > 1 ? <Select size="small" variant="borderless" className="conversation-sender-select" aria-label="Send as"
     value={sendAs} onChange={setSendAs} popupMatchSelectWidth={false}
-    options={senders.map(bot => ({ value: bot.bindingId, label: `${bot.name}${bot.standing === 'employer' ? ' · employer' : ''}` }))} /> : <strong>{senderName}</strong>;
+    options={senderOptions} /> : <strong>{senderName}</strong>;
+  const composerSender = senders.length <= 1
+    ? <span className="composer-sender-name"><SkinLabel>Send as</SkinLabel> <strong>{senderName}</strong></span>
+    : skin === 'breeze'
+      ? <div className="composer-sender-name">
+        <span><SkinLabel>Send as</SkinLabel></span>
+        <Select size="small" className="composer-sender-select" aria-label="Send as" value={sendAs}
+          options={senderOptions} onChange={setSendAs} popupMatchSelectWidth={false} />
+      </div>
+      : <Dropdown trigger={['click']} placement="topLeft" menu={{
+        items: senderOptions.map(({ value, label }) => ({ key: value, label, icon: value === sendAs ? <Check size={16}/> : undefined })),
+        onClick: ({ key }) => setSendAs(key)
+      }}>
+        <Button className="composer-sender-menu" type={skin === 'm3' ? 'tonal' : 'text'} size="small"
+          icon={skin === 'adwaita' ? <UserRound size={16}/> : undefined} aria-label={`Send as ${senderName}`}
+          title={`Send as ${senderName}`}>
+          {skin === 'm3' && <span className="composer-sender-prefix">Send as</span>}
+          <strong>{senderName}</strong><ChevronDown size={14} aria-hidden />
+        </Button>
+      </Dropdown>;
 
   const adwaita = skin === 'adwaita';
   const breezePane = split && skin === 'breeze';
@@ -388,12 +408,11 @@ export function ConversationsPage(props: RoutedPageProps) {
                 : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
                 ? <Typography.Text type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</Typography.Text>
-                : <><div className="conversation-sender" aria-live="polite">Send as {senderSwitch}
-                    {reason && <span className="sender-reason">{reason}</span>}</div>
-                  <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact reply={reply} onReplyConsumed={() => setReply(null)}
+                : <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact reply={reply} onReplyConsumed={() => setReply(null)}
+                    senderControl={composerSender} senderReason={reason}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
-                    panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={bots.find(bot => bot.bindingId === sendAs)?.name ?? ''}
-                    onQueued={() => { page.reload(); arrivals.notify(); }}/></>}
+                    panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={senderName}
+                    onQueued={() => { page.reload(); arrivals.notify(); }}/>}
             </>}
           </section>
           <section hidden={!settingsOpen} role={actionsInPane ? undefined : 'tabpanel'} id="panel-settings"

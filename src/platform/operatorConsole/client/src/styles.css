@@ -2866,10 +2866,129 @@ dt {
 .conversation-section-title { padding:12px 14px 6px; color:var(--m-text-soft); font-size:12px; font-weight:600; }
 .conversation-retired .conversation-row { opacity:.8; }
 
-.whatsapp-composer-bar { display:flex; align-items:flex-end; gap:5px; padding:5px 8px; border-radius:var(--m-r-28); background:var(--m-tone-23392e); }
-.composer-reply { display:flex; gap:10px; justify-content:space-between; border-left:4px solid var(--m-accent); background:var(--m-tone-162b21); border-radius:var(--m-r-8); padding:8px 12px; margin-bottom:8px; }
-.composer-reply > div { display:flex; flex-direction:column; gap:3px; min-width:0; }
-.composer-reply span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.whatsapp-composer {
+  --composer-tool-size: 36px;
+  flex-shrink: 0;
+  max-block-size: 48%;
+  min-inline-size: 0;
+  overflow: auto;
+  padding: 4px 12px 8px;
+  color: var(--m-text);
+}
+.composer-controls, .composer-sender-name, .composer-secondary-actions,
+.whatsapp-composer-bar, .composer-entry, .composer-reply { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
+.composer-controls { min-block-size: var(--composer-tool-size); flex-wrap: wrap; }
+.composer-sender-name, .composer-sender-menu { font-size: 13px; }
+.composer-sender-name strong, .composer-sender-menu strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.composer-sender-menu { max-inline-size: 100%; }
+.composer-sender-menu > svg { flex-shrink: 0; }
+.composer-sender-select { inline-size: min(14rem, 50vw); min-inline-size: 0; }
+.composer-secondary-actions { margin-inline-start: auto; gap: 2px; }
+.whatsapp-composer-bar, .composer-entry { align-items: flex-end; }
+.whatsapp-composer-bar > button, .composer-entry > button, .composer-secondary-actions > button, .composer-reply > button { flex-shrink: 0; }
+.whatsapp-composer [data-icon-only], .whatsapp-composer .composer-send {
+  min-inline-size: var(--composer-tool-size);
+  min-block-size: var(--composer-tool-size);
+}
+.composer-entry, .whatsapp-composer .composer-textarea { flex: 1; min-inline-size: 0; }
+.whatsapp-composer .composer-textarea { box-shadow: none; }
+.whatsapp-composer .composer-textarea textarea {
+  resize: none;
+  padding: 7px 10px;
+  color: var(--m-text);
+  font: inherit;
+  line-height: 1.4;
+}
+.whatsapp-composer .composer-textarea textarea::placeholder { color: var(--m-text-muted); }
+.composer-reply { padding: 3px 6px 3px 10px; margin-block-end: 4px; }
+.composer-reply > div { display: flex; flex: 1; flex-direction: column; min-inline-size: 0; font-size: 13px; }
+.composer-reply > div > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-reply > div > span { color: var(--m-text-muted); }
+
+[data-skin="m3"] .whatsapp-composer { background: var(--m-surface-2); }
+[data-skin="m3"] .composer-sender-menu {
+  background: var(--m-accent-soft);
+  color: var(--m-on-accent-soft);
+  border-radius: var(--m-r-pill);
+}
+[data-skin="m3"] .composer-sender-menu:hover { background: color-mix(in srgb, var(--m-text) 8%, var(--m-accent-soft)); }
+[data-skin="m3"] .composer-entry {
+  min-block-size: var(--composer-tool-size);
+  padding-inline: 5px;
+  gap: 0;
+  background: var(--m-surface);
+  border-radius: var(--m-r-28);
+}
+[data-skin="m3"] .whatsapp-composer .composer-textarea,
+[data-skin="adwaita"] .whatsapp-composer .composer-textarea { border: 0; background: transparent; }
+[data-skin="m3"] .composer-entry:has(textarea:focus-visible),
+[data-skin="adwaita"] .composer-entry:has(textarea:focus-visible) {
+  outline: 2px solid var(--m-accent);
+  outline-offset: -2px;
+}
+[data-skin="m3"] .composer-reply { background: var(--m-accent-soft); border-radius: var(--m-r-16); }
+
+[data-skin="breeze"] .whatsapp-composer {
+  padding-inline: 8px;
+  background: var(--m-surface);
+  border-block-start: 1px solid var(--m-border);
+}
+[data-skin="breeze"] .whatsapp-composer-bar { gap: 4px; }
+[data-skin="breeze"] .whatsapp-composer .composer-textarea {
+  border: 1px solid var(--m-border);
+  border-radius: 3px;
+  background: var(--m-bg);
+}
+[data-skin="breeze"] .composer-textarea:has(textarea:focus-visible) { outline: 2px solid var(--m-accent); outline-offset: -2px; }
+[data-skin="breeze"] .composer-send { border-radius: 3px; padding-inline: 8px; }
+[data-skin="breeze"] .composer-reply {
+  background: var(--m-bg);
+  border: 1px solid var(--m-border);
+  border-inline-start: 3px solid var(--m-accent);
+  border-radius: 3px;
+}
+
+[data-skin="adwaita"] .whatsapp-composer { padding-inline: 10px; background: var(--m-bg); }
+[data-skin="adwaita"] .whatsapp-composer-bar {
+  gap: 4px;
+  padding: 4px;
+  background: var(--m-surface);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--m-text) 18%, transparent);
+}
+[data-skin="adwaita"] .composer-entry {
+  gap: 0;
+  min-block-size: var(--composer-tool-size);
+  background: var(--m-surface-3);
+  border-radius: 6px;
+}
+[data-skin="adwaita"] .composer-reply { background: var(--m-surface-3); border-radius: 6px; }
+[data-skin="adwaita"] .composer-reply-icon { flex-shrink: 0; color: var(--m-accent); }
+[data-skin="adwaita"] .composer-reply > div > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-skin="m3"] .composer-send, [data-skin="adwaita"] .composer-send { border-radius: 50%; }
+.whatsapp-composer .composer-send:disabled { opacity: 1; background: var(--m-hover); color: var(--m-text-muted); }
+
+@media (pointer: coarse) {
+  .whatsapp-composer { --composer-tool-size: 48px; }
+  [data-skin] .whatsapp-composer [data-ui="button"][data-icon-only],
+  [data-skin] .whatsapp-composer .composer-send {
+    min-inline-size: var(--composer-tool-size);
+    min-block-size: var(--composer-tool-size);
+  }
+  [data-skin] .whatsapp-composer .composer-sender-menu,
+  [data-skin] .whatsapp-composer .composer-sender-select { min-block-size: var(--composer-tool-size); }
+  .composer-controls .sender-reason { order: 1; flex-basis: 100%; }
+}
 .composer-format-bar { display:flex; flex-wrap:wrap; gap:2px; }
 .composer-content-editor { display:flex; flex-direction:column; gap:8px; margin-bottom:8px; max-height:36dvh; overflow:auto; }
 .composer-picker { width: min(410px,calc(100vw - 32px)); max-height:470px; overflow:auto; }
@@ -2884,7 +3003,6 @@ dt {
 .attachment-preview { width:72px; height:72px; object-fit:contain; border-radius:var(--m-r-8); background-color:var(--m-tone-c5d5cc); background-image:linear-gradient(45deg, color-mix(in srgb, var(--m-ink) 50%, transparent) 25%, transparent 25%), linear-gradient(-45deg, color-mix(in srgb, var(--m-ink) 50%, transparent) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--m-ink) 50%, transparent) 75%), linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--m-ink) 50%, transparent) 75%); background-size:12px 12px; background-position:0 0, 0 6px, 6px -6px, -6px 0; }
 .attachment-audio { width:min(280px, 100%); height:36px; }
 .composer-gif-upload { padding:16px; }
-@media(max-width:600px) { .whatsapp-composer-bar { padding:4px; gap:0; } }
 
 /* Phone: the open chat gets the screen. One header row (back, avatar, title, icon-only panel tabs),
    one archive toolbar row (Messages/Media + order/refresh/download), then the pager. Community link and
@@ -3779,7 +3897,6 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-web-window-control.workspace { color:var(--m-accent); }
 
 /* The crew preference can differ from the sender available in a particular chat. */
-.conversation-sender { display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:4px 12px; color:var(--m-text); }
 .sender-reason { font-size:13px; color:var(--m-text-muted); margin-inline-start:4px; }
 .conversation-settings[hidden] { display:none; }
 .people-filter-fields { width:100%; min-width:0; }
@@ -3938,8 +4055,6 @@ button.conversation-preview-message {
 .events-question-drag-handle:hover, .events-question-drag-handle:focus-visible { color: var(--m-text); }
 .guided-token-button { display: inline-grid; grid-template-columns: minmax(0, 1fr); align-items: center; max-width: 100%; height: auto; min-height: 34px; padding: 5px 8px; cursor: pointer; text-align: left; }
 .conversation-dialog { --conversation-dialog-top:clamp(8px, 4dvh, 36px); top:var(--conversation-dialog-top); padding-bottom:0; }
-.compact-composer { flex-shrink:0; border-radius:0; border:0; border-top:1px solid var(--m-border-raised); background:var(--m-raised); max-height:46%; overflow:auto; }
-.compact-composer [data-ui=card-body] { padding:10px 16px; }
 .personality-settings { border-top:1px solid var(--m-divider); }
 .operator-account-settings { position:absolute; top:10px; right:4px; }
 .operator-account-resume { margin:0 8px 8px 58px; }
@@ -3987,8 +4102,6 @@ button.conversation-preview-message {
   .events-question-drag-handle { width: 28px; height: 28px; }
 }
 @media (max-width:760px) {
-  .compact-composer { max-height:48%; }
-  .compact-composer [data-ui=card-body] { padding:8px 12px; }
   .crew-bar-all { position:static; box-shadow:none; }
   .crew-bar .crew-bar-all { margin-left:0; }
   .conversation-history:has(.history-pagination) .history-toggle { display:inline-flex; position:absolute; right:50%; transform:translateX(50%); top:50px; z-index:3; }
@@ -4142,12 +4255,19 @@ button.conversation-preview-message {
 .plugin-directory-label span { color: var(--m-text-soft); font-size: 12px; }
 [data-skin="breeze"] .plugin-directory-entry { min-height: 46px; border-radius: 3px; }
 [data-skin="breeze"] .plugin-directory-entry[aria-current] { box-shadow: inset 0 0 0 1px var(--m-highlight); }
-.account-directory-workspace:has(.whatsapp-web-workspace) {
-  display: flex;
-  flex: 1;
-  min-height: 0;
+@media (width < 840px) {
+  .account-directory-workspace[data-has-detail] { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .account-directory-workspace[data-selected] > [data-list-pane="list"] { display: none; }
 }
-.account-directory-workspace:has(.whatsapp-web-workspace) > [data-list-pane="list"] { display: none; }
+@media (min-width: 840px) {
+  .account-directory-workspace[data-has-detail] > [data-list-pane="list"] {
+    align-self: start;
+    position: sticky;
+    top: 0;
+    max-block-size: calc(100dvh - 5rem);
+    overflow-y: auto;
+  }
+}
 .account-directory-workspace:has(.whatsapp-web-workspace) > [data-list-pane="detail"] {
   display: flex;
   flex: 1;
