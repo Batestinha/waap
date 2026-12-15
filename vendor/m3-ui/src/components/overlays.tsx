@@ -470,9 +470,9 @@ export function Tooltip({ title, placement, children, className, open }: Tooltip
   const { side, align } = splitPlacement(placement);
   const child = React.isValidElement(children) ? children : <span>{children}</span>;
   return (
-    <BaseTooltip.Provider delay={400}>
+    <BaseTooltip.Provider delay={500}>
       <BaseTooltip.Root {...(open !== undefined ? { open } : {})}>
-        <BaseTooltip.Trigger render={child as React.ReactElement<Record<string, unknown>>} />
+        <BaseTooltip.Trigger data-explicit-tooltip="" render={child as React.ReactElement<Record<string, unknown>>} />
         <BaseTooltip.Portal container={container}>
           <BaseTooltip.Positioner side={side} align={align} sideOffset={6} style={{ zIndex: z }}>
             <BaseTooltip.Popup data-ui="tooltip" className={cn("max-w-xs rounded-xs bg-on-surface px-2 py-1 text-body-sm text-surface", className)}>{title}</BaseTooltip.Popup>

@@ -6,6 +6,9 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { IconTooltips } from './components/icon-tooltips.js';
+import { installRovingFocus } from './components/roving-focus.js';
+
 export type Skin = "m3" | "breeze" | "adwaita";
 export type ThemeChoice = "dark" | "light" | "system";
 export type Appearance = { skin: Skin; theme: ThemeChoice };
@@ -56,6 +59,7 @@ type SkinState = Appearance & { resolvedTheme: "dark" | "light"; setAppearance: 
 const SkinContext = createContext<SkinState>({ skin: "m3", theme: "dark", resolvedTheme: "dark", setAppearance: () => {} });
 
 export function SkinProvider(props: { app: string; fallback?: Appearance; theme?: ThemeChoice; children: ReactNode }) {
+  useEffect(() => installRovingFocus(document), []);
   const [saved, setState] = useState<Appearance>(() => readAppearance(props.app, props.fallback));
   const appearance = useMemo(() => ({ skin: saved.skin, theme: props.theme ?? saved.theme }), [saved, props.theme]);
   const [system, setSystem] = useState(() => resolvedTheme("system"));
@@ -77,7 +81,7 @@ export function SkinProvider(props: { app: string; fallback?: Appearance; theme?
   }, [props.app]);
   const value = useMemo(() => ({ ...appearance, resolvedTheme: appearance.theme === "system" ? system : appearance.theme, setAppearance }),
     [appearance, system, setAppearance]);
-  return <SkinContext.Provider value={value}>{props.children}</SkinContext.Provider>;
+  return <SkinContext.Provider value={value}>{props.children}<IconTooltips /></SkinContext.Provider>;
 }
 
 export function useSkin() {

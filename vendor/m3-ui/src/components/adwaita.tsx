@@ -31,9 +31,9 @@ export function AdwaitaNavigation({ destinations, label, variant = "sidebar", tr
   trailing?: ReactNode;
 }) {
   if (!destinations.length && !trailing) return null;
-  return <nav data-ui="adwaita-navigation" data-variant={variant} aria-label={label}>
+  return <nav data-roving-list data-ui="adwaita-navigation" data-variant={variant} aria-label={label}>
     {destinations.map(({ id, href, active, icon, label: name, onClick }) =>
-      <a key={id} href={href} aria-current={active ? "page" : undefined} onClick={onClick}>
+      <a key={id} data-roving-item href={href} aria-current={active ? "page" : undefined} onClick={onClick}>
         {icon && <span className="adwaita-navigation-icon" aria-hidden="true">{icon}</span>}
         <span>{name}</span>
       </a>)}

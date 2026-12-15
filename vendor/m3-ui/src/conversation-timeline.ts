@@ -103,8 +103,19 @@ export const conversationTimelineStyles = `
 [data-skin="m3"] .archive-message-row .reactions { margin: 4px 0 -18px; }
 [data-skin="m3"] .archive-message-row .reaction { border: 1px solid var(--line); background: var(--quote); border-radius: 999px; }
 [data-skin="m3"] .archive-message-tools { position: absolute; inset-block-start: 4px; inset-inline-end: 3px; }
-[data-skin="m3"] .archive-message-row .message { padding-inline-end: 32px; }
+[data-skin="m3"] .archive-message-row .archive-run-content > .message { padding-inline-end: 32px; }
 [data-skin="m3"] .archive-message-tools .message-menu-button { border-radius: 50%; }
+
+@media (pointer: coarse) {
+  [data-skin="m3"] .archive-message-tools > .message-menu-button {
+    inline-size: 48px;
+    block-size: 48px;
+  }
+  [data-skin="m3"] .archive-message-row .archive-run-content > .message:has(> .archive-message-tools) {
+    min-block-size: 56px;
+    padding-inline-end: 54px;
+  }
+}
 
 [data-skin="breeze"] #archive-message-pages .day:not([hidden]) {
   display: flex;

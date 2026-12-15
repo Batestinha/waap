@@ -339,3 +339,47 @@
 /* Tonal tags: a lighter tint in light themes keeps role-coloured text at 4.5:1. */
 :root { --ui-tag-tint: 16%; }
 :root[data-theme="light"] { --ui-tag-tint: 9%; }
+
+[data-icon-tooltip] {
+  position: fixed;
+  z-index: 10050;
+  max-inline-size: min(20rem, calc(100vw - 16px));
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--ui-on-surface);
+  color: var(--ui-surface);
+  font-size: 13px;
+  line-height: 20px;
+  pointer-events: none;
+}
+[data-skin="breeze"] [data-icon-tooltip] { border-radius: 3px; }
+[data-skin="adwaita"] [data-icon-tooltip] { border-radius: 6px; }
+[data-ui="keyboard-shortcuts"] { display: grid; gap: 8px; margin: 0; }
+[data-ui="keyboard-shortcuts"] > div { display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: 12px; }
+[data-ui="keyboard-shortcuts"] dd { margin: 0; }
+[data-ui="keyboard-shortcuts"] kbd { font-size: .9em; }
+:where([data-roving-item], [data-roving-row] :is(button, a, input, select, summary)):focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}
+
+@media (min-width: 840px) and (hover: hover) and (pointer: fine) {
+  :root[data-skin="m3"] { --ui-field-height: 40px; --ui-control-height: 40px; }
+  [data-skin="m3"] .ui-field:not([data-size="large"]) { min-block-size: 40px; }
+  [data-skin="m3"] [data-ui="button"]:not([data-size="large"], [data-ui="workspace-filter-chip"], [data-type="link"]),
+  [data-skin="m3"] [data-ui="directory-search-trigger"] { min-block-size: 40px; }
+  [data-skin="m3"] [data-ui="button"][data-icon-only]:not([data-size="large"]) { min-inline-size: 40px; }
+  [data-skin="m3"] [data-ui="workspace-filter-chip"] { min-block-size: 32px; }
+  [data-skin="m3"] [data-ui="preference-row"] { min-block-size: 48px; }
+  [data-skin="m3"] :is([data-roving-item], [data-row-hover], [data-ui="workspace-filter-chip"], [data-ui^="workspace-"] a):hover:not(:disabled, [aria-disabled="true"]) {
+    background-image: linear-gradient(color-mix(in srgb, currentColor 8%, transparent), color-mix(in srgb, currentColor 8%, transparent));
+  }
+  [data-skin="m3"] :is([data-roving-item], [data-row-hover], [data-ui="workspace-filter-chip"], [data-ui^="workspace-"] a):active:not(:disabled, [aria-disabled="true"]) {
+    background-image: linear-gradient(color-mix(in srgb, currentColor 12%, transparent), color-mix(in srgb, currentColor 12%, transparent));
+  }
+}
+@media (width < 840px), (pointer: coarse) {
+  [data-skin="m3"] .ui-field:not([data-size="large"]),
+  [data-skin="m3"] :is([data-ui="button"], [data-ui="directory-search-trigger"], [data-ui="workspace-filter-chip"]):not([data-type="link"]) { min-block-size: 48px; }
+  [data-skin="m3"] [data-icon-only] { min-inline-size: 48px; }
+}

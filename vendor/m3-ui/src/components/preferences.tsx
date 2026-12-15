@@ -13,7 +13,7 @@ export function AdwaitaPreferencesGroup({ title, description, children }: {
   return <section data-ui="adwaita-preferences-group">
     {title && <h3>{title}</h3>}
     {description && <p>{description}</p>}
-    <div data-ui="adwaita-boxed-list">{children}</div>
+    <div data-roving-list data-ui="adwaita-boxed-list">{children}</div>
   </section>;
 }
 
@@ -40,7 +40,7 @@ export function PreferenceField({ label, help, summary, inline, fullWidth, feedb
   </div>;
   if (skin === "adwaita" && (fullWidth || kind === "expander")) {
     return <details data-ui="adwaita-expander">
-      <summary data-ui="preference-row" data-preference-kind="expander">
+      <summary data-roving-item data-ui="preference-row" data-preference-kind="expander">
         <span className="preference-copy">{description}</span>
         <ChevronDown size={16} aria-hidden="true" />
       </summary>
@@ -49,7 +49,7 @@ export function PreferenceField({ label, help, summary, inline, fullWidth, feedb
   }
   if (skin === "m3" && !inline) {
     return <>
-      <button type="button" className="preference-row-button" data-ui="preference-row" aria-haspopup="dialog"
+      <button type="button" className="preference-row-button" data-roving-item data-ui="preference-row" aria-haspopup="dialog"
         aria-label={label} onClick={() => setEditing(true)}>
         <span className="preference-copy">{description}</span>
         {summary && <span className="preference-summary">{summary}</span>}
@@ -64,7 +64,20 @@ export function PreferenceField({ label, help, summary, inline, fullWidth, feedb
       </Modal>}
     </>;
   }
-  return <div data-ui="preference-row" data-preference-wide={skin === "breeze" && fullWidth || undefined}
+  return <div data-ui="preference-row" data-roving-item data-roving-editor tabIndex={0} role="group" aria-label={label}
+    onKeyDown={event => {
+      if (event.key === 'Enter' && event.target === event.currentTarget) {
+        const control = event.currentTarget.querySelector<HTMLElement>('.preference-editor :is(input, select, textarea, button):not(:disabled)');
+        if (control) {
+          event.preventDefault();
+          control.focus();
+          if (control.matches('[role="switch"], input[type="checkbox"]')) control.click();
+        }
+      } else if (event.key === 'Escape' && event.target !== event.currentTarget) {
+        event.preventDefault();
+        event.currentTarget.focus();
+      }
+    }} data-preference-wide={skin === "breeze" && fullWidth || undefined}
     data-preference-kind={skin === "adwaita" ? kind : undefined}>
     <span className="preference-copy">{description}</span>
     {editor}

@@ -16,7 +16,7 @@ export interface WorkspaceDestination {
 }
 
 function Destination({ destination }: { destination: WorkspaceDestination }) {
-  return <a href={destination.href} aria-current={destination.active ? "page" : undefined} onClick={destination.onClick}>
+  return <a data-roving-item href={destination.href} aria-current={destination.active ? "page" : undefined} onClick={destination.onClick}>
     {destination.icon && <span className="workspace-destination-icon" aria-hidden="true">{destination.icon}</span>}
     <span className="workspace-destination-label"><SkinLabel>{destination.label}</SkinLabel></span>
   </a>;
@@ -25,7 +25,7 @@ function Destination({ destination }: { destination: WorkspaceDestination }) {
 export function WorkspacePages({ destinations, label }: { destinations: readonly WorkspaceDestination[]; label: string }) {
   const { skin } = useSkin();
   if (!destinations.length) return null;
-  return <nav data-ui={skin === "breeze" ? "workspace-categories" : "workspace-tabs"} aria-label={label}>
+  return <nav data-roving-list data-ui={skin === "breeze" ? "workspace-categories" : "workspace-tabs"} aria-label={label}>
     {destinations.map(destination => <Destination key={destination.id} destination={destination} />)}
   </nav>;
 }
@@ -38,7 +38,7 @@ export function WorkspacePageMenu({ destinations, label }: { destinations: reado
       <ChevronDown size={18} aria-hidden="true" />
     </button>
     <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto" title={label} destroyOnClose>
-      <nav data-ui="workspace-page-menu" aria-label={label}>
+      <nav data-roving-list data-ui="workspace-page-menu" aria-label={label}>
         {destinations.map(destination => <Destination key={destination.id} destination={{
           ...destination,
           onClick: event => { destination.onClick?.(event); setOpen(false); },
@@ -59,7 +59,7 @@ export function WorkspaceNavigationRail({ destinations, label, open, onOpen, act
     <Button type="text" icon={<Menu size={22} />} aria-label="Open navigation"
       aria-haspopup="dialog" aria-expanded={open} onClick={onOpen} />
     {action}
-    <div data-ui="workspace-rail-destinations">
+    <div data-roving-list data-ui="workspace-rail-destinations">
       {destinations.map(destination => <Destination key={destination.id} destination={destination} />)}
     </div>
   </nav>;
@@ -75,9 +75,9 @@ export function WorkspaceMobileBar({ destinations, label, moreLabel, moreOpen, a
 }) {
   const showMore = allowMore || destinations.length > 5;
   const primary = showMore ? destinations.slice(0, 4) : destinations;
-  return <nav data-ui="workspace-mobile-bar" aria-label={label}>
+  return <nav data-roving-list data-ui="workspace-mobile-bar" aria-label={label}>
     {primary.map(destination => <Destination key={destination.id} destination={destination} />)}
-    {showMore && <button type="button" aria-expanded={moreOpen} aria-haspopup="dialog"
+    {showMore && <button type="button" data-roving-item aria-expanded={moreOpen} aria-haspopup="dialog"
       data-active={destinations.slice(4).some(destination => destination.active) || undefined} onClick={onMore}>
       <span className="workspace-destination-icon" aria-hidden="true"><Ellipsis size={22} /></span>
       <span className="workspace-destination-label">{moreLabel}</span>

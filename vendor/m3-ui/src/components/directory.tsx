@@ -11,7 +11,7 @@ export function DirectorySearchButton({ open, onClick, label = "Search" }: {
 }) {
   const { skin } = useSkin();
   return <Button data-ui="directory-search-trigger" type="text" icon={<Search size={20} />} aria-label={label}
-    aria-expanded={open} onClick={onClick}>{skin === "breeze" && label}</Button>;
+    aria-expanded={open} aria-keyshortcuts="/ Control+k" onClick={onClick}>{skin === "breeze" && label}</Button>;
 }
 
 export function DirectorySearch({ value, onChange, onClose, label }: {
@@ -33,7 +33,7 @@ export function DirectorySection({ title, children }: { title: string; children:
 }
 
 /** Row actions stay beside the row. The same actions are also available by long-press on touch. */
-export function DirectoryItem({ actions, label, children }: { actions: MenuItem[]; label: string; children: ReactNode }) {
+export function DirectoryItem({ actions, label, children, roving = false }: { actions: MenuItem[]; label: string; children: ReactNode; roving?: boolean }) {
   const { skin } = useSkin();
   const phone = useMediaQuery("(max-width: 760px)");
   const [open, setOpen] = useState(false);
@@ -45,8 +45,14 @@ export function DirectoryItem({ actions, label, children }: { actions: MenuItem[
     press.current = undefined;
   };
   const button = <Button type="text" icon={<Ellipsis size={18} />} aria-label={label} aria-haspopup={phone ? "dialog" : "menu"}
-    aria-expanded={open} />;
+    aria-expanded={open} tabIndex={roving ? -1 : undefined} aria-keyshortcuts="Shift+F10" />;
   return <div data-ui="directory-item"
+    onKeyDown={event => {
+      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+      if (!event.currentTarget.contains(event.target as Node)) return;
+      event.preventDefault();
+      setOpen(true);
+    }}
     onPointerDown={event => {
       if (event.pointerType !== "touch" || (event.target as Element).closest("[data-directory-actions]")) return;
       cancel();
@@ -82,7 +88,7 @@ export function DirectoryItem({ actions, label, children }: { actions: MenuItem[
     <div data-directory-content>{children}</div>
     <div data-directory-actions>
       {skin === "breeze" && phone ? <>
-        <Button type="text" icon={<Ellipsis size={18} />} aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} />
+        <Button type="text" icon={<Ellipsis size={18} />} aria-label={label} aria-haspopup="dialog" aria-expanded={open} tabIndex={roving ? -1 : undefined} aria-keyshortcuts="Shift+F10" onClick={() => setOpen(true)} />
         <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto" title={label} destroyOnClose>
           <div className="directory-action-sheet">{actions.map(item => <Button key={item.key} type="text" icon={item.icon}
             danger={item.danger} disabled={item.disabled} onClick={() => {
