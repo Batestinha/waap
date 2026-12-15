@@ -3,7 +3,7 @@ import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AdwaitaHeaderBar, AdwaitaNavigation, Button, Grid, KeyboardShortcuts, Layout, Menu, Space, Typography, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
-import { ArrowLeft, List, Menu as MenuIcon, PanelLeft } from 'lucide-react';
+import { ArrowLeft, List, Menu as MenuIcon, PanelLeft, X } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
@@ -13,7 +13,7 @@ import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
-import { Sheet, SheetContent, SheetTitle } from '../components/MaterialPrimitives';
+import { Sheet, SheetClose, SheetContent, SheetTitle } from '../components/MaterialPrimitives';
 import { MobileSections } from './MobileSections';
 import { WorkspaceMenu } from './WorkspaceMenu';
 import { navIcon } from '../components/NavigationIcon';
@@ -309,8 +309,9 @@ export function OperatorLayout(props: {
   };
   const otherDestinations = !machineRead && groups.length ? visiblePages.filter(page => !page.workspace) : [];
   const drawer = isMobile && <Sheet open={mobileNav} onOpenChange={setMobileNav}>
-    <SheetContent side="left" finalFocus={workspaceTrigger} className="operator-mobile-nav" aria-describedby={undefined}>
+    <SheetContent side="left" data-ui="drawer" showCloseButton={false} finalFocus={workspaceTrigger} className="operator-mobile-nav" aria-describedby={undefined}>
       <SheetTitle>Workspaces</SheetTitle>
+      <span data-ui="drawer-close"><SheetClose aria-label="Close workspaces" title="Close workspaces"><X size={20} /></SheetClose></span>
       {workspaceLinks}
       {otherDestinations.length > 0 && <WorkspacePages label="Other destinations" destinations={otherDestinations.map(page => ({
         id: page.id, label: page.navLabel, href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
