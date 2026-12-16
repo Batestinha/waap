@@ -282,6 +282,8 @@ export class OperatorConsoleAccountRuntimeService {
       if (!account) {
         throw Object.assign(new Error(`Unknown WhatsApp account ${whatsAppAccountId}.`), { statusCode: 404 });
       }
+      if (account.retiredAt || await tx.bot?.findUnique({ where: { whatsAppAccountId }, select: { id: true } }))
+        throw new Error('Assigned or retired accounts must be preserved. Replace the sender from Bots.');
       // Holding the parent prevents a new FK-backed profile or unit from appearing between the guard and the cascade.
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "WhatsAppAccount" WHERE id = ${whatsAppAccountId} FOR UPDATE`);
       await this.assertWhatsAppAccountDeletionAllowed(tx, whatsAppAccountId);
@@ -1054,6 +1056,7 @@ export class OperatorConsoleAccountRuntimeService {
 
   private async startBotLocked(envFile: string, rawSettings?: unknown, temporary?: TemporaryRuntime): Promise<boolean> {
     this.assertKnownEnvFile(envFile);
+    await this.assertActiveSender(envFile);
     if (rawSettings !== undefined) {
       await this.saveSettings(envFile, rawSettings);
     }
@@ -1227,7 +1230,13 @@ export class OperatorConsoleAccountRuntimeService {
     });
   }
 
+  private async assertActiveSender(envFile: string) {
+    const binding = await this.db.runtimeBinding?.findUnique?.({ where: { envFile }, select: { account: { select: { retiredAt: true } } } });
+    if (binding?.account?.retiredAt) throw new Error('Restore this retired WhatsApp account before starting it.');
+  }
+
   private async restartBotLocked(envFile: string): Promise<void> {
+    await this.assertActiveSender(envFile);
     this.assertKnownEnvFile(envFile);
     const runtime = this.ensureRuntime(envFile);
     if (runtime.process || runtime.label) {
@@ -2313,6 +2322,7 @@ export class OperatorConsoleAccountRuntimeService {
   private async accountSummaries(runtimes: AccountRuntimeState[]) {
     const runtimeByAccountId = new Map(runtimes.map((runtime) => [runtime.whatsAppAccountId, runtime]));
     const rows = await this.db.whatsAppAccount.findMany({
+      where: { retiredAt: null },
       include: {
         sessions: {
           select: { id: true },

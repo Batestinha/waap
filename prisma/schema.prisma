@@ -266,8 +266,9 @@ model Bot {
   id                String @id @default(cuid())
   name              String
   avatar            String?
-  whatsAppAccountId String? @unique
-  account           WhatsAppAccount? @relation(fields: [whatsAppAccountId], references: [id], onDelete: SetNull)
+  whatsAppAccountId String @unique
+  account           WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Restrict)
+  assignmentOverrides BotAssignmentOverride[]
   revision          Int @default(1)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -275,6 +276,39 @@ model Bot {
   routes            BotRoute[]
   changes           BotAccountChange[]
   voices            AssistantScopePersonality[]
+}
+
+/// Explicit choices (including Off) survive leaving a crew and replacing a sender.
+model BotAssignmentOverride {
+  botId String
+  bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
+  surface String
+  targetId String
+  @@id([botId, surface, targetId])
+}
+
+/// Materialised into the existing chat, private and route stores for every eligible member.
+model CrewProfileRule {
+  crewId String
+  surface String
+  targetId String
+  profileId String
+  profile BotProfile @relation(fields: [profileId], references: [id], onDelete: Restrict)
+  ordinarySelfPlugins String[] @default([])
+  @@id([crewId, surface, targetId, profileId])
+  @@index([profileId])
+}
+
+model AccountRestriction {
+  accountId String
+  account WhatsAppAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  kind String
+  source String
+  enforcementType String?
+  observedAt DateTime
+  endsAt DateTime?
+  active Boolean
+  @@id([accountId, kind])
 }
 
 model BotAccountChange {
@@ -290,6 +324,7 @@ model BotAccountChange {
 
 /// The sole bot-wide, public PM or self-chat profile. Per-person choices take precedence.
 model BotRoute {
+  inheritedCrewId String?
   botId String
   surface String
   profileId String
@@ -311,6 +346,8 @@ model BotPluginRecord {
 }
 
 model WhatsAppAccount {
+  retiredAt DateTime?
+  restrictions AccountRestriction[]
   bot Bot?
   companion                 WhatsmeowCompanion?
   id                        String                             @id @default(cuid())
@@ -775,6 +812,7 @@ model WhatsAppAccountContact {
 /// A Bot Profile (formerly "scope", shown as "Shared Settings"): the settings a bot uses in a chat.
 /// Stored in the "Scope" table; units (communities/groups) still share these ids until release B splits them.
 model BotProfile {
+  crewRules CrewProfileRule[]
   routes BotRoute[]
   groupReadReceipts       Boolean @default(false)
   privateReadReceipts     Boolean @default(false)
@@ -825,6 +863,8 @@ model DismantledChat {
 }
 
 model GroupRegistry {
+  inheritedCrewId String?
+  enabledByCrew Boolean @default(false)
   id                     String                      @id @default(cuid())
   runtimeBindingId       String
   chatId                 String

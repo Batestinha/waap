@@ -14,10 +14,35 @@ export const routeInput = z.object({
   profileId: z.string().min(1).nullable(), ordinarySelfPlugins: z.array(z.string().min(1)).default([])
 }).strict();
 
-export function createBot(db: PrismaClient, input: z.input<typeof presentation>) {
-  const values = presentation.parse(input);
-  return db.bot.create({ data: { name: values.name, avatar: values.avatar ?? null,
-    units: { create: { kind: 'ACCOUNT', name: values.name } } } });
+export const creation = presentation.extend({ accountId: z.string().min(1) });
+
+export async function createBot(db: PrismaClient, input: z.input<typeof creation>, actor = 'operator') {
+  const values = creation.parse(input);
+  return db.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+    const account = await tx.whatsAppAccount.findUniqueOrThrow({ where: { id: values.accountId },
+      include: { bot: true, runtimeBinding: { include: { whatsAppSession: true } } } });
+    const binding = account.runtimeBinding;
+    if (account.bot || account.retiredAt || !account.identityId || !binding || binding.desiredRunning ||
+        binding.whatsAppSession.role !== 'ACTIVE_ROUTED' || binding.whatsAppSession.whatsAppAccountId !== account.id ||
+        await tx.runtimeLease.count({ where: { runtimeBindingId: binding.id, expiresAt: { gt: new Date() } } }))
+      throw new Error('Choose a stopped, verified, unassigned linked account.');
+    await requireIdle(tx, [binding.id], [account.id]);
+    return tx.bot.create({ data: { name: values.name, avatar: values.avatar ?? null, whatsAppAccountId: account.id,
+      changes: { create: { actor, toAccountId: account.id } },
+      units: { create: { kind: 'ACCOUNT', name: values.name, whatsAppAccountId: account.id } } } });
+  }, { isolationLevel: 'Serializable' });
+}
+
+export async function restoreAccount(db: PrismaClient, accountId: string, actor: string) {
+  return db.$transaction(async tx => {
+    const restored = await tx.whatsAppAccount.updateMany({ where: { id: accountId, retiredAt: { not: null },
+      bot: null, identityId: { not: null }, runtimeBinding: { desiredRunning: false,
+        whatsAppSession: { role: 'ACTIVE_ROUTED', whatsAppAccountId: accountId } } }, data: { retiredAt: null } });
+    if (!restored.count) throw new Error('Verify the stopped, unassigned account and its linked identity before restoring it.');
+    await tx.auditLog.create({ data: { action: 'account.restored', targetJson: { accountId }, metadataJson: { actor } } });
+    return { accountId };
+  }, { isolationLevel: 'Serializable' });
 }
 
 export async function setBotRoute(db: PrismaClient, input: z.input<typeof routeInput>) {
@@ -106,10 +131,11 @@ export async function changeAccount(db: PrismaClient, input: {
     if (bot.revision !== input.revision) throw new Error('Refresh the bot before replacing its account.');
     if (bot.whatsAppAccountId === input.accountId) return bot.id;
     const target = await tx.whatsAppAccount.findUniqueOrThrow({ where: { id: input.accountId }, include: { runtimeBinding: { include: { whatsAppSession: true } }, bot: true } });
-    if (target.bot || !target.identityId || !target.runtimeBinding ||
+    if (target.retiredAt || target.bot || !target.identityId || !target.runtimeBinding ||
       target.runtimeBinding.whatsAppSession.role !== 'ACTIVE_ROUTED' ||
       target.runtimeBinding.whatsAppSession.whatsAppAccountId !== input.accountId) throw new Error('Select an unassigned, linked sender.');
     const source = bot.account?.runtimeBinding, next = target.runtimeBinding;
+    if (!source) throw new Error('Reconcile the previous runtime binding first.');
     const ids = source ? [source.id, next.id] : [next.id];
     if (source?.desiredRunning || next.desiredRunning || await tx.runtimeLease.count({
       where: { runtimeBindingId: { in: ids }, expiresAt: { gt: new Date() } }
@@ -146,6 +172,8 @@ export async function changeAccount(db: PrismaClient, input: {
       whatsAppAccountId: target.id, revision: { increment: 1 },
       changes: { create: { fromAccountId: bot.whatsAppAccountId, toAccountId: target.id, actor: input.actor } }
     } });
+    await tx.runtimeBinding.update({ where: { id: source.id }, data: { autoRecoverEnabled: false, desiredRunning: false } });
+    await tx.whatsAppAccount.update({ where: { id: source.whatsAppAccountId }, data: { retiredAt: new Date() } });
     return bot.id;
   }, { isolationLevel: 'Serializable' });
 }

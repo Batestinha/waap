@@ -2,7 +2,7 @@ import { assistantManifest } from '../../plugins/official/nl-assistant/manifest'
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
-import { changeAccount, copyProfile, createBot, presentation, routeInput, setBotRoute } from '../bots/botService';
+import { changeAccount, copyProfile, createBot, creation, restoreAccount, presentation, routeInput, setBotRoute } from '../bots/botService';
 import { runBotTask } from '../bots/execution';
 import { loadConsolePluginSource } from './consolePluginSource';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
@@ -11,7 +11,8 @@ const id = z.string().min(1);
 const revision = z.number().int().positive();
 const label = z.string().trim().min(1).max(100);
 const mutation = z.discriminatedUnion('action', [
-  presentation.extend({ action: z.literal('create') }),
+  creation.extend({ action: z.literal('create') }),
+  z.object({ action: z.literal('restore'), accountId: id, confirm: z.literal(true) }).strict(),
   presentation.extend({ action: z.literal('edit'), botId: id, revision }),
   routeInput.extend({ action: z.literal('route') }),
   z.object({ action: z.literal('profile'), name: label, copyFrom: id.optional() }).strict(),
@@ -27,7 +28,7 @@ export class BotDirectory {
     const [bots, accounts, profiles, installed, pendingVoices] = await Promise.all([
       this.db.bot.findMany({ orderBy: { name: 'asc' }, include: { routes: true } }),
       this.db.whatsAppAccount.findMany({ where: { runtimeBinding: { whatsAppSession: { role: 'ACTIVE_ROUTED' } } },
-        select: { id: true, displayName: true, identityId: true, bot: { select: { id: true } }, runtimeBinding: { select: { displayName: true, desiredRunning: true } } } }),
+        select: { id: true, retiredAt: true, restrictions: true, displayName: true, identityId: true, bot: { select: { id: true } }, runtimeBinding: { select: { id: true, displayName: true, desiredRunning: true, envFile: true, whatsAppSession: { select: { state: true, whatsAppAccountId: true } } } } } }),
       this.db.botProfile.findMany({ where: { kind: { not: 'GLOBAL' } }, orderBy: { name: 'asc' },
         select: { id: true, name: true, pluginInstances: { where: { enabled: true }, select: { pluginId: true, configJson: true } },
           _count: { select: { routes: true, privateChats: true, chats: true } } } }),
@@ -45,13 +46,16 @@ export class BotDirectory {
       .filter(instance => instance.pluginId !== assistantManifest.pluginId || (instance.configJson as { personalMessages?: boolean } | null)?.personalMessages === true)
       .map(({ pluginId }) => ({ pluginId })) }));
     return { bots, accounts: accounts.map(a => ({ id: a.id, name: a.displayName || a.runtimeBinding?.displayName || a.id,
-      ready: !a.bot && !!a.identityId && !a.runtimeBinding?.desiredRunning })), profiles: visible, plugins, pendingVoices };
+      bindingId: a.runtimeBinding?.id, running: a.runtimeBinding?.desiredRunning, state: a.runtimeBinding?.whatsAppSession.state,
+      envFile: a.runtimeBinding?.envFile, retiredAt: a.retiredAt, restrictions: a.restrictions,
+      ready: !a.retiredAt && !a.bot && !!a.identityId && !a.runtimeBinding?.desiredRunning && a.runtimeBinding?.whatsAppSession.whatsAppAccountId === a.id })), profiles: visible, plugins, pendingVoices };
   }
 
   async change(raw: unknown, actor: string) {
     const input = mutation.parse(raw);
     switch (input.action) {
-      case 'create': return createBot(this.db, { name: input.name, avatar: input.avatar });
+      case 'create': return createBot(this.db, { name: input.name, avatar: input.avatar, accountId: input.accountId }, actor);
+      case 'restore': return restoreAccount(this.db, input.accountId, actor);
       case 'edit': return this.db.bot.update({ where: { id: input.botId, revision: input.revision },
         data: { name: input.name, ...(input.avatar !== undefined && { avatar: input.avatar }), revision: { increment: 1 } } });
       case 'route': return setBotRoute(this.db, { botId: input.botId, surface: input.surface, profileId: input.profileId,

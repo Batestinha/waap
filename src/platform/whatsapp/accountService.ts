@@ -41,16 +41,16 @@ export async function ensureWhatsAppAccountForResolvedIdentity(
     const [identityAccount, widAccount, phoneAccount] = await Promise.all([
       tx.whatsAppAccount.findUnique({
         where: { identityId: identity.identityId },
-        select: { id: true, identityId: true, wid: true, phoneNumber: true }
+        select: { id: true, identityId: true, wid: true, phoneNumber: true, retiredAt: true }
       }),
       tx.whatsAppAccount.findUnique({
         where: { wid: cleanWid },
-        select: { id: true, identityId: true, wid: true, phoneNumber: true }
+        select: { id: true, identityId: true, wid: true, phoneNumber: true, retiredAt: true }
       }),
       phoneNumber
         ? tx.whatsAppAccount.findUnique({
             where: { phoneNumber },
-            select: { id: true, identityId: true, wid: true, phoneNumber: true }
+            select: { id: true, identityId: true, wid: true, phoneNumber: true, retiredAt: true }
           })
         : Promise.resolve(null)
     ]);
@@ -65,6 +65,7 @@ export async function ensureWhatsAppAccountForResolvedIdentity(
       );
     }
     const account = candidates[0];
+    if (account?.retiredAt) throw new Error('Restore this retired WhatsApp account before linking it.');
     if (account?.identityId && account.identityId !== identity.identityId) {
       throw new Error(
         `WhatsApp account ${account.id} is bound to identity ${account.identityId}, not provider-ready identity ${identity.identityId}.`
@@ -110,6 +111,8 @@ export async function ensureWhatsAppAccountForPhone(
   if (!accounts?.upsert) {
     throw new Error('WhatsApp account storage is unavailable.');
   }
+  if ((await accounts.findUnique?.({ where: { phoneNumber }, select: { retiredAt: true } }))?.retiredAt)
+    throw new Error('Restore this retired WhatsApp account before linking it.');
   return accounts.upsert({
     where: { phoneNumber },
     create: {

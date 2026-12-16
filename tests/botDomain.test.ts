@@ -62,14 +62,14 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     return { id: account.id, actor: actor.id };
   }
   async function setup() {
-    const bot = await createBot(db, { name: 'Mag' });
+    const bot = await createBot(db, { name: 'Mag', accountId: (await sender()).id });
     const profile = await db.botProfile.create({ data: { kind: 'GROUP_BUNDLE', name: 'Independent',
       pluginInstances: { create: [heartbeat, notes, support, registration].map(p => ({ pluginId: p.manifest.pluginId, enabled: true })) } } });
     return { bot, profile };
   }
-  it('runs without an account and separates shared configuration from data', async () => {
+  it('runs without a group and separates shared configuration from data', async () => {
     const { bot, profile } = await setup();
-    const second = await createBot(db, { name: 'Giz' });
+    const second = await createBot(db, { name: 'Giz', accountId: (await sender()).id });
     for (const botId of [bot.id, second.id]) await setBotRoute(db, { botId, profileId: profile.id, surface: 'bot' });
     const run = await runBotTask(db, heartbeat, bot.id, 'background');
     expect(run?.reply).toMatch(/^\d{4}-/);
@@ -101,11 +101,18 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
       cleanupDir(dir);
     }
     await swap(b.id, 2);
+    expect((await db.whatsAppAccount.findUniqueOrThrow({ where: { id: a.id } })).retiredAt).toBeTruthy();
+    await expect(createBot(db, { accountId: a.id, name: 'Reuse' })).rejects.toThrow('unassigned');
     expect((await db.outboxMessage.findUniqueOrThrow({ where: { id: outbox.id } })).runtimeBindingId).toBe(a.id);
     expect((await selectedVoice(db, { botIdentityId: b.actor, scopeId: unit.id }))?.id).toBe(voice.id);
     expect(await selectedVoice(db, { botIdentityId: a.actor, scopeId: unit.id })).toBeNull();
     expect(await db.botRoute.count({ where: { botId: bot.id, profileId: profile.id } })).toBe(1);
-    expect(await db.botAccountChange.count({ where: { botId: bot.id } })).toBe(2);
+    expect(await db.botAccountChange.count({ where: { botId: bot.id } })).toBe(3);
+    await expect(db.whatsAppAccount.delete({ where: { id: a.id } })).rejects.toThrow();
+    await new BotDirectory(db, {} as AppConfig).change({ action: 'restore', accountId: a.id, confirm: true }, 'operator');
+    expect(await db.whatsAppAccount.findUnique({ where: { id: a.id }, include: { bot: true } }))
+      .toMatchObject({ retiredAt: null, bot: null });
+    await expect(createBot(db, { accountId: b.id, name: 'Already used' })).rejects.toThrow('unassigned');
   });
   it('keeps public PMs closed by default, honours explicit opt-out and handles self input independently', async () => {
     const { bot, profile } = await setup();
@@ -207,7 +214,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const app = { WHATSAPP_ACCOUNT_ID: a.id, RUNTIME_BINDING_ID: a.id } as AppConfig;
     const directory = new BotDirectory(db, app);
     const change = (value: unknown) => directory.change(value, 'operator');
-    const bot = await change({ action: 'create', name: 'Private assistant' }) as { id: string };
+    const bot = await change({ action: 'create', name: 'Private assistant', accountId: a.id }) as { id: string };
     const profile = await change({ action: 'profile', name: 'Personal' }) as { id: string };
     await change({ action: 'account', botId: bot.id, accountId: a.id, revision: 1, confirm: true });
     await change({ action: 'route', botId: bot.id, profileId: profile.id, surface: 'self' });
