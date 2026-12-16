@@ -81,7 +81,7 @@ describe('portable WABP host contract', () => {
       bindings: Array<{ volume: string; uid: number; gid: number }>;
     };
     const byVolume = new Map(bindings.bindings.map((entry) => [entry.volume, entry]));
-    expect(byVolume.get('topomare-wabp-postgres-v1')).toMatchObject({ uid: 70, gid: 70 });
-    expect(byVolume.get('topomare-wabp-redis-v1')).toMatchObject({ uid: 62003, gid: 62003 });
+    expect(byVolume.get('topomare-waap-postgres-v1')).toMatchObject({ uid: 70, gid: 70 });
+    expect(byVolume.get('topomare-waap-redis-v1')).toMatchObject({ uid: 62003, gid: 62003 });
   });
 });
