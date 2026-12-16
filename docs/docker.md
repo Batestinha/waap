@@ -431,6 +431,13 @@ allocator. Its library engine loads with `RTLD_DEEPBIND`, which bypasses
 This generator setting changes the client runtime only; no database migration
 or data reset is needed.
 
+Some deployments pin an account-delivery provider archive in the signed
+application image. When upgrading that provider, rebuild the deployment
+manifest with the new archive checksum and bind its digest into the
+application image. Qualify the exact image and provider together before
+changing the installed package. The delivery readiness endpoint rejects
+an installed package whose checksum differs from the deployment pin.
+
 Named account launches select `docker-compose.topomare-mfa.yml` only when the
 account descriptor supplies all seven MFA identity and file settings. Ordinary
 accounts receive no MFA file mounts or supplemental MFA group. Partial sender
