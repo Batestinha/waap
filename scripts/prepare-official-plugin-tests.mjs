@@ -80,3 +80,30 @@ execFileSync(process.execPath, [npmCli, 'exec', '--', 'tsx', 'scripts/prepare-of
     SECRET_ENCRYPTION_KEY: '0'.repeat(64), BOT_ENV_FILE: '/dev/null' }
 });
 console.log('Official plugin integration inputs are ready outside the production bundle.');
+
+// Freeze the pre-adoption behavior for regression tests. Never ship this historical source in the runtime image.
+const revision = 'f80ebd38b061430ecf4e76484ec56c76ab8d608d';
+const tree = '340770234e91f09b2172a0092e91992b5c10d95d';
+const historical = path.join(destination, 'legacy-assistant');
+await mkdir(historical, { recursive: true });
+assert.equal((await lstat(historical)).isSymbolicLink(), false);
+const object = revision + ':src/plugins/official/nl-assistant';
+let repository = root;
+try { git(root, ['rev-parse', '--verify', object]); }
+catch {
+  // A shallow CI clone may not have this tree. Fetch into the ignored test fixture only.
+  repository = historical;
+  git(repository, ['init', '--quiet']);
+  git(repository, ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--filter=blob:none', '--depth=1', 'https://github.com/Batestinha/waap.git', revision]);
+}
+assert.equal(git(repository, ['rev-parse', object]), tree);
+for (const name of git(repository, ['ls-tree', '--name-only', tree]).split('\n')) {
+  assert.match(name, /^[A-Za-z]+\.ts$/);
+  const target = path.join(historical, name);
+  const contents = git(repository, ['show', object + '/' + name])
+    .replaceAll('../../../platform/', '../../../src/platform/')
+    .replaceAll('../../../adminBot/', '../../../src/adminBot/')
+    .replaceAll("from '../shared'", "from '../../../src/plugins/official/shared'")
+    .replaceAll("from '../author'", "from '../../../src/plugins/official/author'") + '\n';
+  if ((await readFile(target, 'utf8').catch(() => undefined)) !== contents) await writeFile(target, contents, { flag: 'wx' });
+}

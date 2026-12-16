@@ -132,7 +132,8 @@ export async function preparePluginAdoption(input: {
       version: prepared.packageManifest.version, sourceKind: prepared.sourceKind, sourceUri: prepared.sourceUri,
       installedPath: prepared.packageDir, packageName: prepared.packageName ?? null, checksumSha256: prepared.checksumSha256,
       trustLevel: prepared.trustLevel,
-      manifestJson: cleanJson(packageManifestToStoredManifest(prepared.packageManifest)), packageManifestJson: cleanJson(prepared.packageManifest),
+      manifestJson: cleanJson({ ...packageManifestToStoredManifest(prepared.packageManifest),
+        defaultMessages: loaded.plugin.manifest.defaultMessages }), packageManifestJson: cleanJson(prepared.packageManifest),
       compatibilityJson: { coreApiRange: prepared.packageManifest.coreApiRange, coreApiVersion: PLUGIN_CORE_API_VERSION, compatible: true },
       dependencyJson: cleanJson(prepared.packageManifest.dependencies)
     });

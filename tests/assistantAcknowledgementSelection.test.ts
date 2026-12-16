@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
-import { selectAcknowledgementText } from '../src/plugins/official/nl-assistant/acknowledgementSelection';
-import { nlAssistantControls } from '../src/plugins/official/nl-assistant/controls';
+import { selectAcknowledgementText } from '../.cache/official-plugin-tests/legacy-assistant/acknowledgementSelection';
+import { nlAssistantControls } from '../.cache/official-plugin-tests/legacy-assistant/controls';
 
 describe('assistant acknowledgement variants', () => {
   it('keeps the single configured text and exposes editable additional templates', () => {

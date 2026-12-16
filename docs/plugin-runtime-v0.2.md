@@ -250,4 +250,4 @@ itself. A message that quotes a crew bot's own message stays with that bot while
 conversations, approvals and workflows keep their owner. The host records routing for crew mentions
 (`plugin.crew_request.routed`, no message text) and flags `plugin.crew_request.unhandled` when the
 plugin that took one returned nothing, so an opted-in plugin should always return an action (an
-`audit.record` outcome will do). The bundled AI Assistant opts in.
+`audit.record` outcome will do). The installed AI Assistant opts in.

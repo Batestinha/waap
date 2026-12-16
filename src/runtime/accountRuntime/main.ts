@@ -1,5 +1,5 @@
+import { bindConversationProvider } from '../../platform/pluginRuntime/runtime/conversationProvider';
 import { recoverHistory, scheduleRecovery } from '../../platform/chatArchive/historyRecovery';
-import { personalAssistant } from '../../plugins/official/nl-assistant/personal';
 import { dispatchConversation } from '../../platform/bots/conversations';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { PrivateFlowContinuations } from '../../platform/governance/crews/privateFlowContinuations';
@@ -304,12 +304,6 @@ import {
 } from '../../platform/nlAssistant';
 import { ASSISTANT_AMBIENT_CONTENT_MAX_CHARACTERS, archivedMessageContent, type AssistantMessageContent } from '../../platform/nlAssistant/messageContent';
 import { createAssistantReplyMediaSource } from '../../platform/nlAssistant/replyMedia';
-import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
-import { askAssistant, askAssistantHelp } from '../../plugins/official/nl-assistant/service';
-import { createAssistantFlowChoiceHelp } from '../../plugins/official/nl-assistant/flowHelp';
-import { cancelPendingAssistantToolApprovals } from '../../plugins/official/nl-assistant/execution';
-import { explainManagedAssistantAccess } from '../../plugins/official/nl-assistant/accessPolicy';
-import { privateFollowUpTask } from '../../plugins/official/nl-assistant/taskWorkflow';
 import { selectPrivateAssistantManagedTarget } from './privateAssistantTargetSelection';
 import { PrivateAssistantScopeFlow } from './privateAssistantScopeFlow';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult, PluginCommandPreflight } from '../../platform/pluginRuntime/runtime/pluginCommandExecution';
@@ -587,7 +581,10 @@ async function main(): Promise<void> {
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   const loadedPlugins = pluginRuntime.plugins;
-  const directAssistant = personalAssistant(prisma, config);
+  const conversation = bindConversationProvider(pluginRuntime, prisma, config);
+  const directAssistant = conversation?.personalAssistant();
+  const assistantManifest = conversation?.manifest;
+  const conversationConfig = { RUNTIME_BINDING_ID: config.RUNTIME_BINDING_ID };
   const loadedPluginManifests = loadedPlugins.map((plugin) => plugin.manifest);
   // Bot Profiles v2: the crew's folder for crew-shared plugin data (undefined until the crew's data moved there).
   const pluginManager = new PluginManager(
@@ -745,6 +742,7 @@ async function main(): Promise<void> {
   const canReadArchive = async (recipientWid: string, chatId: string) =>
     chatArchiveAccess.canReadChat(recipientWid, chatId);
   const pluginActionExecutor = new PluginActionExecutor({
+    postSendPluginId: assistantManifest?.pluginId,
     canApprove: (scopeId, chatId) => assignments.canApprove(scopeId, chatId),
     coversGroup: (scopeId, groupId, groupWid) => pluginScopeResolver.coversGroup(scopeId, groupId, groupWid),
     authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
@@ -765,7 +763,7 @@ async function main(): Promise<void> {
     dismantleManagedGroup: runGroupDismantle,
     dismantleCommunity: runCommunityDismantle,
     afterMessageSend: async (sent) => {
-      if (sent.pluginId !== assistantManifest.pluginId || sent.action.type !== 'message.sendText') {
+      if (sent.pluginId !== assistantManifest?.pluginId || sent.action.type !== 'message.sendText') {
         return;
       }
       const messageId = sent.result.messageId?.trim();
@@ -812,16 +810,19 @@ async function main(): Promise<void> {
       });
     }
   });
-  const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest.pluginId);
+  const assistantEphemeralStore = pluginEphemeralStores.create(assistantManifest?.pluginId ?? "inactive");
   const assistantPersonality = new AssistantPersonalityStore(prisma, assistantEphemeralStore, config.RUNTIME_BINDING_ID,
     config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId);
   const assistantSemanticHumour = new AssistantSemanticHumourWorker(prisma, config, config.RUNTIME_BINDING_ID,
     config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId);
   const assistantArchiveLearner = new AssistantArchiveLearner(prisma, config.RUNTIME_BINDING_ID,
-    config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId, assistantSemanticHumour);
+    config.WHATSAPP_ACCOUNT_ID, () => currentBotIdentityId, assistantSemanticHumour, async scopeId => {
+      if (!assistantManifest || !await scopeSettings.isEnabled(assistantManifest.pluginId, scopeId)) return false;
+      return parseAssistantConfig((await scopeSettings.resolveConfig(assistantManifest.pluginId, scopeId)).config).enabled;
+    });
   const assistantThreadStore = new PrismaAssistantThreadStore(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const assistantAmbientStore = new MemoryAssistantAmbientContextStore();
-  await assistantThreadStore.deleteExpired().catch((error) => {
+  if (conversation) await assistantThreadStore.deleteExpired().catch((error) => {
     logger.warn({ error }, 'Unable to delete expired assistant thread graph rows');
     return 0;
   });
@@ -968,11 +969,12 @@ async function main(): Promise<void> {
       accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID, actorId, privateChat
     })}`);
   const assistantIntegrationEnabled = async (pluginId: string, scopeId: string): Promise<boolean> => {
+    if (!assistantManifest) return false;
     const features = loadedPluginManifests.find(manifest => manifest.pluginId === pluginId)?.integrations
-      ?.flatMap(row => row.feature?.provider === 'official.nl-assistant'
+      ?.flatMap(row => row.feature?.provider === assistantManifest.pluginId
         && row.feature.consumer === pluginId && row.feature.settingsOwner === pluginId ? [row.feature] : []);
     if (!features?.length) return true;
-    if (!await scopeSettings.isEnabled('official.nl-assistant', scopeId)) return false;
+    if (!await scopeSettings.isEnabled(assistantManifest.pluginId, scopeId)) return false;
     const { config: settings } = await scopeSettings.resolveConfig(pluginId, scopeId);
     const prefix = `plugin.${pluginId}.`;
     return features.some(feature => feature.controlIds.some(id => id.startsWith(prefix)
@@ -1090,6 +1092,7 @@ async function main(): Promise<void> {
     return context?.pluginId === pluginId && context.scopeId === scopeId ? context.settings : scopeSettings;
   };
   const pluginServiceRegistry = new PluginServiceRegistry({
+    conversationPluginId: assistantManifest?.pluginId,
     // Registries ask whether a plugin is on in the unit a call names: the profile this bot uses there.
     pluginManager: { isEnabled: (pluginId, scopeId) => serviceSettings(pluginId, scopeId).isEnabled(pluginId, scopeId) },
     identityAddresses,
@@ -1412,6 +1415,7 @@ async function main(): Promise<void> {
         actions: PluginAction[];
         signal?: AbortSignal | undefined;
       }) => {
+        if (!assistantManifest) throw new Error('No conversation provider installed.');
         const ownerPluginId = input.tool.descriptor.pluginId ?? assistantManifest.pluginId;
         const manifest = loadedPluginManifests.find((candidate) => candidate.pluginId === ownerPluginId);
         if (!manifest) {
@@ -1579,6 +1583,7 @@ async function main(): Promise<void> {
   }, id => pluginManager.getManifest(id), error => logger.warn({ error: describeRuntimeError(error) }, 'Crew contact delivery deferred'));
 
   pluginEventDispatcher = new PluginEventDispatcher({
+    conversationPlugin: conversation?.plugin,
     scopeSettings,
     crewWork,
     assignments,
@@ -2550,7 +2555,7 @@ async function main(): Promise<void> {
     actor: MessageActor;
     text: string;
   }, selected?: { targetId: string; scopeId: string } | undefined): Promise<boolean> => {
-    if (input.message.context !== 'private' || input.text.trim().startsWith('/')) {
+    if (!conversation || !assistantManifest || input.message.context !== 'private' || input.text.trim().startsWith('/')) {
       return false;
     }
     const actorAddress = requireStableIdentityAddress(input.actor);
@@ -2640,7 +2645,7 @@ async function main(): Promise<void> {
           surface: 'private'
         })
       : undefined;
-    const result = await askAssistant({
+    const result = await conversation.askAssistant({
       message: input.message,
       actor: input.actor,
       botIdentityId: currentBotIdentityId,
@@ -2655,7 +2660,7 @@ async function main(): Promise<void> {
       ...(helpSnapshot ? { helpSnapshot } : {}),
       config: assistantConfig,
       runtime: {
-        config,
+        config: conversationConfig,
         flowEngine,
         ephemeralStore: assistantEphemeralStore,
         assistantPersonality,
@@ -2754,7 +2759,7 @@ async function main(): Promise<void> {
   // Private replies come from the assistant even though they skip the plugin hook.
   const handlePrivateAssistantFallback = (
     ...args: Parameters<typeof handlePrivateAssistantFallbackWithinOrigin>
-  ) => withBotSendOrigin(
+  ) => !assistantManifest ? Promise.resolve(false) : withBotSendOrigin(
     botSendOriginForPlugin(assistantManifest.pluginId, { triggerMessageId: args[0].message.id }),
     () => handlePrivateAssistantFallbackWithinOrigin(...args)
   );
@@ -2786,7 +2791,7 @@ async function main(): Promise<void> {
     const actorAddress = requireStableIdentityAddress(actor);
     const targets = await resolveManagedPrivateAssistantTargets(actor);
     const continuation = !message.replyTo
-      ? privateFollowUpTask(await flowEngine.workflowRuns.list({ actorIdentityId: actorAddress.identityId, chatId: message.chatId }))
+      ? conversation?.privateFollowUpTask(await flowEngine.workflowRuns.list({ actorIdentityId: actorAddress.identityId, chatId: message.chatId }))
       : undefined;
     const selection = selectPrivateAssistantManagedTarget({
       targets,
@@ -2823,6 +2828,7 @@ async function main(): Promise<void> {
   const resolveManagedPrivateAssistantTargetsForIdentity = async (
     actorIdentityId: string
   ): Promise<ManagedPrivateAssistantTarget[]> => {
+    if (!conversation || !assistantManifest) return [];
     const actorAddress = { identityId: actorIdentityId };
 
     const contexts = await privateContexts.contextsFor(actorAddress.identityId);
@@ -2833,7 +2839,7 @@ async function main(): Promise<void> {
         (await scopeSettings.resolveConfig(assistantManifest.pluginId, target.scopeId, actorAddress.identityId)).config
       );
       if (!assistantConfig.enabled) return false;
-      return (await explainManagedAssistantAccess({
+      return (await conversation.explainManagedAssistantAccess({
         actorIdentityId: actorAddress.identityId,
         scopeId: target.scopeId,
         groupId: target.groupId,
@@ -2947,7 +2953,7 @@ async function main(): Promise<void> {
       actorIdentityId,
       reason: 'Assistant request cancelled.'
     });
-    const cancelledApprovals = await cancelPendingAssistantToolApprovals({
+    const cancelledApprovals = !conversation ? 0 : await conversation.cancelPendingAssistantToolApprovals({
       ephemeralStore: assistantEphemeralStore,
       flowEngine,
       chatId: message.chatId,
@@ -3088,14 +3094,14 @@ async function main(): Promise<void> {
       dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
       getGroupInviteCode: (groupWid: string) => transport.getGroupInviteCode(groupWid),
       explainPermission: explainPluginPermission,
-      ...(pluginId === assistantManifest.pluginId ? { executeCommand, preflightCommand } : {}),
+      ...(plugin === conversation?.plugin ? { executeCommand, preflightCommand } : {}),
       executeAssistantToolPluginActions,
       commandInventory: () => router.listCommands(),
       assistantPlatformContext,
       assistantTools,
       assistantRunRegistry,
       resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
-      ...(pluginId === assistantManifest.pluginId ? { assistantPersonality, assistantSelfActivity, assistantReplyMedia } : {}),
+      ...(plugin === conversation?.plugin ? { assistantPersonality, assistantSelfActivity, assistantReplyMedia } : {}),
       rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
       sendAssistantStatusText: async (status) => {
         await transport.sendText(status.chatId, status.text, {
@@ -3207,7 +3213,7 @@ async function main(): Promise<void> {
     archiveSite: !chatArchiveWebConfig ? undefined : chatArchiveWebConfig.mode === 'native' ? 'wabp' : 'separate',
     archiveWebsiteServes: async (scopeId) => (await archiveAccess(scopeId, 'browserLinks')).allowed,
     assistantAudience: async (scopeId) => {
-      if (!await scopeSettings.isEnabled(assistantManifest.pluginId, scopeId)) return 'off';
+      if (!assistantManifest || !await scopeSettings.isEnabled(assistantManifest.pluginId, scopeId)) return 'off';
       const assistant = parseAssistantConfig((await scopeSettings.resolveConfig(assistantManifest.pluginId, scopeId)).config);
       return !assistant.enabled ? 'off' : assistant.access.allowScopeMemberMentions ? 'members' : 'staff';
     }
@@ -3287,8 +3293,8 @@ async function main(): Promise<void> {
     plugin.registerAssistantTools?.(pluginCommandContextFor(plugin, [])) ?? []
   ));
 
-  flowEngine.enableChoiceHelp(createAssistantFlowChoiceHelp({
-    appConfig: config,
+  if (conversation && assistantManifest) flowEngine.enableChoiceHelp(conversation.createAssistantFlowChoiceHelp({
+    appConfig: conversationConfig,
     store: assistantEphemeralStore,
     mentionsBot: messageMentionsCrew,
     authorize: async (input) => {
@@ -3303,7 +3309,7 @@ async function main(): Promise<void> {
       if (!scopeId || !await scopeSettings.isEnabled(assistantManifest.pluginId, scopeId)) return undefined;
       const settings = parseAssistantConfig((await scopeSettings.resolveConfig(assistantManifest.pluginId, scopeId, input.actorIdentityId)).config);
       if (!settings.enabled) return undefined;
-      const permission = await explainManagedAssistantAccess({
+      const permission = await conversation.explainManagedAssistantAccess({
         actorIdentityId: input.actorIdentityId, scopeId, groupId: group?.groupId, groupWid: group?.groupWid,
         config: settings, explainPermission: explainPluginPermission
       });
@@ -3349,6 +3355,7 @@ async function main(): Promise<void> {
       };
     },
     resolveNaturalLanguageHelp: async (input) => {
+      if (!conversation || !assistantManifest) return undefined;
       const scopeId = input.target.scopeId;
       const actor = input.context.actor;
       if (!scopeId || !actor) {
@@ -3368,7 +3375,7 @@ async function main(): Promise<void> {
       if (input.query.trim().length > assistantConfig.maxQuestionLength) {
         return undefined;
       }
-      const result = await askAssistantHelp({
+      const result = await conversation.askAssistantHelp({
         message: input.context.message,
         actor,
         scopeId,
@@ -3382,7 +3389,7 @@ async function main(): Promise<void> {
         snapshot: input.snapshot,
         config: assistantConfig,
         runtime: {
-          config,
+          config: conversationConfig,
           ephemeralStore: assistantEphemeralStore,
           explainPermission: explainPluginPermission,
           runRegistry: assistantRunRegistry,
@@ -3517,7 +3524,7 @@ async function main(): Promise<void> {
       logger.info(startupRecovery, 'Startup job recovery completed');
       await recoverPendingObjectStateArchiveUpdates('post-start');
       startObjectStateArchiveRecoveryTimer();
-      assistantArchiveLearner.start();
+      if (conversation) assistantArchiveLearner.start();
       pluginRuntimeInitialized = true;
     })();
     pluginRuntimeInitializationInFlight = initialization;
@@ -3623,7 +3630,7 @@ async function main(): Promise<void> {
             message.chatId, message.authorWid ?? message.senderWid, message.timestamp), async () => {
             interactiveMessageOperations += 1;
             try {
-            await rememberOutboundAssistantThreadMessage({
+            if (conversation) await rememberOutboundAssistantThreadMessage({
               store: assistantThreadStore,
               message,
               source: 'self_message'
@@ -3635,7 +3642,7 @@ async function main(): Promise<void> {
             const actorAddress = requireStableIdentityAddress(actor);
             const dispatchIndependent = (groupProfile?: string) => dispatchConversation({
               db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID,
-              plugins: loadedPlugins, directAssistant, message: actorMessage, actorId: actorAddress.identityId, selfId: currentBotIdentityId,
+              plugins: loadedPlugins, ...(directAssistant ? { directAssistant } : {}), message: actorMessage, actorId: actorAddress.identityId, selfId: currentBotIdentityId,
               peer: async chatId => (await identityAddresses.resolveStableIdentity(chatId)).identityId,
               origins: botSendOrigins, transport, contexts: privateContexts, groupProfile,
               ownsGroupWork: async pluginId => {
@@ -3705,7 +3712,7 @@ async function main(): Promise<void> {
                     chatId: actorMessage.chatId
                   })
                 : false;
-              assistantAmbientStore.remember(actorMessage, actorAddress.identityId);
+              if (conversation) assistantAmbientStore.remember(actorMessage, actorAddress.identityId);
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
                 actorWid: actor.wid,
@@ -3954,7 +3961,7 @@ async function main(): Promise<void> {
       try {
         stopGroupStateRefreshTimer();
         stopObjectStateArchiveRecoveryTimer();
-        await assistantArchiveLearner.stop();
+        if (conversation) await assistantArchiveLearner.stop();
         const inboundDrained = inboundIngress.beginDrain();
         await Promise.all([server.close(), inboundDrained]);
         await groupStateRefreshInFlight;

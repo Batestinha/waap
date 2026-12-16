@@ -7,8 +7,8 @@ import type { AssistantModel } from '../src/platform/nlAssistant/model';
 import type { AssistantContext } from '../src/platform/nlAssistant/context';
 import {
   privateFollowUpTask, registerAssistantTaskApproval, runConfirmedAssistant, taskContinuation
-} from '../src/plugins/official/nl-assistant/taskWorkflow';
-import { scheduleAssistantPreparationProgress } from '../src/plugins/official/nl-assistant/commands';
+} from '../.cache/official-plugin-tests/legacy-assistant/taskWorkflow';
+import { scheduleAssistantPreparationProgress } from '../.cache/official-plugin-tests/legacy-assistant/commands';
 import { testMessageActor } from './identityAddressTestDouble';
 import type { WorkflowNode, WorkflowPrincipal } from '../src/platform/workflows/contracts';
 import type { FlowPromptLock } from '../src/adminBot/flows/flowEngine';

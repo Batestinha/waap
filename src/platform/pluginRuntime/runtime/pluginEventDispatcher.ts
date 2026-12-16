@@ -139,6 +139,7 @@ export interface HookGroupActionsInput {
 }
 
 export interface PluginEventDispatcherDeps {
+  conversationPlugin?: BotPlugin | undefined;
   hostPollsFor?: ((plugin: BotPlugin) => { polls: import('../../../../packages/plugin-sdk/src/host-polls').HostPolls;
     privatePolls: import('../../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls }) | undefined;
   identityAccessFactory?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess) | undefined;
@@ -1665,20 +1666,20 @@ export class PluginEventDispatcher {
         }
       } : {}),
       ...(this.deps.flowEngine ? { flowEngine: scopedFlowEngine(this.deps.flowEngine, pluginId) } : {}),
-      ...(pluginId === 'official.nl-assistant' && this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
-      ...(pluginId === 'official.nl-assistant' && this.deps.preflightCommand ? { preflightCommand: this.deps.preflightCommand } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.preflightCommand ? { preflightCommand: this.deps.preflightCommand } : {}),
       ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),
-      ...(this.deps.assistantHelpSnapshotFor ? { assistantHelpSnapshotFor: this.deps.assistantHelpSnapshotFor } : {}),
-      ...(this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),
-      ...(this.deps.assistantTools ? { assistantTools: this.deps.assistantTools } : {}),
-      ...(this.deps.assistantRunRegistry ? { assistantRunRegistry: this.deps.assistantRunRegistry } : {}),
-      ...(pluginId === 'official.nl-assistant' && this.deps.assistantPersonality ? { assistantPersonality: this.deps.assistantPersonality } : {}),
-      ...(this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
-      ...(this.deps.resolveAssistantAmbientConversation ? { resolveAssistantAmbientConversation: this.deps.resolveAssistantAmbientConversation } : {}),
-      ...(pluginId === 'official.nl-assistant' && this.deps.assistantSelfActivity ? { assistantSelfActivity: this.deps.assistantSelfActivity } : {}),
-      ...(pluginId === 'official.nl-assistant' && this.deps.assistantReplyMedia ? { assistantReplyMedia: this.deps.assistantReplyMedia } : {}),
-      ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
-      ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.assistantHelpSnapshotFor ? { assistantHelpSnapshotFor: this.deps.assistantHelpSnapshotFor } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.assistantPlatformContext ? { assistantPlatformContext: this.deps.assistantPlatformContext } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.assistantTools ? { assistantTools: this.deps.assistantTools } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.assistantRunRegistry ? { assistantRunRegistry: this.deps.assistantRunRegistry } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.assistantPersonality ? { assistantPersonality: this.deps.assistantPersonality } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.resolveAssistantAmbientConversation ? { resolveAssistantAmbientConversation: this.deps.resolveAssistantAmbientConversation } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.assistantSelfActivity ? { assistantSelfActivity: this.deps.assistantSelfActivity } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.assistantReplyMedia ? { assistantReplyMedia: this.deps.assistantReplyMedia } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
+      ...(plugin === this.deps.conversationPlugin && this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
       ...(this.deps.sendText ? { sendText: this.deps.sendText } : {}),
       ...(this.deps.sendMedia ? { sendMedia: this.deps.sendMedia } : {}),
       ...(this.deps.pinMessage ? { pinMessage: this.deps.pinMessage } : {}),

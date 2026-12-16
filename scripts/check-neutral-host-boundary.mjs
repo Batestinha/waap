@@ -40,9 +40,7 @@ const migrationAdapters = [
  * A bundled plugin is a plugin, not host code: its own manifest may name the peers it integrates with (the same
  * metadata a WABS plugin declares in wa-plugin.json). Only the manifest file; the plugin's code stays scanned.
  */
-const bundledPluginManifests = [
-  'src/plugins/official/nl-assistant/manifest.ts'
-];
+const bundledPluginManifests = [];
 
 /**
  * Where a deployment's own integration may name that deployment: its integration directory and its sign-in

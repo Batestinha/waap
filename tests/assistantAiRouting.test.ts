@@ -292,7 +292,7 @@ describe('usage summaries', () => {
 describe('task pass usage audit', () => {
   const pending = { actorIdentityId: 'requester', scopeId: 'scope-1', chatSurface: 'private', invocation: 'direct', message: { id: 'msg-1' } };
   it('records the accounts, models and tokens one worker pass used, and nothing when it called no model', async () => {
-    const { recordAssistantTaskPassUsage } = await import('../src/plugins/official/nl-assistant/commands');
+    const { recordAssistantTaskPassUsage } = await import('../.cache/official-plugin-tests/legacy-assistant/commands');
     const records: unknown[] = [];
     const audit = { record: async (entry: unknown) => { records.push(entry); } };
     const usage = summarizeAssistantModelCalls([{ accountId: 'a', provider: 'openai', model: 'm', locality: 'cloud', ok: true,
@@ -311,7 +311,7 @@ describe('task pass usage audit', () => {
   });
 
   it('never fails the pass when the audit write fails', async () => {
-    const { recordAssistantTaskPassUsage } = await import('../src/plugins/official/nl-assistant/commands');
+    const { recordAssistantTaskPassUsage } = await import('../.cache/official-plugin-tests/legacy-assistant/commands');
     const usage = summarizeAssistantModelCalls([{ accountId: 'a', provider: 'openai', model: 'm', locality: 'cloud', ok: true, durationMs: 1 }])!;
     await expect(recordAssistantTaskPassUsage({ audit: { record: async () => { throw new Error('db down'); } },
       model: { decide: async () => final, usageSummary: () => usage }, outcome: 'final', workflowId: 'wf-3', pending })).resolves.toBeUndefined();

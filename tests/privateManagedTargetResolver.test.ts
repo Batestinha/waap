@@ -11,8 +11,8 @@ import { instructionTopicAvailable } from '../src/adminBot/router/helpAvailabili
 import {
   explainManagedAssistantAccess,
   managedAssistantPermissionInput
-} from '../src/plugins/official/nl-assistant/accessPolicy';
-import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
+} from '../.cache/official-plugin-tests/legacy-assistant/accessPolicy';
+import { assistantManifest } from '../.cache/official-plugin-tests/legacy-assistant/manifest';
 
 describe('PrivateManagedTargetResolver', () => {
   it('returns no targets for an actor with zero current managed groups', async () => {
