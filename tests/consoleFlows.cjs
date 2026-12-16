@@ -129,11 +129,11 @@ async function run(browser,width,lang){
       id: 'install-access', title: 'Installation access', renderer: 'pluginExtension', navHidden: true,
       path: '/sample-access', apiPath: '/api/v1/operator-console/plugins/sample0/extensions/access/controls',
       rendererOptions: { pluginId: 'sample0', extensionId: 'access', targets: ['installation'], installationExtension: true,
-        controlIds: [installationId], configurationControlIds: [installationId] }
+        controlIds: [installationId, 'plugin.sample0.audit'], configurationControlIds: [installationId] }
     });
     fixtures.accessState = { kind: 'console-view.v1', blocks: [{ type: 'text', text: 'Installation grants' }] };
     const tool = manifest.modules[1].pages.find(page => page.id === 'sample-tool');
-    Object.assign(tool.rendererOptions, { targets: ['group'], controlIds: [id], configurationControlIds: [id],
+    Object.assign(tool.rendererOptions, { targets: ['group'], controlIds: [id, 'plugin.sample0.send'], configurationControlIds: [id],
       chatLocations: [{ placement: 'groups', title: 'Delivery', targets: ['group'], controlIds: [id] }] });
     fixtures.controls = { controls: [{ descriptor: { id, section: 'Delivery', order: 10, label: 'Delivery policy',
       storage: { kind: 'internal' }, sensitivity: { sensitive: false }, schema: { type: 'object', properties: {} },
@@ -141,6 +141,8 @@ async function run(browser,width,lang){
         state: '/api/v1/plugins/sample0/:scopeId/operations/deliveryState',
         save: '/api/v1/plugins/sample0/:scopeId/operations/saveDelivery'
       } } } }] };
+    fixtures.controls.controls.push({ descriptor: { ...fixtures.controls.controls[0].descriptor,
+      id: 'plugin.sample0.send', label: 'Send now' } });
     fixtures.deliveryState = { kind: 'console-view.v1', blocks: [
       { type: 'text', text: 'Not configured yet' },
       { type: 'actions', items: [{ label: 'Enable delivery', endpoint: 'save', body: { enabled: true } }] }
@@ -182,7 +184,8 @@ async function run(browser,width,lang){
     if (process.env.WORKSPACE_SETTINGS && f.endsWith('/extensions/access/controls')) {
       const descriptor = fixtures.controls.controls[0].descriptor;
       payload = { controls: [{ descriptor: { ...descriptor, id: 'plugin.sample0.access', label: 'Installation access',
-        ui: { ...descriptor.ui, builderEndpoints: { state: '/api/v1/plugins/sample0/:scopeId/operations/accessState' } } } }] };
+        ui: { ...descriptor.ui, builderEndpoints: { state: '/api/v1/plugins/sample0/:scopeId/operations/accessState' } } } },
+        { descriptor: { ...descriptor, id: 'plugin.sample0.audit', label: 'Run audit' } }] };
     }
     if (process.env.WORKSPACE_SETTINGS && key === 'accessState') {
       assert.equal(url.searchParams.get('target'), 'installation');
@@ -288,6 +291,7 @@ async function run(browser,width,lang){
   if (process.env.WORKSPACE_SETTINGS) {
     await go('/sample-settings');
     await page.waitForFunction(() => document.body.innerText.includes('Installation grants'), { timeout: 5000 });
+    assert.equal(await page.$$eval('.view-panel', rows => rows.length), 1);
     await go('/sample-settings?scopeId=club&runtimeBindingId=b0');
     await page.waitForSelector('.plugin-config-editor [data-ui=select] button[aria-hidden=true]', { timeout: 5000 });
     assert.equal(workspaceCalls.length, 0);
@@ -297,6 +301,8 @@ async function run(browser,width,lang){
     await page.waitForFunction(() => document.body.innerText.includes('Enable delivery'), { timeout: 4000 });
     await button('Enable delivery');
     await page.waitForFunction(() => document.body.innerText.includes('Delivery enabled'), { timeout: 4000 });
+    assert.equal(await page.$$eval('.view-panel', rows => rows.length), 2);
+    assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /Send now|Run audit/);
     await shot('workspace-delivery');
     assert.equal(new URL(page.url()).pathname, '/sample-settings');
     assert.equal(await page.$$eval('.plugin-config-editor .view-panel', rows => rows.length), 1);
@@ -382,6 +388,7 @@ async function run(browser,width,lang){
       const r=el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
     }));
+    assert.equal(await page.$$eval('.view-panel', rows => rows.length), 1);
     await go('/sample-settings?scopeId=club&runtimeBindingId=b0');
     await shot('plugin-search');
     await visible('.message-search-row');
