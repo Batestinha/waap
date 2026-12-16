@@ -436,7 +436,10 @@ application image. When upgrading that provider, rebuild the deployment
 manifest with the new archive checksum and bind its digest into the
 application image. Qualify the exact image and provider together before
 changing the installed package. The delivery readiness endpoint rejects
-an installed package whose checksum differs from the deployment pin.
+an installed package whose checksum differs from the deployment pin. Stage the
+replacement signed image before updating the provider. Treat a provider update
+and its image change as one coordinated release, with a sender readiness check
+after both are active.
 For a release that keeps the installed provider, carry forward the full
 `/opt/wabp-deployment/account-delivery/` directory, including `manifest.json`
 and `adapter.cjs`, and the matching `WABP_ACCOUNT_DEPLOYMENT_SHA256` in the
