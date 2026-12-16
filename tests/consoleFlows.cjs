@@ -54,6 +54,21 @@ Object.assign(fixtures,{
   'chat.serving':{result:{crews:[],kind:'group',chatId:'club@g.us',fixture:{fixture:false,reason:null,source:null}}},'native-controls':{controls:[]}
 });
 fixtures.capabilities.attachmentControls=[{key:'media',label:'Photo or video'},{key:'poll',label:'Poll'},{key:'event',label:'Event'}];
+async function checkSidebarBrand(page) {
+  assert(await page.$eval('.operator-sidebar-brand', brand => {
+    const title = brand.querySelector('.operator-product-name');
+    const tagline = brand.querySelector('.operator-product-tagline');
+    const header = brand.closest('[data-ui=adwaita-headerbar]');
+    const logo = brand.querySelector('svg[aria-hidden=true]');
+    const bounds = header.getBoundingClientRect();
+    const text = tagline.getBoundingClientRect();
+    return title.textContent === 'WAAP' && tagline.textContent === 'Platform for WhatsApp automation'
+      && logo !== null && text.width > 0 && text.height > 0
+      && text.right <= bounds.right && text.bottom <= bounds.bottom
+      && tagline.scrollWidth <= tagline.clientWidth;
+  }), 'desktop sidebar branding fits');
+}
+
 async function run(browser,width,lang){
   if (process.env.CONTEXTUAL || process.env.FIELD_CLICKS) {
     fixtures.capabilities.messageKinds = ['text', 'event', 'poll'];
@@ -251,7 +266,7 @@ async function run(browser,width,lang){
       const text=row.querySelector('.m-row-subtitle').getBoundingClientRect();
       return text.width>200 && text.bottom<=row.querySelector('.m-row-trailing').getBoundingClientRect().top;
     }));
-    else assert.equal(await page.$eval('.operator-product-name',n=>n.querySelector('svg') && n.innerText),'WAAP');
+    else await checkSidebarBrand(page);
     await go('/platform/pacing');
     await shot('pacing');
     await visible('.operator-preferences [data-ui=input-group]');
@@ -508,6 +523,7 @@ async function run(browser,width,lang){
         return b.left>=0 && b.right<=innerWidth;
       }));
     } else {
+      await checkSidebarBrand(page);
       for(const label of ['Rename','Duplicate']) assert(await page.$('button[aria-label="'+label+'"][title="'+label+'"]'));
       assert(await page.$('.scope-plugin-list [title=Settings]'));
     }

@@ -21,6 +21,7 @@ import { AccountMenu } from './AccountMenu';
 import { HeaderSlotContext } from './HeaderSlots';
 
 const { Content } = Layout;
+const productTagline = 'Platform for WhatsApp automation';
 
 export function OperatorLayout(props: {
   manifest: OperatorConsoleManifest;
@@ -301,7 +302,7 @@ export function OperatorLayout(props: {
         <WaapMark size={28} />
         <div>
           <SheetTitle>{props.manifest.product.name}</SheetTitle>
-          <SheetDescription>Platform for WhatsApp automation</SheetDescription>
+          <SheetDescription>{productTagline}</SheetDescription>
         </div>
         <span data-ui="drawer-close"><SheetClose aria-label="Close workspaces" title="Close workspaces"><X size={20} /></SheetClose></span>
       </div>
@@ -369,7 +370,15 @@ export function OperatorLayout(props: {
       header={null}
       adwaita={{
         sidebar: <div id="operator-sidebar">
-          <AdwaitaHeaderBar title={<span className="operator-product-name"><WaapMark size={24} />{props.manifest.product.name}</span>} />
+          <AdwaitaHeaderBar title={
+            <div className="operator-sidebar-brand">
+              <WaapMark size={24} />
+              <div>
+                <div className="operator-product-name">{props.manifest.product.name}</div>
+                <div className="operator-product-tagline">{productTagline}</div>
+              </div>
+            </div>
+          } />
           {workspaceLinks}
           {sidebarPages}
           {otherLinks}
