@@ -60,7 +60,7 @@ describe('edition release evidence', () => {
     const rows = await withScopeClockContext({ scopeId: 'room' }, () => context.read({ ...before, checkpoints: {} }));
     expect(rows.map(r => r.component)).toEqual(['WABP', 'official.address-book-sync']);
     // Core API 0.3.74: each source carries its display name.
-    expect(rows.map(r => r.name)).toEqual(['waap', 'Address Book Sync']);
+    expect(rows.map(r => r.name)).toEqual(['WAAP', 'Address Book Sync']);
     expect(rows[1]?.unavailable).toBeUndefined();
     expect(manager.isEnabled).toHaveBeenCalledWith('other', 'room');
   });
@@ -76,7 +76,7 @@ describe('edition release evidence', () => {
       const db = { pluginInstallation: { findMany: async () => [{ pluginId: 'official.address-book-sync', version: snapshot.version, installedPath, sourceUri: 'file:///a.tgz' }] } };
       return withScopeClockContext({ scopeId: 'room' }, () => scopedReleaseContext(manager as never, db as never, undefined).read({ ...before, checkpoints: {} }));
     };
-    expect((await rows(dir)).map(r => r.name)).toEqual(['waap', 'Address Book Sync']);
+    expect((await rows(dir)).map(r => r.name)).toEqual(['WAAP', 'Address Book Sync']);
     // The package's name first, as the console shows it; an unreadable package falls back to the manifest's, or none.
     expect((await rows(dir, 'Old name'))[1]?.name).toBe('Address Book Sync');
     expect((await rows(broken, 'Manifest name'))[1]?.name).toBe('Manifest name');
