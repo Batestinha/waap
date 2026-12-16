@@ -62,7 +62,7 @@ async function checkSidebarBrand(page) {
     const logo = brand.querySelector('svg[aria-hidden=true]');
     const bounds = header.getBoundingClientRect();
     const text = tagline.getBoundingClientRect();
-    return title.textContent === 'WAAP' && tagline.textContent === 'Platform for WhatsApp automation'
+    return title.textContent === 'WAAP' && tagline.textContent === 'Platform for WhatsApp Automation'
       && logo !== null && text.width > 0 && text.height > 0
       && text.right <= bounds.right && text.bottom <= bounds.bottom
       && tagline.scrollWidth <= tagline.clientWidth;
@@ -555,7 +555,7 @@ async function run(browser,width,lang){
         const description=document.getElementById(dialog.getAttribute('aria-describedby'));
         const brand=dialog.querySelector('.operator-drawer-brand');
         const close=dialog.querySelector('[data-slot=sheet-close]');
-        return title?.textContent==='WAAP' && description?.textContent==='Platform for WhatsApp automation'
+        return title?.textContent==='WAAP' && description?.textContent==='Platform for WhatsApp Automation'
           && brand.querySelector('svg[aria-hidden=true]') !== null
           && brand.getBoundingClientRect().right<=close.getBoundingClientRect().left;
       }));

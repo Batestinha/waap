@@ -1,3 +1,4 @@
+import { platformExpansion } from '../../../brand';
 import { useConversationSplit } from '../../../../integrations/archiveClient';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -21,7 +22,7 @@ import { AccountMenu } from './AccountMenu';
 import { HeaderSlotContext } from './HeaderSlots';
 
 const { Content } = Layout;
-const productTagline = 'Platform for WhatsApp automation';
+const productTagline = platformExpansion.en;
 
 export function OperatorLayout(props: {
   manifest: OperatorConsoleManifest;
