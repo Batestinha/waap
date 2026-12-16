@@ -11,7 +11,7 @@ describe('plugin configuration-changed action', () => {
     try {
       const config = loadOperatorConsoleConfig({ repoRoot: mkdtempSync(path.join(tmpdir(), 'wa-config-quiet-')), env: {
         OPERATOR_CONSOLE_HOST: '127.0.0.1',
-        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://wabp.topomare.de',
+        TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://waap.topomare.de',
         TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: 'https://wa-bot-operator-console.example.ts.net',
         TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a',
         TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: OPERATOR_CONSOLE_SESSION_URL

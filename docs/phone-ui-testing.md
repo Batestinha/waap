@@ -1,6 +1,6 @@
 # Repeatable phone UI tests
 
-`scripts/phone-ui/driver.py` drives the real Android UI through ADB and UI Automator. It needs Python 3 and an already authorized ADB connection. No scrcpy, rooted phone, app data access, or extra Android app is required. Browser actions still happen through the real waap operator console; this helper handles the phone side of linking and verification.
+`scripts/phone-ui/driver.py` drives the real Android UI through ADB and UI Automator. It needs Python 3 and an already authorized ADB connection. No scrcpy, rooted phone, app data access, or extra Android app is required. Browser actions still happen through the real WAAP operator console; this helper handles the phone side of linking and verification.
 
 Select the phone explicitly on every invocation. Substitute the authorized phone's IP address and your ADB installation:
 

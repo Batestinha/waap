@@ -1,18 +1,18 @@
 # Official plugins
 
-waap's core manages accounts, groups, communities, scopes, permissions,
+WAAP's core manages accounts, groups, communities, scopes, permissions,
 conversations, jobs and the console. Community features come as plugins:
 
 - **Bundled:** AI Assistant (`official.nl-assistant`) ships inside the image,
   under `src/plugins/official/nl-assistant`.
 - **Everything else** lives in its own repository and is published in
-  [waaps](https://github.com/Batestinha/waaps). You install it from the
-  console (**waaps**), then enable and configure it under **Bots → Bot Profiles → Plugins**.
+  [WAAPS](https://github.com/Batestinha/waaps). You install it from the
+  console (**WAAPS**), then enable and configure it under **Bots → Bot Profiles → Plugins**.
 
-Opening waaps downloads only metadata. Installing or updating a plugin
+Opening WAAPS downloads only metadata. Installing or updating a plugin
 downloads its immutable release archive and checks its SHA-256 checksum first.
-waaps lists the versions and the core API range each release needs; see
-[waaps](wabs.md).
+WAAPS lists the versions and the core API range each release needs; see
+[WAAPS](wabs.md).
 
 ## The plugins
 
@@ -43,7 +43,7 @@ member-subscription services, which must start with the plugin ID.
 
 ### Superseded plugins
 
-waaps still lists these so existing installations can migrate. Each entry names
+WAAPS still lists these so existing installations can migrate. Each entry names
 its successor in `supersededBy`; don't install them in new setups.
 
 | Plugin | ID | Replaced by |
@@ -132,7 +132,7 @@ time zone; existing UTC deadlines and stored event time zones stay as they were.
 
 ## Migration and tests
 
-Installations from before waaps adopted the published packages in place. Plugin
+Installations from before WAAPS adopted the published packages in place. Plugin
 IDs, scope settings, enablement, plugin databases and queued work were kept.
 The previous plugin reference, describing the earlier in-image model and the
 retired plugins, is kept with the maintainers' release records.

@@ -1,7 +1,7 @@
 # Docker Runtime
 
 Docker Compose is the required runtime for long-running platform services. To
-install waap on your own machine, follow the [README](../README.md#quick-start):
+install WAAP on your own machine, follow the [README](../README.md#quick-start):
 `docker compose up -d --build` with the base file is the whole installation.
 This page covers the Compose files in depth, development, and the release
 boundary of the maintainers' production deployment.
@@ -97,7 +97,7 @@ base Compose file pins Postgres and Redis to registry digests, and
 the mandatory `docker-compose.production.yml` removes all build and
 host-gateway paths while requiring manifest-owned application references;
 pre-stage
-those two images and both waap references on the target Docker daemon before
+those two images and both WAAP references on the target Docker daemon before
 recording release evidence. The Central runtime must already own the exact
 external `topomare-browser-control` network; do not create a substitute network
 or route the console to Central through a public hostname or host gateway.
@@ -122,7 +122,7 @@ release-set digest over `/run/topomare/wabp/lifecycle.sock`. The root-owned host
 broker authenticates peer UID 62003, resolves the binding through the
 `wabp_lifecycle_runtime_bindings_v1` view using the least-privileged
 `wabp_lifecycle_agent` login, and invokes the immutable release template. The
-production Tailscale console sidecar is retired; `wabp.topomare.de` remains
+production Tailscale console sidecar is retired; `waap.topomare.de` remains
 Central-authenticated through the shared gateway.
 
 When automatic recovery finds a bot container that has exited, the broker also
@@ -179,11 +179,11 @@ change requires a newly reviewed manifest.
 
 The wrapper passes the verified release mode, source commit, detached manifest
 digest, signed coordinated-release digest, and both exact image references into
-application containers. Every waap application container runs as UID/GID 62003.
+application containers. Every WAAP application container runs as UID/GID 62003.
 The operator console drops every capability and receives only the lifecycle
 socket. Production launch additionally requires the exact root-owned generated
 AppArmor or SELinux Compose overlay. That overlay replaces the complete security
-option list, requires `no-new-privileges`, attaches every waap container to
+option list, requires `no-new-privileges`, attaches every WAAP container to
 `topomare-wabp.slice`, and applies the primary-service OOM preference. Migrations
 and recreates remain bound to the verified image, `--no-build`, and `--pull never`.
 
@@ -241,7 +241,7 @@ The other exact actions are `stop`, `restart`, `recycle`, `migrate`, and
 published host port. The ordinary Compose default remains the explicitly
 separate development path and may build source locally or use local images.
 
-The Topomare workspace treats waap as a console hierarchy. Its host lifecycle
+The Topomare workspace treats WAAP as a console hierarchy. Its host lifecycle
 unit starts and stops only the release-attested `operator-console` plane (and
 preserves existing retired Tailscale state); PostgreSQL, Redis,
 and named account bot projects are not stopped. When the console starts, its
@@ -355,7 +355,7 @@ The coordinated backup captures PostgreSQL and whatsmeow dumps, Redis RDB,
 plugin SQLite, auth/browser state, runtime configuration, and authoritative
 media only after every account runtime, worker, scheduler, console, and writer
 has stopped. Historical backup archives, logs, output, and temporary data are
-excluded. See [waap coordinated backup and restore rehearsal](wabp-backup-restore-rehearsal.md)
+excluded. See [WAAP coordinated backup and restore rehearsal](wabp-backup-restore-rehearsal.md)
 for the complete authority set and disposable destroy/restore gate.
 
 ## Commands
@@ -390,7 +390,7 @@ The operator console is a DB-backed configuration editor, account control surfac
 
 - **Accounts:** each account's Transport Providers tab (provider linking, the runtime panel with start/stop and **Always on**) and WhatsApp Web tab. With a primary device that holds the account, the tab's **Primary device** panel links every connection through the device (**Link with the primary device**), moves the account between WhatsApp and WhatsApp Business, lists its linked devices and shows the automatic relinks; QR codes and pairing codes stay under **Link by hand**.
 - **WhatsApp:** Chats (conversations and archives), Contacts & bot access, Groups & communities.
-- **waaps** for plugin discovery and installation.
+- **WAAPS** for plugin discovery and installation.
 - **Platform → Plugins** for installed packages, updates and sources.
 - **Bots → Bot Profiles → Plugins** for enablement, settings and tools.
 - **Settings:** Delivery (pacing, cooldowns, private-message limits, read receipts), Language, Bot replies, Bot Profiles (formerly Shared Settings; `Scope` in the database), Bot crews (crew, take over, Move a community, activity).
@@ -410,15 +410,15 @@ CLI is an operator recovery path with the same release gate.
 
 The real WhatsApp runtime uses the unofficial whatsmeow client for runtime ownership, with Chromium-backed WhatsApp Web started only for feature-gap probes. Use a dedicated WhatsApp session and keep the SQL store and Web auth volumes private.
 
-The lifecycle broker validates each console request against the enabled waap
+The lifecycle broker validates each console request against the enabled WAAP
 manifest. A console from an older coordinated release remains valid only if its
 protected release-store manifest has exactly the enabled manifest's SHA-256;
-a change to waap images or Compose configuration still requires recreating the
+a change to WAAP images or Compose configuration still requires recreating the
 console and broker. The executor reads the enabled release while holding the
 lifecycle lock, so unrelated application deployments do not strand bot controls
 with startup-time systemd credential snapshots.
 
-Production waap release pointers select immutable files in a digest-named coordinated store. Each rollout creates a new signed inventory, environment and image manifest. Preserve earlier store files for rollback. The host authority's `verify-service --profile /etc/topomare/host-profile.json --service wabp` command checks those files against the signed release and host-integration receipt. A status request from the running console exercises the broker's trust checks for the selected account.
+Production WAAP release pointers select immutable files in a digest-named coordinated store. Each rollout creates a new signed inventory, environment and image manifest. Preserve earlier store files for rollback. The host authority's `verify-service --profile /etc/topomare/host-profile.json --service wabp` command checks those files against the signed release and host-integration receipt. A status request from the running console exercises the broker's trust checks for the selected account.
 
 Production bot V8 and native allocator limits reserve memory inside its existing
 1 GiB container budget for the transport daemon and optional Chromium. The bot

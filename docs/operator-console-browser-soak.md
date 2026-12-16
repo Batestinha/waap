@@ -4,11 +4,11 @@ The browser soak drives the built operator console through Chromium with Puppete
 
 The runner was written for the maintainers' deployment. It waits for the console shell or a sign-in link to `/api/v1/auth/login`, which the Topomare and OpenID Connect sign-in providers show. It doesn't drive the local-accounts sign-in form.
 
-For the dedicated read-only waap machine browser check, Platform's
+For the dedicated read-only WAAP machine browser check, Platform's
 `monitor-run --profile wabp-monitor` supplies a separate OIDC browser identity.
-The waap server requires `WABP_MACHINE_READ_RUNTIME_BINDING_ID` to match one
+The WAAP server requires `WABP_MACHINE_READ_RUNTIME_BINDING_ID` to match one
 reviewed runtime and serves that identity only GET projections: Access roles,
-waaps, and the settings pages of plugins that mark controls
+WAAPS, and the settings pages of plugins that mark controls
 `machineRead: true` (their labels and scalar values; Core API 0.3.48). The normal soak below uses an owner session;
 the machine check uses the narrow Playwright probe and runner procedure in
 Platform's `ops/platform-runtime/ROCKDEV-MACHINE-E2E.md`.
@@ -52,7 +52,7 @@ screenshots under `tmp/operator-console-browser-soak/<timestamp>/`.
 
 ## Configuration
 
-- `OPERATOR_CONSOLE_SOAK_BASE_URL`: exact console origin. It defaults to the Topomare deployment's `https://wabp.topomare.de`; the console itself refuses origins it doesn't serve.
+- `OPERATOR_CONSOLE_SOAK_BASE_URL`: exact console origin. It defaults to the Topomare deployment's `https://waap.topomare.de`; the console itself refuses origins it doesn't serve.
 - `OPERATOR_CONSOLE_SOAK_HEADED`: `1` opens a visible browser (what `operator-console:soak:browser:headed` sets).
 - `OPERATOR_CONSOLE_SOAK_REQUEST_TIMEOUT_MS`: per-request timeout.
 - `OPERATOR_CONSOLE_SOAK_USER_DATA_DIR`: dedicated Chromium profile used to retain the session between headed and headless runs. There is no local-token or API-session fallback.
@@ -99,12 +99,12 @@ the probe and its dependency read-only, the runner's `{machine-credentials}`
 directory read-only at `/run/machine-credentials`, and a fresh private output
 directory at `/out`. Mount `/run/private` as a private tmpfs and run
 `/bin/sh /probe/operator-console-machine-browser-entry.sh` in the host's light
-work lane after pressure admission. The entry point copies only the waap reader
+work lane after pressure admission. The entry point copies only the WAAP reader
 credential into the tmpfs and starts Chromium as the unprivileged `pwuser`.
 The runner validates the selected machine grant before supplying its credential
 directory. Removing the container discards the credential copy and browser home.
 
 The probe completes the regular tenant sign-in and TOTP challenge. It allows
-only GET requests to waap, checks the restricted session and one denied read,
-then loads the role list and waaps at desktop and phone widths.
+only GET requests to WAAP, checks the restricted session and one denied read,
+then loads the role list and WAAPS at desktop and phone widths.
 Inspect the four screenshots and `report.json` in the output directory.

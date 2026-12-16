@@ -44,7 +44,7 @@ over the host's private address; the earlier `:8443` listener is only a retained
 legacy rollback, and `image_manifest.py` accepts either origin in a receipt),
 permits only these exact `POST` routes, preserves `Authorization` and
 `Idempotency-Key`, and proxies to `http://127.0.0.1:3220`. It denies all other
-methods and paths and has no public or `wabp.topomare.de` route. Do not substitute
+methods and paths and has no public or `waap.topomare.de` route. Do not substitute
 a prose-only reverse-proxy rule or another hostname.
 
 The bearer file contains the same 16–4096 byte visible-ASCII token mounted into
@@ -225,7 +225,7 @@ TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE=/run/wabp-topomare-mfa/fingerprint-ke
 TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE=/run/wabp-topomare-mfa/runtime-release-receipt.json
 ```
 
-Create the receipt before runtime launch with the verified waap release tool:
+Create the receipt before runtime launch with the verified WAAP release tool:
 
 ```text
 python3 ops/release/image_manifest.py mfa-receipt \
@@ -236,7 +236,7 @@ python3 ops/release/image_manifest.py mfa-receipt \
   --output /etc/topomare/wabp/mfa/account-a/runtime-release-receipt.json
 ```
 
-`--version` is the independently reviewed waap deployment release version bound
+`--version` is the independently reviewed WAAP deployment release version bound
 to the artifact, not the repository's `package.json` version. The output path
 must exactly equal `TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE`, must not
 already exist, and the producer verifies the receiver-only Compose mounts,
@@ -249,7 +249,7 @@ binding closed.
 
 Topomare's operator-side release verifier uses a separate operator-owned
 mode-`0400` receipt path. Install a byte-identical copy there; do not point that
-verifier at the group-readable waap runtime-mount inode or change the canonical
+verifier at the group-readable WAAP runtime-mount inode or change the canonical
 bytes.
 
 The process revalidates this canonical private receipt at startup, on every

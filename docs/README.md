@@ -1,12 +1,12 @@
-# waap documentation
+# WAAP documentation
 
 See [running a bot without groups](independent-plugins.md) for private messages, self-chat, scheduled tasks and sender replacement.
 
 See the [domain model](domain-model.md) and [migration register](domain-audit.md) for concepts and compatibility.
-Start with the [README](../README.md): what waap is, the quick start, reaching
+Start with the [README](../README.md): what WAAP is, the quick start, reaching
 the console, signing in, backups, updating and how the parts fit together.
 
-## Running waap
+## Running WAAP
 
 | Document | What it covers |
 | --- | --- |
@@ -26,7 +26,7 @@ the console, signing in, backups, updating and how the parts fit together.
 | Document | What it covers |
 | --- | --- |
 | [Official plugins](official-plugins.md) | The official plugins, the superseded ones, and the services they offer each other. |
-| [waaps (Plugin Store for WAAP)](wabs.md) | Plugin sources, installing and updating, publishing to waaps, sideloading, security. |
+| [WAAPS (Plugin Store for WAAP)](wabs.md) | Plugin sources, installing and updating, publishing to WAAPS, sideloading, security. |
 | [Plugin runtime](plugin-runtime-v0.2.md) | Manifests, hooks, commands, services, private messages, identity, and what each Core API version added. |
 | [Plugin SDK](../packages/plugin-sdk/README.md) | `@waaps/plugin-sdk`, module by module. |
 | [Command audiences and conversations](plugin-command-interactions.md) | `interactionPolicy`: where a command's questions and results go. |
@@ -69,11 +69,11 @@ These apply to the Topomare deployment, not to a standalone installation.
 | [Assistant subscription sidecar](../ops/assistant-subscription/README.md) | Subscription clients for the AI Assistant. |
 | [Private inference](../ops/ollama/README.md) | The private Ollama deployment. |
 | [Vendored Topomare contracts](../vendor/topomare/README.md) | The compiled Topomare contracts package. |
-| [Workspace connector contracts](../packages/workspace-connector-contracts/README.md) | The protocol shared by waap and the Workspace. |
+| [Workspace connector contracts](../packages/workspace-connector-contracts/README.md) | The protocol shared by WAAP and the Workspace. |
 
 ## Historical
 
-Kept for reading old releases and records; they no longer describe waap as it is.
+Kept for reading old releases and records; they no longer describe WAAP as it is.
 
-- The maintainers keep the records of earlier releases (plugin model before waaps,
+- The maintainers keep the records of earlier releases (plugin model before WAAPS,
   workspace cutovers, soak tests, restore drills) in their deployment repository.

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 
-const consoleOrigin = 'https://wabp.topomare.de';
+const consoleOrigin = 'https://waap.topomare.de';
 const issuer = 'https://auth.topomare.de/realms/topomare';
 const identityOrigin = new URL(issuer).origin;
 const output = '/out';

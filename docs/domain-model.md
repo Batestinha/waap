@@ -1,6 +1,6 @@
-# waap domain model
+# WAAP domain model
 
-waap hosts bots. A personal notebook, a scheduled integration and a community
+WAAP hosts bots. A personal notebook, a scheduled integration and a community
 organiser are equally valid applications. Group membership is optional. This
 document defines the target contract. See [migration status](domain-audit.md)
 before relying on a capability in a particular release.

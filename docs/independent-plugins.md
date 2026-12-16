@@ -36,7 +36,7 @@ subscriptions list is empty. The runtime and package manifests must agree.
 }
 ```
 
-Declare the same execution block on the waaps version. Existing
+Declare the same execution block on the WAAPS version. Existing
 `managed_group` releases keep their current contracts. Execution v1
 supports scoped storage and plain text responses. It cannot combine those
 with legacy runtime registration hooks or privileged operations. Installed

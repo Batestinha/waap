@@ -1,20 +1,20 @@
-# waap — Platform for WhatsApp Automation
+# WAAP — Platform for WhatsApp Automation
 
-waap is a self-hosted platform for running bots. A bot can keep notes in
+WAAP is a self-hosted platform for running bots. A bot can keep notes in
 WhatsApp’s Message yourself chat, answer private messages, manage a
 community or run a scheduled integration without a WhatsApp account.
 You choose what it does in the operator console. Install additional
-plugins from [waaps](https://github.com/Batestinha/waaps).
+plugins from [WAAPS](https://github.com/Batestinha/waaps).
 
 Read the [domain model](docs/domain-model.md) and
 [run a bot without groups](docs/independent-plugins.md).
 
-waap needs no website, domain or external login service. It works on a home
+WAAP needs no website, domain or external login service. It works on a home
 server reached only from your own network or over Tailscale, and it can also
 sit behind a reverse proxy, or connect to infrastructure you already run.
 
 > [!WARNING]
-> **WhatsApp may restrict or ban accounts used this way.** waap talks to
+> **WhatsApp may restrict or ban accounts used this way.** WAAP talks to
 > WhatsApp through [whatsmeow](https://github.com/tulir/whatsmeow) (and, for a
 > few features, WhatsApp Web), which are unofficial clients. WhatsApp's terms
 > do not allow automated or unofficial clients. Sending many private messages
@@ -23,14 +23,14 @@ sit behind a reverse proxy, or connect to infrastructure you already run.
 >
 > - Use a dedicated number for each bot, never your personal one.
 > - Expect that a number can be lost.
-> - waap deliberately has no ban evasion, anti-detection or bulk-messaging
+> - WAAP deliberately has no ban evasion, anti-detection or bulk-messaging
 >   features, and it paces private messages, but that lowers the risk rather
 >   than removing it.
 
 ## Quick start
 
 On Linux x86-64, sign in with GitHub CLI as a user with access to the private
-waap release and GHCR image. Allow about 4 GB of free memory for the console
+WAAP release and GHCR image. Allow about 4 GB of free memory for the console
 and one bot. The installer uses your local Docker Engine and Compose, and can
 install missing components on Ubuntu, Debian, Fedora, RHEL and its AlmaLinux and Rocky Linux derivatives.
 
@@ -120,7 +120,7 @@ WAAP_CONSOLE_OIDC_ALLOWED_EMAILS=you@example.org
 
 ### Member chat archive site (optional)
 
-With the Chat Archive plugin, waap can serve its own website where community
+With the Chat Archive plugin, WAAP can serve its own website where community
 members read the chats they belong to:
 
 ```dotenv
@@ -195,7 +195,7 @@ browser ──> operator console ──> lifecycle-broker ──> one bot contai
 - **Account runtime** runs one container per linked WhatsApp account. It runs
   the whatsmeow transport, commands, flows, jobs, the outbox and the installed
   plugins.
-- **Plugins:** versioned packages listed in waaps, installed and enabled through
+- **Plugins:** versioned packages listed in WAAPS, installed and enabled through
   Bot Profiles in the console. Plugins work through a versioned SDK
   (`packages/plugin-sdk`). Where a plugin needs an outside service (a
   calendar, a gallery, an identity provider), it gets it through a declared
@@ -220,7 +220,7 @@ More detail:
   console sign-in (local accounts, OpenID Connect, Topomare).
 - [docs/plugin-runtime-v0.2.md](docs/plugin-runtime-v0.2.md): the plugin model
   and what each Core API version added.
-- [docs/wabs.md](docs/wabs.md): waaps (Plugin Store for WAAP).
+- [docs/wabs.md](docs/wabs.md): WAAPS (Plugin Store for WAAP).
 - [docs/official-plugins.md](docs/official-plugins.md): the official plugins.
 
 ## Development
@@ -244,7 +244,7 @@ The repository is a TypeScript/Node.js application:
 
 `docker-compose.production.yml` and `ops/` belong to one release-managed
 deployment: signed releases, a host lifecycle broker, and an external identity
-service. You don't need them to run waap.
+service. You don't need them to run WAAP.
 
 ## License
 

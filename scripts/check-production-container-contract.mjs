@@ -115,7 +115,7 @@ assert.equal(
 for (const requiredRuntimeContract of [
   'http://127.0.0.1:3214',
   'http://127.0.0.1:3100',
-  'https://wabp.topomare.de',
+  'https://waap.topomare.de',
   'operator-runtime.loopback.topomare.de',
   '/.well-known/topomare-runtime-readiness',
   'topomare-external-runtime-readiness',

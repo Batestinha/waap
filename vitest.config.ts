@@ -22,7 +22,7 @@ export default defineConfig({
       PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: '',
       WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: '',
       BOT_INTERNAL_ADMIN_TOKEN_FILE: '',
-      TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://wabp.topomare.de',
+      TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://waap.topomare.de',
       TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: 'https://wa-bot-operator-console.example.ts.net',
       TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a',
       TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: 'http://topomare-central-api:3200/v1/integrations/operator-console/session'

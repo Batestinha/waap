@@ -25,11 +25,11 @@ function documents() {
     schemaVersion: 2,
     listenOrigin: "http://127.0.0.1:3214",
     upstreamOrigin: "http://127.0.0.1:3100",
-    canonicalOrigin: "https://wabp.topomare.de",
-    oidcRedirectUris: ["https://wabp.topomare.de/api/v1/auth/callback"],
-    webOrigins: ["https://wabp.topomare.de"],
-    corsOrigins: ["https://wabp.topomare.de"],
-    sessionOrigins: ["https://wabp.topomare.de"],
+    canonicalOrigin: "https://waap.topomare.de",
+    oidcRedirectUris: ["https://waap.topomare.de/api/v1/auth/callback"],
+    webOrigins: ["https://waap.topomare.de"],
+    corsOrigins: ["https://waap.topomare.de"],
+    sessionOrigins: ["https://waap.topomare.de"],
     readinessHost: "operator-runtime.loopback.topomare.de",
     readinessPath: "/.well-known/topomare-runtime-readiness"
   };
@@ -37,7 +37,7 @@ function documents() {
     schemaVersion: 2,
     kind: "topomare-operator-authority",
     ownerUserId: "f2dd5762-3a40-48a9-a59b-3657dcd3c828",
-    canonicalOrigin: "https://wabp.topomare.de",
+    canonicalOrigin: "https://waap.topomare.de",
     sessionUrl: "http://topomare-central-api:3200/v1/integrations/operator-console/session"
   };
   const body = {
@@ -69,7 +69,7 @@ test("canonical-only operator release excludes every alternate host", () => {
   const { configuration, authority, receipt } = documents();
   assert.doesNotThrow(() =>
     validateOperatorRuntimeDocuments(configuration, authority, receipt));
-  assert.deepEqual([...allowedOperatorRuntimeHosts(configuration)], ["wabp.topomare.de"]);
+  assert.deepEqual([...allowedOperatorRuntimeHosts(configuration)], ["waap.topomare.de"]);
 });
 
 test("canonical-only operator release rejects an alternate session origin", () => {
@@ -77,7 +77,7 @@ test("canonical-only operator release rejects an alternate session origin", () =
   const invalidConfiguration = {
     ...configuration,
     sessionOrigins: [
-      "https://wabp.topomare.de",
+      "https://waap.topomare.de",
       "https://wa-bot-operator-console.example.ts.net"
     ]
   };

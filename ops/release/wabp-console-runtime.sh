@@ -82,7 +82,7 @@ case "${1:-}" in
   start)
     run_release start
     for _ in {1..60}; do
-      if curl --silent --fail --max-time 2 --header 'Host: wabp.topomare.de' \
+      if curl --silent --fail --max-time 2 --header 'Host: waap.topomare.de' \
           http://127.0.0.1:3100/health >/dev/null; then
         exit 0
       fi

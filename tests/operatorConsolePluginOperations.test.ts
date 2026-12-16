@@ -9,7 +9,7 @@ import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/m
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 
 const OWNER = '018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a';
-const ORIGIN = 'https://wabp.topomare.de';
+const ORIGIN = 'https://waap.topomare.de';
 const SESSION = 's'.repeat(43);
 const CSRF = 'c'.repeat(43);
 const dirs: string[] = [];

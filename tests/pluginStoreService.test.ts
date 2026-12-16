@@ -189,7 +189,7 @@ describe('PluginStoreService', () => {
     expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
       .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'official', name: 'waaps', ok: true, pluginCount: 11 }),
+      expect.objectContaining({ type: 'official', name: 'WAAPS', ok: true, pluginCount: 11 }),
       expect.objectContaining({ type: 'bootstrap', name: 'Plugin source 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
     ]));

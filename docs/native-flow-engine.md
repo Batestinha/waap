@@ -1,6 +1,6 @@
 # Native WhatsApp inputs in guided flows
 
-waap core API 0.3.65 and plugin SDK 0.3.76 add native presentations to the existing flow engine. A plugin declares what it asks; waap decides how each question appears (Core API 0.3.68). An existing plugin gets native controls without a new plugin release.
+WAAP core API 0.3.65 and plugin SDK 0.3.76 add native presentations to the existing flow engine. A plugin declares what it asks; WAAP decides how each question appears (Core API 0.3.68). An existing plugin gets native controls without a new plugin release.
 
 ## When native controls are used
 
@@ -8,7 +8,7 @@ The engine sends a native control whenever the chat, the question and a connecte
 
 An operator can turn native control types off for an account on its **Delivery** settings page under **Native WhatsApp controls**. FlowEngine leaves lists disabled while iOS and WhatsApp Web qualification is pending.
 
-| What the plugin asks | How waap presents it |
+| What the plugin asks | How WAAP presents it |
 |---|---|
 | One private choice | Reply buttons for one to three visible options. Back, Keep and Skip count toward the total. If any label exceeds 20 characters, the prompt shows the full numbered choices and every button shows just its number. Four to ten options use an inline form. Polls remain the fallback where supported. |
 | Several private choice questions in a row | One native form, when every possible answer leads to the same next question and that question reads the same whatever was answered. See [Engine-chosen forms](#engine-chosen-forms). |
@@ -18,14 +18,14 @@ An operator can turn native control types off for an account on its **Delivery**
 | Private text question with a previous step | A Back button alongside the question wherever supported. Typed answers and `/back` still work. |
 | Formal confirmation | Confirm and, when available, Back. The person can also type `CONFIRM`. `confirmationMode` is deprecated and ignored. |
 | Form | The recipient gets a native ChoicePicker form. If no connected provider can send it, the flow asks for the same fields in order. |
-| Options with pictures | Give every option an `imageId` (and optionally a `description`): two to ten such options appear as a carousel, one card per option. Each `imageId` is the message ID of an image in the destination chat: one the bot sent there in the last 30 days (waap keeps its media reference in `wabp_sent_images`), or any other image there that the bot's session or its primary device still holds (the bot asks the primary device for images it hasn't seen since it last started). Otherwise the ordinary choice menu runs. `step.carousel` still works but is deprecated. |
+| Options with pictures | Give every option an `imageId` (and optionally a `description`): two to ten such options appear as a carousel, one card per option. Each `imageId` is the message ID of an image in the destination chat: one the bot sent there in the last 30 days (WAAP keeps its media reference in `wabp_sent_images`), or any other image there that the bot's session or its primary device still holds (the bot asks the primary device for images it hasn't seen since it last started). Otherwise the ordinary choice menu runs. `step.carousel` still works but is deprecated. |
 
 A choice menu freezes its offered IDs, original values and destination before dispatch. The engine correlates the response to the runtime binding, sender, chat, parent stanza and current step delivery. Android may return a template-button response for a native quick reply. Late taps from a prior visit and archive replay cannot advance the flow. An uncertain send holds the existing prompt for reconciliation using its original parent or a validated recipient reply.
 
 **When a native control can't be used:**
 - **Not sent yet** (held by message pacing, or no provider ready): it is sent later under the same parent.
 - **Refused by WhatsApp:** a choice is sent as a poll or numbered text instead, and a form or tap confirmation continues as typed replies.
-- **Optional form fields:** WhatsApp on Android won't submit a form with a field left blank, so a field that isn't required also offers **Skip this question**; picked alone, it leaves the field out. WhatsApp Web shows the form docked over the message box and blocks blank fields too; it sends the answers without quoting the form, so waap matches them to the person's one open form that has those fields. Either way, the engine keeps the valid answers and asks for anything missing or unreadable (such as Skip picked together with an answer) as typed questions.
+- **Optional form fields:** WhatsApp on Android won't submit a form with a field left blank, so a field that isn't required also offers **Skip this question**; picked alone, it leaves the field out. WhatsApp Web shows the form docked over the message box and blocks blank fields too; it sends the answers without quoting the form, so WAAP matches them to the person's one open form that has those fields. Either way, the engine keeps the valid answers and asks for anything missing or unreadable (such as Skip picked together with an answer) as typed questions.
 - **Typed replies:** a typed message never changes how the flow asks. People type for many reasons, such as answering someone else in the chat, so the native control stays open and later questions stay native. A typed answer still counts: an option's number or label for a choice, or `CONFIRM` for a confirmation. A form never takes a typed reply (unless it offers *type your own answer*), so anything else typed while a form or tap confirmation is open gets a short reply pointing to it. Anything else typed during a choice gets the usual correction.
 
 ## Engine-chosen forms
@@ -73,7 +73,7 @@ These actions are available on every account. Each one still checks the actor's 
 
 ## Announcing events
 
-A plugin says what announcing an event consists of; waap decides how it appears and keeps it matching the event.
+A plugin says what announcing an event consists of; WAAP decides how it appears and keeps it matching the event.
 
 ```ts
 await context.flowEngine.announceEvent?.({
@@ -85,14 +85,14 @@ await context.flowEngine.announceEvent?.({
 });
 ```
 
-- **The card:** waap posts a WhatsApp event card, then each extra as a reply to it. People answer on the card; read their answers with `getNativeEventAttendance`. `call` asks WhatsApp to add its own call link to the event. WhatsApp Web, which sends the cards, can't set an event reminder, so a card has none; say when to arrive in the description or an extra.
-- **No card:** when the account's "Event cards" control is off, or WhatsApp refuses the card, waap sends `fallback` if given, or else the card's details as text followed by the extras.
-- **Keeping it current:** call `announceEvent` again with the new details after every change; a repeated call with the same details changes nothing. Leave `extras` and `fallback` out of a later call to keep the ones given first. waap edits the card, or replies to the announcement with the new details when it went out as text or WhatsApp won't edit it. `cancelEventAnnouncement` shows the card as cancelled; for an event never announced it does nothing. A cancelled key can't be announced again, and an announced event stays in its group.
+- **The card:** WAAP posts a WhatsApp event card, then each extra as a reply to it. People answer on the card; read their answers with `getNativeEventAttendance`. `call` asks WhatsApp to add its own call link to the event. WhatsApp Web, which sends the cards, can't set an event reminder, so a card has none; say when to arrive in the description or an extra.
+- **No card:** when the account's "Event cards" control is off, or WhatsApp refuses the card, WAAP sends `fallback` if given, or else the card's details as text followed by the extras.
+- **Keeping it current:** call `announceEvent` again with the new details after every change; a repeated call with the same details changes nothing. Leave `extras` and `fallback` out of a later call to keep the ones given first. WAAP edits the card, or replies to the announcement with the new details when it went out as text or WhatsApp won't edit it. `cancelEventAnnouncement` shows the card as cancelled; for an event never announced it does nothing. A cancelled key can't be announced again, and an announced event stays in its group.
 - **Delivery:** publishing runs as a job, so `announceEvent` returns `pending` at once. Every send is keyed, so a retried job never sends twice, and an hourly sweep (also run after a restart) picks up anything that failed. Extras go out once, with the first publication. A card whose send outcome stays unknown for 15 minutes is announced as text instead.
 
 ## Pixel 7a fixture, 5 December 2026
 
-Test Bot 1 used WhatsApp Business 2.26.47.79 (264707903). Giz.ela used WhatsApp Messenger 2.26.47.82 (264708200). The isolated waap flow engine and Go companion used the vendored whatsmeow revision `19d61352436f`, Web version `2.3000.1057494323` and PostgreSQL. The fingerprints below are truncated SHA-256 hashes of synthetic flow session IDs.
+Test Bot 1 used WhatsApp Business 2.26.47.79 (264707903). Giz.ela used WhatsApp Messenger 2.26.47.82 (264708200). The isolated WAAP flow engine and Go companion used the vendored whatsmeow revision `19d61352436f`, Web version `2.3000.1057494323` and PostgreSQL. The fingerprints below are truncated SHA-256 hashes of synthetic flow session IDs.
 
 | Flow | Recipient action and stored result |
 |---|---|

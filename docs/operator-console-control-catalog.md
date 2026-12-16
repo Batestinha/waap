@@ -16,9 +16,9 @@ Custom renderers are first-party exceptions for workflows that need substantial 
 
 ## Plugin contributions
 
-Plugins extend the console through declarations in `operatorConsole`. They can declare pages, settings, panels, tools, work queues, chat placements and composer drafts. waap validates the declarations, checks applicability and permissions, then renders them with its own components. A plugin supplies labels, fields, data and declared operations through those contracts.
+Plugins extend the console through declarations in `operatorConsole`. They can declare pages, settings, panels, tools, work queues, chat placements and composer drafts. WAAP validates the declarations, checks applicability and permissions, then renders them with its own components. A plugin supplies labels, fields, data and declared operations through those contracts.
 
-When a plugin adds a tool outside its own workspace, waap gives that contribution a transparent surface, a yellow dashed outline, and a tag showing the name from the installed manifest. These tools include panels embedded in native settings, composer tools and work queues. When several plugins share a panel, the console identifies each contributor. A plugin’s own pages use the standard workspace layout. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
+When a plugin adds a tool outside its own workspace, WAAP gives that contribution a transparent surface, a yellow dashed outline, and a tag showing the name from the installed manifest. These tools include panels embedded in native settings, composer tools and work queues. When several plugins share a panel, the console identifies each contributor. A plugin’s own pages use the standard workspace layout. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
 
 ## Placing plugin tools in a chat
 
@@ -218,7 +218,7 @@ registered with `registerConsoleOperations`.
   IDs as query placeholders, for example
   `.../operations/terminateEvent?eventId=:eventId`.
 - List the operations in `wa-plugin.json` in the order the code registers
-  them. waap compares the two in order and refuses a mismatch.
+  them. WAAP compares the two in order and refuses a mismatch.
 - Operations that list authored texts must read the stored configuration
   (`configuration.read(scopeId).configJson`). `configuration.resolve()` is the
   runtime view, where localized texts are already flattened to strings.

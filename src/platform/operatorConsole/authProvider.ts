@@ -47,7 +47,7 @@ export interface OperatorConsoleOwner {
 /** What the unauthenticated login page needs to know. */
 export interface OperatorConsoleAuthDescriptor {
   provider: OperatorConsoleAuthProviderKind;
-  /** Label shown on sign-in/sign-out buttons, e.g. "waap" or "Topo & Maré". */
+  /** Label shown on sign-in/sign-out buttons, e.g. "WAAP" or "Topo & Maré". */
   productLabel: string;
   /** Whether a link back to an external hub exists. */
   hub: boolean;

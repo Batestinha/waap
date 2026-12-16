@@ -10,13 +10,13 @@ The runtime lives under `src/platform/pluginRuntime`.
 - **Bundled:** AI Assistant (`src/plugins/official/nl-assistant`) is the only
   plugin built into the image.
 - **Installed packages:** every other plugin is a package installed from
-  waaps or another plugin source (see [waaps](wabs.md)), which the
+  WAAPS or another plugin source (see [WAAPS](wabs.md)), which the
   runtime manager verifies and loads.
 
 A plugin exports a `BotPlugin`: a manifest plus optional `registerCommands`,
 `registerHooks` and `registerServices` functions. Lifecycle install, update
 and remove hooks use the `lifecycle` property. Plugins import host types and
-helpers only from the SDK (`packages/plugin-sdk`), never from waap's source.
+helpers only from the SDK (`packages/plugin-sdk`), never from WAAP's source.
 
 ## Package manifest
 
@@ -34,7 +34,7 @@ The rest mirrors the runtime manifest:
 - databases and member subscriptions;
 - `consoleOperations` and `operatorConsole`.
 
-waap compares the package manifest with what the code declares when it loads
+WAAP compares the package manifest with what the code declares when it loads
 the plugin, and refuses a mismatch. `consoleOperations`, for example, must list
 the operations in the order the code registers them.
 
@@ -87,13 +87,13 @@ When a plugin command returns `pluginActions`, the reply router passes those act
 
 `registerServices(context)` exposes versioned methods declared in `manifest.services`. Callers use `context.services.call({ serviceId, method, scopeId, input })`; the registry verifies that the provider and caller plugins are enabled for the scope, validates method input and output with Zod, applies method permissions when declared, times out slow calls, and audits mutation calls. Services are the supported cross-plugin API boundary; plugins should not add provider-specific callbacks directly to command or hook contexts.
 
-Service-only plugins may omit commands, event subscriptions, hooks, jobs, and assistant metadata. `official.geocoder` is distributed through waaps as a service-only example: consumers call `official.geocoder.v1.geocode`, `reverseGeocode`, or `mapLinks` and render the structured response themselves. Expected misses are represented as empty results or `null`; provider, validation, timeout, and cancellation failures reject the service call.
+Service-only plugins may omit commands, event subscriptions, hooks, jobs, and assistant metadata. `official.geocoder` is distributed through WAAPS as a service-only example: consumers call `official.geocoder.v1.geocode`, `reverseGeocode`, or `mapLinks` and render the structured response themselves. Expected misses are represented as empty results or `null`; provider, validation, timeout, and cancellation failures reject the service call.
 
 The ephemeral store also exposes an atomic expiring set-if-absent operation for distributed provider request leases. Provider plugins should use it when calls may originate from both the account runtime and worker, then recheck their response cache after acquiring the lease.
 
 ## Member subscriptions
 
-Schema 3 packages declare `memberSubscriptions` in the runtime manifest, the safe package manifest and waaps release metadata. Use `[]` for plugins with no offers. Existing schema 2 packages continue to load. The `@waaps/plugin-sdk/member-subscriptions` export supplies declaration validation, service metadata and handler registration.
+Schema 3 packages declare `memberSubscriptions` in the runtime manifest, the safe package manifest and WAAPS release metadata. Use `[]` for plugins with no offers. Existing schema 2 packages continue to load. The `@waaps/plugin-sdk/member-subscriptions` export supplies declaration validation, service metadata and handler registration.
 
 Each offer has a provider-local ID, a localized title, a provider-owned service ID and a scope (`current` or `community`). An internal offer declares localized choices and implements `read` and `set` using its existing member preference store. Repeating a choice must preserve scheduled work. Both methods receive the host-verified actor and scope and return `{ choice }` or `null` for an ineligible member. The host can bind a declared boolean identity setting to the caller when a setter runs.
 
@@ -102,7 +102,7 @@ An external offer implements only `read`. It returns a credential-free HTTPS man
 ## Private messages
 
 Plugins queue private messages with ordinary `message.sendText` actions, and
-waap's account-wide private-message limits pace them. Plugins don't pace
+WAAP's account-wide private-message limits pace them. Plugins don't pace
 themselves. See [Private message safety](private-message-safety.md) for the
 limits and for who counts as a newcomer.
 
@@ -153,7 +153,7 @@ The executor audits every action as `plugin.action.executed`, `plugin.action.rej
 
 ## Member Standings (retired)
 
-Core API 0.3.24 added `member.setStanding` and `member.clearStanding`, and `context.memberStandingsForScope(scopeId)`. waap no longer keeps moderation state:
+Core API 0.3.24 added `member.setStanding` and `member.clearStanding`, and `context.memberStandingsForScope(scopeId)`. WAAP no longer keeps moderation state:
 
 - Both actions now fail, and the host provides no `memberStandingsForScope`. The SDK still declares them, but only so that older plugins still validate.
 - A moderation plugin keeps its own cases and publishes them to other plugins as a read service. Group Administration 1.5.0 and later does this through `official.community-admin.standings.v1`.
@@ -164,7 +164,7 @@ A moderation plugin subscribes to `message` and `participant.change`, keeps floo
 
 ## Core API versions
 
-The Core API is the contract between waap and plugin packages
+The Core API is the contract between WAAP and plugin packages
 (`PLUGIN_CORE_API_VERSION` in `packages/plugin-sdk/src/version.ts`). Versions
 within 0.3 are meant to stay compatible: a package built for an older 0.3
 version keeps loading. A retired capability, like member standings above,
@@ -196,7 +196,7 @@ still validates but no longer works.
 | 0.3.52 | `generic.structured-list.v1`, an editor for lists of objects described by the plugin. |
 | 0.3.53 | Neutral identity: federated links carry a generic `accountId`. |
 | 0.3.54 | `configurable: false` on packaged controls that only show a value. |
-| 0.3.56 | Scoped, transient content translation through `ctx.i18n.translateText`. waap distributes target language catalogs for installed plugins. |
+| 0.3.56 | Scoped, transient content translation through `ctx.i18n.translateText`. WAAP distributes target language catalogs for installed plugins. |
 | 0.3.55 | Dialog `fields` on console-view buttons; `collapsed` sections and `advanced` fields in `structured-list.v1`. The console puts every plugin's settings in one fixed order. |
 | 0.3.57 | `aiTasks`: named AI tasks with model tiers, declared in the runtime manifest and `wa-plugin.json`. |
 | 0.3.58 | `group.setInviteLinkAdminsOnly` and transport `setGroupInviteLinkAdminsOnly`: only admins, or everyone, can share a group's invite link. |
@@ -209,13 +209,13 @@ still validates but no longer works.
 | 0.3.65 | Native flow choices are persisted and inline forms resume after a restart. `releaseContext` reads published release evidence; console views gain `link` nodes; a role can be `humanOnly`; messages carry `fromPrimaryPhone`. |
 | 0.3.66 | `form` steps, a step's `introduction` and the flow's `completionOutput`, `completionAction`, choice `carousel`, `confirmationMode`, native workflow actions (event, channel, subgroup) and `getNativeEventAttendance`. |
 | 0.3.67 | Archived list prompts carry `actionLabel`, the text on the list's button. The `table` flow output is retired: it still validates, but the engine sends nothing. |
-| 0.3.68 | A flow option can carry an `imageId`: waap shows options that all have pictures as a carousel. waap decides how confirmations, open choices and runs of choice questions appear, sending several questions as one native form where every answer leads to the same next question; `confirmationMode` and `carousel` are deprecated. Operators can turn each native control type off per account. |
-| 0.3.69 | `flowEngine.announceEvent` and `cancelEventAnnouncement`: a plugin declares an event announcement (what a WhatsApp event card shows, extras the card can't show, and an optional whole-message fallback) for an enrolled group of its scope; waap sends a card or text, then keeps it matching the event after every repeated call. `ScheduledEventInput` gains `call` and `extraGuestsAllowed`. |
-| 0.3.70 | `message.sendContacts` and the optional transport method `sendContacts`: 1–20 contact cards (name, 1–5 international numbers, optional organization) as one WhatsApp contact message. waap writes the vCards; providers without contact cards (only whatsmeow sends them) reject the action. |
+| 0.3.68 | A flow option can carry an `imageId`: WAAP shows options that all have pictures as a carousel. WAAP decides how confirmations, open choices and runs of choice questions appear, sending several questions as one native form where every answer leads to the same next question; `confirmationMode` and `carousel` are deprecated. Operators can turn each native control type off per account. |
+| 0.3.69 | `flowEngine.announceEvent` and `cancelEventAnnouncement`: a plugin declares an event announcement (what a WhatsApp event card shows, extras the card can't show, and an optional whole-message fallback) for an enrolled group of its scope; WAAP sends a card or text, then keeps it matching the event after every repeated call. `ScheduledEventInput` gains `call` and `extraGuestsAllowed`. |
+| 0.3.70 | `message.sendContacts` and the optional transport method `sendContacts`: 1–20 contact cards (name, 1–5 international numbers, optional organization) as one WhatsApp contact message. WAAP writes the vCards; providers without contact cards (only whatsmeow sends them) reject the action. |
 | 0.3.71 | `accountStickers.listFavorites`: the bot account's current favourite stickers, as the hex SHA-256 of each sticker file. WhatsApp keeps favourites with the account, so registering it again on a new primary device can empty them; a plugin compares the list with what it favourited and favourites the missing ones again. |
 | 0.3.72 | `countNativeHistory` (hook context, and the console archive capability): how many archived messages one native WhatsApp history share could carry for a member who joined at a given time, counted with the share's own archive rules, window and limit. Archive Courier compares it with what the share carried. |
 | 0.3.73 | WhatsApp text surfaces and other plugins' text variables (SDK 0.3.84). `@waaps/plugin-sdk/text-surfaces`: each surface's limit in code points (message 65536, caption 1024, group/community/channel name 100 and description 2048, poll question 255 and option 100, contact name 100), `whatsAppTextLength` and `fitWhatsAppText`; a text control names its surface in `ui.textSurface` and a builder's text capabilities in `surface`, and the console's text builders count the rendered preview against it (its own words must fit; a longer sample only warns). `@waaps/plugin-sdk/integration-text`: a provider declares `services[].textVariableSets` (id under its plugin id, context `place-day`, a read method, variables); a consumer offers a set in `ui.templateIntegrationSets` (conditional-values-v2 only) or a capabilities text's `integrationSets`; the controls response lists the declared peers' sets (`textVariableSets`, with `available` when the peer is enabled in the scope); at render time `readIntegrationTextValues` asks the provider only for the tokens the text uses and never throws. |
-| 0.3.74 | Community setup and source names for member news (SDK 0.3.85). `PluginReleaseContext.setup()` (optional; absent before) returns `{ facts }` for the executing scope: plain-English sentences about optional core features there (which archive website serves the community, if any, and whether the AI assistant answers its members), each saying which changes do not reach the members when the feature is off or served by something else. `PluginReleaseEvidence.name` is the source's display name ("waap", or the plugin's manifest name), and `partial` (already sent since 12-08) is now typed. Bot News 0.10.0 gives both to its AI drafts. |
+| 0.3.74 | Community setup and source names for member news (SDK 0.3.85). `PluginReleaseContext.setup()` (optional; absent before) returns `{ facts }` for the executing scope: plain-English sentences about optional core features there (which archive website serves the community, if any, and whether the AI assistant answers its members), each saying which changes do not reach the members when the feature is off or served by something else. `PluginReleaseEvidence.name` is the source's display name ("WAAP", or the plugin's manifest name), and `partial` (already sent since 12-08) is now typed. Bot News 0.10.0 gives both to its AI drafts. |
 | 0.3.75 | Richer console layouts, readable save errors (SDK 0.3.86). `structured-list.v2` layouts for `generic.structured-list.v1`: a `view` that is a `form` (v1's sections) or a `timeline` of stages with WhatsApp-surface previews (`message`, `reply`, `poll`, `group`, `card`, `calendar-entry`, `note`), `steps` that draw a list as one step per row, `enabledPath` stages, `condition` fields, `keepWhenHidden`, `optionsFrom.where`, `rowRole`, and items with `provides`, `idFrom`, `summary` and `display`; the optional `draftCapabilities` endpoint answers `capabilities` for the unsaved item. A refused settings save answers `issues: [{ path, message }]`; an issue about one language of a saved text ends its path with `'$text', locale` (`localizedTextIssuePath`), and the save then keeps the source wording there until it is translated again. `validateTemplatePredicateIssues`, `simplifyValueTemplateForRemoval`, `valueTemplateUsesRemoval`, `simplifyTemplatePredicateSource` and `structuredSlug` are new pure helpers. |
 | 0.3.76 | Timeline layouts separate settings from sequences (SDK 0.3.87). A `structured-list.v2` timeline view may carry `settings` (form sections drawn above the timelines and edited in place) and `timelines` (up to 4 titled timelines, e.g. the private conversation, then what happens to an event over time) instead of one `stages` list. A stage gains `when` (what starts it, drawn on the line before it, `{path}` values like a note) and `visibleWhen` (drawn only while an item path holds one of the values); a stage with no fields, steps or panel is the plugin's own fixed step, shown but not edited. Up to 4 timelines and 40 stages (20 in one). `rowRole.condition` is the plugin's own rule for when the row holding the role is used, drawn on that row and read by the sample event. Previews mark values the plugin gave no example for as stand-ins. Long field palettes fold behind "Insert a field". A layout with `stages` reads as before. |
 | 0.3.77 | Plugin-recorded permission suspensions (SDK 0.3.88). Actions `permission.suspend` (identity, `ref`, 1–32 `permissions`, optional `endsAt`, reason) and `permission.restore` revoke a person's permissions inside the executing plugin's scope tree, for a while or until restored; the host denies them on every check (commands, workflows, tools, `permissionHoldersForScope`) whatever roles, exceptions and membership allow, never for the owner or a subowner. The host refuses unless an operator lets plugins revoke permissions on the bot (console Access page, off by default), and for owners, subowners, permissions no installed plugin declares, the host's governance permissions (`permission.*`, `plugin.*` management, audit, ops, scope management), and permissions whose plugin is enabled nowhere in the scope's tree. Readers `permissionSuspensionsForScope` (the plugin's own) and `suspendablePermissionsForScope` (`{ allowed, permissions }` with plugin names and operation titles). Operators see and restore every suspension on the Access page. Command metadata `permissionDefault: 'allow'`: the command's `permission` is held by everyone the command's other rules let in, so a command anyone may use can declare a permission an operator denies per person (an exception) or a plugin revokes; help shows the command the same way. The plugin command context no longer carries the host's permission manager (`permissions`); no plugin used it. |

@@ -19,7 +19,7 @@ Code belongs to a component when at least one of these is true:
 Ordinary libraries (Fastify, Prisma, Zod) do not count.
 
 An upstream is `live` when it changes without any change on our side, and
-`pinned` when it changes only when waap updates it. Live upstreams need scheduled
+`pinned` when it changes only when WAAP updates it. Live upstreams need scheduled
 tests; pinned ones need regular, tested updates.
 
 ## What stays in core
@@ -37,7 +37,7 @@ audit, the database, and the compatibility monitor's schedule and reports.
 | `upstreams` | The only upstreams those files may use. |
 | `contract` | What the rest of core may rely on. |
 | `offlineSuites`, `liveTests` | Suites in `webCompatibility/suites.ts` and the monitor's live checks. |
-| `release`, `rollback` | `core` ships with waap, `sidecar` ships separately, `bundle` ships as data the core loads (below); how to go back. |
+| `release`, `rollback` | `core` ships with WAAP, `sidecar` ships separately, `bundle` ships as data the core loads (below); how to go back. |
 | `repairPaths`, `repairSuites` | What the maintainers' repair job may change (full-match regular expressions) and which failed suites select it. |
 | `repairTestPaths` | The tests a repair may change instead. A repair changes code or tests, never both; a test-only repair is qualified and waits for review. |
 
@@ -55,16 +55,16 @@ labelled.
 
 ## Private-probe bundles
 
-The private probes' page code, `runPrivateProbeInPage`, can ship without a waap release. A bundle is that one
+The private probes' page code, `runPrivateProbeInPage`, can ship without a WAAP release. A bundle is that one
 function, compiled, with its sha256, the probes it covers, and the sha256 of the built-in code it was checked
 against. The release controller verifies a signed bundle and writes it to the `privateProbes.bundle.v1` setting;
 every bot and the console read the setting at most once a minute (`privateProbeBundles.ts`) and use the bundle only
 when it fits their build exactly (`privateProbes/runner.ts`). Otherwise, and whenever the setting cannot be read,
-the built-in code runs. A waap release that changes the built-in code sets an older bundle aside by itself.
+the built-in code runs. A WAAP release that changes the built-in code sets an older bundle aside by itself.
 
 The console sends the code it runs with each viewer `check`, to a viewer whose `/hello` lists `probe-runner`, so
 console and viewer always count the same code. The viewer identity then names that code
 (`viewer-engine-2:<sha256 prefix>`), and the monitor's next journeys run with a new bundle on every account.
 
-Anything else in `privateProbes/index.ts` (probe list, descriptors, host-side code) still ships with waap.
+Anything else in `privateProbes/index.ts` (probe list, descriptors, host-side code) still ships with WAAP.
 

@@ -448,7 +448,7 @@ export class PluginStoreService {
   private async updateCandidates() {
     const store = await this.getStore();
     if (store.registries.some(r => r.enabled) && !store.registries.some(r => r.enabled && r.ok)) {
-      throw new Error('Neither waaps nor another enabled plugin source could be reached. Check Sources and retry.');
+      throw new Error('Neither WAAPS nor another enabled plugin source could be reached. Check Sources and retry.');
     }
     return store.plugins;
   }
@@ -1236,7 +1236,7 @@ function safetyReview(
     requiredBotCapabilities: row?.requiredBotCapabilities ?? packageManifest?.requiredBotCapabilities ?? [],
     trustLevel: installation?.trustLevel ?? row?.trust ?? 'UNSAFE',
     hasChecksum: row?.hasChecksum ?? Boolean(installation?.checksumSha256),
-    note: 'Metadata from waaps and other plugin sources is advisory. Package manifests, SHA-256 checksums, compatibility, and local loading policy are checked before loading.'
+    note: 'Metadata from WAAPS and other plugin sources is advisory. Package manifests, SHA-256 checksums, compatibility, and local loading policy are checked before loading.'
   };
 }
 

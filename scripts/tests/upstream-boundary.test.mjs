@@ -60,7 +60,7 @@ test('new upstream uses outside a component are counted', () => {
   assert.deepEqual(undeclaredUses(registry, core, "page.goto('https://web.whatsapp.com/'); window.Store; 'WAWebChat'"), { 'whatsapp-web': 3 });
   assert.deepEqual(undeclaredUses(registry, core, "fetch('https://api.openai.com/v1'); fetch('https://api.new-vendor.com/x')"),
     { 'ai-apis': 1, 'unknown-host:api.new-vendor.com': 1 });
-  assert.deepEqual(undeclaredUses(registry, core, "'https://wabp.topomare.de/x https://www.w3.org/2000/svg'"), {});
+  assert.deepEqual(undeclaredUses(registry, core, "'https://waap.topomare.de/x https://www.w3.org/2000/svg'"), {});
 });
 
 test('a component may use only the upstreams it declares', () => {

@@ -18,7 +18,7 @@ const SHA256 = /^[a-f0-9]{64}$/u;
 const COMMIT = /^[a-f0-9]{40}$/u;
 const RELEASE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/u;
 const SEMVER = /^[1-9][0-9]*\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/u;
-const CANONICAL_ORIGIN = "https://wabp.topomare.de";
+const CANONICAL_ORIGIN = "https://waap.topomare.de";
 const CANONICAL_REDIRECT_URI = `${CANONICAL_ORIGIN}/api/v1/auth/callback`;
 const SESSION_URL =
   "http://topomare-central-api:3200/v1/integrations/operator-console/session";

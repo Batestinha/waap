@@ -85,7 +85,7 @@ lane in `TRANSPORT_PACE_RULES`, a table with no default, so a new method doesn't
   forwards, locations, contacts), on the message pace above. A process without a message pace can send nothing;
 - **flow**: everything else that reaches WhatsApp, on a bucket of its own: media downloads, read receipts,
   "typing…", requests to the phone (history, messages the device lacks), connecting and pairing;
-- **local**: answered from waap's or the daemon's own data; each row says what it reads, and the list is
+- **local**: answered from WAAP's or the daemon's own data; each row says what it reads, and the list is
   checked by a test.
 
 Chat operations go by what they do (`operateChat`: a look-up, a message, a read receipt, "typing…" or a
@@ -231,17 +231,17 @@ If the shared state in Redis can't be read, contacts still get replies and every
 
 ## Paced delivery for plugins
 
-Plugins never pace private messages themselves: they queue them, and waap sends each one as soon as
+Plugins never pace private messages themselves: they queue them, and WAAP sends each one as soon as
 the account's pace allows. A burst of 60 welcomes simply takes as long as the pace needs.
 
 - Queue with `message.sendText` and an `idempotencyKey` (one per recipient and purpose), so a re-run
   never sends twice.
 - **`deliverBy`** (Core API 0.3.42, ISO time): when a message is still held and the hold would end
-  after this time, it isn't worth sending late. waap then posts it in `privateDeliveryFallback`'s
+  after this time, it isn't worth sending late. WAAP then posts it in `privateDeliveryFallback`'s
   group with the person mentioned, or drops it if there is no fallback. Either way the row fails
   with a clear reason and is audited as `outbox.private_message_expired`.
 - **`privateDeliveryEstimate(scopeId, recipients)`** (hook context, Core API 0.3.61) answers how long
-  private messages to these people would take if queued now. waap replays these very rules on a copy of
+  private messages to these people would take if queued now. WAAP replays these very rules on a copy of
   the account's state (its crew included), after the private messages already waiting, and reserves
   nothing. Each recipient comes back with `contactedBot` (whether they ever wrote to the bot, the
   contact notion above) and `deliveredBy`, null when not within 7 days; `neverContactedBot`,

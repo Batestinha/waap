@@ -5,7 +5,7 @@ import type { OperatorConsoleConfig } from './types';
 import type { OperatorConsoleAuthProviderKind } from './authProvider';
 import { parseBoolean, parsePort, parsePositiveInt } from './envFile';
 
-export const WABP_CONSOLE_CANONICAL_ORIGIN = 'https://wabp.topomare.de' as const;
+export const WABP_CONSOLE_CANONICAL_ORIGIN = 'https://waap.topomare.de' as const;
 export const OPERATOR_CONSOLE_SESSION_PATH = '/v1/integrations/operator-console/session' as const;
 export const TOPOMARE_BROWSER_CONTROL_ORIGIN = 'http://topomare-central-api:3200' as const;
 export const OPERATOR_CONSOLE_SESSION_URL =
