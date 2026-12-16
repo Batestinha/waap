@@ -165,7 +165,7 @@ describe('operator console', () => {
     });
     expect(() => loadOperatorConsoleConfig({
       repoRoot: makeTempDir(),
-      env: consoleEnv({ TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://console.example.invalid' })
+      env: consoleEnv({ TOPOMARE_OPERATOR_CONSOLE_ORIGIN: 'https://wabp.topomare.de' })
     })).toThrow();
     expect(() => loadOperatorConsoleConfig({
       repoRoot: makeTempDir(),
