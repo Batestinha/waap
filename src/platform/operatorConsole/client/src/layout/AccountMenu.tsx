@@ -22,19 +22,19 @@ export function AccountMenu(props: {
   const setOpen = props.mobileMenu?.setOpen ?? setLocalOpen;
   const operatorId = props.session?.operatorId;
   const provider = props.session?.provider;
-  const [profile, setProfile] = useState<{ operatorId: string; displayName: string; avatarDataUrl?: string }>();
+  const [profile, setProfile] = useState<{ operatorId: string; provider: OperatorConsoleSession['provider']; displayName: string; avatarDataUrl?: string }>();
   useEffect(() => {
-    if (!operatorId || provider !== 'topomare-session') return;
+    if (!operatorId || !provider) return;
     const controller = new AbortController();
     void observedFetch('/api/v1/operator-console/account-profile', { signal: controller.signal })
       .then(async response => {
         if (!response.ok) return;
         const data = await response.json() as { displayName: string; avatarDataUrl?: string };
-        if (!controller.signal.aborted) setProfile({ ...data, operatorId });
+        if (!controller.signal.aborted) setProfile({ ...data, operatorId, provider });
       }).catch(() => undefined);
     return () => controller.abort();
   }, [operatorId, provider]);
-  const account = profile?.operatorId === operatorId && provider === 'topomare-session' ? profile : undefined;
+  const account = profile?.operatorId === operatorId && profile?.provider === provider ? profile : undefined;
   const name = account?.displayName || props.session?.displayName || 'Operator';
   const avatar = <Avatar key={account?.avatarDataUrl ?? name} size={30} alt="" src={account?.avatarDataUrl}>{initials(name)}</Avatar>;
   const local = props.session?.provider === 'local';
