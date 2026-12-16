@@ -60,7 +60,7 @@ describe('edition release evidence', () => {
     const rows = await withScopeClockContext({ scopeId: 'room' }, () => context.read({ ...before, checkpoints: {} }));
     expect(rows.map(r => r.component)).toEqual(['WABP', 'official.address-book-sync']);
     // Core API 0.3.74: each source carries its display name.
-    expect(rows.map(r => r.name)).toEqual(['WABP', 'Address Book Sync']);
+    expect(rows.map(r => r.name)).toEqual(['waap', 'Address Book Sync']);
     expect(rows[1]?.unavailable).toBeUndefined();
     expect(manager.isEnabled).toHaveBeenCalledWith('other', 'room');
   });
@@ -76,7 +76,7 @@ describe('edition release evidence', () => {
       const db = { pluginInstallation: { findMany: async () => [{ pluginId: 'official.address-book-sync', version: snapshot.version, installedPath, sourceUri: 'file:///a.tgz' }] } };
       return withScopeClockContext({ scopeId: 'room' }, () => scopedReleaseContext(manager as never, db as never, undefined).read({ ...before, checkpoints: {} }));
     };
-    expect((await rows(dir)).map(r => r.name)).toEqual(['WABP', 'Address Book Sync']);
+    expect((await rows(dir)).map(r => r.name)).toEqual(['waap', 'Address Book Sync']);
     // The package's name first, as the console shows it; an unreadable package falls back to the manifest's, or none.
     expect((await rows(dir, 'Old name'))[1]?.name).toBe('Address Book Sync');
     expect((await rows(broken, 'Manifest name'))[1]?.name).toBe('Manifest name');
@@ -99,10 +99,10 @@ describe('edition release evidence', () => {
       ({ archiveSite, archiveWebsiteServes: vi.fn(async () => serves), assistantAudience: async () => audience });
     // A separate archive site (12-09): WABP's own site's sign-in links are not news there.
     const separate = await communitySetupFacts('room', sources('separate', true, 'staff'));
-    expect(separate[0]).toMatch(/separate archive site.*not WABP's own.*one-time \/chatarchive sign-in links.*do not reach/);
+    expect(separate[0]).toMatch(/separate archive site.*not waap's own.*one-time \/chatarchive sign-in links.*do not reach/);
     expect(separate[1]).toMatch(/only people given access.*do not reach the members/);
     expect((await communitySetupFacts('room', sources('wabp', true, 'members')))).toEqual([
-      expect.stringMatching(/WABP's own archive site serves this community/), expect.stringMatching(/every member/)]);
+      expect.stringMatching(/waap's own archive site serves this community/), expect.stringMatching(/every member/)]);
     // The installation's site does not serve this scope, or there is no site: none.
     for (const site of ['wabp', 'separate', undefined] as const) {
       expect((await communitySetupFacts('room', sources(site, false, 'off')))[0]).toMatch(/^Archive website: none/);
