@@ -357,11 +357,11 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('app-bootstrap');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('database-settings');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
-      title: 'waaps',
+      title: 'WAAPS',
       description: 'WhatsApp Bot Store. Discover and install plugins.',
       apiPath: '/api/v1/plugin-store',
       path: '/plugins/wabs',
-      workspace: { id: 'plugins', label: 'waaps' },
+      workspace: { id: 'plugins', label: 'WAAPS' },
       order: 20
     });
     expect(manifest.modules.flatMap((module) => module.pages).flatMap((page) => page.navGroup ? [page.navGroup.label] : [])).not.toContain('Plugins');
@@ -391,7 +391,7 @@ describe('operator console', () => {
       .flatMap(page => !page.navHidden && page.workspace ? [page.workspace] : [])
       .sort((a, b) => a.order - b.order);
     expect([...new Set(workspaces.map(group => group.label))]).toEqual([
-      'Chats', 'Bots', 'waaps', 'Accounts & Devices', 'Native UI', 'Platform', 'Operations'
+      'Chats', 'Bots', 'WAAPS', 'Accounts & Devices', 'Native UI', 'Platform', 'Operations'
     ]);
     expect(manifest.modules.flatMap(module => module.pages).filter(page => page.navParentId)).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
@@ -1004,7 +1004,7 @@ describe('operator console', () => {
     expect(unauthenticated.statusCode).toBe(401);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
-      product: { name: 'waap' },
+      product: { name: 'WAAP' },
       modules: expect.arrayContaining([
         expect.objectContaining({ id: 'whatsapp-accounts-providers' })
       ])
@@ -3605,7 +3605,7 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/plugin-store');
     expect(app).toContain('function PluginsPage');
     expect(app).toContain("mode: 'catalog' | 'installed'");
-    expect(app).toContain('waaps');
+    expect(app).toContain('WAAPS');
     expect(app).toContain('Installed (');
     expect(app).toContain('Registries');
     expect(app).toContain('Sources');
