@@ -20,7 +20,7 @@ import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
-export function PluginConfigEditor(props: { desktopChrome?: boolean; profileReplies?: boolean; inlineIds?: string[]; visibleWhen?: Array<{ path: string; enabledBy: string }> | undefined; memberIdentity?: string | undefined; pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
+export function PluginConfigEditor(props: { workspacePanel?: (control: ControlValueResponse) => ReactElement | undefined; desktopChrome?: boolean; profileReplies?: boolean; inlineIds?: string[]; visibleWhen?: Array<{ path: string; enabledBy: string }> | undefined; memberIdentity?: string | undefined; pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
   const { message } = App.useApp();
   const searchSlot = useHeaderSlot('search');
   const searchAction = useHeaderSlot('searchAction');
@@ -158,6 +158,8 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
   };
   const renderControl = (control: ControlValueResponse, showBuilder = true) => {
     const id = control.descriptor.id;
+    const workspacePanel = props.workspacePanel?.(control);
+    if (workspacePanel) return <div key={id} id={`control-${id}`} tabIndex={-1}>{workspacePanel}</div>;
     const isBuilder = control.descriptor.ui.widget === 'builder';
     return <div key={id} id={`control-${id}`} tabIndex={-1}>
       {control.descriptor.ui.widget === 'localized-text' ? <ConfiguredTextControl control={control} /> : <>

@@ -1,7 +1,7 @@
 import { PageChrome } from '../../components/PageSearch';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { ProfilePicker } from '../../components/ProfilePicker';
-import { ConsoleExtensionPicker } from '../plugins/ConsoleExtensions';
+import { ConsoleExtensionPicker, InstallationExtensionPage } from '../plugins/ConsoleExtensions';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { Alert, Button, Modal, SkinLabel, Select, Space, Typography } from '@m3/ui';
 import { ChevronLeft, Package, Settings2 } from 'lucide-react';
@@ -59,7 +59,14 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const extensions = packagePages.filter(page => page.renderer === 'pluginExtension' || page.renderer === 'pluginTool');
   const installationExtensions = extensions.filter(page => page.rendererOptions?.installationExtension === true);
   const profileExtensions = extensions.filter(page => page.rendererOptions?.installationExtension !== true);
-  const toolControls = new Set(extensions.flatMap(page => asArray(page.rendererOptions?.controlIds)));
+  const configurationIds = new Set(profileExtensions.flatMap(page => asArray(page.rendererOptions?.configurationControlIds)));
+  const toolControls = new Set(extensions.flatMap(page => asArray(page.rendererOptions?.controlIds)).filter(id => !configurationIds.has(id)));
+  const installedPanels = new Set<string>();
+  const installationSettings = installationExtensions.flatMap(page => {
+    const ids = asArray(page.rendererOptions?.configurationControlIds).map(String).filter(id => !installedPanels.has(id));
+    ids.forEach(id => installedPanels.add(id));
+    return ids.length ? [<InstallationExtensionPage key={page.id} {...props} page={page} onlyIds={ids} />] : [];
+  });
   const requestedTab = params.get('tab');
   const tab = (requestedTab === 'tools' || requestedTab === 'extensions') && extensions.length ? 'extensions' : 'settings';
   // Keep the originating package when selecting a profile from Configure in Bots.
@@ -137,12 +144,21 @@ function EditablePluginSettings(props: RoutedPageProps) {
     </SettingRow>
   </div> : null;
   const settings = <div className="m-page">
+    {installationSettings}
     {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
       {!phone && profileSwitch}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor desktopChrome key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
         pluginId={pluginId} pluginName={props.page.title} profileReplies={profileReplies} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
+        workspacePanel={panel => {
+          if (!configurationIds.has(panel.descriptor.id)) return undefined;
+          const pages = profileExtensions.filter(page => asArray(page.rendererOptions?.configurationControlIds).includes(panel.descriptor.id));
+          return <AsyncBoundary state={selectedSettings}>{() => instance?.enabled === true
+            ? <ConsoleExtensionPicker {...props} pages={pages} inlinePanel={{ panel, controls: data.controls }}
+                pluginId={pluginId} runtimeBindingId={runtimeBindingId} scopeId={scopeId} profileName={activeProfile ?? scopeId} />
+            : <Alert type="info" message="This plugin is disabled in this profile." />}</AsyncBoundary>;
+        }}
         onChanged={() => {}} controls={data.controls.filter(control => !toolControls.has(control.descriptor.id))} reloadControls={controls.reload} />}</AsyncBoundary>
         : !scopeId ? <EmptyState icon={<Package size={22} />} title={profileReplies ? "Choose whose replies to edit" : "Choose where these settings apply"} description={profileReplies ? "Select a Bot Profile to see its replies and notices." : "Plugins are set up separately for each Bot Profile, and apply to chats using that profile."} /> : null}
     </>}

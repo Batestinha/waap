@@ -35,6 +35,30 @@ describe('platform plugin settings workspaces', () => {
     }
   });
 
+  it('places configuration once, keeps tasks contextual and separates installation settings', () => {
+    const panel = (id: string, purpose: string) => ({ id, purpose, label: id, section: 'Delivery', order: 10,
+      description: id, builderId: 'generic.console-view.v1', stateOperation: 'read', builderEndpoints: { state: '/read' } });
+    const extension = (id: string, target: string, ...panelIds: string[]) => ({ id, label: id, targets: [target], panelIds });
+    const result = page(metadata({
+      panels: [panel('address', 'configuration'), panel('send', 'task'), panel('access', 'configuration'), panel('choice', 'configuration')],
+      extensions: [extension('delivery', 'group', 'address', 'send', 'choice'), extension('person', 'person', 'address'),
+        extension('admin', 'installation', 'access')],
+      settings: { sections: [{ id: 'routing', title: 'Routing', controlIds: ['plugin.example.test.address', 'plugin.example.test.send'] }] }
+    }));
+    expect(result.pages[0]?.rendererOptions?.settingsSections).toEqual([
+      { id: 'routing', title: 'Routing', controlIds: ['plugin.example.test.address'] },
+      { id: 'delivery', title: 'Delivery', controlIds: ['plugin.example.test.choice'] },
+      { id: 'earlier', title: 'Earlier', controlIds: ['plugin.example.test.first'] },
+      { id: 'later', title: 'Later', controlIds: ['plugin.example.test.second'] }
+    ]);
+    expect(result.pages[1]?.rendererOptions).toMatchObject({
+      configurationControlIds: ['plugin.example.test.address', 'plugin.example.test.choice'],
+      controlIds: ['plugin.example.test.address', 'plugin.example.test.send', 'plugin.example.test.choice']
+    });
+    expect(result.pages[3]?.rendererOptions).toMatchObject({ installationExtension: true,
+      configurationControlIds: ['plugin.example.test.access'] });
+  });
+
   it('omits the assistant settings page when the package is absent', async () => {
     const modules = await new OperatorConsolePluginPageService({} as never).moduleManifests();
     const page = modules.flatMap(module => module.pages).find(row => row.path === '/bot/plugins/official.nl-assistant/settings');

@@ -120,6 +120,32 @@ async function run(browser,width,lang){
       submit:{label:'Publish poll',endpoint:'create',confirm:{title:'Publish to this group?'}}},{type:'text',text:'Previous polls'}]};
     fixtures.agenda = {kind:'console-view.v1',blocks:[{type:'text',text:'Riverside walk · 20 Dec'}]};
   }
+  const workspaceCalls = [];
+  if (process.env.WORKSPACE_SETTINGS) {
+    const id = 'plugin.sample0.delivery';
+    const installationId = 'plugin.sample0.access';
+    const sample = manifest.modules[1];
+    if (!sample.pages.some(page => page.id === 'install-access')) sample.pages.push({
+      id: 'install-access', title: 'Installation access', renderer: 'pluginExtension', navHidden: true,
+      path: '/sample-access', apiPath: '/api/v1/operator-console/plugins/sample0/extensions/access/controls',
+      rendererOptions: { pluginId: 'sample0', extensionId: 'access', targets: ['installation'], installationExtension: true,
+        controlIds: [installationId], configurationControlIds: [installationId] }
+    });
+    fixtures.accessState = { kind: 'console-view.v1', blocks: [{ type: 'text', text: 'Installation grants' }] };
+    const tool = manifest.modules[1].pages.find(page => page.id === 'sample-tool');
+    Object.assign(tool.rendererOptions, { targets: ['group'], controlIds: [id], configurationControlIds: [id],
+      chatLocations: [{ placement: 'groups', title: 'Delivery', targets: ['group'], controlIds: [id] }] });
+    fixtures.controls = { controls: [{ descriptor: { id, section: 'Delivery', order: 10, label: 'Delivery policy',
+      storage: { kind: 'internal' }, sensitivity: { sensitive: false }, schema: { type: 'object', properties: {} },
+      ui: { widget: 'builder', builderId: 'generic.console-view.v1', builderEndpoints: {
+        state: '/api/v1/plugins/sample0/:scopeId/operations/deliveryState',
+        save: '/api/v1/plugins/sample0/:scopeId/operations/saveDelivery'
+      } } } }] };
+    fixtures.deliveryState = { kind: 'console-view.v1', blocks: [
+      { type: 'text', text: 'Not configured yet' },
+      { type: 'actions', items: [{ label: 'Enable delivery', endpoint: 'save', body: { enabled: true } }] }
+    ] };
+  }
   const checkCommunity = process.env.COMMUNITY_REFRESH === '1';
   const communityChatId = 'community@g.us';
   const communityLivePath = 'api/v1/groups/' + encodeURIComponent(communityChatId) + '/live';
@@ -140,7 +166,8 @@ async function run(browser,width,lang){
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  await page.setViewport({width,height:width<600?800:940});
+  const touch = width <= 760 && Boolean(process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS);
+  await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
   page.on('request',req=>{
@@ -152,6 +179,24 @@ async function run(browser,width,lang){
       return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
     let status=200;
+    if (process.env.WORKSPACE_SETTINGS && f.endsWith('/extensions/access/controls')) {
+      const descriptor = fixtures.controls.controls[0].descriptor;
+      payload = { controls: [{ descriptor: { ...descriptor, id: 'plugin.sample0.access', label: 'Installation access',
+        ui: { ...descriptor.ui, builderEndpoints: { state: '/api/v1/plugins/sample0/:scopeId/operations/accessState' } } } }] };
+    }
+    if (process.env.WORKSPACE_SETTINGS && key === 'accessState') {
+      assert.equal(url.searchParams.get('target'), 'installation');
+      assert.equal(url.searchParams.get('consoleExtension'), 'access');
+      assert.equal(url.searchParams.has('runtimeBindingId'), false);
+    }
+    if (process.env.WORKSPACE_SETTINGS && ['deliveryState', 'saveDelivery'].includes(key)) {
+      workspaceCalls.push([key, url.searchParams.get('consoleExtension'), url.searchParams.get('target'),
+        url.searchParams.get('targetId'), url.searchParams.get('runtimeBindingId'), url.pathname.split('/')[5]]);
+      if (key === 'saveDelivery') {
+        fixtures.deliveryState.blocks[0].text = 'Delivery enabled';
+        payload = { notice: 'Saved' };
+      }
+    }
     if (checkCommunity && key === 'crew.inbox') inboxReads++;
     if (process.env.AVATAR_REFRESH && key === 'crew.inbox.avatars') {
       payload = {ok:true, actionId:key, result:++avatarReads === 1 ? [{id:'club@g.us',avatarDataUrl:avatar}] : []};
@@ -240,6 +285,28 @@ async function run(browser,width,lang){
     return text;
   };
   const cancel=async()=>{await page.keyboard.press('Escape');await wait(400)};
+  if (process.env.WORKSPACE_SETTINGS) {
+    await go('/sample-settings');
+    await page.waitForFunction(() => document.body.innerText.includes('Installation grants'), { timeout: 5000 });
+    await go('/sample-settings?scopeId=club&runtimeBindingId=b0');
+    await page.waitForSelector('.plugin-config-editor [data-ui=select] button[aria-hidden=true]', { timeout: 5000 });
+    assert.equal(workspaceCalls.length, 0);
+    await page.click('.plugin-config-editor [data-ui=select] button[aria-hidden=true]');
+    await page.waitForSelector('[data-ui=select-option]', { visible: true, timeout: 3000 });
+    await page.click('[data-ui=select-option]');
+    await page.waitForFunction(() => document.body.innerText.includes('Enable delivery'), { timeout: 4000 });
+    await button('Enable delivery');
+    await page.waitForFunction(() => document.body.innerText.includes('Delivery enabled'), { timeout: 4000 });
+    await shot('workspace-delivery');
+    assert.equal(new URL(page.url()).pathname, '/sample-settings');
+    assert.equal(await page.$$eval('.plugin-config-editor .view-panel', rows => rows.length), 1);
+    assert.equal(writes.filter(row => row.key === 'saveDelivery' && JSON.parse(row.data).enabled).length, 1);
+    assert(workspaceCalls.length >= 3);
+    for (const call of workspaceCalls) assert.deepEqual(call.slice(1), ['schedule', 'group', 'club@g.us', 'b0', 'club']);
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    return;
+  }
   if (process.env.LAYOUT_AUDIT) {
     const phone = width < 761;
     if (phone) await page.setViewport({width,height:800,isMobile:true,hasTouch:true});
@@ -700,7 +767,8 @@ async function run(browser,width,lang){
   const reply=await shot('reply');
   if(!baseline){
     assert.match(reply,/Send as\s*Birch\s*Alba is not in this group/);
-    const crewPicker = width <= 760 ? '.crew-bar-compact' : '.crew-bar-all';
+    const crewPicker = '.operator-context-switcher';
+    if (width <= 760) { await go('/chats?inbox=list'); await page.tap('.operator-phone-app-bar .account-menu-trigger'); await wait(); }
     await page.click(crewPicker);
     await wait();
     await page.focus('input[aria-label="Find a crew or bot"]');
@@ -709,6 +777,7 @@ async function run(browser,width,lang){
     await shot('context');
     await cancel();
     assert(await page.evaluate(selector => document.activeElement.matches(selector), crewPicker));
+    if (width <= 760) { await cancel(); await go('/chats?chatId=club%40g.us'); await wait(); }
   }
   const pluginFrame = async (selector, pluginName) => {
     const actual = await page.$eval(selector, element => ({
@@ -748,7 +817,7 @@ async function run(browser,width,lang){
     await pick('Event'); await button('Who is coming?'); await button('Prepare message');
     assert.match(await shot('inline-event'), /Riverside walk RSVP/);
     await page.keyboard.press("Escape"); await wait();
-    await page.click('#tab-settings'); await wait(600);
+    await page.click('button[aria-label="Settings"]'); await wait(600);
     assert(!await page.$('.whatsapp-info-block.is-plugin'));
     await button('Events'); await wait();
     assert.match(await shot('inline-calendar'), /Riverside walk/);
@@ -775,7 +844,7 @@ async function run(browser,width,lang){
       [{runtimeBindingId:'b1',scopeId:'club',expectedValue:false,value:true}]);
     assert.equal(writes.filter(request=>['messages','create'].includes(request.key)).length,0);
     await go('/sample-settings?runtimeBindingId=b1&scopeId=club');
-    await page.waitForSelector('.plugin-config-scope', { visible: true });
+    await page.waitForSelector('.plugin-config-editor', { visible: true, timeout: 5000 });
     assert.equal(await page.$('.plugin-contribution'),null,'Plugin settings must keep the standard workspace layout');
     assert.deepEqual(errors,[]);
     await browserContext.close();
@@ -810,7 +879,7 @@ async function run(browser,width,lang){
       assert.match(await shot(capture), expected);
       await page.keyboard.press("Escape");
     }
-    await page.click('#tab-settings'); await wait(500);
+    await page.click('button[aria-label="Settings"]'); await wait(500);
     await button('Events');
     assert.match(await shot('plugin-events-settings'), /Riverside walk/);
     assert.match(await page.$eval('.whatsapp-info-detail-header', el => el.textContent), /From Event Manager/);
