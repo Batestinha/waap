@@ -55,7 +55,7 @@ Object.assign(fixtures,{
 });
 fixtures.capabilities.attachmentControls=[{key:'media',label:'Photo or video'},{key:'poll',label:'Poll'},{key:'event',label:'Event'}];
 async function run(browser,width,lang){
-  if (process.env.CONTEXTUAL) {
+  if (process.env.CONTEXTUAL || process.env.FIELD_CLICKS) {
     fixtures.capabilities.messageKinds = ['text', 'event', 'poll'];
     fixtures['chat-surfaces'] = {
       chatId: 'club@g.us', runtimeBindingId: 'b1', profileId: 'club',
@@ -72,7 +72,7 @@ async function run(browser,width,lang){
         contextKey: 'club', input: {type: 'object', properties: id === 'event' ? { title: { type: 'string', label: 'Title' } } : {} } }))
     };
   }
-  if (process.env.INLINE_PANELS) {
+  if (process.env.INLINE_PANELS || process.env.FIELD_CLICKS) {
     const surfaces = fixtures['chat-surfaces'];
     fixtures.live = {participants:[{wid:'10001@lid',identityId:'alex',displayName:'Alex',isBot:false,isAdmin:false,isSuperAdmin:false}],
       contacts:[{wid:'10001@lid',identityId:'alex',displayName:'Alex'}],capabilities:{botIsMember:true,canApproveMembers:false},
@@ -208,6 +208,129 @@ async function run(browser,width,lang){
     return text;
   };
   const cancel=async()=>{await page.keyboard.press('Escape');await wait(400)};
+  if (process.env.ADWAITA_APPEARANCE) {
+    // Existing profiles also serve other applications. A console theme change must
+    // send only the edited preference, even if an old skin is cached or returned.
+    const device = width < 840 ? 'phone' : 'desktop';
+    fixtures.session.operatorId = 'example';
+    fixtures.appearance = {phone:{skin:'m3',theme:'light'},desktop:{skin:'breeze',theme:'light',density:'comfortable'}};
+    fixtures[device] = {...fixtures.appearance[device],theme:'dark'};
+    await page.evaluateOnNewDocument(profiles=>{
+      document.cookie='wabp-csrf=fixture; path=/';
+      localStorage.setItem('wabp-console-appearance-profiles-v1',JSON.stringify({owner:'oidc:example',profiles}));
+      window.skinsSeen = [];
+      new MutationObserver(records => {
+        for(const record of records) if(record.attributeName==='data-skin') window.skinsSeen.push(record.target.dataset.skin);
+      }).observe(document,{attributes:true,subtree:true,attributeFilter:['data-skin']});
+    },fixtures.appearance);
+    await page.goto('http://test.invalid/chats?inbox=list');
+    await page.waitForSelector('.account-menu-trigger',{visible:true});
+    await page.click('.account-menu-trigger');
+    await page.waitForSelector('.appearance-menu [aria-label="Theme"] button:not(:disabled)',{visible:true});
+    assert.equal(await page.$('.appearance-menu [aria-label="Skin"]'),null);
+    assert.equal(await page.$eval('html',el=>el.dataset.theme),'light');
+    assert.equal(!!await page.$('.appearance-menu [aria-label="Density"]'), device==='desktop');
+    if(device==='desktop') assert.equal(await page.$eval('html',el=>el.dataset.appearanceDensity),'comfortable');
+    await page.click('.appearance-menu [aria-label="Theme"] button:nth-child(2)');
+    await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+    await wait();
+    assert.deepEqual(writes.filter(w=>['phone','desktop'].includes(w.key)).map(w=>[w.key,JSON.parse(w.data)]),[[device,{theme:'dark'}]]);
+    assert.deepEqual(await page.evaluate(()=>[...new Set(window.skinsSeen)]),['adwaita']);
+    assert.equal(await page.$eval('[data-workspace-shell]',el=>el.dataset.workspaceShell),'adwaita');
+    await shot('adwaita-appearance');
+    await browserContext.close();
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (process.env.NOTIFICATION_BELL) {
+    const mobile = width < 992;
+    await page.setViewport({width, height:mobile ? 800 : 640, isMobile:mobile, hasTouch:mobile});
+    const bell = 'button[aria-label="Notifications"]';
+    const item = '.notification-popover-item';
+    const press = async selector => {
+      await page.waitForSelector(selector,{visible:true,timeout:4000});
+      if (mobile) await page.tap(selector);
+      else await page.click(selector,{delay:55});
+    };
+    fixtures.appearance = { phone:{skin:'adwaita',theme:'dark'}, desktop:{skin:'adwaita',theme:'dark',density:'compact'} };
+    fixtures.notifications = fixtures['operator-notifications'];
+    await page.goto('http://test.invalid/chats?inbox=list');
+    await page.waitForFunction(() => document.documentElement.dataset.skin === 'adwaita');
+    if (mobile) await press('.account-menu-trigger');
+    await press(bell);
+    await page.waitForSelector(item,{visible:true,timeout:4000});
+    assert.equal(await page.$eval(bell,el=>el.getAttribute('aria-expanded')),'true');
+    await shot('adwaita-notifications');
+    if (!mobile) {
+      await cancel();
+      assert(await page.$eval(bell,el=>el === document.activeElement && el.getAttribute('aria-expanded') === 'false'));
+      await page.keyboard.press('Enter');
+    }
+    await press(item);
+    await page.waitForFunction(()=>new URLSearchParams(location.search).get('notification') === 'power', {timeout:4000});
+    assert.equal(new URL(page.url()).pathname,'/operator-notifications');
+    await page.waitForSelector(item,{hidden:true,timeout:3000});
+    if (mobile) await page.waitForSelector(bell,{hidden:true,timeout:3000});
+    await browserContext.close();
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (process.env.FIELD_CLICKS) {
+    manifest.modules[1].pages[1].rendererOptions.controlIds = ['plugin.sample0.agenda'];
+    const choice = (key, label, values = ['omitted', 'optional', 'required']) => ({
+      kind: 'select', key, label, value: values[0], options: values.map(value => ({ value, label: value }))
+    });
+    fixtures.agenda = { kind: 'console-view.v1', title: 'Edit event profile', blocks: [{
+      type: 'form', id: 'properties', fields: [
+        choice('location','Location'), choice('end','End time'),
+        choice('target','Post reminder in',['group','subgroup'])
+      ], submit: {label:'Save',endpoint:'state'}
+    }] };
+    const touch = width < 760;
+    if (touch) await page.setViewport({width, height:800, isMobile:true, hasTouch:true});
+    const option = '[data-ui=select-option]';
+    const trigger = name => '[data-ui=select] button[aria-label="' + name + '"]';
+    fixtures.appearance = { phone:{skin:'adwaita',theme:'dark'}, desktop:{skin:'adwaita',theme:'dark',density:'compact'} };
+    await page.goto('http://test.invalid/sample-tool?scopeId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us');
+    await page.waitForSelector(trigger('Location'), {visible:true});
+    await page.waitForFunction(() => document.documentElement.dataset.skin === 'adwaita');
+    // A synthesized click skips the mouseup that used to dismiss wide fields.
+    for (const [label, part, expected] of [
+      ['Location','text','optional'], ['End time','arrow','optional'],
+      ['End time','text','required'], ['Location','padding','required'],
+      ['Post reminder in','middle','subgroup']
+    ]) {
+      const selector = trigger(label);
+      const [x,y] = await page.$eval(selector, (el,part) => {
+        const field = el.closest('[data-ui=select]');
+        field.scrollIntoView({block:'nearest'});
+        const b = field.getBoundingClientRect();
+        return [part === 'text' ? b.left+28 : part === 'arrow' ? b.right-22 :
+          part === 'padding' ? b.left+4 : b.left+b.width/2, b.top+b.height/2];
+      },part);
+      if (touch) await page.touchscreen.tap(x,y);
+      else await page.mouse.click(x,y,{delay:55});
+      await wait(160);
+      assert.equal(await page.$eval(selector, el=>el.getAttribute('aria-expanded')), 'true', [width,label,part].join(' '));
+      const item = option + ':nth-child(' + (expected === 'required' ? 3 : 2) + ')';
+      if (touch) await page.tap(item);
+      else await page.click(item);
+      await page.waitForFunction((selector,expected) => {
+        const el = document.querySelector(selector);
+        return el?.textContent === expected && el.getAttribute('aria-expanded') === 'false';
+      }, {timeout:3000}, selector, expected);
+    }
+    const location = trigger('Location');
+    await page.focus(location);
+    await page.keyboard.press('ArrowDown');
+    await page.waitForSelector(option,{visible:true});
+    await cancel();
+    assert(await page.$eval(location, el => el === document.activeElement && el.getAttribute('aria-expanded') === 'false'));
+    await shot('adwaita-fields');
+    await browserContext.close();
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if (process.env.SECTION_LAYOUT) {
     const mobile = width < 600;
     const available = manifest.modules[0].pages;
@@ -238,168 +361,169 @@ async function run(browser,width,lang){
       else await page.click(selector,{delay:55});
       await wait(240);
     };
-    for (const skin of ['m3','breeze','adwaita']) {
-      fixtures.appearance = { phone:{skin,theme:'light'}, desktop:{skin,theme:'light',density:'compact'} };
-      await page.goto('http://test.invalid/settings/bot-profiles?scopeId=club&runtimeBindingId=b0');
-      await page.waitForSelector('.scope-plugin-list [role="switch"]',{visible:true,timeout:5500});
-      const audit = async name => {
-        await shot(skin+'-'+name);
-        const issues = await page.evaluate(mobile => {
-          const issues = [];
-          const fab = document.querySelector('[data-ui="page-fab"]')?.getBoundingClientRect();
-          for (const node of document.querySelectorAll('button,a[href],input:not([type=hidden]),[role=switch],[role=tab],[role=menuitem],summary')) {
-            const target = node.closest('label[data-ui=radio],label[data-ui=checkbox]') || node;
-            const b = target.getBoundingClientRect();
-            if (b.width<2 || b.height<2 || b.top<0 || b.bottom>innerHeight || b.left>=innerWidth || b.right<=0 || node.closest('[inert]')) continue;
-            const label = node.getAttribute('aria-label') || node.innerText || node.getAttribute('placeholder') || node.className;
-            if (mobile && (b.width<43.95 || b.height<43.95)) issues.push([label,b.width,b.height]);
-            const pane = node.closest('[data-workspace-area=body]')?.getBoundingClientRect();
-            if (fab && pane && pane.bottom>fab.top && !node.matches('[data-ui=page-fab]') && b.right>fab.left && b.bottom>fab.top && b.top<fab.bottom && b.left<fab.right) issues.push(['FAB',label]);
-          }
-          return issues;
-        },mobile);
-        assert.deepEqual(issues, [],skin+' '+name+' '+JSON.stringify(issues));
-      };
-      const sections = async labels => {
-        const actual = await page.$$eval(bar+' .workspace-destination-label', nodes=>nodes.map(el=>el.textContent.toLowerCase()));
-        assert.deepEqual(actual, mobile ? labels : []);
-      };
-      await audit('profiles');
-      assert(await page.evaluate(()=>document.querySelector('meta[name=theme-color]').content===getComputedStyle(document.documentElement).backgroundColor));
-      await sections(['roster','bot profiles']);
-      assert.equal(!!await page.$('[data-ui=page-fab]'),mobile && skin==='m3');
-      if (mobile) {
-        assert.equal(await page.$$eval('[data-keyboard-back]',nodes=>nodes.length),1);
-        assert(await page.$('.scope-plugin-list a[href*="/sample0/settings"]'));
-        assert(!await page.$('.scope-plugin-list [title=Settings]'));
-        await press('.page-overflow');
-        await audit('overflow');
-        assert.match(await page.$eval('.operator-overflow',el=>el.innerText),/Rename[\s\S]*Duplicate/i);
-        await cancel();
-        await page.$eval('.profile-sections [role=tab]:last-child',el=>el.click());
-        await wait();
-        assert(await page.$eval('.profile-sections [aria-selected=true]',el=>{
-          const b=el.getBoundingClientRect();
-          return b.left>=0 && b.right<=innerWidth;
-        }));
-      } else {
-        for(const label of ['Rename','Duplicate']) assert(await page.$('button[aria-label="'+label+'"][title="'+label+'"]'));
-        assert(await page.$('.scope-plugin-list [title=Settings]'));
-      }
-      await go('/whatsapp-accounts-providers');
-      await audit('accounts');
-      await sections(['accounts','device pool']);
-      assert(await page.$$eval('.account-directory .m-row',rows=>rows.length && rows.every(row=>
-        row.querySelector('.m-row-subtitle').getBoundingClientRect().right<=row.querySelector('.m-row-trailing').getBoundingClientRect().left)));
-      await press('.account-directory a');
-      await audit('account-detail');
-      assert.equal(await page.$$eval('.m-panel-tabs .m-panel-tab-label',nodes=>nodes.filter(n=>n.offsetWidth).length),3);
-      await go('/chats?inbox=list');
-      await audit('chats');
-      await sections([]);
-      await press('.chat-list-toolbar button[aria-haspopup]');
-      await page.waitForSelector('[data-ui=dropdown-item]',{visible:true,timeout:2000});
-      await press('[data-ui=dropdown-item]:nth-child(2)');
-      await audit('sorted');
-      assert.match(await page.$eval('.chat-list-toolbar',el=>el.innerText),/Name A.Z/i);
-      await press('[aria-label="New chat"]');
-      await page.waitForSelector('[aria-label="Search people and groups"]',{visible:true,timeout:2000});
-      await audit('new-chat');
-      await cancel();
-      if(mobile){
-        await press(drawer);
-        await audit('drawer');
-        assert.match(await page.$eval('.operator-mobile-nav',el=>el.innerText),/Bots/i);
-        await press('.operator-mobile-nav [data-ui=drawer-close] button');
-        assert.equal(await page.$('.operator-mobile-nav'),null);
-      }
-      await go('/whatsapp-accounts-providers?connect=external');
-      await page.waitForSelector('label[data-ui=radio]',{visible:true,timeout:3000});
-      await audit('connect');
-      await cancel();
-      await go('/crews?crewId=demo&tab=coverage');
-      await page.waitForSelector('label[data-ui=checkbox]',{visible:true,timeout:3000});
-      await audit('coverage');
-      await go('/crews?tab=move&unitId=club');
-      await audit('transfer');
-      await press('[data-ui=select] button[aria-hidden=true]');
-      await page.waitForSelector('[data-ui=select-option]',{visible:true,timeout:2000});
-      await press('[data-ui=select-option]');
-      await go('/primary-device');
-      await audit('device-pool');
-      if (mobile) {
-        await go('/operator-notifications');
-        await press(bar+' button[aria-haspopup]');
-        await audit('more-sections');
-        assert(await page.$('[data-ui=workspace-page-menu] a[href*="sample-7"]'));
-        await cancel();
-      } else {
-        await go('/chats?chatId=community%40g.us');
-        await audit('community');
-        if(skin==='breeze') {
-          const colors = await page.$$eval('.chat-row.selected .chat-row-bot',nodes=>nodes.map(el=>[getComputedStyle(el).color,getComputedStyle(el).backgroundColor]));
-          assert.deepEqual(colors,[['rgb(21, 43, 66)','rgb(255, 255, 255)'],['rgb(21, 43, 66)','rgb(255, 255, 255)']]);
+    fixtures.appearance = { phone:{skin:'adwaita',theme:'light'}, desktop:{skin:'adwaita',theme:'light',density:'compact'} };
+    await page.goto('http://test.invalid/settings/bot-profiles?scopeId=club&runtimeBindingId=b0');
+    await page.waitForSelector('.scope-plugin-list [role="switch"]',{visible:true,timeout:5500});
+    const audit = async name => {
+      await shot('adwaita-'+name);
+      const issues = await page.evaluate(mobile => {
+        const issues = [];
+        for (const node of document.querySelectorAll('button,a[href],input:not([type=hidden]),[role=switch],[role=tab],[role=menuitem],summary')) {
+          const target = node.closest('label[data-ui=radio],label[data-ui=checkbox]') || node;
+          const b = target.getBoundingClientRect();
+          if (b.width<2 || b.height<2 || b.top<0 || b.bottom>innerHeight || b.left>=innerWidth || b.right<=0 || node.closest('[inert]')) continue;
+          const label = node.getAttribute('aria-label') || node.innerText || node.getAttribute('placeholder') || node.className;
+          if (mobile && (b.width<43.95 || b.height<43.95)) issues.push([label,b.width,b.height]);
         }
-      }
+        return issues;
+      },mobile);
+      assert.deepEqual(issues, [],name+' '+JSON.stringify(issues));
+    };
+    const sections = async labels => {
+      const actual = await page.$$eval(bar+' .workspace-destination-label', nodes=>nodes.map(el=>el.textContent.toLowerCase()));
+      assert.deepEqual(actual, mobile ? labels : []);
+    };
+    await audit('profiles');
+    assert(await page.evaluate(()=>document.querySelector('meta[name=theme-color]').content===getComputedStyle(document.documentElement).backgroundColor));
+    await sections(['roster','bot profiles']);
+    assert.equal(await page.$('[data-ui=page-fab]'),null);
+    if (mobile) {
+      assert.equal(await page.$$eval('[data-keyboard-back]',nodes=>nodes.length),1);
+      assert(await page.$('.scope-plugin-list a[href*="/sample0/settings"]'));
+      assert(!await page.$('.scope-plugin-list [title=Settings]'));
+      await press('.page-overflow');
+      await audit('overflow');
+      assert.match(await page.$eval('.operator-overflow',el=>el.innerText),/Rename[\s\S]*Duplicate/i);
+      await cancel();
+      await page.$eval('.profile-sections [role=tab]:last-child',el=>el.click());
+      await wait();
+      assert(await page.$eval('.profile-sections [aria-selected=true]',el=>{
+        const b=el.getBoundingClientRect();
+        return b.left>=0 && b.right<=innerWidth;
+      }));
+    } else {
+      for(const label of ['Rename','Duplicate']) assert(await page.$('button[aria-label="'+label+'"][title="'+label+'"]'));
+      assert(await page.$('.scope-plugin-list [title=Settings]'));
+    }
+    await go('/whatsapp-accounts-providers');
+    await audit('accounts');
+    await sections(['accounts','device pool']);
+    assert(await page.$$eval('.account-directory .m-row',rows=>rows.length && rows.every(row=>
+      row.querySelector('.m-row-subtitle').getBoundingClientRect().right<=row.querySelector('.m-row-trailing').getBoundingClientRect().left)));
+    await press('.account-directory a');
+    await audit('account-detail');
+    assert.equal(await page.$$eval('.m-panel-tabs .m-panel-tab-label',nodes=>nodes.filter(n=>n.offsetWidth).length),3);
+    await go('/chats?inbox=list');
+    await audit('chats');
+    await sections([]);
+    await press('.chat-list-toolbar button[aria-haspopup]');
+    await page.waitForSelector('[data-ui=dropdown-item]',{visible:true,timeout:2000});
+    await press('[data-ui=dropdown-item]:nth-child(2)');
+    await audit('sorted');
+    assert.match(await page.$eval('.chat-list-toolbar',el=>el.innerText),/Name A.Z/i);
+    await press('[aria-label="New chat"]');
+    await page.waitForSelector('[aria-label="Search people and groups"]',{visible:true,timeout:2000});
+    await audit('new-chat');
+    await cancel();
+    if(mobile){
+      await press(drawer);
+      await audit('drawer');
+      assert.match(await page.$eval('.operator-mobile-nav',el=>el.innerText),/Bots/i);
+      await press('.operator-mobile-nav [data-ui=drawer-close] button');
+      assert.equal(await page.$('.operator-mobile-nav'),null);
+    }
+    await go('/whatsapp-accounts-providers?connect=external');
+    await page.waitForSelector('label[data-ui=radio]',{visible:true,timeout:3000});
+    await audit('connect');
+    await cancel();
+    await go('/crews?crewId=demo&tab=coverage');
+    await page.waitForSelector('label[data-ui=checkbox]',{visible:true,timeout:3000});
+    await audit('coverage');
+    await go('/crews?tab=move&unitId=club');
+    await audit('transfer');
+    await press('[data-ui=select] button[aria-hidden=true]');
+    await page.waitForSelector('[data-ui=select-option]',{visible:true,timeout:2000});
+    await press('[data-ui=select-option]');
+    await go('/primary-device');
+    await audit('device-pool');
+    if (mobile) {
+      await go('/operator-notifications');
+      await press(bar+' button[aria-haspopup]');
+      await audit('more-sections');
+      assert(await page.$('[data-ui=workspace-page-menu] a[href*="sample-7"]'));
+      await cancel();
+    } else {
+      await go('/chats?chatId=community%40g.us');
+      await audit('community');
+
     }
     await browserContext.close();
     assert.deepEqual(errors,[]);
     return;
   }
   if (process.env.CHAT_LAYOUT) {
-    for (const skin of ['m3', 'breeze', 'adwaita']) {
-      fixtures.appearance = { phone: { skin, theme: 'light' }, desktop: { skin, theme: 'light', density: 'compact' } };
-      await page.goto('http://test.invalid/chats?inbox=list');
-      await page.waitForFunction(skin => document.documentElement.dataset.skin === skin &&
-        document.querySelectorAll('.chat-list-chips button').length === 4, {}, skin);
-      const fits = async selector => {
-        await page.waitForSelector(selector, { visible: true, timeout: 3500 });
-        const clipped = await page.$$eval(selector, nodes => nodes.filter(node => {
-          const r = node.getBoundingClientRect();
-          if (!r.width || !r.height) return true;
-          if (r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) return true;
-          return !node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-        }).map(node => node.innerText || node.getAttribute('aria-label')));
-        assert.deepEqual(clipped, [], skin + ' ' + width + ' ' + selector + ' clipped ' + clipped);
-      };
-      await wait();
-      await shot(skin + '-list');
-      await fits('.chat-list-chips button');
-      await fits('.chat-list-toolbar button');
-      assert(await page.$eval('.conversation-rail', rail => {
-        const list = rail.querySelector('.conversation-list').getBoundingClientRect();
-        const bounds = rail.getBoundingClientRect();
-        return list.left >= bounds.left - 1 && list.right <= bounds.right + 1;
-      }), skin + ' chat list crossed the divider');
-      await button('People');
-      assert.equal(new URL(page.url()).searchParams.get('filter'), 'people');
-      await button('Filters');
-      await fits('.chat-list-filter-panel [data-ui="segmented"] button');
-      await button('Production');
-      assert.equal(new URL(page.url()).searchParams.get('fixtures'), 'production');
-      await cancel();
-      await page.click('[aria-label="New chat"]');
-      await wait(400);
-      await fits('input[aria-label="Search people and groups"]');
-      await fits('.conversation-suggestions button');
-      await page.type('input[aria-label="Search people and groups"]', 'unlisted');
-      await page.waitForSelector('.conversation-suggestions button', { visible: true, timeout: 3500 });
-      await fits('.conversation-suggestions button');
-      assert(await page.$eval('.conversation-suggestions button', node =>
-        node.innerText.toLowerCase().includes('unlisted') && node.scrollWidth <= node.clientWidth + 1));
-      await page.click('.new-chat-picker [data-ui="segmented"] button:last-child');
-      if (width < 760) await page.setViewport({ width, height: 360 });
-      await wait();
-      await fits('#chat-number');
-      assert(await page.$('.new-chat-picker button:disabled'));
-      await page.type('#chat-number', '+12025550101');
-      await wait();
-      await fits('.new-chat-picker [data-ui="modal-footer"] button');
-      assert.equal(await page.$('.new-chat-picker button:disabled'), null);
-      await shot(skin + '-phone');
-      await cancel();
-      if (width < 760) await page.setViewport({ width, height: 800 });
-    }
+    fixtures.appearance = { phone: { skin:'adwaita', theme: 'light' }, desktop: { skin:'adwaita', theme: 'light', density: 'compact' } };
+    await page.goto('http://test.invalid/chats?inbox=list');
+    await page.waitForFunction(() => document.documentElement.dataset.skin === 'adwaita' &&
+      document.querySelectorAll('.chat-list-chips button').length === 4);
+    const fits = async selector => {
+      await page.waitForSelector(selector, { visible: true, timeout: 3500 });
+      const clipped = await page.$$eval(selector, nodes => nodes.filter(node => {
+        const r = node.getBoundingClientRect();
+        if (!r.width || !r.height) return true;
+        if (r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) return true;
+        return !node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }).map(node => node.innerText || node.getAttribute('aria-label')));
+      assert.deepEqual(clipped, [], width + ' ' + selector + ' clipped ' + clipped);
+    };
+    await wait();
+    await shot('adwaita-list');
+    await fits('.chat-list-chips button');
+    await fits('.chat-list-toolbar button');
+    assert(await page.$eval('.conversation-rail', rail => {
+      const list = rail.querySelector('.conversation-list').getBoundingClientRect();
+      const bounds = rail.getBoundingClientRect();
+      return list.left >= bounds.left - 1 && list.right <= bounds.right + 1;
+    }), 'Adwaita chat list crossed the divider');
+    await button('People');
+    assert.equal(new URL(page.url()).searchParams.get('filter'), 'people');
+    await button('Filters');
+    await fits('.chat-list-filter-panel [data-ui="segmented"] button');
+    await button('Production');
+    assert.equal(new URL(page.url()).searchParams.get('fixtures'), 'production');
+    const state = '.chat-list-filter-panel button[aria-label="State"]';
+    await page.click(state,{delay:55});
+    await page.waitForSelector('[data-ui=select-option]', {visible:true,timeout:3000});
+    await page.click('[data-ui=select-option]');
+    const clearState = '.chat-list-filter-panel [data-ui=select]:has(button[aria-label="State"]) button[aria-label="Clear"]';
+    await page.waitForSelector(clearState, {visible:true,timeout:3000});
+    assert.equal(await page.$eval(state,el=>el.textContent),'Left');
+    await page.click(clearState);
+    await page.waitForSelector(clearState, {hidden:true,timeout:3000});
+    assert.equal(await page.$eval(state,el=>el.textContent),'Any state');
+    assert.equal(await page.$eval(state,el=>el.getAttribute('aria-expanded')),'false');
+    await cancel();
+    await page.click('[aria-label="New chat"]');
+    await wait(400);
+    await fits('input[aria-label="Search people and groups"]');
+    await fits('.conversation-suggestions button');
+    await page.type('input[aria-label="Search people and groups"]', 'unlisted');
+    await page.waitForSelector('.conversation-suggestions button', { visible: true, timeout: 3500 });
+    await fits('.conversation-suggestions button');
+    assert(await page.$eval('.conversation-suggestions button', node =>
+      node.innerText.toLowerCase().includes('unlisted') && node.scrollWidth <= node.clientWidth + 1));
+    await page.click('.new-chat-picker [data-ui="segmented"] button:last-child');
+    if (width < 760) await page.setViewport({ width, height: 360 });
+    await wait();
+    await fits('#chat-number');
+    assert(await page.$('.new-chat-picker button:disabled'));
+    await page.type('#chat-number', '+12025550101');
+    await wait();
+    await fits('.new-chat-picker [data-ui="modal-footer"] button');
+    assert.equal(await page.$('.new-chat-picker button:disabled'), null);
+    await shot('adwaita-phone');
+    await cancel();
+    if (width < 760) await page.setViewport({ width, height: 800 });
     assert.deepEqual(errors, []);
     await browserContext.close();
     return;

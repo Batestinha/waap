@@ -1,4 +1,3 @@
-import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import type { ReactElement } from 'react';
 import { installedPluginsPath as PLUGINS_PATH } from '../../../../pluginNavigation';
 import { PluginRuntimeActivationPanel } from '../plugins/PluginsPage';
@@ -53,7 +52,6 @@ function overallLabel(status: OperatorConsoleOverviewState['overallStatus']): st
 
 function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & { data: OperatorConsoleOverviewState; reload: () => void }): ReactElement {
   const { data } = props;
-  const statusBar = useHeaderSlot('status');
   const navigate = useNavigate();
   const summary = data.summary;
   const database = data.health.database;
@@ -66,10 +64,10 @@ function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost
             icon: <Bell size={16} />, onClick: () => navigate(ATTENTION_PATH) },
           { key: 'activity', label: 'Activity', icon: <Activity size={16} />, onClick: () => navigate(ACTIVITY_PATH) },
         ]} />
-      {statusBar ? <PageStatus>{overallLabel(data.overallStatus)} · Checked {formatWhen(data.generatedAt)}</PageStatus> : <Space wrap>
+      <Space wrap>
         <StatusLabel tone={overallTone(data.overallStatus)}>{overallLabel(data.overallStatus)}</StatusLabel>
         <Typography.Text type="secondary">Checked {formatWhen(data.generatedAt)}</Typography.Text>
-      </Space>}
+      </Space>
       {data.incidents.some(incident => incident.severity !== 'info') ? <Section title="Needs attention" flush>
         <div className="m-list diagnostics-list">
           {data.incidents.filter(incident => incident.severity !== 'info').map(incident =>

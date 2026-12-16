@@ -1,6 +1,5 @@
-import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageChrome } from '../../components/PageSearch';
-import { PluginAttribution, PluginContribution } from '../../components/PluginContribution';
+import { PluginAttribution } from '../../components/PluginContribution';
 import { pluginPageOwner } from '../../app/pluginPageOwner';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
@@ -10,7 +9,7 @@ import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { withQueryParams } from '../../api/client';
 import { OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
-import { EntityRow, Section, SettingRow } from '../../components/modern';
+import { EntityRow, Section } from '../../components/modern';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import type { ControlValueResponse, OperatorConsolePageDescriptor } from '../../types';
@@ -160,7 +159,6 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
 }
 
 export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
-  const statusBar = useHeaderSlot('status');
   const [params, setParams] = useSearchParams();
   const [profilePickerOpen, setProfilePickerOpen] = useState(false);
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
@@ -180,8 +178,7 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
     {requestedScope && scopeId && requestedScope !== scopeId && <Alert showIcon type="warning"
       message={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
     <PageChrome actions={<Button type="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
-      <span className="queue-profile-name">{stringValue(choices.find(row => row.id === scopeId)?.name, 'Bot Profile')}</span>
-    </Button>} />
+      <span className="queue-profile-name">{stringValue(choices.find(row => row.id === scopeId)?.name, 'Bot Profile')}</span></Button>} />
     {profilePickerOpen && <Modal title="Choose a Bot Profile" open footer={null} onCancel={() => setProfilePickerOpen(false)}>
       <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile"
         options={choices.map(row => ({ value: stringValue(row.id), label: stringValue(row.name) }))}
@@ -192,7 +189,7 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
           setProfilePickerOpen(false);
         }} />
     </Modal>}
-    {statusBar && scopeId && <PageStatus>{stringValue(choices.find(row => row.id === scopeId)?.name)} · {queues.length} work queues</PageStatus>}
+
     {profile.error ? <Alert type="error" showIcon message="Unable to load this profile’s queues" description={profile.error} /> : null}
     {queues.map(({page, queue}) => <WorkQueue key={page.id + stringValue(queue.id)} {...props} tool={page}
       scopeId={scopeId} runtimeBindingId={runtimeBindingId} label={stringValue(queue.label)} operation={stringValue(queue.stateOperation)} />)}

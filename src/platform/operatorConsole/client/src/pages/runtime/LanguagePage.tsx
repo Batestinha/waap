@@ -1,4 +1,3 @@
-import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { useState, type ReactElement } from 'react';
 import { Alert, Button, Checkbox, Drawer, Form, Input, Modal, Select, SkinLabel, Space, Switch, WorkspaceCollection } from '@m3/ui';
 import { FileCog, PackageCheck, Plus, Trash2 } from 'lucide-react';
@@ -32,7 +31,6 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
   const panel = useOptionalPageData<JsonRecord>(runtimeBindingId ? withQueryParams('/api/v1/language-packs/control-panel', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const actions = useOperatorActionRunner(panel.reload, runtimeBindingId);
   const [generateOpen, setGenerateOpen] = useState(false);
-  const statusBar = useHeaderSlot('status');
   if (!runtimeBindingId) {
     return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its language." />;
   }
@@ -47,7 +45,7 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
               <InstalledPacksSection data={data} runAction={actions.runAction} />
               <SourcePacksSection data={data} runAction={actions.runAction} />
               <SourcePacksSection installed data={data} runAction={actions.runAction} />
-              {statusBar && <PageStatus>{asArray(data.installedPacks).length} installed · {asArray(data.sourcePacks).filter(row => !(Number(asRecord(row).installedCount) > 0)).length} available</PageStatus>}
+
             </div>
           : <div className="m-page m-page-narrow language-page">
               <DefaultLanguageSection data={data} runAction={actions.runAction} />

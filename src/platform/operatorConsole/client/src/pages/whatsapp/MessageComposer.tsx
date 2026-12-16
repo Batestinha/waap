@@ -5,7 +5,7 @@ import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
-import { Alert, App, Button, Card, Modal, Checkbox, Collapse, Form, Input, InputNumber, Popover, Segmented, Select, Space, Tag, Typography, useSkin } from '@m3/ui';
+import { Alert, App, Button, Card, Modal, Checkbox, Collapse, Form, Input, InputNumber, Popover, Segmented, Select, Space, Tag, Typography } from '@m3/ui';
 import { Mic, Square, Send, Upload, Smile, Ellipsis, Reply, X, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from 'lucide-react';
 import type { TextAreaRef } from '@m3/ui';
 import { WhatsAppText, whatsAppPlainText } from '@topomare/archive-ui';
@@ -35,7 +35,6 @@ import type { ChatSurfaceComposerTool, ComposerDraft } from '../../../../chatSur
 
 export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
   const {message} = App.useApp();
-  const { skin } = useSkin();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
   const [eventEnds,setEventEnds]=useState('');
@@ -303,11 +302,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     const voiceControl = (recording || (kind === 'text' && !text.trim() && typeof MediaRecorder !== 'undefined'))
       && <Button type="text" danger={recording} aria-label={recording ? 'Stop recording' : 'Record voice message'}
         icon={recording ? <Square size={18}/> : <Mic size={18}/>} disabled={busy} onClick={() => void record()}/>;
-    const send = <Button className="composer-send" type={skin === 'breeze' ? 'default' : 'primary'}
-      shape={skin === 'breeze' ? 'default' : 'circle'} aria-label="Send" aria-keyshortcuts="Control+Enter"
-      icon={<Send size={18}/>} loading={busy} disabled={sendDisabled} onClick={() => void submit()}>
-      {skin === 'breeze' ? 'Send' : undefined}
-    </Button>;
+    const send = <Button className="composer-send" type="primary"
+      shape="circle" aria-label="Send" aria-keyshortcuts="Control+Enter"
+      icon={<Send size={18}/>} loading={busy} disabled={sendDisabled} onClick={() => void submit()} />;
     return <section className="message-composer compact-composer whatsapp-composer" aria-label="Message composer">
       {capabilityAlert}
       {failureAlert}
@@ -317,12 +314,10 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={()=>fileInput.current?.click()}>Choose file</Button>)}
         {kind === 'event' && availableTools.filter(tool => tool.placement === 'event').map(tool =>
           <Button className="plugin-frame plugin-tool-button" key={identifyTool(tool)} onClick={() => setPluginToolKey(identifyTool(tool))}>
-            {tool.label}<PluginAttribution name={tool.pluginName} />
-          </Button>)}
+            {tool.label}<PluginAttribution name={tool.pluginName} /></Button>)}
         {kind === 'poll' && pollTool && props.panelHost && <>
           <Button className="plugin-frame plugin-tool-button" onClick={() => setManaged(true)}>
-            Managed poll<PluginAttribution name={pollTool.pluginName} />
-          </Button>
+            Managed poll<PluginAttribution name={pollTool.pluginName} /></Button>
           <Modal open={managed} title={pollTool.title} destroyOnHidden onCancel={() => setManaged(false)} footer={null}>
             <InlinePanel host={props.panelHost} slot={pollTool} />
           </Modal></>}
@@ -344,7 +339,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         <div className="composer-secondary-actions">{voiceControl}{optionsMenu}</div>
       </div>
       {replyTo && <aside className="composer-reply" aria-label="Reply preview">
-        {skin === 'adwaita' && <Reply className="composer-reply-icon" size={16} aria-hidden />}
+        <Reply className="composer-reply-icon" size={16} aria-hidden />
         <div>
           <strong>{replyContext?.author ?? 'Reply'}</strong>
           <span>{replyContext?.text !== undefined
@@ -355,11 +350,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
           onClick={() => { setReplyTo(undefined); setReplyContext(null); }}/>
       </aside>}
       <div className="whatsapp-composer-bar">
-        {skin === 'm3'
-          ? <div className="composer-entry">{attachments}{emoji}{entry}</div>
-          : skin === 'breeze'
-            ? <>{attachments}{emoji}{entry}</>
-            : <>{attachments}<div className="composer-entry">{entry}{emoji}</div></>}
+        <>{attachments}<div className="composer-entry">{entry}{emoji}</div></>
         {send}
       </div>
     </section>;

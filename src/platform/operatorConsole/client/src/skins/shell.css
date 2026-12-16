@@ -13,7 +13,6 @@
 
 .operator-native-ui-button { position: relative; display: inline-flex; align-items: center; gap: 8px; border: 1px solid transparent; background: transparent;
   color: var(--m-text); font: inherit; cursor: pointer; white-space: nowrap; }
-[data-skin="breeze"] .operator-native-ui-button .whatsapp-web-overlay-button-icon { width: 26px; height: 26px; }
 .operator-native-ui-button .whatsapp-web-status-dot { width: 8px; height: 8px; }
 
 .account-menu { display: flex; flex-direction: column; gap: 12px; min-width: 260px; max-width: 320px; }
@@ -26,37 +25,6 @@
 .account-menu-items { display: flex; flex-direction: column; }
 .account-menu-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 12px; cursor: pointer; color: var(--m-text); }
 .account-menu-item:focus-visible { outline: 2px solid var(--m-accent); outline-offset: -2px; }
-.account-menu-avatar-button { all: unset; box-sizing: border-box; display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; cursor: pointer; }
-.account-menu-avatar-button:focus-visible { outline: 2px solid var(--m-accent); }
-
-/* Material: a top app bar with trailing icon buttons and an avatar; the menu is an M3 menu (48 px items). */
-[data-skin="m3"] .operator-native-ui-button { height: 40px; padding: 0 16px 0 12px; border-radius: 20px; background: var(--ui-surface-container-high); font-size: 14px; font-weight: 500; }
-[data-skin="m3"] .operator-native-ui-button:hover { background: var(--ui-surface-container-highest); }
-[data-skin="m3"] .account-menu-avatar-button:hover { background: color-mix(in srgb, var(--m-text) 8%, transparent); }
-[data-skin="m3"] .account-menu-item { min-height: 48px; border-radius: 8px; font-size: 14px; }
-[data-skin="m3"] .account-menu-item:hover { background: color-mix(in srgb, var(--m-text) 8%, transparent); }
-[data-skin="m3"] .account-menu-popover { border-radius: 16px !important; padding: 16px 8px 8px !important; }
-[data-skin="m3"] .account-menu-identity, [data-skin="m3"] .account-menu-section { padding-inline: 8px; }
-[data-skin="m3"] .account-menu-avatar { width: 40px; height: 40px; font-size: 16px; font-weight: 500; }
-[data-skin="m3"] .account-menu-avatar-button .account-menu-avatar { width: 32px; height: 32px; font-size: 14px; }
-[data-skin="m3"] .workspace-edit-order { margin-inline: 24px; }
-
-/* Breeze: tool bar buttons are flat until hovered; the application menu is a plain KDE menu (24 px rows). */
-[data-skin="breeze"] .operator-native-ui-button { height: 30px; padding: 0 8px; border-radius: 3px; font-size: 13px; }
-[data-skin="breeze"] .operator-native-ui-button:hover { border-color: var(--m-highlight); background: var(--breeze-tint); }
-[data-skin="breeze"] .operator-native-ui-button:focus-visible { outline: 1px solid var(--m-highlight); }
-[data-skin="breeze"] .operator-page-actions > [data-ui="button"], [data-skin="breeze"] .operator-page-actions > * [data-ui="button"] { border-color: transparent; background: transparent; box-shadow: none; }
-[data-skin="breeze"] .operator-page-actions [data-ui="button"]:hover:not(:disabled) { border-color: var(--m-highlight); background: var(--breeze-tint); }
-[data-skin="breeze"] .operator-page-actions:not(:empty)::after, [data-skin="breeze"] .operator-header-tools:not(:empty)::after { content: ""; }
-[data-skin="breeze"] .account-menu-popover { padding: 8px 4px 4px !important; border-radius: 5px !important; }
-[data-skin="breeze"] .account-menu { gap: 8px; min-width: 240px; }
-[data-skin="breeze"] .account-menu-identity, [data-skin="breeze"] .account-menu-section { padding-inline: 8px; }
-[data-skin="breeze"] .account-menu-avatar { width: 28px; height: 28px; font-size: 12px; background: var(--m-highlight); color: var(--m-on-highlight); }
-[data-skin="breeze"] .account-menu-items { border-top: 1px solid var(--m-border); padding-top: 4px; }
-[data-skin="breeze"] .account-menu-item { min-height: 28px; padding: 0 8px; gap: 8px; border-radius: 3px; font-size: 13px; }
-[data-skin="breeze"] .account-menu-item svg { width: 16px; height: 16px; }
-[data-skin="breeze"] .account-menu-item:hover { background: var(--breeze-select); }
-[data-skin="breeze"] .workspace-edit-order { margin: 6px 4px; }
 @media (max-width: 991px) {
   .operator-native-ui-button .whatsapp-web-overlay-button-label { display: none; }
   .operator-native-ui-button { padding: 0 10px !important; }
@@ -85,26 +53,6 @@
 .view-item-more dl { margin: 6px 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; }
 .view-item-more dl > div { display: contents; }
 .view-item-more dd { margin: 0; color: var(--m-text); overflow-wrap: anywhere; }
-[data-skin="m3"] .view-stat { padding: 12px 16px; border-radius: 12px; background: var(--ui-surface-container-high); }
-[data-skin="m3"] .view-stat-value { font-size: 24px; line-height: 32px; }
-[data-skin="m3"] .view-stat-label { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: .5px; }
-[data-skin="m3"] .view-items { gap: 2px; }
-[data-skin="m3"] .view-item { padding: 12px 16px; border-radius: 4px; background: var(--ui-surface-container-high); }
-[data-skin="m3"] .view-item:first-child { border-radius: 16px 16px 4px 4px; }
-[data-skin="m3"] .view-item:last-child { border-radius: 4px 4px 16px 16px; }
-[data-skin="m3"] .view-item:only-child { border-radius: 16px; }
-[data-skin="m3"] .view-item-title { font-size: 16px; line-height: 24px; }
-[data-skin="m3"] .view-item-facts, [data-skin="m3"] .view-item-more { font-size: 14px; line-height: 20px; }
-[data-skin="breeze"] .view-stats { gap: 4px 20px; }
-[data-skin="breeze"] .view-stat { flex-direction: row-reverse; align-items: baseline; gap: 6px; }
-[data-skin="breeze"] .view-stat-value { font-size: 15px; font-weight: 600; }
-[data-skin="breeze"] .view-stat-label { font-size: 12px; }
-[data-skin="breeze"] .view-items { border: 1px solid var(--m-border); border-radius: 3px; background: var(--m-surface); }
-[data-skin="breeze"] .view-item { padding: 6px 10px; font-size: 13px; }
-[data-skin="breeze"] .view-item + .view-item { border-top: 1px solid var(--m-divider); }
-[data-skin="breeze"] .view-item:hover { background: var(--breeze-tint); }
-[data-skin="breeze"] .view-item-title { font-weight: 600; }
-[data-skin="breeze"] .view-item-facts, [data-skin="breeze"] .view-item-more { font-size: 12px; }
 
 /* Plugin store page (USER 12-14: plugins like a store). */
 .plugin-product { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
@@ -129,15 +77,6 @@
 .plugin-store-status[data-tone="ok"] { color: var(--m-ok); }
 .plugin-store-status[data-tone="warning"] { color: var(--m-warning); }
 .plugin-store-status[data-tone="error"] { color: var(--m-critical); }
-[data-skin="m3"] .plugin-get { padding: 16px 20px; border-radius: 16px; background: var(--ui-surface-container-high); }
-[data-skin="m3"] .plugin-get-actions [data-ui="button"] { min-height: 40px; }
-[data-skin="m3"] .plugin-about-title, [data-skin="m3"] .plugin-more > summary { font-size: 16px; line-height: 24px; font-weight: 500; }
-[data-skin="m3"] .plugin-about-text, [data-skin="m3"] .plugin-facts { font-size: 14px; line-height: 20px; }
-[data-skin="breeze"] .plugin-product { gap: 14px; font-size: 13px; }
-[data-skin="breeze"] .plugin-get { padding: 8px 0 10px; border-bottom: 1px solid var(--m-border-strong); }
-[data-skin="breeze"] .plugin-about-title, [data-skin="breeze"] .plugin-more > summary { font-size: 13px; font-weight: 600; }
-[data-skin="breeze"] .plugin-about-text, [data-skin="breeze"] .plugin-facts { font-size: 13px; }
-[data-skin="breeze"] .plugin-facts dt { text-align: right; }
 
 /* Bot Profiles as identities (USER 12-14): an avatar and a sentence, plugins as preference switches, on ones first. */
 .profile-avatar { flex: 0 0 auto; display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
@@ -148,12 +87,6 @@
 .profile-plugin-icon.is-on { background: var(--m-accent-soft); color: var(--m-on-accent-soft); }
 .profile-plugin-controls { align-items: center; }
 .scope-hierarchy-row-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
-[data-skin="m3"] .profile-summary { font-size: 16px; line-height: 24px; }
-[data-skin="breeze"] .profile-avatar { border-radius: 3px; background: color-mix(in srgb, var(--m-highlight) 22%, var(--m-surface)); color: var(--m-text); width: 36px; height: 36px; font-size: 13px; }
-[data-skin="breeze"] .profile-avatar.is-small { width: 22px; height: 22px; font-size: 10px; }
-[data-skin="breeze"] .profile-plugin-icon { width: 32px; height: 32px; border-radius: 3px; background: transparent; }
-[data-skin="breeze"] .profile-plugin-icon.is-on { background: transparent; color: var(--m-highlight); }
-[data-skin="breeze"] .profile-summary { font-size: 13px; }
 
 /* Archive objects read as what they were in the chat (USER 12-14). */
 .object-event { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--ui-radius-md, 12px); background: var(--ui-surface-container, var(--m-surface-2)); }
@@ -168,9 +101,6 @@
 .object-event-answers, .object-event-meta { color: var(--m-text-soft); }
 .object-more > summary { cursor: pointer; color: var(--m-text-soft); }
 .object-more p { margin: 4px 0 0; }
-[data-skin="breeze"] .object-event { border-radius: 3px; border: 1px solid var(--m-border); background: var(--m-surface-2); }
-[data-skin="breeze"] .object-event-kind { text-transform: none; letter-spacing: 0; }
-[data-skin="breeze"] .object-event-title { font-size: 15px; }
 
 /* Chats read as an inbox (USER 12-14): the time sits on the row (beside the name on phones, where routine tags are
    hidden; at the end of the message line on desktop, where the name shares its line with bots and counts). The message
@@ -194,4 +124,3 @@
   .conversation-rail .chat-list-preview:has(.chat-list-preview-meta time) .chat-list-preview-excerpt { grid-column: 1 / -1; }
 }
 .scope-hierarchy-row-meta { padding-left: 36px; }
-[data-skin="breeze"] .scope-hierarchy-row-meta { padding-left: 30px; }

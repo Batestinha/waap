@@ -1,15 +1,12 @@
 import type { ReactElement } from 'react';
-import { Button, Popover, Segmented, Select, Typography, useSkin, type Skin, type ThemeChoice, type DesktopDensity } from '@m3/ui';
+import { Button, Popover, Segmented, Select, Typography, useSkin, type ThemeChoice, type DesktopDensity } from '@m3/ui';
 import { Palette } from 'lucide-react';
 
 /** The operator edits the appearance profile for the current viewport. */
 export function AppearanceSettings(): ReactElement {
-  const { skin, theme, density, device, editable, error, retry, setAppearance } = useSkin();
+  const { theme, density, device, editable, error, retry, setAppearance } = useSkin();
   return <div className="appearance-menu">
     <Typography.Text type="secondary">{device === 'desktop' ? 'On desktop' : 'On this phone'}</Typography.Text>
-    <Typography.Text type="secondary">Skin</Typography.Text>
-    <Segmented<Skin> aria-label="Skin" block disabled={!editable} value={skin} onChange={value => setAppearance({ skin: value })}
-      options={[{ label: 'Material', value: 'm3' }, { label: 'Breeze', value: 'breeze' }, { label: 'Adwaita', value: 'adwaita' }]} />
     <Typography.Text type="secondary">Theme</Typography.Text>
     <Segmented<ThemeChoice> aria-label="Theme" block disabled={!editable} value={theme} onChange={value => setAppearance({ theme: value })}
       options={[{ label: 'Light', value: 'light' }, { label: 'Dark', value: 'dark' }, { label: 'System', value: 'system' }]} />

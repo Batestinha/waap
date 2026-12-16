@@ -44,12 +44,10 @@ const start = async () => {
     args:['--disable-dev-shm-usage','--disable-background-networking','--disable-extensions','--no-sandbox'] });
   const errors = [];
   try {
-    for (const skin of ['m3', 'breeze']) for (const width of [1440, 390]) {
+    for (const width of [1440, 390]) {
       const page = await browser.newPage();
       await page.setViewport({width,height:900});
-      await page.evaluateOnNewDocument(value => {
-        if (window.top === window) localStorage.setItem('wabp-console-skin', value);
-      }, skin);
+      const sectionLink = width < 992 ? '[data-ui=workspace-mobile-bar] a' : '.operator-adwaita-sidebar-pages a';
       const requests = [];
       let mode = 'online', source = 'managed', phoneUnavailable = false;
       const data = (path, request) => {
@@ -156,18 +154,19 @@ const start = async () => {
       const directoryLink = '.account-directory a';
       const connectionLink = '.account-connections a';
       const openAccount = () => click(directoryLink, 'Giz.ela');
-      const accountOverview = () => click('a','Giz.ela · Account overview');
+      const back = width < 992 ? '.operator-phone-app-bar [data-keyboard-back]' : '.m-detail-back';
+      const accountOverview = () => page.click(back);
       try {
         await go(accountPath);
         await wait(directoryLink, 'Bot · Online');
-        assert.equal(await page.$eval('html', el => el.dataset.skin), skin);
+        assert.equal(await page.$eval('html', el => el.dataset.skin), 'adwaita');
         assert.equal(await page.$(connectionLink), null);
-        const navLabels = skin === 'breeze' ? ['Accounts', 'Device Pool', 'Number Inventory'] : ['Accounts', 'Device pool', 'Number inventory'];
-        assert.deepEqual(await page.$$eval('.operator-local-nav a', links => links.map(link => link.textContent)), navLabels);
+        const navLabels = ['Accounts', 'Device pool', 'Number inventory'];
+        assert.deepEqual(await page.$$eval(sectionLink, links => links.map(link => link.textContent)), navLabels);
         assert(!requests.some(r=>r.path.includes('/whatsapp-web/viewers')||r.path.includes('/whatsapp-sessions/')||r.path.includes('workspace-link')||r.method!=='GET'));
         await openAccount();
         await wait(connectionLink, 'Registered');
-        assert.equal(await page.$$eval('.m-detail-back', buttons => buttons.length), 1);
+        assert.equal(await page.$$eval(back, buttons => buttons.length), 1);
         assert.equal(await page.$('.operator-header button[aria-label^="Back to"]'), null);
         const connections = await page.$$eval(connectionLink, links => links.map(link => link.textContent));
         assert.equal(connections.length, 4);
@@ -211,7 +210,7 @@ const start = async () => {
         await wait(connectionLink, 'Inventory unavailable');
         assert(await page.$eval('.account-connections',el=>el.scrollWidth<=el.clientWidth+1));
 
-        await click('.operator-local-nav a', 'Device pool');
+        await click(sectionLink, 'Device pool');
         await wait('.primary-device-user', 'Owner');
         await wait('.primary-device-app', 'Room for one account');
         assert.equal(await page.$$eval('.primary-device-app .m-row', rows => rows.length), 1);
@@ -219,7 +218,7 @@ const start = async () => {
         await click('.primary-device-app button', 'Giz.ela');
         await wait(connectionLink, 'Bot connection');
 
-        await click('.operator-local-nav a', 'Number inventory');
+        await click(sectionLink, 'Number inventory');
         await wait('.dovecote-number-list button', 'Fixture SIM');
         assert.match(await page.$eval('.dovecote-number-list button', row => row.textContent), /Fixture SIM.*Activity due/);
         await page.type('input[aria-label="Find a phone number"]', '0102');
@@ -264,7 +263,7 @@ const start = async () => {
         await wait('.roster-identities', 'Link required');
         assert.match(await page.$eval('.roster-identities', el => el.textContent), /Giz\.ela.*Employer/);
         assert.equal(await page.$$eval('.roster-identities [aria-label^="Remove "]', buttons => buttons.length), 2);
-        console.log(`${skin} at ${width}px: accounts, inventories, chat details, group members and Roster passed`);
+        console.log(`Adwaita at ${width}px: accounts, inventories, chat details, group members and Roster passed`);
       } catch(err) { console.error('Fixture at',new URL(page.url()).pathname, JSON.stringify((await page.$eval('body',e=>e.innerText)).slice(0,1600)),errors,requests.map(r=>r.method+' '+r.path).slice(-20)); throw err; }
       await page.close();
     }

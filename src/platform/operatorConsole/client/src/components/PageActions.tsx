@@ -1,4 +1,4 @@
-import { Button, Dropdown, FloatingPageAction, PageActionToolbar, useSkin, useMediaQuery, type MenuItem, type PageActionSpec } from '@m3/ui';
+import { Button, Dropdown, PageActionToolbar, type MenuItem, type PageActionSpec } from '@m3/ui';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from './MaterialPrimitives';
 import { useContext } from 'react';
 import { Ellipsis, EllipsisVertical } from 'lucide-react';
@@ -15,14 +15,9 @@ export function PageActions({ primary, secondary, menu, extra }: {
   const toolbar = useHeaderSlot('actions');
   const menuSlot = useHeaderSlot('menuActions');
   const dismissMenu = useDismissHeaderMenu();
-  const { skin } = useSkin();
   const { openOptions } = useContext(HeaderSlotContext);
-  const floating = useMediaQuery('(max-width: 767px)') && skin === 'm3';
-  const mainAction = primary && (floating ? <FloatingPageAction action={primary} /> :
-    <Button type="primary" data-primary-action icon={primary.icon} aria-label={primary.label}
-      title={primary.label} onClick={primary.run} disabled={primary.disabled} danger={primary.danger}>
-      {skin === 'm3' && primary.label}
-    </Button>);
+  const mainAction = primary && <Button type="primary" data-primary-action icon={primary.icon} aria-label={primary.label}
+    title={primary.label} onClick={primary.run} disabled={primary.disabled} danger={primary.danger} />;
   if (!toolbar) return <div className="m-section-actions">
     {primary && <Button type="primary" icon={primary.icon} onClick={primary.run} disabled={primary.disabled} danger={primary.danger}>{primary.label}</Button>}
     <PageActionToolbar secondary={secondary} menu={menu} />
@@ -48,8 +43,7 @@ export function PageActions({ primary, secondary, menu, extra }: {
     </>, menuSlot)}
   </>;
   return createPortal(<>
-    {skin === 'm3' && mainAction}
-    <PageActionToolbar primary={skin !== 'm3' ? primary : undefined}
+    <PageActionToolbar primary={primary}
       secondary={secondary} menu={menu} />{extra}
   </>, toolbar);
 }

@@ -1,6 +1,6 @@
 import { MetricGrid, MetricTile } from '../../components/modern';
 import { useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Col, Dropdown, Empty, List, Modal, Row, Select, Typography, WorkspaceFilterChips, useSkin } from '@m3/ui';
+import { Alert, Button, Card, Col, Empty, List, Modal, Row, Select, Typography, WorkspaceFilterChips } from '@m3/ui';
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
@@ -43,7 +43,6 @@ function Trend({report, metric, label, hourly}: {
 export function StatisticsPage(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
   const [scopeOpen, setScopeOpen] = useState(false);
-  const { skin } = useSkin();
   const bots = props.runtimeContext.state?.bots ?? [];
   const binding = params.get('statsAccount') || props.runtimeContext.selectedRuntimeBindingId;
   const view = params.get('statsView') ?? (!binding && props.canAggregate ? 'all' : 'account');
@@ -60,26 +59,13 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
     for (const [k,v] of Object.entries(values)) { if (v) next.set(k,v); else next.delete(k); }
     setParams(next);
   }
-  const filters = [
-    { key: 'scope', label: 'Statistics scope', onClick: () => setScopeOpen(true) },
-    { key: 'traffic', label: 'Traffic', children: classes.map(option => ({
-      key: option.value, label: option.label, onClick: () => filter({ traffic: option.value }),
-    })) },
-    { key: 'range', label: 'Time range', children: ranges.map(option => ({
-      key: option, label: option, onClick: () => filter({ range: option }),
-    })) },
-  ];
   return <div className="statistics-page">
     <PageChrome
-      controls={skin !== 'breeze' && <>
+      controls={<>
         <WorkspaceFilterChips label="Traffic" value={traffic} options={classes} onChange={value => filter({ traffic: value })} />
         <WorkspaceFilterChips label="Time range" value={range} options={ranges.map(value => ({ value, label: value }))} onChange={value => filter({ range: value })} />
       </>} actions={<>
-      {skin === 'breeze' ? <Dropdown trigger={['click']} menu={{ items: filters }}>
-        <Button type="text" size="small" icon={<ChevronDown size={16} />} aria-label="Statistics filters">
-          {classes.find(option => option.value === traffic)?.label} · {range}
-        </Button>
-      </Dropdown> : <Button type="text" aria-label="Statistics scope" icon={<ChevronDown size={16} />} onClick={() => setScopeOpen(true)} />}
+      <Button type="text" aria-label="Statistics scope" icon={<ChevronDown size={16} />} onClick={() => setScopeOpen(true)} />
       <Button type="text" aria-label="Refresh statistics" icon={<RefreshCw size={17} />} onClick={state.reload} disabled={!path} />
     </>} />
     {scopeOpen && <Modal title="Statistics scope" open footer={null} onCancel={() => setScopeOpen(false)}>

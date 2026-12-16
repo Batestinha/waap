@@ -1,10 +1,9 @@
 import { useMemo, type ReactElement } from 'react';
 import { PageSearch } from '../../components/PageSearch';
-import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, Drawer, ListSearch, Modal, Segmented, Select, Space, Tooltip, Typography, useSkin } from '@m3/ui';
+import { Button, Drawer, Modal, Segmented, Select, Space, Tooltip, Typography, useSkin } from '@m3/ui';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
@@ -64,8 +63,6 @@ export function ChatList(props: {
   onMore: () => void;
 }): ReactElement {
   const phone = useIsPhone();
-  const desktop = Boolean(useHeaderSlot('search'));
-  const hasStatusBar = Boolean(useHeaderSlot('status'));
   const bots = props.inbox?.bots ?? [];
   const { filters } = props;
   const extraFilters = [filters.fixtures !== 'both', filters.when !== 'both', Boolean(filters.state), Boolean(filters.savedBy),
@@ -122,33 +119,30 @@ export function ChatList(props: {
       Clear filters</Button> : null}
   </Space>;
 
-  const { resolvedTheme, skin } = useSkin();
-  const adwaita = skin === 'adwaita';
-  const headerSearch = adwaita ? !phone || !props.selectedId : desktop && skin === 'breeze';
-  const localSearch = !adwaita && !headerSearch;
+  const { resolvedTheme } = useSkin();
+  const headerSearch = !phone || !props.selectedId;
   const trigger = <Button size="small" type={extraFilters ? 'primary' : 'text'}
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={16} />}
     onClick={() => props.onFiltersOpen(true)}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
   const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
   return <aside className="conversation-rail" aria-label="Chats">
     {headerSearch && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" />}
-    {desktop && hasStatusBar && count && <PageStatus>{count}</PageStatus>}
+
     {props.focusedChat && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
     <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId} forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
-      header={localSearch && <ListSearch aria-label="Search chats and people" placeholder="Search in chats" value={props.query}
-        onChange={event => props.onQuery(event.target.value)} />}
+      header={false}
       chips={{ value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
       sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
       toolbar={trigger}
-      count={adwaita || desktop && hasStatusBar ? undefined : count}
+
       rowAside={presence}
       error={props.error ? <Typography.Text type="danger">{props.error}</Typography.Text> : undefined}
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.loading}
       listClassName="conversation-list" aria-label="Chats and people" />
-    {adwaita && count && <div className="conversation-adwaita-count">{count}</div>}
+    {count && <div className="conversation-adwaita-count">{count}</div>}
     {!phone && props.filtersOpen && <Modal title="Filters" open footer={null} onCancel={() => props.onFiltersOpen(false)}>{filterPanel}</Modal>}
-    {phone && <Drawer title="Filters" {...(adwaita ? { placement: 'bottom' as const, height: 'auto' } : { width: '100%' })} open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
+    {phone && <Drawer title="Filters" placement="bottom" height="auto" open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
       extra={<Button type="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</Drawer>}
   </aside>;
 }

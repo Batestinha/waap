@@ -9,16 +9,13 @@ export interface HeaderSlotElements {
   tools: HTMLElement | null;
   chrome: HTMLElement | null;
   searchAction: HTMLElement | null;
-  detailHeading: HTMLElement | null;
-  detailActions: HTMLElement | null;
   filters: HTMLElement | null;
   search: HTMLElement | null;
-  status: HTMLElement | null;
   banner: HTMLElement | null;
 }
 export const HeaderSlotContext = createContext<HeaderSlotElements & { openOptions?: (() => void) | undefined; dismissMenu?: (() => void) | undefined }>({
-  actions: null, menuActions: null, tools: null, chrome: null, searchAction: null, detailHeading: null, detailActions: null, filters: null,
-  search: null, status: null, banner: null,
+  actions: null, menuActions: null, tools: null, chrome: null, searchAction: null, filters: null,
+  search: null, banner: null,
 });
 
 export function useHeaderSlot(name: keyof HeaderSlotElements): HTMLElement | null {
@@ -36,6 +33,5 @@ export function HeaderSlot(props: { name: keyof HeaderSlotElements; children: Re
 }
 
 export function PageStatus({ children, className }: { children: ReactNode; className?: string }) {
-  const target = useHeaderSlot('status');
-  return target ? createPortal(<span role="status">{children}</span>, target) : <footer className={className} role="status">{children}</footer>;
+  return <footer className={className} role="status">{children}</footer>;
 }

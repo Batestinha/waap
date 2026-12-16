@@ -1,7 +1,7 @@
 import { ItemDetails } from '../../components/ItemDetails';
 import { EntityRow } from '../../components/modern';
 import { PageSearch } from '../../components/PageSearch';
-import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
+import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageActions } from '../../components/PageActions';
 import { installedPluginsPath, wabsPath } from '../../../../pluginNavigation';
@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Switch, Checkbox, DirectoryItem, Drawer, Dropdown, Empty, Form, Input, List, ListDetail, ListSearch, ListSection, Modal, Select, SkinLabel, Space, Tag, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
+import { Alert, App, Button, Card, Switch, Checkbox, DirectoryItem, Drawer, Dropdown, Empty, Form, Input, List, ListDetail, ListSearch, Modal, Select, SkinLabel, Space, Tag, Typography, WorkspaceCollection } from '@m3/ui';
 import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Download, EllipsisVertical, Package, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
@@ -32,9 +32,7 @@ function pluginTitle(plugin: JsonRecord): string {
 
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
   const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
-  const { skin } = useSkin();
   const desktop = Boolean(useHeaderSlot('search'));
-  const statusBar = useHeaderSlot('status');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | undefined>();
   const [search, setSearch] = useSearchParams();
@@ -77,7 +75,6 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       return <Alert type="info" message="This plugin is not installed." action={<Link to={wabsPath + '?' + next}>View in WABS</Link>} />;
     }
     const split = !machineRead && Boolean(selectedPluginId);
-    const focusedPlugin = desktop && skin === 'm3' && split;
     const detail = split ? <Space direction="vertical" size="large" className="full-width">
       {management && search.get('returnTo') === wabsPath && <Link to={wabsPath}>Back to WABS</Link>}
       <PluginDetailPage key={selectedPluginId} management={management} pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={packagesChanged} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
@@ -114,39 +111,35 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
     </Dropdown>;
     const directory = <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
-      {management && !focusedPlugin && <PageViewSelector label="Plugin directory view" value={view} onChange={key => updateQuery({ view: key })} options={[
+      {management && <PageViewSelector label="Plugin directory view" value={view} onChange={key => updateQuery({ view: key })} options={[
         { value: 'installed', label: `Installed (${packages.length})` },
         { value: 'updates', label: `Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
         { value: 'sources', label: 'Sources' },
       ]} />}
-      {!focusedPlugin && view === 'updates' && !machineRead && updates.policyPath && updates.updateAllPath ? <PluginUpdateControls plugins={plugins}
+      {view === 'updates' && !machineRead && updates.policyPath && updates.updateAllPath ? <PluginUpdateControls plugins={plugins}
         policyPath={stringValue(updates.policyPath)} updateAllPath={stringValue(updates.updateAllPath)} refreshKey={props.refreshKey}
         onAuthLost={props.onAuthLost} onUpdated={packagesChanged} /> : null}
-      {view === 'sources' && !focusedPlugin ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
+      {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
         {management && data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open Operations → Diagnostics for runtime status." /> : null}
-        {!focusedPlugin && (desktop ? <PageSearch query={query} onQuery={setQuery} label="Search plugins" actions={filterButton} />
+        {(desktop ? <PageSearch query={query} onQuery={setQuery} label="Search plugins" actions={filterButton} />
           : <header className="plugin-store-toolbar" aria-label="Plugin list tools">
-            <ListSearch aria-label="Search plugins" placeholder={skin === 'm3' ? 'Search in plugins' : 'Search plugins'}
+            <ListSearch aria-label="Search plugins" placeholder="Search plugins"
               value={query} onChange={event => setQuery(event.target.value)} />
             {filterButton}
           </header>)}
-        {statusBar && <PageStatus>{filtered.length} {filtered.length === 1 ? 'plugin' : 'plugins'}</PageStatus>}
+
         {!filtered.length ? <Empty description={view === 'updates' && !packages.some(plugin => plugin.updateAvailable)
           ? 'No updates available' : 'No plugins match this view'} /> :
-          split ? <PluginDirectory catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} /> :
-          management ? skin === 'breeze'
-            ? [...pluginGroups(filtered)].map(([title, rows]) => <ListSection key={title} title={title}>
-              <PluginInventory plugins={rows} skipped={data.skippedRuntimePlugins} search={search} />
-            </ListSection>)
-            : <PluginInventory plugins={filtered} skipped={data.skippedRuntimePlugins} search={search} /> :
+          split ? <PluginDirectory catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} /> :
+          management ? <PluginInventory plugins={filtered} skipped={data.skippedRuntimePlugins} search={search} /> :
           machineRead ? <div className="plugin-store-grid">{filtered.map(storeCard)}</div> :
-          <PluginDirectory catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} group={skin === 'breeze'} />}
+          <PluginDirectory catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} />}
       </>}
       {management && sideloadQuery ? <Drawer title="Sideload plugin" open={Boolean(sideloadQuery && search.get(sideloadQuery) === '1')} onClose={() => updateQuery({[sideloadQuery]:null})} width={560} destroyOnClose>
         <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { updateQuery({[sideloadQuery]:null}); packagesChanged(); }} />
       </Drawer> : null}
     </Space>;
-    return <ListDetail className={`plugin-directory-workspace${focusedPlugin ? ' focused-directory' : ''}`} list={directory} detail={detail} selected={split} />;
+    return <ListDetail className="plugin-directory-workspace" list={directory} detail={detail} selected={split} />;
   }}</AsyncBoundary>;
 }
 
@@ -157,19 +150,8 @@ function pluginDetailHref(plugin: JsonRecord, search: URLSearchParams): string {
   return `${plugin.installed ? installedPluginsPath : wabsPath}?${next}`;
 }
 
-function pluginGroups(plugins: readonly JsonRecord[]): Map<string, JsonRecord[]> {
-  const categories = new Map<string, JsonRecord[]>();
-  for (const plugin of plugins) {
-    const title = stringValue(plugin.category) || 'Other plugins';
-    const rows = categories.get(title) ?? [];
-    rows.push(plugin);
-    categories.set(title, rows);
-  }
-  return categories;
-}
-
-function PluginDirectory({ catalog, plugins, selection, search, group }: {
-  catalog: boolean; plugins: JsonRecord[]; selection: string; search: URLSearchParams; group: boolean;
+function PluginDirectory({ catalog, plugins, selection, search }: {
+  catalog: boolean; plugins: JsonRecord[]; selection: string; search: URLSearchParams;
 }) {
   const navigate = useNavigate();
   const titles = new Map<string, number>();
@@ -202,10 +184,7 @@ function PluginDirectory({ catalog, plugins, selection, search, group }: {
       </span>
     </Link></DirectoryItem>;
   };
-  if (!group) return <WorkspaceCollection className="plugin-compact-directory">{plugins.map(row)}</WorkspaceCollection>;
-
-  return <div className="plugin-compact-directory" data-roving-list>{[...pluginGroups(plugins)].map(([title, rows]) =>
-    <ListSection key={title} title={title}>{rows.map(row)}</ListSection>)}</div>;
+  return <WorkspaceCollection className="plugin-compact-directory">{plugins.map(row)}</WorkspaceCollection>;
 }
 
 function PluginIcon({plugin}:{plugin:JsonRecord}):ReactElement {

@@ -31,12 +31,6 @@
   --m-branch-3: var(--wa-warning-text);
 }
 
-:root[data-skin="breeze"] {
-  --m-surface-2: var(--wa-muted);
-  --m-surface-3: var(--wa-card);
-  --m-raised: var(--wa-sidebar);
-}
-
 /* Every look: tones that the console's own CSS used as literals, derived from the roles above. */
 :root[data-skin] {
   --m-tone-0591ff: var(--m-highlight);

@@ -12,7 +12,7 @@ export default defineConfig({
     tailwindcss(),
     {
       name: 'operator-console-appearance-first-paint',
-      transformIndexHtml: () => [{ tag: 'script', children: appearanceProfilesBootScript('wabp-console'), injectTo: 'head-prepend' }],
+      transformIndexHtml: () => [{ tag: 'script', children: appearanceProfilesBootScript('wabp-console', 'adwaita'), injectTo: 'head-prepend' }],
     },
     {
       name: 'operator-console-build-metadata',
