@@ -1758,21 +1758,10 @@ func (s *Server) handleSyncChatHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	lastKnown, ok, err := s.oldestMessageInfo(request.ChatID)
+	lastKnown, ok, err := s.historyRequestAnchor(request)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
-	}
-	if request.ExactAnchor && (request.OldestMessage == nil || request.OldestMessage.ChatID != request.ChatID) {
-		writeError(w, http.StatusBadRequest, errors.New("exact history anchor must belong to this chat"))
-		return
-	}
-	if (!ok || request.ExactAnchor) && request.OldestMessage != nil {
-		lastKnown, ok, err = historySyncSeedMessageInfo(request.ChatID, request.OldestMessage)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
 	}
 	if !ok {
 		writeJSON(w, http.StatusOK, rpc.SyncChatHistoryResponse{Requested: false, Started: false})
@@ -4950,6 +4939,27 @@ func (s *Server) journalMessageByID(messageID string) (journalMessage, bool, err
 		}
 	}
 	return journalMessage{}, false, nil
+}
+
+func (s *Server) historyRequestAnchor(request rpc.SyncChatHistoryRequest) (types.MessageInfo, bool, error) {
+	if request.ExactAnchor {
+		seed := request.OldestMessage
+		if seed == nil || seed.ChatID != request.ChatID {
+			return types.MessageInfo{}, false, errors.New("exact history anchor must belong to this chat")
+		}
+		if strings.HasPrefix(seed.MessageID, "true_") || strings.HasPrefix(seed.MessageID, "false_") {
+			parsed, err := parseSerializedMessageID(seed.MessageID)
+			if err != nil || parsed.chat.String() != request.ChatID {
+				return types.MessageInfo{}, false, errors.New("serialized anchor belongs to a different chat")
+			}
+		}
+		return historySyncSeedMessageInfo(request.ChatID, seed)
+	}
+	oldest, ok, err := s.oldestMessageInfo(request.ChatID)
+	if err != nil || ok || request.OldestMessage == nil {
+		return oldest, ok, err
+	}
+	return historySyncSeedMessageInfo(request.ChatID, request.OldestMessage)
 }
 
 func (s *Server) oldestMessageInfo(chatID string) (types.MessageInfo, bool, error) {
