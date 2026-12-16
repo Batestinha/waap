@@ -61,7 +61,7 @@ export class OperatorConsoleModuleRegistry {
     return {
       generatedAt: new Date().toISOString(),
       product: {
-        name: 'waap',
+        name: 'WAAP',
         version: '0.1.0'
       },
       frontend,

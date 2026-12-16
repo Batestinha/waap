@@ -1734,7 +1734,7 @@ function normalizeConnectionProviderInput(input: Record<string, unknown>): Trans
       throw Object.assign(new Error(WEB_VIEWER_LINK_MESSAGE), { statusCode: 400 });
     }
     throw Object.assign(
-      new Error(`Unsupported WhatsApp connection: ${providerId}. waap links one WhatsApp connection per account, through whatsmeow.`),
+      new Error(`Unsupported WhatsApp connection: ${providerId}. WAAP links one WhatsApp connection per account, through whatsmeow.`),
       { statusCode: 400 }
     );
   }

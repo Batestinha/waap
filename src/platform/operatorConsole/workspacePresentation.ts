@@ -4,7 +4,7 @@ import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorCo
 const workspaces = {
   whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'whatsapp', order: 10 },
   bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
-  plugins: { id: 'plugins', label: 'waaps', icon: 'extension', order: 30 },
+  plugins: { id: 'plugins', label: 'WAAPS', icon: 'extension', order: 30 },
   accounts: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts', icon: 'devices', order: 40 },
   nativeUi: { id: 'native-ui', label: 'Native UI', icon: 'whatsapp-qr', order: 50 },
   platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 60 },
@@ -20,7 +20,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   units: { workspace: 'whatsapp', label: 'Communities & groups', order: 12 },
   'access-permissions': { workspace: 'whatsapp', label: 'People', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
-  'plugin-catalog': { workspace: 'plugins', label: 'waaps', order: 20 },
+  'plugin-catalog': { workspace: 'plugins', label: 'WAAPS', order: 20 },
   'installed-plugins': { workspace: 'platform', label: 'Plugins', order: 30 },
   'group-control-traffic': { workspace: 'platform', label: 'Pacing', order: 32 },
   'ai-routing': { workspace: 'platform', label: 'AI Routing', order: 31.5 },

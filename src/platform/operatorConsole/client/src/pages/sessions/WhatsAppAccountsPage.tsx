@@ -234,8 +234,8 @@ function DeleteAccountButton(props: { account: WhatsAppAccountGroup; onDeleted: 
     modal.confirm({
       title: `Delete ${label}?`,
       content: props.account.runningRuntimes > 0
-        ? `The running bot for ${label} is stopped first. Its device links and settings are removed from waap.`
-        : `This removes ${label}, its device links and its bot from waap.`,
+        ? `The running bot for ${label} is stopped first. Its device links and settings are removed from WAAP.`
+        : `This removes ${label}, its device links and its bot from WAAP.`,
       okText: 'Delete account',
       okType: 'danger',
       async onOk() {

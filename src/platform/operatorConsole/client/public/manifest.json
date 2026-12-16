@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "waap",
-  "short_name": "waap",
+  "name": "WAAP",
+  "short_name": "WAAP",
   "description": "Platform for WhatsApp Automation",
   "start_url": "/",
   "scope": "/",
