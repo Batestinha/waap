@@ -155,7 +155,7 @@ waap_install() (
   mv -f "$scratch/release-manifest.json" release-manifest.json
   printf 'WABP_APPLICATION_IMAGE=%s\nWABP_OPERATOR_CONSOLE_IMAGE=%s\n' "$image" "$image" > "$scratch/images"
   if [[ $project == waap ]]; then
-    printf '%s\n' 'WAAP_SHARED_VOLUME_PREFIX=waap' 'WAAP_INTEGRATION_NETWORK=waap-integration' >> "$scratch/images"
+    printf '%s\n' 'WABP_SHARED_VOLUME_PREFIX=waap' 'WABP_INTEGRATION_NETWORK=waap-integration' >> "$scratch/images"
   fi
   mv -f "$scratch/images" "$images"
   local -a compose=("${docker_cmd[@]}" compose -f docker-compose.yml -p "$project")

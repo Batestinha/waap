@@ -10,14 +10,14 @@ x-wa-bot-app: &wa-bot-app
     COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
     BOT_ENV_FILE: ${BOT_ENV_FILE:-}
     NODE_ENV: ${NODE_ENV:-production}
-    WABP_MANAGED_RUNTIME_LAUNCH_MODE: ${WAAP_MANAGED_RUNTIME_LAUNCH_MODE:-${WABP_MANAGED_RUNTIME_LAUNCH_MODE:-development}}
-    WABP_RELEASE_MODE: ${WAAP_RELEASE_MODE:-${WABP_RELEASE_MODE:-}}
-    WABP_RELEASE_SOURCE_COMMIT: ${WAAP_RELEASE_SOURCE_COMMIT:-${WABP_RELEASE_SOURCE_COMMIT:-}}
-    WABP_RELEASE_IMAGE_MANIFEST_SHA256: ${WAAP_RELEASE_IMAGE_MANIFEST_SHA256:-${WABP_RELEASE_IMAGE_MANIFEST_SHA256:-}}
+    WABP_MANAGED_RUNTIME_LAUNCH_MODE: ${WABP_MANAGED_RUNTIME_LAUNCH_MODE:-development}
+    WABP_RELEASE_MODE: ${WABP_RELEASE_MODE:-}
+    WABP_RELEASE_SOURCE_COMMIT: ${WABP_RELEASE_SOURCE_COMMIT:-}
+    WABP_RELEASE_IMAGE_MANIFEST_SHA256: ${WABP_RELEASE_IMAGE_MANIFEST_SHA256:-}
     WABP_APPLICATION_IMAGE: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
     WABP_OPERATOR_CONSOLE_IMAGE: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
-    DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WAAP_POSTGRES_NETWORK_ALIAS:-${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}}:5432/wa_bot?schema=public}"
-    REDIS_URL: "${REDIS_URL:-redis://${WAAP_REDIS_NETWORK_ALIAS:-${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}}:6379}"
+    DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
+    REDIS_URL: "${REDIS_URL:-redis://${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}:6379}"
     WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-}
     RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:-}
     WHATSAPP_ACCOUNT_ID: ${WHATSAPP_ACCOUNT_ID:-}
@@ -27,7 +27,7 @@ x-wa-bot-app: &wa-bot-app
     WA_PAIRING_PHONE_NUMBER: ${WA_PAIRING_PHONE_NUMBER:-}
     WA_PAIRING_CODE_SHOW_NOTIFICATION: ${WA_PAIRING_CODE_SHOW_NOTIFICATION:-true}
     WA_PAIRING_CODE_INTERVAL_MS: ${WA_PAIRING_CODE_INTERVAL_MS:-180000}
-    WABP_COMPANION_ROUTING: ${WAAP_COMPANION_ROUTING:-${WABP_COMPANION_ROUTING:-report}}
+    WABP_COMPANION_ROUTING: ${WABP_COMPANION_ROUTING:-report}
     WA_WHATSMEOW_DAEMON_URL: ${WA_WHATSMEOW_DAEMON_URL:-http://127.0.0.1:32145}
     WA_WHATSMEOW_DAEMON_COMMAND: ${WA_WHATSMEOW_DAEMON_COMMAND:-/usr/local/bin/wabp-whatsmeow-daemon}
     WA_WHATSMEOW_STORE_DSN: ${WA_WHATSMEOW_STORE_DSN:-}
@@ -38,9 +38,9 @@ x-wa-bot-app: &wa-bot-app
     APP_HOST: ${APP_HOST:-0.0.0.0}
     APP_PORT: ${APP_PORT:-3000}
     APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
-    WABP_BOT_NETWORK_ALIAS: ${WAAP_BOT_NETWORK_ALIAS:-${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}}
-    WABP_POSTGRES_NETWORK_ALIAS: ${WAAP_POSTGRES_NETWORK_ALIAS:-${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}}
-    WABP_REDIS_NETWORK_ALIAS: ${WAAP_REDIS_NETWORK_ALIAS:-${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}}
+    WABP_BOT_NETWORK_ALIAS: ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
+    WABP_POSTGRES_NETWORK_ALIAS: ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
+    WABP_REDIS_NETWORK_ALIAS: ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
     EVENT_CALENDAR_PUBLICATION_MODE: ${EVENT_CALENDAR_PUBLICATION_MODE:-legacy}
     WORKSPACE_CONNECTOR_BASE_URL: ${WORKSPACE_CONNECTOR_BASE_URL:-}
     WORKSPACE_CONNECTOR_OIDC_ISSUER: ${WORKSPACE_CONNECTOR_OIDC_ISSUER:-}
@@ -55,16 +55,18 @@ x-wa-bot-app: &wa-bot-app
     SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
     # Without a configured key the console creates one here on first start.
     SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
-    WAAPS_INDEX_URL: ${WAAPS_INDEX_URL:-${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/waaps/index.json}}}
+    WAAPS_INDEX_URL:
+    WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/waaps/index.json}}
     MEDIA_STORAGE_DIR: ${MEDIA_STORAGE_DIR:-/app/data/media-storage}
     PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
-    WAAPS_DISABLED: ${WAAPS_DISABLED:-${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}}
+    WAAPS_DISABLED:
+    WABS_DISABLED: ${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}
     PLUGIN_SOURCE_INDEX_PATHS: ${PLUGIN_SOURCE_INDEX_PATHS:-${PLUGIN_REGISTRY_INDEX_PATHS:-}}
     PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
-    WABP_DEFAULT_SEARXNG_URL: ${WAAP_DEFAULT_SEARXNG_URL-${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}}
+    WABP_DEFAULT_SEARXNG_URL: ${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}
     LOG_LEVEL: ${LOG_LEVEL:-info}
     # WABP's own member archive site (optional): its public origin. Bots then send members one-time sign-in links.
-    WABP_ARCHIVE_PUBLIC_URL: ${WAAP_ARCHIVE_PUBLIC_URL:-${WABP_ARCHIVE_PUBLIC_URL:-}}
+    WABP_ARCHIVE_PUBLIC_URL: ${WABP_ARCHIVE_PUBLIC_URL:-}
   depends_on:
     postgres:
       condition: service_healthy
@@ -96,7 +98,7 @@ services:
       default:
       wabp-integration:
         aliases:
-          - ${WAAP_POSTGRES_NETWORK_ALIAS:-${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}}
+          - ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U wa_bot -d wa_bot"]
       # Each probe costs ~35 ms of containerd/dockerd CPU. Probe every 2 s until
@@ -118,7 +120,7 @@ services:
       default:
       wabp-integration:
         aliases:
-          - ${WAAP_REDIS_NETWORK_ALIAS:-${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}}
+          - ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       # Same cadence as postgres: fast until healthy, then every 30 s.
@@ -207,7 +209,7 @@ services:
       default:
       wabp-integration:
         aliases:
-          - ${WAAP_BOT_NETWORK_ALIAS:-${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}}
+          - ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
     volumes:
       - whatsapp-auth:/app/data/wwebjs_auth
       - media-storage:/app/data/media-storage
@@ -236,7 +238,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    group_add: ["${WAAP_WEB_VIDEO_GID:-${WABP_WEB_VIDEO_GID:-44}}"]
+    group_add: ["${WABP_WEB_VIDEO_GID:-44}"]
     # The shared camera needs a v4l2loopback /dev/video71 on the host: add docker-compose.camera.yml.
     mem_limit: 2g
     memswap_limit: 2560m
@@ -245,7 +247,7 @@ services:
     tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777,size=384m"]
     environment:
       HOME: /tmp
-      WABP_COMPANION_ROUTING: ${WAAP_COMPANION_ROUTING:-${WABP_COMPANION_ROUTING:-report}}
+      WABP_COMPANION_ROUTING: ${WABP_COMPANION_ROUTING:-report}
       WABP_WEB_RUNTIME_SOCKET: /run/wabp-web/control.sock
     command: ["node", "scripts/whatsapp-web-runtime/server.mjs"]
     healthcheck:
@@ -267,39 +269,39 @@ services:
       - label=disable
     command: ["node", "dist/src/platform/operatorConsole/bootstrap.js"]
     environment:
-      WABP_COMPANION_EGRESS_VOLUME: ${WAAP_COMPANION_EGRESS_VOLUME:-${WABP_COMPANION_EGRESS_VOLUME:-wabp-companion-egress-v1}}
-      WABP_COMPANION_VIEWER_VOLUME: ${WAAP_COMPANION_VIEWER_VOLUME:-${WABP_COMPANION_VIEWER_VOLUME:-wabp-companion-viewers-v1}}
-      WABP_COMPANION_ROUTING: ${WAAP_COMPANION_ROUTING:-${WABP_COMPANION_ROUTING:-report}}
-      WABP_WEB_RUNTIME_SOCKET: ${WAAP_WEB_RUNTIME_SOCKET:-${WABP_WEB_RUNTIME_SOCKET:-}}
-      WABP_WEB_MEDIA_ROLLOUT: ${WAAP_WEB_MEDIA_ROLLOUT:-${WABP_WEB_MEDIA_ROLLOUT:-off}}
-      WABP_WEB_MEDIA_FIXTURES: ${WAAP_WEB_MEDIA_FIXTURES:-${WABP_WEB_MEDIA_FIXTURES:-}}
-      WABP_WEB_ENGINE: ${WAAP_WEB_ENGINE:-${WABP_WEB_ENGINE:-}}
-      WABP_WEB_TURN_KEY_ID: ${WAAP_WEB_TURN_KEY_ID:-${WABP_WEB_TURN_KEY_ID:-}}
+      WABP_COMPANION_EGRESS_VOLUME: ${WABP_COMPANION_EGRESS_VOLUME:-wabp-companion-egress-v1}
+      WABP_COMPANION_VIEWER_VOLUME: ${WABP_COMPANION_VIEWER_VOLUME:-wabp-companion-viewers-v1}
+      WABP_COMPANION_ROUTING: ${WABP_COMPANION_ROUTING:-report}
+      WABP_WEB_RUNTIME_SOCKET: ${WABP_WEB_RUNTIME_SOCKET:-}
+      WABP_WEB_MEDIA_ROLLOUT: ${WABP_WEB_MEDIA_ROLLOUT:-off}
+      WABP_WEB_MEDIA_FIXTURES: ${WABP_WEB_MEDIA_FIXTURES:-}
+      WABP_WEB_ENGINE: ${WABP_WEB_ENGINE:-}
+      WABP_WEB_TURN_KEY_ID: ${WABP_WEB_TURN_KEY_ID:-}
       WABP_WEB_TURN_TOKEN_FILE: ${WABP_WEB_TURN_HOST_FILE:+/run/secrets/wabp-web-turn-token}
       # The primary-device sidecar (ops/primary-device), e.g. /run/wabp-primary-device/primary-device.sock.
       # Empty: no primary device; pairing codes are entered by hand.
-      WABP_PRIMARY_DEVICE_SOCKET: ${WAAP_PRIMARY_DEVICE_SOCKET:-${WABP_PRIMARY_DEVICE_SOCKET:-}}
+      WABP_PRIMARY_DEVICE_SOCKET: ${WABP_PRIMARY_DEVICE_SOCKET:-}
       # Dovecote, the phone-number platform that holds the bots' numbers (Batestinha/dovecote), e.g.
       # /run/wabp-dovecote/dovecote.sock: the console's consumer socket there. Empty: WhatsApp's codes are entered by hand.
-      WABP_DOVECOTE_SOCKET: ${WAAP_DOVECOTE_SOCKET:-${WABP_DOVECOTE_SOCKET:-}}
+      WABP_DOVECOTE_SOCKET: ${WABP_DOVECOTE_SOCKET:-}
       # WhatsApp Web windows open at once, beside the primary device's display. The viewer
       # (WEB_VIEWER_MAX_BROWSERS) must allow one browser more, for a compatibility check.
-      WABP_WHATSAPP_WEB_WINDOWS: ${WAAP_WHATSAPP_WEB_WINDOWS:-${WABP_WHATSAPP_WEB_WINDOWS:-1}}
+      WABP_WHATSAPP_WEB_WINDOWS: ${WABP_WHATSAPP_WEB_WINDOWS:-1}
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
       BOT_ENV_FILE: ${BOT_ENV_FILE:-}
       NODE_ENV: ${NODE_ENV:-production}
-      WABP_MANAGED_RUNTIME_LAUNCH_MODE: ${WAAP_MANAGED_RUNTIME_LAUNCH_MODE:-${WABP_MANAGED_RUNTIME_LAUNCH_MODE:-development}}
-      WABP_RELEASE_MODE: ${WAAP_RELEASE_MODE:-${WABP_RELEASE_MODE:-}}
-      WABP_RELEASE_SOURCE_COMMIT: ${WAAP_RELEASE_SOURCE_COMMIT:-${WABP_RELEASE_SOURCE_COMMIT:-}}
-      WABP_RELEASE_IMAGE_MANIFEST_SHA256: ${WAAP_RELEASE_IMAGE_MANIFEST_SHA256:-${WABP_RELEASE_IMAGE_MANIFEST_SHA256:-}}
+      WABP_MANAGED_RUNTIME_LAUNCH_MODE: ${WABP_MANAGED_RUNTIME_LAUNCH_MODE:-development}
+      WABP_RELEASE_MODE: ${WABP_RELEASE_MODE:-}
+      WABP_RELEASE_SOURCE_COMMIT: ${WABP_RELEASE_SOURCE_COMMIT:-}
+      WABP_RELEASE_IMAGE_MANIFEST_SHA256: ${WABP_RELEASE_IMAGE_MANIFEST_SHA256:-}
       WABP_APPLICATION_IMAGE: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
       WABP_OPERATOR_CONSOLE_IMAGE: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
-      DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WAAP_POSTGRES_NETWORK_ALIAS:-${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}}:5432/wa_bot?schema=public}"
-      REDIS_URL: "${REDIS_URL:-redis://${WAAP_REDIS_NETWORK_ALIAS:-${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}}:6379}"
+      DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
+      REDIS_URL: "${REDIS_URL:-redis://${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}:6379}"
       WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-}
       RUNTIME_BINDING_ID: ${RUNTIME_BINDING_ID:-}
-      WABP_CLOUD_FLOWS_BINDINGS_FILE: ${WAAP_CLOUD_FLOWS_BINDINGS_FILE:-${WABP_CLOUD_FLOWS_BINDINGS_FILE:-}}
-      WABP_MACHINE_READ_RUNTIME_BINDING_ID: ${WAAP_MACHINE_READ_RUNTIME_BINDING_ID:-${WABP_MACHINE_READ_RUNTIME_BINDING_ID:-}}
+      WABP_CLOUD_FLOWS_BINDINGS_FILE: ${WABP_CLOUD_FLOWS_BINDINGS_FILE:-}
+      WABP_MACHINE_READ_RUNTIME_BINDING_ID: ${WABP_MACHINE_READ_RUNTIME_BINDING_ID:-}
       WHATSAPP_ACCOUNT_ID: ${WHATSAPP_ACCOUNT_ID:-operator-console}
       WA_AUTH_STRATEGY: ${WA_AUTH_STRATEGY:-local}
       WA_LOCAL_AUTH_PATH: ${WA_LOCAL_AUTH_PATH:-}
@@ -317,9 +319,9 @@ services:
       APP_HOST: ${APP_HOST:-0.0.0.0}
       APP_PORT: ${APP_PORT:-3000}
       APP_BASE_URL: ${APP_BASE_URL:-http://bot:3000}
-      WABP_BOT_NETWORK_ALIAS: ${WAAP_BOT_NETWORK_ALIAS:-${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}}
-      WABP_POSTGRES_NETWORK_ALIAS: ${WAAP_POSTGRES_NETWORK_ALIAS:-${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}}
-      WABP_REDIS_NETWORK_ALIAS: ${WAAP_REDIS_NETWORK_ALIAS:-${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}}
+      WABP_BOT_NETWORK_ALIAS: ${WABP_BOT_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-bot}
+      WABP_POSTGRES_NETWORK_ALIAS: ${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}
+      WABP_REDIS_NETWORK_ALIAS: ${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}
       EVENT_CALENDAR_PUBLICATION_MODE: ${EVENT_CALENDAR_PUBLICATION_MODE:-legacy}
       WORKSPACE_CONNECTOR_BASE_URL: ${WORKSPACE_CONNECTOR_BASE_URL:-}
       WORKSPACE_CONNECTOR_OIDC_ISSUER: ${WORKSPACE_CONNECTOR_OIDC_ISSUER:-}
@@ -332,45 +334,47 @@ services:
       BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-/app/data/instance/bot-admin-token}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
       SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
-      WAAPS_INDEX_URL: ${WAAPS_INDEX_URL:-${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/waaps/index.json}}}
+      WAAPS_INDEX_URL:
+      WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/waaps/index.json}}
       PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
-      WAAPS_DISABLED: ${WAAPS_DISABLED:-${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}}
+      WAAPS_DISABLED:
+      WABS_DISABLED: ${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}
       PLUGIN_SOURCE_INDEX_PATHS: ${PLUGIN_SOURCE_INDEX_PATHS:-${PLUGIN_REGISTRY_INDEX_PATHS:-}}
       PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      WABP_ARCHIVE_PUBLIC_URL: ${WAAP_ARCHIVE_PUBLIC_URL:-${WABP_ARCHIVE_PUBLIC_URL:-}}
-      WABP_DEFAULT_SEARXNG_URL: ${WAAP_DEFAULT_SEARXNG_URL-${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}}
-      WABP_ARCHIVE_PORT: ${WAAP_ARCHIVE_PORT:-${WABP_ARCHIVE_PORT:-3101}}
+      WABP_ARCHIVE_PUBLIC_URL: ${WABP_ARCHIVE_PUBLIC_URL:-}
+      WABP_DEFAULT_SEARXNG_URL: ${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}
+      WABP_ARCHIVE_PORT: ${WABP_ARCHIVE_PORT:-3101}
       OPERATOR_CONSOLE_HOST: ${OPERATOR_CONSOLE_HOST:-0.0.0.0}
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
       OPERATOR_CONSOLE_ALLOW_BROAD_BIND: ${OPERATOR_CONSOLE_ALLOW_BROAD_BIND:-true}
       # Built-in sign-in by default. List every address you open the console at
       # (LAN IP, Tailscale name, reverse-proxy domain) as bare origins.
-      WABP_CONSOLE_AUTH_PROVIDER: ${WAAP_CONSOLE_AUTH_PROVIDER:-${WABP_CONSOLE_AUTH_PROVIDER:-}}
+      WABP_CONSOLE_AUTH_PROVIDER: ${WABP_CONSOLE_AUTH_PROVIDER:-}
       # Standalone: the console applies migrations on start and starts bots
       # through the lifecycle-broker service below.
-      WABP_AUTO_MIGRATE: ${WAAP_AUTO_MIGRATE:-${WABP_AUTO_MIGRATE:-true}}
-      WABP_LIFECYCLE_BROKER_SOCKET: ${WAAP_LIFECYCLE_BROKER_SOCKET:-${WABP_LIFECYCLE_BROKER_SOCKET:-/run/wabp-lifecycle/lifecycle.sock}}
-      WABP_RUNTIME_CONFIG_ROOT: ${WAAP_RUNTIME_CONFIG_ROOT:-${WABP_RUNTIME_CONFIG_ROOT:-/runtime-bindings}}
-      WABP_ACCOUNT_ENV_TEMPLATE: ${WAAP_ACCOUNT_ENV_TEMPLATE:-${WABP_ACCOUNT_ENV_TEMPLATE:-.env.example}}
-      WABP_CONSOLE_PUBLIC_ORIGINS: ${WAAP_CONSOLE_PUBLIC_ORIGINS:-${WABP_CONSOLE_PUBLIC_ORIGINS:-}}
+      WABP_AUTO_MIGRATE: ${WABP_AUTO_MIGRATE:-true}
+      WABP_LIFECYCLE_BROKER_SOCKET: ${WABP_LIFECYCLE_BROKER_SOCKET:-/run/wabp-lifecycle/lifecycle.sock}
+      WABP_RUNTIME_CONFIG_ROOT: ${WABP_RUNTIME_CONFIG_ROOT:-/runtime-bindings}
+      WABP_ACCOUNT_ENV_TEMPLATE: ${WABP_ACCOUNT_ENV_TEMPLATE:-.env.example}
+      WABP_CONSOLE_PUBLIC_ORIGINS: ${WABP_CONSOLE_PUBLIC_ORIGINS:-}
       # WABP_CONSOLE_AUTH_PROVIDER=oidc: sign in through any OpenID Connect provider.
       # Register <origin>/api/v1/auth/callback there; at least one allow list is required.
-      WABP_OIDC_ISSUER: ${WAAP_OIDC_ISSUER:-${WABP_OIDC_ISSUER:-}}
-      WABP_OIDC_CLIENT_ID: ${WAAP_OIDC_CLIENT_ID:-${WABP_OIDC_CLIENT_ID:-}}
-      WABP_OIDC_CLIENT_SECRET: ${WAAP_OIDC_CLIENT_SECRET:-${WABP_OIDC_CLIENT_SECRET:-}}
-      WABP_OIDC_SCOPES: ${WAAP_OIDC_SCOPES:-${WABP_OIDC_SCOPES:-}}
-      WABP_OIDC_LABEL: ${WAAP_OIDC_LABEL:-${WABP_OIDC_LABEL:-}}
-      WABP_CONSOLE_OIDC_ALLOWED_SUBJECTS: ${WAAP_CONSOLE_OIDC_ALLOWED_SUBJECTS:-${WABP_CONSOLE_OIDC_ALLOWED_SUBJECTS:-}}
-      WABP_CONSOLE_OIDC_ALLOWED_EMAILS: ${WAAP_CONSOLE_OIDC_ALLOWED_EMAILS:-${WABP_CONSOLE_OIDC_ALLOWED_EMAILS:-}}
-      WABP_CONSOLE_OIDC_ALLOWED_GROUPS: ${WAAP_CONSOLE_OIDC_ALLOWED_GROUPS:-${WABP_CONSOLE_OIDC_ALLOWED_GROUPS:-}}
+      WABP_OIDC_ISSUER: ${WABP_OIDC_ISSUER:-}
+      WABP_OIDC_CLIENT_ID: ${WABP_OIDC_CLIENT_ID:-}
+      WABP_OIDC_CLIENT_SECRET: ${WABP_OIDC_CLIENT_SECRET:-}
+      WABP_OIDC_SCOPES: ${WABP_OIDC_SCOPES:-}
+      WABP_OIDC_LABEL: ${WABP_OIDC_LABEL:-}
+      WABP_CONSOLE_OIDC_ALLOWED_SUBJECTS: ${WABP_CONSOLE_OIDC_ALLOWED_SUBJECTS:-}
+      WABP_CONSOLE_OIDC_ALLOWED_EMAILS: ${WABP_CONSOLE_OIDC_ALLOWED_EMAILS:-}
+      WABP_CONSOLE_OIDC_ALLOWED_GROUPS: ${WABP_CONSOLE_OIDC_ALLOWED_GROUPS:-}
       START_ON_OPERATOR_CONSOLE_BOOT: ${START_ON_OPERATOR_CONSOLE_BOOT:-false}
     ports:
       # Loopback only by default; set OPERATOR_CONSOLE_PUBLISH_IP (e.g. a LAN or
       # Tailscale address) to reach the console from other machines.
       - "${OPERATOR_CONSOLE_PUBLISH_IP:-127.0.0.1}:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
       # Member archive site (only answers when WABP_ARCHIVE_PUBLIC_URL is set).
-      - "${WAAP_ARCHIVE_PUBLISH_IP:-${WABP_ARCHIVE_PUBLISH_IP:-127.0.0.1}}:${WAAP_ARCHIVE_PORT:-${WABP_ARCHIVE_PORT:-3101}}:${WAAP_ARCHIVE_PORT:-${WABP_ARCHIVE_PORT:-3101}}"
+      - "${WABP_ARCHIVE_PUBLISH_IP:-127.0.0.1}:${WABP_ARCHIVE_PORT:-3101}:${WABP_ARCHIVE_PORT:-3101}"
     volumes:
       - whatsapp-web-ipc:/run/wabp-web
       - companion-viewers:/run/wabp-web/companions
@@ -411,16 +415,16 @@ services:
       - label=disable
     environment:
       <<: *wa-bot-environment
-      WABP_INTEGRATION_NETWORK: ${WAAP_INTEGRATION_NETWORK:-${WABP_INTEGRATION_NETWORK:-wabp-integration}}
-      WABP_SHARED_VOLUME_PREFIX: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}
+      WABP_INTEGRATION_NETWORK: ${WABP_INTEGRATION_NETWORK:-wabp-integration}
+      WABP_SHARED_VOLUME_PREFIX: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}
       WABP_LIFECYCLE_BROKER_SOCKET: /run/wabp-lifecycle/lifecycle.sock
       WABP_RUNTIME_CONFIG_ROOT: /runtime-bindings
       # Optional extra Compose file for every bot (absolute path inside this
       # container, e.g. a bind-mounted ./bot-overlay.yml with resource limits).
-      WABP_BOT_COMPOSE_OVERLAY: ${WAAP_BOT_COMPOSE_OVERLAY:-${WABP_BOT_COMPOSE_OVERLAY:-}}
+      WABP_BOT_COMPOSE_OVERLAY: ${WABP_BOT_COMPOSE_OVERLAY:-}
       # Compose project prefix of the bots (default wa-bot); set it when two
       # installations share one Docker host.
-      WABP_BOT_PROJECT_PREFIX: ${WAAP_BOT_PROJECT_PREFIX:-${WABP_BOT_PROJECT_PREFIX:-}}
+      WABP_BOT_PROJECT_PREFIX: ${WABP_BOT_PROJECT_PREFIX:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - runtime-config:/runtime-bindings:ro
@@ -459,11 +463,11 @@ secrets:
 
 volumes:
   companion-egress:
-    name: ${WAAP_COMPANION_EGRESS_VOLUME:-${WABP_COMPANION_EGRESS_VOLUME:-wabp-companion-egress-v1}}
+    name: ${WABP_COMPANION_EGRESS_VOLUME:-wabp-companion-egress-v1}
     driver: local
     driver_opts: { type: tmpfs, device: tmpfs, o: "size=1m,uid=0,gid=0,mode=0711,nosuid,nodev,noexec" }
   companion-viewers:
-    name: ${WAAP_COMPANION_VIEWER_VOLUME:-${WABP_COMPANION_VIEWER_VOLUME:-wabp-companion-viewers-v1}}
+    name: ${WABP_COMPANION_VIEWER_VOLUME:-wabp-companion-viewers-v1}
     driver: local
     driver_opts: { type: tmpfs, device: tmpfs, o: "size=256m,uid=0,gid=0,mode=0711,nosuid,nodev,noexec" }
   lifecycle-ipc:
@@ -473,7 +477,7 @@ volumes:
       device: tmpfs
       o: "size=1m,mode=0700,nosuid,nodev,noexec"
   instance-data:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_instance-data
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_instance-data
   whatsapp-web-ipc:
     driver: local
     driver_opts:
@@ -498,30 +502,30 @@ volumes:
       device: tmpfs
       o: "size=1m,uid=62015,gid=62003,mode=0750,nosuid,nodev,noexec"
   postgres-data:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_postgres-data
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_postgres-data
   redis-data:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_redis-data
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_redis-data
   whatsapp-auth:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_whatsapp-auth
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_whatsapp-auth
   operator-console-whatsapp-web:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_operator-console-whatsapp-web
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_operator-console-whatsapp-web
   media-storage:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_media-storage
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_media-storage
   plugin-installations:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_plugin-installations
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_plugin-installations
   plugin-databases:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_plugin-databases
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_plugin-databases
   app-logs:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_app-logs
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_app-logs
   app-tmp:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_app-tmp
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_app-tmp
   backups:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_backups
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_backups
   runtime-config:
-    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_runtime-config
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_runtime-config
 
 networks:
   # Shared with the per-account bot projects (docker-compose.external-infra.yml
   # joins it as an external network) so their bots reach postgres and redis.
   wabp-integration:
-    name: ${WAAP_INTEGRATION_NETWORK:-${WABP_INTEGRATION_NETWORK:-wabp-integration}}
+    name: ${WABP_INTEGRATION_NETWORK:-wabp-integration}
