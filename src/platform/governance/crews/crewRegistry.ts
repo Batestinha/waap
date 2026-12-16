@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { reconcileMembers } from './profileRules';
+import { reconcileDepartures, reconcileJoins } from './profileRules';
 import { parseStartingDefault, type CrewStartingDefault } from './crewStartingDefault';
 import { readCrewRoleServing } from './crewRoleServing';
 import { crewRoleDrainKey, parseCrewRoleDrain, readCrewRoleStates, type CrewRoleDrain, type CrewRoleMemberState } from './crewRoleState';
@@ -454,11 +454,13 @@ export class CrewRegistry {
       const before = structuredClone(document);
       const outcome = mutate(document);
       // Remove inherited records while the previous operational route is still authoritative.
-      if (tx.crewProfileRule) await reconcileMembers(tx, before, document, actor, expected);
+      if (tx.crewProfileRule) await reconcileDepartures(tx, before, document, actor);
       const valueJson = document as unknown as Prisma.InputJsonValue;
       await tx.botSetting.upsert({ where: { key: CREWS_SETTING_KEY },
         create: { key: CREWS_SETTING_KEY, valueJson, description: 'Worker bot crews (employer + workers).' },
         update: { valueJson } });
+      // A new member can be the first eligible bot in a chat. Its first route must belong to this crew.
+      if (tx.crewProfileRule) await reconcileJoins(tx, before, document, actor, expected);
       return outcome;
     }, { timeout: 30000 });
     await this.audit.record({ action, targetJson: result, metadataJson: { actor } }).catch(() => undefined);

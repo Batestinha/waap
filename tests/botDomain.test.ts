@@ -118,11 +118,17 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     await update('self');
     await update('person', person);
     await update('chat', chatId);
+    const workerOnly = b + '@g.us';
+    await db.groupRegistry.createMany({ data: [a,b].map(runtimeBindingId => ({ runtimeBindingId,
+      chatId: workerOnly, displayName: 'First eligible', standsAside: runtimeBindingId === a })) });
+    await update('chat', workerOnly);
     const join = await joinPreview(db, crewId, b);
     await setBotRoute(db, { botId: other.id, surface: 'self', profileId: null });
     await expect(registry.addWorker({ actor, crewId, workerBindingId: b, expected: join.revision })).rejects.toThrow('Review');
     await registry.addWorker({ actor, crewId, workerBindingId: b, expected: (await joinPreview(db, crewId, b)).revision });
     expect(await db.groupRegistry.count({ where: { chatId, enrollmentStatus: 'ENROLLED', inheritedCrewId: crewId } })).toBe(2);
+    expect(await db.operationalAssignment.findFirst({ where: { targetId: workerOnly } }))
+      .toMatchObject({ routeKind: 'crew', routeId: crewId, active: true });
     expect(await db.privateChatProfile.count({ where: { identityId: person, origin: 'CREW' } })).toBe(2);
     expect(await db.botRoute.count({ where: { inheritedCrewId: crewId } })).toBe(1);
     await update('self', '', [profile.id], [b]);
@@ -130,6 +136,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     await setBotRoute(db, { botId: other.id, surface: 'self', profileId: profile.id });
     await registry.removeWorker({ actor, crewId, workerBindingId: b, expectedRoster: [a, b], reason: 'test' });
     expect(await db.botRoute.count({ where: { botId: other.id, inheritedCrewId: null } })).toBe(1);
+    expect(await db.operationalAssignment.count({ where: { targetId: workerOnly, active: true } })).toBe(0);
     expect(await db.privateChatProfile.count({ where: { identityId: person } })).toBe(1);
     expect(await db.groupRegistry.count({ where: { chatId, enrollmentStatus: 'DISCOVERED' } })).toBe(1);
     await update('chat', chatId, []);

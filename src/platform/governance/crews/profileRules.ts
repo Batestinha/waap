@@ -138,7 +138,7 @@ export async function joinPreview(tx: Tx, crewId: string, bindingId: string) {
   return { revision: fingerprint({ rules, impact }), impact: impact.map(row => ({ ...row, label: labels.get(row.targetId) })), rules };
 }
 
-export async function reconcileMembers(tx: Tx, before: CrewDocument, after: CrewDocument, actor: string, expected?: string) {
+export async function reconcileDepartures(tx: Tx, before: CrewDocument, after: CrewDocument, actor: string) {
   for (const previous of before.crews) {
     const current = after.crews.find(c => c.id === previous.id);
     const members = current ? crewMembers(current) : [];
@@ -147,6 +147,9 @@ export async function reconcileMembers(tx: Tx, before: CrewDocument, after: Crew
     }
     if (!current) await tx.crewProfileRule.deleteMany({ where: { crewId: previous.id } });
   }
+}
+
+export async function reconcileJoins(tx: Tx, before: CrewDocument, after: CrewDocument, actor: string, expected?: string) {
   for (const current of after.crews) {
     const previous = before.crews.find(c => c.id === current.id);
     const members = previous ? crewMembers(previous) : [];
