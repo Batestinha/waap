@@ -89,7 +89,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   const pacing = presented.find(page => page.id === 'group-control-traffic');
   if (pacing) presented.push({ ...pacing, id: 'message-formats', title: 'Message formats', navLabel: 'Message formats',
     order: 33, path: '/platform/message-formats', routeAliases: [], controlFilter: { ids: NATIVE_CONTROL_IDS },
-    rendererOptions: { preferenceRows: true }, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
+    rendererOptions: { preferenceRows: true, mobileNavLabel: 'Formats' }, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
   const replies = presented.find(page => page.id === 'platform-messages');
   if (replies) presented.push({ ...replies, id: 'profile-replies', title: 'Profile replies', navLabel: 'Replies',
     description: 'Core replies and notices for this Bot Profile.', path: '/bots/profile-replies', navHidden: true, contextPicker: 'account', routeAliases: [{ path: replies.path }], workspace: workspaces.bots,
@@ -97,12 +97,12 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   const overview=presented.find(page => page.id === 'operator-overview');
   if(overview)presented.push({...overview,id:'operator-activity',title:'Activity',description:'What changed in this console, and what the bot and its plugins did.',navLabel:'Activity',path:'/operations/activity',routeAliases:[],renderer:'activity',order:40.5,rendererOptions:{}});
   if (overview) presented.push({ ...overview, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
-    path: '/operations/work', routeAliases: [], renderer: 'workQueues', contextPicker: 'account', rendererOptions: {}, order: 40.25 });
+    path: '/operations/work', routeAliases: [], renderer: 'workQueues', contextPicker: 'account', rendererOptions: { mobileNavLabel: 'Queues' }, order: 40.25 });
   const language=presented.find(page => page.id === 'platform-language');
   if (language) presented.push({ ...language, id: 'language-packs', title: 'Language packs', navLabel: 'Language packs',
     description: 'Generate and validate packs. Select the account for installation or rollout.', path: '/installation/language-packs',
     routeAliases: [{ path: '/operations/language-packs' }, { path: '/accounts/language-packs' }], workspace: workspaces.platform,
-    contextPicker: 'account', navHidden: false, defaultPage: false, order: 42, rendererOptions: { mode: 'tools' } });
+    contextPicker: 'account', navHidden: false, defaultPage: false, order: 42, rendererOptions: { mode: 'tools', mobileNavLabel: 'Languages' } });
   const ai = presented.find(page => page.id === 'ai-routing');
   if (ai) ai.routeAliases = [...(ai.routeAliases ?? []), { path: '/installation/general' }];
   return { ...module, pages: presented.filter(page => !['platform-language', 'platform-messages'].includes(page.id)) };

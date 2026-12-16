@@ -1403,11 +1403,10 @@ select {
   }
   .configured-messages-workbench .configured-messages-back { display: inline-flex; }
   @media (max-width: 760px) {
-    .message-return { top: var(--operator-header-height, 64px); }
-    .configured-messages-editor, .configured-messages-picker { scroll-margin-block-start: var(--operator-header-height, 64px); }
+    /* The scrollport already starts below the app bar. Only clear the in-pane toolbar. */
     .configured-messages-list { max-height: none; overflow: visible; scrollbar-gutter: auto; }
-    .message-search-row { position: sticky; top: var(--operator-header-height, 64px); z-index: 1; background: var(--m-bg); padding-block: 4px; }
-    .configured-messages-list button { scroll-margin-block-start: calc(var(--operator-header-height, 64px) + 60px); }
+    .message-search-row { position: sticky; top: 0; z-index: 1; background: var(--m-bg); padding-block: 4px; }
+    .configured-messages-list button { scroll-margin-block-start: 60px; }
     .configured-messages-picker .entity-workspace-header { display: none; }
     .configured-messages-picker [data-ui="list-item"] { padding-inline: 0; }
   }
@@ -2734,7 +2733,9 @@ dt {
 .plugin-inventory .inventory-facts { grid-row: 2; grid-column: 1; display: flex; gap: 0 18px; padding-left: 46px; }
 .inventory-actions { grid-row: 1 / span 2; grid-column: 2; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .plugin-inventory > li:hover, .plugin-inventory > li:focus-within { background: var(--m-hover); }
-.plugin-inventory .plugin-store-identity { gap: 10px; }
+.plugin-inventory .plugin-store-identity { gap: 10px; align-items: flex-start; }
+.plugin-inventory .inventory-actions { align-self: start; }
+.plugin-inventory .plugin-store-identity > div { min-width: 0; overflow-wrap: anywhere; }
 .plugin-inventory .plugin-store-icon { width: 36px; height: 36px; border-radius: var(--m-r-9); }
 .plugin-inventory .plugin-store-icon svg { width: 20px; }
 .plugin-inventory h4 { margin: 0; color: var(--m-text); font-size: 15px; font-weight: 600; line-height: 1.4; }
@@ -3201,7 +3202,6 @@ button.m-row-main { cursor:pointer; }
 @media (max-width:760px) {
   .language-generate-grid { grid-template-columns:minmax(0,1fr); }
   .language-source-technical { padding-left:14px; }
-  .language-page .m-row-trailing { padding:0 12px 10px; }
 }
 
 /* Settings forms: short settings sit beside their label like a settings row. */
@@ -3400,7 +3400,8 @@ button.m-row-main { cursor:pointer; }
 .group-settings .m-danger .m-danger-rows { gap:12px; }
 .conversation-settings .group-settings > .m-section, .conversation-settings .contact-settings > .m-section { background:var(--ui-surface-container); }
 .contact-access-sources { margin:0; padding-left:18px; font-size:13px; color:var(--m-text-soft); }
-.scope-summary-panel { margin-bottom:4px; }
+.scope-summary-panel .m-technical { padding-top: 0; }
+.scope-summary-panel .profile-summary { margin: 0; overflow-wrap: anywhere; }
 .conversation-settings .scope-summary-panel { display:none; }
 
 .shared-settings-split { min-height:calc(100dvh - 190px); }
@@ -3449,7 +3450,8 @@ button.m-row-main { cursor:pointer; }
 /* The ways to open the native UI (Primary, Linked device), the recommended one first. */
 .native-ui-chooser { display: flex; flex: 1; min-height: 0; overflow: auto; padding: 16px; }
 .native-ui-chooser > div { width: min(100%, 760px); margin: auto; text-align: center; }
-.native-ui-chooser h2 { font-size: 22px; font-weight: 600; }
+.native-ui-chooser h2 { font-size: 22px; font-weight: 600; line-height: 1.25; }
+.native-ui-chooser .native-ui-open-choices { margin-block-start: 16px; }
 .native-ui-chooser p { color: var(--m-text-soft); overflow-wrap: anywhere; }
 .native-ui-chooser > div > p { margin-block: 8px 20px; }
 .native-ui-chooser > div > p:empty { display: none; }
@@ -4227,9 +4229,12 @@ button.conversation-preview-message {
 .plugin-directory-workspace[data-has-detail] > [data-list-pane="detail"],
 .account-directory-workspace[data-has-detail] > [data-list-pane="detail"] { padding-inline-start: 12px; }
 .plugin-compact-directory { display: grid; gap: 2px; min-width: 0; }
+.plugin-compact-directory [data-ui="directory-item"] { align-items: flex-start; }
+.plugin-compact-directory [data-directory-actions] { padding-block-start: 4px; }
+.plugin-description-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .plugin-directory-entry {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   min-height: 60px;
   padding: 6px 8px;

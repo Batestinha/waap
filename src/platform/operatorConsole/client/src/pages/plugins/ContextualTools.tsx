@@ -147,13 +147,14 @@ export function PluginToolPage(props: RoutedPageProps): ReactElement {
         const panels = asArray(options?.controlIds).flatMap(id => data.controls.filter(control => control.descriptor.id === id));
         if (!panels.length) return <Empty description="This plugin has no available panels." />;
         const tab = params.get('panel');
-        return <Tabs activeKey={panels.find(panel => panel.descriptor.id === tab)?.descriptor.id ?? panels[0]!.descriptor.id}
-          onChange={id => { const next = new URLSearchParams(params); next.set('panel', id); setParams(next); }}
-          items={panels.map(panel => ({ key: panel.descriptor.id, label: panel.descriptor.label,
-            children: <OperatorControlBuilderHost context={{ pluginId, scopeId, runtimeBindingId, target, targetId, contextKey, consoleTool: options?.toolId }}
-              config={{}} controls={data.controls} builderControls={[panel]} refreshKey={props.refreshKey}
-              onAuthLost={props.onAuthLost} onChanged={controls.reload} onConfigSaved={() => { throw new Error('Use plugin settings to edit configuration.'); }} />
-          }))} />;
+        const items = panels.map(panel => ({ key: panel.descriptor.id, label: panel.descriptor.label,
+          children: <OperatorControlBuilderHost context={{ pluginId, scopeId, runtimeBindingId, target, targetId, contextKey, consoleTool: options?.toolId }}
+            config={{}} controls={data.controls} builderControls={[panel]} refreshKey={props.refreshKey}
+            onAuthLost={props.onAuthLost} onChanged={controls.reload} onConfigSaved={() => { throw new Error('Use plugin settings to edit configuration.'); }} />
+        }));
+        if (items.length === 1) return items[0]!.children;
+        return <Tabs activeKey={items.find(item => item.key === tab)?.key ?? items[0]!.key} items={items}
+          onChange={id => { const next = new URLSearchParams(params); next.set('panel', id); setParams(next); }} />;
       }}</AsyncBoundary> : <Empty description="This plugin is disabled in this profile." />}</AsyncBoundary>}
   </Space>;
 }

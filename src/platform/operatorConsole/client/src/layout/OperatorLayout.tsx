@@ -5,6 +5,7 @@ import { AdwaitaHeaderBar, AdwaitaNavigation, Button, Grid, KeyboardShortcuts, L
 import { ArrowLeft, List, Menu as MenuIcon, PanelLeft, X } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
+import { WabpMark } from '../components/WabpMark';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { inboxListSearch, pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
@@ -257,7 +258,8 @@ export function OperatorLayout(props: {
   }
   const pageDestinations = activePage?.workspace && (localPages.length > 1 || activePage.navHidden)
     ? localPages.map(page => ({
-      id: page.id, label: page.navLabel, href: hrefFor(page),
+      id: page.id, href: hrefFor(page),
+      label: isMobile && typeof page.rendererOptions?.mobileNavLabel === 'string' ? page.rendererOptions.mobileNavLabel : page.navLabel,
       active: page.id === activeSection?.id, onClick: followPage(page),
       icon: navIcon(page.accountNavigation?.icon ?? VIEW_ICONS[page.renderer]) ?? <List size={16} />,
     })) : [];
@@ -361,7 +363,7 @@ export function OperatorLayout(props: {
       header={null}
       adwaita={{
         sidebar: <div id="operator-sidebar">
-          <AdwaitaHeaderBar title={props.manifest.product.name} />
+          <AdwaitaHeaderBar title={<span className="operator-brand"><WabpMark size={24} />{props.manifest.product.name}</span>} />
           {workspaceLinks}
           {sidebarPages}
           {otherLinks}

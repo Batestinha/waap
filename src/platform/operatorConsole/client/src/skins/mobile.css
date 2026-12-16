@@ -25,9 +25,9 @@
   .account-linked-choice [data-ui="segmented"] button { min-width: 0; padding-inline: 10px; }
   .primary-device-page .m-row-subtitle { display: block; overflow-wrap: anywhere; }
   .primary-device-app .m-row-main { padding-inline: 8px 26px; gap: 8px; }
-  :is(.language-page .m-row, .primary-device-page .m-row:has(.m-row-trailing button)) { flex-direction: column; align-items: stretch; }
-  :is(.language-page .m-row, .primary-device-page .m-row:has(.m-row-trailing button)) .m-row-main { flex-basis: auto; width: 100%; }
-  :is(.language-page, .primary-device-page) .m-row-trailing:has(button) { flex-wrap: wrap; padding: 0 12px 10px; }
+  .primary-device-page .m-row:has(.m-row-trailing button) { flex-direction: column; align-items: stretch; }
+  .primary-device-page .m-row:has(.m-row-trailing button) .m-row-main { flex-basis: auto; width: 100%; }
+  .primary-device-page .m-row-trailing:has(button) { flex-wrap: wrap; padding: 0 12px 10px; }
   :is(.language-page, .primary-device-page) .m-row-heading strong {
     white-space: normal; overflow-wrap: anywhere; max-width: 100%; flex: 0 1 auto;
   }
@@ -41,7 +41,18 @@
       :is(.preference-copy, .preference-editor, .schema-preference-editor, [data-ui="input-group"], [data-ui="input-number"]) {
     min-width: 0; width: 100%; max-width: 100%; flex: 0 1 auto; box-sizing: border-box;
   }
-  [data-skin="adwaita"] .schema-preference-editor [data-ui="input-group"] { flex-wrap: wrap; }
+  [data-skin="adwaita"] .schema-preference-editor [data-ui="input-group"] { flex-wrap: nowrap; }
+  [data-skin="adwaita"] .operator-preferences [data-ui="preference-row"]:has(.schema-preference-editor):not([data-preference-kind="switch"])
+      [data-ui="input-group"] > [data-ui="input-number"] { flex: 1 1 0; width: auto; }
+  .diagnostics-list .m-row:has(.m-row-trailing) { flex-direction: column; align-items: stretch; }
+  .diagnostics-list .m-row:has(.m-row-trailing) .m-row-main { flex: auto; width: 100%; }
+  .diagnostics-list .m-row-trailing { padding: 0 0 10px 12px; justify-content: flex-end; }
+  .shared-settings-split .m-detail-header { padding-inline: 14px; }
+  .template-condition-body { grid-template-columns: minmax(0, 1fr); }
+  .view-panel [data-ui="button"], .template-run [data-ui="button"] {
+    max-inline-size: 100%; min-inline-size: 44px; height: auto; min-height: 44px;
+    white-space: normal; overflow-wrap: anywhere;
+  }
 
   /* Chat rows: name, last message and time; exceptional states stay, routine detail goes. */
   .conversation-rail .chat-row-size, .conversation-rail .chat-row-role, .conversation-rail .chat-row-bots,

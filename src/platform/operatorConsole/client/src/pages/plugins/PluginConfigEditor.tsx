@@ -23,6 +23,7 @@ import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../.
 export function PluginConfigEditor(props: { desktopChrome?: boolean; profileReplies?: boolean; inlineIds?: string[]; visibleWhen?: Array<{ path: string; enabledBy: string }> | undefined; memberIdentity?: string | undefined; pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
   const { message } = App.useApp();
   const searchSlot = useHeaderSlot('search');
+  const searchAction = useHeaderSlot('searchAction');
   const [settingsParams, setSettingsParams] = useSearchParams();
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
   const integrations = props.integrations ?? [];
@@ -289,16 +290,18 @@ export function PluginConfigEditor(props: { desktopChrome?: boolean; profileRepl
           setSettingsParams(next, { replace: true }); setSearch(''); setSearchOpen(false);
           window.setTimeout(() => document.getElementById(`${row.text ? 'text' : 'control'}-${row.value}`)?.scrollIntoView({ block: 'center', behavior: 'auto' }), 150);
         }} />;
+  const searchButton = !props.profileReplies && <Button type="text" icon={<Search size={18} />}
+    aria-label="Search all settings" title="Search all settings" aria-expanded={searchOpen}
+    onClick={() => { setSearchOpen(!searchOpen); setSearch(''); }} />;
+  const headerSearch = phone && props.desktopChrome && searchAction;
   return <ConfiguredTextContext.Provider value={{ config, controls: props.controls, communityLocale: props.communityLocale,
     target: settingsParams.get('text') ?? '', replyPreviews: props.profileReplies, drafts: textDrafts.current, save: saveBuilderConfig, textVariableSets: props.textVariableSets }}>
     <Space direction="vertical" size="middle" className="full-width plugin-config-editor">
-      {phone && (tabItems.length > 1 || !props.profileReplies) && <div className="plugin-section-bar">
+      {headerSearch && searchButton && createPortal(searchButton, headerSearch)}
+      {phone && (tabItems.length > 1 || (searchButton && !headerSearch)) && <div className="plugin-section-bar">
         {tabItems.length > 1 && <Select<string> className="full-width" aria-label="Settings section" value={activeTab}
           options={tabItems.map(item => ({ value: item.key, label: item.label }))} onChange={selectTab} />}
-        {!props.profileReplies && <Button icon={<Search size={18} />} aria-label="Search all settings" title="Search all settings"
-          aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setSearch(''); }}>
-          {tabItems.length < 2 && 'Search all settings'}
-        </Button>}
+        {!headerSearch && searchButton}
       </div>}
       {!props.profileReplies && (phone ? searchOpen && <div ref={searchField}>{searchControl}</div>
         : props.desktopChrome && searchSlot ? createPortal(searchControl, searchSlot) : searchControl)}

@@ -43,7 +43,7 @@ export function BotDirectoryPage() {
   const account = data.accounts.find(a => a.id === bot?.whatsAppAccountId);
   const target = data.accounts.find(a => a.id === replacement);
   const edit = { action: 'edit', botId: bot?.id, revision: bot?.revision, name: bot?.name };
-  return <>
+  return <div className="m-page">
     {error && <Alert type="error" message={error} />}
     {notice && <span role="status">{notice}</span>}
     {data.pendingVoices > 0 && <Alert type="info" message={data.pendingVoices + ' legacy voices are held for migration review.'} />}
@@ -118,5 +118,5 @@ export function BotDirectoryPage() {
         </Section>;
       })}
     </Section>
-  </>;
+  </div>;
 }

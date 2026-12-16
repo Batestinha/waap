@@ -178,7 +178,7 @@ function PluginDirectory({ catalog, plugins, selection, search }: {
       <PluginIcon plugin={plugin} />
       <span className="plugin-directory-label"><strong>{pluginTitle(plugin)}</strong>
         {identity && <span className="plugin-origin">{identity}</span>}
-        {(stringValue(plugin.description) || !identity) && <span>{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span>}
+        {(stringValue(plugin.description) || !identity) && <span className="plugin-description-preview">{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span>}
         {plugin.compatible === false ? <span>Not compatible</span> : plugin.updateAvailable === true
           ? <span>Update available</span> : plugin.installed === true ? <span>Installed</span> : null}
       </span>

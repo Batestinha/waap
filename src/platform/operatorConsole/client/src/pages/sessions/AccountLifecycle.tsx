@@ -146,7 +146,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
   const selected = props.named ? props.accounts[0] : undefined;
   const directoryRows = (accounts: WhatsAppAccountGroup[]) => accounts.map(account =>
     <AccountDirectoryItem key={account.id} account={account} path={page.path} activeTab={props.activeTab} linkedDevice={props.linkedDevice} selected={props.selectedId === account.id} />);
-  return <>
+  return <div className="m-page">
     {!props.named && (!props.compact || desktop) && <PageActions primary={{ id: 'connect-account', label: 'Connect account', icon: <Plus size={18} />,
       run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
 
@@ -173,5 +173,5 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
     {props.connect && (props.connect === 'external' || chosen ? props.onConnect?.(chosen?.number ?? '') :
       <Alert type="info" message={numbers.loading ? 'Checking the selected number…' : 'This number is unavailable for registration'}
         action={<Space><Button onClick={props.onCloseConnect}>Back to accounts</Button></Space>} />)}
-  </>;
+  </div>;
 }
