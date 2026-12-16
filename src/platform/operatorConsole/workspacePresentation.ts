@@ -47,7 +47,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   const presented = module.pages.map(page => {
     const presentation = pages[page.id];
     if (!presentation) return module.id.startsWith('plugin:')
-      ? { ...page, workspace: workspaces.bots, navHidden: true, navParentId: 'scopes', ...(page.renderer === 'pluginTool' ? {} : { contextPicker: 'account' as const }) } : page;
+      ? { ...page, workspace: workspaces.bots, navHidden: true, navParentId: 'scopes', ...((page.renderer === 'pluginTool' || page.renderer === 'pluginExtension') ? {} : { contextPicker: 'account' as const }) } : page;
     const { navGroup: _group, navSection: _section, navParentId: _parent, ...rest } = page;
     return { ...rest, workspace: workspaces[presentation.workspace], navLabel: presentation.label,
       order: presentation.order, defaultPage: presentation.home ?? false,

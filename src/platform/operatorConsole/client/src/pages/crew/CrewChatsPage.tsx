@@ -1,7 +1,7 @@
 import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, namedProfiles, clearPeopleFilters } from '../../components/PeopleFilters';
 import { ConversationLanguage } from '../runtime/LanguagePage';
-import { ContextualTools } from '../plugins/ContextualTools';
+import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Alert, Button, Card, Collapse, Empty, Grid, Modal, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from '@m3/ui';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -207,7 +207,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
       });
       const target = selectedPerson ? 'person' : selectedChat?.unit?.rootChatId === selectedId && selectedChat.unit.kind === 'COMMUNITY' ? 'community' : 'group';
       const contexts = current.filter(row => row.profile);
-      return contexts.map(row => <ContextualTools key={row.bot.bindingId + row.profile} {...props} target={target}
+      return contexts.map(row => <ContextualExtensions key={row.bot.bindingId + row.profile} {...props} target={target}
         label={`Tools · ${row.bot.name} · ${row.name}`} targetId={selectedId} runtimeBindingId={row.bot.bindingId} scopeId={row.profile!} />);
 
     })()}

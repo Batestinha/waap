@@ -1,4 +1,4 @@
-import { profileToolChats } from './pluginToolContext';
+import { profileExtensionChats } from './pluginExtensionContext';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import type { PluginManifest } from '../pluginRuntime/manifest';
 import type { PluginManager } from '../pluginRuntime/manager/pluginManager';
@@ -64,7 +64,7 @@ export function createPluginConsoleContext(input: {
       select: { id: true, configJson: true, updatedAt: true } });
   };
   const context: PluginConsoleContext = {
-    ...(input.tool ? { tool: input.tool } : {}),
+    ...(input.tool ? { extension: input.tool, tool: input.tool } : {}),
     pluginId: input.manifest.pluginId,
     runtimeBindingId: input.runtime.runtimeBindingId,
     whatsAppAccountId: input.runtime.whatsAppAccountId,
@@ -80,7 +80,7 @@ export function createPluginConsoleContext(input: {
       assertOperator();
       await assertProfile(profileId);
       if (!await input.manager.isEnabled(input.manifest.pluginId, profileId)) return [];
-      return profileToolChats(input.db, input.runtime.runtimeBindingId, profileId);
+      return profileExtensionChats(input.db, input.runtime.runtimeBindingId, profileId);
     },
     localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(settingsId(scopeId)); },
     clockFor: async scopeId => { await assertScope(scopeId); return clockFor(settingsId(scopeId)); },

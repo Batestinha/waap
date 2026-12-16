@@ -49,7 +49,7 @@ export interface ChatSurfaceSettingsSection extends ChatSurfacePlugin {
   summary?: string;
   detail?: { pluginId: string; sectionId: string; contextKey: string };
   contextChoices?: Array<{ key: string; label: string; links: Array<{ label: string; href: string }> }>;
-  /** Links to the plugin's own console tool or the Bot Profile where its settings are changed. */
+  /** Links to the plugin's own console extension or the Bot Profile where its settings are changed. */
   links?: Array<{ label: string; href: string }>;
 }
 
@@ -60,6 +60,7 @@ export interface ChatPlacement extends ChatSurfacePlugin {
   placement: import('../../../packages/plugin-sdk/src/operator-console-tools').ChatPanel['placement'];
   order: number;
   controlIds: string[];
+  extensionId?: string;
   toolId?: string;
   panelIds: string[];
   stateOperation?: string;

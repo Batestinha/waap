@@ -1,5 +1,5 @@
 import { ProfilePicker } from '../../components/ProfilePicker';
-import { ContextualTools } from '../plugins/ContextualTools';
+import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { AccountTelephony } from '../dovecote/DovecotePage';
 import {CloudConnectionPanel,appTypeLabel} from './CloudConnectionPanel';
 import { PrimaryDeviceConnect } from './PrimaryDeviceConnect';
@@ -166,7 +166,7 @@ function AccountDetail(props: {
         {toolProfiles.length > 0 && <Section title="Account tools"><ProfilePicker aria-label="Profile for account tools" placeholder="Choose a Bot Profile"
           value={activeProfile ?? null} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
           onChange={id => { const next = new URLSearchParams(params); next.set('toolProfile', id); setParams(next); }} />
-          {activeProfile && <ContextualTools {...props.routed} target="account" targetId={props.account.whatsAppAccountId} scopeId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
+          {activeProfile && <ContextualExtensions {...props.routed} target="account" targetId={props.account.whatsAppAccountId} scopeId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
         </Section>}
       </> : null}
       {accountHome && props.account.whatsAppAccountId && <DangerZone>

@@ -15,7 +15,7 @@ export async function executePluginConsoleOperation(input: {
   }>;
 }): Promise<unknown> {
   validatePluginConsoleOperations(input.plugin.manifest);
-  const declarations = input.plugin.manifest.consoleOperations ?? [];
+  const declarations = (input.plugin.manifest.consoleOperations ?? []).filter(op => op.authorization !== 'installation-operator');
   const declaration = declarations.find(candidate => candidate.operationId === input.operationId);
   if (!declaration || !input.plugin.registerConsoleOperations) {
     throw Object.assign(new Error('The installed plugin does not provide this console operation.'), { statusCode: 404 });

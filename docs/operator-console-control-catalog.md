@@ -18,9 +18,9 @@ Custom renderers are first-party exceptions for workflows that need substantial 
 
 Plugins extend the console through declarations in `operatorConsole`. They can declare pages, settings, panels, tools, work queues, chat placements and composer drafts. WAAP validates the declarations, checks applicability and permissions, then renders them with its own components. A plugin supplies labels, fields, data and declared operations through those contracts.
 
-When a plugin adds a tool outside its own workspace, WAAP gives that contribution a transparent surface, a yellow dashed outline, and a tag showing the name from the installed manifest. These tools include panels embedded in native settings, composer tools and work queues. When several plugins share a panel, the console identifies each contributor. A plugin’s own pages use the standard workspace layout. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
+When a plugin adds an extension outside its own workspace, WAAP gives that contribution a transparent surface, a yellow dashed outline, and a tag showing the name from the installed manifest. These contributions include panels embedded in native settings, composer tools and work queues. When several plugins share a panel, the console identifies each contributor. A plugin’s own pages use the standard workspace layout. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
 
-## Placing plugin tools in a chat
+## Placing console extensions in a chat
 
 Core API 0.3.93 adds optional `operatorConsole.chatPanels`. A package can place controls it already owns inside a chat. For example, a plugin with two existing settings can put them under Permissions.
 
@@ -35,14 +35,14 @@ Core API 0.3.93 adds optional `operatorConsole.chatPanels`. A package can place 
 }
 ```
 
-The host resolves the serving bot and profile, labels the plugin, shows which chats share settings and uses the normal configuration editor. A hidden dependent setting retains its stored value. For a tool, supply its declared `toolId` and a subset of its `panelIds`. Reserve installation maintenance, cross-chat queues and other specialist work for the plugin workspace.
+The host resolves the serving bot and profile, labels the plugin, shows which chats share settings and uses the normal configuration editor. A hidden dependent setting retains its stored value. To embed an extension, supply its declared `extensionId` and a subset of its `panelIds`. Reserve installation maintenance, cross-chat queues and other specialist work for the plugin workspace.
 
 - Use `member` for one person in a group or community. The host resolves the member identity in that context. The handler must enforce the same target on every mutation.
-- Use `availableOperation` for a read that returns `{ "available": true }` only where the tool applies. Recheck the destination on submit.
+- Use `availableOperation` for a read that returns `{ "available": true }` only where the extension applies. Recheck the destination on submit.
 - Use `messageOperation` to resolve a provider message ID to a table row. Match the exact chat, scope and message. Return a null `rowId` when the match is missing.
 - For a composer draft, use `chatComposer[].placement` with `paperclip` for a direct choice or `event` for an option inside Event. Preparing a draft must leave sending to the operator.
 
-The SDK schemas live in `packages/plugin-sdk/src/operator-console-tools.ts`. Run the offline browser checks against a built client with `CONTEXTUAL=1 INLINE_PANELS=1 WIDTHS=1440,390 node tests/consoleFlows.cjs dist/operator-console-client`. Set `CHROME_BIN` to a local Chromium executable when needed.
+The SDK schemas live in `packages/plugin-sdk/src/console-extensions.ts`. Run the offline browser checks against a built client with `CONTEXTUAL=1 INLINE_PANELS=1 WIDTHS=1440,390 node tests/consoleFlows.cjs dist/operator-console-client`. Set `CHROME_BIN` to a local Chromium executable when needed.
 
 ## Runtime Planes
 

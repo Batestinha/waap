@@ -1,5 +1,5 @@
 import { ProfilePluginToggle } from '../plugins/ProfilePluginToggle';
-import { ContextualTools } from '../plugins/ContextualTools';
+import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
 import { ProfileUsagePanel } from './ProfileUsagePanel';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -119,7 +119,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                     onAuthLost={props.onAuthLost}
                     onChanged={reloadAll}
                   />
-                  <ContextualTools {...props} target="profile" targetId={stringValue(data.id)} runtimeBindingId={runtimeBindingId} scopeId={stringValue(data.id)} />
+                  <ContextualExtensions {...props} target="profile" targetId={stringValue(data.id)} runtimeBindingId={runtimeBindingId} scopeId={stringValue(data.id)} />
                   </>
                 )}
               </AsyncBoundary>

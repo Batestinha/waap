@@ -15,7 +15,7 @@ import type { PluginStoredMedia } from './media-store';
 export const pluginConsoleOperationDeclarationSchema = z.object({
   operationId: z.string().regex(PLUGIN_EXTERNAL_ACTION_ID_PATTERN),
   access: z.enum(['read', 'mutation']),
-  authorization: z.enum(['operator', 'resource-token']),
+  authorization: z.enum(['operator', 'resource-token', 'installation-operator']),
   description: z.string().min(1)
 }).strict().superRefine((operation, context) => {
   if (operation.authorization === 'resource-token' && operation.access !== 'read') {
@@ -85,7 +85,9 @@ export interface PluginConsoleMediaStore {
 
 /** Server-side capabilities, bound by the host to one account, plugin and invocation. */
 export interface PluginConsoleContext {
-  readonly tool?: import('./operator-console-tools').ConsoleToolContext | undefined;
+  readonly extension?: import('./console-extensions').ConsoleExtensionContext | undefined;
+  /** Legacy name for extension. */
+  readonly tool?: import('./console-extensions').ConsoleExtensionContext | undefined;
   targetsForProfile?(profileId: string): Promise<Array<{ chatId: string; name: string; domainId: string; kind: 'community' | 'group' }>>;
   readonly pluginId: string;
   readonly runtimeBindingId: string;
@@ -129,6 +131,13 @@ export interface PluginConsoleOperationRegistration {
   handler(input: unknown): Promise<unknown> | unknown;
 }
 
+/** Operations on an installed package that do not require a bot's runtime or profile. */
+export interface PluginInstallationConsoleContext {
+  readonly pluginId: string;
+  readonly accountAccess?: import('./account-delivery').AccountAccessConsole;
+}
+
 export interface ConsolePlugin {
+  registerInstallationConsoleOperations?: ((context: PluginInstallationConsoleContext) => PluginConsoleOperationRegistration[]) | undefined;
   registerConsoleOperations?: ((context: PluginConsoleContext) => PluginConsoleOperationRegistration[]) | undefined;
 }

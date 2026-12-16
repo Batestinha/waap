@@ -1,4 +1,3 @@
-import { accountContract, accessOwner, parseAccess } from '../integrations/accountDelivery';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
@@ -12,8 +11,6 @@ const id = z.string().min(1);
 const revision = z.number().int().positive();
 const label = z.string().trim().min(1).max(100);
 const mutation = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('accountAccess'), botId:id, revision, pluginId:id,
-    mode:z.enum(['inherit','enabled','disabled']), grant:id.optional(), revoke:id.optional() }).strict(),
   presentation.extend({ action: z.literal('create') }),
   presentation.extend({ action: z.literal('edit'), botId: id, revision }),
   routeInput.extend({ action: z.literal('route') }),
@@ -25,19 +22,6 @@ const mutation = z.discriminatedUnion('action', [
 
 export class BotDirectory {
   constructor(private readonly db: PrismaClient, private readonly config: AppConfig) {}
-
-  private async accountProvider() {
-    const rows = await this.db.pluginInstallation.findMany({
-      where:{status:'INSTALLED',removedAt:null,trustLevel:{in:['OFFICIAL','VERIFIED']}},
-      select:{packageManifestJson:true}
-    });
-    const providers = rows.flatMap(row => {
-      const result = pluginPackageManifestSchema.safeParse(row.packageManifestJson);
-      return result.success && result.data.hostContracts?.some(c => c.contract === accountContract)
-        ? [result.data.pluginId] : [];
-    });
-    return providers.length === 1 ? providers[0] : undefined;
-  }
 
   async read() {
     const [bots, accounts, profiles, installed, pendingVoices] = await Promise.all([
@@ -60,43 +44,13 @@ export class BotDirectory {
     const visible = profiles.map(({ pluginInstances, ...profile }) => ({ ...profile, pluginInstances: pluginInstances
       .filter(instance => instance.pluginId !== assistantManifest.pluginId || (instance.configJson as { personalMessages?: boolean } | null)?.personalMessages === true)
       .map(({ pluginId }) => ({ pluginId })) }));
-    const owner = await this.accountProvider();
-    const settings = owner ? await this.db.botPluginRecord.findMany({
-      where:{pluginId:accessOwner,key:owner}, select:{botId:true,value:true}
-    }) : [];
-    const access = owner ? bots.map(bot => ({ botId:bot.id, pluginId:owner,
-      ...parseAccess(settings.find(row => row.botId === bot.id)?.value) })) : [];
-    return { bots, access, accounts: accounts.map(a => ({ id: a.id, name: a.displayName || a.runtimeBinding?.displayName || a.id,
+    return { bots, accounts: accounts.map(a => ({ id: a.id, name: a.displayName || a.runtimeBinding?.displayName || a.id,
       ready: !a.bot && !!a.identityId && !a.runtimeBinding?.desiredRunning })), profiles: visible, plugins, pendingVoices };
   }
 
   async change(raw: unknown, actor: string) {
     const input = mutation.parse(raw);
     switch (input.action) {
-      case 'accountAccess': {
-        if (input.pluginId !== await this.accountProvider() || input.grant && input.revoke)
-          throw new Error('Choose a single account service and access change.');
-        return this.db.$transaction(async tx => {
-          const updated = await tx.bot.updateMany({where:{id:input.botId,revision:input.revision}, data:{revision:{increment:1}}});
-          if (updated.count !== 1) throw new Error('Refresh the bot before editing access.');
-          const units = await tx.unit.findMany({where:{ownerBotId:input.botId,kind:'ACCOUNT'},take:2});
-          if (units.length !== 1) throw new Error('Bot needs one account unit.');
-          const key = { botId:input.botId, unitId:units[0]!.id, pluginId:accessOwner, key:input.pluginId };
-          const where = {botId_unitId_pluginId_key:key};
-          const before = parseAccess((await tx.botPluginRecord.findUnique({where}))?.value);
-          const grants = new Set(before.grants);
-          if (input.grant) {
-            await tx.waIdentity.findUniqueOrThrow({where:{id:input.grant},select:{id:true}});
-            grants.add(input.grant);
-          }
-          if (input.revoke) grants.delete(input.revoke);
-          const value = {mode:input.mode,grants:[...grants]};
-          await tx.botPluginRecord.upsert({where,create:{...key,value},update:{value}});
-          await tx.auditLog.create({data:{action:'account_access.changed',targetJson:{botId:input.botId},
-            metadataJson:{actor,mode:input.mode,grantCount:grants.size}}});
-          return {};
-        });
-      }
       case 'create': return createBot(this.db, { name: input.name, avatar: input.avatar });
       case 'edit': return this.db.bot.update({ where: { id: input.botId, revision: input.revision },
         data: { name: input.name, ...(input.avatar !== undefined && { avatar: input.avatar }), revision: { increment: 1 } } });

@@ -1,5 +1,5 @@
 import { BotDirectoryPage } from '../pages/runtime/BotDirectoryPage';
-import { PluginToolPage, WorkQueuesPage } from '../pages/plugins/ContextualTools';
+import { PluginExtensionPage, WorkQueuesPage } from '../pages/plugins/ConsoleExtensions';
 import { ConversationsPage } from '../pages/whatsapp/ConversationsPage';
 import { StatisticsPage } from '../pages/operations/StatisticsPage';
 import { ActivityPage } from '../pages/operations/ActivityPage';
@@ -55,7 +55,8 @@ const PAGE_RENDERERS = {
   notifications: (props) => <NotificationCenterPage {...props} />,
   controls: (props) => <ControlsPage {...props} />,
   resource: (props) => <ResourcePage {...props} />,
-  pluginTool: props => <PluginToolPage {...props} />,
+  pluginTool: props => <PluginExtensionPage {...props} />,
+  pluginExtension: props => <PluginExtensionPage {...props} />,
   workQueues: props => <WorkQueuesPage {...props} />,
   pluginSettings: (props) => <PluginSettingsWorkspace {...props} />,
   workbench: (props) => <WorkbenchPage {...props} />,

@@ -1,4 +1,4 @@
-import { profileToolChats } from './pluginToolContext';
+import { profileExtensionChats } from './pluginExtensionContext';
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import type { PluginConsoleChoice } from '../../../packages/plugin-sdk/src/console-operations';
 import { consoleScopeExists } from './pluginConsoleScopeDirectory';
@@ -17,7 +17,7 @@ export class PluginConsoleGroupDirectory {
     await this.assertScope(scopeId);
     const unit = this.isToolUnit(scopeId) ? await this.db.unit.findUnique({ where: { id: scopeId }, select: { kind: true, rootChatId: true, name: true } }) : null;
     if (unit) return unit.kind === 'COMMUNITY' && unit.rootChatId ? this.lookup(unit.rootChatId, unit.name) : null;
-    const chats = await profileToolChats(this.db, context.runtimeBindingId, scopeId);
+    const chats = await profileExtensionChats(this.db, context.runtimeBindingId, scopeId);
     const roots = await this.db.unit.findMany({ where: { id: { in: chats.map(chat => chat.domainId) }, kind: 'COMMUNITY' },
       select: { rootChatId: true, name: true }, take: 2 });
     const root = roots.length === 1 ? roots[0] : null;
@@ -165,7 +165,7 @@ export class PluginConsoleGroupDirectory {
     const unitIds = new Set(scopeIds.filter(id => this.isToolUnit(id)));
     const [members, profiles] = await Promise.all([
       this.db.unitChat.findMany({ where: { unitId: { in: [...unitIds] } }, select: { chatId: true } }),
-      Promise.all(scopeIds.filter(id => !unitIds.has(id)).map(id => profileToolChats(this.db, context.runtimeBindingId, id)))
+      Promise.all(scopeIds.filter(id => !unitIds.has(id)).map(id => profileExtensionChats(this.db, context.runtimeBindingId, id)))
     ]);
     const chatIds = [...new Set([...members, ...profiles.flat()].map(chat => chat.chatId))];
     return this.db.groupRegistry.findMany({

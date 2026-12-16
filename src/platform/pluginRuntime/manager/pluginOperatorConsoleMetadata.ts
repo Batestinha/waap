@@ -1,4 +1,4 @@
-import { chatPanelSchema, chatComposerToolSchema, chatSettingsSectionSchema, operatorConsoleToolSchema, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/operator-console-tools';
+import { chatPanelSchema, chatComposerToolSchema, chatSettingsSectionSchema, consoleExtensionSchema, consoleExtensionId, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/console-extensions';
 import { z } from 'zod';
 import { WHATSAPP_TEXT_SURFACE_IDS } from '../../../../packages/plugin-sdk/src/text-surfaces';
 import { INTEGRATION_TEXT_SET_ID_PATTERN } from '../../../../packages/plugin-sdk/src/integration-text';
@@ -304,7 +304,8 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   controls: z.array(operatorConsolePluginControlSchema).default([]),
   pages: z.array(operatorConsolePluginPageSchema).default([]),
   panels: z.array(operatorConsolePluginPanelSchema).default([]),
-  tools: z.array(operatorConsoleToolSchema).optional(),
+  extensions: z.array(consoleExtensionSchema).optional(),
+  tools: z.array(consoleExtensionSchema).optional(),
   workQueues: z.array(operatorConsoleQueueSchema).optional(),
   historicalRelationships: z.array(operatorConsoleRelationshipSchema).optional(),
   chatPanels: z.array(chatPanelSchema).max(32).optional(),
@@ -316,33 +317,35 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   addDuplicateIssues('controls', metadata.controls.map((control) => control.path), ctx);
   addDuplicateIssues('pages', metadata.pages.map((page) => page.id ?? page.path ?? page.title), ctx);
   addDuplicateIssues('panels', metadata.panels.map((panel) => panel.id), ctx);
-  for (const name of ['tools', 'workQueues', 'historicalRelationships', 'chatPanels', 'chatSettings', 'chatComposer'] as const) {
+  if (metadata.extensions && metadata.tools) ctx.addIssue({ code: 'custom', message: 'Declare console extensions once.' });
+  addDuplicateIssues('extensions', consoleExtensions(metadata).map(item => item.id), ctx);
+  for (const name of ['workQueues', 'historicalRelationships', 'chatPanels', 'chatSettings', 'chatComposer'] as const) {
     addDuplicateIssues(name, (metadata[name] ?? []).map(item => item.id), ctx);
   }
   for (const slot of metadata.chatPanels ?? []) {
-    const tool = metadata.tools?.find(row => row.id === slot.toolId);
+    const tool = consoleExtensions(metadata).find(row => row.id === consoleExtensionId(slot));
     if (slot.paths.some(path => !metadata.controls.some(control => control.path === path))
       || slot.visibleWhen?.some(rule => rule.path === rule.enabledBy || !slot.paths.includes(rule.path)
         || !slot.paths.includes(rule.enabledBy) || !metadata.controls.some(c => c.path === rule.enabledBy && c.schema.type === 'boolean'))
       || !slot.paths.length && !slot.panelIds.length
-      || Boolean(slot.toolId) !== Boolean(slot.panelIds.length)
+      || Boolean(consoleExtensionId(slot)) !== Boolean(slot.panelIds.length)
       || slot.panelIds.some(id => !tool?.panelIds.includes(id))
       || tool && slot.targets.some(target => !tool.targets.includes(target))) {
       ctx.addIssue({ code: 'custom', message: `Unknown or incompatible chat panel controls for ${slot.id}.` });
     }
   }
   for (const section of metadata.chatSettings ?? []) {
-    if (section.toolId && !metadata.tools?.some(tool => tool.id === section.toolId
+    if (consoleExtensionId(section) && !consoleExtensions(metadata).some(tool => tool.id === consoleExtensionId(section)
       && section.targets.some(target => tool.targets.includes(target)))) {
-      ctx.addIssue({ code: 'custom', message: `Unknown or incompatible Settings tool ${section.toolId}.` });
+      ctx.addIssue({ code: 'custom', message: `Unknown or incompatible Settings extension ${consoleExtensionId(section)}.` });
     }
   }
   const panels = new Set(metadata.panels.map(panel => panel.id));
-  for (const tool of metadata.tools ?? []) for (const id of tool.panelIds) {
-    if (!panels.has(id)) ctx.addIssue({ code: 'custom', message: `Tool ${tool.id} references unknown panel ${id}.` });
+  for (const tool of consoleExtensions(metadata)) for (const id of tool.panelIds) {
+    if (!panels.has(id)) ctx.addIssue({ code: 'custom', message: `Extension ${tool.id} references unknown panel ${id}.` });
   }
   for (const queue of metadata.workQueues ?? []) {
-    if (!metadata.tools?.some(tool => tool.id === queue.toolId)) ctx.addIssue({ code: 'custom', message: `Unknown queue tool ${queue.toolId}.` });
+    if (!consoleExtensions(metadata).some(tool => tool.id === consoleExtensionId(queue))) ctx.addIssue({ code: 'custom', message: `Unknown queue extension ${consoleExtensionId(queue)}.` });
   }
   addDuplicateIssues('internalConfigPaths', metadata.internalConfigPaths.map((entry) => entry.path), ctx);
 
@@ -443,4 +446,9 @@ function addDuplicateIssues(label: string, values: string[], ctx: z.RefinementCt
 
 function looksSensitive(id: string): boolean {
   return /TOKEN|SECRET|PASSWORD|KEY|DATABASE_URL|REDIS_URL|VAULT_TOKEN/i.test(id);
+}
+
+/** Historical package manifests used the tools key. */
+export function consoleExtensions<T>(metadata: { extensions?: T[] | undefined; tools?: T[] | undefined }): T[] {
+  return metadata.extensions ?? metadata.tools ?? [];
 }

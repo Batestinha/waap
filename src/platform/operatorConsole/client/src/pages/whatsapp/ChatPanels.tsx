@@ -62,10 +62,10 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
       {inherited && <Typography.Paragraph type="secondary">
         This group follows its community policy. <Link to={{ pathname: location.pathname, search: params.toString() }}>Manage in {selected.label}</Link>
       </Typography.Paragraph>}
-      {slot.panelIds.length > 0 && !panels.length && <Alert type="warning" message="This tool is unavailable for your account." />}
+      {slot.panelIds.length > 0 && !panels.length && <Alert type="warning" message="This extension is unavailable for your account." />}
       {panels.map(panel => <OperatorControlBuilderHost key={panel.descriptor.id}
         context={{ pluginId, runtimeBindingId, scopeId, target: selected.target, targetId: host.chatId, contextKey: selected.key,
-          consoleTool: slot.toolId, memberWid: member?.wid, focusRow, formOnly: slot.placement === 'poll', listOnly: slot.placement === 'polls' }}
+          consoleExtension: slot.extensionId ?? slot.toolId, memberWid: member?.wid, focusRow, formOnly: slot.placement === 'poll', listOnly: slot.placement === 'polls' }}
         controls={data.controls} builderControls={[panel]} config={{}} refreshKey={refreshKey} onAuthLost={onAuthLost}
         onChanged={() => {}} onConfigSaved={() => { throw new Error('Use the settings editor for configuration.'); }} />)}
     </Space>;
@@ -129,7 +129,7 @@ export function integratedPages(host: PanelHost, community: boolean): WhatsAppIn
     const first = slots[0]!;
     if (icon) pages.push({ id: dest, title: dest === 'media' ? 'Media' : first.title, icon, origin: 'contextual', pluginName: slots.length === 1 ? first.pluginName : undefined,
       content: slots.length === 1 && dest !== 'media' ? <InlinePanel host={host} slot={first} insideCollapse /> : <ChatPanelList host={host} slots={slots} /> });
-    else pages.push({ id: 'embedded-' + dest, title: 'Tools', icon: Puzzle, joins: dest, embedded: true,
+    else pages.push({ id: 'embedded-' + dest, title: 'Extensions', icon: Puzzle, joins: dest, embedded: true,
       content: <ChatPanelList host={host} slots={slots} /> });
   }
   return pages;

@@ -822,6 +822,7 @@ export type OperatorConsolePageRenderer =
   | 'workbench'
   | 'pluginSettings'
   | 'pluginTool'
+  | 'pluginExtension'
   | 'workQueues'
   | 'botDirectory'
   | 'aiRouting'

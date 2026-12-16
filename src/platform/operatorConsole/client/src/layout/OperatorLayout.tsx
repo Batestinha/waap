@@ -118,9 +118,9 @@ export function OperatorLayout(props: {
   else if (standaloneArchive) parent = '';
   else if (activePage?.renderer === 'conversations' && params.has('chatId')) {
     if (!conversationSplit) parent = activePage.path + '?' + inboxListSearch(params);
-  } else if (activePage?.renderer === 'pluginTool') {
+  } else if (activePage?.renderer === 'pluginExtension' || activePage?.renderer === 'pluginTool') {
     const settings = props.pages.find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === activePage.rendererOptions?.pluginId);
-    if (settings) { fallback.set('tab', 'tools'); if (params.has('scopeId')) fallback.set('scopeId', params.get('scopeId')!); parent = settings.path + '?' + fallback; }
+    if (settings) { fallback.set('tab', 'extensions'); if (params.has('scopeId')) fallback.set('scopeId', params.get('scopeId')!); parent = settings.path + '?' + fallback; }
   } else if (activePage?.rendererOptions?.accountSetting && accounts.settingsPage) parent = accounts.settingsPage.path + '?' + fallback;
   else if (activePage?.renderer === 'pluginCatalog' && params.has('plugin')) {
     const directory = new URLSearchParams(params);

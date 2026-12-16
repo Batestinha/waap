@@ -1,13 +1,13 @@
 import { PageChrome } from '../../components/PageSearch';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { ProfilePicker } from '../../components/ProfilePicker';
-import { PluginToolsPicker } from '../plugins/ContextualTools';
+import { ConsoleExtensionPicker } from '../plugins/ConsoleExtensions';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { Alert, Button, Modal, SkinLabel, Select, Space, Typography } from '@m3/ui';
 import { ChevronLeft, Package, Settings2 } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -56,10 +56,12 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const [contextOpen, setContextOpen] = useState(false);
   const requestedRuntime = params.get('runtimeBindingId') || '';
   const packagePages = props.manifest.modules.find(module => module.id === `plugin:${props.page.rendererOptions?.pluginId}`)?.pages ?? [];
-  const tools = packagePages.filter(page => page.renderer === 'pluginTool');
-  const toolControls = new Set(tools.flatMap(page => asArray(page.rendererOptions?.controlIds)));
+  const extensions = packagePages.filter(page => page.renderer === 'pluginExtension' || page.renderer === 'pluginTool');
+  const installationExtensions = extensions.filter(page => page.rendererOptions?.installationExtension === true);
+  const profileExtensions = extensions.filter(page => page.rendererOptions?.installationExtension !== true);
+  const toolControls = new Set(extensions.flatMap(page => asArray(page.rendererOptions?.controlIds)));
   const requestedTab = params.get('tab');
-  const tab = requestedTab === 'tools' && tools.length ? 'tools' : 'settings';
+  const tab = (requestedTab === 'tools' || requestedTab === 'extensions') && extensions.length ? 'extensions' : 'settings';
   // Choosing a bot or shared setting keeps the open tab.
   const choose = (values: Record<string, string>, options?: { replace: boolean }) =>
     setParams({ ...values, ...(tab === 'settings' ? {} : { tab }) }, options);
@@ -163,20 +165,21 @@ function EditablePluginSettings(props: RoutedPageProps) {
       </>}
       {profilePicker}
     </Modal>}
-    {phone && (profileSwitch || isPlugin && tools.length > 0) && <div className="plugin-profile-bar">
+    {phone && (profileSwitch || isPlugin && extensions.length > 0) && <div className="plugin-profile-bar">
       {profileSwitch}
-      {isPlugin && tools.length > 0 && <Button onClick={() => changeView(tab === 'tools' ? 'settings' : 'tools')}
-        icon={tab === 'tools' ? <ChevronLeft size={16} /> : undefined}>{tab === 'tools' ? 'Settings' : 'Tools'}</Button>}
+      {isPlugin && extensions.length > 0 && <Button onClick={() => changeView(tab === 'extensions' ? 'settings' : 'extensions')}
+        icon={tab === 'extensions' ? <ChevronLeft size={16} /> : undefined}>{tab === 'extensions' ? 'Settings' : 'Extensions'}</Button>}
     </div>}
-    {!phone && isPlugin && tools.length > 0 && <PageViewSelector label="Plugin view" value={tab} onChange={changeView}
-      options={[{ value: 'settings', label: 'Settings' }, { value: 'tools', label: 'Tools' }]} />}
-    {tab === 'tools' && isPlugin ? <Space direction="vertical" className="full-width">
-        {!scopeId ? <Alert type="info" message="Choose a Bot Profile to open its tools." /> :
+    {!phone && isPlugin && extensions.length > 0 && <PageViewSelector label="Plugin view" value={tab} onChange={changeView}
+      options={[{ value: 'settings', label: 'Settings' }, { value: 'extensions', label: 'Extensions' }]} />}
+    {tab === 'extensions' && isPlugin ? <Space direction="vertical" className="full-width">
+        {installationExtensions.map(page => <Link key={page.id} to={page.path}>{page.title}</Link>)}
+        {profileExtensions.length > 0 && (!scopeId ? <Alert type="info" message="Choose a Bot Profile to open its extensions." /> :
           !validScope ? <Alert type="warning" message="Choose an available Bot Profile." /> :
           <AsyncBoundary state={selectedSettings}>{() => instance?.enabled === true
-            ? <PluginToolsPicker key={runtimeBindingId + ':' + scopeId} {...props} pages={tools} pluginId={pluginId}
+            ? <ConsoleExtensionPicker key={runtimeBindingId + ':' + scopeId} {...props} pages={profileExtensions} pluginId={pluginId}
                 runtimeBindingId={runtimeBindingId} scopeId={scopeId} profileName={scopeOptions.find(row => row.value === scopeId)?.label ?? scopeId} />
-            : <Alert type="info" message="This plugin is disabled in this profile." />}</AsyncBoundary>}
+            : <Alert type="info" message="This plugin is disabled in this profile." />}</AsyncBoundary>)}
       </Space> : settings}
   </div>;
 }

@@ -1,13 +1,16 @@
+import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
+import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import { BotDirectory } from './botDirectory';
+import { PluginInstallationExtensions } from './pluginInstallationExtensions';
 import { chatSurfaceTarget, chatSurfaceDetailQuery, chatSurfaceDraftRequest, chatSurfaceDraftTarget, chatToolContexts, discoverChatSurfaces, enabledByProfile, validateChatDraftInput, type SurfaceContext } from './chatSurfaceDiscovery';
-import { pluginToolPath } from './pluginPackagePages';
+import { pluginExtensionPath } from './pluginPackagePages';
 import { pluginSettingsPath } from './pluginSettingsLayout';
 import type { ChatSurfaces, ChatSurfaceSettingsSection } from './chatSurfacesContract';
 import type { ChatComposerOptions, ConsoleToolContext } from '../../../packages/plugin-sdk/src/operator-console-tools';
 import { assignChatProfile, moveOperationalRoute } from '../governance/crews/chatAssignments';
 import { pluginHistoricalRelationships } from './pluginHistoricalRelationships';
-import { chatComposerDraftResultSchema, chatComposerOptionsSchema, chatSettingsSummarySchema, consoleToolTargetSchema } from '../../../packages/plugin-sdk/src/operator-console-tools';
-import { pluginToolTargets, resolvePluginToolInvocation } from './pluginToolContext';
+import { chatComposerDraftResultSchema, chatComposerOptionsSchema, chatSettingsSummarySchema, consoleExtensionTargetSchema } from '../../../packages/plugin-sdk/src/console-extensions';
+import { pluginExtensionTargets, resolvePluginExtensionInvocation } from './pluginExtensionContext';
 import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { createJobQueue as createLanguageJobQueue } from '../jobs/queue';
 import { StatisticsService } from '../statistics/service';
@@ -746,6 +749,7 @@ export class OperatorConsoleOperationsService {
   private readonly settings: BotSettingsService;
   readonly assistantAccounts: AssistantAccountsService;
   readonly botDirectory: BotDirectory;
+  readonly installationExtensions: PluginInstallationExtensions;
   readonly assistantPersonality: AssistantPersonalityService;
   private readonly chatArchive: ChatArchiveService;
   private readonly chatArchiveAccess: ChatArchiveAccessService;
@@ -852,6 +856,7 @@ export class OperatorConsoleOperationsService {
     this.statistics = new StatisticsService(db);
     this.assistantAccounts = new AssistantAccountsService(db, config, { discoverOnChange: true });
     this.botDirectory = new BotDirectory(db, config);
+    this.installationExtensions = new PluginInstallationExtensions(db, config);
     this.assistantPersonality = new AssistantPersonalityService(db);
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.scopes = new ScopeManager(db, config.WHATSAPP_ACCOUNT_ID);
@@ -3567,13 +3572,14 @@ export class OperatorConsoleOperationsService {
       path + '?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId, scopeId: context.profileId, ...extra });
     for (const { manifest, contexts: available, preferred } of plugins) {
       const { pluginId, name: pluginName, operatorConsole: metadata } = manifest;
-      const toolLinks = (toolId: string, context: SurfaceContext) => url(pluginToolPath(pluginId, toolId), context, {
+      const toolLinks = (toolId: string, context: SurfaceContext) => url(pluginExtensionPath(pluginId, toolId), context, {
         target: context.target, targetId: query.chatId, targetLabel: context.chatLabel ?? (context.target === 'person' ? query.chatId : context.label),
         ...(context.target === 'person' ? { contextKey: context.key } : {})
       });
       const usedTools = new Set<string>();
       for (const slot of metadata.chatPanels ?? []) {
-        if (slot.toolId && available.some(ctx => slot.targets.includes(ctx.target))) usedTools.add(slot.toolId);
+        const extensionId = consoleExtensionId(slot);
+        if (extensionId && available.some(ctx => slot.targets.includes(ctx.target))) usedTools.add(extensionId);
         const choices = available.filter(ctx => slot.targets.includes(ctx.target) && (!slot.inherit || ctx.parentChatId));
         if (!choices.length) continue;
         if (slot.availableOperation) {
@@ -3588,7 +3594,7 @@ export class OperatorConsoleOperationsService {
           ...(slot.visibleWhen ? { visibleWhen: slot.visibleWhen } : {}),
           controlIds: slot.paths.map(path => metadata.controls.find(control => control.path === path)?.id ?? `plugin.${pluginId}.${path}`),
           panelIds: slot.panelIds.map(id => `plugin.${pluginId}.${id}`),
-          ...(slot.toolId ? { toolId: slot.toolId } : {}), ...(stateOperation ? { stateOperation } : {}),
+          ...(extensionId ? { extensionId, toolId: extensionId } : {}), ...(stateOperation ? { stateOperation } : {}),
           ...(slot.messageOperation ? { messageLookup: true } : {}),
           contexts: choices.map(({key, label, profileId, target, parentChatId}) => ({key, label, profileId, target, ...(parentChatId ? {parentChatId} : {})})),
           ...(preferred && choices.includes(preferred) ? { preferredKey: preferred.key } : {}) });
@@ -3599,9 +3605,12 @@ export class OperatorConsoleOperationsService {
         const chosen = preferred && choices.includes(preferred) ? preferred : undefined;
         const makeChoice = (context: SurfaceContext) => {
           const links = [];
-          if (section.toolId && !panels.some(panel => panel.pluginId === pluginId && panel.toolId === section.toolId) && metadata.tools?.some(tool => tool.id === section.toolId && tool.targets.includes(context.target))) {
-            usedTools.add(section.toolId);
-            links.push({ label: `Open ${metadata.tools.find(tool => tool.id === section.toolId)!.label}`, href: toolLinks(section.toolId, context) });
+          const extensionId = consoleExtensionId(section);
+          const extension = extensionId && consoleExtensions(metadata).find(item =>
+            item.id === extensionId && item.targets.includes(context.target));
+          if (extension && !panels.some(panel => panel.pluginId === pluginId && panel.toolId === extension.id)) {
+            usedTools.add(extension.id);
+            links.push({ label: `Open ${extension.label}`, href: toolLinks(extension.id, context) });
           }
           if (section.profileLink) links.push({ label: 'Configure in Bot Profiles', href: url(pluginSettingsPath(pluginId), context) });
           return { key: context.key, label: context.label, links };
@@ -3610,7 +3619,7 @@ export class OperatorConsoleOperationsService {
           placement: section.placement, rows: [], detail: { pluginId, sectionId: section.id, contextKey: chosen?.key ?? '' },
           contextChoices: choices.map(makeChoice) });
       }
-      for (const tool of metadata.tools ?? []) {
+      for (const tool of consoleExtensions(metadata)) {
         const choices = available.filter(ctx => tool.targets.includes(ctx.target));
         if (usedTools.has(tool.id) || !choices.length) continue;
         const chosen = choices.length === 1 ? choices[0] : preferred && choices.includes(preferred) ? preferred : undefined;
@@ -3724,21 +3733,21 @@ export class OperatorConsoleOperationsService {
       { scopeId: context.domainId, runtimeBindingId: runtime.runtimeBindingId, input }, 'operator', 'read', context);
   }
 
-  async availablePluginToolTargets(pluginId: string, toolId: string, input: unknown) {
-    const query = selectedRuntimeSchema.extend({ scopeId: z.string().min(1).max(160), target: consoleToolTargetSchema,
+  async availablePluginExtensionTargets(pluginId: string, toolId: string, input: unknown) {
+    const query = selectedRuntimeSchema.extend({ scopeId: z.string().min(1).max(160), target: consoleExtensionTargetSchema,
       search: z.string().trim().max(160).default(''), person: operatorChatIdSchema.max(200).optional() }).parse(input);
     const runtime = await this.resolveRuntimeContext(query);
     const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
     if (!loaded) throw httpError(404, 'Plugin unavailable.');
     if (query.target === 'person' && query.person) {
       // The exact person comes from the same directory lookup as the search, then is narrowed to their serving contexts.
-      const people = await pluginToolTargets(this.db, runtime, pluginId, toolId, query.scopeId, 'person', query.person,
+      const people = await pluginExtensionTargets(this.db, runtime, pluginId, toolId, query.scopeId, 'person', query.person,
         profileId => loaded.manager.isEnabled(pluginId, profileId));
       if (!people.some(person => person.id === query.person)) return [];
       const contexts = await chatToolContexts(this.db, runtime, query.person);
       return contexts.filter(ctx => ctx.profileId === query.scopeId).map(ctx => ({ id: ctx.key, label: ctx.label }));
     }
-    return pluginToolTargets(this.db, runtime, pluginId, toolId, query.scopeId, query.target, query.search,
+    return pluginExtensionTargets(this.db, runtime, pluginId, toolId, query.scopeId, query.target, query.search,
       profileId => loaded.manager.isEnabled(pluginId, profileId));
   }
 
@@ -3753,8 +3762,8 @@ export class OperatorConsoleOperationsService {
     const config = this.configForRuntime(runtime);
     const fields = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : null;
     const pluginId = loaded.source.plugin.manifest.pluginId;
-    const invocation = !toolContext && fields && 'consoleTool' in fields && authorization === 'operator'
-      ? await resolvePluginToolInvocation(this.db, runtime, pluginId, operationId.slice(pluginId.length + 1), fields, profileId => loaded.manager.isEnabled(pluginId, profileId))
+    const invocation = !toolContext && fields && ('consoleExtension' in fields || 'consoleTool' in fields) && authorization === 'operator'
+      ? await resolvePluginExtensionInvocation(this.db, runtime, pluginId, operationId.slice(pluginId.length + 1), fields, profileId => loaded.manager.isEnabled(pluginId, profileId))
       : null;
     return executePluginConsoleOperation({ plugin: loaded.source.plugin,
       operationId, authorization, access, payload: invocation?.payload ?? payload,

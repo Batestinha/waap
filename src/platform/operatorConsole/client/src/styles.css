@@ -3861,7 +3861,7 @@ button.m-row-main { cursor:pointer; }
 .plugin-contribution-header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; color:var(--m-warning); }
 .plugin-contribution-header > strong { flex:1 1 auto; overflow-wrap:anywhere; }
 .plugin-attributions, .plugin-menu-label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
-.plugin-tool-link { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 8px; height:auto; white-space:normal; }
+.console-extension-link { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 8px; height:auto; white-space:normal; }
 .composer-tools-group { display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:600; letter-spacing:.02em; }
 .composer-tools-group.is-native { color:var(--m-accent); }
 .composer-tools-icon { display:inline-grid; place-items:center; width:26px; height:26px; border-radius:var(--m-r-8); color:var(--m-warning); background:color-mix(in srgb, var(--m-warning) 15%, transparent); border:1px dashed color-mix(in srgb, var(--m-warning) 60%, transparent); }
@@ -4114,7 +4114,7 @@ button.conversation-preview-message {
 .crew-bar-all { flex:none; margin-left:auto; display:inline-flex; align-items:center; gap:6px; }
 .plugin-frame, .plugin-frame[data-ui=collapse-item] { --plugin-border:color-mix(in srgb, var(--m-warning) 60%, transparent); border:1px dashed var(--plugin-border); border-radius:var(--m-r-12); background:transparent; min-width:0; }
 .plugin-attribution svg { flex:none; }
-.plugin-tool-link, .plugin-tool-button { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 8px; height:auto; white-space:normal; }
+.console-extension-link, .plugin-tool-button { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 8px; height:auto; white-space:normal; }
 .plugin-collapse > [data-ui=collapse-item] { border-block-end:0; }
 .plugin-collapse > [data-ui=collapse-item] > [data-ui=collapse-panel] { background:transparent; }
 .plugin-collapse > [data-ui=collapse-item] > [data-ui=collapse-header] { color:var(--m-warning); }

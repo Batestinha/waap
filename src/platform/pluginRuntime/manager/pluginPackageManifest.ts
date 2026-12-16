@@ -493,6 +493,23 @@ export const pluginPackageManifestSchema = z.object({
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem, path: ['operatorConsole', 'panels', index] });
     }
   }
+  const installationPanelIds = new Set((manifest.operatorConsole.extensions ?? [])
+    .filter(extension => extension.targets.length === 1 && extension.targets[0] === 'installation')
+    .flatMap(extension => extension.panelIds));
+  const operationPrefix = `/api/v1/plugins/${manifest.pluginId}/:scopeId/operations/`;
+  for (const [index, panel] of manifest.operatorConsole.panels.entries()) {
+    if (!installationPanelIds.has(panel.id)) continue;
+    const valid = panel.builderId === 'generic.console-view.v1'
+      && panel.builderEndpoints.state?.split('?')[0] === operationPrefix + panel.stateOperation
+      && Object.values(panel.builderEndpoints).every(endpoint => {
+        if (!endpoint.startsWith(operationPrefix)) return false;
+        const name = endpoint.slice(operationPrefix.length).split('?')[0];
+        return manifest.consoleOperations.some(operation => operation.operationId === `${manifest.pluginId}.${name}`
+          && operation.authorization === 'installation-operator');
+      });
+    if (!valid) ctx.addIssue({ code: 'custom', path: ['operatorConsole', 'panels', index],
+      message: 'Installation extensions require the generic console view and declared installation-operator endpoints.' });
+  }
   for (const [index, control] of manifest.operatorConsole.controls.entries()) {
     if (control.pluginId && control.pluginId !== manifest.pluginId) {
       ctx.addIssue({

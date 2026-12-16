@@ -1,5 +1,7 @@
+import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
+import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import type { PrismaClient } from '@prisma/client';
-import type { ConsoleToolContext, ConsoleToolTarget } from '../../../packages/plugin-sdk/src/operator-console-tools';
+import type { ConsoleExtensionContext, ConsoleExtensionTarget } from '../../../packages/plugin-sdk/src/console-extensions';
 import { chatToolContexts } from './chatSurfaceDiscovery';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
 
@@ -8,20 +10,21 @@ type Db = Pick<PrismaClient, 'pluginInstallation' | 'groupRegistry' | 'unitChat'
 
 function deny(message: string): never { throw Object.assign(new Error(message), { statusCode: 403 }); }
 
-async function declaredTool(db: Db, pluginId: string, toolId: string, target: unknown, profileId: string,
+async function declaredExtension(db: Db, pluginId: string, toolId: string, target: unknown, profileId: string,
   enabled: (profileId: string) => Promise<boolean>) {
   const installation = await db.pluginInstallation.findFirst({ where: { pluginId, status: 'INSTALLED' },
     orderBy: { installedAt: 'desc' }, select: { packageManifestJson: true } });
   const result = pluginPackageManifestSchema.safeParse(installation?.packageManifestJson);
   if (!result.success || result.data.pluginId !== pluginId) deny('Tool package unavailable.');
   const metadata = result.data.operatorConsole;
-  const tool = metadata.tools?.find(row => row.id === toolId && row.targets.includes(target as ConsoleToolTarget));
-  if (!tool || !await enabled(profileId)) deny('This tool is unavailable for the selected target.');
+  const tool = consoleExtensions(metadata).find(row => row.id === toolId && row.targets.includes(target as ConsoleExtensionTarget)
+    && !(row.targets.length === 1 && row.targets[0] === 'installation' && metadata.extensions));
+  if (!tool || !await enabled(profileId)) deny('This extension is unavailable for the selected target.');
   return { metadata, tool };
 }
 
-/** Only an enrolled serving bot's effective profile can open a group tool's unit data. */
-export async function profileToolChats(db: Pick<Db, 'groupRegistry' | 'unitChat'>, runtimeBindingId: string, profileId: string,
+/** Only an enrolled serving bot's effective profile can open a group extension's unit data. */
+export async function profileExtensionChats(db: Pick<Db, 'groupRegistry' | 'unitChat'>, runtimeBindingId: string, profileId: string,
   filter: { chatId?: string; query?: string } = {}) {
   const match = { contains: filter.query ?? '', mode: 'insensitive' as const };
   const rows = await db.groupRegistry.findMany({ where: { runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false,
@@ -40,14 +43,14 @@ export async function profileToolChats(db: Pick<Db, 'groupRegistry' | 'unitChat'
   });
 }
 
-export async function pluginToolTargets(db: Db, runtime: Runtime, pluginId: string, toolId: string, profileId: string,
-  target: ConsoleToolTarget, query: string, enabled: (profileId: string) => Promise<boolean>) {
-  await declaredTool(db, pluginId, toolId, target, profileId, enabled);
+export async function pluginExtensionTargets(db: Db, runtime: Runtime, pluginId: string, toolId: string, profileId: string,
+  target: ConsoleExtensionTarget, query: string, enabled: (profileId: string) => Promise<boolean>) {
+  await declaredExtension(db, pluginId, toolId, target, profileId, enabled);
   if (target === 'account' || target === 'profile' || target === 'installation') {
     const id = target === 'account' ? runtime.whatsAppAccountId : target === 'profile' ? profileId : 'installation';
     return [{ id, label: id }];
   }
-  if (target !== 'person') return (await profileToolChats(db, runtime.runtimeBindingId, profileId, { query }))
+  if (target !== 'person') return (await profileExtensionChats(db, runtime.runtimeBindingId, profileId, { query }))
     .filter(row => row.kind === target).slice(0, 100).map(row => ({ id: row.chatId, label: row.name }));
   const match = { contains: query, mode: 'insensitive' as const };
   const names = { OR: [{ wid: match }, { displayName: match }] };
@@ -66,14 +69,16 @@ export async function pluginToolTargets(db: Db, runtime: Runtime, pluginId: stri
 }
 
 /** Bind a tool invocation to the installed package, its own panel endpoint, and the actual account and target. */
-export async function resolvePluginToolInvocation(db: PrismaClient, runtime: Runtime, pluginId: string, operation: string,
+export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime: Runtime, pluginId: string, operation: string,
   fields: Record<string, unknown>, enabled: (profileId: string) => Promise<boolean>) {
-  const { consoleTool: toolId, target, targetId, contextKey, memberWid, ...payload } = fields;
+  const { consoleExtension, consoleTool, target, targetId, contextKey, memberWid, ...payload } = fields;
+  if (consoleExtension !== undefined && consoleTool !== undefined && consoleExtension !== consoleTool) deny('Conflicting console extension.');
+  const toolId = consoleExtension ?? consoleTool;
   const profileId = payload.scopeId;
-  if (typeof toolId !== 'string' || typeof targetId !== 'string' || !targetId || typeof profileId !== 'string') deny('Incomplete tool target.');
-  const { metadata, tool } = await declaredTool(db, pluginId, toolId, target, profileId, enabled);
+  if (typeof toolId !== 'string' || typeof targetId !== 'string' || !targetId || typeof profileId !== 'string') deny('Incomplete extension target.');
+  const { metadata, tool } = await declaredExtension(db, pluginId, toolId, target, profileId, enabled);
   const prefix = `/api/v1/plugins/${pluginId}/:scopeId/operations/${operation}`;
-  if (!metadata.panels.some(panel => tool.panelIds.includes(panel.id) && Object.values(panel.builderEndpoints).some(url => url.split('?')[0] === prefix))) deny('Operation unavailable in this tool.');
+  if (!metadata.panels.some(panel => tool.panelIds.includes(panel.id) && Object.values(panel.builderEndpoints).some(url => url.split('?')[0] === prefix))) deny('Operation unavailable in this extension.');
   let domainId = profileId;
   let identityId: string | undefined;
   if (target === 'group' || target === 'community') {
@@ -82,7 +87,7 @@ export async function resolvePluginToolInvocation(db: PrismaClient, runtime: Run
     domainId = chat.domainId;
     if (memberWid !== undefined) {
       if (typeof memberWid !== 'string' || !/^\d{5,24}@(lid|c\.us|s\.whatsapp\.net)$/.test(memberWid)
-        || !metadata.chatPanels?.some(slot => slot.placement === 'member' && slot.toolId === toolId && slot.targets.includes(target)))
+        || !metadata.chatPanels?.some(slot => slot.placement === 'member' && consoleExtensionId(slot) === toolId && slot.targets.includes(target)))
         deny('Invalid member context.');
       const person = (await chatToolContexts(db, runtime, memberWid)).find(row => row.domainId === domainId && row.profileId === profileId);
       if (!person?.identityId) deny('This person is outside the selected community or profile.');
@@ -101,6 +106,6 @@ export async function resolvePluginToolInvocation(db: PrismaClient, runtime: Run
     identityId = match.identityId;
   } else if (target === 'account' && targetId !== runtime.whatsAppAccountId || target === 'profile' && targetId !== profileId ||
       target === 'installation' && targetId !== 'installation') deny('Target does not match the selected context.');
-  const toolContext: ConsoleToolContext = { target: target as ConsoleToolTarget, targetId, profileId, domainId, ...(typeof memberWid === 'string' && identityId && target !== 'person' ? { memberWid } : {}), ...(identityId ? { identityId } : {}) };
+  const toolContext: ConsoleExtensionContext = { target: target as ConsoleExtensionTarget, targetId, profileId, domainId, ...(typeof memberWid === 'string' && identityId && target !== 'person' ? { memberWid } : {}), ...(identityId ? { identityId } : {}) };
   return { payload: { ...payload, scopeId: domainId }, toolContext };
 }

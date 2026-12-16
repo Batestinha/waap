@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { profileToolChats } from '../src/platform/operatorConsole/pluginToolContext';
+import { profileExtensionChats } from '../src/platform/operatorConsole/pluginExtensionContext';
 
 describe('tool targets for a shared profile', () => {
   it('returns the unit for each serving chat and omits unassigned and shadowed chats', async () => {
@@ -8,7 +8,7 @@ describe('tool targets for a shared profile', () => {
     const db = { groupRegistry: { findMany: vi.fn().mockResolvedValue(groups) }, unitChat: { findMany: vi.fn().mockResolvedValue([
       { chatId: 'first', unitId: 'unit-a' }, { chatId: 'second', unitId: 'unit-b' }
     ]) } };
-    expect(await profileToolChats(db as never, 'mag', 'shared')).toEqual([
+    expect(await profileExtensionChats(db as never, 'mag', 'shared')).toEqual([
       { chatId: 'first', name: 'first', kind: 'group', domainId: 'unit-a' },
       { chatId: 'second', name: 'second', kind: 'community', domainId: 'unit-b' }
     ]);

@@ -184,9 +184,40 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       throw error;
     }
   });
-  server.get('/api/v1/operator-console/plugins/:pluginId/tools/:toolId/targets', request => {
-    const { pluginId, toolId } = z.object({ pluginId: z.string().min(1).max(160), toolId: z.string().min(1).max(80) }).parse(request.params);
-    return deps.operations.availablePluginToolTargets(pluginId, toolId, request.query);
+  const pluginIdSchema = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,120}$/u);
+  const extensionIdSchema = z.string().min(1).max(80);
+  const extensionPath = z.object({ pluginId: pluginIdSchema, extensionId: extensionIdSchema });
+  const extensionsRoute = '/api/v1/operator-console/plugins/:pluginId/extensions/:extensionId';
+  for (const route of [extensionsRoute, '/api/v1/operator-console/plugins/:pluginId/tools/:extensionId']) {
+    server.get(route + '/targets', request => {
+      const { pluginId, extensionId } = extensionPath.parse(request.params);
+      return deps.operations.availablePluginExtensionTargets(pluginId, extensionId, request.query);
+    });
+  }
+  server.get(extensionsRoute + '/controls', async (request, reply) => {
+    if (!requireAuthenticatedPrincipal(authenticatedPrincipals, request).permissions.full) return reply.code(403).send();
+    const { pluginId, extensionId } = extensionPath.parse(request.params);
+    return { controls: await deps.operations.installationExtensions.controls(pluginId, extensionId) };
+  });
+  const installationOperation = z.object({ pluginId: pluginIdSchema, operation: z.string().regex(/^[a-zA-Z0-9_-]+$/u).max(80) });
+  const installationContext = z.object({
+    consoleExtension: extensionIdSchema,
+    target: z.literal('installation'),
+    targetId: z.literal('installation')
+  }).passthrough();
+  server.route({
+    method: ['GET', 'POST'],
+    url: '/api/v1/plugins/:pluginId/installation/operations/:operation',
+    handler(request, reply) {
+      const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+      if (!principal.permissions.full) return reply.code(403).send();
+      const { pluginId, operation } = installationOperation.parse(request.params);
+      const { consoleExtension, target, targetId, ...query } = installationContext.parse(z.record(z.string().max(2000)).parse(request.query));
+      const readOnly = request.method !== 'POST';
+      const fields = readOnly ? query : z.record(z.unknown()).parse(request.body ?? {});
+      const { runtimeBindingId, ...input } = fields;
+      return deps.operations.installationExtensions.invoke(pluginId, consoleExtension, operation, input, principal.operatorId, readOnly);
+    }
   });
   server.get('/api/v1/operator-console/statistics', request => {
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);

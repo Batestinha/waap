@@ -398,7 +398,7 @@ export function ConversationsPage(props: RoutedPageProps) {
           <section hidden={!settingsOpen} id="panel-settings"
             aria-label="Conversation settings"
             className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
-            {surfaces.error ? <Alert showIcon type="warning" message="Chat plugin tools are unavailable"
+            {surfaces.error ? <Alert showIcon type="warning" message="Chat extensions are unavailable"
               action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
             {senders.length > 1 ? <Typography.Text type="secondary" className="conversation-settings-as">WhatsApp settings as {senderSwitch}</Typography.Text> : null}
             <ChatPanelsContext.Provider value={panelHost}>

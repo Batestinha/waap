@@ -30,17 +30,26 @@ import type { WorkflowProgram } from '../../../../workflows/contracts';
  */
 const ReadPanel = createContext<(params: Record<string, string>) => void>(() => undefined);
 
+function extensionQuery(context: Record<string, string>) {
+  const { target, targetId, consoleExtension, contextKey, memberWid } = context;
+  return target && targetId ? { target, targetId, consoleExtension, contextKey, memberWid } : {};
+}
+
 export function GenericConsoleView(props: OperatorControlBuilderProps): ReactElement {
   const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
   const context = useMemo(() => ({
-    ...(typeof props.context.target === 'string' && typeof props.context.targetId === 'string' ? { target: props.context.target, targetId: props.context.targetId, consoleTool: stringValue(props.context.consoleTool), contextKey: stringValue(props.context.contextKey) } : {}),
-    ...(props.context.memberWid ? { memberWid: stringValue(props.context.memberWid) } : {}),
+    target: stringValue(props.context.target),
+    targetId: stringValue(props.context.targetId),
+    consoleExtension: stringValue(props.context.consoleExtension ?? props.context.consoleTool),
+    contextKey: stringValue(props.context.contextKey),
+    memberWid: stringValue(props.context.memberWid),
     scopeId: stringValue(props.context.scopeId),
     runtimeBindingId: stringValue(props.context.runtimeBindingId)
-  }), [props.context.memberWid, props.context.scopeId, props.context.runtimeBindingId, props.context.target, props.context.targetId, props.context.consoleTool, props.context.contextKey]);
+  }), [props.context.memberWid, props.context.scopeId, props.context.runtimeBindingId, props.context.target,
+    props.context.targetId, props.context.consoleExtension, props.context.consoleTool, props.context.contextKey]);
   const [query, setQuery] = useState<Record<string, string>>({});
   const statePath = endpoints.state && context.scopeId
-    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...(context.target && context.targetId ? { target: context.target, targetId: context.targetId, consoleTool: context.consoleTool, contextKey: context.contextKey, memberWid: context.memberWid } : {}), runtimeBindingId: context.runtimeBindingId })
+    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...extensionQuery(context), runtimeBindingId: context.runtimeBindingId })
     : null;
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
   return <ReadPanel.Provider value={setQuery}><section className="m-section view-panel" aria-label={props.control.descriptor.label}>
@@ -223,9 +232,7 @@ function ViewLookupSelect({ field, endpoints, context, value, onChange }: { fiel
   const template = endpoints[lookup.endpoint];
   const waitingForParent = (lookup.dependsOn ?? []).some(key => !answers?.[key]);
   const path = open && template && !waitingForParent ? withQueryParams(consoleViewActionUrl(template, context, lookup.params),
-    { ...lookup.params, runtimeBindingId: context.runtimeBindingId, ...(context.consoleTool ? {
-      target: context.target, targetId: context.targetId, consoleTool: context.consoleTool, contextKey: context.contextKey
-    } : {}), q: search.trim(), answers: dependency, cursor }) : undefined;
+    { ...lookup.params, runtimeBindingId: context.runtimeBindingId, ...extensionQuery(context), q: search.trim(), answers: dependency, cursor }) : undefined;
   useEffect(() => {
     if (!path) {
       setBusy(false);
@@ -327,7 +334,7 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
       }
       const template = props.endpoints[action.endpoint];
       if (!template) throw new Error('This action is not one of the panel\'s endpoints.');
-      const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId, ...(template.startsWith('/api/v1/plugins/') && props.context.consoleTool ? { target: props.context.target, targetId: props.context.targetId, consoleTool: props.context.consoleTool, contextKey: props.context.contextKey, memberWid: props.context.memberWid } : {}) });
+      const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId, ...(template.startsWith('/api/v1/plugins/') ? extensionQuery(props.context) : {}) });
       // The runtime binding travels in the body too: host actions (Core API 0.3.50) read it there.
       const response = await api<unknown>(url, { method: 'POST', bodyJson: { ...(action.body ?? {}), ...values, runtimeBindingId: props.context.runtimeBindingId } });
       const notice = consoleViewActionNotice(response);

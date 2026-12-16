@@ -197,15 +197,19 @@ plugin. See [the full contract](../../docs/plugin-command-interactions.md).
 
 Declare source wording in `manifest.defaultMessages`, under your own message namespace. waap supplies installed target catalogs and applies scope overrides when a plugin calls its translator. For an explicit translation of authored content within a command or hook, call `ctx.i18n.translateText({ text, sourceLocale, targetLocale, signal })`. A successful result contains `{ kind: 'translated', text }`. Handle `kind: 'unavailable'` by retaining the original. The host bills the requesting plugin and applies the invocation scope's AI policy. The plugin decides whether to persist a returned translation in its own record.
 
-## Contextual operator tools
+## Console Extensions
 
-A package can publish a task from one or more places in the console with `operatorConsole.tools`. Each declaration has a local `id`, a `label`, `targets` and an ordered list of `panelIds`. The console resolves the panels inside that package. Each panel keeps its existing read operation, action permissions and host renderer. Its settings page remains available.
+A package can publish a task from one or more places in the console with `operatorConsole.extensions`. Each declaration has a local `id`, a `label`, `targets` and an ordered list of `panelIds`. The console resolves the panels inside that package. Each panel keeps its existing read operation, action permissions and host renderer. Its settings page remains available.
 
 ```json
 {"id":"events","label":"Events","targets":["community","group"],"panelIds":["eventsPanel"]}
 ```
 
-The operation receives its configuration profile in the request and a verified target in `context.tool`. The target includes the selected identifier, profile and operational domain. The context also identifies the executing account and runtime. A package can publish ordinary work with `operatorConsole.workQueues`. The declared read operation returns `items` with an id, label, target and targetId for the queue's tool.
+The operation receives its configuration profile in the request and a verified target in `context.extension`. The target includes the selected identifier, profile and operational domain. The context also identifies the executing account and runtime. A package can publish ordinary work with `operatorConsole.workQueues`. The declared read operation returns `items` with an id, label, target and targetId for the queue’s extension. Set `extensionId` to the extension’s local ID.
+
+An installation extension declares `targets: ["installation"]` and uses `generic.console-view.v1`. Its endpoints reference operations authorized as `installation-operator`. Export those handlers through `registerInstallationConsoleOperations`. The console admits full operators and loads handlers from verified installed packages. Installation extensions open without an account runtime or Bot Profile.
+
+Existing packages can still declare `operatorConsole.tools`, use `toolId` for references and read `context.tool`. The console keeps the old `/tools/` URLs as aliases.
 
 A package can describe a former chat relationship with `operatorConsole.historicalRelationships`. The host supplies verified dismantle facts that the enabled profile could see. The read operation returns pairs of `chatId` and `formerParentId` in `relationships`. Its declaration provides the display label.
 

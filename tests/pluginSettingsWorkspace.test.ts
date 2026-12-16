@@ -17,17 +17,21 @@ const page = (operatorConsole = metadata()) => pluginPackageModuleManifest({
 })!;
 
 describe('platform plugin settings workspaces', () => {
-  it('gives a tools-only installation a configuration page and keeps its target-bound panels out of settings', () => {
+  it('gives an extension-only package a configuration page and keeps its target-bound panels out of settings', () => {
     const tools = [{ id: 'events', label: 'Events', panelIds: ['first'], targets: ['group' as const] }];
     const settings = { sections: [{ id: 'tasks', title: 'Tasks', controlIds: ['plugin.example.test.first'] }] };
     for (const controls of [[], [control('first')]]) {
       const result = page({ ...metadata({ controls, configPaths: controls.map(row => row.path) }), settings, tools });
-      expect(result.pages.map(row => row.renderer)).toEqual(['pluginSettings', 'pluginTool']);
+      expect(result.pages.map(row => row.renderer)).toEqual(['pluginSettings', 'pluginExtension']);
       for (const entry of workspacePresentation(result).pages) {
         expect(entry).toMatchObject({ workspace: { id: 'bots' }, navHidden: true, navParentId: 'scopes' });
       }
       expect(result.pages[0]?.rendererOptions?.settingsSections).toEqual([]);
-      expect(result.pages[1]?.rendererOptions?.targets).toEqual(['group']);
+      expect(result.pages[1]).toMatchObject({
+        path: '/plugins/example.test/extensions/events',
+        routeAliases: [{ path: '/plugins/example.test/tools/events' }],
+        rendererOptions: { extensionId: 'events', targets: ['group'], installationExtension: false }
+      });
     }
   });
 

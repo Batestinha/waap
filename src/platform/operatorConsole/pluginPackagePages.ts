@@ -1,3 +1,5 @@
+import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
+import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import { pluginSettingsPath, pluginSettingsSections } from './pluginSettingsLayout';
 import { messageCatalogControl } from './controlCatalog/messageCatalogControls';
 import type { ControlDescriptor } from '../../../packages/plugin-sdk/src/controls-types';
@@ -10,9 +12,12 @@ import type {
 const PLUGIN_NAV_GROUP = { id: 'bot', label: 'Bot', order: 30, icon: 'bot' as const };
 const PLUGIN_NAV_SECTION = { id: 'plugins', label: 'Plugins', order: 50, icon: 'plugins' as const };
 
-export function pluginToolPath(pluginId: string, toolId: string): string {
-  return `/plugins/${encodeURIComponent(pluginId)}/tools/${encodeURIComponent(toolId)}`;
+export function pluginExtensionPath(pluginId: string, extensionId: string): string {
+  return `/plugins/${encodeURIComponent(pluginId)}/extensions/${encodeURIComponent(extensionId)}`;
 }
+
+/** Keep source compatibility for host integrations that still use the old helper. */
+export const pluginToolPath = pluginExtensionPath;
 
 export function pluginPackageModuleManifest(input: {
   pluginId: string;
@@ -30,13 +35,14 @@ export function pluginPackageModuleManifest(input: {
   }));
   if (input.messageNamespace && !input.configuredMessages) controls.push(messageCatalogControl(input.messageNamespace, input.pluginId));
   const legacy = metadata.pages.filter(page => Array.isArray(page.rendererOptions?.settingsSections));
-  const toolControls = new Set((metadata.tools ?? []).flatMap(tool => tool.panelIds.map(id => `plugin.${input.pluginId}.${id}`)));
+  const extensions = consoleExtensions(metadata);
+  const toolControls = new Set(extensions.flatMap(tool => tool.panelIds.map(id => `plugin.${input.pluginId}.${id}`)));
   const sections = pluginSettingsSections(controls.filter(control => !toolControls.has(control.id)), metadata.settings?.sections ?? legacy.flatMap(page =>
     (page.rendererOptions!.settingsSections as Array<{ title: string; controlIds: string[] }>).map(section => ({
       ...section, id: slug(section.title)
     })))).map(section => ({ ...section, controlIds: section.controlIds.filter(id => !toolControls.has(id)) })).filter(section => section.controlIds.length);
   const pages = metadata.pages.filter(page => !legacy.includes(page)).map(page => pluginPackagePageDescriptor(input.pluginId, page));
-  if (controls.length || metadata.tools?.length) pages.unshift({
+  if (controls.length || extensions.length) pages.unshift({
     id: `plugin.${input.pluginId}.settings`, title: input.pluginName, navLabel: input.pluginName,
     description: `Configure ${input.pluginName} for a Bot Profile.`,
     path: pluginSettingsPath(input.pluginId),
@@ -47,19 +53,25 @@ export function pluginPackageModuleManifest(input: {
     order: 100, navGroup: PLUGIN_NAV_GROUP, navSection: PLUGIN_NAV_SECTION,
     runtimeContext: 'single-required', mutation: 'durable'
   });
-  for (const tool of metadata.tools ?? []) {
+  for (const tool of extensions) {
+    const installationExtension = tool.targets.length === 1 && tool.targets[0] === 'installation'
+      && metadata.extensions?.some(extension => extension.id === tool.id) === true;
     const controlIds = tool.panelIds.map(id => `plugin.${input.pluginId}.${id}`);
     pages.push({
       id: `plugin.${input.pluginId}.tool.${tool.id}`, title: tool.label, navLabel: tool.label,
-      description: input.pluginName, path: pluginToolPath(input.pluginId, tool.id), navHidden: true,
-      apiPath: '/api/v1/operator-console/controls', renderer: 'pluginTool', order: 110,
-      rendererOptions: { pluginId: input.pluginId, toolId: tool.id, targets: tool.targets, controlIds,
-        ...(metadata.chatPanels ? { chatLocations: metadata.chatPanels.filter(slot => slot.toolId === tool.id &&
+      description: input.pluginName, path: pluginExtensionPath(input.pluginId, tool.id), navHidden: true,
+      routeAliases: [{ path: `/plugins/${encodeURIComponent(input.pluginId)}/tools/${encodeURIComponent(tool.id)}` }],
+      apiPath: installationExtension
+        ? `/api/v1/operator-console/plugins/${encodeURIComponent(input.pluginId)}/extensions/${encodeURIComponent(tool.id)}/controls`
+        : '/api/v1/operator-console/controls',
+      renderer: 'pluginExtension', order: 110,
+      rendererOptions: { pluginId: input.pluginId, extensionId: tool.id, toolId: tool.id, installationExtension, targets: tool.targets, controlIds,
+        ...(metadata.chatPanels ? { chatLocations: metadata.chatPanels.filter(slot => consoleExtensionId(slot) === tool.id &&
           !slot.availableOperation && !slot.inherit && !['member','poll','chat-menu'].includes(slot.placement))
           .map(slot => ({placement: slot.placement, title: slot.title, targets: slot.targets,
             controlIds: slot.panelIds.map(id => `plugin.${input.pluginId}.${id}`)})) } : {}),
-        queues: metadata.workQueues?.filter(queue => queue.toolId === tool.id) ?? [] },
-      runtimeContext: 'single-required', mutation: 'durable'
+        queues: metadata.workQueues?.filter(queue => consoleExtensionId(queue) === tool.id) ?? [] },
+      runtimeContext: installationExtension ? 'hidden' : 'single-required', mutation: 'durable'
     });
   }
   if (!pages.length) return null;
