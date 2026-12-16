@@ -1,4 +1,3 @@
-import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { Avatar, Button, Drawer, Popover, showKeyboardShortcuts } from '@m3/ui';
@@ -61,8 +60,10 @@ export function AccountMenu(props: {
   </div>;
   const menuName = 'Main Menu';
   if (props.mobileMenu) return <>
-    <Button type="text" className="account-menu-trigger" icon={<ActionIcon name="overflow" />} title={menuName}
-      aria-label={menuName} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} />
+    <Button type="text" className="account-menu-trigger" title={menuName}
+      aria-label={`${menuName} · ${name}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      {avatar}
+    </Button>
     <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto"
       forceRender destroyOnClose title={menuName}>{content}</Drawer>
   </>;

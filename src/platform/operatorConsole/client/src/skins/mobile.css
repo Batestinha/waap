@@ -107,7 +107,6 @@ html[data-skin], html[data-skin] body { background-color: var(--m-bg); }
   overflow-wrap: anywhere;
 }
 .operator-phone-actions, .operator-phone-actions .operator-page-actions { display: flex; align-items: center; gap: 0; }
-.operator-phone-actions:has(.page-overflow) .account-menu-trigger { display: none; }
 .operator-phone-app-bar .page-overflow {
   display: grid;
   place-items: center;
