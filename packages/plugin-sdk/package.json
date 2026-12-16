@@ -1,7 +1,7 @@
 {
-  "name": "@wabs/plugin-sdk",
+  "name": "@waaps/plugin-sdk",
   "version": "0.3.108",
-  "description": "Portable contracts and helpers for WABP plugins.",
+  "description": "Portable contracts and helpers for waap plugins.",
   "license": "MIT",
   "type": "commonjs",
   "main": "dist/index.js",

@@ -248,7 +248,7 @@ export function OperatorLayout(props: {
     navigate(hrefFor(page, reopen));
     setMobileNav(false);
   };
-  const navPages = machineRead ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs') : visiblePages;
+  const navPages = machineRead ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/waaps') : visiblePages;
   let activeSection = activePage;
   const ancestors = new Set<string>();
   while (activeSection?.navHidden && activeSection.navParentId && !ancestors.has(activeSection.id)) {

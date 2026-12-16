@@ -1,8 +1,9 @@
+import { platformName, platformExpansion } from '../../../brand';
 import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Button, Form, Input, Spin } from '@m3/ui';
 import { KeyRound, LogIn } from 'lucide-react';
 import { authCopy, autoSignIn, authenticationLocale, loginUrl, resetLoginAttempt, setAuthProductLabel } from '../api/browser-auth';
-import { WabpMark } from '../components/WabpMark';
+import { WaapMark } from '../components/WaapMark';
 import type { OperatorConsoleAuthDescriptor } from '../types';
 
 /**
@@ -34,8 +35,9 @@ export function LoginPage({ signedOut = false }: { signedOut?: boolean }): React
 function LoginShell({ children }: { children: ReactElement | ReactElement[] }): ReactElement {
   return <main className="login-screen">
     <section className="login-panel" aria-live="polite">
-      <span className="login-mark"><WabpMark size={44} /></span>
-      <h1>waap</h1>
+      <span className="login-mark"><WaapMark size={44} /></span>
+      <h1>{platformName}</h1>
+      <p>{platformExpansion[authenticationLocale()]}</p>
       {children}
     </section>
   </main>;

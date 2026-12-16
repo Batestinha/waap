@@ -2,13 +2,13 @@
  * How a scope is set up, said for an AI writing member news (Bot News' AI drafts, Core API 0.3.74).
  *
  * Release notes describe optional features as if every community had them. Live on 12-09, every Bot News draft for a
- * community whose archive site is a separate service announced the one-time /chatarchive sign-in links of WABP's own
+ * community whose archive site is a separate service announced the one-time /chatarchive sign-in links of waap's own
  * archive site, which that community does not use. Each fact here is one plain sentence about an optional core feature in
  * the scope, and says which changes do not reach the members when the feature is off or served by something else.
  * Plugins need no fact: release evidence only lists the plugins enabled in the scope.
  */
 export interface CommunitySetupSources {
-  /** Which archive website the installation has: WABP's own ('wabp'), a separate service ('separate'), or none. */
+  /** Which archive website the installation has: waap's own ('wabp'), a separate service ('separate'), or none. */
   archiveSite: 'wabp' | 'separate' | undefined;
   /** Whether the archive website serves this scope (members get browser links). */
   archiveWebsiteServes(scopeId: string): Promise<boolean>;
@@ -17,8 +17,8 @@ export interface CommunitySetupSources {
 }
 
 const ARCHIVE = {
-  native: "Archive website: WABP's own archive site serves this community; members send /chatarchive for a one-time sign-in link.",
-  separate: "Archive website: a separate archive site serves this community, not WABP's own archive site. Changes to WABP's own archive site (its pages, its one-time /chatarchive sign-in links, signing in there) do not reach these members.",
+  native: "Archive website: waap's own archive site serves this community; members send /chatarchive for a one-time sign-in link.",
+  separate: "Archive website: a separate archive site serves this community, not waap's own archive site. Changes to waap's own archive site (its pages, its one-time /chatarchive sign-in links, signing in there) do not reach these members.",
   none: 'Archive website: none serves this community. Changes to archive websites and their sign-in links do not reach these members; history and archive files sent in WhatsApp are separate and may still reach them.'
 };
 const ASSISTANT = {

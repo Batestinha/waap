@@ -36,7 +36,7 @@ describe('standalone lifecycle broker', () => {
     const { broker, run } = setup({
       '.env.bot-a': [
         'RUNTIME_BINDING_ID=bot-a', 'WHATSAPP_SESSION_ID=bot-a', 'WABP_BOT_NETWORK_ALIAS=wabp-bot-a',
-        'WABP_APPLICATION_IMAGE=evil/image:latest', 'COMPOSE_FILE=/etc/evil.yml', 'DOCKER_HOST=tcp://x',
+        'WAAP_APPLICATION_IMAGE=untrusted', 'WAAP_SHARED_VOLUME_PREFIX=untrusted', 'WABP_APPLICATION_IMAGE=evil/image:latest', 'COMPOSE_FILE=/etc/evil.yml', 'DOCKER_HOST=tcp://x',
         'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_HOST_FILE=/etc/shadow', 'WABP_SHARED_VOLUME_PREFIX=other', 'NODE_OPTIONS=--require /x'
       ].join('\n'),
       '.env.bot-b': 'RUNTIME_BINDING_ID=bot-b\n'

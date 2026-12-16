@@ -332,12 +332,12 @@ describe('operator-console central authorization boundary', () => {
     }), { status: 200, headers: { 'cache-control': 'no-store', 'content-type': 'application/json' } }));
     const page = (path: string) => ({ id: path, path, title: path, navLabel: path, apiPath: '/api/v1/permissions', renderer: 'permissions', order: 1 });
     const fixture = {
-      manifest: { generatedAt: '', product: { name: 'WABP', version: '1' }, frontend: { buildId: null, stale: false },
+      manifest: { generatedAt: '', product: { name: 'waap', version: '1' }, frontend: { buildId: null, stale: false },
         remote: { enabled: true, mode: 'private' }, modules: [
           { id: 'access', title: 'Access', description: '', navOrder: 1, permissions: ['operator_console.read', 'permission.inspect'],
             pages: [page('/bot/access'), page('/secret')], actions: [{ id: 'delete' }] },
           { id: 'plugins', title: 'Plugins', description: '', navOrder: 2, permissions: ['plugin.inspect', 'plugin.remove'],
-            pages: [page('/plugins/wabs')], actions: [{ id: 'remove' }] }
+            pages: [page('/plugins/waaps')], actions: [{ id: 'remove' }] }
         ] },
       runtimeContext: { bots: [{ runtimeBindingId: 'runtime-1', label: 'Bot', running: true,
         whatsAppAccountId: 'secret-account', envFile: '/private/env' }], counts: { total: 1, running: 1 } },
@@ -352,7 +352,7 @@ describe('operator-console central authorization boundary', () => {
     const manifest = await server.inject({ url: '/api/v1/operator-console/manifest', headers });
     expect(manifest.statusCode).toBe(200);
     expect(manifest.json().modules.flatMap((module: { pages: Array<{ path: string }> }) => module.pages.map((item) => item.path)))
-      .toEqual(['/bot/access', '/plugins/wabs']);
+      .toEqual(['/bot/access', '/plugins/waaps']);
     expect(manifest.json().modules.every((module: { actions: unknown[] }) => module.actions.length === 0)).toBe(true);
     const runtime = await server.inject({ url: '/api/v1/runtime-context', headers });
     expect(runtime.json().bots).toEqual([{ runtimeBindingId: 'runtime-1', label: 'Bot', running: true }]);
@@ -956,7 +956,7 @@ function testServer(
     operations: { machineReadRoles: vi.fn(async () => machineFixture?.roles),
       pluginStoreOverview: vi.fn(async () => machineFixture?.pluginStore) } as never,
     registry: {
-      manifest: vi.fn(() => machineFixture?.manifest ?? ({ product: { name: 'WABP' }, modules: [] })),
+      manifest: vi.fn(() => machineFixture?.manifest ?? ({ product: { name: 'waap' }, modules: [] })),
       registerRoutes: (server: { get: Function; post: Function }) => {
         server.get('/api/v1/test-calendar.ics', async () => 'calendar');
         server.post('/api/v1/test-mutation', async () => ({ ok: true }));

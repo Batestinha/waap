@@ -280,7 +280,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'chat.fixture.set',
     title: 'Mark a chat as a test group or production',
-    description: "The WABP fixture flag, for every bot alike: a test group (fixture) or production. Inherit drops the chat's own mark: it follows its community's main group, else the WhatsApp Web canary's groups, else production.",
+    description: "The waap fixture flag, for every bot alike: a test group (fixture) or production. Inherit drops the chat's own mark: it follows its community's main group, else the WhatsApp Web canary's groups, else production.",
     domain: 'groups',
     commands: [],
     mutation: 'durable',
@@ -1082,7 +1082,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
 
   ...([
     ['plugin.list', '/plugin list', 'Read plugin instances.'],
-    ['plugin.wabs', '/plugin wabs', 'Read WABS metadata.'],
+    ['plugin.wabs', '/plugin wabs', 'Read waaps metadata.'],
     ['plugin.status', '/plugin status', 'Read plugin status.'],
     ['plugin.explain', '/plugin explain', 'Explain plugin metadata and policy.']
   ] as const).map(([id, command, description]) => action({

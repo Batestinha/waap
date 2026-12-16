@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const release = 'v3.2.1';
-const image = 'ghcr.io/batestinha/wabp@sha256:' + 'a'.repeat(64);
+const image = 'ghcr.io/batestinha/waap@sha256:' + 'a'.repeat(64);
 const checksum = (data: string) => createHash('sha256').update(data).digest('hex');
 let folder: string, dir: string;
 const command = (name: string, body: string) =>
@@ -57,15 +57,22 @@ esac`);
     expect(first.stderr).toBe('');
     expect(first.status).toBe(0);
     expect(first.stdout).toContain('http://localhost:3100/login');
-    expect(readFileSync(join(dir, '.wabp-image.env'), 'utf8')).toBe(
-      'WABP_APPLICATION_IMAGE=' + image + '\nWABP_OPERATOR_CONSOLE_IMAGE=' + image + '\n');
+    expect(readFileSync(join(dir, '.waap-image.env'), 'utf8')).toBe(
+      'WAAP_APPLICATION_IMAGE=' + image + '\nWAAP_OPERATOR_CONSOLE_IMAGE=' + image + '\nWAAP_SHARED_VOLUME_PREFIX=waap\nWAAP_INTEGRATION_NETWORK=waap-integration\n');
     writeFileSync(join(dir, '.env'), 'WABP_TEST_SETTING=existing\n');
     expect(run().status).toBe(0);
     expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('WABP_TEST_SETTING=existing\n');
     const calls = readFileSync(join(folder, 'calls'), 'utf8');
     expect(calls).toContain('pull postgres redis searxng');
     expect(calls).toContain('up -d --wait --wait-timeout 240 --no-build --pull never postgres redis searxng operator-console lifecycle-broker');
-    expect(calls).toContain('--env-file .env --env-file .wabp-image.env');
+    expect(calls).toContain('--env-file .env --env-file .waap-image.env');
+  });
+  it('resumes the old project without allocating a second installation', () => {
+    mkdirSync(dir);
+    writeFileSync(join(dir, '.wabp-release'), release + '\n');
+    expect(run({ WAAP_INSTALL_DIR: dir }).status).toBe(0);
+    expect(readFileSync(join(folder, 'calls'), 'utf8')).toContain('-p whatsapp-bot-platform');
+    expect(existsSync(join(dir, '.waap-release'))).toBe(false);
   });
   it('rejects a changed release before invoking Docker', () => {
     writeFileSync(join(folder, 'docker-compose.yml'), 'tampered');
@@ -73,8 +80,8 @@ esac`);
     expect(existsSync(join(folder, 'calls'))).toBe(false);
   });
   it('leaves a foreign project and locally edited Compose file intact', () => {
-    expect(run({ FOREIGN_CONTAINER: 'independent' }).stderr).toContain('independently managed WABP');
-    expect(existsSync(join(dir, '.wabp-release'))).toBe(false);
+    expect(run({ FOREIGN_CONTAINER: 'independent' }).stderr).toContain('independently managed waap');
+    expect(existsSync(join(dir, '.waap-release'))).toBe(false);
     expect(run().status).toBe(0);
     writeFileSync(join(dir, 'docker-compose.yml'), '# local edit\n');
     expect(run().stderr).toContain('was modified');

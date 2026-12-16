@@ -1,39 +1,39 @@
 # Official plugins
 
-WABP's core manages accounts, groups, communities, scopes, permissions,
+waap's core manages accounts, groups, communities, scopes, permissions,
 conversations, jobs and the console. Community features come as plugins:
 
 - **Bundled:** AI Assistant (`official.nl-assistant`) ships inside the image,
   under `src/plugins/official/nl-assistant`.
 - **Everything else** lives in its own repository and is published in
-  [WABS](https://github.com/Batestinha/wabs). You install it from the
-  console (**WABS**), then enable and configure it under **Bots → Bot Profiles → Plugins**.
+  [waaps](https://github.com/Batestinha/waaps). You install it from the
+  console (**waaps**), then enable and configure it under **Bots → Bot Profiles → Plugins**.
 
-Opening WABS downloads only metadata. Installing or updating a plugin
+Opening waaps downloads only metadata. Installing or updating a plugin
 downloads its immutable release archive and checks its SHA-256 checksum first.
-WABS lists the versions and the core API range each release needs; see
-[WABS](wabs.md).
+waaps lists the versions and the core API range each release needs; see
+[waaps](wabs.md).
 
 ## The plugins
 
 | Plugin | ID | What it does |
 | --- | --- | --- |
-| [Address Book Sync](https://github.com/Batestinha/wabp-plugin-address-book-sync) | `official.address-book-sync` | Saves group members to the bot's WhatsApp contacts once it learns their names; retries pending contacts and repairs labels it saved before. |
-| [Archive Courier](https://github.com/Batestinha/wabp-plugin-archive-courier) | `official.archive-courier` | Privately sends readable group archives: automatically to newcomers, or on request to an eligible recipient. |
-| [Bot News](https://github.com/Batestinha/wabp-plugin-bot-news) | `official.bot-news` | News about the bot (new features, commands, rule changes), posted once in a community's updates group, which members join with `/updates`. |
-| [Calendar](https://github.com/Batestinha/wabp-plugin-calendar) | `official.calendar` | Publishes a community's event schedule to the calendar feed of the workspace connected to the bot account. |
-| [Chat Archive](https://github.com/Batestinha/wabp-plugin-chat-archive) | `official.chat-archive` | Decides who may read which retained chats on the archive website, and what `/chatarchive` offers. |
-| [Community Governor](https://github.com/Batestinha/wabp-plugin-community-governor) | `official.community-governor` | Makes a WhatsApp community work like one server: one policy for who is an admin, how people get in and who creates groups, carried out by Admin Assistant. Owns community inheritance. |
-| [Event Manager](https://github.com/Batestinha/wabp-plugin-event-manager) | `official.event-manager` | Creates and edits events, tracks attendance with polls, and manages event groups and announcements (`/event`). |
-| [Geocoder](https://github.com/Batestinha/wabp-plugin-geocoder) | `official.geocoder` | Service-only: turns place names into coordinates, time zones and map links for other plugins. |
-| [Admin Assistant](https://github.com/Batestinha/wabp-plugin-admin-assistant) | `official.admin-assistant` | Membership, join requests, group settings, subgroups, rules and moderation: reports, warnings, suspensions, expulsions, and protection against spam and raids (`/admin`). |
-| [Integration Manager](https://github.com/Batestinha/wabp-plugin-integration-manager) | `official.integration-manager` | Connects a bot account to an external workspace, such as a community's website: account registration and linking (`/register`), and requests, replies and notices for the enabled integrations (`/workspace`). |
-| [Onboarding](https://github.com/Batestinha/wabp-plugin-onboarding) | `official.onboarding` | Private welcomes with the group rules, a welcome gate and its welcome group, and the late welcome (`/onboarding`). |
-| [Piwigo Gallery](https://github.com/Batestinha/wabp-plugin-piwigo-gallery) | `official.piwigo-gallery` | Members upload photos and videos to Piwigo albums with `/gallery`. |
-| [Poll Assistant](https://github.com/Batestinha/wabp-plugin-poll-assistant) | `official.poll-assistant` | Polls for decisions, surveys and quantity totals, in the group or privately, with configured follow-up actions (`/poll`). |
-| [Sticker Thief](https://github.com/Batestinha/wabp-plugin-sticker-thief) | `official.sticker-thief` | Collects stickers shared in enabled groups or found in their archives; members request them or subscribe to digests (`/stickers`). |
-| [Sticky Member Tags](https://github.com/Batestinha/wabp-plugin-sticky-member-tags) | `official.sticky-member-tags` | Keeps the bot's own WhatsApp member tag the same across selected groups. |
-| [Weather](https://github.com/Batestinha/wabp-plugin-weather) | `official.weather` | Current weather and forecasts with `/weather`, including marine conditions and tides for coastal places. |
+| [Address Book Sync](https://github.com/Batestinha/waap-plugin-address-book-sync) | `official.address-book-sync` | Saves group members to the bot's WhatsApp contacts once it learns their names; retries pending contacts and repairs labels it saved before. |
+| [Archive Courier](https://github.com/Batestinha/waap-plugin-archive-courier) | `official.archive-courier` | Privately sends readable group archives: automatically to newcomers, or on request to an eligible recipient. |
+| [Bot News](https://github.com/Batestinha/waap-plugin-bot-news) | `official.bot-news` | News about the bot (new features, commands, rule changes), posted once in a community's updates group, which members join with `/updates`. |
+| [Calendar](https://github.com/Batestinha/waap-plugin-calendar) | `official.calendar` | Publishes a community's event schedule to the calendar feed of the workspace connected to the bot account. |
+| [Chat Archive](https://github.com/Batestinha/waap-plugin-chat-archive) | `official.chat-archive` | Decides who may read which retained chats on the archive website, and what `/chatarchive` offers. |
+| [Community Governor](https://github.com/Batestinha/waap-plugin-community-governor) | `official.community-governor` | Makes a WhatsApp community work like one server: one policy for who is an admin, how people get in and who creates groups, carried out by Admin Assistant. Owns community inheritance. |
+| [Event Manager](https://github.com/Batestinha/waap-plugin-event-manager) | `official.event-manager` | Creates and edits events, tracks attendance with polls, and manages event groups and announcements (`/event`). |
+| [Geocoder](https://github.com/Batestinha/waap-plugin-geocoder) | `official.geocoder` | Service-only: turns place names into coordinates, time zones and map links for other plugins. |
+| [Admin Assistant](https://github.com/Batestinha/waap-plugin-admin-assistant) | `official.admin-assistant` | Membership, join requests, group settings, subgroups, rules and moderation: reports, warnings, suspensions, expulsions, and protection against spam and raids (`/admin`). |
+| [Integration Manager](https://github.com/Batestinha/waap-plugin-integration-manager) | `official.integration-manager` | Connects a bot account to an external workspace, such as a community's website: account registration and linking (`/register`), and requests, replies and notices for the enabled integrations (`/workspace`). |
+| [Onboarding](https://github.com/Batestinha/waap-plugin-onboarding) | `official.onboarding` | Private welcomes with the group rules, a welcome gate and its welcome group, and the late welcome (`/onboarding`). |
+| [Piwigo Gallery](https://github.com/Batestinha/waap-plugin-piwigo-gallery) | `official.piwigo-gallery` | Members upload photos and videos to Piwigo albums with `/gallery`. |
+| [Poll Assistant](https://github.com/Batestinha/waap-plugin-poll-assistant) | `official.poll-assistant` | Polls for decisions, surveys and quantity totals, in the group or privately, with configured follow-up actions (`/poll`). |
+| [Sticker Thief](https://github.com/Batestinha/waap-plugin-sticker-thief) | `official.sticker-thief` | Collects stickers shared in enabled groups or found in their archives; members request them or subscribe to digests (`/stickers`). |
+| [Sticky Member Tags](https://github.com/Batestinha/waap-plugin-sticky-member-tags) | `official.sticky-member-tags` | Keeps the bot's own WhatsApp member tag the same across selected groups. |
+| [Weather](https://github.com/Batestinha/waap-plugin-weather) | `official.weather` | Current weather and forecasts with `/weather`, including marine conditions and tides for coastal places. |
 
 Each plugin's repository is named `wabp-plugin-` plus the plugin ID without
 `official.`. GitHub redirects the former repository names; never create a new
@@ -43,7 +43,7 @@ member-subscription services, which must start with the plugin ID.
 
 ### Superseded plugins
 
-WABS still lists these so existing installations can migrate. Each entry names
+waaps still lists these so existing installations can migrate. Each entry names
 its successor in `supersededBy`; don't install them in new setups.
 
 | Plugin | ID | Replaced by |
@@ -110,7 +110,7 @@ through each plugin's `*.subscriptions.v1` service.
 
 ## What the host owns
 
-Plugins use the host only through the versioned `@wabs/plugin-sdk`
+Plugins use the host only through the versioned `@waaps/plugin-sdk`
 (`packages/plugin-sdk`), and each package declares the core API range it needs
 (`coreApiRange` in `wa-plugin.json`). The host owns:
 
@@ -132,7 +132,7 @@ time zone; existing UTC deadlines and stored event time zones stay as they were.
 
 ## Migration and tests
 
-Installations from before WABS adopted the published packages in place. Plugin
+Installations from before waaps adopted the published packages in place. Plugin
 IDs, scope settings, enablement, plugin databases and queued work were kept.
 The previous plugin reference, describing the earlier in-image model and the
 retired plugins, is kept with the maintainers' release records.
@@ -148,7 +148,7 @@ Bot News drafts from the deployed core and the plugin versions enabled in the se
 
 The runtime looks for a component's journal in this order:
 
-1. The release operator's snapshot for the exact version, `docs/edition-sources/<component>.json` in the image (`WABP.json` for the core, matched by revision).
+1. The release operator's snapshot for the exact version, `docs/edition-sources/<component>.json` in the image (`waap.json` for the core, matched by revision).
 2. The `edition-releases.json` an official plugin archive carries beside its manifest.
 3. The installed archive's public release tag.
 

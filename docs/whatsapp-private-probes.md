@@ -1,9 +1,9 @@
 # WhatsApp Private Probes Compatibility Matrix
 
-The live monitor checks no private WhatsApp Web operation. Bots stopped running WhatsApp Web on 12-06, and WABP runs on whatsmeow only: every transport operation runs on whatsmeow, including group-history eligibility (`group.historyBundle.check`). The table still records the probes, which the console viewer can run and which `npm run probes:check` re-tests. Direct calls into WhatsApp Web internals belong under `src/platform/transport/privateProbes/`.
+The live monitor checks no private WhatsApp Web operation. Bots stopped running WhatsApp Web on 12-06, and waap runs on whatsmeow only: every transport operation runs on whatsmeow, including group-history eligibility (`group.historyBundle.check`). The table still records the probes, which the console viewer can run and which `npm run probes:check` re-tests. Direct calls into WhatsApp Web internals belong under `src/platform/transport/privateProbes/`.
 Community group link and unlink are not private probes: they are stable whatsmeow operations and must not route through WhatsApp Web.
 
-WABP has used whatsapp-web.js 1.34.8 since 2026-11-26. The "Last confirmed" columns below record the last manual confirmation, which predates that update; the status checks re-test each probe against the running build.
+waap has used whatsapp-web.js 1.34.8 since 2026-11-26. The "Last confirmed" columns below record the last manual confirmation, which predates that update; the status checks re-test each probe against the running build.
 
 Run read-only status checks with:
 

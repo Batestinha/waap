@@ -1,4 +1,4 @@
-# WABP coordinated backup and restore rehearsal
+# waap coordinated backup and restore rehearsal
 
 ## Ordinary backups
 
@@ -24,7 +24,7 @@ It keeps the newest 14 archives (`BACKUP_RETENTION_COUNT`).
 uses a unique `wabp-restore-rehearsal-*` Compose project, publishes no host
 ports, never loads the repository `.env`, and never mounts production state.
 It creates fixture state, quiesces its application writers, creates one normal
-WABP backup, verifies the archive, destroys the source volumes, restores into
+waap backup, verifies the archive, destroys the source volumes, restores into
 new empty volumes, verifies the restored behavior, and removes only resources
 carrying the exact rehearsal project label.
 
@@ -45,8 +45,8 @@ or makes fixture material world-readable.
 
 | Authority | Owner and archive member | Restore proof |
 | --- | --- | --- |
-| WABP PostgreSQL | Prisma `public` schema and the actual installed non-system extension set in `platform.pgdump` | Exact extension set, successful migration ledger, canonical Topomare subject binding, account/session/runtime binding, and canonical message receipt |
-| whatsmeow SQL | Separate `whatsmeow` schema in `whatsmeow.pgdump` | Device cryptographic bytes, schema version, session bytes, and WABP durable idempotency receipt |
+| waap PostgreSQL | Prisma `public` schema and the actual installed non-system extension set in `platform.pgdump` | Exact extension set, successful migration ledger, canonical Topomare subject binding, account/session/runtime binding, and canonical message receipt |
+| whatsmeow SQL | Separate `whatsmeow` schema in `whatsmeow.pgdump` | Device cryptographic bytes, schema version, session bytes, and waap durable idempotency receipt |
 | Redis | RDB snapshot in `databases/redis/dump.rdb` | Exact string, hash, sorted-set, cooldown, and key count |
 | Gallery plugin state | Account-scoped `official.piwigo-gallery/gallery.sqlite` made with `VACUUM INTO` | SQLite integrity/foreign-key checks, exact migrations through operator schema 011, canonical subject binding, and immutable v4 upload key |
 | Runtime files | `wwebjs_auth`, authoritative media, and plugin-installation trees under `paths/app/data` | Size, mode, and SHA-256 of representative auth, media, and plugin files |
@@ -58,10 +58,10 @@ database files, retired Tailscale state, and the backup-output volume are not
 filesystem authorities and are rejected from the official include set. Plugin
 SQLite databases are captured separately with `VACUUM INTO`, not copied while
 live. Piwigo's mounted service-OAuth and calendar-publication secret
-files are owned outside WABP and are intentionally not copied into this
+files are owned outside waap and are intentionally not copied into this
 archive. A production restore must recover those exact files from the Piwigo
-secret/config backup before starting WABP. Managed PostgreSQL or Redis must use
-their provider-native snapshot when WABP cannot export the corresponding
+secret/config backup before starting waap. Managed PostgreSQL or Redis must use
+their provider-native snapshot when waap cannot export the corresponding
 authority.
 
 ## Run the disposable gate
@@ -271,7 +271,7 @@ sudo systemctl start topomare-wabp-coordinated-backup@cutover-20260908.service
 The unit conflicts with the lifecycle-broker socket, takes the same filesystem
 lock as every broker action, validates every runtime descriptor against the
 signed release, stops each account runtime plus the core bot, worker, and
-console, and inspects every running container that consumes a canonical WABP
+console, and inspects every running container that consumes a canonical waap
 volume. Capture proceeds only when the sole remaining consumers are the exact
 healthy PostgreSQL and Redis services. The one-shot backup service mounts
 authoritative trees read-only, writes only to the backup volume, verifies the
@@ -313,7 +313,7 @@ the complete epoch rather than accepting a partial archive.
 Retain the archive and sidecar together with the rendered deployment config,
 Git commit, exact application/PostgreSQL/Redis image digests, Piwigo external
 secret/config backup reference, and the coordinated identity-cutover receipts.
-On rollback, stop every writer again and restore the application image, WABP
+On rollback, stop every writer again and restore the application image, waap
 PostgreSQL, whatsmeow schema, Redis, every plugin SQLite file, runtime/auth
 trees, broker runtime configuration, and external Piwigo configuration from the same capture
 epoch. Restore only into empty targets, run `prisma migrate deploy`, then verify

@@ -8,7 +8,7 @@ import '@topomare/archive-ui/styles.css';
 import './member.css';
 
 /**
- * WABP's own member archive site. Members sign in with a one-time link the bot sends them (or with an OpenID
+ * waap's own member archive site. Members sign in with a one-time link the bot sends them (or with an OpenID
  * Connect account they connected); the server forwards each read to their bot, which decides what they see.
  */
 

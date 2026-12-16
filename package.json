@@ -1,7 +1,7 @@
 {
-  "name": "whatsapp-bot-platform",
+  "name": "waap",
   "version": "0.1.6",
-  "description": "A TypeScript WhatsApp bot hosting platform with an admin bot, scoped governance, runtime jobs, and optional plugins.",
+  "description": "Platform for WhatsApp Automation",
   "private": true,
   "license": "MIT",
   "engines": {

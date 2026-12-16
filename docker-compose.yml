@@ -3,7 +3,7 @@ name: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
 x-wa-bot-app: &wa-bot-app
   build:
     context: .
-  image: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
+  image: ${WAAP_APPLICATION_IMAGE:-${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}}
   security_opt:
     - label=disable
   environment: &wa-bot-environment
@@ -14,8 +14,8 @@ x-wa-bot-app: &wa-bot-app
     WABP_RELEASE_MODE: ${WABP_RELEASE_MODE:-}
     WABP_RELEASE_SOURCE_COMMIT: ${WABP_RELEASE_SOURCE_COMMIT:-}
     WABP_RELEASE_IMAGE_MANIFEST_SHA256: ${WABP_RELEASE_IMAGE_MANIFEST_SHA256:-}
-    WABP_APPLICATION_IMAGE: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
-    WABP_OPERATOR_CONSOLE_IMAGE: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
+    WABP_APPLICATION_IMAGE: ${WAAP_APPLICATION_IMAGE:-${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}}
+    WABP_OPERATOR_CONSOLE_IMAGE: ${WAAP_OPERATOR_CONSOLE_IMAGE:-${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}}
     DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
     REDIS_URL: "${REDIS_URL:-redis://${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}:6379}"
     WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-}
@@ -55,16 +55,16 @@ x-wa-bot-app: &wa-bot-app
     SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
     # Without a configured key the console creates one here on first start.
     SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
-    WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}}
+    WAAPS_INDEX_URL: ${WAAPS_INDEX_URL:-${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/waaps/index.json}}}
     MEDIA_STORAGE_DIR: ${MEDIA_STORAGE_DIR:-/app/data/media-storage}
     PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
-    WABS_DISABLED: ${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}
+    WAAPS_DISABLED: ${WAAPS_DISABLED:-${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}}
     PLUGIN_SOURCE_INDEX_PATHS: ${PLUGIN_SOURCE_INDEX_PATHS:-${PLUGIN_REGISTRY_INDEX_PATHS:-}}
     PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
-    WABP_DEFAULT_SEARXNG_URL: ${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}
+    WABP_DEFAULT_SEARXNG_URL: ${WAAP_DEFAULT_SEARXNG_URL-${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}}
     LOG_LEVEL: ${LOG_LEVEL:-info}
     # WABP's own member archive site (optional): its public origin. Bots then send members one-time sign-in links.
-    WABP_ARCHIVE_PUBLIC_URL: ${WABP_ARCHIVE_PUBLIC_URL:-}
+    WABP_ARCHIVE_PUBLIC_URL: ${WAAP_ARCHIVE_PUBLIC_URL:-${WABP_ARCHIVE_PUBLIC_URL:-}}
   depends_on:
     postgres:
       condition: service_healthy
@@ -228,7 +228,7 @@ services:
       start_interval: 5s
 
   whatsapp-web-runtime:
-    image: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
+    image: ${WAAP_OPERATOR_CONSOLE_IMAGE:-${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}}
     # Chromium records hostname and PID in each persistent profile's SingletonLock.
     hostname: wabp-whatsapp-web-runtime
     profiles: ["whatsapp-web-runtime"]
@@ -261,7 +261,7 @@ services:
 
   operator-console:
     <<: *wa-bot-app
-    image: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
+    image: ${WAAP_OPERATOR_CONSOLE_IMAGE:-${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}}
     user: root
     security_opt:
       - label=disable
@@ -292,8 +292,8 @@ services:
       WABP_RELEASE_MODE: ${WABP_RELEASE_MODE:-}
       WABP_RELEASE_SOURCE_COMMIT: ${WABP_RELEASE_SOURCE_COMMIT:-}
       WABP_RELEASE_IMAGE_MANIFEST_SHA256: ${WABP_RELEASE_IMAGE_MANIFEST_SHA256:-}
-      WABP_APPLICATION_IMAGE: ${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}
-      WABP_OPERATOR_CONSOLE_IMAGE: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
+      WABP_APPLICATION_IMAGE: ${WAAP_APPLICATION_IMAGE:-${WABP_APPLICATION_IMAGE:-whatsapp-bot-platform:local}}
+      WABP_OPERATOR_CONSOLE_IMAGE: ${WAAP_OPERATOR_CONSOLE_IMAGE:-${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}}
       DATABASE_URL: "${DATABASE_URL:-postgresql://wa_bot:wa_bot@${WABP_POSTGRES_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-postgres}:5432/wa_bot?schema=public}"
       REDIS_URL: "${REDIS_URL:-redis://${WABP_REDIS_NETWORK_ALIAS:-wabp-${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}-redis}:6379}"
       WHATSAPP_SESSION_ID: ${WHATSAPP_SESSION_ID:-}
@@ -332,14 +332,14 @@ services:
       BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-/app/data/instance/bot-admin-token}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
       SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
-      WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}}
+      WAAPS_INDEX_URL: ${WAAPS_INDEX_URL:-${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/waaps/index.json}}}
       PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
-      WABS_DISABLED: ${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}
+      WAAPS_DISABLED: ${WAAPS_DISABLED:-${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}}
       PLUGIN_SOURCE_INDEX_PATHS: ${PLUGIN_SOURCE_INDEX_PATHS:-${PLUGIN_REGISTRY_INDEX_PATHS:-}}
       PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      WABP_ARCHIVE_PUBLIC_URL: ${WABP_ARCHIVE_PUBLIC_URL:-}
-      WABP_DEFAULT_SEARXNG_URL: ${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}
+      WABP_ARCHIVE_PUBLIC_URL: ${WAAP_ARCHIVE_PUBLIC_URL:-${WABP_ARCHIVE_PUBLIC_URL:-}}
+      WABP_DEFAULT_SEARXNG_URL: ${WAAP_DEFAULT_SEARXNG_URL-${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}}
       WABP_ARCHIVE_PORT: ${WABP_ARCHIVE_PORT:-3101}
       OPERATOR_CONSOLE_HOST: ${OPERATOR_CONSOLE_HOST:-0.0.0.0}
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
@@ -353,7 +353,7 @@ services:
       WABP_LIFECYCLE_BROKER_SOCKET: ${WABP_LIFECYCLE_BROKER_SOCKET:-/run/wabp-lifecycle/lifecycle.sock}
       WABP_RUNTIME_CONFIG_ROOT: ${WABP_RUNTIME_CONFIG_ROOT:-/runtime-bindings}
       WABP_ACCOUNT_ENV_TEMPLATE: ${WABP_ACCOUNT_ENV_TEMPLATE:-.env.example}
-      WABP_CONSOLE_PUBLIC_ORIGINS: ${WABP_CONSOLE_PUBLIC_ORIGINS:-}
+      WABP_CONSOLE_PUBLIC_ORIGINS: ${WAAP_CONSOLE_PUBLIC_ORIGINS:-${WABP_CONSOLE_PUBLIC_ORIGINS:-}}
       # WABP_CONSOLE_AUTH_PROVIDER=oidc: sign in through any OpenID Connect provider.
       # Register <origin>/api/v1/auth/callback there; at least one allow list is required.
       WABP_OIDC_ISSUER: ${WABP_OIDC_ISSUER:-}
@@ -403,7 +403,7 @@ services:
   # It accepts nothing but those three actions for a bot whose env file the
   # console wrote, and runs fixed Compose commands; it has no network.
   lifecycle-broker:
-    image: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
+    image: ${WAAP_OPERATOR_CONSOLE_IMAGE:-${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}}
     user: root
     command: ["node", "dist/src/platform/operatorConsole/standaloneLifecycleBroker.js"]
     network_mode: none
@@ -411,8 +411,8 @@ services:
       - label=disable
     environment:
       <<: *wa-bot-environment
-      WABP_INTEGRATION_NETWORK: ${WABP_INTEGRATION_NETWORK:-wabp-integration}
-      WABP_SHARED_VOLUME_PREFIX: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}
+      WABP_INTEGRATION_NETWORK: ${WAAP_INTEGRATION_NETWORK:-${WABP_INTEGRATION_NETWORK:-wabp-integration}}
+      WABP_SHARED_VOLUME_PREFIX: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}
       WABP_LIFECYCLE_BROKER_SOCKET: /run/wabp-lifecycle/lifecycle.sock
       WABP_RUNTIME_CONFIG_ROOT: /runtime-bindings
       # Optional extra Compose file for every bot (absolute path inside this
@@ -473,7 +473,7 @@ volumes:
       device: tmpfs
       o: "size=1m,mode=0700,nosuid,nodev,noexec"
   instance-data:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_instance-data
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_instance-data
   whatsapp-web-ipc:
     driver: local
     driver_opts:
@@ -498,30 +498,30 @@ volumes:
       device: tmpfs
       o: "size=1m,uid=62015,gid=62003,mode=0750,nosuid,nodev,noexec"
   postgres-data:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_postgres-data
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_postgres-data
   redis-data:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_redis-data
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_redis-data
   whatsapp-auth:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_whatsapp-auth
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_whatsapp-auth
   operator-console-whatsapp-web:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_operator-console-whatsapp-web
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_operator-console-whatsapp-web
   media-storage:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_media-storage
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_media-storage
   plugin-installations:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_plugin-installations
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_plugin-installations
   plugin-databases:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_plugin-databases
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_plugin-databases
   app-logs:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_app-logs
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_app-logs
   app-tmp:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_app-tmp
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_app-tmp
   backups:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_backups
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_backups
   runtime-config:
-    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_runtime-config
+    name: ${WAAP_SHARED_VOLUME_PREFIX:-${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}}_runtime-config
 
 networks:
   # Shared with the per-account bot projects (docker-compose.external-infra.yml
   # joins it as an external network) so their bots reach postgres and redis.
   wabp-integration:
-    name: ${WABP_INTEGRATION_NETWORK:-wabp-integration}
+    name: ${WAAP_INTEGRATION_NETWORK:-${WABP_INTEGRATION_NETWORK:-wabp-integration}}

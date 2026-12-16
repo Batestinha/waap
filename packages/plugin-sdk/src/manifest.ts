@@ -136,7 +136,7 @@ export function pluginRelationshipProblem(
   return undefined;
 }
 
-/** Who wrote a plugin. WABP shows it next to the plugin's title wherever plugins are listed. */
+/** Who wrote a plugin. waap shows it next to the plugin's title wherever plugins are listed. */
 export interface PluginAuthor {
   name: string;
   /** Optional https:// page for the author, such as a profile or homepage. */
@@ -355,7 +355,7 @@ export interface PluginManifest {
   queuePriority?: PluginQueuePriorityDeclaration | undefined;
   pluginId: string;
   /**
-   * The plugin's title, such as "Community Events". Plugins bundled into WABP
+   * The plugin's title, such as "Community Events". Plugins bundled into waap
    * must declare it with author. Packaged plugins declare both in wa-plugin.json;
    * when they repeat them here, the two must match.
    */

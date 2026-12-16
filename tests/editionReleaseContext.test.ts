@@ -44,7 +44,7 @@ describe('edition release evidence', () => {
   });
 
   it('keeps the previous checkpoint when the exact deployed head cannot be read', async () => {
-    const result = await componentEvidence({ name: 'WABP', version: 'short', repo: 'Batestinha/wabp', ref: c },
+    const result = await componentEvidence({ name: 'WABP', version: 'short', repo: 'Batestinha/waap', ref: c },
       { ...before, revision: a }, async () => { throw new Error('unavailable'); });
     expect(result).toMatchObject({ unavailable: true, notes: '', checkpoint: { ...before, revision: a } });
   });

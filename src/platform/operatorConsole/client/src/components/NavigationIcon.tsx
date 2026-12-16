@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Activity, Bot, Code2, Database, Home, MonitorSmartphone, Package, Server, MessageCircle, Settings, Store, Users } from 'lucide-react';
 import type { OperatorConsoleNavIcon } from '../types';
-import { WhatsAppIcon } from './WabpMark';
+import { WhatsAppIcon } from './WaapMark';
 import { AccountQrIcon, TransportProvidersIcon, WhatsAppQrIcon } from './AccountConnectionIcons';
 import { isSkinIconName, SkinIcon } from './SkinIcon';
 

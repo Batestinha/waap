@@ -97,7 +97,7 @@ export interface PluginServiceCaller {
   call<Output = unknown>(input: PluginServiceCallInput): Promise<Output>;
 }
 
-const NOT_INVOKED = Symbol.for('@wabs/plugin-sdk/service-not-invoked/v1');
+const NOT_INVOKED = Symbol.for('@waaps/plugin-sdk/service-not-invoked/v1');
 
 /** A service call failed before the provider handler was entered. */
 export class PluginServiceNotInvokedError extends Error {

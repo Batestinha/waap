@@ -1,7 +1,7 @@
 /**
  * structured-list.v1 (Core API 0.3.52): a plugin-described editor for a configuration value that is a list of
  * objects (event profiles, calendars, ...). The plugin's `layout` endpoint (a declared read operation) returns the
- * layout; WABP's generic.structured-list.v1 builder edits the list with it and saves the whole value through the
+ * layout; waap's generic.structured-list.v1 builder edits the list with it and saves the whole value through the
  * ordinary configuration save, which validates it against the plugin's schema. Paths are dot paths inside an item.
  *
  * structured-list.v2 (Core API 0.3.75, 12-09): the same builder with a richer vocabulary, so a plugin can lay out its

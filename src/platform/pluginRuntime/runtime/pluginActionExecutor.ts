@@ -1183,7 +1183,7 @@ export class PluginActionExecutor {
         return {};
       case 'member.setStanding':
       case 'member.clearStanding':
-        // WABP keeps no moderation state: the moderating plugin keeps its own cases and publishes them
+        // waap keeps no moderation state: the moderating plugin keeps its own cases and publishes them
         // to other plugins itself (Group Administration 1.5.0 and later).
         throw new Error('Member standings are retired; the plugin that moderates keeps its own cases.');
       case 'access.restrict': {

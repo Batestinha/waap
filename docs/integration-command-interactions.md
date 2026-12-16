@@ -20,7 +20,7 @@ The remote workflow routes every action itself:
 
 Its prompts already go to the requester's private chat, with only the requester voting.
 
-Declaring a WABP `interactionPolicy` on these commands today would silently change remote
+Declaring a waap `interactionPolicy` on these commands today would silently change remote
 behaviour:
 - Inside a declared conversation, the host strips every private-to-group fallback, which
   overrides an `actor_private` route whose `fallback` the remote chose.
@@ -44,11 +44,11 @@ WorkspaceConnectorCommandAliasV2Schema = z.object({
 }).strict();
 ```
 
-The field sits on the alias, not the capability: WABP enforces policies per command
+The field sits on the alias, not the capability: waap enforces policies per command
 registration, and one capability can be exposed under several aliases.
 
 The contract states what a declared alias means:
-1. **The host owns the private handoff.** A group invocation gets WABP's notice before the
+1. **The host owns the private handoff.** A group invocation gets waap's notice before the
    first private delivery. `actor_private` routes in that invocation must use
    `fallback: "none"`. The connector rejects a declared alias's response that routes
    `actor_private` with another fallback (`workspaceConnectorInteractionIssues`).

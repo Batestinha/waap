@@ -13,7 +13,7 @@ const request = {
   expectedReleaseDigest: digest
 };
 
-describe('WABP lifecycle broker client', () => {
+describe('waap lifecycle broker client', () => {
   it('requires the canonical socket and exact coordinated release digest', () => {
     expect(() => new UnixLifecycleBrokerClient('/tmp/docker.sock', digest)).toThrow('must be /run/topomare/wabp/lifecycle.sock');
     expect(() => new UnixLifecycleBrokerClient('/run/topomare/wabp/lifecycle.sock', 'latest')).toThrow('release digest is invalid');

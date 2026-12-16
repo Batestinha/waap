@@ -254,7 +254,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       stopBot: vi.fn(async () => undefined)
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
-    const refused = /Unsupported WhatsApp connection: (baileys|wppconnect)\. WABP links one WhatsApp connection per account, through whatsmeow\./;
+    const refused = /Unsupported WhatsApp connection: (baileys|wppconnect)\. waap links one WhatsApp connection per account, through whatsmeow\./;
 
     await expect(service.startSessionLink('session-a', { providerId: 'baileys', whatsAppAccountId: 'account-a' })).rejects.toThrow(refused);
     // A request from an older console that still names a primary-provider choice.

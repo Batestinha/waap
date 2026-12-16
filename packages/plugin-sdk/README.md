@@ -1,9 +1,9 @@
-# WABS plugin SDK
+# waaps plugin SDK
 
-`@wabs/plugin-sdk` is the only way a WABP plugin reaches its host. It holds the
+`@waaps/plugin-sdk` is the only way a waap plugin reaches its host. It holds the
 plugin contracts, types and pure helpers; runtime services, account ownership
-and persistence stay in WABP and are passed to plugins through their contexts.
-The SDK never imports WABP's source, production configuration or other plugins.
+and persistence stay in waap and are passed to plugins through their contexts.
+The SDK never imports waap's source, production configuration or other plugins.
 
 - **Version:** SDK 0.3.101, for **Core API 0.3.90** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
@@ -16,7 +16,7 @@ The SDK never imports WABP's source, production configuration or other plugins.
   [the console's plugin vocabulary](../../docs/operator-console-control-catalog.md#plugin-console-vocabulary).
 
 Import from the module subpaths, for example
-`import type { ConsoleView } from '@wabs/plugin-sdk/console-view'`:
+`import type { ConsoleView } from '@waaps/plugin-sdk/console-view'`:
 
 A console view select can declare a `lookup` for a read endpoint. The console sends its search text, page cursor and selected dependency values. The endpoint returns labelled options and a cursor when more results are available.
 
@@ -30,7 +30,7 @@ A console view select can declare a `lookup` for a read endpoint. The console se
 - **Archive:** `chat-archive`, `archive-policy`.
 - **Services and integrations:** `services`, `hooks`, `client-credentials`.
 
-Core API 0.3.81 moves group participant identity evidence (`participant-evidence`) to version 2: `providerTargets: { baileys, whatsmeow }` becomes `targets: { phoneNumberJid, storageJid }`, named by use. `phoneNumberJid` is how a group create, add or link names the person; `storageJid` is the address WhatsApp stores them under (their LID when known, else the phone number). WABP has had only the whatsmeow connection since 2026-12-09. The host builds evidence fresh for every operation and never stores it; a creator binding's `evidenceDigest` that a plugin kept from before stays a valid opaque reference. `GroupMetadataSnapshot.source` no longer lists `baileys.groupMetadata`.
+Core API 0.3.81 moves group participant identity evidence (`participant-evidence`) to version 2: `providerTargets: { baileys, whatsmeow }` becomes `targets: { phoneNumberJid, storageJid }`, named by use. `phoneNumberJid` is how a group create, add or link names the person; `storageJid` is the address WhatsApp stores them under (their LID when known, else the phone number). waap has had only the whatsmeow connection since 2026-12-09. The host builds evidence fresh for every operation and never stores it; a creator binding's `evidenceDigest` that a plugin kept from before stays a valid opaque reference. `GroupMetadataSnapshot.source` no longer lists `baileys.groupMetadata`.
 
 `member-standing` describes the host standings of Core API 0.3.24, now retired:
 the host no longer keeps them, and a moderation plugin publishes its own
@@ -41,7 +41,7 @@ The sections below describe the contracts in the order they were added.
 
 ## AI tasks (core API 0.3.57)
 
-Declare each model-backed feature in `aiTasks` in the runtime manifest and `wa-plugin.json`. Copy the same declarations into the WABS release entry. The description key belongs in the plugin's message catalog. Each declaration specifies the lowest usable tier and whether the feature can run without AI.
+Declare each model-backed feature in `aiTasks` in the runtime manifest and `wa-plugin.json`. Copy the same declarations into the waaps release entry. The description key belongs in the plugin's message catalog. Each declaration specifies the lowest usable tier and whether the feature can run without AI.
 
 ```ts
 const aiTasks = [{
@@ -57,17 +57,17 @@ if (result?.kind === 'text') return result.text;
 return t('official.event-manager.translate.unavailable');
 ```
 
-Use `text` for a prompt and optional instructions, `structured` for a prompt with a JSON Schema, and `translation` for text and a language pair. Structured success returns a validated `value`. All three accept an abort signal. An unavailable result names the reason. A required feature reports unavailability, and an optional feature can continue using its fallback. WABP binds the invocation's scope and plugin identity, selects the model and records usage.
+Use `text` for a prompt and optional instructions, `structured` for a prompt with a JSON Schema, and `translation` for text and a language pair. Structured success returns a validated `value`. All three accept an abort signal. An unavailable result names the reason. A required feature reports unavailability, and an optional feature can continue using its fallback. waap binds the invocation's scope and plugin identity, selects the model and records usage.
 
 Core API 0.3.60 adds optional task-level `reasoning.minimum` and `reasoning.preferred`. Both accept `low`, `medium` or `high`. For example, `tier: "balanced", reasoning: { minimum: "medium", preferred: "high" }` allows a qualified Balanced/Medium configuration. An unmet minimum yields an unavailable result. Omit reasoning for automatic selection. Publish the same declaration in all three manifests with a core range starting at 0.3.60 or later.
 
 ## Plugin relationships
 
-Declare `dependencies` and `integrations` in both the runtime manifest and `wa-plugin.json`. Use an empty array when there are no entries. Each dependency names a `pluginId` and `versionRange` that WABP must resolve before the plugin can run. Each integration also includes a `description` of up to 280 characters describing the feature it enables. WABP shows these peers under **Supports**. A plugin must handle an integration being unavailable, including when the peer is disabled in the active scope. The registry version copies both arrays from the package. Use core API `^0.3.31` or a later compatible range so the host retains those declarations on installation.
+Declare `dependencies` and `integrations` in both the runtime manifest and `wa-plugin.json`. Use an empty array when there are no entries. Each dependency names a `pluginId` and `versionRange` that waap must resolve before the plugin can run. Each integration also includes a `description` of up to 280 characters describing the feature it enables. waap shows these peers under **Supports**. A plugin must handle an integration being unavailable, including when the peer is disabled in the active scope. The registry version copies both arrays from the package. Use core API `^0.3.31` or a later compatible range so the host retains those declarations on installation.
 
-The SDK supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
+The SDK supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in waap and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
 
-Console providers declare `consoleOperations` in signed package metadata and register their handlers through `registerConsoleOperations`. `PluginConsoleContext` fixes the account, runtime and owning plugin for each invocation. It supplies owned configuration reads, updates and compare-and-set, declared databases, account group lookup, scope clocks, audit and declared runtime actions. Read operations open SQLite in native read-only mode; resource-token routes cannot acquire operator or mutation authority. The provider validates its resource token and payload. WABP loads the installed provider and manager from the same catalog snapshot and keeps database resources open until the operation settles. Plugins using this interface require core API `^0.3.4` or a later compatible range.
+Console providers declare `consoleOperations` in signed package metadata and register their handlers through `registerConsoleOperations`. `PluginConsoleContext` fixes the account, runtime and owning plugin for each invocation. It supplies owned configuration reads, updates and compare-and-set, declared databases, account group lookup, scope clocks, audit and declared runtime actions. Read operations open SQLite in native read-only mode; resource-token routes cannot acquire operator or mutation authority. The provider validates its resource token and payload. waap loads the installed provider and manager from the same catalog snapshot and keeps database resources open until the operation settles. Plugins using this interface require core API `^0.3.4` or a later compatible range.
 
 Core API `^0.3.5` adds account-checked scope ancestry, descendant lookup and console archive capabilities. The host rechecks chat coverage on every export and fixes the authenticated actor and maximum document size. Archive capture can add the selected scope while preserving existing coverage, privacy and retention settings. `configuration.scopeEnabledOperationId` names an owned, declared operator mutation to run after scope enablement; its output is returned as `scopeEnabledResult`. Providers decide whether their saved settings call for preparation. Resource-token routes cannot use archive capabilities.
 
@@ -79,11 +79,11 @@ Durable plugins receive database and workflow interfaces through `DurablePluginC
 
 Integration plugins use host-provided configuration, media storage and job scheduling. OAuth client-credentials helpers operate only on explicitly supplied connection settings. Shared scope clocks and resource timezones are injected through `clockFor`; a plugin's `scopeClock.timezoneConfigPaths` declares derived defaults, while event-specific timezone snapshots remain resource data.
 
-Stateful commands receive `StatefulPluginCommandContext`, with plugin-owned storage and a host flow engine. Flow definitions, snapshots, prompt locks and delivery metadata share canonical types with WABP. `CommunityCommandPluginContext` and `CommunityServicePluginContext` expose subgroup lookup and creation capabilities; account ownership, authoritative creator identity, lifecycle transactions and transport mutations stay in the host. The host retains the assistant execution context; the SDK only carries its ownership schema and pure helpers.
+Stateful commands receive `StatefulPluginCommandContext`, with plugin-owned storage and a host flow engine. Flow definitions, snapshots, prompt locks and delivery metadata share canonical types with waap. `CommunityCommandPluginContext` and `CommunityServicePluginContext` expose subgroup lookup and creation capabilities; account ownership, authoritative creator identity, lifecycle transactions and transport mutations stay in the host. The host retains the assistant execution context; the SDK only carries its ownership schema and pure helpers.
 
-Archive consumers use `ArchiveHookPluginContext` with `HookPlugin<ArchiveHookPluginContext>`. The host supplies archive exports, recipient locale resolution and diagnostics. The SDK contains document metadata and bounded-delivery contracts; archive queries, authorization, rendering and filesystem access stay in WABP. Oversize export errors remain recognizable across independently installed SDK copies.
+Archive consumers use `ArchiveHookPluginContext` with `HookPlugin<ArchiveHookPluginContext>`. The host supplies archive exports, recipient locale resolution and diagnostics. The SDK contains document metadata and bounded-delivery contracts; archive queries, authorization, rendering and filesystem access stay in waap. Oversize export errors remain recognizable across independently installed SDK copies.
 
-Service providers use `ServicePlugin` and `ServicePluginContext`; implement only the capabilities they need. Hook providers use `HookPlugin` and `PluginHookContext`, returning declared actions for the host to authorize and execute. Command providers use `CommandPlugin` and its registration context; command routing, guards and response delivery stay in WABP. Assistant tools share canonical descriptors and results; their portable context exposes caller identity, scope, locale and cancellation. Diagnostics use the injected logger. Cancellation and service pre-invocation errors remain recognizable across independently installed SDK copies. Portable event, transport, actor and group lifecycle contracts share canonical definitions with WABP. Stateful lifecycle context extraction is in progress. Plugins continue to declare their `coreApiRange` and exact package dependencies. Shared metadata cannot grant lifecycle or deployment authority.
+Service providers use `ServicePlugin` and `ServicePluginContext`; implement only the capabilities they need. Hook providers use `HookPlugin` and `PluginHookContext`, returning declared actions for the host to authorize and execute. Command providers use `CommandPlugin` and its registration context; command routing, guards and response delivery stay in waap. Assistant tools share canonical descriptors and results; their portable context exposes caller identity, scope, locale and cancellation. Diagnostics use the injected logger. Cancellation and service pre-invocation errors remain recognizable across independently installed SDK copies. Portable event, transport, actor and group lifecycle contracts share canonical definitions with waap. Stateful lifecycle context extraction is in progress. Plugins continue to declare their `coreApiRange` and exact package dependencies. Shared metadata cannot grant lifecycle or deployment authority.
 
 Build with the repository's pinned TypeScript compiler: `npm run plugin-sdk:build`. Publication must include the compiled runtime, declarations, license and exact dependency lock.
 
@@ -163,7 +163,7 @@ Core API 0.3.8 adds optional runtime `pinMessage`, `unpinMessage`, and `editMess
 ## Conditional contact writes (core API 0.3.11)
 
 Hook and operator contexts expose `contacts.inspect`, `contacts.readSaveReceipts`,
-and `contacts.save` from `@wabs/plugin-sdk/contacts`. The plugin must declare
+and `contacts.save` from `@waaps/plugin-sdk/contacts`. The plugin must declare
 `contact.saveToAddressBook`. The host checks the account and enabled scope;
 writes also require current membership in a covered MANAGE group and exclude
 the bot itself. `expectedName: null` creates only an unknown contact; an exact
@@ -195,7 +195,7 @@ plugin. See [the full contract](../../docs/plugin-command-interactions.md).
 
 ### Plugin translations
 
-Declare source wording in `manifest.defaultMessages`, under your own message namespace. WABP supplies installed target catalogs and applies scope overrides when a plugin calls its translator. For an explicit translation of authored content within a command or hook, call `ctx.i18n.translateText({ text, sourceLocale, targetLocale, signal })`. A successful result contains `{ kind: 'translated', text }`. Handle `kind: 'unavailable'` by retaining the original. The host bills the requesting plugin and applies the invocation scope's AI policy. The plugin decides whether to persist a returned translation in its own record.
+Declare source wording in `manifest.defaultMessages`, under your own message namespace. waap supplies installed target catalogs and applies scope overrides when a plugin calls its translator. For an explicit translation of authored content within a command or hook, call `ctx.i18n.translateText({ text, sourceLocale, targetLocale, signal })`. A successful result contains `{ kind: 'translated', text }`. Handle `kind: 'unavailable'` by retaining the original. The host bills the requesting plugin and applies the invocation scope's AI policy. The plugin decides whether to persist a returned translation in its own record.
 
 ## Contextual operator tools
 

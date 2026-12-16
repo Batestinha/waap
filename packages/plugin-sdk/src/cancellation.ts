@@ -1,4 +1,4 @@
-const cancellationBrand = Symbol.for('@wabs/plugin-sdk/assistant-cancelled');
+const cancellationBrand = Symbol.for('@waaps/plugin-sdk/assistant-cancelled');
 
 export class AssistantCancelledError extends Error {
   readonly [cancellationBrand] = true;

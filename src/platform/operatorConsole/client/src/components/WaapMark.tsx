@@ -1,7 +1,7 @@
 import type { SVGProps } from 'react';
 
-/** The WABP robot mark uses the surrounding page's icon color. */
-export function WabpMark({ size = 28, ...props }: SVGProps<SVGSVGElement> & { size?: number }) {
+/** The waap robot mark uses the surrounding page's icon color. */
+export function WaapMark({ size = 28, ...props }: SVGProps<SVGSVGElement> & { size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true" {...props}>
     <path d="M16 2.5a12.5 12.5 0 0 1 0 25 12.4 12.4 0 0 1-6.1-1.6L3.5 29l1.8-6.5A12.5 12.5 0 0 1 16 2.5Z" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round"/>
     <g transform="translate(3.2 1.1) scale(.8)">
@@ -12,7 +12,7 @@ export function WabpMark({ size = 28, ...props }: SVGProps<SVGSVGElement> & { si
   </svg>;
 }
 
-/** Matches the WhatsApp symbol used by the Hub before the WABP mark. */
+/** Matches the WhatsApp symbol used by the Hub before the waap mark. */
 export function WhatsAppIcon({ size = 24, ...props }: SVGProps<SVGSVGElement> & { size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
     <path d="M21 11.5a9 9 0 0 1-13.4 7.9L3 21l1.5-4.8A9 9 0 1 1 21 11.5Z"/>

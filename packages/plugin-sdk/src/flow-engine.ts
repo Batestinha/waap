@@ -131,7 +131,7 @@ export type FlowIdentityStartInspection =
   | { kind: 'conflict'; session: FlowSessionSnapshot };
 
 
-/** Everything a WhatsApp event card can show. WABP draws it as a card, or as text when no card can be sent. */
+/** Everything a WhatsApp event card can show. waap draws it as a card, or as text when no card can be sent. */
 export interface EventAnnouncementCard {
   name: string;
   description?: string | undefined;
@@ -148,7 +148,7 @@ export interface EventAnnouncementCard {
 }
 
 /**
- * Announce an event in one enrolled group of the scope. Say what the announcement consists of; WABP decides how it
+ * Announce an event in one enrolled group of the scope. Say what the announcement consists of; waap decides how it
  * appears and keeps it matching the event: call it again with the new details after every change.
  */
 export interface EventAnnouncementInput {
@@ -169,7 +169,7 @@ export interface EventAnnouncementInput {
 
 export interface EventAnnouncementStatus {
   eventKey: string;
-  /** `pending` until WABP has published the latest details; it keeps retrying. */
+  /** `pending` until waap has published the latest details; it keeps retrying. */
   state: 'pending' | 'published' | 'cancelled';
   presentation?: 'card' | 'text' | undefined;
 }
