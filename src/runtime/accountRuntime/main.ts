@@ -415,7 +415,8 @@ async function main(): Promise<void> {
   readArchivedGroupHistory = archivedGroupHistoryReader(chatArchive);
   // A deployment's own integrations (deploymentIntegrations.ts) set up what must exist before any transport
   // wrapper, e.g. the Topomare login-code sender's sealed copy of the transport.
-  const deploymentPreparation = await prepareDeploymentIntegrations({ config, prisma, identityAddresses, runtimeTransport, logger });
+  const deploymentPreparation = await prepareDeploymentIntegrations({ config, prisma, identityAddresses, runtimeTransport, logger,
+    accountDeploymentDigest: loadedEnv.WABP_ACCOUNT_DEPLOYMENT_SHA256 });
   // Remembers which feature sent each message, so the assistant can speak for all of them.
   const botSendOrigins = createRedisBotSendOriginStore(config.REDIS_URL, config.RUNTIME_BINDING_ID);
   const originRecordingTransport = createSendOriginRecordingTransport(runtimeTransport, {
@@ -1130,7 +1131,7 @@ async function main(): Promise<void> {
   const crewStanding = cachedCrewStanding(prisma, config.RUNTIME_BINDING_ID);
   const deploymentIntegrations = await createDeploymentIntegrations(deploymentPreparation, {
     config, loadedEnv, prisma, identityAddresses, transport, runtimeTransport, sensitiveMessages, i18n, pluginManager,
-    pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded, crewStanding
+    pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded, crewStanding, pluginRecords: pluginRuntime.pluginRecords
   });
   // Crew failover: bots that serve a crew role restart for a plugin update one at a time, so the crew relay always
   // has one of them (crewRecycleTurn.ts).

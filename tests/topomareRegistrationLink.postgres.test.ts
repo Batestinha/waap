@@ -40,7 +40,7 @@ integration('Topomare registration links with real PostgreSQL transactions', () 
     for (const statement of linkMigration.split(';').map((part) => part.trim()).filter(Boolean)) {
       if (!statement.includes('ALTER INDEX')) await db.$executeRawUnsafe(statement);
     }
-    await db.$executeRawUnsafe('ALTER TABLE "FederatedSubjectLink" ADD COLUMN "topomareUserId" UUID NOT NULL');
+    await db.$executeRawUnsafe('ALTER TABLE "FederatedSubjectLink" ADD COLUMN "topomareUserId" UUID, ADD COLUMN "accountId" TEXT');
     await db.$executeRawUnsafe(readFileSync('prisma/migrations/20260827020000_topomare_registration_link_receipts/migration.sql', 'utf8'));
     service = new TopomareRegistrationLinkService({
       config: { issuer: ISSUER, audience: 'topomare-api', clientId: CLIENT_ID, providerNamespace: 'wabp-test' },

@@ -4,11 +4,6 @@ import type { TopomareRegistrationLinkOidcConfig } from '../topomareRegistration
 import type { PiwigoGalleryCallbackPrincipal, PiwigoGalleryCallbackTokenVerifier } from '../piwigoGalleryCallback/tokenVerifier';
 import { TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE, TopomareMfaWhatsappHttpError, type TopomareMfaWhatsappIdentityResolver, type TopomareMfaWhatsappService } from '../topomareMfaWhatsapp/service';
 
-export const TOPOMARE_BROWSER_MEMBERSHIP_PATH = '/v1/internal/topomare-registration/membership';
-export const TOPOMARE_BROWSER_OTP_PATH = '/v1/internal/topomare-registration/otp';
-export const TOPOMARE_WHATSAPP_READINESS_PATH = '/v1/internal/topomare-registration/whatsapp-readiness';
-export const TOPOMARE_BROWSER_READINESS_PATH = '/v1/internal/topomare-registration/browser-readiness';
-export const TOPOMARE_BROWSER_BODY_LIMIT_BYTES = 2_048;
 const membershipRequest = z.object({ schemaVersion: z.literal(1), whatsappNumber: z.string().regex(/^\+[1-9][0-9]{6,14}$/u) }).strict();
 const otpRequest = membershipRequest.extend({
   idempotencyKey: z.string().trim().min(1).max(512), draftId: z.string().trim().min(1).max(255),

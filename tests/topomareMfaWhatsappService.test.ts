@@ -31,6 +31,24 @@ const CODE = '01234567';
 const CHALLENGE = 'a'.repeat(43);
 
 describe('Topomare MFA WhatsApp service', () => {
+  it('inserts the secret only after policy selection and rechecks authorization before sending', async () => {
+    const authorize = vi.fn(async () => ({ action:'combined', template:'official.integration-manager.otp.loginCode', independentScope:undefined }));
+    const fixture = serviceFixture({ authorize, renderedText:'Sign in with {code}' });
+    await fixture.service.process(validRequest(), CHALLENGE);
+    expect(fixture.sendText).toHaveBeenCalledWith(expect.anything(), 'Sign in with ' + CODE, expect.anything());
+    expect(authorize).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(authorize.mock.calls)).not.toContain(CODE);
+    expect(JSON.stringify(authorize.mock.calls)).not.toContain(RECIPIENT);
+    let allowed = true;
+    const revoked = serviceFixture({ renderedText:'Sign in with {code}', authorize:async () => {
+      if (!allowed) return;
+      allowed = false;
+      return { action:'combined', template:'official.integration-manager.otp.loginCode', independentScope:undefined };
+    } });
+    await expect(revoked.service.process(validRequest(), CHALLENGE)).rejects.toThrow();
+    expect(revoked.sendText).not.toHaveBeenCalled();
+  });
+
   it('blocks new and replayed sensitive codes once the last participating scope is disabled', async () => {
     let enabled = true;
     const fixture = serviceFixture({ websiteAccountAccess: async () => enabled });
@@ -465,6 +483,7 @@ function validRequest() {
 }
 
 function serviceFixture(options: {
+  authorize?: ReturnType<typeof import('../src/platform/integrations/accountDelivery').accountPolicy>;
   websiteAccountAccess?: () => Promise<boolean>;
   withoutExplanationOwner?: boolean;
   messageSettings?: Record<string, unknown> | undefined;
@@ -496,20 +515,19 @@ function serviceFixture(options: {
     };
   });
   const translator = vi.fn((locale: string) => (
-    key: string,
-    params?: Record<string, unknown>
+    key: string
   ) => {
     if (options.renderedText !== undefined) return options.renderedText;
-    if (key === 'core.mfa.topomareRegistrationOtp') return `Registration code: ${String(params?.code)}`;
-    if (key === 'core.mfa.topomareLoginOtp') {
+    if (key === 'official.integration-manager.otp.registrationCode') return `Registration code: {code}`;
+    if (key === 'official.integration-manager.otp.loginCode') {
       return locale === 'pt-PT'
-        ? `Código de início de sessão no Topomare: ${String(params?.code)}\n\nExpira dentro de 5 minutos.`
-        : `Topomare sign-in code: ${String(params?.code)}\n\nIt expires in 5 minutes.`;
+        ? `Código de início de sessão no Topomare: {code}\n\nExpira dentro de 5 minutos.`
+        : `Topomare sign-in code: {code}\n\nIt expires in 5 minutes.`;
     }
-    if (key === 'core.mfa.topomarePasswordRecoveryOtp') {
+    if (key === 'official.integration-manager.otp.recoveryCode') {
       return locale === 'pt-PT'
-        ? `Código de recuperação da palavra-passe do Topomare: ${String(params?.code)}\n\nExpira dentro de 5 minutos.`
-        : `Topomare password recovery code: ${String(params?.code)}\n\nIt expires in 5 minutes.`;
+        ? `Código de recuperação da palavra-passe do Topomare: {code}\n\nExpira dentro de 5 minutos.`
+        : `Topomare password recovery code: {code}\n\nIt expires in 5 minutes.`;
     }
     if (key === 'official.integration-manager.otp.loginExplanation') return 'Topomare sign-in code. Expires in 5 minutes. If you did not request this code, ignore this message.';
     if (key === 'official.integration-manager.otp.recoveryExplanation') return 'Topomare password-recovery code. Expires in 5 minutes.';
@@ -529,9 +547,12 @@ function serviceFixture(options: {
       rateWindowMs: 600_000,
       sendTimeoutMs: 2_500
     },
-    receipts, websiteAccountAccess: options.websiteAccountAccess,
+    receipts, authorize: options.authorize ?? (async (purpose, _id, _locale, separate) =>
+      options.withoutExplanationOwner ? undefined : {
+        action: separate ? 'separate' : 'combined', independentScope: undefined,
+        template: 'official.integration-manager.otp.' + purpose + (separate ? 'Explanation' : 'Code')
+      }), websiteAccountAccess: options.websiteAccountAccess,
     sensitiveMessages: { register: registerSuppression },
-    explanationNamespace: options.withoutExplanationOwner ? undefined : () => 'official.integration-manager',
     resolveMessageSettings: async () => options.messageSettings ?? {},
     identities: { resolveSensitiveStableIdentityReference },
     transport: { isKnownContact, sendText },

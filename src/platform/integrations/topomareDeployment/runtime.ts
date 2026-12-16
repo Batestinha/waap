@@ -1,3 +1,6 @@
+import { loadAccountDeployment, type AccountDeployment } from '../deploymentAdapter';
+import { accountPolicy, botAccess } from '../accountDelivery';
+import type { LoadedPluginRecord } from '../../pluginRuntime/manager/pluginRuntimeLoader';
 import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { DeploymentIntegration, DeploymentIntegrationPreparation } from '../deploymentIntegration';
@@ -9,8 +12,6 @@ import { PiwigoGalleryCallbackService } from '../piwigoGalleryCallback/service';
 import { PiwigoGalleryCallbackTokenVerifier } from '../piwigoGalleryCallback/tokenVerifier';
 import { topomareRegistrationLinkOidcConfigFromAppConfig } from '../topomareRegistrationLink/config';
 import { TopomareRegistrationLinkService } from '../topomareRegistrationLink/service';
-import { PrismaTopomareProviderSignInNoticeReceiptStore } from '../topomareProviderSignInNotice/receiptStore';
-import { TopomareProviderSignInNoticeService } from '../topomareProviderSignInNotice/service';
 import { topomareMfaWhatsappConfigFromAppConfig } from '../topomareMfaWhatsapp/config';
 import { PrismaTopomareMfaWhatsappReceiptStore } from '../topomareMfaWhatsapp/receiptStore';
 import { loadTopomareMfaReleaseBinding } from '../topomareMfaWhatsapp/releaseReceipt';
@@ -35,7 +36,7 @@ import { crewServedAccounts, type CrewStanding } from '../../governance/crews/cr
 
 /**
  * The Topomare deployment's integrations of the account runtime: the gallery upload callback, website
- * registration link and browser registration, provider sign-in notices and the WhatsApp login-code (MFA) sender.
+ * registration link, browser registration and the WhatsApp login-code (MFA) sender.
  * Each is inert unless its TOPOMARE_* / PIWIGO_* settings are configured. The account runtime reaches them only
  * through deploymentIntegrations.ts; nothing else in the host names them.
  *
@@ -53,6 +54,7 @@ export interface TopomarePrepareInput {
   identityAddresses: IdentityAddressService;
   runtimeTransport: ReturnType<typeof createRuntimeTransport>;
   logger: Logger;
+  accountDeploymentDigest?: string | undefined;
 }
 
 export interface TopomareCreateInput {
@@ -67,6 +69,7 @@ export interface TopomareCreateInput {
   pluginManager: PluginManager;
   pluginExternalActionRegistry: PluginExternalActionRegistry;
   loadedPluginIds: ReadonlySet<string>;
+  pluginRecords?: LoadedPluginRecord[];
   connectionOwnerId: string;
   managerLoaded: boolean;
   /** This bot's place in its crew: a standby worker also serves its employer's communities for sign-in codes. */
@@ -122,7 +125,9 @@ export async function prepareTopomareDeployment(input: TopomarePrepareInput): Pr
         'MFA WhatsApp send path is closed'
       );
     }
-  return { mfaTransport, mfaSendPathReady };
+  const accountDeployment = input.accountDeploymentDigest === undefined
+    ? undefined : loadAccountDeployment(input.accountDeploymentDigest);
+  return { mfaTransport, mfaSendPathReady, accountDeployment };
 }
 
 export async function createTopomareDeployment(
@@ -155,6 +160,8 @@ export async function createTopomareDeployment(
       }
       const result = [...own];
       for (const account of served) {
+        const employer = await botAccess(prisma, account.whatsAppAccountId, connectionOwnerId);
+        if (!employer || employer.mode === 'disabled') continue;
         const employerScopes = await scopesOf(pluginManager.readViewForAccount(account.whatsAppAccountId, account.bindingId))
           .catch(() => []);
         for (const scope of employerScopes) {
@@ -163,6 +170,24 @@ export async function createTopomareDeployment(
       }
       return result;
     };
+    const eligibleScopes = async (identityId: string) => {
+      const eligible = [];
+      for (const scope of await registrationScopes()) {
+        const members = await storedRegistrationIdentityIds(prisma, scope.scopeId, connectionOwnerId);
+        if (members?.includes(identityId)) eligible.push(scope);
+      }
+      return eligible;
+    };
+    // Without a pinned deployment there are no account routes or crew capability.
+    const deployment = prepared.accountDeployment as AccountDeployment | undefined;
+    const pin = deployment?.pluginSha256;
+    const authorize = pin === undefined ? undefined : accountPolicy({
+      db: prisma, records: input.pluginRecords ?? [], owner: connectionOwnerId, pin,
+      accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID,
+      installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID ?? '',
+      scopes: registrationScopes, eligible: eligibleScopes
+    });
+    const websiteAccountAccess = async () => Boolean(await authorize?.('readiness'));
     const piwigoGalleryCallbackOidcConfig = piwigoGalleryCallbackOidcConfigFromAppConfig(config);
     const piwigoGalleryCallback = piwigoGalleryCallbackOidcConfig
       ? new PiwigoGalleryCallbackService({
@@ -175,10 +200,11 @@ export async function createTopomareDeployment(
       : undefined;
     const topomareRegistrationLinkOidcConfig =
       topomareRegistrationLinkOidcConfigFromAppConfig(config);
-    const topomareRegistrationLink = topomareRegistrationLinkOidcConfig
+    const topomareRegistrationLink = authorize && topomareRegistrationLinkOidcConfig
       ? new TopomareRegistrationLinkService({
           config: topomareRegistrationLinkOidcConfig,
-          websiteAccountAccess: async () => (await registrationScopes()).length > 0,
+          websiteAccountAccess,
+          authorize,
           tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(
             topomareRegistrationLinkOidcConfig
           ),
@@ -187,7 +213,7 @@ export async function createTopomareDeployment(
           isKnownContact: (chatId) => transport.isKnownContact(chatId, { requiredProviderId: 'whatsmeow' })
         })
       : undefined;
-    const topomareMfaWhatsappConfig = topomareMfaWhatsappConfigFromAppConfig(config);
+    const topomareMfaWhatsappConfig = authorize && topomareMfaWhatsappConfigFromAppConfig(config);
     const topomareMfaReleaseBinding = topomareMfaWhatsappConfig
       ? loadTopomareMfaReleaseBinding({
           config: topomareMfaWhatsappConfig,
@@ -207,7 +233,7 @@ export async function createTopomareDeployment(
         fingerprintKeyId: topomareMfaWhatsappConfig.fingerprintKeyId
       });
     }
-    const topomareMfaWhatsapp = topomareMfaWhatsappConfig && mfaTransport && mfaSendPathReady
+    const topomareMfaWhatsapp = authorize && topomareMfaWhatsappConfig && mfaTransport && mfaSendPathReady
       ? new TopomareMfaWhatsappService({
           whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
           whatsAppSessionId: config.WHATSAPP_SESSION_ID,
@@ -222,8 +248,8 @@ export async function createTopomareDeployment(
           i18n,
           audit: new PrismaAuditLogger(prisma),
           releaseBinding: topomareMfaReleaseBinding!,
-          websiteAccountAccess: async () => (await registrationScopes()).length > 0,
-          explanationNamespace: () => connectionOwnerId,
+          websiteAccountAccess,
+          authorize,
           resolveMessageSettings: async () => {
             const pluginId = connectionOwnerId;
             if (!loadedPluginIds.has(pluginId)) return {};
@@ -234,20 +260,9 @@ export async function createTopomareDeployment(
           }
         })
       : undefined;
-    // Readiness is asked often (the crew relay every 2 s, every sign-in request): the scope list is reused for 10 s.
-    let readinessScopes: { at: number; value: Promise<unknown[]> } | undefined;
-    const registrationScopesForReadiness = (): Promise<unknown[]> => {
-      const at = Date.now();
-      if (!readinessScopes || at - readinessScopes.at >= 10_000) {
-        const value = registrationScopes();
-        readinessScopes = { at, value };
-        value.catch(() => { if (readinessScopes?.value === value) readinessScopes = undefined; });
-      }
-      return readinessScopes.value;
-    };
     const topomareMfaWhatsappTransportReady = topomareMfaWhatsappConfig
       ? async (): Promise<boolean> => {
-          if (!(await registrationScopesForReadiness()).length) return false;
+          if (!await websiteAccountAccess()) return false;
           const [status, account] = await Promise.all([
             runtimeTransport.getTransportStatus?.(),
             prisma.whatsAppAccount.findUnique({
@@ -265,19 +280,6 @@ export async function createTopomareDeployment(
           });
         }
       : undefined;
-    // Same platform-api provisioner principal as the registration routes; no new secret.
-    const topomareProviderSignInNotice = topomareRegistrationLinkOidcConfig
-      ? new TopomareProviderSignInNoticeService({
-          config: topomareRegistrationLinkOidcConfig,
-          tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(topomareRegistrationLinkOidcConfig),
-          receipts: new PrismaTopomareProviderSignInNoticeReceiptStore(prisma),
-          resolveNumber: (number) => identityAddresses.resolveSensitiveStableIdentityReference(number, 'whatsmeow'),
-          // Same provider-pinned routed transport the OTP routes use for a DM.
-          transport: runtimeTransport,
-          transportReady: topomareMfaWhatsappTransportReady,
-          audit: new PrismaAuditLogger(prisma)
-        })
-      : undefined;
     const topomareBrowserRegistration = topomareRegistrationLinkOidcConfig && topomareMfaWhatsapp && topomareMfaWhatsappTransportReady
       ? new TopomareBrowserRegistrationService({
           config: topomareRegistrationLinkOidcConfig,
@@ -285,21 +287,24 @@ export async function createTopomareDeployment(
           identities: identityAddresses,
           isKnownContact: chatId => runtimeTransport.isKnownContact(chatId, { requiredProviderId: 'whatsmeow' }),
           otp: topomareMfaWhatsapp, transportReady: topomareMfaWhatsappTransportReady,
-          configuredScopes: registrationScopes,
+          configuredScopes: async () => {
+            const scope = (await authorize?.('readiness'))?.independentScope;
+            const configured = await registrationScopes();
+            return scope ? [...configured, scope] : configured;
+          },
           eligibleScopes: async identityId => {
-            const eligible = [];
-            for (const scope of await registrationScopes()) {
-              const members = await storedRegistrationIdentityIds(prisma, scope.scopeId, connectionOwnerId);
-              if (members?.includes(identityId)) eligible.push(scope);
-            }
-            return eligible;
+            if (!authorize) return [];
+            const allowed = await authorize('resolve', identityId);
+            if (!allowed) return [];
+            const scopes = await eligibleScopes(identityId);
+            return allowed.independentScope ? [...scopes, allowed.independentScope] : scopes;
           }
         })
       : undefined;
   return topomareDeploymentIntegration({
+    accountAdapter: deployment?.register,
     ...(piwigoGalleryCallback ? { piwigoGalleryCallback } : {}),
     ...(topomareRegistrationLink ? { topomareRegistrationLink } : {}),
-    ...(topomareProviderSignInNotice ? { topomareProviderSignInNotice } : {}),
     ...(topomareBrowserRegistration ? { topomareBrowserRegistration } : {}),
     ...(topomareMfaWhatsapp ? { topomareMfaWhatsapp } : {}),
     ...(topomareMfaWhatsappTransportReady ? { topomareMfaWhatsappTransportReady } : {}),

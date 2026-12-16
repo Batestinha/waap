@@ -40,6 +40,8 @@ export function BotDirectoryPage() {
   }
   if (!data) return error ? <Alert type="error" message={error} /> : <Skeleton active />;
   const bot = data.bots.find(b => b.id === selected) ?? data.bots[0];
+  const access = data.access?.find(item => item.botId === bot?.id);
+  const accessEdit = { action:'accountAccess', botId:bot?.id, revision:bot?.revision, pluginId:access?.pluginId, mode:access?.mode };
   const account = data.accounts.find(a => a.id === bot?.whatsAppAccountId);
   const target = data.accounts.find(a => a.id === replacement);
   const edit = { action: 'edit', botId: bot?.id, revision: bot?.revision, name: bot?.name };
@@ -55,6 +57,19 @@ export function BotDirectoryPage() {
       {bot && <>
         <SettingRow label="Bot"><Select aria-label="Bot" showSearch optionFilterProp="label" className="full-width" disabled={busy}
           value={bot.id} options={data.bots.map(option)} onChange={id => { select(id); setReplacement(''); }} /></SettingRow>
+        {access && <>
+          <SettingRow label="Website account access" help="Independent registration requires a grant and a verified contact. Disabling stops service immediately and can prevent website sign-in.">
+            <Select aria-label="Website account access" disabled={busy} value={access.mode} onChange={mode => change({...accessEdit,mode})}
+              options={[{value:'inherit',label:'Enabled scopes only'},{value:'enabled',label:'Also allow independent access'},{value:'disabled',label:'Disabled'}]} />
+          </SettingRow>
+          <SettingRow label="Registration grants" help="Enter an existing identity ID. This does not open private chat.">
+            <Space wrap>
+              <Input.Search key={bot.id + bot.revision} aria-label="Identity ID" disabled={busy || access.mode !== 'enabled'}
+                enterButton="Grant" onSearch={value => { if (value.trim()) void change({...accessEdit,grant:value.trim()}); }} />
+              {access.grants.map(id => <Button key={id} disabled={busy} onClick={() => change({...accessEdit,revoke:id})}>Revoke {id}</Button>)}
+            </Space>
+          </SettingRow>
+        </>}
         <SettingRow label="Name"><Input key={bot.id + bot.name} aria-label="Name" defaultValue={bot.name} maxLength={100}
           onBlur={event => { if (event.target.value.trim() !== bot.name) void change({ ...edit, name: event.target.value }); }} /></SettingRow>
         <SettingRow label="Picture" help="JPEG, PNG or WebP up to 375 KB">

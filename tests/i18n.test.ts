@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -20,21 +20,13 @@ afterEach(async () => {
 });
 
 describe('I18nService', () => {
-  it('ships login, recovery, and registration OTP messages in both Hub locales', () => {
-    const i18n = new I18nService();
-
-    expect(i18n.translator('en')(
-      'core.mfa.topomarePasswordRecoveryOtp',
-      { code: '01234567' }
-    )).toContain('Topomare password recovery code: 01234567');
-    expect(i18n.translator('pt-PT')(
-      'core.mfa.topomareLoginOtp',
-      { code: '76543210' }
-    )).toContain('Código de início de sessão em Topo & Maré: 76543210');
-    expect(i18n.translator('pt-PT')('core.mfa.topomareRegistrationOtp', { code: '01234567' }))
-      .toContain('Código de registo de Topo & Maré: 01234567');
-    expect(i18n.translator('en')('core.mfa.topomareRegistrationOtp', { code: '01234567' }))
-      .toContain('Topo & Maré registration code: 01234567');
+  it('keeps Portuguese code templates under Integration Manager', async () => {
+    const catalog = JSON.parse(await readFile('language-packs/pt-PT/official.integration-manager.json', 'utf8'));
+    for (const purpose of ['registration', 'login', 'recovery']) {
+      const prefix = 'official.integration-manager.otp.' + purpose;
+      expect(catalog[prefix + 'Code'].split('{code}')).toHaveLength(2);
+      expect(catalog[prefix + 'Explanation']).not.toContain('{code}');
+    }
   });
 
   it('installs a local language pack directory and uses its catalog', async () => {
@@ -217,7 +209,6 @@ describe('I18nService', () => {
     await installer.installFromDirectory(sourcePath);
     await writeFile(path.join(sourcePath, 'core.json'), JSON.stringify({
       'router.unknownCommand': 'Comando atualizado.',
-      'mfa.topomareRegistrationOtp': 'Código de registo: {code}',
       'archive.webNotice': 'Abre o Arquivo de Conversas: {archiveUrl}'
     }), 'utf8');
 
@@ -226,7 +217,6 @@ describe('I18nService', () => {
     await runtime.loadInstalledLanguagePacks();
 
     expect(runtime.translate('pt', 'core.router.unknownCommand')).toBe('Comando atualizado.');
-    expect(runtime.translate('pt', 'core.mfa.topomareRegistrationOtp', { code: '01234567' })).toBe('Código de registo: 01234567');
     expect(runtime.translate('pt', 'core.archive.webNotice', { archiveUrl: 'https://chatarchive.topomare.de' }))
       .toBe('Abre o Arquivo de Conversas: https://chatarchive.topomare.de');
   });

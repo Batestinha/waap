@@ -101,8 +101,8 @@ export class PrismaTopomareMfaWhatsappReceiptStore implements TopomareMfaWhatsap
           await this.assertFingerprintKeyNamespaceIn(tx, input);
           const existing = await tx.topomareMfaWhatsappReceipt.findUnique({
             where: {
-              whatsAppAccountId_purpose_challengeHmac: {
-                whatsAppAccountId: input.whatsAppAccountId,
+              fingerprintKeyNamespace_purpose_challengeHmac: {
+                fingerprintKeyNamespace: input.fingerprintKeyNamespace,
                 purpose: input.purpose,
                 challengeHmac: input.challengeHmac
               }
@@ -331,7 +331,7 @@ export class PrismaTopomareMfaWhatsappReceiptStore implements TopomareMfaWhatsap
     }
   ): Promise<void> {
     const mismatch = {
-      whatsAppAccountId: input.whatsAppAccountId,
+      OR: [{ whatsAppAccountId: input.whatsAppAccountId }, { fingerprintKeyNamespace: input.fingerprintKeyNamespace }],
       NOT: {
         fingerprintKeyNamespace: input.fingerprintKeyNamespace,
         fingerprintKeyId: input.fingerprintKeyId
