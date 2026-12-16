@@ -437,10 +437,11 @@ manifest with the new archive checksum and bind its digest into the
 application image. Qualify the exact image and provider together before
 changing the installed package. The delivery readiness endpoint rejects
 an installed package whose checksum differs from the deployment pin.
-For a release that keeps the installed provider, carry forward the verified
-`/opt/wabp-deployment/account-delivery/manifest.json` and its matching
-`WABP_ACCOUNT_DEPLOYMENT_SHA256` in the application image. Check both in the
-candidate image before switching the first account.
+For a release that keeps the installed provider, carry forward the full
+`/opt/wabp-deployment/account-delivery/` directory, including `manifest.json`
+and `adapter.cjs`, and the matching `WABP_ACCOUNT_DEPLOYMENT_SHA256` in the
+application image. Verify that the runtime user can load the adapter with
+`loadAccountDeployment` before switching the first account.
 
 Named account launches select `docker-compose.topomare-mfa.yml` only when the
 account descriptor supplies all seven MFA identity and file settings. Ordinary
