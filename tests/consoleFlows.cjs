@@ -208,6 +208,112 @@ async function run(browser,width,lang){
     return text;
   };
   const cancel=async()=>{await page.keyboard.press('Escape');await wait(400)};
+  if (process.env.LAYOUT_AUDIT) {
+    const phone = width < 761;
+    if (phone) await page.setViewport({width,height:800,isMobile:true,hasTouch:true});
+    const controlId = 'runtime.transport.groupControlGovernor.readSpacingMs';
+    const panelId = 'plugin.sample0.agenda';
+    const groups = [{title:'Lookups and changes',ids:[controlId]}];
+    manifest.modules[0] = present({id:'demo',permissions:[],actions:[],controls:[],pages:[...pages,
+      {id:'platform-messages',path:'/runtime/messages',title:'Bot messages',renderer:'pluginSettings',rendererOptions:{pluginId:'core'}},
+      {id:'group-control-traffic',path:'/traffic',title:'Pacing',renderer:'controls',rendererOptions:{groups}}]});
+    manifest.modules[1].pages.find(p=>p.id==='sample-tool').rendererOptions.controlIds = [panelId];
+    fixtures.detail.enabledToolPlugins = ['sample0'];
+    fixtures.inventory = {available:true,numbers:[],slots:[{takesAccount:true}]};
+    fixtures['control-panel'].installedPacks = [{locale:'pt-PT',displayName:'Português (Portugal)',enabled:true}];
+    const messages = namespace => ({descriptor:{id:namespace+'.messages',label:'Messages',section:'Messages',order:2,
+      storage:{kind:'message-catalog',namespace},configurable:true,schema:{type:'object',properties:{}},sensitivity:{sensitive:false},
+      ui:{widget:'builder',builderId:'generic.configured-messages.v1',textDefinitions:[
+        {key:'welcome',order:1,label:'Welcome reply',topic:'Greetings',destination:'Group',variables:[]}
+      ]}},validationWarnings:[],effectiveValue:{}});
+    fixtures.controls = {controls:[messages('core'),messages('sample0'),
+      {descriptor:{id:controlId,section:'Timing',order:1,configurable:true,restartRequirement:'NO_RESTART',label:'Pause between lookups',schema:{type:'number',unit:'milliseconds'},
+        ui:{widget:'number'},storage:{kind:'internal'},sensitivity:{sensitive:false}},effectiveValue:2000,validationWarnings:[]},
+      {descriptor:{id:panelId,section:'Events',order:1,label:'Event profiles',schema:{type:'object',properties:{}},
+        storage:{kind:'internal'},sensitivity:{sensitive:false},ui:{widget:'builder',builderId:'generic.console-view.v1',
+          builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/agenda',create:'/api/v1/plugins/sample0/:scopeId/operations/create'}}}}
+    ]};
+    fixtures['operator-overview'].runtimes = [{...bots[0],running:false,whatsappReady:false,bridgeActionsAvailable:true,
+      lifecycleActionsAvailable:true,lastError:'Connection unavailable. Check this account before continuing.'}];
+    const visible = selector => page.waitForSelector(selector,{visible:true,timeout:4500});
+    const bar = '[data-ui=workspace-mobile-bar]';
+    const labelsFit = async expected => {
+      if (!phone) return;
+      const labels = await page.$$eval(bar+' .workspace-destination-label', nodes=>nodes.map(el=>[el.innerText,el.scrollWidth-el.clientWidth]));
+      for (const [label,extra] of labels) assert.equal(extra,0,label+' overflow');
+      for (const label of expected) assert(labels.some(([value])=>value===label),JSON.stringify(labels));
+    };
+    await go('/operator-overview');
+    await shot('diagnostics');
+    await visible('.diagnostics-list .m-row-trailing');
+    await labelsFit(['Queues']);
+    if (phone) assert(await page.$eval('.diagnostics-list .m-row:has(.m-row-trailing)',row=>{
+      const text=row.querySelector('.m-row-subtitle').getBoundingClientRect();
+      return text.width>200 && text.bottom<=row.querySelector('.m-row-trailing').getBoundingClientRect().top;
+    }));
+    else assert.equal(await page.$eval('.operator-product-name',n=>n.querySelector('svg') && n.innerText),'waap');
+    await go('/platform/pacing');
+    await shot('pacing');
+    await visible('.operator-preferences [data-ui=input-group]');
+    await labelsFit(['Formats','Languages']);
+    assert(await page.$eval('.operator-preferences [data-ui=input-group]',group=>{
+      const [input,unit]=Array.from(group.children,n=>n.getBoundingClientRect());
+      const card=group.closest('[data-ui=adwaita-preferences-group]').getBoundingClientRect();
+      const heading=group.closest('.m-section').querySelector('.m-section-title').getBoundingClientRect();
+      return Math.abs(input.top-unit.top)<1 && unit.right<=card.right && Math.abs(heading.left-card.left)<4;
+    }));
+    const tool='/sample-tool?scopeId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us';
+    const table={type:'table',columns:[{key:'name',label:'Name'},{key:'provider',label:'Provider'}],rows:[],emptyText:'No entries'};
+    fixtures.agenda={kind:'console-view.v1',title:'Event profiles',blocks:[
+      {type:'actions',items:[{label:'Create event profile',endpoint:'create'}]},table]};
+    await go(tool);
+    await shot('empty-tool');
+    await visible('.view-panel [data-ui=empty] button');
+    assert.equal(await page.$('.operator-content [role=tab]'),null);
+    assert.equal(await page.$eval('.operator-content',el=>el.innerText.split('Event profiles').length-1),1);
+    table.rows=[{id:'one',cells:{name:'example.'.repeat(12),provider:'Provider A'}}];
+    await page.click('.view-panel [aria-label=Refresh]');
+    await visible('.view-item-copy');
+    await shot('tool-pairs');
+    assert(await page.$eval('.view-item-copy',el=>el.clientWidth>=el.closest('.view-panel').clientWidth-8));
+    await go('/bots/profile-replies?scopeId=club&runtimeBindingId=b0');
+    await shot('replies');
+    await visible('.profile-reply-preview strong');
+    assert(await page.$eval('.profile-reply-preview strong',el=>{
+      const r=el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }));
+    await go('/sample-settings?scopeId=club&runtimeBindingId=b0');
+    await shot('plugin-search');
+    await visible('.message-search-row');
+    if (phone) {
+      await visible('.operator-phone-app-bar [aria-label="Search all settings"]');
+      await page.tap('[aria-label="Search all settings"]');
+      await visible('.plugin-config-search');
+    }
+    await go('/whatsapp-accounts-providers');
+    await shot('capacity');
+    await visible('.account-number-choice');
+    assert(await page.$eval('.account-number-choice',el=>el.closest('.m-section').getBoundingClientRect().top-
+      document.querySelector('.account-directory').getBoundingClientRect().bottom>=16));
+    await go('/installation/language-packs?runtimeBindingId=b0');
+    await shot('languages');
+    await visible('.language-page [role=switch]');
+    assert(await page.$eval('.language-page [role=switch]',el=>{
+      const title=el.closest('.m-row').querySelector('.m-row-heading').getBoundingClientRect();
+      const sw=el.getBoundingClientRect();
+      return sw.left>=title.right-1 && sw.top<title.bottom;
+    }));
+    await go('/chats?inbox=list');
+    if (phone) {
+      await page.tap('.account-menu-trigger');
+      await visible('[aria-label="Sync chats and contacts"]');
+      assert.equal(await page.$eval('[aria-label="Sync chats and contacts"]',el=>el.innerText.trim()),'Sync chats and contacts');
+    }
+    assert.deepEqual(errors,[]);
+    await browserContext.close();
+    return;
+  }
   if (process.env.ADWAITA_APPEARANCE) {
     // Existing profiles also serve other applications. A console theme change must
     // send only the edited preference, even if an old skin is cached or returned.

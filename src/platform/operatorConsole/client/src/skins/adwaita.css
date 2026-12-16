@@ -92,7 +92,11 @@
 [data-skin="adwaita"] .operator-content .m-section-header { padding-inline: 2px; }
 [data-skin="adwaita"] .controls-page .operator-preferences [data-ui="adwaita-preferences-page"] { max-width: none; }
 [data-skin="adwaita"] .controls-page .preference-help { max-inline-size: 66ch; }
-.operator-brand { display: inline-flex; gap: 8px; align-items: center; vertical-align: middle; }
+.operator-product-name { display: inline-flex; gap: 8px; align-items: center; vertical-align: middle; }
+.operator-product-name svg { color: var(--m-accent); }
+[data-skin="adwaita"] .schema-preference-editor [data-ui="input-number"] + span {
+  border: 0; color: var(--m-text-soft); background: transparent; padding-inline: 8px 0;
+}
 [data-skin="adwaita"] .operator-content .m-section-title { font-size: 15px; font-weight: 700; }
 [data-skin="adwaita"] .operator-content .m-section-description { color: var(--m-text-soft); }
 [data-skin="adwaita"] .operator-content :is(.m-list, .plugin-inventory, .attention-tasks, .activity-feed) {

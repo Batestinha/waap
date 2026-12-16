@@ -363,7 +363,7 @@ export function OperatorLayout(props: {
       header={null}
       adwaita={{
         sidebar: <div id="operator-sidebar">
-          <AdwaitaHeaderBar title={<span className="operator-brand"><WabpMark size={24} />{props.manifest.product.name}</span>} />
+          <AdwaitaHeaderBar title={<span className="operator-product-name"><WabpMark size={24} />{props.manifest.product.name}</span>} />
           {workspaceLinks}
           {sidebarPages}
           {otherLinks}
