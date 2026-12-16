@@ -1,4 +1,5 @@
 import { AccountEvidence } from '../runtime/AccountEvidence';
+import { ActionIcon } from '../../components/ActionIcon';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { AccountTelephony } from '../dovecote/DovecotePage';
@@ -16,7 +17,7 @@ import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdenti
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { App, Alert, Button, Collapse, Drawer, Empty, Input, ListDetail, Segmented, Space, Typography, useMediaQuery } from '@m3/ui';
-import { Play, RefreshCw, RotateCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
+import { Play, RotateCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -667,7 +668,7 @@ export function WhatsAppConnectionPanel(props: {
                 {recoveryAction === 'start' ? 'Start bot' : 'Restart bot'}
               </Button>
             ) : null}
-            <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
+            <Button icon={<ActionIcon name="refresh" />} onClick={props.onRefresh}>Refresh</Button>
             {props.provider.canUnlink ? (
               <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlink}>Unlink</Button>
             ) : null}
@@ -678,7 +679,7 @@ export function WhatsAppConnectionPanel(props: {
         <>
           <Space wrap>
             <DeviceLinkButton botOnly primary label="Recover bot connection" onLink={deviceLink.onLink} loading={deviceLink.linking} disabled={deviceLink.busy} />
-            <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
+            <Button icon={<ActionIcon name="refresh" />} onClick={props.onRefresh}>Refresh</Button>
           </Space>
           {canStartLink ? <LinkByHand>
             <Typography.Paragraph type="secondary">Shows a QR code and a pairing code here for the device that holds the account, when the primary device cannot link it.</Typography.Paragraph>
@@ -691,7 +692,7 @@ export function WhatsAppConnectionPanel(props: {
           {canStartLink ? (
             <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>{hasPriorLink ? 'Link the primary device again' : 'Start linking'}</Button>
           ) : null}
-          <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
+          <Button icon={<ActionIcon name="refresh" />} onClick={props.onRefresh}>Refresh</Button>
         </Space>
       ) : null}
       {providerActive && deviceLink?.linking ? (
@@ -776,7 +777,7 @@ function ActiveLinkingPanel(props: {
           {props.canCancel ? (
             <Button icon={<Square size={15} />} onClick={() => void props.onCancelLinking()}>Cancel linking</Button>
           ) : null}
-          <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
+          <Button icon={<ActionIcon name="refresh" />} onClick={props.onRefresh}>Refresh</Button>
         </Space>
       </div>
     </div>
@@ -881,7 +882,7 @@ function PairingCodeRequestForm(props: {
           disabled={Boolean(props.disabled) || Boolean(props.phoneNumber)}
         />
         <Button
-          icon={<RefreshCw size={15} />}
+          icon={<ActionIcon name="refresh" />}
           onClick={() => void requestPairingCode()}
           loading={requesting || Boolean(props.pending)}
           disabled={requesting || props.pending || props.disabled || !phoneNumber.trim()}

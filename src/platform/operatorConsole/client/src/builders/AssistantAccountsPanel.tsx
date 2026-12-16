@@ -1,3 +1,4 @@
+import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
@@ -5,7 +6,7 @@ import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, SkinLabel, Space, Switch, Table, Tag, Typography, type TableColumnsType } from '@m3/ui';
-import { RefreshCw, ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Settings2, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Settings2, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import { AI_ACCOUNTS_API as BASE } from '../../../aiRoutingContract';
 import { useIsPhone } from '../components/modern';
@@ -461,7 +462,7 @@ function InventoryDialog({ account, onClose, reload }: { account: AssistantAccou
   }
   return <Modal title={'Model inventory · ' + account.label} open onCancel={onClose} footer={null}>
     <Space direction="vertical" className="full-width">
-      <Space wrap><Button icon={<RefreshCw size={14} />} loading={busy} onClick={() => void act('refresh')}>{account.provider === 'ollama' && selected ? 'Refresh model controls' : 'Refresh catalog'}</Button>
+      <Space wrap><Button icon={<ActionIcon name="refresh" />} loading={busy} onClick={() => void act('refresh')}>{account.provider === 'ollama' && selected ? 'Refresh model controls' : 'Refresh catalog'}</Button>
         <Typography.Text type="secondary">{account.inventorySource === 'suggested' ? 'Suggested by provider' :
           account.inventoryCheckedAt ? 'Checked ' + new Date(account.inventoryCheckedAt).toLocaleString() : 'Awaiting discovery'}</Typography.Text></Space>
       <Form layout="vertical">

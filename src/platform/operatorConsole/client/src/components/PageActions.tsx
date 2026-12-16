@@ -1,7 +1,7 @@
+import { ActionIcon } from './ActionIcon';
 import { Button, Dropdown, PageActionToolbar, type MenuItem, type PageActionSpec } from '@m3/ui';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from './MaterialPrimitives';
 import { useContext } from 'react';
-import { Ellipsis, EllipsisVertical } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { HeaderSlotContext, useDismissHeaderMenu, useHeaderSlot } from '../layout/HeaderSlots';
@@ -27,7 +27,7 @@ export function PageActions({ primary, secondary, menu, extra }: {
     {createPortal(<>
       {mainAction}
       {!!secondary?.length && <DropdownMenu>
-        <DropdownMenuTrigger className="page-overflow" aria-label="More options" title="More options"><EllipsisVertical size={20} /></DropdownMenuTrigger>
+        <DropdownMenuTrigger className="page-overflow" aria-label="More options" title="More options"><ActionIcon name="overflow" /></DropdownMenuTrigger>
         <DropdownMenuContent className="operator-overflow" align="end">
           {secondary.map(action => <DropdownMenuItem key={action.id} disabled={!!action.disabled}
             onClick={action.run}>{action.icon}{action.label}</DropdownMenuItem>)}
@@ -37,7 +37,7 @@ export function PageActions({ primary, secondary, menu, extra }: {
     </>, toolbar)}
     {createPortal(<>
       {menu?.length ? <Dropdown trigger={['click']} menu={{ items: [...menu], onClick: dismissMenu }}>
-        <Button type="text" icon={<Ellipsis size={18} />}>More page actions</Button>
+        <Button type="text" icon={<ActionIcon name="overflow" />}>More page actions</Button>
       </Dropdown> : null}
       {extra}
     </>, menuSlot)}

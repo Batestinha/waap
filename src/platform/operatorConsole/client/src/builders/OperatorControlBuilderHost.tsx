@@ -5,7 +5,7 @@ import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from 
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Checkbox, Collapse, Empty, Input, Radio, Space, Tooltip, Typography } from '@m3/ui';
-import { RefreshCw, Search, ShieldAlert, Upload } from 'lucide-react';
+import { Search, ShieldAlert, Upload } from 'lucide-react';
 import { AssistantPersonalityPanel } from './AssistantPersonalityPanel';
 import { AssistantReplyMode } from './AssistantReplyMode';
 import { StickerGalleryPanel } from './StickerGalleryPanel';

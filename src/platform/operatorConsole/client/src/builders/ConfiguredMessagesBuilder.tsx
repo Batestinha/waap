@@ -1,7 +1,8 @@
+import { ActionIcon } from '../components/ActionIcon';
 import type { WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, List, Select, Space, Tag, Typography } from '@m3/ui';
-import { ArrowLeft, ListFilter, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ListFilter } from 'lucide-react';
 import type { TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
 import { isLocalizedText, savedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import { BuilderTokenTemplateInput, type BuilderTemplateVariable } from '../components/GuidedBuilder';
@@ -192,7 +193,7 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { automatic: boole
       : null}
     {!entry.catalogKey ? <OriginalLanguageControl path={entry.path.slice(0, -1)} disabled={saving || dirty} /> : null}
     <TranslationPreview values={entry.values} source={entry.defaultLocale} communityLocale={props.communityLocale} />
-    {props.automatic ? <Button icon={<RefreshCw size={15} />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button> : null}
+    {props.automatic ? <Button icon={<ActionIcon name="refresh" />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button> : null}
     {props.automatic && (saving || dirty) ? <Typography.Text type="secondary">These are the last translations. New ones follow about 30 seconds after you stop editing.</Typography.Text> : null}
   </Space>;
 }

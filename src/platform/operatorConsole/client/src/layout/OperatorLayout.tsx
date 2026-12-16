@@ -445,11 +445,11 @@ const VIEW_ICONS: Partial<Record<OperatorConsolePageDescriptor['renderer'], Para
   chatArchive: 'database',
   controls: 'settings',
   conversations: 'messages',
-  notifications: 'activity',
-  overview: 'home',
+  notifications: 'attention',
+  overview: 'diagnostics',
   pluginCatalog: 'plugins',
   scopes: 'bot',
-  statistics: 'activity',
+  statistics: 'statistics',
   whatsAppAccountsProviders: 'devices',
 };
 

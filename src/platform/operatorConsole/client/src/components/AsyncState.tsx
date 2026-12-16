@@ -1,6 +1,6 @@
+import { ActionIcon } from './ActionIcon';
 import type { ReactElement, ReactNode } from 'react';
 import { Alert, Button, Skeleton } from '@m3/ui';
-import { RefreshCw } from 'lucide-react';
 import { asyncStateView } from './asyncStateModel';
 
 export interface AsyncState<T> {
@@ -36,7 +36,7 @@ export function AsyncBoundary<T>(props: {
           showIcon
           message="Using last loaded data"
           description={props.state.error}
-          action={<Button size="small" icon={<RefreshCw size={14} />} onClick={props.state.reload}>Retry</Button>}
+          action={<Button size="small" icon={<ActionIcon name="refresh" />} onClick={props.state.reload}>Retry</Button>}
           style={{ marginBottom: 12 }}
         />
         {props.children(data)}

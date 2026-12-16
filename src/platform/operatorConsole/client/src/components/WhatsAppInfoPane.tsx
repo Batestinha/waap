@@ -1,6 +1,7 @@
+import { ActionIcon } from './ActionIcon';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Button, Dropdown, Typography } from '@m3/ui';
-import { ArrowLeft, ChevronRight, Ellipsis, Info, Puzzle, RefreshCw, Smartphone, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Info, Puzzle, Smartphone, type LucideIcon } from 'lucide-react';
 import { PluginContribution } from './PluginContribution';
 import { WaapMark } from './WaapMark';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -136,12 +137,12 @@ export function WhatsAppInfoPane(props: {
         </div>
         <Dropdown trigger={['click']} menu={{
           items: [
-            { key: 'refresh', icon: <RefreshCw size={16} />, label: 'Refresh from WhatsApp', disabled: Boolean(props.loading) },
+            { key: 'refresh', icon: <ActionIcon name="refresh" />, label: 'Refresh from WhatsApp', disabled: Boolean(props.loading) },
             { key: 'technical', icon: <Info size={16} />, label: 'Technical details' }
           ],
           onClick: ({ key }) => key === 'refresh' ? props.refresh() : open(key)
         }}>
-          <Button type="text" data-info-page="technical" aria-label="Settings options" icon={<Ellipsis size={22} />} />
+          <Button type="text" data-info-page="technical" aria-label="Settings options" icon={<ActionIcon name="overflow" />} />
         </Dropdown>
       </header>
       {BLOCKS.map(block => {

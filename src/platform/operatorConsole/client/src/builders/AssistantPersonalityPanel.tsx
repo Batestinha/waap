@@ -1,6 +1,7 @@
+import { ActionIcon } from '../components/ActionIcon';
 import { useEffect, useId, useState } from 'react';
 import { Alert, Button, Collapse, Input, Popconfirm, Select, Skeleton, Space, Switch, Typography } from '@m3/ui';
-import { History, RefreshCw, RotateCcw, Settings, Trash2 } from 'lucide-react';
+import { History, RotateCcw, Settings, Trash2 } from 'lucide-react';
 import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
@@ -98,7 +99,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
     description={state && <>{state.bot.label} · {state.scope.name}</>}
     actions={<Space wrap>
       {state?.bot.identityId && <StatusLabel tone={state.mode === 'ACTIVE' ? 'ok' : state.mode === 'REVIEW' ? 'info' : 'neutral'}>{modeLabel}</StatusLabel>}
-      <Button icon={<RefreshCw size={14} />} loading={loading && Boolean(state)} disabled={saving || loading}
+      <Button icon={<ActionIcon name="refresh" />} loading={loading && Boolean(state)} disabled={saving || loading}
         onClick={() => setRefresh(value => value + 1)}>Refresh</Button>
     </Space>}>
     {error && <Alert type="error" showIcon message={error} />}

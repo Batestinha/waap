@@ -1,7 +1,8 @@
+import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Card, Empty, Modal, Segmented, Space, Spin, Switch, Tag, Typography, theme } from '@m3/ui';
-import { Clock, RefreshCw, Smartphone } from 'lucide-react';
+import { Clock, Smartphone } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import type { JsonRecord } from '../components/value';
 
@@ -157,7 +158,7 @@ export function StickerGalleryPanel(props: {
         {error ? <Alert type="error" showIcon message={error} /> : null}
         <Space wrap style={{ justifyContent: 'space-between', width: '100%' }}>
           <Segmented options={FILTERS.map((option) => ({ ...option }))} value={filter} onChange={(value) => { setFilter(value as GalleryFilter); setStickers([]); }} />
-          <Button icon={<RefreshCw size={14} />} onClick={() => void load(0)} loading={loading}>Refresh</Button>
+          <Button icon={<ActionIcon name="refresh" />} onClick={() => void load(0)} loading={loading}>Refresh</Button>
         </Space>
         <Spin spinning={loading && !stickers.length}>
           {stickers.length ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }} data-testid="sticker-gallery">

@@ -1,9 +1,10 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { Alert, Button, Input, Popover, Select, Switch, Typography } from '@m3/ui';
-import { ArrowLeft, Info, RefreshCw, Square } from 'lucide-react';
+import { ArrowLeft, Info, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
@@ -93,7 +94,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             <CompatibilityTargetSwitch key={props.whatsAppSessionId} sessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />
             <span>{status.running ? `Open in ${status.display ? NATIVE_UI_PLACES[status.display].label : 'a window'}` : 'Closed'}</span>
             <p>Messages sent here skip the bot's plugins, rules and speed limits.</p>
-            <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh status</Button>
+            <Button size="small" icon={<ActionIcon name="refresh" />} onClick={state.reload}>Refresh status</Button>
             {!props.linkedOnly && <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />}
           </div>}>
             <Button type="text" size="small" icon={<Info size={16} />} aria-label="Native UI information" />

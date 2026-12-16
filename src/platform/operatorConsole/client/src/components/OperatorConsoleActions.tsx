@@ -1,6 +1,7 @@
+import { ActionIcon } from './ActionIcon';
 import type { ReactElement } from 'react';
 import { App, Button, Popconfirm, Space, Tooltip } from '@m3/ui';
-import { ExternalLink, Eye, Play, RefreshCw, RotateCw, Settings, Square } from 'lucide-react';
+import { ExternalLink, Eye, Play, RotateCw, Settings, Square } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';
 import type { OperatorConsoleOverviewAction, OperatorConsoleOverviewActionIcon } from '../types';
@@ -74,7 +75,7 @@ export function operatorConsoleActionIcon(icon: OperatorConsoleOverviewActionIco
     play: <Play size={size} />,
     stop: <Square size={size} />,
     restart: <RotateCw size={size} />,
-    refresh: <RefreshCw size={size} />,
+    refresh: <ActionIcon name="refresh" />,
     external: <ExternalLink size={size} />
   } satisfies Record<OperatorConsoleOverviewActionIcon, ReactElement>;
   return (

@@ -11,7 +11,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Avatar, Badge, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tooltip, Typography } from '@m3/ui';
 import { DangerRow, EntityRow, sentenceCase } from '../../components/modern';
-import { Bell, GitBranch, Link2, MessageSquare, Pencil, Play, Plus, RefreshCw, Settings, Shield, ShieldAlert, Trash2, Users } from 'lucide-react';
+import { Bell, GitBranch, Link2, MessageSquare, Pencil, Play, Plus, Settings, Shield, ShieldAlert, Trash2, Users } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceView } from '../../components/ResourceView';

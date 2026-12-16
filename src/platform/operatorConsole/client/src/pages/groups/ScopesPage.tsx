@@ -1,5 +1,6 @@
 import { postBot, useBotLibrary, option } from '../runtime/CrewRuleEditor';
 import { Section, SettingRow } from '../../components/modern';
+import { ActionIcon } from '../../components/ActionIcon';
 import { ProfilePluginToggle } from '../plugins/ProfilePluginToggle';
 import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
@@ -10,7 +11,7 @@ import type { Key, ReactElement } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox, DirectoryItem, Drawer, Empty, Form, Input, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography, WorkspaceCollection } from '@m3/ui';
 import type { DataNode } from '@m3/ui';
-import { Copy, Eye, Pencil, Plus, Puzzle, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { Copy, Eye, Pencil, Plus, Puzzle, Settings, Trash2 } from 'lucide-react';
 import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, SplitWorkspace, useIsPhone } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -114,7 +115,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
             { id: 'rename-profile', label: 'Rename', icon: <Pencil size={16} />, run: () => setScopeActionDrawer('rename') },
             { id: 'copy-profile', label: 'Duplicate', icon: <Copy size={16} />, run: () => setScopeActionDrawer('duplicate') },
           ] : []),
-          { id: 'refresh-profiles', label: 'Refresh', icon: <RefreshCw size={16} />, run: reloadAll },
+          { id: 'refresh-profiles', label: 'Refresh', icon: <ActionIcon name="refresh" />, run: reloadAll },
         ]}
         menu={selectedScopeIsDeletable ? [{
           key: 'remove-profile', label: 'Delete this Bot Profile…', icon: <Trash2 size={16} />, danger: true, onClick: () => setScopeActionDrawer('delete'),

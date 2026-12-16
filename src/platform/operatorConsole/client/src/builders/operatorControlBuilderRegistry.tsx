@@ -1,6 +1,7 @@
+import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { App, Button, Card, Space } from '@m3/ui';
-import { Play, RefreshCw } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { api, errorMessage } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';
@@ -84,7 +85,7 @@ function GenericEndpointStatusCard(props: OperatorControlBuilderProps): ReactEle
   return (
     <Card
       title={props.control.descriptor.ui.label ?? props.control.descriptor.label}
-      extra={<Button size="small" icon={<RefreshCw size={14} />} onClick={state.reload}>Refresh</Button>}
+      extra={<Button size="small" icon={<ActionIcon name="refresh" />} onClick={state.reload}>Refresh</Button>}
     >
       <AsyncBoundary state={state}>{(data) => <ResourceView value={data} />}</AsyncBoundary>
     </Card>

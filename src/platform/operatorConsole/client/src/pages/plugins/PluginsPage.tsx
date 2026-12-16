@@ -1,3 +1,4 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import { storeExpansion } from '../../../../brand';
 import { authenticationLocale } from '../../api/browser-auth';
 import { ItemDetails } from '../../components/ItemDetails';
@@ -15,7 +16,7 @@ import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
 import { Alert, App, Button, Card, Switch, Checkbox, DirectoryItem, Drawer, Dropdown, Empty, Form, Input, List, ListDetail, ListSearch, Modal, Select, SkinLabel, Space, Tag, Typography, WorkspaceCollection } from '@m3/ui';
-import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Download, EllipsisVertical, Package, Plus, RefreshCw, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Users } from 'lucide-react';
+import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Download, Package, Plus, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -271,7 +272,7 @@ function PluginInventory({plugins, skipped, search}: {
             { key: 'manage', label: 'Manage ' + name, onClick: () => navigate(path) },
             { key: 'health', label: 'Package health', onClick: () => navigate(path + '&tab=health') },
           ] }}>
-            <Button type="text" icon={<EllipsisVertical size={18} />} tabIndex={-1} data-plugin-row-menu aria-label={'Actions for ' + name} aria-keyshortcuts="Shift+F10" />
+            <Button type="text" icon={<ActionIcon name="overflow" />} tabIndex={-1} data-plugin-row-menu aria-label={'Actions for ' + name} aria-keyshortcuts="Shift+F10" />
           </Dropdown>
         </div>
         {reasons.get(id) && <div className="inventory-issue">{reasons.get(id)}</div>}
@@ -621,7 +622,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
             id: 'install', label: props.plugin.installed ? 'Installed' : 'Install', icon: <Download size={18} />, disabled: installBlocked,
             run: () => void run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.'),
           } : props.management && props.plugin.updateAvailable === true ? {
-            id: 'update', label: 'Update to ' + stringValue(props.plugin.latestCompatibleVersion, 'latest'), icon: <RefreshCw size={18} />,
+            id: 'update', label: 'Update to ' + stringValue(props.plugin.latestCompatibleVersion, 'latest'), icon: <ActionIcon name="refresh" />,
             run: () => void run('/api/v1/plugins/update', { pluginId }, 'Plugin updated.'),
           } : undefined}
           secondary={props.management ? [{

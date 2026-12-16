@@ -1,3 +1,4 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import './conversation-adwaita.css';
 import { inboxListSearch } from '../../app/paths';
 import { PageActions } from '../../components/PageActions';
@@ -11,7 +12,7 @@ import { ConversationAvatar, ConversationSplitPane, useChatAvatarRefresh, useCon
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, SkinLabel, Space, Typography } from '@m3/ui';
-import { Download, ArrowLeft, Check, ChevronDown, ChevronRight, Ellipsis, MessageCircle, Plus, Settings, UserRound, Users, RefreshCw } from 'lucide-react';
+import { Download, ArrowLeft, Check, ChevronDown, ChevronRight, MessageCircle, Plus, Settings, UserRound, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { api, withQueryParams } from '../../api/client';
@@ -349,7 +350,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     onClick: () => modal.info({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }),
   }));
   const chatTools = chatToolItems.length > 0 && <Dropdown trigger={['click']} menu={{ items: chatToolItems }}>
-    <Button type="text" aria-label="Chat tools" icon={<Ellipsis size={17} />} />
+    <Button type="text" aria-label="Chat tools" icon={<ActionIcon name="overflow" />} />
   </Dropdown>;
   const paneActions = tabs.filter(item => item.id !== panel).map(item => {
     const id = stringValue(item.id);
@@ -399,7 +400,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               <Typography.Title level={4}>Community conversations</Typography.Title>
               <Space wrap>
                 <Button icon={<Plus size={16}/>} onClick={() => update({ panel: 'settings', info: 'groups' })}>Manage groups</Button>
-                {reader && <Button icon={<RefreshCw size={16}/>} loading={communityDirectory.loading} onClick={communityDirectory.reload}>Refresh groups</Button>}
+                {reader && <Button icon={<ActionIcon name="refresh" />} loading={communityDirectory.loading} onClick={communityDirectory.reload}>Refresh groups</Button>}
               </Space>
               {!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}
               {renderGroupDirectory(liveChildren)}
