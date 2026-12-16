@@ -9,14 +9,15 @@ import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane, useConversationSplit } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, SkinLabel, Space, Typography } from '@m3/ui';
-import { Archive, ArrowLeft, Check, ChevronDown, ChevronRight, Ellipsis, MessageCircle, Plus, Settings, UserRound, Users, RefreshCw } from 'lucide-react';
+import { Download, ArrowLeft, Check, ChevronDown, ChevronRight, Ellipsis, MessageCircle, Plus, Settings, UserRound, Users, RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { api, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
-import { ArchivePage } from '../archive/ArchivePage';
+import { DEFAULT_ARCHIVE_FILTERS } from '../archive/archiveTranscriptState';
+import { ArchivePage, ArchiveExportDialog } from '../archive/ArchivePage';
 import { createArrivalSignal } from './arrivalSignal';
 import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDrawer, GroupDetailWorkspace, groupSelectionForChatId, type GroupTreeState } from '../groups/GroupsPage';
 import { ContactSettingsPanel } from './ContactsPage';
@@ -215,9 +216,9 @@ export function ConversationsPage(props: RoutedPageProps) {
     }});
   };
   const location = useLocation();
-  const navigate = useNavigate();
-  const archiveManagement = props.manifest.modules.flatMap(module => module.pages)
-    .find(page => page.renderer === 'chatArchive' && page.rendererOptions?.management === true);
+  const [exportKey, setExportKey] = useState('');
+  const historyReader = chatId.endsWith('@g.us') ? employer : reader;
+  const conversationKey = JSON.stringify([crewId, historyReader, chatId]);
   // Plugin surfaces follow the profile of the bot that sends here (R2).
   const surfaceBot = sendAs || reader;
   const surfaces = useOptionalPageData<ChatSurfaces>(surfaceBot && selected && !selected.former
@@ -345,11 +346,9 @@ export function ConversationsPage(props: RoutedPageProps) {
         };
         return { ...item, onClick: () => dispatch(item.key),
           children: item.children?.map(child => ({ ...child, onClick: () => dispatch(child.key) })) };
-      }), ...(selected && archiveManagement ? [{
-        key: 'archive-management', label: 'Archive management', icon: <Archive size={16} />,
-        onClick: () => navigate(withQueryParams(archiveManagement.path, {
-          runtimeBindingId: reader || employer, returnTo: location.pathname + location.search,
-        })),
+      }), ...(selected && selected.kind !== 'community' && historyReader ? [{
+        key: 'download-conversation', label: navigator.language.startsWith('pt') ? 'Descarregar conversa' : 'Download conversation',
+        icon: <Download size={16} />, onClick: () => setExportKey(conversationKey),
       }] : [])]}
       extra={<SyncChatsAndContacts compact runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
     />
@@ -382,8 +381,8 @@ export function ConversationsPage(props: RoutedPageProps) {
             </div> : null) : <>
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
                 <Button size="small" className="history-toggle" aria-expanded={historyOpen}
-                  onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{reader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: reader }}
-                key={`${reader}:${chatId}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
+                  onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{historyReader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: historyReader }}
+                key={`${conversationKey}:${reader}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
@@ -423,6 +422,9 @@ export function ConversationsPage(props: RoutedPageProps) {
     <CreateCommunityDrawer open={dialog?.kind === 'community'} runtimeBindingId={dialog?.bindingId ?? employer} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityChildGroupDrawer open={dialog?.kind === 'child'} parentCommunity={selectedGroup?.kind === 'community' ? selectedGroup.group : undefined} runtimeBindingId={dialog?.bindingId ?? reader} scopes={profileOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
   </ConversationSplitPane>
+    {selected && historyReader && exportKey === conversationKey && <ArchiveExportDialog initialFormat="html"
+      close={() => setExportKey('')} chatId={chatId} filters={DEFAULT_ARCHIVE_FILTERS}
+      runtimeBindingId={historyReader} exportApiPath="/api/v1/chat/archive-export" />}
     <NewConversationDialog open={creatingConversation}
       choices={recipientChoices} onSearch={setRecipientQuery} searching={recipients.loading} error={recipients.error}
       onClose={() => setCreatingConversation(false)}

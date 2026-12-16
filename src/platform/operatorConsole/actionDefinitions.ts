@@ -1016,19 +1016,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   })),
 
   action({
-    id: 'chatArchive.replayNow',
-    title: 'Fetch history',
-    description: 'Fetch existing WhatsApp messages for selected conversations and add them to the chat archive.',
-    domain: 'chat-archive',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'bot',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-
-  action({
     id: 'official.sticker-thief.reimportArchive',
     title: 'Re-import stickers from archive',
     description: 'Collect any missed stickers from the archives covered by this Bot Profile.',
