@@ -303,8 +303,8 @@ export function OperatorLayout(props: {
           <SheetTitle>{props.manifest.product.name}</SheetTitle>
           <SheetDescription>Platform for WhatsApp automation</SheetDescription>
         </div>
+        <span data-ui="drawer-close"><SheetClose aria-label="Close workspaces" title="Close workspaces"><X size={20} /></SheetClose></span>
       </div>
-      <span data-ui="drawer-close"><SheetClose aria-label="Close workspaces" title="Close workspaces"><X size={20} /></SheetClose></span>
       {workspaceLinks}
       {otherDestinations.length > 0 && <WorkspacePages label="Other destinations" destinations={otherDestinations.map(page => ({
         id: page.id, label: page.navLabel, href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
