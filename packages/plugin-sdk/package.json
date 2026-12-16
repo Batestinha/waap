@@ -1,6 +1,6 @@
 {
   "name": "@waaps/plugin-sdk",
-  "version": "0.3.108",
+  "version": "0.3.109",
   "description": "Portable contracts and helpers for waap plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -16,6 +16,7 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./conversation": { "types": "./dist/conversation.d.ts", "default": "./dist/conversation.js" },
     "./ai": {
       "types": "./dist/ai.d.ts",
       "default": "./dist/ai.js"
@@ -425,6 +426,7 @@
       "clock": [
         "dist/clock.d.ts"
       ],
+      "conversation": ["dist/conversation.d.ts"],
       "ai": [
         "dist/ai.d.ts"
       ],
