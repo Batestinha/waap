@@ -1,3 +1,4 @@
+import { ActionIcon } from '../components/ActionIcon';
 import { clearPageReads } from './pageReadCache';
 import { AccountContextProvider } from './AccountContext';
 import { sessionDrafts } from './sessionDrafts';
@@ -6,7 +7,6 @@ import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntApp, Button, ConfigProvider, Result, SkinProvider, Spin, type AppearanceSync } from '@m3/ui';
 import { consoleTheme } from './consoleTheme';
-import { RefreshCw } from 'lucide-react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection, RuntimeContextState } from '../types';
 import { ApiError, api, errorMessage, onFrontendStale } from '../api/client';
@@ -162,7 +162,7 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
       message: 'Console update available',
       duration: 0,
       actions: (
-        <Button type="primary" icon={<RefreshCw size={15} />} onClick={() => window.location.replace(window.location.href)}>
+        <Button type="primary" icon={<ActionIcon name="refresh" />} onClick={() => window.location.replace(window.location.href)}>
           Refresh
         </Button>
       )

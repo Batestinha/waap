@@ -1,7 +1,7 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { useState } from 'react';
 import { App, Button } from '@m3/ui';
-import { RefreshCw } from 'lucide-react';
 import { api, errorMessage, runOperatorAction } from '../../api/client';
 
 /** `runtimeBindingIds`: a crew's bots, each synced (USER 12-11: Chats is crew-wide). */
@@ -29,6 +29,6 @@ export function SyncChatsAndContacts(props: { runtimeBindingId: string; runtimeB
     }
   }
   return <Button type={props.compact ? 'text' : 'default'} aria-label="Sync chats and contacts"
-    title={props.compact ? 'Sync chats and contacts' : undefined} icon={<RefreshCw size={17} />}
+    title={props.compact ? 'Sync chats and contacts' : undefined} icon={<ActionIcon name="refresh" />}
     loading={syncing} onClick={() => void sync()}>{props.compact && !menuSlot ? null : 'Sync chats and contacts'}</Button>;
 }

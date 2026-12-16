@@ -1,10 +1,11 @@
 import type { ReactElement } from 'react';
-import { Activity, Bot, Code2, Database, Eye, Home, Menu, MessageCircle, MonitorSmartphone, Package, QrCode, Repeat2, Server, Settings, Store, Users } from 'lucide-react';
+import { Activity, Bell, Bot, ChartNoAxesColumn, Code2, Database, Home, MessageCircle, MonitorSmartphone, Package, QrCode, Repeat2, Server, Settings, Stethoscope, Store, Users } from 'lucide-react';
 
 const ADWAITA_ICONS = {
-  activity: Activity, bot: Bot, database: Database, developer: Code2, devices: MonitorSmartphone, extension: Store,
-  eye: Eye, home: Home, menu: Menu, messages: MessageCircle, people: Users, plugins: Package, 'qr-code': QrCode,
-  runtime: Server, settings: Settings, 'sync-alt': Repeat2,
+  activity: Activity, attention: Bell, bot: Bot, database: Database, developer: Code2,
+  devices: MonitorSmartphone, diagnostics: Stethoscope, extension: Store,
+  home: Home, messages: MessageCircle, people: Users, plugins: Package, 'qr-code': QrCode,
+  runtime: Server, settings: Settings, statistics: ChartNoAxesColumn, 'sync-alt': Repeat2,
 };
 type SkinIconName = keyof typeof ADWAITA_ICONS;
 

@@ -1,8 +1,8 @@
+import { ActionIcon } from '../components/ActionIcon';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ItemDetails } from '../components/ItemDetails';
 import { CollectionPreview } from '../components/CollectionPreview';
 import { Alert, App, Button, Checkbox, Empty, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, SkinLabel, Space, Switch, Table, Typography } from '@m3/ui';
-import { RefreshCw } from 'lucide-react';
 import {
   consoleViewActionNotice,
   consoleViewActionUrl,
@@ -45,7 +45,7 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
   return <ReadPanel.Provider value={setQuery}><section className="m-section view-panel" aria-label={props.control.descriptor.label}>
     <div className="m-section-header"><div className="m-section-heading"><h3 className="m-section-title"><SkinLabel>{props.control.descriptor.label}</SkinLabel></h3></div>
-      <div className="m-section-actions"><Button size="small" type="text" aria-label="Refresh" title="Refresh" icon={<RefreshCw size={16} />} onClick={state.reload} /></div></div>
+      <div className="m-section-actions"><Button size="small" type="text" aria-label="Refresh" title="Refresh" icon={<ActionIcon name="refresh" />} onClick={state.reload} /></div></div>
     <AsyncBoundary state={state}>{(raw) => {
       const parsed = parseConsoleView(raw, Object.keys(endpoints));
       if (!parsed.ok) return <Alert type="error" showIcon message="This panel sent a view the console cannot show" description={parsed.reason} />;

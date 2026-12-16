@@ -1,7 +1,8 @@
+import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, Badge, Button, Drawer, Empty, Popover, Space, Spin, Typography } from '@m3/ui';
-import { Bell, Eye } from 'lucide-react';
+import { Bell } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { routeForPage } from '../app/paths';
 import { api, errorMessage } from '../api/client';
@@ -119,7 +120,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   );
   const actions = (
     <Space wrap size="small" className="notification-popover-actions">
-      <Button size="small" icon={<Eye size={15} />} disabled={!summary?.unread} loading={markingRead} onClick={() => void markAllRead()}>Mark all read</Button>
+      <Button size="small" icon={<ActionIcon name="mark-all-read" />} disabled={!summary?.unread} loading={markingRead} onClick={() => void markAllRead()}>Mark all read</Button>
       <Button size="small" type="primary" onClick={() => goTo(summary?.unread ? unreadPath : centerPath)}>Open attention</Button>
     </Space>
   );

@@ -363,6 +363,63 @@ async function run(browser,width,lang){
     assert.deepEqual(errors,[]);
     return;
   }
+  if (process.env.VISUAL_CONSISTENCY) {
+    const mobile = width < 992;
+    const pages = 'nav[aria-label="Operations pages"]';
+    const title = mobile ? '.operator-phone-heading h1' : '[data-ui="adwaita-window-title"] h1';
+    const typography = selector => page.$eval(selector, element => {
+      const { fontSize, fontWeight, lineHeight } = getComputedStyle(element);
+      return [fontSize, fontWeight, lineHeight];
+    });
+    fixtures.notifications = fixtures['operator-notifications'];
+    await go('/operator-overview');
+    await page.waitForSelector('.diagnostics-page .m-section-title', { visible: true });
+    assert.deepEqual(await typography(title), ['16px', '700', '20px']);
+    const section = await typography('.diagnostics-page .m-section-title');
+    const empty = await typography('.diagnostics-page [data-ui="adwaita-status-page"] h2');
+    assert.deepEqual(section, ['15px', '700', '20px']);
+    assert.deepEqual(empty, ['15px', '600', '20px']);
+    const more = pages + ' button[aria-haspopup="dialog"]';
+    if (mobile && await page.$(more)) {
+      await page.click(more);
+      await page.waitForSelector('[data-ui="workspace-page-menu"]', { visible: true });
+    }
+    const icons = new Map(await page.$$eval(pages + ' a', links =>
+      links.map(link => [link.innerText.trim(), link.querySelector('svg')?.classList[1]])));
+    if (mobile && await page.$(more)) await cancel();
+    assert.deepEqual(['Attention', 'Activity', 'Diagnostics', 'Statistics'].map(label => icons.get(label)),
+      ['lucide-bell', 'lucide-activity', 'lucide-stethoscope', 'lucide-chart-no-axes-column']);
+    await shot('consistent-diagnostics');
+
+    await go('/operator-statistics');
+    await page.waitForSelector('.statistics-page .m-section-title', { visible: true });
+    assert.deepEqual(await typography('.statistics-page .m-section-title'), section);
+    assert.deepEqual(await typography('.statistics-page [data-ui="card-title"]'), section);
+    await shot('consistent-statistics');
+
+    await go('/operator-notifications');
+    if (mobile) await page.click('.account-menu-trigger');
+    const attention = 'button[aria-label="Attention options"]';
+    await page.waitForSelector(attention, { visible: true });
+    assert(await page.$eval(attention, element => !!element.querySelector('.lucide-ellipsis')));
+    await page.click(attention);
+    const attentionRead = '[role="menuitem"] .lucide-check-check';
+    await page.waitForSelector(attentionRead, { visible: true });
+    const attentionSize = await page.$eval(attentionRead, icon => icon.getBoundingClientRect().width);
+    await cancel();
+    const bell = 'button[aria-label="Notifications"]';
+    if (mobile && !await page.$(bell)) await page.click('.account-menu-trigger');
+    await page.click(bell);
+    const bellRead = 'button:has(.lucide-check-check)';
+    await page.waitForSelector(bellRead, { visible: true });
+    const [label, bellSize] = await page.$eval(bellRead, button =>
+      [button.innerText.trim(), button.querySelector('svg').getBoundingClientRect().width]);
+    assert.equal(label, 'Mark all read');
+    assert.equal(bellSize, attentionSize);
+    await browserContext.close();
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.env.NOTIFICATION_BELL) {
     const mobile = width < 992;
     await page.setViewport({width, height:mobile ? 800 : 640, isMobile:mobile, hasTouch:mobile});

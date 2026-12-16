@@ -1,8 +1,9 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, App, Button, Drawer, Form, Input, InputNumber, Popconfirm, Space, Typography } from '@m3/ui';
-import { Bell, ChevronRight, MessageSquare, RefreshCw, Smartphone } from 'lucide-react';
+import { Bell, ChevronRight, MessageSquare, Smartphone } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
@@ -57,12 +58,12 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
   if (!status.reachable) {
     return <div className="m-page dovecote-page">
       <Alert type="error" showIcon message="Dovecote does not answer" description={status.problem} />
-      <Button icon={<RefreshCw size={15} />} onClick={props.reload}>Retry number inventory</Button>
+      <Button icon={<ActionIcon name="refresh" />} onClick={props.reload}>Retry number inventory</Button>
     </div>;
   }
   const signal = hello?.modem.network?.signal;
   return <div className="m-page dovecote-page">
-    <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload }]} />
+    <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <ActionIcon name="refresh" />, run: props.reload }]} />
     <Space wrap>
         <StatusLabel tone={modemTone(hello)}>{hello?.modem.present ? signalText(hello) : 'Modem missing'}</StatusLabel>
         {signal != null ? <Typography.Text type="secondary">Signal {signal}%</Typography.Text> : null}

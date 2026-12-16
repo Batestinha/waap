@@ -1,10 +1,11 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { installedPluginsPath as PLUGINS_PATH } from '../../../../pluginNavigation';
 import { PluginRuntimeActivationPanel } from '../plugins/PluginsPage';
 import type { PluginStoreResponse } from '../../types';
 import { Button, Collapse, SkinLabel, Space, Typography } from '@m3/ui';
 import { useNavigate } from 'react-router-dom';
-import { Activity, AlertTriangle, Bell, Database, Puzzle, RefreshCw, Server, Smartphone, Unplug } from 'lucide-react';
+import { Activity, AlertTriangle, Bell, Database, Puzzle, Server, Smartphone, Unplug } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -58,7 +59,7 @@ function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost
   const bridge = data.health.runtimeBridge;
   return (
     <div className="m-page diagnostics-page">
-      <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <RefreshCw size={17} />, run: props.reload }]}
+      <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <ActionIcon name="refresh" />, run: props.reload }]}
         menu={[
           { key: 'attention', label: data.incidents.length ? `Attention (${data.incidents.length})` : 'Attention',
             icon: <Bell size={16} />, onClick: () => navigate(ATTENTION_PATH) },

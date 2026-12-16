@@ -1,8 +1,9 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, DirectoryItem, Drawer, Dropdown, Modal, Select, SkinLabel, Space, Typography } from '@m3/ui';
-import { AlertTriangle, BellOff, Archive, Check, CheckCheck, Database, Ellipsis, KeyRound, Puzzle, RefreshCw, RotateCw, Server, Settings, Smartphone } from 'lucide-react';
+import { AlertTriangle, BellOff, Archive, Check, Database, KeyRound, Puzzle, RotateCw, Server, Settings, Smartphone } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { NOTIFICATIONS_CHANGED, notificationsChanged } from '../../api/notificationEvents';
@@ -147,7 +148,7 @@ function NotificationCenterContent(props: {
     ...(filtered ? [{ key: 'clear', label: 'Clear filters', onClick: clear }] : []),
     ...(props.status !== 'active' ? [{ key: 'open', label: 'Show open tasks', onClick: () => props.setStatus('active') }] : []),
   ];
-  const readAction = { key: 'read', label: 'Mark all read', icon: <CheckCheck size={16} />, disabled: !summary.unread, onClick: () => void markAllRead() };
+  const readAction = { key: 'read', label: 'Mark all read', icon: <ActionIcon name="mark-all-read" />, disabled: !summary.unread, onClick: () => void markAllRead() };
   const settings = props.preferencesApiPath ? [{
     key: 'settings', label: 'Notification settings', icon: <Settings size={16} />, onClick: () => setPreferencesOpen(true),
   }] : [];
@@ -157,8 +158,8 @@ function NotificationCenterContent(props: {
       {summary.collection?.stale ? <Alert type="warning" showIcon message="Some sources are delayed" description={summary.collection.message} /> : null}
       <PageSearch query={props.query} onQuery={props.setQuery} label="Search alerts"
         actions={<>
-          <Button type="text" icon={<RefreshCw size={17} />} onClick={props.reload} aria-label="Refresh" />
-          <Dropdown trigger={['click']} menu={{ items: [...filterActions, readAction, ...settings] }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Attention options" /></Dropdown>
+          <Button type="text" icon={<ActionIcon name="refresh" />} onClick={props.reload} aria-label="Refresh" />
+          <Dropdown trigger={['click']} menu={{ items: [...filterActions, readAction, ...settings] }}><Button type="text" icon={<ActionIcon name="overflow" />} aria-label="Attention options" /></Dropdown>
         </>} />
       {filtersOpen && <Modal title="Filter notifications" open footer={null} onCancel={() => setFiltersOpen(false)}>
         <Space direction="vertical">

@@ -1,8 +1,8 @@
+import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement, ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Drawer, Popover, showKeyboardShortcuts } from '@m3/ui';
-import { EllipsisVertical, Home, Keyboard, KeyRound, LogOut } from 'lucide-react';
-import { SkinIcon } from '../components/SkinIcon';
+import { Home, Keyboard, KeyRound, LogOut } from 'lucide-react';
 import { authCopy } from '../api/browser-auth';
 import type { OperatorConsoleSession } from '../types';
 import { AppearanceSettings } from './AppearanceMenu';
@@ -45,12 +45,12 @@ export function AccountMenu(props: {
   </div>;
   const menuName = 'Main Menu';
   if (props.mobileMenu) return <>
-    <Button type="text" className="account-menu-trigger" icon={<EllipsisVertical size={22} />} title={menuName}
+    <Button type="text" className="account-menu-trigger" icon={<ActionIcon name="overflow" />} title={menuName}
       aria-label={menuName} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} />
     <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto"
       forceRender destroyOnClose title={menuName}>{content}</Drawer>
   </>;
   return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} content={content} overlayClassName="account-menu-popover">
-    <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />} aria-label={menuName} title={menuName} />
+    <Button type="text" className="account-menu-trigger" icon={<ActionIcon name="overflow" />} aria-label={menuName} title={menuName} />
   </Popover>;
 }

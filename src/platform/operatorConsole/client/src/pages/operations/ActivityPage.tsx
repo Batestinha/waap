@@ -1,3 +1,4 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
 import { useSearchParams } from 'react-router-dom';
 import { NativeOperationStatus } from '../groups/NativeOperationStatus';
@@ -6,7 +7,7 @@ import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, ListDetail, ListSection, Modal, Select, Skeleton, SkinLabel, WorkspaceFilterChips } from '@m3/ui';
-import { AlertTriangle, Bot, History, MessageSquare, Puzzle, RefreshCw, Settings, SlidersHorizontal, Smartphone } from 'lucide-react';
+import { AlertTriangle, Bot, History, MessageSquare, Puzzle, Settings, SlidersHorizontal, Smartphone, X } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';
 import { asRecord, stringValue } from '../../components/value';
@@ -254,11 +255,11 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
   return <div className={`m-page activity-page${selected ? ' activity-browser-page' : ' m-page-narrow'}`}>
     <PageSearch query={query} onQuery={setQuery} label="Search activity"
       actions={<>
-        <Button type="text" icon={<RefreshCw size={17} />} aria-label="Refresh" onClick={refreshActivity} />
+        <Button type="text" icon={<ActionIcon name="refresh" />} aria-label="Refresh" onClick={refreshActivity} />
         <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={actor ? `Filter by person: ${actor}` : 'Filter by person'} onClick={() => setPersonOpen(true)} />
       </>}
       controls={<WorkspaceFilterChips label="Activity filters" value={view} options={views} onChange={changeView}>
-        {actor && <Button size="small" onClick={() => setActor(undefined)} aria-label={`Clear person filter: ${actor}`}>{actor} ×</Button>}
+        {actor && <Button size="small" onClick={() => setActor(undefined)} icon={<X size={16} aria-hidden="true" />} aria-label={`Clear person filter: ${actor}`}>{actor}</Button>}
       </WorkspaceFilterChips>} />
     {personOpen && <Modal title="Filter activity by person" open footer={null} onCancel={() => setPersonOpen(false)}>
       <Select allowClear showSearch value={actor} onChange={value => { setActor(value); setPersonOpen(false); }} placeholder="Anyone"

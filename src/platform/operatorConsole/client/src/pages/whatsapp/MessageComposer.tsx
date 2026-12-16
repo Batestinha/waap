@@ -1,3 +1,4 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { InlinePanel, type PanelHost } from './ChatPanels';
 import { loadComposerCapabilities, type ConversationCapabilities as Capability } from "./conversationCapabilities";
@@ -6,7 +7,7 @@ import type { ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { Alert, App, Button, Card, Modal, Checkbox, Collapse, Form, Input, InputNumber, Popover, Segmented, Select, Space, Tag, Typography } from '@m3/ui';
-import { Mic, Square, Send, Upload, Smile, Ellipsis, Reply, X, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from 'lucide-react';
+import { Mic, Square, Send, Upload, Smile, Reply, X, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from 'lucide-react';
 import type { TextAreaRef } from '@m3/ui';
 import { WhatsAppText, whatsAppPlainText } from '@topomare/archive-ui';
 import { applyComposerFormat, composerShortcut, type ComposerFormat } from './composerFormatting';
@@ -298,7 +299,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
           <Checkbox checked={viewOnce} onChange={event => setViewOnce(event.target.checked)}>View once</Checkbox>}
         {delivery.slice(0, 5).map(row => <span key={row.id}>{row.status}{row.lastError ? ` · ${row.lastError}` : ''}</span>)}
       </Space>
-    }><Button type="text" aria-label="Message options" icon={<Ellipsis size={20}/>}/></Popover>;
+    }><Button type="text" aria-label="Message options" icon={<ActionIcon name="overflow" />}/></Popover>;
     const voiceControl = (recording || (kind === 'text' && !text.trim() && typeof MediaRecorder !== 'undefined'))
       && <Button type="text" danger={recording} aria-label={recording ? 'Stop recording' : 'Record voice message'}
         icon={recording ? <Square size={18}/> : <Mic size={18}/>} disabled={busy} onClick={() => void record()}/>;

@@ -1,8 +1,9 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Alert, App, Button, Dropdown, Space, Switch, Typography } from '@m3/ui';
-import { Ellipsis, ExternalLink, RefreshCw, RotateCw, ShieldAlert, Square } from 'lucide-react';
+import { ExternalLink, RotateCw, ShieldAlert, Square } from 'lucide-react';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -59,9 +60,9 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
             onClick: () => void run('reload', () => api('/api/v1/whatsapp-web/reload', { method: 'POST', bodyJson: body }), 'WhatsApp Web reloaded.') },
           { key: 'stop', label: 'Close', icon: <Square size={16} />, disabled: !open || busy !== null,
             onClick: () => void run('stop', () => api('/api/v1/whatsapp-web/stop', { method: 'POST', bodyJson: body }), 'WhatsApp Web closed.') },
-          { key: 'refresh', label: 'Refresh status', icon: <RefreshCw size={16} />, onClick: state.reload },
+          { key: 'refresh', label: 'Refresh status', icon: <ActionIcon name="refresh" />, onClick: state.reload },
         ] }}>
-          <Button type="text" icon={<Ellipsis size={18} />} aria-label="WhatsApp Web actions" />
+          <Button type="text" icon={<ActionIcon name="overflow" />} aria-label="WhatsApp Web actions" />
         </Dropdown>
       </>}>
         <Space wrap>

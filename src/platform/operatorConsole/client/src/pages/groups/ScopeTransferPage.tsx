@@ -1,6 +1,7 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import { useMemo, useState, type ReactElement } from 'react';
 import { Alert, App, Button, Card, Checkbox, Collapse, Descriptions, Empty, Input, List, Select, Space, Steps, Tag, Typography } from '@m3/ui';
-import { ArrowRightLeft, Eye, RefreshCw, Undo2 } from 'lucide-react';
+import { ArrowRightLeft, Eye, Undo2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
@@ -89,7 +90,7 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
             <label className="field-with-label">Destination bot
             <Select showSearch optionFilterProp="label" aria-label="Destination bot" style={{ width: '100%', maxWidth: 340 }} placeholder="Move to bot" {...(toBindingId ? { value: toBindingId } : {})} disabled={!overview}
               options={(overview?.candidates ?? []).map(binding => ({ value: binding.id, label: label(binding) }))} onChange={setToBindingId} /></label>
-            <Button icon={<RefreshCw size={16} />} onClick={() => void load()} disabled={!scopeId}>Refresh</Button>
+            <Button icon={<ActionIcon name="refresh" />} onClick={() => void load()} disabled={!scopeId}>Refresh</Button>
           </Space>
           {error ? <Alert type="error" showIcon message={error} /> : null}
           {overview ? <Typography.Text>Now on: {overview.ownerBindings.map(label).join(', ') || '—'}</Typography.Text> : null}

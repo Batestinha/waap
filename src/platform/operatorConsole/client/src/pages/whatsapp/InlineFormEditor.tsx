@@ -1,5 +1,6 @@
 import { StringListInput } from '../../components/SchemaForm';
 import { useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { Button, Checkbox, Input, Radio, Select, Space } from '@m3/ui';
 import type { InlineForm } from '../../../../../whatsappControls/nativeContent';
 
@@ -123,11 +124,10 @@ export function InlineFormEditor({
               />
               <Button
                 aria-label={t('Remove option', 'Remover opção') + ' ' + (j + 1)}
+                icon={<Trash2 size={16} aria-hidden="true" />}
                 disabled={field.choices.length <= 1}
                 onClick={() => update(i, { choices: field.choices.filter((_, k) => k !== j) })}
-              >
-                ×
-              </Button>
+              />
             </Space.Compact>
           ))}
           <Space wrap>

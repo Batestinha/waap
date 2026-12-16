@@ -1,7 +1,8 @@
+import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Collapse, Dropdown, Space, Switch, Typography } from '@m3/ui';
-import { Ellipsis, Play, RotateCw, Server, Settings, Square } from 'lucide-react';
+import { Play, RotateCw, Server, Settings, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import type { RuntimeContextSelection } from '../../types';
@@ -189,7 +190,7 @@ function AccountBotCard(props: {
           { key: 'stop', label: 'Stop', icon: <Square size={16} />, disabled: !canStop, onClick: () => void requestRuntimeAction('stop') },
           { key: 'restart', label: 'Restart', icon: <RotateCw size={16} />, disabled: !canRestart, onClick: () => void requestRuntimeAction('restart') },
         ] }}>
-          <Button type="text" icon={<Ellipsis size={18} />} aria-label={`Actions for ${runtimeBotLabel(props.account)}`} />
+          <Button type="text" icon={<ActionIcon name="overflow" />} aria-label={`Actions for ${runtimeBotLabel(props.account)}`} />
         </Dropdown> : undefined}
       >
         <Space wrap>
