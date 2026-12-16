@@ -1763,7 +1763,11 @@ func (s *Server) handleSyncChatHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !ok && request.OldestMessage != nil {
+	if request.ExactAnchor && (request.OldestMessage == nil || request.OldestMessage.ChatID != request.ChatID) {
+		writeError(w, http.StatusBadRequest, errors.New("exact history anchor must belong to this chat"))
+		return
+	}
+	if (!ok || request.ExactAnchor) && request.OldestMessage != nil {
 		lastKnown, ok, err = historySyncSeedMessageInfo(request.ChatID, request.OldestMessage)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())

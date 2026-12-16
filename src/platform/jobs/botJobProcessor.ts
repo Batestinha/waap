@@ -18,6 +18,7 @@ import { createAssistantContinuationQueue, createJobQueue, type BotJobQueue } fr
 import { commandConversationExecution } from '../../adminBot/router/commandConversation';
 
 export interface BotJobProcessorDeps {
+  recoverHistory?: (job: import('../chatArchive/historyRecovery').RecoveryJob) => Promise<void>;
   prepareLanguageRevision?: ((revisionId: string) => Promise<void>) | undefined;
   transport: TransportAdapter;
   outboxQueue: OutboxDeliveryQueue;
@@ -32,6 +33,10 @@ export type BotQueuedJob = QueuedJob<BotJob, JobType>;
 
 export async function processBotJob(job: BotQueuedJob, deps: BotJobProcessorDeps): Promise<void> {
   switch (job.data.type) {
+    case 'archive.recover':
+      if (!deps.recoverHistory) throw new Error('Archive recovery worker unavailable');
+      await deps.recoverHistory(job.data.payload);
+      break;
     case 'languagePack.prepare':
       if (!deps.prepareLanguageRevision) throw new Error('Language pack worker unavailable');
       await deps.prepareLanguageRevision(job.data.payload.revisionId);
@@ -157,6 +162,7 @@ export async function createBotJobWorker(config: AppConfig, deps: BotJobProcesso
     const started = Date.now();
     logger.info({ jobId: job.id, name: job.name, priority: job.opts.priority, queuedMs: started - job.timestamp - job.delay }, 'job started');
     const chat = botJob.data.type === 'plugin.job' || botJob.data.type === 'plugin.deferredAction' ? botJob.data.payload.groupWid ?? '' :
+      botJob.data.type === 'archive.recover' && botJob.data.payload.kind === 'repair' ? botJob.data.payload.chatId :
       botJob.data.type === 'group.capabilityCheck' ? botJob.data.payload.chatId : '';
     try {
       const outcome = await runJobStep(job, async (attempt) => {
