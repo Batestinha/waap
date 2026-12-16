@@ -77,8 +77,7 @@ export function PrimaryDeviceAccountPanel(props: {
     try {
       props.onJob(await api<OnboardingView>(`${PRIMARY_DEVICE_API}/move`, {
         method: 'POST',
-        // The confirmation named what depends on a critical account.
-        bodyJson: { whatsAppSessionId: props.sessionId, app, ...(view.placement?.critical ? { confirmCritical: true } : {}) }
+        bodyJson: { whatsAppSessionId: props.sessionId, app }
       }));
     } catch (error) {
       message.error(errorMessage(error));
@@ -144,8 +143,6 @@ export function PrimaryDeviceAccountPanel(props: {
       {view.moveTo.map((app) => <Popconfirm key={app}
         title={`Move the account to ${appName(app)}?`}
         description={<div className="primary-device-confirm">
-          {view.placement?.critical ? <Alert type="warning" showIcon message={`Critical account: ${view.placement.critical}.`}
-            description="It is offline for some minutes while it moves." className="primary-device-confirm-critical" /> : null}
           The primary device registers the number in {appName(app)}. WhatsApp then logs out every linked device:
           the bots and the console's WhatsApp Web are offline for some minutes while the primary device links them again.
           The chat history on the primary device stays in {view.app ? appName(view.app) : 'the app it leaves'}.

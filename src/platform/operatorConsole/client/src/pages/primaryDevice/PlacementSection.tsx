@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Radio, Checkbox, Slider, Space, Typography } from '@m3/ui';
-import { Layers, Pencil, ShieldAlert, Users } from 'lucide-react';
+import { Alert, App, Button, Form, Modal, Radio, Checkbox, Slider, Space, Typography } from '@m3/ui';
+import { Layers, Pencil, Users } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
 import {
@@ -36,7 +36,7 @@ export function PlacementSection(props: { placement: PlacementView; reload: () =
   const [editing, setEditing] = useState(false);
   return <>
     <Section title="Where new accounts go"
-      description="A new connection goes to the app the share below picks, on the first Android user with room: the owner, then its work profile, its clone profile, then running secondary users. Critical accounts go only to users that start with Android."
+      description="A new connection goes to the app the share below picks, on the first Android user with room: the owner, then its work profile, its clone profile, then running secondary users."
       actions={<Button icon={<Pencil size={15} />} onClick={() => setEditing(true)}>Edit</Button>}>
       <FactList facts={[
         { label: 'WhatsApp and WhatsApp Business', value: `${businessShareText(placement.businessShare)} · the device holds ${placement.mix.whatsapp} in WhatsApp and ${placement.mix.business} in WhatsApp Business now` },
@@ -45,7 +45,6 @@ export function PlacementSection(props: { placement: PlacementView; reload: () =
           ? APP_SHARING_NAMES[placement.appSharing]
           : `Separate identities decide: ${placement.identities.separateIdentities === 'always' ? 'never shared' : 'shared only when out of room'}` },
         { label: 'The next account goes to', value: nextPlacementText(placement.next) },
-        { label: 'A critical account goes to', value: nextPlacementText(placement.nextCritical) },
         { label: 'Last changed', value: placement.updatedAt ? formatWhen(placement.updatedAt) : 'Never: the defaults apply' },
         { label: 'Policy revision', value: String(placement.revision), technical: true }
       ]} />
@@ -53,7 +52,7 @@ export function PlacementSection(props: { placement: PlacementView; reload: () =
         <Typography.Text strong>Accounts with their own placement</Typography.Text>
         <div className="m-list">
           {placement.accounts.map((account) => <EntityRow key={account.whatsAppAccountId}
-            leading={<RowIcon tone={account.critical ? 'warning' : 'neutral'}>{account.critical ? <ShieldAlert size={16} /> : <Layers size={16} />}</RowIcon>}
+            leading={<RowIcon><Layers size={16} /></RowIcon>}
             title={account.displayName}
             subtitle={accountPlacementText(account)} />)}
         </div>
@@ -92,12 +91,11 @@ function CapacityRow(props: { user: CapacityUserView }): ReactElement {
   />;
 }
 
-export function accountPlacementText(placement: { app?: PrimaryDeviceApp | undefined; otherApp?: boolean | undefined; critical?: string | undefined; appSharing?: AppSharing | undefined }): string {
+export function accountPlacementText(placement: { app?: PrimaryDeviceApp | undefined; otherApp?: boolean | undefined; appSharing?: AppSharing | undefined }): string {
   return [
     placement.app ? appName(placement.app) : 'The policy\'s share',
     placement.otherApp ? 'or the other app when it is full' : null,
     placement.appSharing ? APP_SHARING_NAMES[placement.appSharing] : null,
-    placement.critical ? `Critical: ${placement.critical}` : null
   ].filter(Boolean).join(' · ');
 }
 
@@ -168,11 +166,9 @@ interface AccountForm {
   app: PrimaryDeviceApp | 'policy';
   otherApp: boolean;
   appSharing: AppSharing | 'policy';
-  critical: boolean;
-  dependsOn: string;
 }
 
-/** One account's own placement on its Primary device panel: its app, the other app when full, app sharing, and whether it is critical. */
+/** One account's own placement on its Primary device panel: its app, the other app when full and app sharing. */
 export function AccountPlacementBlock(props: { sessionId: string; placement: AccountPlacementView; reload: () => void }): ReactElement {
   const { placement } = props;
   const [editing, setEditing] = useState(false);
@@ -181,8 +177,6 @@ export function AccountPlacementBlock(props: { sessionId: string; placement: Acc
       <Typography.Text strong>Placement</Typography.Text>
       <Button size="small" icon={<Pencil size={14} />} onClick={() => setEditing(true)}>Edit</Button>
     </div>
-    {placement.critical ? <Alert type="warning" showIcon icon={<ShieldAlert size={16} />} message="Critical account"
-      description={`${placement.critical}. It goes only to Android users that start with Android, and a move asks for a confirmation.`} /> : null}
     <FactList facts={[
       { label: 'App for its registrations', value: placement.effectiveApp
         ? `${appName(placement.effectiveApp)}${placement.app ? '' : ' (the policy\'s)'}`
@@ -199,7 +193,6 @@ function AccountPlacementModal(props: { sessionId: string; placement: AccountPla
   const { message } = App.useApp();
   const [form] = Form.useForm<AccountForm>();
   const [saving, setSaving] = useState(false);
-  const critical = Form.useWatch('critical', form);
   const save = async (values: AccountForm) => {
     setSaving(true);
     try {
@@ -208,7 +201,6 @@ function AccountPlacementModal(props: { sessionId: string; placement: AccountPla
         bodyJson: {
           app: values.app === 'policy' ? null : values.app,
           otherApp: values.otherApp,
-          critical: values.critical ? values.dependsOn.trim() : null,
           appSharing: values.appSharing === 'policy' ? null : values.appSharing,
           revision: props.placement.revision
         }
@@ -227,8 +219,7 @@ function AccountPlacementModal(props: { sessionId: string; placement: AccountPla
       <Button key="save" type="primary" loading={saving} onClick={() => form.submit()}>Save</Button>
     ]}>
     <Form<AccountForm> form={form} layout="vertical" onFinish={(values) => void save(values)}
-      initialValues={{ app: props.placement.app ?? 'policy', otherApp: Boolean(props.placement.otherApp), appSharing: props.placement.appSharing ?? 'policy',
-        critical: Boolean(props.placement.critical), dependsOn: props.placement.critical ?? '' }}>
+      initialValues={{ app: props.placement.app ?? 'policy', otherApp: Boolean(props.placement.otherApp), appSharing: props.placement.appSharing ?? 'policy' }}>
       <Form.Item name="app" label="App for its registrations"
         extra="Used when the primary device registers this account again. To change the app it is in now, use Move.">
         <Radio.Group className="stacked-choices" options={[
@@ -251,14 +242,6 @@ function AccountPlacementModal(props: { sessionId: string; placement: AccountPla
           { value: 'always', label: 'Shares its app' }
         ]} />
       </Form.Item>
-      <Form.Item name="critical" label="Critical: other systems depend on this account" valuePropName="checked"
-        extra="A critical account goes only to Android users that start with Android, and moving it asks for a confirmation that names what depends on it.">
-        <Checkbox />
-      </Form.Item>
-      {critical ? <Form.Item name="dependsOn" label="What depends on it"
-        rules={[{ required: true, whitespace: true, message: 'Say what depends on this account.' }, { max: 200 }]}>
-        <Input maxLength={200} placeholder="e.g. Sign-in codes for the member site" />
-      </Form.Item> : null}
     </Form>
   </Modal>;
 }

@@ -33,7 +33,7 @@ const KINDS = hello([{ id: 0, running: true, kind: 'owner' }, { id: 10, running:
 const policy = (change: Partial<StoredPlacementPolicy> = {}): StoredPlacementPolicy => ({ ...DEFAULT_PLACEMENT_POLICY, accounts: {}, ...change });
 /** A new account that wants `app` (or the share's, with none), under the default sharing. */
 const want = (app: PlacementRequest['app'], change: Partial<PlacementRequest> = {}): PlacementRequest =>
-  ({ ...(app ? { app } : {}), otherApp: false, critical: false, appSharing: 'always', ...change });
+  ({ ...(app ? { app } : {}), otherApp: false, appSharing: 'always', ...change });
 const reason = (result: ReturnType<typeof placeAccount>) => (result.slot ? `placed in ${result.slot.key}` : result.reason);
 
 describe('primary device placement', () => {
@@ -131,19 +131,15 @@ describe('primary device placement', () => {
     expect(placeAccount(LIVE(), users, magAlone, want('business')).slot?.key).toBe('u0b2');
   });
 
-  it('keeps critical accounts on users that start with Android', () => {
+  it('allows running secondary users when earlier apps are full', () => {
     const secondary = [...LIVE(), slot('u11b1', null), slot('u11b2', null)];
     const withSecondary = hello([{ id: 0, running: true, kind: 'owner' }, { id: 10, running: true, kind: 'work-profile' }, { id: 11, running: true, kind: 'secondary' }]);
     const full = secondary.map((s) => (s.key === 'u0b2' || s.key === 'u10b2' ? { ...s, number: '351910000005', state: 'registered' as const } : s));
     const users = placementUsers(withSecondary, full);
     expect(placeAccount(full, users, policy(), want('business')).slot?.key).toBe('u11b1');
-    const critical = placeAccount(full, users, policy(), want('business', { critical: true }));
-    expect(reason(critical)).toContain('Android user 11 (secondary user) does not start with Android, so it takes no critical account.');
     // Without kinds from the device, only user 0 is known to start with Android.
     const unknown = placementUsers(hello([{ id: 0, running: true }, { id: 10, running: true }]), LIVE());
     expect(unknown.map((user) => [user.id, user.kind, user.startsWithAndroid])).toEqual([[0, 'owner', true], [10, 'unknown', null]]);
-    const onOwnerFull = LIVE().map((s) => (s.key === 'u0b2' ? { ...s, number: '351910000006', state: 'registered' as const } : s));
-    expect(placeAccount(onOwnerFull, unknown, policy(), want('business', { critical: true })).slot).toBeNull();
   });
 
   it("moves to the app on the user the number leaves first, and skips stopped users and apps that are not installed", () => {
@@ -151,11 +147,11 @@ describe('primary device placement', () => {
     const users = placementUsers(KINDS, slots);
     // GIZ leaves Business on user 10: WhatsApp on user 10 first, where Business offers the takeover.
     expect(placeAccount(slots, users, policy(), want('whatsapp', { nearUser: 10 })).slot?.key).toBe('u10a1');
-    expect(moveTargets(slots, users, policy(), { app: 'business', androidUser: 10 }, { critical: false, appSharing: 'always' })).toEqual(['whatsapp']);
+    expect(moveTargets(slots, users, policy(), { app: 'business', androidUser: 10 }, { appSharing: 'always' })).toEqual(['whatsapp']);
     // An account that never shares moves only to an app of its own: WhatsApp on user 10 is one.
-    expect(moveTargets(slots, users, policy(), { app: 'business', androidUser: 0 }, { critical: false, appSharing: 'never' })).toEqual(['whatsapp']);
+    expect(moveTargets(slots, users, policy(), { app: 'business', androidUser: 0 }, { appSharing: 'never' })).toEqual(['whatsapp']);
     const ownerWhatsApp = slots.map((s) => (s.key === 'u10a1' ? { ...s, number: '351910000008', state: 'registered' as const } : s));
-    expect(moveTargets(ownerWhatsApp, users, policy(), { app: 'business', androidUser: 0 }, { critical: false, appSharing: 'never' })).toEqual([]);
+    expect(moveTargets(ownerWhatsApp, users, policy(), { app: 'business', androidUser: 0 }, { appSharing: 'never' })).toEqual([]);
     const stopped = placementUsers(hello([{ id: 0, running: true, kind: 'owner' }, { id: 10, running: false, kind: 'work-profile' }]), slots);
     const result = placeAccount(slots.filter((s) => s.androidUser === 10 || s.app === 'business'), stopped, policy({ appSharing: 'never' }), want('whatsapp', { appSharing: 'never' }));
     expect(reason(result)).toContain('Android user 10 (work profile) is stopped; the service does not start users yet.');
@@ -170,19 +166,19 @@ describe('primary device placement', () => {
   });
 
   it("shows each user's capacity and where the next accounts go", () => {
-    const view = placementView(LIVE(), placementUsers(KINDS, LIVE()), policy({ accounts: { a1: { critical: 'Sign-in codes' } } }), new Map([['a1', 'Sender']]));
+    const view = placementView(LIVE(), placementUsers(KINDS, LIVE()), policy({ accounts: { a1: { app: 'business' } } }), new Map([['a1', 'Sender']]));
     expect(view.users.map((user) => [user.label, user.apps.map((app) => `${app.app} ${app.used}/${app.limit} free ${app.free}`)])).toEqual([
       ['Android user 0 (owner)', ['whatsapp 1/2 free 1', 'business 1/2 free 1']],
       ['Android user 10 (work profile)', ['whatsapp 0/2 free 2', 'business 1/2 free 1']]
     ]);
     expect(view.next).toEqual({ slot: 'u0b2', app: 'business', androidUser: 0, label: 'WhatsApp Business on Android user 0 (owner)' });
-    expect(view.accounts).toEqual([{ whatsAppAccountId: 'a1', displayName: 'Sender', critical: 'Sign-in codes' }]);
+    expect(view.accounts).toEqual([{ whatsAppAccountId: 'a1', displayName: 'Sender', app: 'business' }]);
     expect(view).toMatchObject({ businessShare: 100, appSharing: 'always', mix: { whatsapp: 1, business: 2 } });
-    expect(accountRequest(policy({ accounts: { a1: { app: 'whatsapp', critical: 'x', appSharing: 'never' } } }), 'a1'))
-      .toEqual({ app: 'whatsapp', otherApp: false, critical: true, appSharing: 'never' });
-    expect(accountRequest(policy({ businessShare: 0, appSharing: 'when-full' }), null, 'business')).toEqual({ app: 'business', otherApp: false, critical: false, appSharing: 'when-full' });
+    expect(accountRequest(policy({ accounts: { a1: { app: 'whatsapp', appSharing: 'never' } } }), 'a1'))
+      .toEqual({ app: 'whatsapp', otherApp: false, appSharing: 'never' });
+    expect(accountRequest(policy({ businessShare: 0, appSharing: 'when-full' }), null, 'business')).toEqual({ app: 'business', otherApp: false, appSharing: 'when-full' });
     // No app of its own: the share picks when it is placed.
-    expect(accountRequest(policy(), 'a2')).toEqual({ otherApp: false, critical: false, appSharing: 'always' });
+    expect(accountRequest(policy(), 'a2')).toEqual({ otherApp: false, appSharing: 'always' });
   });
 
   it('names the accounts in each app, and counts an app whose account never shares as full', () => {
@@ -222,7 +218,7 @@ describe('primary device placement', () => {
     // A policy saved before the share and app sharing reads as the same choices, and keeps its accounts.
     row = { valueJson: { appPreference: 'whatsapp', accountsPerApp: 1, accounts: { a1: { critical: 'Sign-in codes' } }, revision: 4, updatedAt: '2026-12-07T12:00:00.000Z' } };
     // Separate identities are opt-in: a policy from before them has none.
-    expect(await store.read()).toEqual({ businessShare: 0, appSharing: 'never', separateIdentities: 'never', accounts: { a1: { critical: 'Sign-in codes' } }, revision: 4,
+    expect(await store.read()).toEqual({ businessShare: 0, appSharing: 'never', separateIdentities: 'never', accounts: {}, revision: 4,
       updatedAt: '2026-12-07T12:00:00.000Z' });
     row = { valueJson: { appPreference: 'business', accountsPerApp: 2, accounts: {}, revision: 2, updatedAt: null } };
     expect(await store.read()).toMatchObject({ businessShare: 100, appSharing: 'always', revision: 2 });

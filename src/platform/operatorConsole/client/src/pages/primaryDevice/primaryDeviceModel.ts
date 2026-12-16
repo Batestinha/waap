@@ -89,7 +89,6 @@ export interface IdentitiesView {
 export interface AccountPlacement {
   app?: PrimaryDeviceApp | undefined;
   otherApp?: boolean | undefined;
-  critical?: string | undefined;
   appSharing?: AppSharing | undefined;
 }
 
@@ -124,7 +123,6 @@ export interface PlacementView {
   accounts: Array<AccountPlacement & { whatsAppAccountId: string; displayName: string }>;
   users: CapacityUserView[];
   next: NextPlacement;
-  nextCritical: NextPlacement;
 }
 
 export interface AccountPlacementView extends AccountPlacement {

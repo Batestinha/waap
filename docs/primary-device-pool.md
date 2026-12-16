@@ -1,7 +1,7 @@
 # Primary device pool: placement, density and app preference
 
 Status: build step 1 is built (2026-12-07): the placement policy, its console page, the app preference with
-a per-account override, critical accounts and the capacity view (see "What step 1 builds" below). Steps 2-4
+a per-account override and the capacity view (see "What step 1 builds" below). Steps 2-4
 wait for the open questions at the end. The measurements are real.
 
 The primary device (`ops/primary-device`) holds the WhatsApp registration of every bot account. The bots
@@ -106,9 +106,6 @@ One policy, in one file, shown and edited on a console settings page:
 - `memoryBudgetPerDevice` and `hostMemoryFloor`: the service refuses to start a user or a device that would cross
   either, and the console says why.
 - `maxDevices`: 1 today.
-- Account tier: `critical` for accounts that other systems depend on, such as an MFA sender. A critical account is
-  placed only on a kind that starts with Android (owner or profile), and moving it needs an explicit operator
-  confirmation that names what depends on it.
 
 "Performance" and "isolation" are two settings of the same policy, not two modes:
 
@@ -126,8 +123,7 @@ For a new connection or a move, the service picks the first free slot of the wan
 
 An app that holds an account is used only when both accounts' sharing allows it, and with `when-full` on either side
 only after every app of its own is taken. If the wanted app has no slot, the other app is used when the share is
-between 0 and 100 or the bot's override allows it. Critical accounts
-stop at step 1. Every step runs under the existing device lock, so placement waits for links and relinks rather
+between 0 and 100 or the bot's override allows it. Every step runs under the existing device lock, so placement waits for links and relinks rather
 than competing with them.
 
 ### Separate identities
@@ -218,8 +214,7 @@ the exits free. Placement refusals appear there with their reason.
   from "Never share apps" through "Share when out of room" to "Share apps"). A policy saved before 12-08 with
   `appPreference` and `accountsPerApp` reads as the same choices (Business 100 %, WhatsApp 0 %; one per app
   `never`, two `always`) and is written in the new form at its next save. An account's own entry (its app, whether
-  it may go to the other app when its own is full, its app sharing, and whether it is critical with what depends
-  on it) is edited on the account's Primary device panel. Saves carry a revision, so two operators cannot
+  it may go to the other app when its own is full, and its app sharing) is edited on the account's Primary device panel. Saves carry a revision, so two operators cannot
   overwrite each other.
 - "Separate identities" in the same dialog: Never (the default), Until the pools run out, or Always. While it is not
   Never the app sharing slider is disabled, since separate identities decide sharing.
@@ -229,8 +224,7 @@ the exits free. Placement refusals appear there with their reason.
   number leaves first. Stopped users take no account yet (step 3).
 - The sidecar reports each Android user's kind (from `pm list users` flags) and installed apps (from
   `dumpsys package`), and adds slots for apps it finds; `PRIMARY_DEVICE_BUSINESS_USERS` is only a first guess.
-  Until it does, user 0 counts as the owner and other users' kind is unknown, so a critical account stays on
-  user 0.
+  Until it does, user 0 counts as the owner and other users' kind is unknown.
 - The capacity view lists each user's kind, whether it runs and starts with Android, and per app the accounts
   held (by name) against the limit the policy and their sharing allow, with the reason when it takes no more. Memory is not shown: there is no
   budget to show it against until users are started and created (step 3).

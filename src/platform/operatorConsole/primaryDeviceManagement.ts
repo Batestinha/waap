@@ -382,7 +382,7 @@ export class PrimaryDeviceManagementService {
 
   async updateAccountPlacement(whatsAppSessionId: string, raw: unknown): Promise<PrimaryDeviceAccountView> {
     const parsed = accountPlacementUpdateSchema.safeParse(raw ?? {});
-    if (!parsed.success) throw new OnboardingError(400, 'Choose the account\'s WhatsApp app and app sharing, and say in up to 200 characters what depends on it if it is critical.');
+    if (!parsed.success) throw new OnboardingError(400, 'Choose the account\'s WhatsApp app and app sharing.');
     const accountId = await this.sessionAccountId(whatsAppSessionId);
     if (!accountId) throw new OnboardingError(404, 'The account was not found.');
     let entry: AccountPlacement = {};
@@ -392,7 +392,6 @@ export class PrimaryDeviceManagementService {
       entry = {
         ...(parsed.data.app ? { app: parsed.data.app } : {}),
         ...(parsed.data.otherApp ? { otherApp: true } : {}),
-        ...(parsed.data.critical?.trim() ? { critical: parsed.data.critical.trim() } : {}),
         ...(appSharing ? { appSharing } : {})
       };
       const accounts = { ...current.accounts };
@@ -400,11 +399,11 @@ export class PrimaryDeviceManagementService {
       else delete accounts[accountId];
       return { businessShare: current.businessShare, appSharing: current.appSharing, separateIdentities: current.separateIdentities, accounts };
     }).catch(rethrowPolicyError);
-    this.deps.log(`[primary-device] Placement of an account changed (session ${whatsAppSessionId}): ${entry.app ? APP_NAMES[entry.app] : 'the policy\'s share'}${entry.otherApp ? ', or the other app when full' : ''}${entry.critical ? ', critical' : ''}${entry.appSharing ? `, app sharing ${SHARING_WORDS[entry.appSharing]}` : ''}.`);
+    this.deps.log(`[primary-device] Placement of an account changed (session ${whatsAppSessionId}): ${entry.app ? APP_NAMES[entry.app] : 'the policy\'s share'}${entry.otherApp ? ', or the other app when full' : ''}${entry.appSharing ? `, app sharing ${SHARING_WORDS[entry.appSharing]}` : ''}.`);
     await this.deps.audit?.record({
       action: 'operator_console.primary_device.account_placement_changed',
       targetJson: { whatsAppSessionId, whatsAppAccountId: accountId },
-      metadataJson: { app: entry.app ?? null, otherApp: Boolean(entry.otherApp), critical: Boolean(entry.critical), appSharing: entry.appSharing ?? null, revision: next.revision }
+      metadataJson: { app: entry.app ?? null, otherApp: Boolean(entry.otherApp), appSharing: entry.appSharing ?? null, revision: next.revision }
     }).catch(() => undefined);
     return this.account(whatsAppSessionId);
   }

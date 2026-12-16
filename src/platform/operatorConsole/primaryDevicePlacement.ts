@@ -28,8 +28,6 @@ import { exitsView, type ExitsView } from './primaryDeviceExits';
  *   app's device model and exit). It wins over app sharing where they disagree: `always` never shares an app,
  *   `until-full` shares one only when out of room (an account that never shares still never does), and only `never`
  *   leaves app sharing to its own setting.
- * - Critical accounts (other systems depend on them, such as an MFA sender) go only to Android users that start
- *   with Android, and moving one needs a confirmation that names what depends on it.
  *
  * Android users are tried in order of their kind: the owner, its work profile, its clone profile, then running
  * secondary users. Starting a stopped user, creating users and adding devices are later build steps: a stopped user
@@ -42,8 +40,6 @@ export const accountPlacementSchema = z.object({
   app: appSchema.optional(),
   /** The account may go to the other app when its own app has no free place. */
   otherApp: z.boolean().optional(),
-  /** Set for an account other systems depend on: what depends on it, in words the move confirmation shows. */
-  critical: z.string().trim().min(1).max(200).optional(),
   /** Whether this account shares an app, instead of the policy's setting. */
   appSharing: z.enum(['never', 'when-full', 'always']).optional()
 }).strict();
@@ -70,6 +66,14 @@ export type PlacementPolicy = z.infer<typeof placementPolicySchema>;
 function readLegacy(value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   const { appPreference, accountsPerApp, ...rest } = value as Record<string, unknown>;
+  // Earlier installs stored a free-text tier. Ignore it even during a rolling upgrade.
+  if (rest.accounts && typeof rest.accounts === 'object' && !Array.isArray(rest.accounts)) {
+    rest.accounts = Object.fromEntries(Object.entries(rest.accounts).flatMap(([id, value]) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value) || !('critical' in value)) return [[id, value]];
+      const { critical: removed, ...preferences } = value;
+      return Object.keys(preferences).length ? [[id, preferences]] : [];
+    }));
+  }
   return {
     ...(appPreference === 'business' || appPreference === 'whatsapp' ? { businessShare: appPreference === 'business' ? 100 : 0 } : {}),
     ...(accountsPerApp === 1 || accountsPerApp === 2 ? { appSharing: accountsPerApp === 1 ? 'never' : 'always' } : {}),
@@ -102,7 +106,6 @@ export const policyUpdateSchema = z.object({
 export const accountPlacementUpdateSchema = z.object({
   app: appSchema.nullable(),
   otherApp: z.boolean(),
-  critical: z.string().trim().max(200).nullable(),
   /** Null: the policy's. Absent (a page from before it): the account keeps the one it has. */
   appSharing: appSharingSchema.nullable().optional(),
   revision: z.number().int().nonnegative()
@@ -204,7 +207,6 @@ export interface PlacementRequest {
   app?: App | undefined;
   /** May go to the other app when `app` has no free place. */
   otherApp: boolean;
-  critical: boolean;
   /** Whether it shares an app: its own setting, else the policy's. */
   appSharing: AppSharing;
   /** A move: the Android user the number leaves goes first (WhatsApp Business offers to take the number over there). */
@@ -296,17 +298,12 @@ function emptyRefusal(where: string, identity: AppIdentity | undefined, pass: Pa
  * and `when-full` on either side waits for `shareNow` (no app of its own left anywhere for the account).
  */
 function appPlace(slots: readonly Slot[], user: PlacementUser, app: App, policy: Pick<PlacementPolicy, 'appSharing' | 'separateIdentities' | 'accounts'>,
-  holders: SlotHolders, request: Pick<PlacementRequest, 'critical' | 'appSharing'>, pass: Pass, plan?: IdentityPlan):
+  holders: SlotHolders, request: Pick<PlacementRequest, 'appSharing'>, pass: Pass, plan?: IdentityPlan):
   { slot: Slot; reason: null } | { slot: null; reason: string } {
   const own = slots.filter((slot) => slot.androidUser === user.id && slot.app === app).sort((a, b) => a.index - b.index);
   const where = `${APP_NAMES[app]} on ${androidUserName(user)}`;
   if (!own.length || (user.apps && !user.apps.includes(app))) return { slot: null, reason: `${APP_NAMES[app]} is not installed for ${androidUserName(user)}.` };
   if (!user.running) return { slot: null, reason: `${androidUserName(user)} is stopped; the service does not start users yet.` };
-  if (request.critical && user.startsWithAndroid !== true) {
-    return { slot: null, reason: user.startsWithAndroid === false
-      ? `${androidUserName(user)} does not start with Android, so it takes no critical account.`
-      : `It is not known whether ${androidUserName(user)} starts with Android, so it takes no critical account.` };
-  }
   // A second account is added to an app that holds a first one: index 2 only beside a registered index 1.
   const slot = own.find((candidate) => candidate.state === 'free'
     && (candidate.index === 1 || own.some((other) => other.key !== candidate.key && other.state === 'registered')));
@@ -348,9 +345,8 @@ export function placeAccount(slots: readonly Slot[], users: readonly PlacementUs
       }
     }
   }
-  const what = request.critical ? 'this critical account' : 'another account';
   const where = apps.map((app) => APP_NAMES[app]).join(' or ');
-  return { slot: null, reason: `No ${where} place can take ${what}. ${[...new Set(reasons)].join(' ')}`.trim() };
+  return { slot: null, reason: `No ${where} place can take another account. ${[...new Set(reasons)].join(' ')}`.trim() };
 }
 
 /** The console account of each held slot, by slot key, from the number the slot holds. */
@@ -433,9 +429,7 @@ export interface PlacementView {
   /** Accounts with their own placement, by name. */
   accounts: Array<AccountPlacement & { whatsAppAccountId: string; displayName: string }>;
   users: CapacityUserView[];
-  /** Where a new account would go now, by the policy, and a critical one. */
   next: { slot: string; app: App; androidUser: number; label: string } | { slot: null; reason: string };
-  nextCritical: { slot: string; app: App; androidUser: number; label: string } | { slot: null; reason: string };
 }
 
 function nextView(result: PlacementResult): PlacementView['next'] {
@@ -456,7 +450,7 @@ export function placementView(slots: readonly Slot[], users: readonly PlacementU
   const appsOf = (user: PlacementUser): App[] => (['whatsapp', 'business'] as const)
     .filter((app) => slots.some((slot) => slot.androidUser === user.id && slot.app === app) || Boolean(user.apps?.includes(app)));
   const sharing = effectiveSharing(policy.separateIdentities, policy.appSharing);
-  const newAccount = { critical: false, appSharing: sharing };
+  const newAccount = { appSharing: sharing };
   const capacityPass: Pass = { shareNow: true, empty: policy.separateIdentities === 'always' ? 'own' : 'any' };
   const plan = identities?.plan;
   const held = slots.filter(holds);
@@ -511,8 +505,7 @@ export function placementView(slots: readonly Slot[], users: readonly PlacementU
         };
       })
     })),
-    next: nextView(placeAccount(slots, users, policy, { otherApp: false, critical: false, appSharing: sharing }, holders, plan)),
-    nextCritical: nextView(placeAccount(slots, users, policy, { otherApp: true, critical: true, appSharing: sharing }, holders, plan))
+    next: nextView(placeAccount(slots, users, policy, { otherApp: false, appSharing: sharing }, holders, plan)),
   };
 }
 
@@ -521,17 +514,17 @@ export function accountRequest(policy: PlacementPolicy, whatsAppAccountId: strin
   const own = whatsAppAccountId ? policy.accounts[whatsAppAccountId] : undefined;
   const app = choice ?? own?.app;
   return {
-    ...(app ? { app } : {}), otherApp: own?.otherApp ?? false, critical: Boolean(own?.critical),
+    ...(app ? { app } : {}), otherApp: own?.otherApp ?? false, 
     appSharing: effectiveSharing(policy.separateIdentities, own?.appSharing ?? policy.appSharing)
   };
 }
 
 /** The apps an account the device holds can move to now: the other app, when placement finds it a place there. */
 export function moveTargets(slots: readonly Slot[], users: readonly PlacementUser[], policy: PlacementRules,
-  held: Pick<Slot, 'app' | 'androidUser'>, request: Pick<PlacementRequest, 'critical' | 'appSharing'>, holders: SlotHolders = new Map(),
+  held: Pick<Slot, 'app' | 'androidUser'>, request: Pick<PlacementRequest, 'appSharing'>, holders: SlotHolders = new Map(),
   plan?: IdentityPlan): App[] {
   const other = otherAppOf(held.app);
-  return placeAccount(slots, users, policy, { app: other, otherApp: false, critical: request.critical, appSharing: request.appSharing, nearUser: held.androidUser }, holders, plan).slot
+  return placeAccount(slots, users, policy, { app: other, otherApp: false, appSharing: request.appSharing, nearUser: held.androidUser }, holders, plan).slot
     ? [other] : [];
 }
 
@@ -542,7 +535,7 @@ export function moveTargets(slots: readonly Slot[], users: readonly PlacementUse
 export function placementOrder(slots: readonly Slot[], users: readonly PlacementUser[], policy: Pick<PlacementPolicy, 'businessShare'>,
   request: Pick<PlacementRequest, 'app' | 'otherApp'> = { otherApp: false }): IdentityOrder {
   return {
-    apps: appOrder(slots, policy, { critical: false, appSharing: 'always', ...request }),
+    apps: appOrder(slots, policy, { appSharing: 'always', ...request }),
     users: [...users].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.id - b.id).map((user) => user.id)
   };
 }

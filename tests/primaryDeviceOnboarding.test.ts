@@ -801,23 +801,11 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(flexible.registeredSlots).toEqual(['u0a2']);
   });
 
-  it('moves a critical account only after a confirmation, and only to a user that starts with Android', async () => {
+  it('moves to an available running Android user without an account tier', async () => {
     const f = fake({ existingSession: true });
-    f.policy = { businessShare: 100, appSharing: 'always', accounts: { 'account-1': { critical: 'Sign-in codes for the member site' } }, revision: 1, updatedAt: null };
-    // User 10's kind is not known (the device does not say), so it takes no critical account.
-    f.device.slots = [slot('u0a1', DIGITS, 'registered', 'Critical bot'), slot('u10b1', null, 'free'), slot('u10b2', null, 'free')];
-    await expect(f.service.move({ whatsAppSessionId: 'session-old', app: 'business' }))
-      .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('Sign-in codes for the member site') });
-    expect(f.service.running()).toBeNull();
-    expect(await f.service.accountApp('session-old')).toMatchObject({ held: true, app: 'whatsapp', moveTo: [] });
-    const refused = await until(f, (await f.service.move({ whatsAppSessionId: 'session-old', app: 'business', confirmCritical: true })).id, finished);
-    expect(refused.error).toContain('It is not known whether Android user 10 starts with Android, so it takes no critical account.');
-    expect(f.registeredSlots).toEqual([]);
-
-    // On the owner it may go, once confirmed.
-    f.device.slots = [slot('u0a1', DIGITS, 'registered', 'Critical bot'), slot('u0b1', null, 'free')];
-    const moved = await until(f, (await f.service.move({ whatsAppSessionId: 'session-old', app: 'business', confirmCritical: true })).id, finished);
-    expect(f.registeredSlots).toEqual(['u0b1']);
+    f.device.slots = [slot('u0a1', DIGITS, 'registered', 'Example bot'), slot('u10b1', null, 'free'), slot('u10b2', null, 'free')];
+    const moved = await until(f, (await f.service.move({ whatsAppSessionId: 'session-old', app: 'business' })).id, finished);
+    expect(f.registeredSlots).toEqual(['u10b1']);
     expect(moved.moveTo).toBe('business');
   });
 });

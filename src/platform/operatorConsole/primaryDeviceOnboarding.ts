@@ -107,8 +107,6 @@ const workspaceLinkSchema = z.object({ whatsAppSessionId: z.string().trim().min(
 const moveSchema = z.object({
   whatsAppSessionId: z.string().trim().min(1).max(128),
   app: z.enum(['whatsapp', 'business']),
-  /** The operator saw what depends on a critical account and moves it anyway. */
-  confirmCritical: z.boolean().optional()
 }).strict();
 
 export { APP_NAMES };
@@ -224,11 +222,6 @@ export class PrimaryDeviceOnboardingService {
     const digits = normalizePhoneNumber(account?.phoneNumber ?? '');
     const number = primaryDeviceNumber(digits);
     if (!digits || !number) throw new OnboardingError(404, 'The account has no number the primary device could move.');
-    const accountId = (await this.accountSession(number))?.whatsAppAccountId;
-    const critical = accountId ? (await this.placement.read()).accounts[accountId]?.critical : undefined;
-    if (critical && !parsed.data.confirmCritical) {
-      throw new OnboardingError(409, `This account is critical: ${critical}. It is offline for some minutes while it moves. Confirm the move to go on.`);
-    }
     const name = (account?.displayName ?? '').trim().slice(0, 25) || 'WhatsApp account';
     return this.begin(digits, number, name, { moveTo: parsed.data.app });
   }

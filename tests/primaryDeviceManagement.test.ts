@@ -218,7 +218,7 @@ describe('primary device management', () => {
   });
 
   it('shows where new accounts go and what each Android user can still take (12-07)', async () => {
-    const { service } = fake({ policy: { businessShare: 100, appSharing: 'always', accounts: { 'account-mag': { critical: 'Sign-in codes' } }, revision: 2, updatedAt: '2026-12-07T00:00:00.000Z' } });
+    const { service } = fake({ policy: { businessShare: 100, appSharing: 'always', accounts: { 'account-mag': { app: 'business' } }, revision: 2, updatedAt: '2026-12-07T00:00:00.000Z' } });
     const status = await service.status();
     expect(status.device?.androidUsers).toEqual([
       { id: 0, running: true, label: 'Android user 0 (owner)' },
@@ -226,9 +226,8 @@ describe('primary device management', () => {
     ]);
     expect(status.placement).toMatchObject({
       businessShare: 100, appSharing: 'always', mix: { whatsapp: 1, business: 1 }, revision: 2,
-      accounts: [{ whatsAppAccountId: 'account-mag', displayName: 'MAG', critical: 'Sign-in codes' }],
+      accounts: [{ whatsAppAccountId: 'account-mag', displayName: 'MAG', app: 'business' }],
       next: { slot: 'u0b2', label: 'WhatsApp Business on Android user 0 (owner)' },
-      nextCritical: { slot: 'u0b2' }
     });
     expect(status.placement?.users.map((user) => [user.id, user.apps.map((app) => `${app.app} ${app.used}/${app.limit} free ${app.free}`)])).toEqual([
       [0, ['whatsapp 1/2 free 1', 'business 1/2 free 1']],
@@ -238,9 +237,8 @@ describe('primary device management', () => {
     expect(status.placement?.users[0]?.apps.find((app) => app.app === 'business')?.accounts).toEqual(['MAG']);
     expect(status.placement?.users[0]?.apps.find((app) => app.app === 'whatsapp')?.accounts).toHaveLength(1);
     const mag = await service.account('session-mag');
-    expect(mag.placement).toEqual({ critical: 'Sign-in codes', effectiveApp: 'business', effectiveSharing: 'always', businessShare: 100, policySharing: 'always', separateIdentities: 'never', revision: 2 });
+    expect(mag.placement).toEqual({ app: 'business', effectiveApp: 'business', effectiveSharing: 'always', businessShare: 100, policySharing: 'always', separateIdentities: 'never', revision: 2 });
     expect(mag.androidUserLabel).toBe('Android user 0 (owner)');
-    // A critical account moves only to a user known to start with Android: user 0's WhatsApp has room.
     expect(mag.moveTo).toEqual(['whatsapp']);
   });
 
@@ -256,15 +254,15 @@ describe('primary device management', () => {
     await expect(service.updatePolicy({ businessShare: 50, appSharing: 'sometimes', revision: 1 })).rejects.toMatchObject({ statusCode: 400 });
     // A page from before the share sends the old fields: refused, nothing saved.
     await expect(service.updatePolicy({ appPreference: 'business', accountsPerApp: 2, revision: 1 })).rejects.toMatchObject({ statusCode: 400 });
-    const tb1 = await service.updateAccountPlacement('session-tb1', { app: 'business', otherApp: true, critical: '  Member sign-in codes ', appSharing: 'when-full', revision: 1 });
-    expect(tb1.placement).toEqual({ app: 'business', otherApp: true, critical: 'Member sign-in codes', appSharing: 'when-full',
+    const tb1 = await service.updateAccountPlacement('session-tb1', { app: 'business', otherApp: true, appSharing: 'when-full', revision: 1 });
+    expect(tb1.placement).toEqual({ app: 'business', otherApp: true, appSharing: 'when-full',
       effectiveApp: 'business', effectiveSharing: 'when-full', businessShare: 0, policySharing: 'never', separateIdentities: 'never', revision: 2 });
     // A page from before app sharing sends none: the account keeps its own.
-    const kept = await service.updateAccountPlacement('session-tb1', { app: 'business', otherApp: false, critical: null, revision: 2 });
+    const kept = await service.updateAccountPlacement('session-tb1', { app: 'business', otherApp: false, revision: 2 });
     expect(kept.placement).toMatchObject({ app: 'business', appSharing: 'when-full', effectiveSharing: 'when-full', revision: 3 });
-    const cleared = await service.updateAccountPlacement('session-tb1', { app: null, otherApp: false, critical: null, appSharing: null, revision: 3 });
+    const cleared = await service.updateAccountPlacement('session-tb1', { app: null, otherApp: false, appSharing: null, revision: 3 });
     expect(cleared.placement).toEqual({ effectiveApp: 'whatsapp', effectiveSharing: 'never', businessShare: 0, policySharing: 'never', separateIdentities: 'never', revision: 4 });
-    await expect(service.updateAccountPlacement('session-none', { app: null, otherApp: false, critical: null, revision: 4 })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.updateAccountPlacement('session-none', { app: null, otherApp: false, revision: 4 })).rejects.toMatchObject({ statusCode: 404 });
     expect(calls.filter((call) => call.startsWith('audit'))).toEqual([
       'audit operator_console.primary_device.placement_changed',
       'audit operator_console.primary_device.account_placement_changed',
