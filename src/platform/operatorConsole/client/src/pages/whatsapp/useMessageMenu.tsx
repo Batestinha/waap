@@ -24,6 +24,8 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
         conversationCapabilities(props.runtimeBindingId,chatId),
         api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id})).catch(()=>undefined)
       ]);
+      // A crew transcript can include messages the sending account never observed.
+      if (!detail) return { text: context.text, actions: [] };
       const actions:Menu['actions']=[];
       if(caps.canSend)actions.push({id:'reply',label:'Reply'});
       if(context.sender&&!context.fromMe&&chatId.endsWith('@g.us'))actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${context.senderName}`});

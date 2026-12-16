@@ -8,9 +8,9 @@ import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { I18nService } from '../../../../src/platform/i18n';
 import { MockTransportAdapter, type GroupMetadataSnapshot, type NormalizedMessage } from '../../../support/transportTypes';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
-import { communitySubgroupsPlugin } from '../../../../.cache/official-plugin-tests/community-subgroups/src';
-import { defaultCommunitySubgroupCreationPolicy } from '../../../../.cache/official-plugin-tests/community-subgroups/src/creationPolicy';
-import { PIN_DURATION_OPTIONS, parseParticipantReferences } from '../../../../.cache/official-plugin-tests/community-subgroups/src/flow';
+import { communitySubgroupsPlugin } from '../../../support/adminSubgroups';
+import { defaultCommunitySubgroupCreationPolicy } from '../../../../.cache/official-plugin-tests/admin-assistant/src/subgroups/creationPolicy';
+import { PIN_DURATION_OPTIONS, parseParticipantReferences } from '../../../../.cache/official-plugin-tests/admin-assistant/src/subgroups/flow';
 import { transportCapabilitySet } from '../../../../src/platform/transport/capabilities';
 import { createTransportRouter } from '../../../../src/platform/transport/router';
 import {
@@ -22,7 +22,7 @@ import {
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_TIMEOUT_MS,
   COMMUNITY_SUBGROUPS_SERVICE_ID
-} from '../../../../.cache/official-plugin-tests/community-subgroups/src/serviceApi';
+} from '../../../../.cache/official-plugin-tests/admin-assistant/src/subgroups/serviceApi';
 import {
   EVENT_SUBGROUP_OWNERSHIP_RESOLVE_METHOD,
   EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID
@@ -36,10 +36,10 @@ const REQUIRED_CREATOR = {
   evidenceDigest: 'a'.repeat(64)
 } as const;
 
-describe('official.community-subgroups', () => {
+describe('Admin Assistant subgroups', () => {
   it.each(['create', 'pin'] as const)('resumes a legacy %s draft through a fresh plugin registration', async (kind) => {
     const previous = createHarness();
-    await previous.run(kind === 'create' ? '/subgroup create' : '/pin', { id: 'command-1', replyTo: { messageId: 'quoted-1' } });
+    await previous.run(kind === 'create' ? '/group create' : '/admin pin', { id: 'command-1', replyTo: { messageId: 'quoted-1' } });
     const definition = startedDefinition(previous.flowEngine);
     const key = `${kind === 'create' ? 'community-subgroup-draft' : 'community-subgroup-pin'}:scope-1:flow-1`;
     const draft = await previous.dataStore.get<Record<string, unknown>>(key);
@@ -67,7 +67,7 @@ describe('official.community-subgroups', () => {
 
   it('rejects draft binding drift without registering an effect handler', async () => {
     const harness = createHarness();
-    await harness.run('/subgroup create');
+    await harness.run('/group create');
     const definition = startedDefinition(harness.flowEngine);
     const draft = await harness.dataStore.get<Record<string, unknown>>('community-subgroup-draft:scope-1:flow-1');
     const restarted = createHarness();
@@ -97,7 +97,7 @@ describe('official.community-subgroups', () => {
       expect(await harness.dataStore.get(key)).toBeUndefined();
       return { flowSessionId: session.id };
     });
-    await harness.run(kind === 'create' ? '/subgroup create' : '/pin', { replyTo: { messageId: 'quoted-1' } });
+    await harness.run(kind === 'create' ? '/group create' : '/admin pin', { replyTo: { messageId: 'quoted-1' } });
     expect(await harness.dataStore.get(key)).toBeUndefined();
   });
 
@@ -125,17 +125,17 @@ describe('official.community-subgroups', () => {
     ]);
   });
 
-  it('emits title and description plugin actions only for community child groups', async () => {
+  it('requires group info permission for title and description changes', async () => {
     const harness = createHarness();
 
-    await expect(harness.run('/title Launch Crew')).resolves.toMatchObject({
+    await expect(harness.run('/admin title Launch Crew')).resolves.toMatchObject({
       pluginActions: [{
         type: 'group.setSubject',
         groupWid: 'group@g.us',
         subject: 'Launch Crew'
       }]
     });
-    await expect(harness.run('/description Launch coordination')).resolves.toMatchObject({
+    await expect(harness.run('/admin description Launch coordination')).resolves.toMatchObject({
       pluginActions: [{
         type: 'group.setDescription',
         groupWid: 'group@g.us',
@@ -144,7 +144,8 @@ describe('official.community-subgroups', () => {
     });
 
     const nonChild = createHarness({ metadata: { chatId: 'group@g.us', metadataKeys: [], source: 'chat.groupMetadata' } });
-    const result = await nonChild.run('/title Parent Name');
+    vi.mocked(nonChild.commandContext.explainPermission!).mockResolvedValue({ allowed: false } as never);
+    const result = await nonChild.run('/admin title Parent Name');
     expect(result.pluginActions).toBeUndefined();
   });
 
@@ -155,7 +156,7 @@ describe('official.community-subgroups', () => {
     }));
     const harness = createHarness({ eventOwnershipServiceCall });
 
-    const result = await harness.run('/title Bloco em Eden: terca-feira 14-07-26');
+    const result = await harness.run('/admin title Bloco em Eden: terca-feira 14-07-26');
 
     expect(result.pluginActions).toBeUndefined();
     expect(result.text).toBe('This subgroup is managed by event evt-owned. Use /event edit evt-owned instead of /title.');
@@ -170,27 +171,26 @@ describe('official.community-subgroups', () => {
     }));
   });
 
-  it('keeps stored event ownership authoritative when the events plugin is disabled', async () => {
+  it('does not query the ownership service of a disabled Event Manager', async () => {
     const eventOwnershipServiceCall = vi.fn(async () => ({
       kind: 'owned' as const,
       eventId: 'evt-disabled-owner'
     }));
     const harness = createHarness({ eventOwnershipServiceCall, eventsPluginEnabled: false });
 
-    const result = await harness.run('/title Unsafe rename');
+    const result = await harness.run('/admin title Unsafe rename');
 
-    expect(result.pluginActions).toBeUndefined();
-    expect(result.text).toContain('/event edit evt-disabled-owner');
-    expect(eventOwnershipServiceCall).toHaveBeenCalledOnce();
-    expect(harness.eventsEnabledFor).not.toHaveBeenCalled();
+    expect(result.pluginActions).toMatchObject([{ type: 'group.setSubject', subject: 'Unsafe rename' }]);
+    expect(eventOwnershipServiceCall).not.toHaveBeenCalled();
+    expect(harness.eventsEnabledFor).toHaveBeenCalledWith('official.event-manager', 'scope-1');
   });
 
   it('requires quoted replies for unpin and emits message unpin actions', async () => {
     const harness = createHarness();
 
-    const missingQuote = await harness.run('/unpin');
+    const missingQuote = await harness.run('/admin unpin');
     expect(missingQuote.pluginActions).toBeUndefined();
-    await expect(harness.run('/unpin', { replyTo: { messageId: 'quoted-message-1' } })).resolves.toMatchObject({
+    await expect(harness.run('/admin unpin', { replyTo: { messageId: 'quoted-message-1' } })).resolves.toMatchObject({
       pluginActions: [{
         type: 'message.unpin',
         messageId: 'quoted-message-1'
@@ -200,7 +200,7 @@ describe('official.community-subgroups', () => {
 
   it('starts quoted pin as a duration choice flow and applies the selected duration', async () => {
     const harness = createHarness();
-    const started = await harness.run('/pin', { id: 'pin-command-1', replyTo: { messageId: 'message-to-pin' } });
+    const started = await harness.run('/admin pin', { id: 'pin-command-1', replyTo: { messageId: 'message-to-pin' } });
     expect(started.pluginActions).toBeUndefined();
     expect(started.response).toBeUndefined();
     expect(harness.flowEngine.startFlow).toHaveBeenCalledTimes(1);
@@ -259,7 +259,7 @@ describe('official.community-subgroups', () => {
   it('passes the quoted message id unchanged to the fixed whatsmeow pin owner', async () => {
     const harness = createHarness();
     const quotedMessageId = 'false_group@g.us_message-to-pin_351900000001@c.us';
-    await harness.run('/pin', { id: 'pin-command-1', replyTo: { messageId: quotedMessageId } });
+    await harness.run('/admin pin', { id: 'pin-command-1', replyTo: { messageId: quotedMessageId } });
     const definition = startedDefinition(harness.flowEngine);
     harness.flowEngine.getSessionSnapshot.mockResolvedValue({
       id: 'flow-1',
@@ -308,7 +308,7 @@ describe('official.community-subgroups', () => {
 
   it('uses localized pin failure reasons instead of raw transport errors', async () => {
     const harness = createHarness();
-    await harness.run('/pin', { replyTo: { messageId: 'message-to-pin' } });
+    await harness.run('/admin pin', { replyTo: { messageId: 'message-to-pin' } });
     const definition = startedDefinition(harness.flowEngine);
     harness.flowEngine.getSessionSnapshot.mockResolvedValue({
       id: 'flow-1',
@@ -366,7 +366,7 @@ describe('official.community-subgroups', () => {
       resolveIdentityReference
     });
 
-    await harness.run('/subgroup create');
+    await harness.run('/group create');
     const definition = startedDefinition(harness.flowEngine);
     harness.flowEngine.getSessionSnapshot.mockResolvedValue({
       id: 'flow-1',
@@ -524,9 +524,7 @@ describe('official.community-subgroups', () => {
       configFor: vi.fn(async () => ({
         enabled: true,
         maxParticipants: 5,
-        creationPolicy: {
-          joinApproval: true
-        }
+        joinApproval: { policy: 'new-subgroups' }
       })),
       enabledFor: vi.fn(async () => true),
       resolveIdentityReference: vi.fn(async (reference: string) =>
@@ -648,7 +646,8 @@ function createHarness(input: {
     communitySubgroupsPlugin.manifest.messageNamespace,
     communitySubgroupsPlugin.manifest.defaultMessages
   );
-  i18n.registerDefaultCatalog(i18n.getDefaultLocale(), 'official.community-events', eventsMessages);
+  i18n.registerDefaultCatalog(i18n.getDefaultLocale(), 'official.event-manager',
+    Object.fromEntries(Object.entries(eventsMessages).map(([key, text]) => [key.replace('official.community-events.', 'official.event-manager.'), text])));
   const router = new CommandRouter(guard as never, undefined, false, i18n);
   const dataStore = new MemoryPluginDataStore();
   const currentMetadata = () => input.metadata ?? defaultChildMetadata();
@@ -665,6 +664,9 @@ function createHarness(input: {
   const eventOwnershipServiceCall = input.eventOwnershipServiceCall ?? vi.fn(async () => ({ kind: 'unowned' as const }));
   const eventsEnabledFor = vi.fn(async () => input.eventsPluginEnabled ?? true);
   const commandContext: HostPluginCommandContext = {
+    explainPermission: vi.fn(async () => ({ allowed: true })) as never,
+    databases: { open: () => ({ get: (sql: string) => sql.includes('group_policies')
+      ? { keep: 1, applied_at: '2026-12-01', policy_json: '{"groups":{},"community":{}}' } : undefined }) } as never,
     router,
     config: {} as never,
     flowEngine: flowEngine as never,

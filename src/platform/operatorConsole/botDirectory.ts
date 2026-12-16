@@ -1,5 +1,5 @@
 import { accountContract, accessOwner, parseAccess } from '../integrations/accountDelivery';
-import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
+import { conversationContract } from '../../../packages/plugin-sdk/src/conversation';
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -50,15 +50,21 @@ export class BotDirectory {
       this.db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, select: { packageManifestJson: true } }),
       this.db.assistantScopePersonality.count({ where: { ownerBotId: null } })
     ]);
-    const plugins = installed.flatMap(row => {
+    const providers = new Set<string>();
+    const plugins = installed.flatMap<{ name: string; pluginId: string; environments: import('../../../packages/plugin-sdk/src/execution').Environment[] }>(row => {
       const result = pluginPackageManifestSchema.safeParse(row.packageManifestJson);
-      if (!result.success || !result.data.execution) return [];
+      if (!result.success) return [];
+      if (result.data.hostContracts?.some(item => item.contract === conversationContract)) {
+        const { name, pluginId } = result.data;
+        providers.add(pluginId);
+        return [{ name, pluginId, environments: ['private','self'] }];
+      }
+      if (!result.data.execution) return [];
       const { name, pluginId, execution } = result.data;
       return [{ name, pluginId, environments: execution.environments }];
     });
-    plugins.push({ pluginId: assistantManifest.pluginId, name: assistantManifest.name!, environments: ['private','self'] });
     const visible = profiles.map(({ pluginInstances, ...profile }) => ({ ...profile, pluginInstances: pluginInstances
-      .filter(instance => instance.pluginId !== assistantManifest.pluginId || (instance.configJson as { personalMessages?: boolean } | null)?.personalMessages === true)
+      .filter(instance => !providers.has(instance.pluginId) || (instance.configJson as { personalMessages?: boolean } | null)?.personalMessages === true)
       .map(({ pluginId }) => ({ pluginId })) }));
     const owner = await this.accountProvider();
     const settings = owner ? await this.db.botPluginRecord.findMany({
@@ -108,7 +114,7 @@ export class BotDirectory {
       case 'enable':
       case 'run': {
         const record = await loadConsolePluginSource(this.db, this.config, input.pluginId);
-        const assistant = input.pluginId === assistantManifest.pluginId && input.action === 'enable';
+        const assistant = input.action === 'enable' && record?.verifiedConversation === true;
         if (!record || (!assistant && !record.plugin.manifest.execution)) throw new Error('Choose an installed bot plugin.');
         if (input.action === 'run') return await runBotTask(this.db, record.plugin, input.botId, 'console', actor) ?? {};
         const key = { botProfileId: input.profileId, pluginId: input.pluginId };

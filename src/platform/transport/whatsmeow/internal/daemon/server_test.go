@@ -2876,3 +2876,23 @@ func TestSendTextNativeURLPreviewPreservesQuote(t *testing.T) {
 		t.Fatalf("preview replaced original quote: %+v", extended.GetContextInfo())
 	}
 }
+
+func TestHistoryRequestAnchorResumesOnlyTheRequestedChat(t *testing.T) {
+	s := &Server{}
+	request := rpc.SyncChatHistoryRequest{ChatID: "10000000000025@lid", ExactAnchor: true}
+	if _, _, err := s.historyRequestAnchor(request); err == nil {
+		t.Fatal("accepted a missing checkpoint")
+	}
+	request.OldestMessage = &rpc.ChatHistorySyncMessage{
+		ChatID: request.ChatID, Timestamp: "2026-06-10T09:00:00Z",
+		MessageID: "false_10000000000026@lid_other",
+	}
+	if _, _, err := s.historyRequestAnchor(request); err == nil {
+		t.Fatal("accepted another chat's serialized checkpoint")
+	}
+	request.OldestMessage.MessageID = "false_10000000000025@lid_next"
+	got, ok, err := s.historyRequestAnchor(request)
+	if err != nil || !ok || got.ID != "next" || got.Chat.String() != request.ChatID {
+		t.Fatalf("unexpected checkpoint: %v %v %v", got, ok, err)
+	}
+}

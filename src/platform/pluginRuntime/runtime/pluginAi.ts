@@ -28,8 +28,8 @@ export function pluginAi(manifest: PluginManifest, i18n: I18nService, config: Ap
   const tasks = new Map((manifest.aiTasks ?? []).map(task => [task.id, { ...task }]));
   return { async run(id, input): Promise<PluginAiResult> {
     const task = tasks.get(id);
-    // Native assistant tasks have their own reply, conversation-learning and account-consent checks.
-    if (!task || pluginId === 'official.nl-assistant') return { kind: 'unavailable', reason: 'undeclared' };
+    // Conversation providers use metered turns and separate account-consent checks.
+    if (!task || manifest.hostContracts?.some(item => item.contract === 'host.conversation.v1')) return { kind: 'unavailable', reason: 'undeclared' };
     const scopeId = currentInvocationScopeId();
     if (!scopeId || !await manager.isEnabled(pluginId, scopeId)) return { kind: 'unavailable', reason: 'scope' };
     if (input?.signal?.aborted) return { kind: 'unavailable', reason: 'cancelled' };

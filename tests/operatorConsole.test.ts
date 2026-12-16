@@ -274,7 +274,7 @@ describe('operator console', () => {
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
       .sort((left, right) => left.order - right.order);
     expect(operationsTabs.find(page => page.id === 'work-queues')?.contextPicker).toBe('account');
-    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'Activity', 'Diagnostics', 'Archive management', 'Statistics']);
+    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'Activity', 'Diagnostics', 'Statistics']);
     const withDevices = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
       .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden);
     expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Device pool' });
@@ -288,7 +288,6 @@ describe('operator console', () => {
       'bot-directory',
       'ai-routing',
       'chat-archive',
-      'archive-management',
       'profile-replies',
       'language-packs',
       'whatsapp-accounts-providers',
@@ -329,9 +328,8 @@ describe('operator console', () => {
     expect(settingsPages.find(page => page.id === 'access-permissions')).toMatchObject({
       renderer: 'crewChats', rendererOptions: { directory: 'people' }
     });
-    expect(settingsPages.find(page => page.id === 'archive-management')).toMatchObject({
-      path: '/operations/archive', rendererOptions: { archiveView: 'management' }
-    });
+    expect(settingsPages.some(page => page.id === 'archive-management')).toBe(false);
+    expect(settingsPages.find(page => page.id === 'chat-archive')?.routeAliases).toContainEqual({ path: '/operations/archive' });
     const actionIds = manifest.modules.flatMap(module => (module.actions ?? []).map(action => action.id));
     for (const removed of ['group.addGroup', 'group.mode', 'account.setKnownType', 'account.setAccessPlane', 'account.setScopedRole']) {
       expect(actionIds).not.toContain(removed);
@@ -398,15 +396,7 @@ describe('operator console', () => {
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'chatArchive.replay' })
     ]));
-    expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        id: 'chatArchive.replayNow',
-        title: 'Fetch history',
-        domain: 'chat-archive',
-        runtime: 'bot',
-        dangerous: true
-      })
-    ]));
+    expect(actionIds).not.toContain('chatArchive.replayNow');
     // The courier's archive-policy operation is reached through the shared plugin operation route, not a host action.
     expect(manifest.modules.find((module) => module.id === 'plugins')?.actions?.map((row) => row.id))
       .not.toContain('official.send-group-history.ensureArchivePolicy');
@@ -3588,7 +3578,7 @@ describe('operator console', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
     const eventsControls = readFileSync(path.resolve('.cache/official-plugin-tests/community-events/src/controls.ts'), 'utf8');
-    const assistantControls = readFileSync(path.resolve('src/plugins/official/nl-assistant/controls.ts'), 'utf8');
+    const assistantControls = readFileSync(path.resolve('.cache/official-plugin-tests/legacy-assistant/controls.ts'), 'utf8');
     const schemaForm = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/SchemaForm.tsx'), 'utf8');
     const guidedBuilder = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/GuidedBuilder.tsx'), 'utf8');
     const pluginsPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/plugins/PluginsPage.tsx'), 'utf8');
@@ -3955,7 +3945,7 @@ describe('operator console', () => {
     expect(css).toContain('grid-template-columns: minmax(0, 1fr);');
   });
 
-  it('renders conversation chat archive backfill controls without legacy replay paths', () => {
+  it('retains chat exports without manual history recovery or deletion', () => {
     const app = operatorClientSource();
     const archivePage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/archive/ArchivePage.tsx'), 'utf8');
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
@@ -3974,16 +3964,9 @@ describe('operator console', () => {
       former: [{ chatId: 'retired@g.us' }],
     });
 
-    expect(app).toContain("withQueryParams('/api/v1/groups/tree', { runtimeBindingId, includeInactive: true })");
-    expect(archivePage).toContain('Fetch older messages in multiple chats');
-    expect(archivePage).toContain('Fetch private messages');
-    expect(archivePage).toContain('Search in archive');
-    expect(archivePage).toContain('Actions for ${displayName}');
-    expect(archivePage).toContain('Groups covered by a Bot Profile');
-    expect(archivePage).toContain('Private messages');
-    expect(archivePage).not.toContain('Unscoped conversations');
-    expect(archivePage).toContain("actionId: 'chatArchive.replayNow'");
-    expect(archivePage).toContain("'knownPrivateChats'");
+    expect(archivePage).not.toContain('chatArchive.replayNow');
+    expect(archivePage).toContain('ArchiveExportDialog');
+    expect(modules).not.toContain("server.delete('/api/v1/chat/archive'");
     expect(modules).not.toContain('/api/v1/plugins/official.send-group-history/');
     expect(app).not.toContain('/api/v1/groups?filter=ENROLLED');
     expect(app).not.toContain('/api/v1/chat/archive-replay');
@@ -4129,22 +4112,9 @@ describe('operator console', () => {
     expect(app).not.toContain('function ArchiveTranscriptWorkbench');
     expect(app).not.toContain('View transcript');
     expect(app).toContain('Open in Chats');
-    expect(app).toContain('archiveCursorStack');
-    expect(app).toContain('useLocation');
-    expect(app).toContain('useState<ArchiveChatSort>(DEFAULT_ARCHIVE_CHAT_SORT)');
-    expect(app).toContain('aria-label="Sort archived chats"');
-    expect(app).toContain("{ value: 'last-message-desc', label: 'Recently updated' }");
-    expect(app).toContain("{ value: 'last-message-asc', label: 'Least recently updated' }");
-    expect(app).toContain('archiveRichHtmlUrl({');
-    expect(app).toContain('const exportApiPath = normalizeArchiveExportApiPath(rendererOptions.exportApiPath);');
-    expect(app).toContain('exportApiPath={exportApiPath}');
+    expect(app).toContain('download-conversation');
     expect(app).toContain('archiveExportUrl({');
-    expect(app).toContain("label: pt ? 'Abrir arquivo HTML' : 'Open as a web page'");
-    expect(app).not.toContain('Retained Technical Diagnostics');
-    expect(app).not.toContain('function ArchiveDiagnostics');
-    expect(app).toMatch(/window\.open\(archiveRichHtmlUrl\(\{[^}]+\}\),\s*'_blank', 'noopener,noreferrer'\)/);
-    expect(app).not.toContain("window.open(exportUrl('html', 'inline')");
-    expect(app).not.toContain("params.set('disposition', disposition)");
+    expect(app).not.toContain('ArchiveManagementPage');
     expect(app).toContain('window.location.assign(exportUrl())');
     expect(app).toContain("{ value: 'html'");
     expect(app).toContain("{ value: 'pdf'");
@@ -5361,16 +5331,6 @@ describe('operator console', () => {
       ok: true,
       result: { attached: true, participantCount: 2 }
     });
-    await expect(runtimeOperations.executeOperatorConsoleAction('chatArchive.replayNow', {
-      chatIds: ['120363427548927966@g.us', 'alice@c.us'],
-      mode: 'allKnownNonEmptyChats',
-      limit: 500,
-      runtimeBindingId: 'docker-local',
-      confirm: true
-    })).resolves.toMatchObject({
-      ok: true,
-      result: { chatCount: 1 }
-    });
     await expect(runtimeOperations.executeOperatorConsoleAction('official.address-book-sync.backfill', {
       scopeId: 'scope-1',
       runtimeBindingId: 'docker-local',
@@ -5424,18 +5384,7 @@ describe('operator console', () => {
         'x-wa-bot-admin-token': 'bridge-token'
       })
     }));
-    expect(fetchMock).toHaveBeenNthCalledWith(6, new URL('http://localhost:3000/internal/admin/actions/chatArchive.replayNow'), expect.objectContaining({
-      method: 'POST',
-      body: JSON.stringify({
-        chatIds: ['120363427548927966@g.us', 'alice@c.us'],
-        mode: 'allKnownNonEmptyChats',
-        limit: 500
-      }),
-      headers: expect.objectContaining({
-        'x-wa-bot-admin-token': 'bridge-token'
-      })
-    }));
-    expect(fetchMock).toHaveBeenNthCalledWith(8, new URL('http://localhost:3000/internal/admin/actions/official.address-book-sync.backfill'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(6, new URL('http://localhost:3000/internal/admin/actions/official.address-book-sync.backfill'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
         mode: 'unknown-members',
@@ -5446,7 +5395,7 @@ describe('operator console', () => {
         'x-wa-bot-admin-token': 'bridge-token'
       })
     }));
-    expect(fetchMock).toHaveBeenNthCalledWith(10, new URL('http://localhost:3000/internal/admin/actions/whatsapp.account.displayName.set'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(8, new URL('http://localhost:3000/internal/admin/actions/whatsapp.account.displayName.set'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
         displayName: 'Bot Platform'
@@ -5455,7 +5404,7 @@ describe('operator console', () => {
         'x-wa-bot-admin-token': 'bridge-token'
       })
     }));
-    expect(fetchMock).toHaveBeenNthCalledWith(12, new URL('http://localhost:3000/internal/admin/actions/chatArchive.delete'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(10, new URL('http://localhost:3000/internal/admin/actions/chatArchive.delete'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
         chatId: '120363427548927966@g.us'

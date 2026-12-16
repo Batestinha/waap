@@ -59,7 +59,7 @@ import {
   COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
   COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD
-} from '../../../../.cache/official-plugin-tests/community-subgroups/src/serviceApi';
+} from '../../../../.cache/official-plugin-tests/admin-assistant/src/subgroups/serviceApi';
 import { MemoryPluginDataStore } from './testUtils';
 
 describe('operator event provisioning resume recovery', () => {

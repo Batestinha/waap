@@ -553,6 +553,24 @@ export class ChatArchiveService {
       : result;
   }
 
+  /** Include hidden and redacted rows so recovery cannot recreate removed content. */
+  async knownArchiveKeys(chatId: string, messages: Array<Pick<NormalizedMessage, 'timestamp' | 'id'>>): Promise<Set<string>> {
+    if (!messages.length) return new Set();
+    const group = chatId.endsWith('@g.us');
+    const rows = await this.db.waMessage.findMany({
+      where: {
+        chatId,
+        OR: [
+          { runtimeBindingId: this.runtimeBindingId, waMsgId: { in: messages.map(m => m.id) } },
+          ...(group ? [{ timestamp: { in: messages.map(m => m.timestamp) },
+            searchDocument: { is: await this.messageOwnerWhere() } }] : [])
+        ]
+      },
+      select: { waMsgId: true }
+    });
+    return new Set(rows.map(row => archiveMessageKey(chatId, row.waMsgId)));
+  }
+
   async replayChatHistoryIfEligible(
     transport: TransportAdapter,
     chatId: string,

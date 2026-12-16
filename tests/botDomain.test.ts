@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
 import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { BotDirectory } from '../src/platform/operatorConsole/botDirectory';
-import { personalAssistant } from '../src/plugins/official/nl-assistant/personal';
+import { personalAssistant } from '../.cache/official-plugin-tests/legacy-assistant/personal';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';

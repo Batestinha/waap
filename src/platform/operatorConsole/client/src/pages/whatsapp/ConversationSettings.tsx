@@ -149,7 +149,7 @@ export function ConversationSettings(props: {
     <Space wrap>
       {(['clear', 'delete'] as const).map(kind => <Button danger key={kind} disabled={busy} onClick={() => modal.confirm({
         title: kind === 'clear' ? 'Clear WhatsApp messages?' : 'Delete WhatsApp chat?',
-        content: 'This changes the chat on this WhatsApp account. Retained archive data is managed in Archive management.',
+        content: 'This changes the chat on this WhatsApp account. WAAP keeps its saved history.',
         okButtonProps: { danger: true },
         onOk: () => apply({ kind }, undefined, true)
       })}>{kind === 'clear' ? 'Clear chat' : 'Delete chat'}</Button>)}

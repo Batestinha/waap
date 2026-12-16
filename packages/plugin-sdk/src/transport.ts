@@ -254,6 +254,8 @@ export interface ChatHistoryBundleProcessResult extends ChatHistoryBundleInspect
 }
 
 export interface ChatHistoryPreparationOptions {
+  /** Resume a bounded gap from this exact seed instead of the oldest journal entry. */
+  exactAnchor?: boolean | undefined;
   syncHistory?: boolean | undefined;
   syncWaitMs?: number | undefined;
   syncMessageCount?: number | undefined;

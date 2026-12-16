@@ -10,8 +10,6 @@ import { sendGroupHistoryPlugin } from '../.cache/official-plugin-tests/send-gro
 import { sendGroupHistoryControls } from '../.cache/official-plugin-tests/send-group-history/src/controls';
 import { communityPermanentMemberTagPlugin } from '../.cache/official-plugin-tests/community-permanent-member-tag/src';
 import { communityPermanentMemberTagControls } from '../.cache/official-plugin-tests/community-permanent-member-tag/src/controls';
-import { communitySubgroupsPlugin } from '../.cache/official-plugin-tests/community-subgroups/src';
-import { communitySubgroupsControls } from '../.cache/official-plugin-tests/community-subgroups/src/controls';
 import { eventsPlugin } from '../.cache/official-plugin-tests/community-events/src';
 import { eventsControls } from '../.cache/official-plugin-tests/community-events/src/controls';
 import { geocoderPlugin } from '../.cache/official-plugin-tests/geocoder/src';
@@ -29,7 +27,6 @@ export const OFFICIAL_CATALOG_PLUGINS = defineOfficialPlugins([
   addressBookSyncPlugin,
   sendGroupHistoryPlugin,
   communityPermanentMemberTagPlugin,
-  communitySubgroupsPlugin,
   eventsPlugin,
   geocoderPlugin,
   piwigoGalleryPlugin,
@@ -41,7 +38,6 @@ export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
   ...addressBookSyncControls,
   ...sendGroupHistoryControls,
   ...communityPermanentMemberTagControls,
-  ...communitySubgroupsControls,
   ...eventsControls,
   ...geocoderControls,
   ...piwigoGalleryControls,

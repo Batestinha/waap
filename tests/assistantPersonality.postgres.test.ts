@@ -13,7 +13,7 @@ import { type PersonalityAddress } from '../src/platform/nlAssistant/personality
 import { DeterministicAssistantModel } from '../src/platform/nlAssistant/model';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { interpretFeedback, personalizeReply } from '../src/plugins/official/nl-assistant/personality';
+import { interpretFeedback, personalizeReply } from '../.cache/official-plugin-tests/legacy-assistant/personality';
 import type { NormalizedMessage } from '../src/platform/transport/transportTypes';
 
 const url = process.env.WABP_PERSONALITY_TEST_DATABASE_URL;

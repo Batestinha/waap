@@ -94,3 +94,15 @@ describe('operator-console rich archive HTML URL', () => {
     })).toThrow(RangeError);
   });
 });
+
+it('isolates private exports and uses combined history for groups in every format', () => {
+  for (const format of ['html', 'json', 'txt', 'pdf'] as const) {
+    const params = (chatId: string) => new URL(archiveExportUrl({
+      exportApiPath: '/api/v1/chat/archive-export', chatId, runtimeBindingId: 'reader',
+      format, maxMessages: 500, overflowStrategy: 'reject'
+    }), 'https://console.invalid').searchParams;
+    expect(params('room@g.us').has('perspective')).toBe(false);
+    expect(params('contact@c.us').get('perspective')).toBe('account');
+    expect(params('contact@lid').get('perspective')).toBe('account');
+  }
+});

@@ -54,7 +54,7 @@ describe('independently bundled plugin SDK', () => {
   });
 
   it('bundles subgroup flows with portable state capabilities and retains disabled settings and actor checks', async () => {
-    const bundled = await isolatedBundle(`export { default as plugin } from './.cache/official-plugin-tests/community-subgroups/src';`, ['.cache/official-plugin-tests/community-subgroups/src/']) as {
+    const bundled = await isolatedBundle(`export { communitySubgroupsPlugin as plugin } from './tests/support/adminSubgroups';`, ['.cache/official-plugin-tests/admin-assistant/src/subgroups/']) as {
       plugin: CommandPlugin<CommunityCommandPluginContext, CommunityServicePluginContext>;
     };
     const registrations: unknown[][] = [];
@@ -72,10 +72,10 @@ describe('independently bundled plugin SDK', () => {
       }
     };
     await bundled.plugin.registerCommands?.(context);
-    const create = registrations.find(args => args[0] === 'subgroup' && args[1] === 'create');
+    const create = registrations.find(args => args[0] === 'group' && args[1] === 'create');
     expect(create).toBeDefined();
     const handler = create![3] as (context: unknown) => Promise<unknown>;
-    expect(await handler({ actor: testMessageActor('fixture@c.us'), scopeId: 'fixture-scope', t: (key: string) => key })).toMatchObject({ handled: true, text: 'official.community-subgroups.disabled' });
+    expect(await handler({ actor: testMessageActor('fixture@c.us'), scopeId: 'fixture-scope', t: (key: string) => key })).toMatchObject({ handled: true, text: 'official.admin-assistant.subgroups.disabled' });
     expect(bundled.plugin.manifest.configSchema.parse({ maxParticipants: 7, creationPolicy: { joinApproval: true } })).toMatchObject({ maxParticipants: 7, creationPolicy: { joinApproval: true } });
     let mutationCalls = 0;
     const services = bundled.plugin.registerServices?.({

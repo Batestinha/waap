@@ -36,13 +36,14 @@
       "packageLockSha256": "5d718777f1ec21b0dcaa1e3943772f4cbfa99780d18f221f36cc2601b3413f7c"
     },
     {
-      "pluginId": "official.community-subgroups",
-      "directory": "community-subgroups",
-      "repository": "https://github.com/Batestinha/wabp-plugin-community-subgroups.git",
-      "commit": "3e7f257d73d08e9bda80d24fe113abd544ccf9e9",
-      "tree": "5ed7a7579ea98091cd13a5ce1e51d23ae654d6ed",
-      "version": "0.1.1",
-      "packageLockSha256": "b9904b4400cb44c226b08c406a8c114ac8f63e1024ed82cfa5aa6311cc59e829"
+      "pluginId": "official.admin-assistant",
+      "directory": "admin-assistant",
+      "repository": "https://github.com/Batestinha/waap-plugin-admin-assistant.git",
+      "commit": "02af7a2ab4212110acfc819c430a90cb083393bf",
+      "tree": "b18c57879ecb36b139dbc60ce5eb7532b9159487",
+      "version": "1.23.0",
+      "packageLockSha256": "0be09dd700039decf22477fdbf76fe3734bac37657f5096174875299bf1fc210",
+      "sourceOnly": true
     },
     {
       "pluginId": "official.geocoder",

@@ -7,7 +7,7 @@ import type { AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
 import {
   ASSISTANT_TASK_INPUT_PURPOSE, acceptPrivateTaskAnswer, approvedFieldFits, assistantInteractionPolicy, assistantTaskQuotedMessageId, assistantTaskResultChat,
   runConfirmedAssistant, taskContinuation
-} from '../src/plugins/official/nl-assistant/taskWorkflow';
+} from '../.cache/official-plugin-tests/legacy-assistant/taskWorkflow';
 import { CommandConversationService, commandConversationExecution } from '../src/adminBot/router/commandConversation';
 import type { CommandInteractionPolicy } from '../packages/plugin-sdk/src/command-interaction';
 import type { FlowPromptLock } from '../packages/plugin-sdk/src/flow-prompts';

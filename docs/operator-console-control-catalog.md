@@ -255,7 +255,7 @@ registered with `registerConsoleOperations`.
 | `generic.operation-permissions.v1` | Who may run each of the plugin's operations, and who holds the permissions its list items carry. It is the only place they are edited: `allowScopeMembersConfigPath` switches and `permission` fields of structured lists appear here, not on other pages. Bundled plugins get it too. |
 | `generic.endpoint-action-panel.v1` | One button per builder endpoint; runs it and reports the result. |
 | `generic.endpoint-status-card.v1` | A status card showing the result of the `state` endpoint. |
-| `official.nl-assistant.access.v1`, `.accounts.v1`, `.personality.v1` | The bundled AI Assistant's own editors. |
+| `official.nl-assistant.access.v1`, `.accounts.v1`, `.personality.v1` | The installed AI Assistant's own editors. |
 | `official.sticker-thief.gallery.v1` | Sticker Thief's sticker gallery. |
 
 The SDK modules `console-view`, `structured-list`, `configured-text` and

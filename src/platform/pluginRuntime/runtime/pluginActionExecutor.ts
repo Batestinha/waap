@@ -49,7 +49,6 @@ import {
 } from './groupFallbackFormatting';
 import { reconcileAndLinkRequiredCommunitySubgroupCreator } from './requiredCommunitySubgroupCreator';
 
-const ASSISTANT_PLUGIN_ID = 'official.nl-assistant';
 
 type MessageSendAction = Extract<
   PluginAction,
@@ -57,6 +56,7 @@ type MessageSendAction = Extract<
 >;
 
 export interface PluginActionExecutorDeps {
+  postSendPluginId?: string | undefined;
   canApprove?: (scopeId: string, chatId: string) => Promise<boolean>;
   coversGroup: (scopeId: string, groupId?: string, groupWid?: string) => Promise<boolean>;
   /** The group's settings as last synced from WhatsApp (groupSettingsInEffect.ts); identical writes are skipped. */
@@ -1484,7 +1484,7 @@ export class PluginActionExecutor {
   private requiresPostSendResult(input: IdentityAddressedExecutePluginActionInput): boolean {
     return Boolean(
       this.deps.afterMessageSend &&
-      input.pluginId === ASSISTANT_PLUGIN_ID &&
+      input.pluginId === this.deps.postSendPluginId &&
       input.action.type === 'message.sendText'
     );
   }

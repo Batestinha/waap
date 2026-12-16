@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { PluginLifecycleContext, BotPlugin } from '../src/platform/pluginRuntime/types';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
-import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
+import { assistantManifest } from '../.cache/official-plugin-tests/legacy-assistant/manifest';
 import { eventsPlugin } from '../.cache/official-plugin-tests/community-events/src';
 import { createPluginDb } from './pluginLifecycleTestUtils';
 

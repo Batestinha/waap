@@ -98,7 +98,7 @@ describe('a clarifying question sent as text', () => {
 
   it('is wired so every assistant run, private and group, can read its chat\'s latest messages', () => {
     // Device check 12-06: the private run's runtime lacked the resolver, so it never saw photos sent to it.
-    const sources = ['src/runtime/accountRuntime/main.ts', 'src/plugins/official/nl-assistant/hooks.ts']
+    const sources = ['src/runtime/accountRuntime/main.ts', '.cache/official-plugin-tests/legacy-assistant/hooks.ts']
       .map((file) => readFileSync(path.resolve(file), 'utf8'));
     const calls = sources.flatMap((source) => source.split('askAssistant({').slice(1)
       .map((rest) => rest.slice(0, Math.max(0, rest.indexOf('translateResolvedLocale')))));

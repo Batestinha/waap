@@ -8,13 +8,13 @@ import { I18nService } from '../../../../src/platform/i18n';
 import { BUNDLED_PLUGINS } from '../../../../src/platform/pluginRuntime/registry';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { assistantManifest } from '../../../../src/plugins/official/nl-assistant/manifest';
-import { nlAssistantPlugin } from '../../../../src/plugins/official/nl-assistant';
-import { registerAssistantCommands } from '../../../../src/plugins/official/nl-assistant/commands';
-import { askAssistant } from '../../../../src/plugins/official/nl-assistant/service';
+import { assistantManifest } from '../../../../.cache/official-plugin-tests/legacy-assistant/manifest';
+import { nlAssistantPlugin } from '../../../../.cache/official-plugin-tests/legacy-assistant';
+import { registerAssistantCommands } from '../../../../.cache/official-plugin-tests/legacy-assistant/commands';
+import { askAssistant } from '../../../../.cache/official-plugin-tests/legacy-assistant/service';
 import { AssistantPersonalityStore } from '../../../../src/platform/nlAssistant/personalityStore';
 import { MemoryWorkflowRunStore } from '../../../../src/platform/workflows/memoryStore';
-import { createAssistantHooks } from '../../../../src/plugins/official/nl-assistant/hooks';
+import { createAssistantHooks } from '../../../../.cache/official-plugin-tests/legacy-assistant/hooks';
 import {
   AnthropicAssistantModel,
   ASSISTANT_RESPONSE_DISPATCHED_FIELD,
@@ -49,8 +49,8 @@ import {
 } from '../../../../src/platform/nlAssistant';
 import { doasManifest } from '../../../fixtures/retired-doas/manifest';
 import { pollAssistantManifest } from '../../../../.cache/official-plugin-tests/poll-assistant/src/manifest';
-import { summarizeOfficialPluginConfig } from '../../../../src/plugins/official/nl-assistant/contextSummaries';
-import { cancelPendingAssistantToolApprovals } from '../../../../src/plugins/official/nl-assistant/execution';
+import { summarizeOfficialPluginConfig } from '../../../../.cache/official-plugin-tests/legacy-assistant/contextSummaries';
+import { cancelPendingAssistantToolApprovals } from '../../../../.cache/official-plugin-tests/legacy-assistant/execution';
 import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { MockTransportAdapter } from '../../../support/transportTypes';
@@ -105,8 +105,8 @@ describe('official.nl-assistant', () => {
     expect(parseAssistantConfig({ advisoryOnly: false })).not.toHaveProperty('advisoryOnly');
   });
 
-  it('is registered as a bundled official plugin', () => {
-    expect(BUNDLED_PLUGINS.map((plugin) => plugin.manifest.pluginId)).toContain('official.nl-assistant');
+  it('retains its identity without a bundled installation', () => {
+    expect(BUNDLED_PLUGINS.map((plugin) => plugin.manifest.pluginId)).not.toContain('official.nl-assistant');
     expect(nlAssistantPlugin.manifest.pluginId).toBe('official.nl-assistant');
   });
 

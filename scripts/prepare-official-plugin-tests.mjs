@@ -15,14 +15,15 @@ const git = (cwd, args) => execFileSync('git', ['-c', `core.hooksPath=${process.
 
 assert.equal(lock.schemaVersion, 1);
 // Source-only pins (12-09: Integration Manager 1.7.2 for the neutrality check) are checked out but not installed or packaged.
-assert.equal(lock.plugins.filter(plugin => !plugin.sourceOnly).length, 10);
+assert.equal(lock.plugins.filter(plugin => !plugin.sourceOnly).length, 9);
 assert.equal(new Set(lock.plugins.map(plugin => plugin.directory)).size, lock.plugins.length);
 await mkdir(destination, { recursive: true });
 assert.equal((await lstat(destination)).isSymbolicLink(), false);
 for (const plugin of lock.plugins) {
   assert.match(plugin.directory, /^[a-z]+(?:-[a-z]+)*$/u);
   assert.equal(plugin.pluginId, `official.${plugin.directory}`);
-  assert.equal(plugin.repository, `https://github.com/Batestinha/wabp-plugin-${plugin.directory}.git`);
+  const prefix = plugin.directory === 'admin-assistant' ? 'waap' : 'wabp';
+  assert.equal(plugin.repository, `https://github.com/Batestinha/${prefix}-plugin-${plugin.directory}.git`);
   assert.match(plugin.commit, /^[a-f0-9]{40}$/u);
   assert.match(plugin.tree, /^[a-f0-9]{40}$/u);
   assert.match(plugin.packageLockSha256, /^[a-f0-9]{64}$/u);
@@ -43,7 +44,7 @@ for (const plugin of lock.plugins) {
   const marker = path.join(checkout, 'node_modules/.wabs-fixture-lock');
   let prepared = false;
   try { prepared = (await readFile(marker, 'utf8')).trim() === plugin.packageLockSha256; } catch { /* First preparation. */ }
-  if (!prepared && !plugin.sourceOnly) {
+  if (!prepared && (!plugin.sourceOnly || plugin.directory === 'admin-assistant')) {
     // npm's own CLI avoids shell command composition on Windows. Script hooks are disabled.
     const npmCli = process.env.npm_execpath;
     assert.ok(npmCli?.endsWith('npm-cli.js'), 'Run this script through npm run test:fixtures');
@@ -79,3 +80,36 @@ execFileSync(process.execPath, [npmCli, 'exec', '--', 'tsx', 'scripts/prepare-of
     SECRET_ENCRYPTION_KEY: '0'.repeat(64), BOT_ENV_FILE: '/dev/null' }
 });
 console.log('Official plugin integration inputs are ready outside the production bundle.');
+
+// Freeze the pre-adoption behavior for regression tests. Never ship this historical source in the runtime image.
+const revision = 'f80ebd38b061430ecf4e76484ec56c76ab8d608d';
+const tree = '340770234e91f09b2172a0092e91992b5c10d95d';
+const historical = path.join(destination, 'legacy-assistant');
+await mkdir(historical, { recursive: true });
+assert.equal((await lstat(historical)).isSymbolicLink(), false);
+const object = revision + ':src/plugins/official/nl-assistant';
+let repository = root;
+try { git(root, ['rev-parse', '--verify', object]); }
+catch {
+  // The CI checkout step can read the pinned private tree without persisting credentials.
+  repository = path.join(destination, 'historical-source');
+  await mkdir(repository, { recursive: true });
+  assert.equal((await lstat(repository)).isSymbolicLink(), false);
+  try { git(repository, ['rev-parse', '--verify', object]); }
+  catch {
+    // For shallow local clones use the caller's normal Git authentication.
+    git(repository, ['init', '--quiet']);
+    git(repository, ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--depth=1', 'https://github.com/Batestinha/waap.git', revision]);
+  }
+}
+assert.equal(git(repository, ['rev-parse', object]), tree);
+for (const name of git(repository, ['ls-tree', '--name-only', tree]).split('\n')) {
+  assert.match(name, /^[A-Za-z]+\.ts$/);
+  const target = path.join(historical, name);
+  const contents = git(repository, ['show', object + '/' + name])
+    .replaceAll('../../../platform/', '../../../src/platform/')
+    .replaceAll('../../../adminBot/', '../../../src/adminBot/')
+    .replaceAll("from '../shared'", "from '../../../src/plugins/official/shared'")
+    .replaceAll("from '../author'", "from '../../../src/plugins/official/author'") + '\n';
+  if ((await readFile(target, 'utf8').catch(() => undefined)) !== contents) await writeFile(target, contents, { flag: 'wx' });
+}

@@ -1,13 +1,16 @@
 # Official plugins
 
 waap's core manages accounts, groups, communities, scopes, permissions,
-conversations, jobs and the console. Community features come as plugins:
+conversations, jobs and the console. Every official plugin has its own repository.
+Install plugins from [WAAPS](https://github.com/Batestinha/waaps) in the console.
+Choose **Bots → Bot Profiles → Plugins** to enable and configure a plugin.
 
-- **Bundled:** AI Assistant (`official.nl-assistant`) ships inside the image,
-  under `src/plugins/official/nl-assistant`.
-- **Everything else** lives in its own repository and is published in
-  [waaps](https://github.com/Batestinha/waaps). You install it from the
-  console (**waaps**), then enable and configure it under **Bots → Bot Profiles → Plugins**.
+AI Assistant uses its existing identity `official.nl-assistant`. For an upgrade
+from a bundled version, include the verified archive in the coordinated plugin
+adoption plan. Keep the existing installation row, profile settings, overrides,
+language catalogs and history. On rollback restore its previous installation
+reference and matching core image. Fresh installations have no assistant until
+an operator installs and enables the package.
 
 Opening waaps downloads only metadata. Installing or updating a plugin
 downloads its immutable release archive and checks its SHA-256 checksum first.
@@ -19,6 +22,7 @@ waaps lists the versions and the core API range each release needs; see
 | Plugin | ID | What it does |
 | --- | --- | --- |
 | [Address Book Sync](https://github.com/Batestinha/waap-plugin-address-book-sync) | `official.address-book-sync` | Saves group members to the bot's WhatsApp contacts once it learns their names; retries pending contacts and repairs labels it saved before. |
+| [AI Assistant](https://github.com/Batestinha/waap-plugin-nl-assistant) | `official.nl-assistant` | Answers questions and confirms actions in groups and private chats. |
 | [Archive Courier](https://github.com/Batestinha/waap-plugin-archive-courier) | `official.archive-courier` | Privately sends readable group archives: automatically to newcomers, or on request to an eligible recipient. |
 | [Bot News](https://github.com/Batestinha/waap-plugin-bot-news) | `official.bot-news` | News about the bot (new features, commands, rule changes), posted once in a community's updates group, which members join with `/updates`. |
 | [Calendar](https://github.com/Batestinha/waap-plugin-calendar) | `official.calendar` | Publishes a community's event schedule to the calendar feed of the workspace connected to the bot account. |
@@ -163,3 +167,11 @@ python3 scripts/edition-release-journal.py --checkout <repo> --revision <commit>
 ```
 
 `--days` and `--max-entries` change the span; a full (not shallow) clone is needed for the span to reach back. The repository credential stays with the release operator. Official plugins write the same file when packaging (`scripts/edition_journal.py`). The composer lists sources it could not read, or read only in part, and carries their checkpoints into the next suggestion.
+
+## Qualifying the assistant cutover
+
+After `npm run test:fixtures`, run
+`node_modules/.bin/tsx scripts/qualify-conversation-package.ts <WAAPS index.json> <archive.tgz>`.
+This checks the digest and package contracts, loads the immutable artifact with
+the normal installation policy and simulates adoption and rollback with both
+enabled and disabled profiles. It uses no live account.

@@ -12,7 +12,7 @@ import {
   type AssistantHelpSnapshot
 } from '../src/platform/nlAssistant';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { askAssistant, askAssistantHelp } from '../src/plugins/official/nl-assistant/service';
+import { askAssistant, askAssistantHelp } from '../.cache/official-plugin-tests/legacy-assistant/service';
 import { normalizedMessage } from './platform/plugins/official/testUtils';
 import { testMessageActor } from './identityAddressTestDouble';
 

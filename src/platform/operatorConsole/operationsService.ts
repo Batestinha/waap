@@ -200,26 +200,6 @@ const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().
 const requiredRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1));
 const optionalBooleanQueryParam = z.preprocess(booleanQueryValue, z.boolean().optional());
 
-/**
- * The history fetch from a console-view form (Core API 0.3.50): a plain date for `since` is that day's start and for
- * `until` the next day's start (the chosen day included), in UTC; empty fields are left out. Datetimes pass unchanged.
- */
-export function replayDateBody(body: unknown): unknown {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
-  const next: Record<string, unknown> = { ...(body as Record<string, unknown>) };
-  for (const key of ['since', 'until'] as const) {
-    const value = next[key];
-    if (value === '' || value === null) delete next[key];
-    else if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      const day = new Date(`${value}T00:00:00.000Z`);
-      if (key === 'until') day.setUTCDate(day.getUTCDate() + 1);
-      next[key] = day.toISOString();
-    }
-  }
-  if (next.limit === '' || next.limit === null) delete next.limit;
-  return next;
-}
-
 const actionEnvelopeSchema = z.object({
   confirm: z.boolean().optional(),
   envFile: z.string().trim().min(1).optional(),
@@ -2076,16 +2056,13 @@ export class OperatorConsoleOperationsService {
       throw httpError(501, `Operator-console action ${actionId} requires the bot runtime bridge.`);
     }
 
-    const actionBody = actionId === 'chatArchive.replayNow'
-      ? replayDateBody(operatorActionBodyWithDefaults(action, body ?? {}))
-      : operatorActionBodyWithDefaults(action, body ?? {});
+    const actionBody = operatorActionBodyWithDefaults(action, body ?? {});
     const envelope = actionEnvelopeSchema.parse(actionBody);
     if (action.dangerous && envelope.confirm !== true) {
       throw httpError(409, `Operator-console action ${actionId} requires confirm=true.`);
     }
 
-    const runtimeBody = actionId === 'chatArchive.replayNow' ||
-      actionId === 'whatsapp.transport.pairing.request' ||
+    const runtimeBody = actionId === 'whatsapp.transport.pairing.request' ||
       actionId === 'whatsapp.transport.qr.start' ||
       actionId === 'whatsapp.transport.unpair' ||
       actionId === 'whatsapp.account.displayName.set' ||
@@ -3345,7 +3322,7 @@ export class OperatorConsoleOperationsService {
   async chatArchiveView(input: unknown = {}) {
     const parsed = chatArchiveViewInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
-    const archive = this.chatArchiveForRuntime(context, parsed.perspective);
+    const archive = this.chatArchiveForRuntime(context, conversationPerspective(parsed));
     const { locale } = parsed;
     const criteria = { chatId: parsed.chatId, query: parsed.query,
       since: parsed.since ? parseIsoDate(parsed.since, 'since') : undefined,
@@ -3407,7 +3384,7 @@ export class OperatorConsoleOperationsService {
   async chatArchiveMessageLocation(input: unknown) {
     const parsed = chatArchiveLocationInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
-    const result = await this.chatArchiveForRuntime(context, parsed.perspective).locateMessagePage({ chatId: parsed.chatId,
+    const result = await this.chatArchiveForRuntime(context, conversationPerspective(parsed)).locateMessagePage({ chatId: parsed.chatId,
       messageId: parsed.messageId, ...(parsed.order ? { order: parsed.order } : {}),
       ...(parsed.pageSize ? { pageSize: parsed.pageSize } : {}) });
     if (!result) throw httpError(404, 'Archived message is unavailable.');
@@ -3417,7 +3394,7 @@ export class OperatorConsoleOperationsService {
   async chatArchivePageLocation(input: unknown) {
     const parsed = chatArchivePageLocationInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
-    return this.chatArchiveForRuntime(context, parsed.perspective).locatePage({
+    return this.chatArchiveForRuntime(context, conversationPerspective(parsed)).locatePage({
       chatId: parsed.chatId,
       page: parsed.page,
       mediaOnly: parsed.section === 'media',
@@ -3437,7 +3414,7 @@ export class OperatorConsoleOperationsService {
     if (!database.ok) {
       throw httpError(503, 'Chat archive storage is unavailable.');
     }
-    const archive = this.chatArchiveForRuntime(context, parsed.perspective);
+    const archive = this.chatArchiveForRuntime(context, conversationPerspective(parsed));
     const page = await archive.listMessagePage({
       bodyPreviewCharacters: 420,
       order: parsed.order ?? 'desc',
@@ -3466,7 +3443,7 @@ export class OperatorConsoleOperationsService {
     if (!database.ok) {
       throw httpError(503, 'Chat archive storage is unavailable.');
     }
-    const message = await this.chatArchiveForRuntime(context, parsed.perspective).getMessageDetail({
+    const message = await this.chatArchiveForRuntime(context, conversationPerspective(parsed)).getMessageDetail({
       chatId: parsed.chatId,
       searchDocumentId: parsed.searchDocumentId
     });
@@ -3480,9 +3457,9 @@ export class OperatorConsoleOperationsService {
     const parsed: ChatArchiveExportInput = chatArchiveExportInputSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     const format = parseArchiveFormat(parsed.format);
-    const exporter = new ChatArchiveExportService(this.chatArchiveForRuntime(context, parsed.perspective), this.chatArchiveAccessForRuntime(context));
+    const exporter = new ChatArchiveExportService(this.chatArchiveForRuntime(context, conversationPerspective(parsed)), this.chatArchiveAccessForRuntime(context));
     const linkedMediaUrlForId = parsed.disposition === 'inline' && format === 'html'
-      ? (mediaId: string) => operatorConsoleArchiveMediaUrl(mediaId, context.runtimeBindingId, parsed.perspective)
+      ? (mediaId: string) => operatorConsoleArchiveMediaUrl(mediaId, context.runtimeBindingId, conversationPerspective(parsed))
       : undefined;
     const document = await exporter.exportChat({
       actorWid: this.operatorConsoleActorWid,
@@ -4801,4 +4778,10 @@ function resolveOperatorConsoleOwner(deps: OperatorConsoleOperationsServiceDeps)
   return topomareUserId
     ? topomareOperatorConsoleOwner(z.string().uuid().parse(topomareUserId))
     : LOCAL_OPERATOR_CONSOLE_OWNER;
+}
+
+// A direct transcript always belongs to the selected account, even for an old deep link
+// or API request that predates the explicit perspective parameter.
+export function conversationPerspective(input: { chatId?: string | undefined; perspective?: 'account' | undefined }) {
+  return input.chatId && !input.chatId.endsWith('@g.us') ? 'account' as const : input.perspective;
 }

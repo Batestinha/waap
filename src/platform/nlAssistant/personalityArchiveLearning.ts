@@ -149,7 +149,8 @@ export class AssistantArchiveLearner {
   private readonly nextSource = new Map<string, number>();
 
   constructor(private readonly db: PrismaClient, private readonly binding: string, private readonly accountId: string,
-    private readonly ownIdentity: () => string | undefined, private readonly semantic?: Pick<AssistantSemanticHumourWorker, 'kick' | 'stop'>) {}
+    private readonly ownIdentity: () => string | undefined, private readonly semantic?: Pick<AssistantSemanticHumourWorker, 'kick' | 'stop'>,
+    private readonly enabled?: (scopeId: string) => Promise<boolean>) {}
 
   start(): void {
     if (this.running) return;
@@ -189,6 +190,7 @@ export class AssistantArchiveLearner {
       const row = await tx.runtimeSetting.findUnique({ where: { id: setting.id }, select: { valueJson: true, updatedAt: true, key: true } });
       const learning = readConversationSetting(row?.valueJson);
       if (!row || !learning || row.key !== conversationSetting(this.accountId, learning.scopeId, identity).key) return false;
+      if (this.enabled && !await this.enabled(learning.scopeId)) return false;
       const key = { botIdentityId: identity, scopeId: learning.scopeId };
       const profile = await tx.assistantScopePersonality.findFirst({
         where: learningVoiceWhere(learning.profileId, key, this.accountId, this.binding),
