@@ -722,6 +722,7 @@ export function createRedisPrivateMessageSafetyStore(redisUrl: string): PrivateM
 }
 
 export interface PrivateMessageSafetyOptions {
+  onFirstContactPause?: ((until: number) => Promise<void>) | undefined;
   accountId: string;
   store: PrivateMessageSafetyStore;
   policy: () => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>;
@@ -834,12 +835,12 @@ export class PrivateMessageSafety {
     if (!lock.active) return;
     const policy = validatePrivateMessageSafetyPolicy({ ...await this.options.policy() });
     const now = this.now();
-    await this.options.store.update(this.options.accountId, (state) => ({
-      state: lock.endsAt !== undefined && lock.endsAt > now
+    await this.options.store.update(this.options.accountId, (state) => {
+      const next = lock.endsAt !== undefined && lock.endsAt > now
         ? { ...state, pauseUntil: Math.max(state.pauseUntil ?? 0, lock.endsAt) }
-        : notePrivateThrottle(state, now, policy),
-      result: undefined
-    }))
+        : notePrivateThrottle(state, now, policy);
+      return { state: next, result: next.pauseUntil };
+    }).then(until => until ? this.options.onFirstContactPause?.(until) : undefined)
       .then(() => this.options.logger?.warn({ endsAt: lock.endsAt }, 'WhatsApp time-locked messages to new people; people who never wrote are paused'))
       .catch((failure: unknown) => this.options.logger?.warn({ error: failure }, 'Could not record a WhatsApp time-lock'));
   }

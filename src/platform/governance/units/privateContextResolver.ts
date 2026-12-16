@@ -1,7 +1,7 @@
 import { EnrollmentStatus, KnownAccessSourceKind, UnitKind, type PrismaClient } from '@prisma/client';
 import type { UnitResolver } from './unitResolver';
 
-type ContextDb = Pick<PrismaClient, 'identityAccessRecord' | 'unitChat' | 'unit' | 'botProfile' | 'privateChatProfile' | 'privateContextChoice' | 'groupRegistry'>;
+type ContextDb = Pick<PrismaClient, 'identityAccessRecord' | 'unitChat' | 'unit' | 'botProfile' | 'privateChatProfile' | 'privateContextChoice' | 'groupRegistry'> & Partial<Pick<PrismaClient, 'bot'>>;
 
 /** Where a private context comes from: a group the person is in, a community they belong to, or the person alone. */
 export type PrivateContextSource = 'GROUP' | 'COMMUNITY' | 'PRIVATE';
@@ -39,7 +39,7 @@ export function directUnitId(identityId: string): string {
 
 /** Resolve the selected bot’s private contexts from memberships and profile choices. */
 export class PrivateContextResolver {
-  private readonly cache = new Map<string, { at: number; contexts: PrivateContext[] }>();
+  private readonly cache = new Map<string, { at: number; version: string; contexts: PrivateContext[] }>();
 
   constructor(
     private readonly db: ContextDb,
@@ -61,10 +61,14 @@ export class PrivateContextResolver {
 
   async contextsFor(identityId: string): Promise<PrivateContext[]> {
 
+    // The console lives in another process. A changed assignment invalidates private access immediately.
+    const owner = await this.db.bot?.findFirst({ where: { account: { runtimeBinding: { id: this.runtimeBindingId } } },
+      select: { id: true, revision: true } });
+    const version = owner ? owner.id + '/' + owner.revision : '';
     const cached = this.cache.get(identityId);
-    if (cached && this.now() - cached.at < CONTEXT_CACHE_MS) return cached.contexts;
+    if (cached && cached.version === version && this.now() - cached.at < CONTEXT_CACHE_MS) return cached.contexts;
     const contexts = await this.compute(identityId);
-    this.cache.set(identityId, { at: this.now(), contexts });
+    this.cache.set(identityId, { at: this.now(), version, contexts });
     return contexts;
   }
 

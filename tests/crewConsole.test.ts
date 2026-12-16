@@ -75,7 +75,6 @@ function fakeDb() {
       { pluginId: 'official.event-manager', botProfile: { name: 'Walking club' } },
       { pluginId: 'official.event-manager', botProfile: { name: 'Group 5' } },
       { pluginId: 'official.onboarding', botProfile: { name: 'Walking club' } }]) },
-    roleAssignment: { findMany: vi.fn(async () => [{ identityId: 'ana', role: { name: 'Coordinator' } }, { identityId: 'rui', role: { name: 'Coordinator' } }]) }
   };
 }
 
@@ -158,7 +157,7 @@ describe('crew chats', () => {
 });
 
 describe('community page', () => {
-  it('shows why each chat belongs, the layout per bot, plugins, members and roles', async () => {
+  it('shows why each chat belongs, the layout per bot, plugins and members without website roles', async () => {
     const result = await unitDetail(fakeDb() as never, { crewId: 'crew-1', unitId: 'u-walk' });
     expect(result.chats.map((chat) => [chat.displayName, chat.origin, chat.former])).toEqual([
       ['Walking club', 'ROOT', false], ['Event 1', 'GOVERNOR_DERIVED', true], ['Group 2', 'GOVERNOR_DERIVED', false],
@@ -169,7 +168,7 @@ describe('community page', () => {
     expect(result.layout.giz!.map((entry) => [entry.name, entry.chats])).toEqual([['Group 5 · quiet', ['Group 5']], ['Walking club', ['Walking club']]]);
     expect(result.plugins).toEqual([
       { pluginId: 'official.event-manager', profiles: ['Group 5', 'Walking club'] }, { pluginId: 'official.onboarding', profiles: ['Walking club'] }]);
-    expect(result.roles).toEqual([{ role: 'Coordinator', people: 2 }]);
+    expect(result).not.toHaveProperty('roles');
   });
 });
 

@@ -106,11 +106,14 @@ operations only, and on 12-08 an account was rate-limited again right after it. 
 the stop doesn't hold: it asks nothing of anyone and receives, and holding it would leave the account deaf.
 It keeps its own pace. The 6-hour pause for new people after a private-message rate limit stays as well.
 
-**WhatsApp's time-lock.** When WhatsApp refuses a send with 463 (the account messaged too many people who never
-wrote), the daemon reports it as `reachout_timelock` and the message counts as not sent. People who never wrote then
-wait: until the end WhatsApp gives in its time-lock notice (`NotifyAccountReachoutTimelock`, which the daemon passes
-on), or like a rate limit (6 hours, doubling) when it gives none. A notice that the lock is over changes nothing, and
-the pause runs out on its own. People who wrote are not held.
+**WhatsApp restrictions.** A send rejected with 463 counts as unsent. On its own it starts the local
+first-contact pause (six hours by default, doubling). This pause includes login codes. It does not establish
+a ban, the end of a WhatsApp restriction, or whether the bot can reply. A scoped reach-out notice may give
+an end time. A confirmed linked-device restriction or ban pauses automation for that account, including
+messages to existing contacts. Admission for archiving remains separate. WAAP records the source, scope,
+observation and optional end time. A newer clearance or reported expiry allows eligible work only with
+a ready session. Independent pacing holds remain in effect. The primary phone may still be able to reply
+during a companion restriction. See [WhatsApp's guidance](https://faq.whatsapp.com/717472490411581).
 
 **"Typing…" before sends (12-09).** Before a text or media message, the bot shows "typing…" ("recording…" for a
 voice note) for about as long as a quick typist would take: 30 ms a character, between 1 and 4 seconds, give or take

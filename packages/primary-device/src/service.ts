@@ -312,6 +312,15 @@ export class PrimaryDeviceService {
           this.inventory.recordApp(where, { kind: 'accounts', accounts });
         } catch (error) {
           const reason = error instanceof JourneyError ? error.reason : 'ui';
+          // Verification is operator initiated. Only an unambiguous app can identify the subject.
+          const occupants = this.inventory.list().filter(s => s.androidUser === where.androidUser && s.app === where.app &&
+            s.number && (s.state === 'registered' || s.state === 'banned'));
+          const notice = error instanceof JourneyError ? error.restriction : undefined;
+          if (occupants.length === 1 && (notice || reason === 'banned')) {
+            const observedAt = Date.now();
+            this.inventory.update(occupants[0]!.key, { notice: { kind: notice?.type ?? 'ban', active: notice?.active ?? true,
+              observedAt, ...(notice?.remainingSeconds ? { endsAt: observedAt + notice.remainingSeconds * 1000 } : {}) } });
+          }
           if (reason === 'not-registered') this.inventory.recordApp(where, { kind: 'fresh' });
           else if (reason === 'banned' || reason === 'logged-out') this.inventory.recordApp(where, { kind: 'state', state: reason });
           else if (reason === 'account-logged-out') {

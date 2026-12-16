@@ -180,15 +180,13 @@ describe('CrewRegistry', () => {
     db.runtimeBinding.findMany.mockImplementation((async () => [MAG, GIZ, TB1].map((id) => ({ id, whatsAppAccountId: `acct-${id}`, displayName: id,
       desiredRunning: id !== TB1, lastReadyAt: null, account: { displayName: id.toUpperCase(), phoneNumber: null },
       whatsAppSession: { state: id === MAG ? 'DISCONNECTED' : 'READY' },
-      config: { configJson: id === GIZ
-        ? { ACCOUNT_RUNTIME_HOST_PORT: '3220', TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '/run/secrets/mfa-bearer' }
-        : { ACCOUNT_RUNTIME_HOST_PORT: '3220', TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '' } } }))) as never);
+    }))) as never);
     const overview = await crews.overview();
     const crew = overview.crews[0]!;
     expect(crew.communities).toEqual([{ id: 's1', name: 'Topo & Maré', kind: 'GROUP_BUNDLE' }]);
-    expect(crew.employer).toMatchObject({ id: GIZ, linked: true, sendsLoginCodes: true });
+    expect(crew.employer).toMatchObject({ id: GIZ, linked: true });
     expect(crew.activity).toMatchObject({ expiredToGroup: 4, workers: [{ bindingId: TB1, sent: 3, waiting: 1, backWithEmployer: 2 }] });
-    expect(crew.workers[0]).toMatchObject({ bindingId: TB1, ownsCommunities: 0, binding: { linked: true, sendsLoginCodes: false } });
+    expect(crew.workers[0]).toMatchObject({ bindingId: TB1, ownsCommunities: 0, binding: { linked: true } });
     expect(overview.available.map((binding) => [binding.id, binding.linked])).toEqual([[MAG, false]]);
   });
 

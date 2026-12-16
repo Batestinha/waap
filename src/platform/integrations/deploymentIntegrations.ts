@@ -13,8 +13,6 @@ import {
  */
 /** Platform roles a bot holds for the deployment, from its runtime settings (see topomareDeployment/hostRoles.ts). */
 export interface DeploymentBindingRoles {
-  /** The bot sends the deployment's sign-in codes. */
-  sendsLoginCodes: boolean;
   /** The bot sends sign-in codes or provisions registrations for the deployment. */
   registrationSender: boolean;
   /** Scopes the bot's members' archive website (the deployment's) serves. */

@@ -1,3 +1,4 @@
+import { ConversationRule } from '../runtime/CrewRuleEditor';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { App, Button, Input, Modal, Select, Space, Switch, Tag, Typography } from '@m3/ui';
@@ -5,9 +6,9 @@ import { api, errorMessage } from '../../api/client';
 
 /**
  * Bot Profiles v2 (user 12-09): a group is managed per crew. Every bot of the selected bot's crew, the profile it uses
- * in this group (its own choice; the crew's starting default is only where it started), and whether it acts here.
+ * in this group (inherited or individually chosen), and whether it acts here.
  */
-type Bot = { bindingId: string; name: string; standing: 'employer' | 'worker' | 'solo'; enrollmentStatus: string | null; standsAside: boolean;
+type Bot = { bindingId: string; name: string; standing: 'employer' | 'worker' | 'solo'; inheritedCrewId?: string | null; enrollmentStatus: string | null; standsAside: boolean;
   profile: { id: string; name: string; direct: boolean; derived: boolean } | null; acts: boolean; enabledPluginIds: string[] };
 type Overview = { chatId: string; crewId: string | null; unit: { id: string; kind: string; name: string; origin: string } | null;
   assignments: Array<{ id: string; profileId: string; name: string; routeKind: string; routeId: string; revision: number }>;
@@ -59,6 +60,7 @@ export function CrewChatBots(props: {
     standsAside ? `${bot.name} no longer acts here.` : `${bot.name} acts here again.`);
 
   return <Space direction="vertical" size="small" className="full-width crew-chat-bots">
+    {overview.crewId && <ConversationRule crewId={overview.crewId} surface="chat" targetId={props.chatId} onChange={() => { void load(); props.onChanged(); }} />}
     <Typography.Text strong>{overview.crewId ? 'Crew bots in this group' : 'This bot in this group'}</Typography.Text>
 
     {overview.unit ? <Typography.Text type="secondary">
@@ -85,6 +87,7 @@ export function CrewChatBots(props: {
             <Space wrap size={4}>
               {bot.profile && <Button size="small" type="link" onClick={() => { setCopyBot(bot); setCopyName(''); }}>Copy and assign</Button>}
               {bot.profile?.derived && !bot.profile.direct ? <Tag color="purple">Follows the community</Tag> : null}
+              {bot.inheritedCrewId ? <Tag>Inherited from crew</Tag> : bot.profile?.direct ? <Tag>Individual override</Tag> : null}
               {bot.profile?.direct ? <Typography.Link onClick={() => void choose(bot, null)}>Clear direct choice</Typography.Link> : null}
               {bot.enrollmentStatus !== 'ENROLLED' ? <Typography.Text type="secondary">Not managed yet</Typography.Text>
                 : !bot.profile ? <Typography.Text type="secondary">No profile: no plugins run here</Typography.Text> : null}

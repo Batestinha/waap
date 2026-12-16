@@ -53,6 +53,8 @@ export async function ensureWhatsAppAccount(
   if (!accounts?.upsert) {
     return;
   }
+  if ((await accounts.findUnique?.({ where: { id: accountId }, select: { retiredAt: true } }))?.retiredAt)
+    throw new Error('This sender has been retired.');
   await accounts.upsert({
     where: { id: accountId },
     create: { id: accountId },

@@ -1,12 +1,14 @@
+import { BotDetails, availability } from './BotDirectoryPage';
+import { CrewRuleEditor, option, postBot, surfaceNames, useBotLibrary, type JoinPreview } from './CrewRuleEditor';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageSearch } from '../../components/PageSearch';
 import { departureImpact, rosterIds } from '../../components/reviewState';
 import { useRef, useState } from 'react';
-import { Alert, App, Button, Empty, Form, Input, Modal, Select, Space, Spin } from '@m3/ui';
+import { Alert, App, Button, Empty, Form, Input, Modal, Popconfirm, Select, Space, Spin } from '@m3/ui';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Users } from 'lucide-react';
+import { Plus, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
-import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
+import { useDirectoryRead } from '../../app/hooks';
 import { ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AccountAvatar } from '../../components/AccountAvatar';
 import { EntityRow, RowIcon, Section } from '../../components/modern';
@@ -16,13 +18,12 @@ import { CrewChatsPage } from '../crew/CrewChatsPage';
 import { pagePath, runAction } from '../crew/crewModel';
 
 type Binding = { id: string; displayName: string | null; desiredRunning?: boolean; linked?: boolean;
-  account?: { displayName: string | null; phoneNumber: string | null } | null };
+  account?: { bot?: { id: string; name: string } | null; displayName: string | null; phoneNumber: string | null } | null };
 type Crew = { id: string; employerBindingId: string; employer: Binding | null;
   workers: Array<{ bindingId: string; binding: Binding | null; readiness: { groups: { gaps: CoverageGap[] } } }> };
 type Overview = { crews: Crew[]; available: Binding[] };
-type Profile = { id: string; name: string; kind: string };
 
-const nameOf = (binding: Binding) => binding.account?.displayName ?? binding.displayName ?? binding.id;
+const nameOf = (binding: Binding) => binding.account?.bot?.name ?? binding.account?.displayName ?? binding.displayName ?? binding.id;
 const members = (crew: Crew) => [crew.employer, ...crew.workers.map(row => row.binding)].filter((row): row is Binding => Boolean(row));
 const needsAttention = (binding: Binding) => !binding.desiredRunning ? 'Stopped' : !binding.linked ? 'Link required' : null;
 
@@ -40,26 +41,66 @@ function CrewRoster(props: RoutedPageProps) {
   const [adding, setAdding] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
-  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
-  const profiles = useOptionalPageData<Profile[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null,
-    props.refreshKey, props.onAuthLost);
+  const directory = useBotLibrary(props.refreshKey);
+  const [join, setJoin] = useState<JoinPreview>();
+  const [draft, setDraft] = useState('');
+  const [accountId, setAccount] = useState('');
+  const [create, setCreate] = useState<'bot' | 'crew'>();
+  const reload = () => { directory.reload(); load(); void props.runtimeContext.reload(); };
   const change = async (id: string, body: Record<string, unknown>) => {
     setBusy(true);
-    try { await runAction(id, body); setAdding(''); load(); await props.runtimeContext.reload(); }
+    try { await runAction(id, body); setAdding(''); setJoin(undefined); setCreate(undefined); reload(); }
     catch (failure) { message.error(errorMessage(failure)); }
     finally { setBusy(false); }
   };
   if (error) return <Alert type="error" message={error} action={<Button onClick={() => void load()}>Retry</Button>} />;
-  if (!overview) return <Spin />;
-  const select = (crewId?: string) => { setAdding(''); setParams(crewId ? { crewId } : {}); };
+  if (directory.error) return <Alert type="error" message={directory.error} action={<Button onClick={directory.reload}>Retry</Button>} />;
+  if (!overview || !directory.data) return <Spin />;
+  const data = directory.data;
+  const accountsPath = pagePath(props, 'whatsapp-accounts-providers', '/platform/accounts');
+  const accountFor = (bot: DirectoryBot) => data.accounts.find(a => a.id === bot.whatsAppAccountId);
+  type DirectoryBot = typeof data.bots[number];
+  const botFor = (binding: Binding) => data.bots.find(b => b.id === binding.account?.bot?.id || accountFor(b)?.bindingId === binding.id);
+  const select = (crewId?: string) => { setAdding(''); setJoin(undefined); setParams(crewId ? { crewId } : {}); };
   const crewId = params.get('crewId');
   const crew = overview.crews.find(row => row.id === crewId);
   const solo = overview.available.find(row => row.id === crewId);
-  const options = overview.available.map(binding => ({ value: binding.id, label: nameOf(binding) }));
+  const bot = data.bots.find(b => b.id === params.get('botId') ||
+    (!crewId && !params.has('botId') && accountFor(b)?.bindingId && accountFor(b)?.bindingId === params.get('runtimeBindingId')));
+  const options = overview.available.filter(botFor).map(binding => ({ value: binding.id, label: nameOf(binding) }));
   const picker = <Select<string> {...(adding ? { value: adding } : {})} aria-label="Available bot" placeholder="Choose a bot" options={options}
-    showSearch optionFilterProp="label" onChange={setAdding} style={{ minWidth: 180 }} />;
+    disabled={busy} showSearch optionFilterProp="label" onChange={id => { setAdding(id); setJoin(undefined); }} style={{ minWidth: 180 }} />;
+  const previewJoin = async () => {
+    setBusy(true);
+    try { setJoin(await postBot<JoinPreview>({ action: 'joinPreview', bindingId: adding, crewId })); }
+    catch (e) { message.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  const createBot = async () => {
+    setBusy(true);
+    try {
+      const result = await postBot<{ id: string }>({ action: 'create', name: draft, accountId });
+      setDraft(''); setAccount(''); setCreate(undefined); reload(); setParams({ botId: result.id });
+    } catch (e) { message.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  };
   const remove = (binding: Binding) => { if (crew) setRemoval({ crew, binding }); };
   const profilesPath = pagePath(props, 'scopes', '/settings/bot-profiles');
+  if (bot) {
+    const bindingId = accountFor(bot)?.bindingId;
+    const membership = overview.crews.find(row => members(row).some(b => b.id === bindingId));
+    const tab = params.get('tab') ?? 'overview';
+    return <Space direction="vertical" className="full-width">
+      <Space wrap><Button onClick={() => select()}>Roster</Button>
+        {membership && <Button onClick={() => select(membership.id)}>Manage crew</Button>}</Space>
+      {bindingId && <PageViewSelector label="Bot view" value={tab} options={[
+        { value: 'overview', label: bot.name }, { value: 'chats', label: 'Chats' }, { value: 'people', label: 'People' }
+      ]} onChange={next => setParams({ botId: bot.id, tab: next })} />}
+      {bindingId && (tab === 'chats' || tab === 'people')
+        ? <CrewChatsPage {...props} crewBindingId={bindingId} peopleOnly={tab === 'people'} />
+        : <BotDetails key={bot.id} bot={bot} data={data} profilesPath={profilesPath} accountPath={accountsPath} onChanged={reload} />}
+    </Space>;
+  }
   if (crew || solo) {
     const roster = crew ? members(crew) : [solo!];
     const bindingId = roster[0]?.id;
@@ -72,12 +113,27 @@ function CrewRoster(props: RoutedPageProps) {
                 needsAttention(binding)
               ].filter(Boolean).join(' · ')}
               tone={needsAttention(binding) ? 'warning' : undefined}
-              to={withQueryParams(pagePath(props, 'whatsapp-accounts-providers', '/platform/accounts'), { runtimeBindingId: binding.id, tab: 'linked' })}
+              onClick={() => { const selected = botFor(binding); if (selected) setParams({ botId: selected.id }); }}
               trailing={crew ? <Button danger type="text" aria-label={`Remove ${nameOf(binding)}`} onClick={() => remove(binding)}>Remove</Button> : undefined} />)}</div>
             {crew && options.length ? <Space wrap>{picker}<Button loading={busy} disabled={!adding}
-              onClick={() => void change('crew.worker.add', { crewId, workerBindingId: adding })}>Add member</Button></Space> : null}
+              onClick={previewJoin}>Review membership</Button></Space> : null}
+            {crew && join && <Section title="Joining this crew" description="Individual choices and exclusions stay in place.">
+              {join.impact.map((row, i) => <div key={i}>
+                {row.label || row.targetId || surfaceNames[row.surface as keyof typeof surfaceNames]} · {row.status} · {join.rules[i]?.profileIds.map(id => data.profiles.find(p => p.id === id)?.name).join(', ')}
+              </div>)}
+              <Button loading={busy} onClick={() => void change('crew.worker.add', { crewId, workerBindingId: adding, expected: join.revision })}>Add member</Button>
+            </Section>}
+            {crew && crew.workers.map(w => w.binding && <Popconfirm key={w.bindingId}
+              title={'Make ' + nameOf(w.binding) + ' the employer?'}
+              onConfirm={() => change('crew.employer.swap', { crewId, workerBindingId: w.bindingId, reason: 'Operator handover from roster', confirm: true })}>
+              <Button disabled={busy}>Hand over to {nameOf(w.binding)}</Button>
+            </Popconfirm>)}
             {solo ? <Button loading={busy} onClick={() => void change('crew.create', { employerBindingId: solo.id }).then(() => select())}>Create crew with this bot</Button> : null}
           </Section> },
+          ...(crew ? [{ value: 'assignments', label: 'Assignments', children: <div className="m-sections">
+            {(Object.keys(surfaceNames) as (keyof typeof surfaceNames)[]).map(surface =>
+              <CrewRuleEditor key={surface} data={data} crewId={crew.id} surface={surface} onChange={reload} />)}
+          </div> }] : []),
           { value: 'coverage', label: 'Coverage', children: <CrewCoverage crewId={crewId!} refreshKey={props.refreshKey}
             gaps={Object.fromEntries((crew?.workers ?? []).map(member => [member.bindingId, member.readiness.groups.gaps]))}
             onOpen={chatId => setParams({ crewId: crewId!, tab: 'chats', chatId })} /> },
@@ -90,42 +146,67 @@ function CrewRoster(props: RoutedPageProps) {
     ];
     const active = panels.find(item => item.value === params.get('tab')) ?? panels[0];
     return <Space direction="vertical" className="full-width">
+      <Button onClick={() => select()}>Roster</Button>
       {removal && removal.crew.id === crewId && <RemoveMember {...removal}
+        hasRules={data.rules.some(r => r.crewId === crewId)}
         onCancel={() => setRemoval(null)}
-        onRemoved={() => { setRemoval(null); load(); void props.runtimeContext.reload(); }} />}
+        onRemoved={() => { setRemoval(null); reload(); }} />}
       {active && <PageViewSelector label="Crew view" value={active.value}
         onChange={tab => setParams({ crewId: crewId!, tab })} options={panels} />}
       {active?.children}
     </Space>;
   }
-  const rows = (profiles.data ?? []).filter(row => row.kind !== 'GLOBAL' && row.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
-  return <div className="bot-roster-workspace">
-    <div className="m-sections">
-      {overview.crews.length ? <Section title="Crews" flush><div className="m-list roster-identities">
-        {overview.crews.map(row => <EntityRow key={row.id} leading={<RowIcon><Users size={18} aria-hidden="true" /></RowIcon>}
-          title={members(row).map(nameOf).sort().join(' + ')}
-          subtitle={row.employer ? `Led by ${nameOf(row.employer)}` : undefined} onClick={() => select(row.id)} />)}
-      </div></Section> : null}
-      {overview.available.length ? <Section title="Solo bots" flush><div className="m-list roster-identities">
-        {overview.available.map(binding => <EntityRow key={binding.id} title={nameOf(binding)}
-          leading={<AccountAvatar name={nameOf(binding)} size={36} />}
-          subtitle={needsAttention(binding) ?? undefined}
-          tone={needsAttention(binding) ? 'warning' : undefined} onClick={() => select(binding.id)} />)}
-      </div></Section> : null}
-      {!overview.crews.length && !overview.available.length ? <Empty description="Connect an account to add a bot." /> : null}
-    </div>
-    <Section title="Bot Profiles" flush actions={<Link to={profilesPath}>Manage profiles</Link>}>
-      <PageSearch query={search} onQuery={setSearch} label="Find a Bot Profile" />
-      {rows.length ? <div className="m-list roster-identities">
-        {rows.map(profile => <EntityRow key={profile.id} title={profile.name}
-          to={withQueryParams(profilesPath, { scopeId: profile.id, runtimeBindingId })} />)}
-      </div> : null}
-      {profiles.error ? <Alert type="error" message={profiles.error} /> : profiles.data && !rows.length ? <Empty description="No matching profiles" /> : null}
-    </Section>
+  const needle = search.toLocaleLowerCase().trim();
+  const matches = (bot: DirectoryBot) => [bot.name, bot.id, bot.whatsAppAccountId, accountFor(bot)?.name, accountFor(bot)?.bindingId]
+    .some(field => field?.toLocaleLowerCase().includes(needle));
+  const rosterRow = (bot: DirectoryBot) => {
+    const account = accountFor(bot);
+    return <EntityRow key={bot.id} title={bot.name} leading={<AccountAvatar name={bot.name} src={bot.avatar} size={38} />}
+      subtitle={[availability(account), account?.name !== bot.name ? account?.name : '',
+        account?.chats ? account.chats + (account.chats === 1 ? ' group' : ' groups') : '',
+        account?.privateAssignments ? account.privateAssignments + ' private assignments' : '', bot.routes.length ? bot.routes.map(r =>
+        surfaceNames[r.surface as keyof typeof surfaceNames]).join(', ') : ''].filter(Boolean).join(' · ')}
+      onClick={() => setParams({ botId: bot.id })} />;
+  };
+  const grouped = new Set(overview.crews.flatMap(crew => members(crew).map(b => botFor(b)?.id)));
+  const independent = data.bots.filter(bot => !grouped.has(bot.id) && matches(bot));
+  return <div className="m-page">
+    <Space wrap>
+      <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreate('bot')}>Create bot</Button>
+      <Button icon={<Plus size={16} />} disabled={!options.length} onClick={() => { setAdding(''); setCreate('crew'); }}>Create crew</Button>
+      <Link to={profilesPath}>Profiles</Link>
+    </Space>
+    <PageSearch query={search} onQuery={setSearch} label="Find a bot or account" />
+    {data.pendingVoices > 0 && <Alert type="info" message={data.pendingVoices + ' legacy voices await migration review.'} />}
+    {create && <Modal open onCancel={() => setCreate(undefined)} title={create === 'bot' ? 'Create bot' : 'Create crew'}
+      okText="Create" confirmLoading={busy} okButtonProps={{ disabled: create === 'bot' ? !draft.trim() || !accountId : !adding }}
+      onOk={() => create === 'bot' ? createBot() : change('crew.create', { employerBindingId: adding })}>
+      {create === 'bot' ? <Space direction="vertical" className="full-width">
+        <Input aria-label="Bot name" placeholder="Bot name" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} />
+        <Select className="full-width" aria-label="Linked account" placeholder="Choose a stopped, linked account" showSearch optionFilterProp="label"
+          value={accountId || undefined} options={data.accounts.filter(a => a.ready).map(option)} onChange={setAccount} />
+        <Link to={accountsPath}>Manage available accounts</Link>
+      </Space> : <Space direction="vertical">Choose the bot that will lead the crew.{picker}</Space>}
+    </Modal>}
+    {overview.crews.map(crew => {
+      const bots = members(crew).flatMap(binding => botFor(binding) ?? []);
+      if (needle && !bots.some(matches)) return null;
+      return <Section key={crew.id} title="Crew" flush>
+        <div className="m-list roster-identities">
+          <EntityRow title={bots.map(b => b.name).join(' + ') || 'Review crew'} leading={<RowIcon><Users size={18} /></RowIcon>}
+            subtitle="Members, assignments, coverage and handover" onClick={() => select(crew.id)} />
+          {bots.map(rosterRow)}
+        </div>
+      </Section>;
+    })}
+    {!!independent.length && <Section title="Independent bots" flush><div className="m-list roster-identities">
+      {independent.map(rosterRow)}
+    </div></Section>}
+    {!data.bots.some(matches) && <Empty description={needle ? 'No matching bots' : 'Create a bot using a linked account.'} />}
   </div>;
 }
 
-function RemoveMember(props: { crew: Crew; binding: Binding; onCancel: () => void; onRemoved: () => void }) {
+function RemoveMember(props: { hasRules: boolean; crew: Crew; binding: Binding; onCancel: () => void; onRemoved: () => void }) {
   const [crew, setCrew] = useState(props.crew);
   const [form] = Form.useForm<{ reason: string }>();
   const input = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
@@ -161,6 +242,7 @@ function RemoveMember(props: { crew: Crew; binding: Binding; onCancel: () => voi
   return <Modal open title={`Remove ${nameOf(props.binding)} from this crew?`}
     okText={impact?.action ?? 'Remove'} okButtonProps={{ danger: true, disabled: !impact }}
     confirmLoading={busy} onOk={form.submit} onCancel={() => { if (!busy) props.onCancel(); }}>
+    {props.hasRules && <p>This bot will lose any assignments it inherits from this crew. Individual choices and exclusions stay in place.</p>}
     <p>{impact?.detail ?? 'This bot has already left the crew.'}</p>
     {error && <Alert type="warning" message={error} showIcon />}
     <Form form={form} layout="vertical" disabled={busy} onFinish={submit} onFinishFailed={() => input.current?.focus()}>

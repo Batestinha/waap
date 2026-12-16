@@ -169,7 +169,11 @@ describe('WhatsmeowRpcAdapter', () => {
     const handle = (adapter as unknown as { handleEvent(event: unknown): Promise<unknown> }).handleEvent.bind(adapter);
     await handle({ type: 'reachout_timelock', at: '2026-12-09T19:00:00Z', reachoutTimelock: { active: true, endsAt: '2026-12-10T06:00:00Z' } });
     await handle({ type: 'reachout_timelock', at: '2026-12-09T19:00:00Z', reachoutTimelock: { active: false } });
-    expect(locks).toEqual([{ active: true, endsAt: Date.parse('2026-12-10T06:00:00Z') }, { active: false }]);
+    await handle({ type: 'reachout_timelock', reachoutTimelock: { active: true, enforcementType: 'RESTRICT_ALL_COMPANIONS' } });
+    await handle({ type: 'temporary_ban', reachoutTimelock: { active: true, enforcementType: 'TEMPORARY_BAN' } });
+    await handle({ type: 'reachout_timelock', reachoutTimelock: { active: 'false' } });
+    expect(locks).toEqual([{ active: true, endsAt: Date.parse('2026-12-10T06:00:00Z') }, { active: false },
+      { active: true, enforcementType: 'RESTRICT_ALL_COMPANIONS' }, { active: true, temporary: true, enforcementType: 'TEMPORARY_BAN' }]);
   });
 
   it('bounds whatsmeow health requests to two seconds', async () => {

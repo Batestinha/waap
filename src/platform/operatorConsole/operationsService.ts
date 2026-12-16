@@ -2191,7 +2191,12 @@ export class OperatorConsoleOperationsService {
         }, { actorIdentityId: await this.ensureOperatorConsoleActorIdentityId(), actorWid: this.operatorConsoleActorWid });
       }
       case 'chat.crew.stand-aside':
-        return setChatStandsAside(this.db, { ...actionSchemas.crewChatStandAside.parse(body), actor: this.crewActor });
+        return this.db.$transaction(async tx => {
+          const input = actionSchemas.crewChatStandAside.parse(body);
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('runtime.crews.v1'))`;
+          await tx.bot.updateMany({ where: { account: { runtimeBinding: { id: input.bindingId } } }, data: { revision: { increment: 1 } } });
+          return setChatStandsAside(tx, { ...input, actor: this.crewActor });
+        });
       case 'crew.units':
         return crewUnits(this.db, actionSchemas.crewUnits.parse(body));
       case 'crew.chats':

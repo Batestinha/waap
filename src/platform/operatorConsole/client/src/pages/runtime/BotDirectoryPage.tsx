@@ -1,60 +1,73 @@
-import { useEffect, useState } from 'react';
-import { Alert, Button, Input, Popconfirm, Select, Skeleton, Space, Switch } from '@m3/ui';
-import { api, errorMessage } from '../../api/client';
+import { useState } from 'react';
+import { Alert, Button, Input, Popconfirm, Select, Space, Switch } from '@m3/ui';
+import { Link } from 'react-router-dom';
+import { Play, Square } from 'lucide-react';
+import { api, errorMessage, withQueryParams } from '../../api/client';
 import { Section, SettingRow } from '../../components/modern';
-import type { BotDirectory } from '../../../../botDirectory';
+import { option, postBot, surfaceNames, type Account, type Directory } from './CrewRuleEditor';
 
-type Directory = Awaited<ReturnType<BotDirectory['read']>>;
-const labels = { bot: 'Bot-wide tasks', self: 'Message yourself', public_pm: 'Public private messages' };
-const path = '/api/v1/bots';
-const option = (item: { id: string; name: string }) => ({ label: item.name, value: item.id });
+export function activeNotices(account?: Account) {
+  return account?.restrictions.filter(r => r.active && (!r.endsAt || +new Date(r.endsAt) > Date.now())) ?? [];
+}
 
-export function BotDirectoryPage() {
-  const [data, setData] = useState<Directory>();
-  const [selected, select] = useState('');
-  const [draft, setDraft] = useState('');
-  const [profile, setProfile] = useState('');
-  const [copyFrom, setCopyFrom] = useState('');
+export function noticeText(row: Account['restrictions'][number]) {
+  const title = ({ linked: 'WhatsApp restricted · automation paused', warning: 'WhatsApp warning',
+    ban: 'Banned · check review options in WhatsApp', temporary: 'Temporarily banned',
+    reachout: 'WhatsApp outreach restriction', 'first-contact': 'WAAP first-contact pause', cooldown: 'WAAP cooldown' } as Record<string, string>)[row.kind];
+  const minutes = row.endsAt ? Math.max(0, Math.ceil((+new Date(row.endsAt) - Date.now()) / 60000)) : 0;
+  const remaining = minutes ? [Math.floor(minutes / 60) ? Math.floor(minutes / 60) + 'h' : '', minutes % 60 + 'm remaining']
+    .filter(Boolean).join(' ') : '';
+  return [title, remaining].filter(Boolean).join(' · ');
+}
+
+export function availability(account?: Account) {
+  const connection = !account ? 'Account unavailable' : !account.running ? 'Stopped' :
+    account.state === 'READY' ? 'Running' : account.state === 'STARTING' ? 'Starting' : 'Disconnected';
+  const notices = activeNotices(account);
+  const paused = notices.some(r => ['linked', 'temporary', 'ban'].includes(r.kind));
+  return [paused && connection === 'Running' ? 'Connected' : connection, ...notices.map(noticeText)].join(' · ');
+}
+
+export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: {
+  data: Directory; bot: Directory['bots'][number]; onChanged: () => void; profilesPath: string; accountPath: string
+}) {
   const [replacement, setReplacement] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    void api<Directory>(path, { signal: controller.signal }).then(setData)
-      .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)); });
-    return () => controller.abort();
-  }, []);
+  const account = data.accounts.find(a => a.id === bot.whatsAppAccountId);
+  const target = data.accounts.find(a => a.id === replacement && a.ready);
   async function change(bodyJson: Record<string, unknown>) {
     setError(''); setNotice(''); setBusy(true);
     try {
-      const result = await api<{ id?: string; reply?: string }>(path, { method: 'POST', bodyJson });
-      const updated = await api<Directory>(path);
-      setData(updated);
-      if (bodyJson.action === 'create' && result.id) { select(result.id); setDraft(''); setReplacement(''); }
-      if (bodyJson.action === 'profile') { setProfile(''); setCopyFrom(''); }
+      const result = await postBot<{ reply?: string }>(bodyJson);
       if (bodyJson.action === 'account') setReplacement('');
       setNotice(result.reply || (bodyJson.action === 'run' ? 'Task completed' : 'Saved'));
+      onChanged();
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
   }
-  if (!data) return error ? <Alert type="error" message={error} /> : <Skeleton active />;
-  const bot = data.bots.find(b => b.id === selected) ?? data.bots[0];
-  const account = data.accounts.find(a => a.id === bot?.whatsAppAccountId);
-  const target = data.accounts.find(a => a.id === replacement);
-  const edit = { action: 'edit', botId: bot?.id, revision: bot?.revision, name: bot?.name };
+  async function lifecycle() {
+    if (!account?.envFile) return;
+    setBusy(true); setError('');
+    try {
+      await api('/api/v1/runtimes/' + encodeURIComponent(account.envFile) + (account.running ? '/stop' : '/start'),
+        { method: 'POST', bodyJson: {} });
+      onChanged();
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  }
+  const edit = { action: 'edit', botId: bot.id, revision: bot.revision, name: bot.name };
   return <div className="m-page">
     {error && <Alert type="error" message={error} />}
     {notice && <span role="status">{notice}</span>}
-    {data.pendingVoices > 0 && <Alert type="info" message={data.pendingVoices + ' legacy voices are held for migration review.'} />}
-    <Section title="Bots" description="A bot keeps its settings when its number changes. You can start without WhatsApp.">
-      <SettingRow label="New bot"><Space.Compact className="full-width"><Input aria-label="New bot name" maxLength={100} value={draft}
-        onChange={event => setDraft(event.target.value)} />
-        <Button disabled={busy || !draft.trim()} onClick={() => change({ action: 'create', name: draft })}>Create bot</Button>
-      </Space.Compact></SettingRow>
-      {bot && <>
-        <SettingRow label="Bot"><Select aria-label="Bot" showSearch optionFilterProp="label" className="full-width" disabled={busy}
-          value={bot.id} options={data.bots.map(option)} onChange={id => { select(id); setReplacement(''); }} /></SettingRow>
+    <Section title={bot.name} description={availability(account)}>
+      <Space wrap>
+        <Link to={withQueryParams(accountPath, { account: bot.whatsAppAccountId, runtimeBindingId: account?.bindingId, tab: 'overview' })}>Accounts &amp; Devices</Link>
+        {account?.envFile && <Popconfirm title={(account.running ? 'Stop ' : 'Start ') + bot.name + '?'} onConfirm={lifecycle}>
+          <Button disabled={busy} icon={account.running ? <Square size={15} /> : <Play size={15} />}>{account.running ? 'Stop' : 'Start'}</Button>
+        </Popconfirm>}
+      </Space>
         <SettingRow label="Name"><Input key={bot.id + bot.name} aria-label="Name" defaultValue={bot.name} maxLength={100}
           onBlur={event => { if (event.target.value.trim() !== bot.name) void change({ ...edit, name: event.target.value }); }} /></SettingRow>
         <SettingRow label="Picture" help="JPEG, PNG or WebP up to 375 KB">
@@ -70,53 +83,44 @@ export function BotDirectoryPage() {
               reader.readAsDataURL(file);
             }} />
         </SettingRow>
-        <SettingRow label={account?.name ?? 'No WhatsApp account'} help="Stop both senders first. Review the name and picture in WhatsApp and apply any differences there.">
+        <SettingRow label={account?.name ?? 'Account unavailable'} help="Stop both senders and transfer any managed communities first. Check the name and picture in WhatsApp after replacement.">
           <Select aria-label="Replacement account" placeholder="Choose a linked account" className="full-width" showSearch optionFilterProp="label"
             value={replacement || undefined} onChange={setReplacement} disabled={busy}
             options={data.accounts.filter(a => a.ready && !data.bots.some(b => b.whatsAppAccountId === a.id)).map(option)} />
           {target && <Popconfirm title={'Use ' + target.name + ' for ' + bot.name + '?'}
+            description="The previous account will be retired. Restore it in Accounts & Devices to use it again. Crew rules will apply to eligible chats on the new account."
             onConfirm={() => change({ action: 'account', botId: bot.id, revision: bot.revision, accountId: target.id, confirm: true })}>
-            <Button disabled={busy}>Link account</Button>
+            <Button disabled={busy}>Replace account</Button>
           </Popconfirm>}
         </SettingRow>
-      </>}
     </Section>
-    <Section title="Profiles" description="Shared changes apply everywhere. Copy a profile to make independent changes.">
-      <SettingRow label="New profile">
-        <Select aria-label="Copy from" className="full-width" showSearch optionFilterProp="label" value={copyFrom} onChange={setCopyFrom}
-          options={[{ value: '', label: 'Start empty' }, ...data.profiles.map(option)]} />
-        <Space.Compact className="full-width"><Input aria-label="New profile name" maxLength={100} value={profile} onChange={e => setProfile(e.target.value)} />
-          <Button disabled={busy || !profile.trim()} onClick={() => change({ action: 'profile', name: profile, ...(copyFrom && { copyFrom }) })}>
-            {copyFrom ? 'Copy' : 'Create'}
-          </Button></Space.Compact>
-      </SettingRow>
-      {bot && Object.entries(labels).map(([surface, label]) => {
+      {Object.entries(surfaceNames).map(([surface, label]) => {
         const route = bot.routes.find(r => r.surface === surface);
         const use = data.profiles.find(p => p.id === route?.profileId);
         const assign = (profileId: string | null, ordinarySelfPlugins: string[] = []) =>
           change({ action: 'route', botId: bot.id, profileId, surface, ordinarySelfPlugins });
         return <Section key={surface} title={label} description={surface === 'public_pm'
           ? 'Enabling this lets anyone who writes first reach the selected profile unless excluded.' : undefined}>
-          <SettingRow label="Profile" help={use && [use._count.routes, 'bot routes,', use._count.chats, 'chats and', use._count.privateChats, 'private assignments'].join(' ')}>
+          <SettingRow label="Profile" help={route?.inheritedCrewId ? 'Inherited from crew' : route ? 'Individual choice' : bot.assignmentOverrides?.some(o => o.surface === surface) ? 'Individual override · Off' : 'Off'}>
             <Select className="full-width" aria-label={label} value={route?.profileId ?? ''} disabled={busy} showSearch optionFilterProp="label"
               onChange={id => assign(id || null)} options={[{ value: '', label: 'Off' }, ...data.profiles.map(option)]} />
           </SettingRow>
+          {use && <Link to={withQueryParams(profilesPath, { scopeId: use.id })}>Edit shared profile</Link>}
           {use && route && data.plugins.filter(p => p.environments.some(env => surface === 'bot' ? ['console','integration','background'].includes(env)
             : env === (surface === 'self' ? 'self' : 'private'))).map(({ name, pluginId, environments }) => {
-            const enabled = use.pluginInstances.some(p => p.pluginId === pluginId);
+            if (!use.pluginInstances.some(p => p.pluginId === pluginId)) return null;
             const ordinary = route.ordinarySelfPlugins.includes(pluginId);
             return <SettingRow key={pluginId} label={name}>
-              <Switch checked={enabled} disabled={busy} aria-label={name} onChange={value => change({ action: 'enable', profileId: use.id, pluginId, enabled: value })} />
-              {enabled && surface === 'self' && <SettingRow label="Share ordinary notes">
+
+              {surface === 'self' && <SettingRow label="Share ordinary notes">
                 <Switch checked={ordinary} disabled={busy} aria-label={'Share ordinary notes with ' + name}
                   onChange={value => assign(use.id, value ? [...route.ordinarySelfPlugins, pluginId] : route.ordinarySelfPlugins.filter(id => id !== pluginId))} />
               </SettingRow>}
-              {enabled && surface === 'bot' && environments.includes('console') &&
+              {surface === 'bot' && environments.includes('console') &&
                 <Button disabled={busy} onClick={() => change({ action: 'run', botId: bot.id, pluginId })}>Run</Button>}
             </SettingRow>;
           })}
         </Section>;
       })}
-    </Section>
   </div>;
 }

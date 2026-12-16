@@ -88,9 +88,9 @@ async function crewMembers(db: Pick<Db, 'botSetting' | 'runtimeBinding'>, crewId
     ? [{ bindingId: crew.employerBindingId, standing: 'employer' }, ...crew.workers.map((worker) => ({ bindingId: worker.bindingId, standing: 'worker' as const }))]
     : [{ bindingId: crewId, standing: 'solo' }];
   const bindings = await db.runtimeBinding.findMany({ where: { id: { in: members.map((member) => member.bindingId) } },
-    select: { id: true, displayName: true, whatsAppAccountId: true, account: { select: { displayName: true } } } });
+    select: { id: true, displayName: true, whatsAppAccountId: true, account: { select: { displayName: true, bot: { select: { name: true } } } } } });
   if (!crew && !bindings.length) throw new Error('Unknown crew.');
-  const nameOf = new Map(bindings.map((binding) => [binding.id, binding.account?.displayName ?? binding.displayName ?? binding.id]));
+  const nameOf = new Map(bindings.map((binding) => [binding.id, binding.account?.bot?.name ?? binding.account?.displayName ?? binding.displayName ?? binding.id]));
   return {
     crew: crew ?? null,
     bindings,
@@ -371,7 +371,7 @@ export interface UnitDetail {
   members: { total: number; admins: number; inSeveralChats: number };
 }
 
-/** Bot Profiles console, the Community/Group page: one unit's chats, profiles per crew bot, plugins, members and roles. */
+/** Bot Profiles console, the Community/Group page: one unit's chats, profiles per crew bot, plugins and members. */
 export async function unitDetail(db: Db, input: { crewId: string; unitId: string }): Promise<UnitDetail> {
   const { bots } = await crewMembers(db, input.crewId);
   const ids = bots.map((bot) => bot.bindingId);

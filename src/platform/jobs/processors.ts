@@ -109,6 +109,7 @@ async function main(): Promise<void> {
   // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
   const runtimeTransport = createRuntimeTransport(config, {
+    restrictionDb: prisma,
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     identityAddresses,
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),

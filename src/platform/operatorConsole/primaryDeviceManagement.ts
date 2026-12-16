@@ -1,3 +1,4 @@
+import { observeRestriction } from '../transport/accountRestrictions';
 import type { CompanionRoutes, CompanionView } from './companionRoutes';
 import type { PrismaClient } from '@prisma/client';
 import { primaryDeviceNumber, type PrimaryDeviceClient } from '../primaryDevice/client';
@@ -160,7 +161,7 @@ export interface AccountPlacementView extends AccountPlacement {
 
 export interface PrimaryDeviceManagementDeps {
   companions?: CompanionRoutes | null;
-  db: Pick<PrismaClient, 'whatsAppAccount' | 'whatsAppSession' | 'runtimeBinding' | 'botSetting'>;
+  db: Pick<PrismaClient, 'whatsAppAccount' | 'whatsAppSession' | 'runtimeBinding' | 'botSetting'> & Partial<Pick<PrismaClient, 'accountRestriction'>>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'linkedDevices' | 'viewport'>;
   onboarding: Pick<PrimaryDeviceOnboardingService, 'running' | 'latestFor' | 'recent' | 'workspaceLinking' | 'placement' | 'identityContext'>;
   audit?: Pick<AuditLogger, 'record'> | undefined;
@@ -464,6 +465,12 @@ export class PrimaryDeviceManagementService {
 
   private async slotViews(slots: readonly Slot[], all: readonly Slot[] = slots): Promise<PrimaryDeviceSlotView[]> {
     const accounts = await this.accountsByNumber(slots.flatMap((slot) => (slot.number ? [slot.number] : [])));
+    const accountRestriction = this.deps.db.accountRestriction;
+    if (accountRestriction) for (const slot of slots) {
+      if (!slot.number || !slot.notice || slotHolding([...all], slot.number)?.key !== slot.key) continue;
+      const account = accounts.get(slot.number);
+      if (account) await observeRestriction({ accountRestriction }, account.whatsAppAccountId, { ...slot.notice, source: 'primary' });
+    }
     return [...slots]
       .sort((a, b) => a.androidUser - b.androidUser || (a.app === b.app ? 0 : a.app === 'whatsapp' ? -1 : 1) || a.index - b.index)
       .map((slot) => ({

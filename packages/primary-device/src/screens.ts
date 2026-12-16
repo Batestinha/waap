@@ -14,6 +14,7 @@ export type Screen =
   | { kind: 'code-sheet'; code: string | null }
   | { kind: 'confirm-number' }
   | { kind: 'dialog'; title: string; message: string; buttons: string[] }
+  | { kind: 'restriction'; type: 'warning' | 'linked' | 'temporary'; active: boolean; remainingSeconds?: number }
   | { kind: 'banned'; message: string }
   | { kind: 'logged-out'; message: string }
   /**
@@ -130,7 +131,19 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
     return { kind: 'verified' };
   }
 
-  const banned = text(/not allowed to use WhatsApp|can no longer use WhatsApp|account (has been|is) banned/i);
+  // Never interpret a chat message or a conversation preview as enforcement.
+  const conversation = visible.some(n => /:id\/(?:message_text|entry|conversations_row_message|conversation_contact_name)$/.test(n.id));
+  const title = visible.find(n => /^(?:your account (?:is restricted right now|may be restricted soon|is no longer restricted)|temporarily banned)$/i.test(n.text.trim()));
+  if (title && !conversation) {
+    const type = /soon/i.test(title.text) ? 'warning' : /banned/i.test(title.text) ? 'temporary' : 'linked';
+    const active = !/no longer/i.test(title.text);
+    const clock = visible.map(n => /^(\d{1,3}):([0-5]\d):([0-5]\d)$/.exec(n.text.trim())).find(Boolean);
+    const seconds = clock ? Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]) : 0;
+    if (seconds || !active || text(/spam|bulk messaging|start new chats|restriction (?:ends|is lifted)/i)) {
+      return { kind: 'restriction', type, active, ...(seconds && active ? { remainingSeconds: seconds } : {}) };
+    }
+  }
+  const banned = !conversation && text(/(?:this (?:account|phone number) can['’]t use WhatsApp)|not allowed to use WhatsApp|can no longer use WhatsApp|account (has been|is) banned/i);
   if (banned) return { kind: 'banned', message: redactNumbers(banned.text).slice(0, 200) };
   const loggedOut = text(/no longer registered with WhatsApp on this phone|logged out of this phone/i);
   if (loggedOut) return { kind: 'logged-out', message: redactNumbers(loggedOut.text).slice(0, 200) };

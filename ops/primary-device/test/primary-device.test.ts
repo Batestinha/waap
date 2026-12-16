@@ -200,6 +200,15 @@ test('registration screens and the verification channel', () => {
   assert.equal(classify([node('', 'Verifying…')]).kind, 'verifying');
 });
 
+test('recognises a timed restriction without treating a chat message as an account notice', () => {
+  const title = 'Your account is restricted right now';
+  assert.deepEqual(classify([node('', title), node('', '23:49:03')]),
+    { kind: 'restriction', type: 'linked', active: true, remainingSeconds: 85743 });
+  assert.equal(classify([node('message_text', title), node('', '23:49:03')]).kind === 'restriction', false);
+  assert.deepEqual(classify([node('', 'Your account is no longer restricted')]),
+    { kind: 'restriction', type: 'linked', active: false });
+});
+
 test('ban and logout texts are recognised and redacted', () => {
   const banned = classify([node('', 'This account +49 151 2345 6789 is not allowed to use WhatsApp.')]);
   assert.equal(banned.kind, 'banned');

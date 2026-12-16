@@ -10,7 +10,7 @@ before relying on a capability in a particular release.
 | Concept | Authority | Changing or retiring it |
 | --- | --- | --- |
 | Bot | Stable bot ID, name, optional picture, duties and crew membership | Renaming or disconnecting keeps the same bot. Retire explicitly and reconcile outstanding work first. |
-| WhatsApp account | Sender address, authentication, sessions, delivery budget, trust and observed membership | At most one active account per bot and one bot per account. Keep sender history on replacement. Never copy credentials, membership or contact trust. |
+| WhatsApp account | Sender address, authentication, sessions, delivery budget, trust and observed membership | Exactly one assigned account per bot. A spare account can remain unassigned. Keep sender history on replacement. Never copy credentials, membership or contact trust. |
 | Bot Profile | Reusable configuration including enabled plugins, language and replies | Editing affects every use. Copy before customising. Removing an assignment preserves data and voice. |
 | Person | Stable human identity and verified communication addresses | Recheck access when addresses, grants or memberships change. |
 | Conversation | Where an interaction happens, including PM, self-chat and group chat | Moving to another chat preserves the original workflow's authority and unit. |
@@ -21,7 +21,36 @@ before relying on a capability in a particular release.
 
 A bot's name and picture are its presentation. The WhatsApp sender identity
 (`WaIdentity`) is a transport fact. A runtime binding runs a sender. Neither a
-binding nor an address is a durable bot ID. A bot can run without a sender.
+binding nor an address is a durable bot ID. Creating a bot requires a stopped, linked account with a verified WhatsApp identity.
+A disconnected sender remains assigned. Replacing it retires the previous
+account and keeps its history. Restoring a retired account makes it a spare.
+Only an operator can assign it to another bot.
+
+## Profiles in the console
+
+Open **Bots → Roster** to select a bot or a crew. **Profiles** holds shared
+configuration. Check **Used by** before editing or duplicate for independent
+settings. Bots can work entirely through private messages, Message yourself,
+or background tasks.
+
+A crew can assign profiles to chats, people, bot-wide tasks, self-chat and
+public PMs. In Chats, use **Change in Roster** to open the same conversation editor. Review
+which members will inherit before applying a change. Existing choices stay
+individual until the operator explicitly switches to following the crew.
+Explicit opt-outs always win. Otherwise a direct choice takes precedence over
+the crew rule, followed by community inheritance. An ordinary self-chat
+message is shared only with plugins explicitly selected for this purpose.
+
+Crew rules are projected transactionally into the existing chat, private
+and bot routes. A member leaving a crew loses only inherited routes.
+The first assignment in a discovered group enables eligible members that
+already belong to it. Ignored and departed groups stay excluded. Eligibility
+does not transfer authority to perform an operation or deliver it twice.
+
+Account restrictions, local pacing and connection health are separate.
+A confirmed companion restriction pauses automation without changing
+assignments. A refusal with code 463 alone holds first contact. The account
+page shows evidence and timing. A timer does not re-link a device.
 
 ## Resolving work
 

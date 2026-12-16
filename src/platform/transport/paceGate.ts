@@ -284,6 +284,8 @@ const READ_OPTION_METHODS = new Set<string>([
 ]);
 
 export interface PaceGateOptions {
+  automationHold?: () => Promise<Date | null>;
+  onCooldown?: (until: number) => Promise<void>;
   accountId: string;
   governor: GroupControlGovernorRuntime;
   /** The message pace. Without it, the gate refuses messages: no process may send unpaced. */
@@ -400,6 +402,16 @@ export class PaceGate {
   async run(method: RoutedTransportMethodName | ControlName, args: readonly unknown[], operation: () => Promise<unknown>): Promise<unknown> {
     if (this.closed) throw new PaceGateClosedError(this.options.accountId);
     const rule = resolvePaceRule(method, args);
+    if (rule.lane !== 'local' && method !== 'start' && this.options.automationHold) {
+      const check = async () => {
+        const retryAt = await this.options.automationHold!();
+        if (retryAt) throw new PrivateMessageHeldError({ retryAt, reason: 'whatsapp-stop',
+          audience: typeof args[0] === 'string' && args[0].endsWith('@g.us') ? 'group' : 'contact' });
+      };
+      await check();
+      const send = operation;
+      operation = async () => { await check(); return send(); };
+    }
     const tier = await this.withPluginPriority(this.tierFor(method, args));
     if (rule.lane === 'governed') {
       // The governor queues it, obeys WhatsApp's stop and records a rate limit on its own.
@@ -588,6 +600,10 @@ export class PaceGate {
     if (rateLimit?.source !== 'provider') return;
     await this.options.governor.noteProviderRateLimit?.(method as RoutedTransportMethodName, rateLimit)
       .catch((failure: unknown) => this.options.logger?.warn({ error: failure, method }, 'Could not record a WhatsApp rate limit'));
+    if (this.options.onCooldown) {
+      const until = await this.options.governor.stoppedUntil?.();
+      if (until) await this.options.onCooldown(until).catch(error => this.options.logger?.warn({ error }, 'Could not display cooldown'));
+    }
   }
 }
 

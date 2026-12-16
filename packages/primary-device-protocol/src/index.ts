@@ -45,6 +45,8 @@ export const slotSchema = z.object({
   profileName: z.string().nullable(),
   /** registered: WhatsApp on the device holds this account. registering: a job owns the slot. */
   state: z.enum(['free', 'registering', 'registered', 'logged-out', 'banned', 'unknown']),
+  notice: z.object({ kind: z.enum(['warning', 'linked', 'temporary', 'ban']), active: z.boolean(),
+    observedAt: z.number().int(), endsAt: z.number().int().optional() }).strict().optional(),
   checkedAt: z.string().datetime().nullable()
 }).strict();
 export type Slot = z.infer<typeof slotSchema>;

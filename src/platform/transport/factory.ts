@@ -1,3 +1,5 @@
+import type { PrismaClient } from '@prisma/client';
+import { automationHold, observeRestriction, type RestrictionNotice } from './accountRestrictions';
 import type { CompanionBinding } from '../whatsapp/companion';
 import type { AppConfig } from '../config/runtimeConfig';
 import {
@@ -28,6 +30,7 @@ import { createRedisGroupSnapshotCache } from './groupSnapshotCache';
 import type { ReadArchivedGroupHistory } from './groupHistoryBundle';
 
 export interface CreateRuntimeTransportOptions {
+  restrictionDb?: PrismaClient;
   companion?: CompanionBinding | undefined;
   expectedAccountPhoneNumber?: string | undefined;
   createNewWhatsmeowDevice?: boolean | undefined;
@@ -84,11 +87,16 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       await Promise.all([cooldownPersistence.close(), budgetStore.close()]);
     }
   );
+  const db = options.restrictionDb;
+  const report = async (notice: RestrictionNotice) => {
+    if (db) await observeRestriction(db, config.WHATSAPP_ACCOUNT_ID, notice);
+  };
   const privateMessageSafety = options.privateMessagePolicy && options.isKnownPrivateContact
     ? new PrivateMessageSafety({
         accountId: config.WHATSAPP_ACCOUNT_ID,
         store: createRedisPrivateMessageSafetyStore(config.REDIS_URL),
         policy: options.privateMessagePolicy,
+        onFirstContactPause: endsAt => report({ kind: 'first-contact', active: true, source: 'WAAP', endsAt }),
         isKnownContact: options.isKnownPrivateContact,
         chatAliases: options.privateChatAliases,
         logger
@@ -104,7 +112,11 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     identityAddresses: options.identityAddresses,
     nativeGroupMutationPacer: featureNativeGroupMutations,
     readArchivedGroupHistory: options.readArchivedGroupHistory,
-    onReachoutTimelock: (lock) => privateMessageSafety?.noteReachoutTimelock(lock)
+    onReachoutTimelock: async lock => {
+      const kind = lock.temporary ? 'temporary' : lock.enforcementType === 'RESTRICT_ALL_COMPANIONS' ? 'linked' : 'reachout';
+      if (kind === 'reachout') await privateMessageSafety?.noteReachoutTimelock(lock);
+      await report({ kind, active: lock.active, source: 'whatsmeow', enforcementType: lock.enforcementType, endsAt: lock.endsAt });
+    }
   });
   // whatsmeow is the only transport: nothing to choose, prefer or fall back to.
   const router: TransportAdapter = createTransportRouter(createWhatsmeowTransportProvider(whatsmeow), {
@@ -115,6 +127,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   const gate = new PaceGate({
     accountId: config.WHATSAPP_ACCOUNT_ID,
     governor: groupControlGovernor,
+    ...(db && { automationHold: () => automationHold(db, config.WHATSAPP_ACCOUNT_ID),
+      onCooldown: (endsAt: number) => report({ kind: 'cooldown', active: true, source: 'WAAP', endsAt }) }),
     privateMessageSafety,
     budgetStore,
     policy: options.groupControlPolicy,

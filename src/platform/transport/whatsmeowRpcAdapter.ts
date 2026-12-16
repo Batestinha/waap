@@ -189,7 +189,7 @@ interface WhatsmeowRpcAdapterOptions {
   /** The chat archive, which keeps group messages across restarts, for native history shares. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
   /** WhatsApp's notice that it time-locked (or released) messaging people who never wrote; the pace gate holds them. */
-  onReachoutTimelock?: ((lock: { active: boolean; endsAt?: number | undefined }) => void | Promise<void>) | undefined;
+  onReachoutTimelock?: ((lock: { active: boolean; endsAt?: number | undefined; enforcementType?: string | undefined; temporary?: boolean }) => void | Promise<void>) | undefined;
 }
 
 const EVENT_STREAM_RECONNECT_BASE_DELAY_MS = 250;
@@ -356,7 +356,7 @@ interface RpcEvent {
   pollVote?: RpcPollVoteEvent | undefined;
   objectStateUpdate?: unknown;
   participantChange?: RpcParticipantChangeEvent | undefined;
-  reachoutTimelock?: { active?: unknown; endsAt?: unknown } | undefined;
+  reachoutTimelock?: { active?: unknown; endsAt?: unknown; enforcementType?: unknown } | undefined;
 }
 
 interface PendingRpcMessage {
@@ -2885,9 +2885,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       await this.handlers.onObjectStateUpdate?.(parseObjectStateUpdate(event.objectStateUpdate));
       return;
     }
-    if (event.type === 'reachout_timelock' && event.reachoutTimelock) {
+    if ((event.type === 'reachout_timelock' || event.type === 'temporary_ban') && event.reachoutTimelock) {
+      if (typeof event.reachoutTimelock.active !== 'boolean') return;
+      const enforcementType = event.reachoutTimelock.enforcementType;
       const endsAt = typeof event.reachoutTimelock.endsAt === 'string' ? Date.parse(event.reachoutTimelock.endsAt) : Number.NaN;
-      await this.onReachoutTimelock?.({ active: event.reachoutTimelock.active === true, ...(Number.isFinite(endsAt) ? { endsAt } : {}) });
+      await this.onReachoutTimelock?.({ active: event.reachoutTimelock.active,
+        ...(event.type === 'temporary_ban' ? { temporary: true } : {}),
+        ...(typeof enforcementType === 'string' ? { enforcementType } : {}), ...(Number.isFinite(endsAt) ? { endsAt } : {}) });
       return;
     }
     if (event.type === 'participant_change' && event.participantChange) {

@@ -3,7 +3,7 @@ import { ruleInput, crewRules, changeCrewRule, joinPreview } from '../governance
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
-import { changeAccount, copyProfile, createBot, creation, restoreAccount, presentation, routeInput, setBotRoute } from '../bots/botService';
+import { changeAccount, copyProfile, createBot, creation, linkedSender, restoreAccount, presentation, routeInput, setBotRoute } from '../bots/botService';
 import { runBotTask } from '../bots/execution';
 import { loadConsolePluginSource } from './consolePluginSource';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
@@ -29,9 +29,17 @@ export class BotDirectory {
 
   async read() {
     const [bots, accounts, profiles, installed, pendingVoices] = await Promise.all([
-      this.db.bot.findMany({ orderBy: { name: 'asc' }, include: { routes: true } }),
+      this.db.bot.findMany({ orderBy: { name: 'asc' }, include: { routes: true, assignmentOverrides: { where: { targetId: '' }, select: { surface: true } } } }),
       this.db.whatsAppAccount.findMany({ where: { runtimeBinding: { whatsAppSession: { role: 'ACTIVE_ROUTED' } } },
-        select: { id: true, retiredAt: true, restrictions: true, displayName: true, identityId: true, bot: { select: { id: true } }, runtimeBinding: { select: { id: true, displayName: true, desiredRunning: true, envFile: true, whatsAppSession: { select: { state: true, whatsAppAccountId: true } } } } } }),
+        select: { id: true, retiredAt: true, lastReadyAt: true, restrictions: true, displayName: true, phoneNumber: true, identityId: true, bot: { select: { id: true } }, runtimeBinding: { select: {
+          id: true, displayName: true, desiredRunning: true, envFile: true,
+          _count: { select: {
+            groups: { where: { enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null, chatProfiles: { some: {} } } },
+            privateChatProfiles: { where: { botProfileId: { not: null } } },
+            runtimeLeases: { where: { expiresAt: { gt: new Date() } } }
+          } },
+          whatsAppSession: { select: { role: true, readyAt: true, state: true, whatsAppAccountId: true } }
+        } } } }),
       this.db.botProfile.findMany({ where: { kind: { not: 'GLOBAL' } }, orderBy: { name: 'asc' },
         select: { id: true, name: true, pluginInstances: { where: { enabled: true }, select: { pluginId: true, configJson: true } },
           _count: { select: { routes: true, privateChats: true, chats: true } } } }),
@@ -48,10 +56,12 @@ export class BotDirectory {
     const visible = profiles.map(({ pluginInstances, ...profile }) => ({ ...profile, pluginInstances: pluginInstances
       .filter(instance => instance.pluginId !== assistantManifest.pluginId || (instance.configJson as { personalMessages?: boolean } | null)?.personalMessages === true)
       .map(({ pluginId }) => ({ pluginId })) }));
-    return { bots, rules: await crewRules(this.db), accounts: accounts.map(a => ({ id: a.id, name: a.displayName || a.runtimeBinding?.displayName || a.id,
+    return { bots, rules: await crewRules(this.db), accounts: accounts.map(a => ({ id: a.id, name:
+      [...new Set([a.displayName || a.runtimeBinding?.displayName, a.phoneNumber].filter(Boolean))].join(' · ') || a.id,
+      chats: a.runtimeBinding?._count.groups ?? 0, privateAssignments: a.runtimeBinding?._count.privateChatProfiles ?? 0,
       bindingId: a.runtimeBinding?.id, running: a.runtimeBinding?.desiredRunning, state: a.runtimeBinding?.whatsAppSession.state,
       envFile: a.runtimeBinding?.envFile, retiredAt: a.retiredAt, restrictions: a.restrictions,
-      ready: !a.retiredAt && !a.bot && !!a.identityId && !a.runtimeBinding?.desiredRunning && a.runtimeBinding?.whatsAppSession.whatsAppAccountId === a.id })), profiles: visible, plugins, pendingVoices };
+      ready: !a.retiredAt && !a.bot && linkedSender(a) && !a.runtimeBinding?._count.runtimeLeases && !a.runtimeBinding?.desiredRunning })), profiles: visible, plugins, pendingVoices };
   }
 
   async change(raw: unknown, actor: string) {

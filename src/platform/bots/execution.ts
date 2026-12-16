@@ -1,3 +1,4 @@
+import { automationHold } from '../transport/accountRestrictions';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { BotExecutionContext, Environment } from '../../../packages/plugin-sdk/src/execution';
 import type { BotPlugin } from '../pluginRuntime/types';
@@ -69,9 +70,12 @@ export async function executePlugin(db: PrismaClient, plugin: BotPlugin, target:
 export async function runBotTask(db: PrismaClient, plugin: BotPlugin, botId: string,
   environment: 'console' | 'background' | 'integration', actorId?: string) {
   const where = { botId_surface: { botId, surface: 'bot' } };
+  const bot = await db.bot.findUniqueOrThrow({ where: { id: botId }, select: { whatsAppAccountId: true } });
+  if (await automationHold(db, bot.whatsAppAccountId)) throw new Error('WhatsApp automation is paused for this account.');
   const route = await db.botRoute.findUnique({ where });
   const units = await db.unit.findMany({ where: { ownerBotId: botId, kind: 'ACCOUNT' }, take: 2 });
   if (!route || units.length !== 1) throw new Error('Assign one bot-wide unit and profile.');
   return executePlugin(db, plugin, { botId, profileId: route.profileId, unitId: units[0]!.id,
-    environment, ...(actorId && { actorId }) }, async () => (await db.botRoute.findUnique({ where }))?.profileId === route.profileId);
+    environment, ...(actorId && { actorId }) }, async () => !(await automationHold(db, bot.whatsAppAccountId)) &&
+      (await db.botRoute.findUnique({ where }))?.profileId === route.profileId);
 }

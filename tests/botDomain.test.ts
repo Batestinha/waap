@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
 import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+import { automationHold, observeRestriction } from '../src/platform/transport/accountRestrictions';
 import { CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
 import { changeCrewRule, joinPreview } from '../src/platform/governance/crews/profileRules';
 import { BotDirectory } from '../src/platform/operatorConsole/botDirectory';
@@ -59,7 +60,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const id = randomUUID();
     const actor = await db.waIdentity.create({ data: { wid: id + '@c.us' } });
     const account = await db.whatsAppAccount.create({ data: { id, identityId: actor.id } });
-    await db.whatsAppSession.create({ data: { id, whatsAppAccountId: id, localAuthPath: '' } });
+    await db.whatsAppSession.create({ data: { id, whatsAppAccountId: id, localAuthPath: '', readyAt: new Date() } });
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
     return { id: account.id, actor: actor.id };
   }
@@ -69,6 +70,34 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
       pluginInstances: { create: [heartbeat, notes, support, registration].map(p => ({ pluginId: p.manifest.pluginId, enabled: true })) } } });
     return { bot, profile };
   }
+  it('requires a prior linked identity and prevents concurrent claims of a spare', async () => {
+    const { id } = await sender();
+    await db.whatsAppSession.update({ where: { id }, data: { readyAt: null } });
+    await expect(createBot(db, { name: 'Pending', accountId: id })).rejects.toThrow('verified');
+    await db.whatsAppSession.update({ where: { id }, data: { readyAt: new Date() } });
+    const results = await Promise.allSettled(['One','Two'].map(name => createBot(db, { name, accountId: id })));
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(await db.bot.count({ where: { whatsAppAccountId: id } })).toBe(1);
+  });
+  it('separates account notices from local pauses and waits for a connected companion after clearance', async () => {
+    const { bot, profile } = await setup();
+    const id = bot.whatsAppAccountId;
+    await setBotRoute(db, { botId: bot.id, surface: 'bot', profileId: profile.id });
+    await observeRestriction(db, id, { kind: 'first-contact', source: 'WAAP', active: true, observedAt: 1, endsAt: 10000 });
+    await observeRestriction(db, id, { kind: 'warning', source: 'primary', active: true, observedAt: 1 });
+    expect(await automationHold(db, id, 100)).toBeNull();
+    await observeRestriction(db, id, { kind: 'linked', source: 'primary', active: true, observedAt: 2, endsAt: 2000 });
+    expect(await automationHold(db, id, 100)).toEqual(new Date(2000));
+    expect(await automationHold(db, id, 3000)).not.toBeNull();
+    await db.whatsAppSession.update({ where: { id }, data: { state: 'READY' } });
+    expect(await automationHold(db, id, 3000)).toBeNull();
+    await observeRestriction(db, id, { kind: 'temporary', source: 'whatsmeow', active: true, observedAt: 3 });
+    await expect(runBotTask(db, heartbeat, bot.id, 'background')).rejects.toThrow('paused');
+    await observeRestriction(db, id, { kind: 'temporary', source: 'whatsmeow', active: false, observedAt: 5 });
+    await observeRestriction(db, id, { kind: 'temporary', source: 'whatsmeow', active: true, observedAt: 4 });
+    expect(await automationHold(db, id, 3000)).toBeNull();
+    expect((await db.accountRestriction.findFirstOrThrow({ where: { accountId: id, kind: 'first-contact' } })).active).toBe(true);
+  });
   it('previews crew inheritance, keeps explicit exceptions and retracts only inherited choices', async () => {
     const { bot, profile } = await setup();
     const a = bot.whatsAppAccountId;
@@ -106,6 +135,31 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     await update('chat', chatId, []);
     expect(await db.groupRegistry.count({ where: { chatId, enrollmentStatus: 'DISCOVERED' } })).toBe(2);
   }, 20000);
+  it('moves inherited chat assignments to a known replacement and preserves exclusions', async () => {
+    const { bot, profile } = await setup();
+    const a = bot.whatsAppAccountId;
+    const b = (await sender()).id;
+    const actor = 'operator';
+    const registry = new CrewRegistry(db, { record: vi.fn().mockResolvedValue(undefined) } as never);
+    const { crewId } = await registry.create({ actor, employerBindingId: a });
+    const chatId = a + '@g.us';
+    const ignored = b + '@g.us';
+    for (const id of [chatId, ignored]) {
+      await db.groupRegistry.createMany({ data: [a,b].map(runtimeBindingId => ({ runtimeBindingId, chatId: id,
+        displayName: 'Shared', standsAside: id === ignored && runtimeBindingId === b })) });
+      const rule = { action: 'rule', crewId, surface: 'chat', targetId: id, profileIds: [profile.id] };
+      const preview = await changeCrewRule(db, rule, actor);
+      await changeCrewRule(db, { ...rule, expected: preview.revision }, actor);
+    }
+    const { revision } = await db.bot.findUniqueOrThrow({ where: { id: bot.id } });
+    const swap = () => changeAccount(db, { pluginDatabaseDir, actor, botId: bot.id, accountId: b, revision });
+    await expect(swap()).rejects.toThrow('checked community');
+    // Simulate the completed, separately checked unit transfer.
+    await db.unit.updateMany({ where: { whatsAppAccountId: a, kind: 'GROUP' }, data: { whatsAppAccountId: b } });
+    await swap();
+    expect(await db.groupRegistry.findMany({ where: { inheritedCrewId: crewId },
+      select: { runtimeBindingId: true, chatId: true } })).toEqual([{ runtimeBindingId: b, chatId }]);
+  });
   it('runs without a group and separates shared configuration from data', async () => {
     const { bot, profile } = await setup();
     const second = await createBot(db, { name: 'Giz', accountId: (await sender()).id });
@@ -131,15 +185,15 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const outbox = await db.outboxMessage.create({ data: {
       runtimeBindingId: a.id, dedupeKey: randomUUID(), chatId: message.chatId, payloadJson: {}
     } });
-    await expect(swap(b.id, 2)).rejects.toThrow('Drain queued deliveries');
+    await expect(swap(b.id, 3)).rejects.toThrow('Drain queued deliveries');
     await db.outboxMessage.update({ where: { id: outbox.id }, data: { status: 'SENT' } });
     for (const account of [a, b]) {
       const dir = pluginDatabaseDirectory(pluginDatabaseDir, account.id, 'example.notes');
       mkdirSync(dir, { recursive: true });
-      await expect(swap(b.id, 2)).rejects.toThrow('Reconcile account-owned plugin databases');
+      await expect(swap(b.id, 3)).rejects.toThrow('Reconcile account-owned plugin databases');
       cleanupDir(dir);
     }
-    await swap(b.id, 2);
+    await swap(b.id, 3);
     expect((await db.whatsAppAccount.findUniqueOrThrow({ where: { id: a.id } })).retiredAt).toBeTruthy();
     await expect(createBot(db, { accountId: a.id, name: 'Reuse' })).rejects.toThrow('unassigned');
     expect((await db.outboxMessage.findUniqueOrThrow({ where: { id: outbox.id } })).runtimeBindingId).toBe(a.id);

@@ -3338,6 +3338,12 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.HistorySync:
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
+	case *events.TemporaryBan:
+		lock := &rpc.ReachoutTimelock{Active: true, EnforcementType: "TEMPORARY_BAN"}
+		if event.Expire > 0 {
+			lock.EndsAt = time.Now().Add(event.Expire).UTC().Format(time.RFC3339)
+		}
+		s.publish(rpc.Event{Type: "temporary_ban", ReachoutTimelock: lock})
 	case *events.NotifyAccountReachoutTimelock:
 		s.publish(rpc.Event{Type: "reachout_timelock", ReachoutTimelock: reachoutTimelockEvent(event)})
 	case *events.GroupInfo:

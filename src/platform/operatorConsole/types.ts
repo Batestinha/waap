@@ -824,7 +824,6 @@ export type OperatorConsolePageRenderer =
   | 'pluginTool'
   | 'pluginExtension'
   | 'workQueues'
-  | 'botDirectory'
   | 'aiRouting'
   | 'whatsAppAccountsProviders'
   | 'containerRuntime'

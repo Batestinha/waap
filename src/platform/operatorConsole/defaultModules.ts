@@ -165,16 +165,6 @@ export function createDefaultOperatorConsoleModules(options: { primaryDevice?: b
   return [
     overviewModule(),
     platformSettingsModule(),
-    {
-      manifest: {
-        id: 'bot-directory', title: 'Bots', description: 'Bot names, linked accounts and profile assignments.',
-        navOrder: 19, permissions: ['bot.runtime.manage'], actions: [],
-        pages: [{ id: 'bot-directory', title: 'Bot settings', navLabel: 'Bot settings', path: '/bots/settings', apiPath: '/api/v1/bots',
-          description: 'Choose a name, account and profiles for each bot.', renderer: 'botDirectory',
-          runtimeContext: 'hidden', order: 2, mutation: 'durable', permission: 'bot.runtime.manage' }]
-      },
-      registerRoutes() {}
-    },
     aiRoutingModule(),
     containerRuntimeModule(),
     whatsAppAccountsProvidersModule(),
@@ -911,11 +901,12 @@ function scopesModule(): OperatorConsoleModule {
         id: 'crews',
         title: 'Bot crews',
         navLabel: 'Bot crews',
-        description: 'Employer bots and the worker bots that stand by to take over their communities.',
+        description: 'Manage independent bots, crew assignments, coverage and handovers.',
         path: '/bot/crews',
         // Move a community is a tab of Bot crews: moving communities is the first half of a takeover.
-        routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }],
-        apiPath: '/api/v1/scopes/list',
+        routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }, { path: '/bots/settings' }],
+        apiPath: '/api/v1/bots',
+        permission: 'bot.runtime.manage',
         renderer: 'crews',
         order: 43,
         navGroup: NAV_GROUPS.platform,

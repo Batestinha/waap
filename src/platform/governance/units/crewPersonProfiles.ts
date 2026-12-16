@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { markOverride } from '../crews/profileRules';
+import { markOverride } from '../crews/assignmentOverride';
 import { CREWS_SETTING_KEY, crewRoleOf, readCrews } from '../crews/crewRegistry';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { PrivateContextResolver, type PrivateContext } from './privateContextResolver';
@@ -57,8 +57,8 @@ export async function crewPersonOverview(db: Db, input: { bindingId: string; cha
   const { crewId, members } = await membersOf(db, input.bindingId);
 
   const bindings = await db.runtimeBinding.findMany({ where: { id: { in: members.map((member) => member.bindingId) } },
-    select: { id: true, displayName: true, account: { select: { displayName: true } } } });
-  const nameOf = new Map(bindings.map((binding) => [binding.id, binding.account?.displayName ?? binding.displayName ?? binding.id]));
+    select: { id: true, displayName: true, account: { select: { displayName: true, bot: { select: { name: true } } } } } });
+  const nameOf = new Map(bindings.map((binding) => [binding.id, binding.account?.bot?.name ?? binding.account?.displayName ?? binding.displayName ?? binding.id]));
   const rows = identityId ? await db.privateChatProfile.findMany({
     where: { identityId, runtimeBindingId: { in: members.map((member) => member.bindingId) } },
     select: { runtimeBindingId: true, botProfileId: true, origin: true, botProfile: { select: { name: true } } },

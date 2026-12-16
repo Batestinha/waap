@@ -1,3 +1,5 @@
+import { postBot, useBotLibrary, option } from '../runtime/CrewRuleEditor';
+import { Section, SettingRow } from '../../components/modern';
 import { ProfilePluginToggle } from '../plugins/ProfilePluginToggle';
 import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
@@ -25,6 +27,46 @@ import type { OperatorConsoleActionDescriptor } from '../../types';
 
 type ScopeActionDrawer = 'create' | 'duplicate' | 'rename' | 'delete';
 type ScopeConfigDrawer = 'plugins' | 'language' | 'ai' | 'usage' | 'receipts' | 'replies';
+
+function SharedProfileBasics(props: { refreshKey: number; selected: string | null; select?: (id: string) => void }) {
+  const { data, error, reload } = useBotLibrary(props.refreshKey);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  if (!data) return error ? <Alert type="error" message={error} /> : null;
+  const profile = data.profiles.find(row => row.id === props.selected);
+  const change = async (input: Record<string, unknown>) => {
+    setBusy(true); setFailure('');
+    try {
+      const result = await postBot<{ id?: string }>(input);
+      if (result.id) { setName(''); props.select?.(result.id); }
+      reload();
+    } catch (e) { setFailure(e instanceof Error ? e.message : 'Could not save this profile.'); }
+    finally { setBusy(false); }
+  };
+  return <Space direction="vertical" className="full-width">
+    {failure && <Alert type="error" message={failure} />}
+    {props.select && <Section title="Profiles">
+      <Select className="full-width" aria-label="Profile" value={props.selected ?? undefined} showSearch optionFilterProp="label"
+        options={data.profiles.map(option)} onChange={props.select} />
+      <Input value={name} onChange={e => setName(e.target.value)} aria-label="New profile name" placeholder="New profile name" />
+      <Space wrap>
+        <Button disabled={busy || !name.trim()} onClick={() => change({ action: 'profile', name })}>Create profile</Button>
+        {profile && <Button disabled={busy || !name.trim()} onClick={() => change({ action: 'profile', name, copyFrom: profile.id })}>Duplicate</Button>}
+      </Space>
+    </Section>}
+    {profile && <>
+      <Typography.Text type="secondary">Shared changes affect {profile._count.routes} bot routes, {profile._count.chats} chat assignments
+        and {profile._count.privateChats} private assignments. Duplicate this profile to make independent changes.</Typography.Text>
+      {data.plugins.filter(p => props.select || p.pluginId === 'official.nl-assistant').map(p =>
+        <SettingRow key={p.pluginId} label={p.name + (p.pluginId === 'official.nl-assistant' ? ' · personal messages' : '')}>
+          <Switch disabled={busy} aria-label={p.name + ' in ' + profile.name} checked={profile.pluginInstances.some(i => i.pluginId === p.pluginId)}
+            onChange={enabled => change({ action: 'enable', profileId: profile.id, pluginId: p.pluginId, enabled })} />
+        </SettingRow>)}
+      {props.select && <ProfileUsagePanel botProfileId={profile.id} />}
+    </>}
+  </Space>;
+}
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
@@ -61,7 +103,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   }, [runtimeBindingId]);
 
   if (!runtimeBindingId) {
-    return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its Bot Profiles." />;
+    return <SharedProfileBasics refreshKey={props.refreshKey} selected={selectedScopeId} select={setSelectedScopeId} />;
   }
 
   return (
@@ -619,6 +661,7 @@ export function ScopeDetail(props: {
 
   return <Space direction="vertical" size={8} className="full-width">
     <ScopeSummaryPanel scope={props.scope} />
+    {!isGlobal && <SharedProfileBasics selected={scopeId} refreshKey={props.refreshKey} />}
     {!reviewed && asArray(props.scope.settingsReview).length > 0 && <Alert type="warning" message="Review migrated settings"
       description={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
       action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { scopeId },

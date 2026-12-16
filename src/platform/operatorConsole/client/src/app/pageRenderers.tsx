@@ -1,4 +1,3 @@
-import { BotDirectoryPage } from '../pages/runtime/BotDirectoryPage';
 import { PluginExtensionPage, WorkQueuesPage } from '../pages/plugins/ConsoleExtensions';
 import { ConversationsPage } from '../pages/whatsapp/ConversationsPage';
 import { StatisticsPage } from '../pages/operations/StatisticsPage';
@@ -48,7 +47,6 @@ export type OperatorPageRenderer = (props: RoutedPageProps) => ReactElement;
 
 const PAGE_RENDERERS = {
   contacts:props => <ConversationsPage {...props} />,
-  botDirectory: () => <BotDirectoryPage />,
   aiRouting: props => <AiRoutingPage {...props} />,
   conversations:props => <ConversationsPage {...props} />,
   overview: (props) => <OverviewPage {...props} />,

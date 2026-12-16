@@ -8,11 +8,26 @@ owner must verify its exit condition before retiring the previous path.
 | 2 · account runtime | RuntimeBinding, crew registry, private assignments, operational routes and jobs use sender bindings. | Reassign a stopped sender without losing duties or moving credentials. Verify replacement membership and inactive source. |
 | 2 · storage | BotProfile and Unit have cascading account relations. Plugin SQLite files may live under an account or a crew. | Reconcile owners, back up data and check migration versions before moving any files. Preserve crew stores. |
 | 3 · SDK and WAAPS | SDK and package parsers require managed_group. Help planes, command reach and group capabilities assume membership. | Validate old packages unchanged and exercise an independent plugin on each declared surface. |
-| 3 · runtime | Startup waits for identity verification. Private-only contexts use direct:person IDs. Self echoes carry fromMe. | Exercise zero-account jobs, closed and public PMs, self-chat origin verification, and prompt continuation before profile selection. |
+| 3 · runtime | Startup waits for identity verification. Private-only contexts use direct:person IDs. Self echoes carry fromMe. | Exercise group-independent jobs, closed and public PMs, self-chat origin verification, and prompt continuation before profile selection. |
 | 3 · interaction router | FlowSession already stores origin, conversation, participant, owner and unit. | Preserve those links and recheck access on continuation. Test two prompts and revoked membership. |
 | 4 · AI Assistant | Managed targets exclude direct contexts. Named voices can span multiple senders and profiles. | Reconcile provenance, isolate bot/unit learning, check reset, consent and stale jobs. Leave ambiguous history available for review. |
 | 4 · console | Account and group selectors drive many settings. | Configure a bot without group selection. Distinguish shared profile edits from per-bot presentation. |
 | 5 · plugin maintainers | Existing immutable releases use legacy SDKs. | Test non-group examples, then mixed and group plugins against pinned packages. Retire adapters only after upgrade coverage. |
+
+## Roster upgrade
+
+Apply the roster and placement migrations with matching console, runtime,
+worker, primary-device and whatsmeow versions. Before upgrading, reconcile
+bots lacking a sender and any duplicate or unassigned crew membership.
+The migration refuses ambiguous ownership. Existing direct choices and
+legacy snapshot copies remain individual. No existing self-chat or public
+access is opened. Recreate desired crew rules from the assignment previews.
+
+The placement migration deletes the retired account tier, removes resulting
+empty overrides and increases the affected policy revision. It keeps app
+preferences, app sharing and identity settings. It never moves a number.
+Restore the old policy from a verified backup before reverting to a release
+that depends on its former placement guarantees.
 
 ## Rollout
 
@@ -80,7 +95,7 @@ live account pacing and restart checks.
 4. Verify the controller can obey the restart interval during both activation
    and automatic recovery. Reserve paced checks for all affected accounts.
    Exercise the signed image with a fixture first. Verify private opt-out,
-   echo suppression, self prompts, accountless jobs, community access,
+   echo suppression, self prompts, group-independent jobs, community access,
    delivery deduplication and consent before moving to live traffic.
 5. On a failure, fence new writes, pause learning and prevent the legacy
    assistant from serving a shared voice. Stop new plugin invocations and

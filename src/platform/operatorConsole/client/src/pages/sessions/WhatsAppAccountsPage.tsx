@@ -1,3 +1,4 @@
+import { AccountEvidence } from '../runtime/AccountEvidence';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { AccountTelephony } from '../dovecote/DovecotePage';
@@ -86,6 +87,7 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
           onConnect={number => <Drawer title="Connect account" open onClose={back} destroyOnHidden>
             <LinkWhatsAppAccountForm key={number} initialNumber={number} onStarted={context.selectLinkSession} />
           </Drawer>} />
+        {!account && <AccountEvidence refreshKey={props.refreshKey} onChanged={context.refresh} />}
       </>}
       detail={account && <div className="account-settings-workspace">
         <AccountDetail key={account.id} account={account} tab={tab} tabs={tabs} onBack={back}
@@ -141,6 +143,8 @@ function AccountDetail(props: {
     <DetailBody>
       {props.tab === 'linked' ? <div className="account-linked-choice"><Segmented className="account-linked-selector" aria-label="Linked device" value={web ? 'web' : 'bot'}
             options={devices} onChange={selectDevice} /></div> : null}
+      {accountHome && props.account.whatsAppAccountId && <AccountEvidence accountId={props.account.whatsAppAccountId}
+        refreshKey={props.routed.refreshKey} onChanged={props.onChanged} />}
       {accountHome ? <AccountLifecycle {...props.routed} named accounts={[props.account]} /> : null}
       {props.tab === 'telephony' ? <AccountTelephony accountId={props.account.whatsAppAccountId}
         number={props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber}

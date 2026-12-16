@@ -7,7 +7,8 @@ export class JourneyError extends Error {
     message: string,
     readonly reason: 'identity' | 'blocked' | 'ui' | 'not-registered' | 'banned' | 'logged-out' | 'account-logged-out' = 'ui',
     /** For `account-logged-out`: the number of the account the app logged out. */
-    readonly digits: string | null = null
+    readonly digits: string | null = null,
+    readonly restriction?: ScreenOf<'restriction'>
   ) {
     super(message);
   }
@@ -193,6 +194,8 @@ export class WhatsAppJourneys {
         case 'business-profile':
         case 'email':
           throw new JourneyError(`${this.app.label} of Android user ${androidUser} is in registration (${screen.kind}).`, 'not-registered');
+        case 'restriction':
+          throw new JourneyError('WhatsApp is showing an account notice.', 'blocked', null, screen);
         case 'banned':
           throw new JourneyError(screen.message, 'banned');
         case 'logged-out':

@@ -514,7 +514,7 @@ export function accountRequest(policy: PlacementPolicy, whatsAppAccountId: strin
   const own = whatsAppAccountId ? policy.accounts[whatsAppAccountId] : undefined;
   const app = choice ?? own?.app;
   return {
-    ...(app ? { app } : {}), otherApp: own?.otherApp ?? false, 
+    ...(app ? { app } : {}), otherApp: own?.otherApp ?? false,
     appSharing: effectiveSharing(policy.separateIdentities, own?.appSharing ?? policy.appSharing)
   };
 }

@@ -107,6 +107,7 @@ import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/run
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
 import { HOST_CONTRACTS, historyCourierId, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
+import { automationHold } from '../../platform/transport/accountRestrictions';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
 import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester, persistedPrivateChatAliases } from '../../platform/transport/privateMessageSafety';
@@ -376,6 +377,7 @@ async function main(): Promise<void> {
   // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
   const runtimeTransport = createRuntimeTransport(config, {
+    restrictionDb: prisma,
     companion: await reserveCompanion(prisma, config.WHATSAPP_ACCOUNT_ID, config.WHATSAPP_SESSION_ID),
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
@@ -3598,6 +3600,8 @@ async function main(): Promise<void> {
           release: (candidate, accountId) => accountRouting.releaseMessageProcessing(candidate, accountId),
           operate: async (message) => statisticsContext.run(await statisticsTrafficFor(config.RUNTIME_BINDING_ID,
             message.chatId, message.authorWid ?? message.senderWid, message.timestamp), async () => {
+            // Receipt and archive admission stay live. Restricted senders must not start plugin work.
+            if (await automationHold(prisma, config.WHATSAPP_ACCOUNT_ID)) return;
             interactiveMessageOperations += 1;
             try {
             await rememberOutboundAssistantThreadMessage({

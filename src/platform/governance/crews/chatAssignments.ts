@@ -1,4 +1,4 @@
-import { markOverride } from './profileRules';
+import { markOverride } from './assignmentOverride';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { CREWS_SETTING_KEY, crewRoleOf, readCrews } from './crewRegistry';
 import { crewMembers } from './crewWork';
@@ -22,8 +22,7 @@ export async function assignChatProfile(tx: Prisma.TransactionClient, input: Cha
   if (await tx.dismantledChat.findUnique({ where: { chatId: input.chatId } })) throw new Error('This group has been dismantled.');
 
   if (profileId) {
-    await tx.botProfile.findFirstOrThrow({ where: { id: profileId, kind: { not: 'GLOBAL' },
-      ...({}) }, select: { id: true } });
+    await tx.botProfile.findFirstOrThrow({ where: { id: profileId, kind: { not: 'GLOBAL' } }, select: { id: true } });
   }
   if (!inherited && tx.botAssignmentOverride) {
     await markOverride(tx, input.bindingId, 'chat', input.chatId);
@@ -67,7 +66,7 @@ export async function moveOperationalRoute(db: PrismaClient, input: {
     if (input.routeKind === 'crew') {
       if (!crews.crews.some(crew => crew.id === input.routeId)) throw new Error('The selected crew no longer exists.');
     } else {
-      await tx.runtimeBinding.findUniqueOrThrow({ where: { id: input.routeId }, select: { id: true } });
+      await tx.runtimeBinding.findUniqueOrThrow({ where: { id: input.routeId, account: { bot: { isNot: null }, retiredAt: null } }, select: { id: true } });
       if (crewRoleOf(crews, input.routeId)) throw new Error('Choose the crew for a bot that belongs to a crew.');
     }
     const original = await tx.operationalAssignment.findUniqueOrThrow({ where: { id: input.assignmentId } });

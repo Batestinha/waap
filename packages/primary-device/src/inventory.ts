@@ -133,7 +133,9 @@ export class Inventory {
   update(key: string, patch: Partial<Omit<Slot, 'key' | 'androidUser' | 'app' | 'index'>>): Slot {
     const index = this.slots.findIndex((s) => s.key === key);
     if (index < 0) throw new Error(`Unknown slot ${key}.`);
-    this.slots[index] = { ...this.slots[index]!, ...patch };
+    const previous = this.slots[index]!;
+    this.slots[index] = { ...previous, ...patch };
+    if (previous.number !== this.slots[index]!.number) delete this.slots[index]!.notice;
     this.save();
     return { ...this.slots[index]! };
   }

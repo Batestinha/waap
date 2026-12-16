@@ -626,7 +626,7 @@ export class GroupManager {
     const groups = (await transport.getKnownGroups()).filter((group) => isGroupChatId(group.chatId));
     const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
     const discoverableGroups = groups.filter((group) => !suppressedChatIds.has(group.chatId));
-    // Bot Profiles v2 only: which groups this bot finds for the first time (for its crew's starting default).
+    // Reconcile newly discovered groups against persistent crew assignments.
     const known = new Set((await this.db.groupRegistry.findMany({
       where: { runtimeBindingId: this.runtimeBindingId, chatId: { in: discoverableGroups.map((group) => group.chatId) } },
       select: { chatId: true }
@@ -1925,7 +1925,7 @@ export class GroupManager {
     }
   }
 
-  /** Bot Profiles v2: groups this crew bot finds for the first time start as its crew's starting default says. */
+  /** Reconcile newly visible chats without overriding personal choices. */
   private async applyCrewRulesToDiscoveredChats(chatIds: string[]): Promise<void> {
     if (!chatIds.length) return;
     const applied = await discoverCrewChats(this.db, this.runtimeBindingId, chatIds).catch((error: unknown) => {

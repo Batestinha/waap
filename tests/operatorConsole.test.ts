@@ -289,7 +289,6 @@ describe('operator console', () => {
       'operator-notifications',
       'operator-activity',
       'work-queues',
-      'bot-directory',
       'ai-routing',
       'chat-archive',
       'archive-management',
@@ -313,7 +312,7 @@ describe('operator console', () => {
     ]);
     const settingsPages = manifest.modules.flatMap(module => module.pages);
     expect(settingsPages.find(page => page.id === 'scopes')).toMatchObject({
-      navLabel: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [{ path: '/bot/scopes' }, { path: '/settings/shared-settings' }]
+      navLabel: 'Profiles', path: '/settings/bot-profiles', routeAliases: [{ path: '/bot/scopes' }, { path: '/settings/shared-settings' }]
     });
     expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups', navHidden: true });
     expect(settingsPages.find(page => page.id === 'chat-archive')).toMatchObject({
@@ -323,10 +322,8 @@ describe('operator console', () => {
         { id: 'settings', label: 'Settings', targets: ['personal', 'group', 'community'] }
       ] }
     });
-    expect(settingsPages.find(page => page.id === 'bot-directory')).toMatchObject({
-      path: '/bots/settings', apiPath: '/api/v1/bots', renderer: 'botDirectory',
-      mutation: 'durable', permission: 'bot.runtime.manage', runtimeContext: 'hidden'
-    });
+    expect(settingsPages.filter(page => page.workspace?.id === 'bots' && !page.navHidden).map(page => page.navLabel).sort())
+      .toEqual(['Profiles', 'Roster']);
     expect(settingsPages.find(page => page.id === 'message-formats')).toMatchObject({
       path: '/platform/message-formats', controlFilter: { ids: expect.any(Array) }
     });
@@ -437,7 +434,8 @@ describe('operator console', () => {
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crews')).toMatchObject({
       title: 'Bots', navLabel: 'Roster', workspace: { id: 'bots' }, path: '/bot/crews',
-      routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }]
+      apiPath: '/api/v1/bots', permission: 'bot.runtime.manage', runtimeContext: 'hidden',
+      routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }, { path: '/bots/settings' }]
     });
     // Bot Profiles console (user 12-10): the crew's Chats overview is the landing page; communities have their own.
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crew-chats')).toMatchObject({

@@ -1,3 +1,4 @@
+import { automationHold } from '../transport/accountRestrictions';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { UnitResolver } from '../governance/units/unitResolver';
@@ -36,6 +37,7 @@ export async function dispatchConversation(input: {
       (await input.origins.lookup([message.id])).has(message.id)))) return false;
   const bot = await db.bot.findUnique({ where: { whatsAppAccountId: accountId }, select: { id: true, revision: true } });
   if (!bot) return false;
+  if (await automationHold(db, accountId)) return true;
   const botId = bot.id;
   const units = new UnitResolver(db, input.bindingId);
   const token = !self && message.context === 'private' && /^(\/\S+)\s+(w1-[a-f0-9]{16})$/i.exec(message.body.trim());

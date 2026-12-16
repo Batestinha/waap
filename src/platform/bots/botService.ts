@@ -3,6 +3,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
+import { reconcileSenderChats } from '../governance/crews/profileRules';
 import { CREWS_SETTING_KEY } from '../governance/crews/crewRegistry';
 
 const name = z.string().trim().min(1).max(100);
@@ -14,6 +15,13 @@ export const routeInput = z.object({
   profileId: z.string().min(1).nullable(), ordinarySelfPlugins: z.array(z.string().min(1)).default([])
 }).strict();
 
+export function linkedSender(account: { id: string; identityId: string | null; lastReadyAt: Date | null;
+  runtimeBinding: { whatsAppSession: { role: string; state: string; whatsAppAccountId: string | null; readyAt: Date | null } } | null }) {
+  const session = account.runtimeBinding?.whatsAppSession;
+  return !!account.identityId && session?.role === 'ACTIVE_ROUTED' && session.whatsAppAccountId === account.id &&
+    (session.state === 'READY' || (['STARTING', 'DISCONNECTED'].includes(session.state) && !!(session.readyAt || account.lastReadyAt)));
+}
+
 export const creation = presentation.extend({ accountId: z.string().min(1) });
 
 export async function createBot(db: PrismaClient, input: z.input<typeof creation>, actor = 'operator') {
@@ -23,8 +31,7 @@ export async function createBot(db: PrismaClient, input: z.input<typeof creation
     const account = await tx.whatsAppAccount.findUniqueOrThrow({ where: { id: values.accountId },
       include: { bot: true, runtimeBinding: { include: { whatsAppSession: true } } } });
     const binding = account.runtimeBinding;
-    if (account.bot || account.retiredAt || !account.identityId || !binding || binding.desiredRunning ||
-        binding.whatsAppSession.role !== 'ACTIVE_ROUTED' || binding.whatsAppSession.whatsAppAccountId !== account.id ||
+    if (account.bot || account.retiredAt || !linkedSender(account) || !binding || binding.desiredRunning ||
         await tx.runtimeLease.count({ where: { runtimeBindingId: binding.id, expiresAt: { gt: new Date() } } }))
       throw new Error('Choose a stopped, verified, unassigned linked account.');
     await requireIdle(tx, [binding.id], [account.id]);
@@ -36,6 +43,10 @@ export async function createBot(db: PrismaClient, input: z.input<typeof creation
 
 export async function restoreAccount(db: PrismaClient, accountId: string, actor: string) {
   return db.$transaction(async tx => {
+    const account = await tx.whatsAppAccount.findUniqueOrThrow({ where: { id: accountId },
+      include: { runtimeBinding: { include: { whatsAppSession: true } } } });
+    if (!linkedSender(account) || await tx.runtimeLease.count({ where: { whatsAppAccountId: accountId, expiresAt: { gt: new Date() } } }))
+      throw new Error('Verify the linked identity and stop this sender before restoring it.');
     const restored = await tx.whatsAppAccount.updateMany({ where: { id: accountId, retiredAt: { not: null },
       bot: null, identityId: { not: null }, runtimeBinding: { desiredRunning: false,
         whatsAppSession: { role: 'ACTIVE_ROUTED', whatsAppAccountId: accountId } } }, data: { retiredAt: null } });
@@ -51,6 +62,7 @@ export async function setBotRoute(db: PrismaClient, input: z.input<typeof routeI
   const key = { botId, surface };
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+    await tx.bot.update({ where: { id: botId }, data: { revision: { increment: 1 } } });
     const override = { ...key, targetId: '' };
     await tx.botAssignmentOverride.upsert({ where: { botId_surface_targetId: override }, create: override, update: {} });
     if (!profileId) return tx.botRoute.deleteMany({ where: key });
@@ -138,9 +150,7 @@ export async function changeAccount(db: PrismaClient, input: {
     if (bot.revision !== input.revision) throw new Error('Refresh the bot before replacing its account.');
     if (bot.whatsAppAccountId === input.accountId) return bot.id;
     const target = await tx.whatsAppAccount.findUniqueOrThrow({ where: { id: input.accountId }, include: { runtimeBinding: { include: { whatsAppSession: true } }, bot: true } });
-    if (target.retiredAt || target.bot || !target.identityId || !target.runtimeBinding ||
-      target.runtimeBinding.whatsAppSession.role !== 'ACTIVE_ROUTED' ||
-      target.runtimeBinding.whatsAppSession.whatsAppAccountId !== input.accountId) throw new Error('Select an unassigned, linked sender.');
+    if (target.retiredAt || target.bot || !target.runtimeBinding || !linkedSender(target)) throw new Error('Select an unassigned, linked sender.');
     const source = bot.account?.runtimeBinding, next = target.runtimeBinding;
     if (!source) throw new Error('Reconcile the previous runtime binding first.');
     const ids = source ? [source.id, next.id] : [next.id];
@@ -153,6 +163,7 @@ export async function changeAccount(db: PrismaClient, input: {
     if (await tx.botPluginRecord.count({ where: { botId: bot.id, pluginId: { in: ['$prompt', '$private'] },
       updatedAt: { gt: new Date(Date.now() - 30 * 60 * 1000) } } }))
       throw new Error('Wait for pending personal prompts to finish before changing senders.');
+    let inCrew = false;
     if (source) {
       for (const id of [source.whatsAppAccountId, target.id]) await requireReconciledFiles(input.pluginDatabaseDir, id);
       // Existing community transfer does membership, archive lineage and host-role checks.
@@ -168,17 +179,22 @@ export async function changeAccount(db: PrismaClient, input: {
         if (crew.employerBindingId === source.id) crew.employerBindingId = next.id;
         for (const worker of crew.workers) if (worker.bindingId === source.id) worker.bindingId = next.id;
       }
-      if (JSON.stringify(crews) !== original) await tx.botSetting.update({ where: { key: CREWS_SETTING_KEY }, data: { valueJson: JSON.parse(JSON.stringify(crews)) } });
+      inCrew = JSON.stringify(crews) !== original;
+      if (inCrew) {
+        await reconcileSenderChats(tx, source.id, input.actor, true);
+        await tx.botSetting.update({ where: { key: CREWS_SETTING_KEY }, data: { valueJson: JSON.parse(JSON.stringify(crews)) } });
+      }
       await tx.privateContextChoice.deleteMany({ where: { runtimeBindingId: { in: ids } } });
       await tx.privateChatProfile.updateMany({ where: { runtimeBindingId: source.id }, data: { runtimeBindingId: next.id } });
       await tx.operationalAssignment.updateMany({ where: { routeKind: 'solo', routeId: source.id, active: true },
         data: { routeId: next.id, revision: { increment: 1 } } });
     }
     await tx.unit.updateMany({ where: { ownerBotId: bot.id, kind: 'ACCOUNT' }, data: { whatsAppAccountId: target.id } });
-    await tx.bot.update({ where: { id: bot.id, revision: input.revision }, data: {
+    await tx.bot.update({ where: { id: bot.id }, data: {
       whatsAppAccountId: target.id, revision: { increment: 1 },
       changes: { create: { fromAccountId: bot.whatsAppAccountId, toAccountId: target.id, actor: input.actor } }
     } });
+    if (inCrew) await reconcileSenderChats(tx, next.id, input.actor, false);
     await tx.runtimeBinding.update({ where: { id: source.id }, data: { autoRecoverEnabled: false, desiredRunning: false } });
     await tx.whatsAppAccount.update({ where: { id: source.whatsAppAccountId }, data: { retiredAt: new Date() } });
     return bot.id;

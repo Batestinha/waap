@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { reconcileMembers } from './profileRules';
 import { parseStartingDefault, type CrewStartingDefault } from './crewStartingDefault';
-import { deploymentBindingRoles } from '../../integrations/deploymentIntegrations';
 import { readCrewRoleServing } from './crewRoleServing';
 import { crewRoleDrainKey, parseCrewRoleDrain, readCrewRoleStates, type CrewRoleDrain, type CrewRoleMemberState } from './crewRoleState';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -34,7 +33,7 @@ export interface Crew {
   workers: CrewWorker[];
   createdAt: string;
   createdBy: string;
-  /** Bot Profiles v2: the setup a bot gets on joining (crewStartingDefault.ts). */
+  /** Legacy snapshot retained for migration review. New joins use CrewProfileRule. */
   startingDefault?: CrewStartingDefault | undefined;
   /** Bot Profiles v2: when the crew's plugin data moved to its shared folder (crewPluginData.ts). */
   sharedData?: { since: string; by: string; admissionReceipt?: string; admissions?: Record<string, string[]> } | undefined;
@@ -471,18 +470,14 @@ export class CrewRegistry {
       where: { account: { retiredAt: null, bot: { isNot: null } } },
       select: { id: true, displayName: true, desiredRunning: true, lastReadyAt: true,
         account: { select: { displayName: true, phoneNumber: true, bot: { select: { id: true, name: true } } } },
-        whatsAppSession: { select: { state: true } },
-        config: { select: { configJson: true } } },
+        whatsAppSession: { select: { state: true } } },
       orderBy: { id: 'asc' }
     });
     // Crew failover: when a standby last served a crew role for its employer (crewRoles.ts).
     const serving = await readCrewRoleServing(this.db, rows.map((row) => row.id)).catch(() => new Map<string, never[]>());
-    return rows.map(({ config, whatsAppSession, ...binding }) => ({
+    return rows.map(({ whatsAppSession, ...binding }) => ({
       ...binding,
       linked: String(whatsAppSession?.state) === 'READY',
-      // The deployment's sign-in code senders, from each bot's own settings: the employer, and a standby set up
-      // to stand in while the employer is down (the crew relay picks which one serves).
-      sendsLoginCodes: deploymentBindingRoles((config?.configJson ?? {}) as Record<string, unknown>).sendsLoginCodes,
       servedRoles: serving.get(binding.id) ?? []
     }));
   }

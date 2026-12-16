@@ -1,3 +1,4 @@
+import { ConversationRule } from '../runtime/CrewRuleEditor';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { Alert, App, Button, Empty, List, Popconfirm, Space, Switch, Tag, Typography } from '@m3/ui';
@@ -49,6 +50,7 @@ export function CrewPersonProfiles(props: {
   const library = props.profiles.filter(profile => profile.kind !== 'GLOBAL');
 
   return <Space direction="vertical" size="middle" className="full-width crew-person-profiles">
+    {overview.crewId && <ConversationRule crewId={overview.crewId} surface="person" targetId={overview.identityId} onChange={() => { void load(); }} />}
 
     {overview.bots.map(bot => {
       const added = new Set(bot.privateProfiles.map(profile => profile.id));
@@ -70,7 +72,9 @@ export function CrewPersonProfiles(props: {
                 onConfirm={() => void change(bot, { kind: 'remove', botProfileId: context.botProfileId }, 'Private-only profile removed.')}>
                 <Button size="small" danger icon={<Trash2 size={14} />} aria-label="Remove" />
               </Popconfirm>] : []}>
-              <Space wrap><Tag>{SOURCE[context.source]}</Tag>{context.label}</Space>
+              <Space wrap><Tag>{SOURCE[context.source]}</Tag>{context.label}
+                {context.source === 'PRIVATE' && <Tag>{bot.privateProfiles.find(p => p.id === context.botProfileId)?.origin === 'CREW'
+                  ? 'Inherited from crew' : 'Individual override'}</Tag>}</Space>
             </List.Item>} />}
 
         {!bot.standsAside && bot.overlaps?.length ? <div className="crew-overlaps">

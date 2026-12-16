@@ -29,24 +29,18 @@ export async function crewRules(tx: Pick<Tx, 'crewProfileRule'>, crewId?: string
   return [...result.values()];
 }
 
-export async function markOverride(tx: Tx, bindingId: string, surface: string, targetId: string) {
-  const bot = await tx.bot?.findFirst({ where: { account: { runtimeBinding: { id: bindingId } } }, select: { id: true } });
-  if (!bot) return;
-  const key = { botId: bot.id, surface, targetId };
-  await tx.botAssignmentOverride.upsert({ where: { botId_surface_targetId: key }, create: key, update: {} });
-}
-
 // Materialise once per change. All readers (including legacy plugins and workers) see the same effective choices.
 async function project(tx: Tx, rule: Rule, bindingId: string, actor: string, write: boolean, follow = false) {
   const { surface, targetId, crewId, profileIds, ordinarySelfPlugins } = rule;
   const bot = await tx.bot.findFirstOrThrow({ where: { account: { retiredAt: null, runtimeBinding: { id: bindingId } } },
-    select: { id: true, name: true, assignmentOverrides: { where: { surface, targetId } } } });
+    select: { id: true, name: true, revision: true, assignmentOverrides: { where: { surface, targetId } } } });
   const botId = bot.id;
   const own = !!bot.assignmentOverrides.length;
-  const member = { bindingId, botId, name: bot.name, surface, targetId };
+  const member = { bindingId, botId, name: bot.name, revision: bot.revision, surface, targetId };
   const profileId = profileIds[0] ?? null;
   const result = (status: string, current: string[] = []) => ({ ...member, status, current });
   const clearOverride = async () => {
+    if (write) await tx.bot.update({ where: { id: botId }, data: { revision: { increment: 1 } } });
     if (write && follow && own) await tx.botAssignmentOverride.deleteMany({ where: { botId, surface, targetId } });
   };
   if (surface === 'chat') {
@@ -60,6 +54,8 @@ async function project(tx: Tx, rule: Rule, bindingId: string, actor: string, wri
     if (group.standsAside && (!inherited || profileId)) return result("Doesn't act here");
     if (!follow && !inherited && (own || current?.directlyAttached)) return result('Individual override', current ? [current.botProfileId] : []);
     if (!profileId && !inherited) return result('Unchanged');
+    if (inherited && profileId && current?.directlyAttached && current.botProfileId === profileId &&
+        group.enrollmentStatus === 'ENROLLED' && !follow) return result('Already inherited', [profileId]);
     const enable = group.enrollmentStatus === 'DISCOVERED' && !!profileId;
     if (write) {
       await clearOverride();
@@ -99,7 +95,7 @@ async function project(tx: Tx, rule: Rule, bindingId: string, actor: string, wri
 }
 
 export function changeCrewRule(db: PrismaClient, raw: unknown, actor: string) {
-  const { action, expected, follow, ...rule } = ruleInput.parse(raw);
+  const { expected, follow, action: _action, ...rule } = ruleInput.parse(raw);
   if ((['chat','person'].includes(rule.surface) !== !!rule.targetId) ||
       (rule.surface !== 'person' && rule.profileIds.length > 1) ||
       (rule.ordinarySelfPlugins.length && (rule.surface !== 'self' || !rule.profileIds.length)) ||
@@ -113,12 +109,12 @@ export function changeCrewRule(db: PrismaClient, raw: unknown, actor: string) {
     if (rule.surface === 'person') await tx.waIdentity.findUniqueOrThrow({ where: { id: rule.targetId } });
     if (rule.surface === 'chat') await tx.groupRegistry.findFirstOrThrow({ where: { chatId: rule.targetId, runtimeBindingId: { in: members } } });
     const profiles = await tx.botProfile.findMany({ where: { id: { in: rule.profileIds }, kind: { not: 'GLOBAL' } },
-      select: { id: true, pluginInstances: { where: { enabled: true }, select: { pluginId: true } } } });
+      orderBy: { id: 'asc' }, select: { id: true, pluginInstances: { where: { enabled: true }, orderBy: { pluginId: 'asc' }, select: { pluginId: true } } } });
     if (profiles.length !== rule.profileIds.length || rule.ordinarySelfPlugins.some(id => !profiles[0]?.pluginInstances.some(p => p.pluginId === id)))
       throw new Error('Choose a current profile and enabled plugins.');
     const previous = await tx.crewProfileRule.findMany({ where: keyOf(rule), orderBy: { profileId: 'asc' } });
     const impact = await Promise.all(members.map(id => project(tx, rule, id, actor, false, follow.includes(id))));
-    const revision = fingerprint({ previous, rule, follow, impact });
+    const revision = fingerprint({ previous, rule, follow, impact, profiles });
     if (!expected) return { revision, impact };
     if (expected !== revision) throw new Error('The assignment changed. Review it again.');
     await tx.crewProfileRule.deleteMany({ where: keyOf(rule) });
@@ -134,7 +130,12 @@ export function changeCrewRule(db: PrismaClient, raw: unknown, actor: string) {
 export async function joinPreview(tx: Tx, crewId: string, bindingId: string) {
   const rules = await crewRules(tx, crewId);
   const impact = await Promise.all(rules.map(rule => project(tx, rule, bindingId, '', false)));
-  return { revision: fingerprint({ rules, impact }), impact, rules };
+  const groups = await tx.groupRegistry.findMany({ where: { chatId: { in: rules.filter(r => r.surface === 'chat').map(r => r.targetId) } },
+    select: { chatId: true, displayName: true }, orderBy: { id: 'asc' } });
+  const people = await tx.waIdentity.findMany({ where: { id: { in: rules.filter(r => r.surface === 'person').map(r => r.targetId) } },
+    select: { id: true, displayName: true } });
+  const labels = new Map([...groups.map(g => [g.chatId, g.displayName] as const), ...people.map(p => [p.id, p.displayName] as const)]);
+  return { revision: fingerprint({ rules, impact }), impact: impact.map(row => ({ ...row, label: labels.get(row.targetId) })), rules };
 }
 
 export async function reconcileMembers(tx: Tx, before: CrewDocument, after: CrewDocument, actor: string, expected?: string) {
@@ -155,6 +156,17 @@ export async function reconcileMembers(tx: Tx, before: CrewDocument, after: Crew
       if (preview.rules.length && preview.revision !== expected) throw new Error('Review the inherited assignments before adding this member.');
       for (const rule of preview.rules) await project(tx, rule, id, actor, true);
     }
+  }
+}
+
+// Called on the respective sides of the binding change, under the same crew lock.
+// Only inherited chat choices move. Direct choices still require the checked transfer.
+export async function reconcileSenderChats(tx: Tx, bindingId: string, actor: string, retiring: boolean) {
+  const crew = (await readCrews(tx)).crews.find(c => crewMembers(c).includes(bindingId));
+  if (!crew) return;
+  for (const rule of await crewRules(tx, crew.id)) {
+    if (rule.surface !== 'chat') continue;
+    await project(tx, retiring ? { ...rule, profileIds: [] } : rule, bindingId, actor, true);
   }
 }
 

@@ -43,7 +43,7 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
     : [{ bindingId: input.bindingId, standing: 'solo' }];
   const ids = members.map((member) => member.bindingId);
   const [bindings, groups, unitChat, assignments] = await Promise.all([
-    db.runtimeBinding.findMany({ select: { id: true, displayName: true, account: { select: { displayName: true } } } }),
+    db.runtimeBinding.findMany({ where: { account: { retiredAt: null, bot: { isNot: null } } }, select: { id: true, displayName: true, account: { select: { displayName: true, bot: { select: { name: true } } } } } }),
     db.groupRegistry.findMany({
       where: { runtimeBindingId: { in: ids }, chatId: input.chatId },
       select: { inheritedCrewId: true, runtimeBindingId: true, enrollmentStatus: true, standsAside: true,
@@ -52,7 +52,7 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
     db.unitChat.findUnique({ where: { chatId: input.chatId }, select: { origin: true, unit: { select: { id: true, kind: true, name: true } } } }),
     db.operationalAssignment.findMany({ where: { targetId: input.chatId, targetKind: { in: ['group', 'community'] }, active: true }, orderBy: { profileId: 'asc' } })
   ]);
-  const bindingName = new Map(bindings.map((binding) => [binding.id, binding.account?.displayName ?? binding.displayName ?? binding.id]));
+  const bindingName = new Map(bindings.map((binding) => [binding.id, binding.account?.bot?.name ?? binding.account?.displayName ?? binding.displayName ?? binding.id]));
   const roster = document.crews.map(crew => ({ kind: 'crew' as const, id: crew.id, name: [crew.employerBindingId, ...crew.workers.map(w => w.bindingId)]
     .map(id => bindingName.get(id) ?? id).sort().join(' + ') }));
   const solo = bindings.filter(binding => !crewRoleOf(document, binding.id)).map(binding => ({ kind: 'solo' as const, id: binding.id, name: bindingName.get(binding.id)! }));
