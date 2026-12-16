@@ -16,7 +16,7 @@ import {
   COMMUNITY_SUBGROUPS_CONFIGURE_METHOD,
   COMMUNITY_SUBGROUPS_RECONCILE_CREATOR_METHOD,
   COMMUNITY_SUBGROUPS_SERVICE_ID
-} from '../../../../.cache/official-plugin-tests/community-subgroups/src/serviceApi';
+} from '../../../../.cache/official-plugin-tests/admin-assistant/src/subgroups/serviceApi';
 import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import {
   createEventsHooks,

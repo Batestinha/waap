@@ -22,7 +22,6 @@ const officialPluginIds = [
   'official.address-book-sync',
   'official.send-group-history',
   'official.community-permanent-member-tag',
-  'official.community-subgroups',
   'official.community-events',
   'official.geocoder',
   'official.piwigo-gallery',

@@ -12,7 +12,7 @@ import {
   TransportCommunitySubgroupPreCreateError,
   TransportGroupNotFoundError
 } from '../../../src/platform/transport/transportErrors';
-import { defaultCommunitySubgroupCreationPolicy } from '../../../.cache/official-plugin-tests/community-subgroups/src/creationPolicy';
+import { defaultCommunitySubgroupCreationPolicy as defaults } from '../../../.cache/official-plugin-tests/admin-assistant/src/subgroups/creationPolicy';
 import { buildGroupParticipantIdentityEvidence } from '../../../src/platform/identity/groupParticipantIdentityEvidence';
 import type { RequiredGroupCreatorAddResult } from '../../../src/platform/transport/transportTypes';
 import { requiredCreatorAddIdempotencyKey } from '../../../src/platform/pluginRuntime/runtime/requiredCommunitySubgroupCreator';
@@ -70,6 +70,9 @@ function createPluginCommunityOperations(
     transport
   });
 }
+
+// Exercise both policy directions explicitly, independent of the plugin's current safe default.
+const defaultCommunitySubgroupCreationPolicy = { ...defaults, parentMemberAddPermission: 'everyone' as const };
 
 describe('PluginCommunityOperations', () => {
   it('resolves one exact scoped community and a live joined subgroup suggestion hint', async () => {
