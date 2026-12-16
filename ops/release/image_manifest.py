@@ -2396,7 +2396,10 @@ def inspect_quiesced_wabp_authorities(
             for mount in mounts
             if isinstance(mount, dict) and isinstance(mount.get("Name"), str)
         }
-        touches_wabp = bool(mount_names & WABP_VOLUME_NAMES)
+        touches_wabp = bool(mount_names & (WABP_VOLUME_NAMES | {
+            name.replace("topomare-waap-", "topomare-wabp-", 1)
+            for name in WABP_VOLUME_NAMES
+        } | {"topomare-wabp-baileys-auth-v1"}))
         has_wabp_project = project == COMPOSE_PROJECT_NAME or (
             isinstance(project, str) and project.startswith("wa-bot-")
         )
