@@ -1,17 +1,17 @@
 import { z } from 'zod';
 
-/** A clarifying question's likely answers: short labels WABP shows as buttons, a list or numbered text. */
+/** A clarifying question's likely answers: short labels waap shows as buttons, a list or numbered text. */
 export const ASSISTANT_CLARIFY_OPTION_MAX_CHARACTERS = 60;
 export const ASSISTANT_CLARIFY_QUESTION_MAX_CHARACTERS = 200;
 export const ASSISTANT_CLARIFY_IMAGE_ID_MAX_CHARACTERS = 200;
 export const assistantClarifyOptionsSchema = z.array(z.string().trim().min(1).max(ASSISTANT_CLARIFY_OPTION_MAX_CHARACTERS))
   .min(2).max(10).refine((options) => new Set(options.map((option) => option.toLocaleLowerCase())).size === options.length);
 
-/** An image message from the conversation for each likely answer, in order: WABP may show the answers as a carousel. */
+/** An image message from the conversation for each likely answer, in order: waap may show the answers as a carousel. */
 export const assistantClarifyOptionImagesSchema = z.array(z.string().trim().min(1).max(ASSISTANT_CLARIFY_IMAGE_ID_MAX_CHARACTERS))
   .min(2).max(10).refine((ids) => new Set(ids).size === ids.length);
 
-/** Several questions with likely answers asked at once: WABP may show them as one form. */
+/** Several questions with likely answers asked at once: waap may show them as one form. */
 export const assistantClarifyQuestionsSchema = z.array(z.object({
   question: z.string().trim().min(1).max(ASSISTANT_CLARIFY_QUESTION_MAX_CHARACTERS),
   options: assistantClarifyOptionsSchema
@@ -36,7 +36,7 @@ export interface AssistantClarifyFormField {
   choices: Array<{ id: string; title: string }>;
 }
 
-/** Questions WABP can show as one form: each leaves room for the Skip choice WABP adds to a field that may stay blank. */
+/** Questions waap can show as one form: each leaves room for the Skip choice waap adds to a field that may stay blank. */
 export function assistantClarifyQuestionsFitForm(questions: readonly AssistantClarifyQuestion[]): boolean {
   return questions.length >= 2 && questions.every((entry) => entry.options.length <= 9);
 }
@@ -60,7 +60,7 @@ export function assistantClarifyFormAnswerText(
   return fields.map((field) => {
     const value = answers[field.id];
     const chosen = (Array.isArray(value) ? value : value === undefined ? [] : [value])
-      // Only the field's own choices count: WABP's Skip choice and unknown IDs read as blank.
+      // Only the field's own choices count: waap's Skip choice and unknown IDs read as blank.
       .flatMap((id) => field.choices.filter((choice) => choice.id === id).map((choice) => choice.title));
     return `${field.label}: ${chosen.length ? chosen.join(', ') : blank}`;
   }).join('\n');

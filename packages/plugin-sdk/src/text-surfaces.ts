@@ -7,7 +7,7 @@
  * (poll-contract.ts; the daemon's utf8.RuneCountInString).
  *
  * Evidence for the numbers: polls as in poll-contract.ts (WhatsApp Web's AB props); group and channel names 100 and
- * descriptions 2048 as WhatsApp Web's group and newsletter editors cap them (WABP's own channel.create and the group
+ * descriptions 2048 as WhatsApp Web's group and newsletter editors cap them (waap's own channel.create and the group
  * plugins already used them); captions 1024 (message-slot.ts); a text message 65536.
  */
 export const WHATSAPP_TEXT_SURFACE_IDS = [

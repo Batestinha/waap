@@ -35,7 +35,7 @@ export interface PluginHookContext extends ServicePluginContext {
   memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;
   listEnabledScopes?: (() => Promise<Array<{ scopeId: string }>>) | undefined;
   enqueuePluginJob?: ((input: PluginJobInput) => Promise<unknown>) | undefined;
-  /** Core API 0.3.42: where the plugin's own queued private messages stand (WABP paces them). */
+  /** Core API 0.3.42: where the plugin's own queued private messages stand (waap paces them). */
   privateDeliveryStatus?: import('./private-delivery').PluginPrivateDeliveryStatus | undefined;
   /** Core API 0.3.61: how long private messages to these people would take under the bot's limits (nothing is sent). */
   privateDeliveryEstimate?: import('./private-delivery').PluginPrivateDeliveryEstimate | undefined;

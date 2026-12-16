@@ -30,7 +30,7 @@ done
 docker exec "$network-pg" pg_isready -h 127.0.0.1 -U fixture -d native_fixture >/dev/null
 common=(-e 'DATABASE_URL=postgresql://fixture:fixture@pg:5432/native_fixture?sslmode=disable' -e REDIS_URL=redis://redis:6379
   -e SECRET_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
-  -e WABS_DISABLED=true -e BOT_INTERNAL_ADMIN_TOKEN=isolated-native-runner-token
+  -e WAAPS_DISABLED=true -e BOT_INTERNAL_ADMIN_TOKEN=isolated-native-runner-token
   -e TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE= -e PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE=
   -e WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE= -e BOT_INTERNAL_ADMIN_TOKEN_FILE=)
 # Each migration is one PostgreSQL query, including files that use temporary

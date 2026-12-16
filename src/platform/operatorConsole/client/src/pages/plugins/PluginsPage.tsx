@@ -1,10 +1,12 @@
+import { storeExpansion } from '../../../../brand';
+import { authenticationLocale } from '../../api/browser-auth';
 import { ItemDetails } from '../../components/ItemDetails';
 import { EntityRow } from '../../components/modern';
 import { PageSearch } from '../../components/PageSearch';
 import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageActions } from '../../components/PageActions';
-import { installedPluginsPath, wabsPath } from '../../../../pluginNavigation';
+import { installedPluginsPath, waapsPath } from '../../../../pluginNavigation';
 import { PluginUpdateControls } from './PluginUpdateControls';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import type { ReactElement } from 'react';
@@ -72,11 +74,11 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       const next = new URLSearchParams(search);
       next.delete('view');
       if (selected.installed) return <Navigate replace to={installedPluginsPath + '?' + next} />;
-      return <Alert type="info" message="This plugin is not installed." action={<Link to={wabsPath + '?' + next}>View in waaps</Link>} />;
+      return <Alert type="info" message="This plugin is not installed." action={<Link to={waapsPath + '?' + next}>View in waaps</Link>} />;
     }
     const split = !machineRead && Boolean(selectedPluginId);
     const detail = split ? <Space direction="vertical" size="large" className="full-width">
-      {management && search.get('returnTo') === wabsPath && <Link to={wabsPath}>Back to waaps</Link>}
+      {management && search.get('returnTo') === waapsPath && <Link to={waapsPath}>Back to waaps</Link>}
       <PluginDetailPage key={selectedPluginId} management={management} pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={packagesChanged} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </Space> : undefined;
     const storeCard = (plugin: JsonRecord) => {
@@ -111,6 +113,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
     </Dropdown>;
     const directory = <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
+      {!management && <Typography.Text type="secondary">{storeExpansion[typeof document === 'undefined' ? 'en' : authenticationLocale()]}</Typography.Text>}
       {management && <PageViewSelector label="Plugin directory view" value={view} onChange={key => updateQuery({ view: key })} options={[
         { value: 'installed', label: `Installed (${packages.length})` },
         { value: 'updates', label: `Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
@@ -147,7 +150,7 @@ function pluginDetailHref(plugin: JsonRecord, search: URLSearchParams): string {
   const next = new URLSearchParams(search);
   next.set('plugin', stringValue(plugin.pluginId));
   next.delete('view');
-  return `${plugin.installed ? installedPluginsPath : wabsPath}?${next}`;
+  return `${plugin.installed ? installedPluginsPath : waapsPath}?${next}`;
 }
 
 function PluginDirectory({ catalog, plugins, selection, search }: {
@@ -162,7 +165,7 @@ function PluginDirectory({ catalog, plugins, selection, search }: {
   const row = (plugin: JsonRecord) => {
     const id = stringValue(plugin.pluginId);
     const target = new URLSearchParams(search);
-    if (catalog && plugin.installed) target.set('returnTo', wabsPath);
+    if (catalog && plugin.installed) target.set('returnTo', waapsPath);
     const href = pluginDetailHref(plugin, target);
     const version = stringValue(plugin.installedVersion ?? plugin.latestCompatibleVersion ?? plugin.latestVersion);
     const duplicate = (titles.get(pluginTitle(plugin)) ?? 0) > 1;

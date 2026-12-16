@@ -1,7 +1,7 @@
 /**
  * Core API 0.3.59: the operator's own bots.
  *
- * Every WhatsApp account this WABP installation runs as a bot, so a plugin can tell its operator's bots from
+ * Every WhatsApp account this waap installation runs as a bot, so a plugin can tell its operator's bots from
  * people: another bot in a group is no newcomer, and a bot that is an admin is no person who is one. Stopped bots
  * and bots outside a crew are listed too; an account that has never been linked has no WhatsApp identity and is not.
  *

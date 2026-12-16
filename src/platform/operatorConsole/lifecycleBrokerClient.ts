@@ -68,11 +68,11 @@ export class UnixLifecycleBrokerClient implements LifecycleBroker {
     private readonly timeoutMs = 20 * 60 * 1000
   ) {
     if (socketPath !== CANONICAL_SOCKET && socketPath !== STANDALONE_LIFECYCLE_SOCKET) {
-      throw new Error(`WABP lifecycle broker socket must be ${CANONICAL_SOCKET} or ${STANDALONE_LIFECYCLE_SOCKET}.`);
+      throw new Error(`waap lifecycle broker socket must be ${CANONICAL_SOCKET} or ${STANDALONE_LIFECYCLE_SOCKET}.`);
     }
     // The host broker serves one signed release; the standalone sidecar runs the image it was started with.
     if (socketPath === CANONICAL_SOCKET ? !RELEASE_DIGEST.test(releaseDigest) : releaseDigest !== '' && !RELEASE_DIGEST.test(releaseDigest)) {
-      throw new Error('WABP coordinated release digest is invalid.');
+      throw new Error('waap coordinated release digest is invalid.');
     }
   }
 

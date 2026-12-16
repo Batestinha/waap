@@ -54,7 +54,7 @@ function entryOf(chat: InboxChat): ConversationEntry {
 
 /**
  * Chats (USER 12-11): one crew-wide composer. The list is the crew's inbox and contact list at once; an open chat is
- * read and answered as one crew bot ("Send as"), and its Settings show WhatsApp's own settings, then WABP's (who serves
+ * read and answered as one crew bot ("Send as"), and its Settings show WhatsApp's own settings, then waap's (who serves
  * the chat, read only) and the plugins'.
  */
 export function ConversationsPage(props: RoutedPageProps) {

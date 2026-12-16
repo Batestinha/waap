@@ -132,10 +132,10 @@
   },
   "schemaVersion": 1,
   "sourceHashes": {
-    "package-lock.json": "a942659d65ff9407889724aa499cb0db6a146369269220800e859d5c32ad8ddb",
-    "package.json": "e5534d893097465ccb808be9bc9a070f6880640eb7afb36bbe83583f07c416c5",
-    "packages/plugin-sdk/package-lock.json": "d8a8abb8e9856b4fcf4291d1e1f14919a9f617b7758570faf842ab7fc008be20",
-    "packages/plugin-sdk/package.json": "5399cba170ffd1dd2118ea2b3ccf30a63698bee7b342ca563b9b1b222827e997",
+    "package-lock.json": "f5a6c43ac2ede1e67a797dd9fd98f708f68667b87ce9d8b454d3820aeeed457b",
+    "package.json": "a55f104ee28041948f629c5f1f790bb66a9d276c5e796db5e280ab0e39e90d56",
+    "packages/plugin-sdk/package-lock.json": "0bb54d8f5883f87098adec2094ea1bbf371390ddafe5a17faaa9e78bfafdb025",
+    "packages/plugin-sdk/package.json": "c1f704fb5c51e7691e3cf106e0c2826fdc2c3dba4ecf456eb4b8818b4eedb330",
     "src/platform/transport/whatsmeow/go.mod": "df804a409ef3bb24495e97570541d76f870315c8f57e70ce01928ded310932ff",
     "src/platform/transport/whatsmeow/go.sum": "c6ea67302ff563c617f933bf1c25ac0615173623773dbeb9002faccffe9d40b8"
   }

@@ -14,7 +14,7 @@ import type { SendTextOptions, TransportAdapter } from '../../platform/transport
 import { DEFAULT_NATIVE_CONTROL_POLICY, type NativeControlPolicy } from '../../platform/whatsappControls/nativeControlPolicy';
 
 /**
- * Declared event announcements. A plugin says what announcing its event consists of; WABP decides how it appears
+ * Declared event announcements. A plugin says what announcing its event consists of; waap decides how it appears
  * (a WhatsApp event card, or text when no card can be sent) and keeps it matching the event after every change.
  *
  * The plugin's latest declaration is the desired state; what WhatsApp shows is the published state. A sync job brings

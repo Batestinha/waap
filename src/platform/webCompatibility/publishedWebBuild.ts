@@ -2,7 +2,7 @@
  * The WhatsApp Web build currently published, read from web.whatsapp.com's service worker.
  *
  * Ported from Baileys' fetchLatestWaWebVersion (MIT, Copyright (c) 2025 Rajeh Taher/WhiskeySockets),
- * which this monitor used before WABP stopped shipping Baileys: same request, same headers, same parse.
+ * which this monitor used before waap stopped shipping Baileys: same request, same headers, same parse.
  */
 const SERVICE_WORKER_URL = 'https://web.whatsapp.com/sw.js';
 // The minimal headers web.whatsapp.com answers without its anti-bot page.

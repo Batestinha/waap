@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
  * Operator-console sign-in is pluggable. The console and its operations only
  * see a normalized principal; how the browser proved who it is belongs to the
  * selected provider:
- * - `local`: accounts stored by WABP itself (no external service needed);
+ * - `local`: accounts stored by waap itself (no external service needed);
  * - `oidc`: any OpenID Connect provider, with an operator allowlist;
  * - `topomare-session`: the Topomare Central session projection, continuously
  *   revalidated on every request.
@@ -47,7 +47,7 @@ export interface OperatorConsoleOwner {
 /** What the unauthenticated login page needs to know. */
 export interface OperatorConsoleAuthDescriptor {
   provider: OperatorConsoleAuthProviderKind;
-  /** Label shown on sign-in/sign-out buttons, e.g. "WABP" or "Topo & Maré". */
+  /** Label shown on sign-in/sign-out buttons, e.g. "waap" or "Topo & Maré". */
   productLabel: string;
   /** Whether a link back to an external hub exists. */
   hub: boolean;

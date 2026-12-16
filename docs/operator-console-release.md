@@ -1,16 +1,16 @@
 # Console releases
 
-A WABP release restarts every bot, so each one reconnects to WhatsApp. That is too much for a change that
+A waap release restarts every bot, so each one reconnects to WhatsApp. That is too much for a change that
 touches only the operator console, such as new wording, a layout fix or another page. A console release
 ships the console alone: only the console container restarts. The bots, their WhatsApp connections, the
-lifecycle broker and the other WABP containers keep running.
+lifecycle broker and the other waap containers keep running.
 
 The console and the bots share four contracts. A console release may go out only while all four are
 unchanged:
 
 | Contract | What the bots and the console share |
 | --- | --- |
-| `database` | The Prisma schema and its migrations. Only a WABP release migrates the database. |
+| `database` | The Prisma schema and its migrations. Only a waap release migrates the database. |
 | `runtimeApi` | The bot's HTTP bridge, the console's client for it, action definitions, configuration, job and outbox payloads, WhatsApp controls, crews. |
 | `lifecycleBroker` | The broker's wire protocol, its Go sources and the console's client for it. |
 | `plugins` | The plugin SDK, the module loader, the plugin runtime and the console's plugin services. |
@@ -23,12 +23,12 @@ owns, and the shared files: console files the bots load too.
 Two checks in `scripts/console-component.cjs` decide whether a change can go out as a console release:
 
 - `node scripts/console-component.cjs change --repo . --base <running release commit>` lists every file
-  changed since the running WABP release. It passes only when:
+  changed since the running waap release. It passes only when:
   - every changed file is one the console owns, under the declaration at both commits, so a change to the
     declaration cannot widen it;
   - documentation and tests (`inert`) may change too, since no image runs them;
   - no contract changed.
-  It exits 3 when the change needs a WABP release, and names the files or contracts that are the reason.
+  It exits 3 when the change needs a waap release, and names the files or contracts that are the reason.
 - `node scripts/console-component.cjs ownership` follows the imports from the bots' entry points
   (`runtimeEntryPoints`) and fails if any of them loads a file the console owns. Such a file belongs under
   `shared`. A console release can't change it, because the bots would still run the old copy. The
@@ -51,7 +51,7 @@ and reactivation. Operators can review this transition in the console release re
 ## How the host runs one
 
 A console release is one image layer on the running release's console image. It carries the changed
-console sources, their compiled output and a rebuilt browser client. The signed WABP release set and its
+console sources, their compiled output and a rebuilt browser client. The signed waap release set and its
 manifest stay unchanged, and so do the MFA release receipts the bots run with. `runtime.env` records the
 choice:
 
@@ -89,16 +89,16 @@ The maintainers' `console.py` builds a console release and `console_host.py` app
    - the overlay holds console-owned files only;
    - the candidate's contracts equal those of the release's application image;
    - the monitor's suites pass.
-3. It signs a manifest that names the commit, the image, the contract digest and the WABP release it was
+3. It signs a manifest that names the commit, the image, the contract digest and the waap release it was
    built for.
-4. On the host, under the same lock as WABP releases, it checks the signature and that the same WABP release
+4. On the host, under the same lock as waap releases, it checks the signature and that the same waap release
    still runs. It refuses while an operator has a WhatsApp Web viewer open, while the monitor is busy, and
    within six hours of a 429 from WhatsApp. Then it pulls the image, selects it in `runtime.env` and
    recreates the console alone.
 5. It then checks that:
    - the console answers;
    - the console runs the selected image and commit;
-   - no other WABP container restarted;
+   - no other waap container restarted;
    - the console reaches every bot through the lifecycle broker;
    - every bot and the console report the same contracts;
    - the compatibility monitor, which checks every fixture account once more after the change, passes.
@@ -106,20 +106,20 @@ The maintainers' `console.py` builds a console release and `console_host.py` app
    If any check fails, it selects the previous console again, so the release rolls back. A rolled-back
    release isn't tried again: fix it and release a new commit.
 
-Console releases go out from `main`. Each is built against the running WABP release and contains every
+Console releases go out from `main`. Each is built against the running waap release and contains every
 console change since that release, so a console release replaces any earlier one rather than stacking on
 it. `console.py --reactivate <commit>` goes back to an earlier console release that passed its checks on
-the same WABP release. `console.py --withdraw` goes back to the console the WABP release shipped.
+the same waap release. `console.py --withdraw` goes back to the console the waap release shipped.
 
-## WABP releases
+## waap releases
 
-A WABP release always ships its own console, built from the same commit as the bots. When it switches,
+A waap release always ships its own console, built from the same commit as the bots. When it switches,
 it clears the console selection, and the console it ships includes every console change on `main`, so
-nothing is lost. If the WABP release rolls back, the console release that ran before it comes back with
+nothing is lost. If the waap release rolls back, the console release that ran before it comes back with
 the previous release.
 
-A console release made for one WABP release never runs on another: the host checks the release it was
-built for. After a WABP release, release console changes again from `main` if needed.
+A console release made for one waap release never runs on another: the host checks the release it was
+built for. After a waap release, release console changes again from `main` if needed.
 
-A WABP release that predates console releases has no `console-component.json`. The host refuses console
+A waap release that predates console releases has no `console-component.json`. The host refuses console
 releases on it.

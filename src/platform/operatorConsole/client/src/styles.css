@@ -3793,7 +3793,7 @@ button.m-row-main { cursor:pointer; }
 .conversation-sender-select { min-width:140px; }
 .conversation-settings-as { display:block; margin-bottom:12px; }
 
-/* USER 12-11: Settings tells WhatsApp's own settings, WABP's and plugins' apart. */
+/* USER 12-11: Settings tells WhatsApp's own settings, waap's and plugins' apart. */
 .whatsapp-info-block { margin-top:18px; }
 .whatsapp-info-block-head { display:flex; align-items:center; gap:8px; margin:0; padding:4px 12px 8px; color:var(--m-text-soft); font-size:13px; font-weight:600; }
 .whatsapp-info-origin { display:inline-flex; align-items:center; gap:6px; margin-inline-start:auto; color:var(--m-text-soft); font-size:12px; overflow-wrap:anywhere; }
@@ -3849,7 +3849,7 @@ button.m-row-main { cursor:pointer; }
   .crew-bar-other-name { display:none; }
 }
 
-/* WABP owns the frame and attribution for declarative plugin contributions. */
+/* waap owns the frame and attribution for declarative plugin contributions. */
 .plugin-frame {
   --plugin-border:color-mix(in srgb, var(--m-warning) 60%, transparent);
   border:1px dashed var(--plugin-border);

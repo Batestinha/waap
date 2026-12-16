@@ -11,7 +11,7 @@ const identityOrigin = new URL(issuer).origin;
 const output = '/out';
 const targets = [
   { name: 'roles', path: '/bot/access', selector: '.access-page dt', api: '/api/v1/permissions' },
-  { name: 'plugins', path: '/plugins/wabs', selector: '.plugin-store-grid .plugin-store-identity h4', api: '/api/v1/plugin-store' }
+  { name: 'plugins', path: '/plugins/waaps', selector: '.plugin-store-grid .plugin-store-identity h4', api: '/api/v1/plugin-store' }
 ];
 
 // A reviewed, read-only scope can be mounted with the probe after the consolidation release.

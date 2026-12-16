@@ -1,3 +1,4 @@
+import { platformName } from './brand';
 import { createHash, randomInt } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -102,7 +103,7 @@ export class LocalOperatorConsoleAuth implements OperatorConsoleAuthProvider {
   async describe(): Promise<OperatorConsoleAuthDescriptor> {
     return {
       provider: this.kind,
-      productLabel: 'waap',
+      productLabel: platformName,
       hub: false,
       setupRequired: await this.ensureSetupCode()
     };

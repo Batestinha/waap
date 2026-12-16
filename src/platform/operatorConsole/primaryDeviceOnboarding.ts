@@ -158,7 +158,7 @@ export interface PrimaryDeviceOnboardingDeps {
 }
 
 /**
- * Connects a WhatsApp account to WABP from its number alone. The primary device registers the
+ * Connects a WhatsApp account to waap from its number alone. The primary device registers the
  * number if it does not hold it yet (a person enters the 6-digit code WhatsApp sends them, and
  * the PIN if one is set), then every provider links as a device of the account: the device
  * types each pairing code itself. One onboarding runs at a time; the device does one thing at a

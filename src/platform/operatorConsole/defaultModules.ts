@@ -1,4 +1,5 @@
-import { installedPluginsPath, wabsPath } from './pluginNavigation';
+import { storeName, storeExpansion } from './brand';
+import { installedPluginsPath, waapsPath } from './pluginNavigation';
 import { z } from 'zod';
 import { aiRoutingModule } from './aiRoutingModule';
 import { primaryDeviceModule } from './primaryDeviceModule';
@@ -955,10 +956,11 @@ function pluginsModule(): OperatorConsoleModule {
       pages: [
         {
           id: 'plugin-catalog',
-          title: 'waaps',
-          navLabel: 'waaps',
-          description: 'WhatsApp Bot Store. Discover and install plugins.',
-          path: wabsPath,
+          title: storeName,
+          navLabel: storeName,
+          description: storeExpansion.en,
+          path: waapsPath,
+          routeAliases: [{ path: '/plugins/wabs' }],
           rendererOptions: { reopenAtRoot: true },
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',

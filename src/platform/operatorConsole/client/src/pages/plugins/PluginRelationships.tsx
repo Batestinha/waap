@@ -1,4 +1,4 @@
-import { installedPluginsPath, wabsPath } from '../../../../pluginNavigation';
+import { installedPluginsPath, waapsPath } from '../../../../pluginNavigation';
 import { Space, Tag, Typography } from '@m3/ui';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ReactElement } from 'react';
@@ -77,7 +77,7 @@ export function PluginRelationshipList(props: RelationshipProps): ReactElement {
       const showWarning = !row.compatible && (group.required || Boolean(row.installedVersion));
       return <li key={row.pluginId}>
         <Space wrap size={[8, 4]}>
-          {name ? <Link to={{ pathname: row.installedVersion ? installedPluginsPath : wabsPath, search: next.toString() }}>{name}</Link> : <strong>{row.pluginId}</strong>}
+          {name ? <Link to={{ pathname: row.installedVersion ? installedPluginsPath : waapsPath, search: next.toString() }}>{name}</Link> : <strong>{row.pluginId}</strong>}
           <Typography.Text code>{row.versionRange === '*' ? 'Any version' : row.versionRange}</Typography.Text>
           <Tag color={showWarning ? 'warning' : 'default'}>{status}</Tag>
         </Space>

@@ -39,11 +39,11 @@ export const assistantModelTurnSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('clarify'),
     question: z.string().min(1).max(1000),
-    /** Likely answers; the person may still type their own. WABP shows them as buttons, a list or text. */
+    /** Likely answers; the person may still type their own. waap shows them as buttons, a list or text. */
     options: assistantClarifyOptionsSchema.optional(),
-    /** An image message from the conversation for each option, in order; WABP may show them as a carousel. */
+    /** An image message from the conversation for each option, in order; waap may show them as a carousel. */
     optionImages: assistantClarifyOptionImagesSchema.optional(),
-    /** Several questions with likely answers asked at once; WABP may show them as one form. */
+    /** Several questions with likely answers asked at once; waap may show them as one form. */
     questions: assistantClarifyQuestionsSchema.optional()
   }).strict(),
   z.object({

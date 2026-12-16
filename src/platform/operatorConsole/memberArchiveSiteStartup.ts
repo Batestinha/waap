@@ -8,7 +8,7 @@ import { createMemberArchiveSite } from './memberArchiveSite';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 
 /**
- * Starts WABP's own member archive site when WABP_ARCHIVE_PUBLIC_URL is set (bots then send one-time sign-in
+ * Starts waap's own member archive site when WABP_ARCHIVE_PUBLIC_URL is set (bots then send one-time sign-in
  * links to it). It listens on WABP_ARCHIVE_PORT (default 3101) of the console container. Members may also sign
  * in with an OpenID Connect account they connected: WABP_ARCHIVE_OIDC_* settings, defaulting to WABP_OIDC_*.
  */

@@ -468,7 +468,7 @@ export function GroupDetailWorkspace(props: {
   createChild?: (() => void) | undefined;
   groupDirectory?: ((linked: LiveDetail['linkedGroups']) => ReactNode) | undefined;
   chatSettings?: ReactNode;
-  /** USER 12-11: WABP's and plugins' pages in the chat's Settings, after WhatsApp's own. */
+  /** USER 12-11: waap's and plugins' pages in the chat's Settings, after WhatsApp's own. */
   extraPages?: WhatsAppInfoPage[] | undefined;
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;

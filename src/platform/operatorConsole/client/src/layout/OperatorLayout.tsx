@@ -5,7 +5,7 @@ import { AdwaitaHeaderBar, AdwaitaNavigation, Button, Grid, KeyboardShortcuts, L
 import { ArrowLeft, List, Menu as MenuIcon, PanelLeft, X } from 'lucide-react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
-import { WabpMark } from '../components/WabpMark';
+import { WaapMark } from '../components/WaapMark';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { inboxListSearch, pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
@@ -248,7 +248,7 @@ export function OperatorLayout(props: {
     navigate(hrefFor(page, reopen));
     setMobileNav(false);
   };
-  const navPages = machineRead ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/wabs') : visiblePages;
+  const navPages = machineRead ? props.pages.filter(page => page.path === '/bot/access' || page.path === '/plugins/waaps') : visiblePages;
   let activeSection = activePage;
   const ancestors = new Set<string>();
   while (activeSection?.navHidden && activeSection.navParentId && !ancestors.has(activeSection.id)) {
@@ -363,7 +363,7 @@ export function OperatorLayout(props: {
       header={null}
       adwaita={{
         sidebar: <div id="operator-sidebar">
-          <AdwaitaHeaderBar title={<span className="operator-product-name"><WabpMark size={24} />{props.manifest.product.name}</span>} />
+          <AdwaitaHeaderBar title={<span className="operator-product-name"><WaapMark size={24} />{props.manifest.product.name}</span>} />
           {workspaceLinks}
           {sidebarPages}
           {otherLinks}

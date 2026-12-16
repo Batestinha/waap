@@ -1,4 +1,4 @@
-name: Validate WABS plugin migration
+name: Validate waaps plugin migration
 
 on:
   push:
@@ -64,7 +64,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: wabp-regressions-${{ github.sha }}
+          name: waap-regressions-${{ github.sha }}
           path: validation-results/
           retention-days: 14
           if-no-files-found: ignore
@@ -78,20 +78,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the production image from pinned inputs
-        run: docker build --pull --progress=plain --iidfile candidate-image.id --tag "wabp-ci:${GITHUB_SHA}" .
+        run: docker build --pull --progress=plain --iidfile candidate-image.id --tag "waap-ci:${GITHUB_SHA}" .
       - name: Check runtime files inside the rebuilt image
         run: |
-          docker run --rm --network=none --entrypoint=node "wabp-ci:${GITHUB_SHA}" -e '
+          docker run --rm --network=none --entrypoint=node "waap-ci:${GITHUB_SHA}" -e '
             const fs = require("node:fs");
             for (const file of ["dist/src/runtime/accountRuntime/main.js", "dist/src/platform/operatorConsole/server.js", "packages/plugin-sdk/dist/clock.js", "packages/plugin-module-loader/index.cjs", "dist/src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json"]) {
               if (!fs.statSync(file).isFile()) throw new Error("Missing runtime file: " + file);
             }
-            const loader = require("@wabp/plugin-module-loader");
+            const loader = require("@waap/plugin-module-loader");
             if (typeof loader.importPluginModule !== "function") throw new Error("Missing native plugin module loader");
             console.log("Compiled runtime, console and plugin SDK assets are present");
           '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: wabp-image-identity-${{ github.sha }}
+          name: waap-image-identity-${{ github.sha }}
           path: candidate-image.id
           retention-days: 14

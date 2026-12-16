@@ -1,8 +1,8 @@
 /**
- * Core API 0.3.42: WABP's paced private delivery, seen from a plugin.
+ * Core API 0.3.42: waap's paced private delivery, seen from a plugin.
  *
  * A plugin queues private messages with `message.sendText` (an `idempotencyKey`, and optionally
- * `deliverBy` plus `privateDeliveryFallback`). WABP's private-message limits pace them; nothing is
+ * `deliverBy` plus `privateDeliveryFallback`). waap's private-message limits pace them; nothing is
  * dropped silently. This reads back where each of the plugin's own messages stands, so a panel can
  * show "12 sent, 3 waiting until 14:20, 1 posted in the group instead".
  */
@@ -37,7 +37,7 @@ export type PluginPrivateDeliveryStatus = (scopeId: string, idempotencyKeys: rea
 
 /**
  * Core API 0.3.61: how long private messages to these people would take under the bot's private-message
- * limits, if they were queued now. WABP replays its own rules on a copy of the account's state (its crew
+ * limits, if they were queued now. waap replays its own rules on a copy of the account's state (its crew
  * included), after the private messages already waiting; nothing is reserved or sent. The plugin decides
  * whether that is soon enough.
  */
@@ -54,7 +54,7 @@ export interface PrivateDeliveryEstimate {
   recipients: Array<{
     chatId: string;
     /**
-     * Whether the person has ever written to the bot privately: WABP's limits treat those who have more
+     * Whether the person has ever written to the bot privately: waap's limits treat those who have more
      * lightly (spacing only) than those who never contacted the bot.
      */
     contactedBot: boolean;
@@ -67,7 +67,7 @@ export interface PrivateDeliveryEstimate {
   allDeliveredBy: string | null;
   /** Private messages already waiting on the bot, which go first. */
   queuedAhead: number;
-  /** How far the estimate looks (ISO); WABP looks 7 days ahead. */
+  /** How far the estimate looks (ISO); waap looks 7 days ahead. */
   horizonEnd: string;
   /** WhatsApp throttled the bot: messages to people who never contacted it wait at least until then (ISO). */
   pausedUntil?: string | undefined;

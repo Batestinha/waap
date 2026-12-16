@@ -30,7 +30,7 @@ export function runningConsoleImage(env: NodeJS.ProcessEnv = process.env): strin
 export const PROBE_READY_WAIT = { limitMs: 90_000, pollMs: 5_000 };
 
 /**
- * After WhatsApp answers 429 to an account's Web session, the account's live checks pause like WABP's own sends after
+ * After WhatsApp answers 429 to an account's Web session, the account's live checks pause like waap's own sends after
  * WhatsApp throttles them (Standard): 6 hours, doubled by each 429 within a day of the last one, up to a day. On 12-07
  * the checks kept loading WhatsApp Web for a rate-limited fixture account every hour, and each failed again.
  */
@@ -116,7 +116,7 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
       else account.issues.viewportSession = 'The test viewer did not expose its Web build.';
     } else account.issues.viewportSession = layout.detail;
   } catch {
-    account.issues.viewportSession = 'The test viewer was interrupted or unavailable. WABP will retry.';
+    account.issues.viewportSession = 'The test viewer was interrupted or unavailable. waap will retry.';
   }
   return rateLimited;
 }
@@ -151,7 +151,7 @@ export async function checkWebCompatibility(
     observed.add(report.published);
     delete report.issues.published;
   } catch {
-    report.issues.published = 'The published WhatsApp Web build could not be identified. WABP will check again.';
+    report.issues.published = 'The published WhatsApp Web build could not be identified. waap will check again.';
   }
   if (targets.length) delete report.issues.target;
   else report.issues.target = 'In Accounts → WhatsApp Web, open session information and choose an account for live checks.';
@@ -198,7 +198,7 @@ export async function checkWebCompatibility(
             await checks.restoreRuntime(target.sessionId);
             delete account.issues.runtimeStop;
           } catch {
-            account.issues.runtimeStop = 'Stopping the temporary test runtime failed. WABP will retry.';
+            account.issues.runtimeStop = 'Stopping the temporary test runtime failed. waap will retry.';
           }
         }
       }
@@ -209,7 +209,7 @@ export async function checkWebCompatibility(
     if (limit && Date.now() < limit.until) {
       account.issues.rateLimited = 'WhatsApp answered 429 (too many requests) to this account’s WhatsApp Web session at ' +
         new Date(limit.seenAt).toISOString() + '. Its live checks pause until ' + new Date(limit.until).toISOString() +
-        ', as WABP’s sends pause after WhatsApp throttles them. Another 429 within a day of this one doubles the next pause.';
+        ', as waap’s sends pause after WhatsApp throttles them. Another 429 within a day of this one doubles the next pause.';
     } else delete account.issues.rateLimited;
     report.accounts.push(account);
   }
@@ -241,7 +241,7 @@ export async function checkWebCompatibility(
       if (!failures.length) report.testedBuilds = [...new Set([...report.testedBuilds, ...observed])].slice(-32);
     } catch {
       signal.throwIfAborted();
-      report.issues.runner = 'The compatibility test processes could not complete. WABP will retry.';
+      report.issues.runner = 'The compatibility test processes could not complete. waap will retry.';
     }
   }
   report.checkedAt = Date.now();

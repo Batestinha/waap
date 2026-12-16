@@ -129,6 +129,6 @@ export const DURABLE_KEY_MAX_LENGTH = 200;
 
 /** Narrows the host's durable capability, failing clearly on a host older than Core API 0.3.95. */
 export function requireDurable(context: PluginDurableContext): PluginDurable {
-  if (!context.durable) throw new Error('This plugin needs durable functions (WABP Core API 0.3.95 or later).');
+  if (!context.durable) throw new Error('This plugin needs durable functions (waap Core API 0.3.95 or later).');
   return context.durable;
 }

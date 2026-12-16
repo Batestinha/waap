@@ -1,5 +1,5 @@
 /**
- * WABP links one WhatsApp connection per account: a whatsmeow linked device. The console offers no other bot
+ * waap links one WhatsApp connection per account: a whatsmeow linked device. The console offers no other bot
  * transport and no primary-provider choice. `WhatsAppProviderLink` rows and stored statuses of any other provider
  * are ignored; the WhatsApp Web viewer (`web`) links its own device from its own page.
  */

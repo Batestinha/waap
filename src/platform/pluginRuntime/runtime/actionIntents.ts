@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import Redis from 'ioredis';
-import type { PluginAction } from '@wabs/plugin-sdk';
+import type { PluginAction } from '@waaps/plugin-sdk';
 
 /**
  * 12-09: a deferred plugin action replays only while it is still the latest instruction for its target. A lock deferred

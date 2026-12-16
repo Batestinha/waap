@@ -35,7 +35,7 @@ export async function requireStopped(tx: Tx) {
       AND a."heartbeatAt" < now() - interval '5 minutes'
       AND NOT EXISTS (SELECT 1 FROM "RuntimeLease" l WHERE l."runtimeBindingId" = b.id AND l."expiresAt" > now())
     ) LIMIT 1`;
-  if (live[0]) throw new Error(`Drain the WABP plugin runtime before cutover: ${live[0].consumerKey}`);
+  if (live[0]) throw new Error(`Drain the waap plugin runtime before cutover: ${live[0].consumerKey}`);
 }
 
 export function packageData(p: PreparedPluginPackage, defaultMessages: Record<string, string> = {}) {
@@ -92,7 +92,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
   for (const p of packages) {
     if (p.sourceKind !== 'ARCHIVE' || !['OFFICIAL','VERIFIED'].includes(p.trustLevel)) throw new Error('A verified immutable archive is required.');
     const loaded = await loader.loadInstallation({ ...packageData(p), packageManifestJson: asJson(p.packageManifest) as Prisma.JsonValue, status: 'INSTALLED' });
-    if (!loaded) throw new Error('Workspace package is incompatible with this WABP runtime.');
+    if (!loaded) throw new Error('Workspace package is incompatible with this waap runtime.');
     manifests.push(loaded.plugin.manifest);
   }
   validateWorkspaceOwners(manifests);

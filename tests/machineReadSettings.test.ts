@@ -52,9 +52,9 @@ describe('scoped plugin settings for the browser reader', () => {
     const manifest = { modules: [{ id:'plugins', title:'Plugins', permissions:['operator_console.read'], actions:[], pages:[
       page('/bot/plugins/vendor.groups/settings', 'pluginSettings', pluginId),
       page('/bot/plugins/vendor.other/settings', 'pluginSettings', 'vendor.other'),
-      page('/plugins/wabs', 'plugins')
+      page('/plugins/waaps', 'plugins')
     ] }] } as never;
     expect(machineReadManifest(manifest, new Set([pluginId])).modules[0]?.pages.map(p => p.path))
-      .toEqual(['/bot/plugins/vendor.groups/settings', '/plugins/wabs']);
+      .toEqual(['/bot/plugins/vendor.groups/settings', '/plugins/waaps']);
   });
 });
