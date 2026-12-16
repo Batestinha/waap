@@ -48,7 +48,9 @@ The rest of this page applies only to the `topomare-session` provider.
 The WAAP operator console implements the Topomare operator-console v1 session
 contract introduced by Topomare platform commit `4973fcb` (equivalent contract
 commit `3dd7104`). In that deployment the browser origin is fixed at
-`https://waap.topomare.de`, and alternate browser hosts are not accepted.
+`https://waap.topomare.de`, and alternate browser hosts are not accepted. The signed release manifest and
+account delivery receipts must both be prepared with that exact origin before
+switching the running console.
 
 ### Authorization boundary
 
