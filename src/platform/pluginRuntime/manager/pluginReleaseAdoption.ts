@@ -30,10 +30,16 @@ export const pluginAdoptionPlanSchema = z.object({
   previousSourceCommit: sourceCommit, sourceCommit,
   coordinatedReleaseSha256: sha256, recoveryReceiptSha256: sha256,
   beforeInventorySha256: sha256, afterInventorySha256: sha256, protectedStateSha256: sha256,
-  changes: z.array(changeSchema), preservedUnavailablePluginIds: z.array(z.string().min(1))
+  changes: z.array(changeSchema), preservedUnavailablePluginIds: z.array(z.string().min(1)),
+  targetPluginIds: z.array(z.string().min(1)).min(1).optional()
 }).strict().superRefine((value, context) => {
   for (const values of [value.changes.map(row => row.id), value.changes.map(row => row.pluginId), value.preservedUnavailablePluginIds]) {
     if (new Set(values).size !== values.length) context.addIssue({ code: z.ZodIssueCode.custom, message: 'Duplicate adoption identity' });
+  }
+  if (value.targetPluginIds &&
+      (new Set(value.targetPluginIds).size !== value.changes.length ||
+       value.changes.some(change => !value.targetPluginIds!.includes(change.pluginId)))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetPluginIds'], message: 'Adoption targets must match package changes' });
   }
 });
 export type PluginAdoptionPlan = z.infer<typeof pluginAdoptionPlanSchema>;
@@ -47,10 +53,33 @@ export interface PluginAdoptionSnapshot {
   enabledPluginIds: string[];
   protectedStateSha256: string;
   inventorySha256: string;
+  targetPluginIds?: string[];
 }
 
-/** Global installation changes affect every account, so capture all account-owned settings. */
-export async function capturePluginAdoptionSnapshot(db: Prisma.TransactionClient): Promise<PluginAdoptionSnapshot> {
+/** Full adoptions examine global state; a single plugin upgrade has a bounded snapshot. */
+export async function capturePluginAdoptionSnapshot(
+  db: Prisma.TransactionClient, targetPluginIds?: readonly string[]
+): Promise<PluginAdoptionSnapshot> {
+  if (targetPluginIds?.length) {
+    const target = [...new Set(targetPluginIds)].sort();
+    const where = { pluginId: { in: target } };
+    const [installations, instances, identityConfigs, records, migrations] = await Promise.all([
+      db.pluginInstallation.findMany({ orderBy: { id: 'asc' } }),
+      db.pluginInstance.findMany({ where, orderBy: { id: 'asc' } }),
+      db.pluginIdentityConfig.findMany({ where, orderBy: { id: 'asc' } }),
+      db.pluginDataRecord.count({ where }),
+      db.pluginDataMigration.count({ where })
+    ]);
+    return {
+      installations,
+      targetPluginIds: target,
+      enabledPluginIds: [...new Set(instances.filter(row => row.enabled).map(row => row.pluginId))].sort(),
+      protectedStateSha256: adoptionDigest({
+        instances: instances.map(storedKeys), identityConfigs: identityConfigs.map(storedKeys), records, migrations
+      }),
+      inventorySha256: installationInventoryDigest(installations)
+    };
+  }
   const [installations, instances, identityConfigs, scopes, scopeGroups, records, migrations, packs, locales, settings, runtimeSettings] = await Promise.all([
     db.pluginInstallation.findMany({ orderBy: { id: 'asc' } }),
     db.pluginInstance.findMany({ orderBy: { id: 'asc' } }),
@@ -90,6 +119,8 @@ export async function preparePluginAdoption(input: {
 }): Promise<PluginAdoptionPlan> {
   const snapshot = input.snapshot;
   if (snapshot.inventorySha256 !== installationInventoryDigest(snapshot.installations)) throw new Error('Adoption snapshot inventory changed');
+  const targetPluginIds = input.targetPluginIds ? [...new Set(input.targetPluginIds)].sort() : undefined;
+  if (JSON.stringify(snapshot.targetPluginIds) !== JSON.stringify(targetPluginIds)) throw new Error('Adoption snapshot targets differ from the requested targets');
   const bundled = new Set(BUNDLED_PLUGIN_SOURCES.map(source => source.plugin.manifest.pluginId));
   const unavailable = new Set(input.preservedUnavailablePluginIds ?? []);
   for (const pluginId of unavailable) {
@@ -101,7 +132,7 @@ export async function preparePluginAdoption(input: {
   const activeIds = new Set(active.map(row => row.pluginId));
   if (activeIds.size !== active.length) throw new Error('Resolve duplicate active installations before adoption');
   if (snapshot.installations.some(row => row.status === 'REMOVING')) throw new Error('Plugin removal must finish before adoption');
-  const targetIds = new Set(input.targetPluginIds ?? activeIds);
+  const targetIds = new Set(targetPluginIds ?? activeIds);
   const targets = active.filter(row => targetIds.has(row.pluginId));
   if (targets.length !== targetIds.size || targets.length !== preparedById.size ||
       targets.some(row => !preparedById.has(row.pluginId))) {
@@ -151,7 +182,8 @@ export async function preparePluginAdoption(input: {
     beforeInventorySha256: snapshot.inventorySha256,
     afterInventorySha256: installationInventoryDigest(snapshot.installations.map(row => ({ ...row, ...afterById.get(row.id) }))),
     protectedStateSha256: snapshot.protectedStateSha256, changes,
-    preservedUnavailablePluginIds: [...unavailable].sort()
+    preservedUnavailablePluginIds: [...unavailable].sort(),
+    ...(targetPluginIds ? { targetPluginIds } : {})
   });
 }
 
@@ -166,10 +198,10 @@ export async function adoptPluginRelease(db: PrismaClient, rawPlan: unknown, ver
   await verifyArtifacts(plan, 'forward');
   const planSha256 = adoptionDigest(plan);
   return db.$transaction(async tx => {
-    await lockAdoptionState(tx);
+    await lockAdoptionState(tx, plan.targetPluginIds !== undefined);
     const key = JOURNAL_PREFIX+planSha256;
     const previous = await tx.botSetting.findUnique({ where: { key } });
-    const snapshot = await capturePluginAdoptionSnapshot(tx);
+    const snapshot = await capturePluginAdoptionSnapshot(tx, plan.targetPluginIds);
     if (previous) {
       const journal = journalSchema.parse(previous.valueJson);
       if (adoptionDigest(journal.plan) !== planSha256 || journal.state !== 'adopted' || snapshot.inventorySha256 !== plan.afterInventorySha256) {
@@ -181,7 +213,7 @@ export async function adoptPluginRelease(db: PrismaClient, rawPlan: unknown, ver
       throw new Error('Plugin inventory or protected settings changed after capture; recapture before adoption');
     }
     await applyPackageReferences(tx, plan, 'after');
-    const after = await capturePluginAdoptionSnapshot(tx);
+    const after = await capturePluginAdoptionSnapshot(tx, plan.targetPluginIds);
     if (after.inventorySha256 !== plan.afterInventorySha256 || after.protectedStateSha256 !== snapshot.protectedStateSha256) {
       throw new Error('Package adoption changed protected state');
     }
@@ -197,19 +229,19 @@ export async function rollbackPluginRelease(db: PrismaClient, rawPlan: unknown, 
   await verifyArtifacts(plan, 'rollback');
   const planSha256 = adoptionDigest(plan);
   return db.$transaction(async tx => {
-    await lockAdoptionState(tx);
+    await lockAdoptionState(tx, plan.targetPluginIds !== undefined);
     const key = JOURNAL_PREFIX+planSha256;
     const row = await tx.botSetting.findUnique({ where: { key } });
     if (!row) throw new Error('No committed package adoption to roll back');
     const journal = journalSchema.parse(row.valueJson);
     if (adoptionDigest(journal.plan) !== planSha256) throw new Error('Adoption journal identity mismatch');
-    const before = await capturePluginAdoptionSnapshot(tx);
+    const before = await capturePluginAdoptionSnapshot(tx, plan.targetPluginIds);
     if (journal.state === 'rolled-back' && before.inventorySha256 === plan.beforeInventorySha256) {
       return { planSha256, state: 'rolled-back' as const, changed: false };
     }
     if (journal.state !== 'adopted' || before.inventorySha256 !== plan.afterInventorySha256) throw new Error('Installed package inventory drifted before rollback');
     await applyPackageReferences(tx, plan, 'before');
-    const after = await capturePluginAdoptionSnapshot(tx);
+    const after = await capturePluginAdoptionSnapshot(tx, plan.targetPluginIds);
     if (after.inventorySha256 !== plan.beforeInventorySha256 || after.protectedStateSha256 !== before.protectedStateSha256) {
       throw new Error('Package rollback changed protected state');
     }
@@ -218,7 +250,11 @@ export async function rollbackPluginRelease(db: PrismaClient, rawPlan: unknown, 
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5_000, timeout: 30_000 });
 }
 
-async function lockAdoptionState(tx: Prisma.TransactionClient) {
+async function lockAdoptionState(tx: Prisma.TransactionClient, targeted: boolean) {
+  if (targeted) {
+    await tx.$executeRaw(Prisma.sql`LOCK TABLE "PluginInstallation", "PluginInstance", "PluginIdentityConfig", "BotSetting" IN SHARE ROW EXCLUSIVE MODE`);
+    return;
+  }
   // Static table names; serializes metadata and every protected state writer.
   await tx.$executeRaw(Prisma.sql`LOCK TABLE "PluginInstallation", "PluginInstance", "PluginIdentityConfig", "Scope", "ScopeGroup",
     "PluginDataRecord", "PluginDataMigration", "LanguagePackInstallation", "LocalePreference", "BotSetting", "RuntimeSetting" IN SHARE ROW EXCLUSIVE MODE`);

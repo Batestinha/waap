@@ -39,6 +39,8 @@ function database() {
   const db: Record<string, any> = { $executeRaw: vi.fn(async () => 0) };
   const normalizedData = (data: Row) => Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value === Prisma.JsonNull ? null : value]));
   for (const name of Object.keys(tables)) db[name] = {
+    count: async ({ where }: { where?: Row } = {}) => (db[name]!.findMany({ where }) as Promise<Row[]>)
+      .then(rows => rows.length),
     findMany: async ({ where }: { where?: Row } = {}) => structuredClone(tables[name]!.filter(row =>
       !where?.NOT?.key?.startsWith || !row.key.startsWith(where.NOT.key.startsWith))),
     findUnique: async ({ where }: { where: Row }) => structuredClone(tables[name]!.find(row => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null),
@@ -176,18 +178,18 @@ describe('retiring a bundled installation', () => {
     tables.pluginInstance![0]!.enabled = enabled;
     const unrelated = { ...installation(), id: 'unrelated-installation', pluginId: 'official.geocoder' };
     tables.pluginInstallation!.push(unrelated);
-    const snapshot = await capturePluginAdoptionSnapshot(db);
+    const snapshot = await capturePluginAdoptionSnapshot(db, [pluginId]);
     const plan = await preparePluginAdoption({ snapshot, packages: [prepared], policy, targetPluginIds: [pluginId],
       previousSourceCommit: '1'.repeat(40), sourceCommit: '2'.repeat(40),
       coordinatedReleaseSha256: '3'.repeat(64), recoveryReceiptSha256: '4'.repeat(64) });
     await adoptPluginRelease(db, plan, verifyArtifacts);
     expect(tables.pluginInstallation![0]).toMatchObject({ pluginId, sourceKind: 'ARCHIVE', id: 'preserved-installation' });
-    expect((await capturePluginAdoptionSnapshot(db)).protectedStateSha256).toBe(snapshot.protectedStateSha256);
+    expect((await capturePluginAdoptionSnapshot(db, [pluginId])).protectedStateSha256).toBe(snapshot.protectedStateSha256);
     expect(tables.pluginInstance![0]!.enabled).toBe(enabled);
     expect(tables.pluginInstallation![1]).toEqual(unrelated);
     expect(Object.keys(tables.pluginInstallation![0]!.manifestJson.defaultMessages).length).toBeGreaterThan(0);
     await rollbackPluginRelease(db, plan, verifyArtifacts);
-    const restored = await capturePluginAdoptionSnapshot(db);
+    const restored = await capturePluginAdoptionSnapshot(db, [pluginId]);
     expect(restored.inventorySha256).toBe(snapshot.inventorySha256);
     expect(restored.protectedStateSha256).toBe(snapshot.protectedStateSha256);
   }, 30_000);

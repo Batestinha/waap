@@ -53,7 +53,7 @@ async function prepare(inputFile: string) {
   }
   assertRegistryRelationshipsMatchPackage(registryVersion, manifest);
 
-  const snapshot = await capturePluginAdoptionSnapshot(prisma);
+  const snapshot = await capturePluginAdoptionSnapshot(prisma, [id]);
   const current = snapshot.installations.find(row => row.pluginId === id && row.status === 'INSTALLED');
   if (current?.sourceKind !== 'BUNDLED') throw new Error('Expected an existing bundled AI Assistant installation');
   return preparePluginAdoption({
