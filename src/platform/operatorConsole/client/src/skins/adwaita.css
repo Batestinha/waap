@@ -92,6 +92,7 @@
   padding: 8px 12px;
   background: transparent;
 }
+[data-skin="adwaita"] #operator-sidebar [data-adwaita-header="title"] { padding-inline: 0; }
 [data-skin="adwaita"] #operator-sidebar :is([data-adwaita-header="start"], [data-adwaita-header="end"]):empty {
   display: none;
 }
