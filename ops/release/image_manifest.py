@@ -145,18 +145,18 @@ EXTERNAL_IMAGE_SPECS = (
 )
 
 WABP_VOLUME_NAMES = {
-    "topomare-wabp-postgres-v1",
-    "topomare-wabp-redis-v1",
-    "topomare-wabp-whatsapp-auth-v1",
-    "topomare-wabp-operator-console-whatsapp-web-v1",
-    "topomare-wabp-media-v1",
-    "topomare-wabp-plugin-installations-v1",
-    "topomare-wabp-plugin-databases-v1",
-    "topomare-wabp-logs-v1",
-    "topomare-wabp-tmp-v1",
-    "topomare-wabp-backups-v1",
-    "topomare-wabp-piwigo-config-v1",
-    "topomare-wabp-runtime-config-v1",
+    "topomare-waap-postgres-v1",
+    "topomare-waap-redis-v1",
+    "topomare-waap-whatsapp-auth-v1",
+    "topomare-waap-operator-console-whatsapp-web-v1",
+    "topomare-waap-media-v1",
+    "topomare-waap-plugin-installations-v1",
+    "topomare-waap-plugin-databases-v1",
+    "topomare-waap-logs-v1",
+    "topomare-waap-tmp-v1",
+    "topomare-waap-backups-v1",
+    "topomare-waap-piwigo-config-v1",
+    "topomare-waap-runtime-config-v1",
 }
 
 TOP_LEVEL_KEYS = {
@@ -2414,9 +2414,9 @@ def inspect_quiesced_wabp_authorities(
         if state.get("Status") != "running" or health_status != "healthy":
             fail(f"WABP {service} must be running and healthy during logical capture.")
         expected_volume = (
-            "topomare-wabp-postgres-v1"
+            "topomare-waap-postgres-v1"
             if service == "postgres"
-            else "topomare-wabp-redis-v1"
+            else "topomare-waap-redis-v1"
         )
         if expected_volume not in mount_names:
             fail(f"WABP {service} is not attached to its canonical authoritative volume.")
