@@ -90,10 +90,16 @@ const object = revision + ':src/plugins/official/nl-assistant';
 let repository = root;
 try { git(root, ['rev-parse', '--verify', object]); }
 catch {
-  // A shallow CI clone may not have this tree. Fetch into the ignored test fixture only.
-  repository = historical;
-  git(repository, ['init', '--quiet']);
-  git(repository, ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--filter=blob:none', '--depth=1', 'https://github.com/Batestinha/waap.git', revision]);
+  // The CI checkout step can read the pinned private tree without persisting credentials.
+  repository = path.join(destination, 'historical-source');
+  await mkdir(repository, { recursive: true });
+  assert.equal((await lstat(repository)).isSymbolicLink(), false);
+  try { git(repository, ['rev-parse', '--verify', object]); }
+  catch {
+    // For shallow local clones use the caller's normal Git authentication.
+    git(repository, ['init', '--quiet']);
+    git(repository, ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--depth=1', 'https://github.com/Batestinha/waap.git', revision]);
+  }
 }
 assert.equal(git(repository, ['rev-parse', object]), tree);
 for (const name of git(repository, ['ls-tree', '--name-only', tree]).split('\n')) {
