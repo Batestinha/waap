@@ -153,7 +153,7 @@ waap_install() (
   mv -f "$scratch/tag" "$marker"
   mv -f "$scratch/docker-compose.yml" docker-compose.yml
   mv -f "$scratch/release-manifest.json" release-manifest.json
-  printf 'WAAP_APPLICATION_IMAGE=%s\nWAAP_OPERATOR_CONSOLE_IMAGE=%s\n' "$image" "$image" > "$scratch/images"
+  printf 'WABP_APPLICATION_IMAGE=%s\nWABP_OPERATOR_CONSOLE_IMAGE=%s\n' "$image" "$image" > "$scratch/images"
   if [[ $project == waap ]]; then
     printf '%s\n' 'WAAP_SHARED_VOLUME_PREFIX=waap' 'WAAP_INTEGRATION_NETWORK=waap-integration' >> "$scratch/images"
   fi

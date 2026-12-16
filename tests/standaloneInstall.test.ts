@@ -58,7 +58,7 @@ esac`);
     expect(first.status).toBe(0);
     expect(first.stdout).toContain('http://localhost:3100/login');
     expect(readFileSync(join(dir, '.waap-image.env'), 'utf8')).toBe(
-      'WAAP_APPLICATION_IMAGE=' + image + '\nWAAP_OPERATOR_CONSOLE_IMAGE=' + image + '\nWAAP_SHARED_VOLUME_PREFIX=waap\nWAAP_INTEGRATION_NETWORK=waap-integration\n');
+      'WABP_APPLICATION_IMAGE=' + image + '\nWABP_OPERATOR_CONSOLE_IMAGE=' + image + '\nWAAP_SHARED_VOLUME_PREFIX=waap\nWAAP_INTEGRATION_NETWORK=waap-integration\n');
     writeFileSync(join(dir, '.env'), 'WABP_TEST_SETTING=existing\n');
     expect(run().status).toBe(0);
     expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('WABP_TEST_SETTING=existing\n');
