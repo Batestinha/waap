@@ -950,9 +950,32 @@ export class OperatorConsoleOperationsService {
     return value;
   }
 
+  private async operatorArchivedMessage(runtimeBindingId: string, chatId: string, searchDocumentId: string) {
+    const context = await this.resolveRuntimeContext({ runtimeBindingId });
+    if (!(await this.databaseStatus()).ok) {
+      throw httpError(503, 'Chat archive storage is unavailable.');
+    }
+
+    const accountArchive = this.chatArchiveForRuntime(context, 'account');
+    const exact = await accountArchive.getMessageDetail({ chatId, searchDocumentId });
+    if (exact) return exact;
+
+    if (chatId.endsWith('@g.us')) {
+      // The crew transcript may show a different account's copy of this group message.
+      const shared = await this.chatArchiveForRuntime(context).getMessageDetail({ chatId, searchDocumentId });
+      if (shared) {
+        const observed = await accountArchive.getMessageDetail({ chatId, waMsgId: shared.waMsgId })
+          ?? await accountArchive.findMessageByStanzaId({ chatId, messageId: shared.waMsgId });
+        if (observed) return observed;
+      }
+    }
+
+    throw httpError(404, 'Archived message was not found.');
+  }
+
   async operatorMessageMenu(input:unknown) {
     const body=operatorTargetSchema.extend({messageId:z.string().min(1).max(160)}).parse(input);
-    const detail=await this.chatArchiveMessageDetail({runtimeBindingId:body.runtimeBindingId,chatId:body.chatId,searchDocumentId:body.messageId,perspective:'account'});
+    const detail = await this.operatorArchivedMessage(body.runtimeBindingId, body.chatId, body.messageId);
     const key=`${body.runtimeBindingId}:${body.chatId}`;
     const cached=this.menuCapabilities?.get(key);
     if(cached&&Date.now()-cached.at>30000&&!cached.refreshing){cached.refreshing=true;void this.operatorCapabilities(body).catch(()=>{}).finally(()=>{cached.refreshing=false;});}
@@ -965,6 +988,15 @@ export class OperatorConsoleOperationsService {
     if(capabilities.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'},{id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
     if(capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
     if(capabilities.messageActions?.includes('message:delete-everyone')&&(detail.fromMe || capabilities.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
+    const additionalActions = [
+      { id: 'unpin-message', label: 'Unpin message' },
+      { id: 'unstar', label: 'Unstar message' },
+      { id: 'keep', label: 'Keep disappearing message' },
+      { id: 'unkeep', label: 'Stop keeping message' },
+      { id: 'reactions', label: 'View reactions' },
+      ...(detail.fromMe ? [{ id: 'edit', label: 'Edit message' }, { id: 'info', label: 'Delivery information' }] : [])
+    ];
+    actions.push(...additionalActions.filter(action => capabilities.messageActions?.includes(`message:${action.id}`)));
     if(detail.nativeContent?.kind==='form-offer' && !detail.fromMe && capabilities.canSend && capabilities.nativeMethods?.includes('sendNativePrompt')) {
       const states=await formStates(this.db,body.runtimeBindingId,body.chatId,[detail.waMsgId]);
       if(!states.has(detail.waMsgId)) actions.push({id:'fill-form',label:'Fill in form'});

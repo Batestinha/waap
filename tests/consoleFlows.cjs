@@ -169,10 +169,18 @@ async function run(browser,width,lang){
     fixtures.session = { ...fixtures.session, operatorId: 'fixture-operator' };
     fixtures['account-profile'] = { displayName: 'Alex Operator', avatarDataUrl: avatar };
   }
+  if (process.env.MESSAGE_MENU) {
+    fixtures.view = { ...fixtures.view, total: 1, html: `<!doctype html><html><body>
+      <button onclick="parent.postMessage({channel:'topomare.archive',version:1,type:'message-menu',
+        messageId:'shared-document',copyText:'Riverside message',x:10,y:30,
+        context:{providerMessageId:'crew-key',senderName:'Alex',fromMe:false}},'*')">Message actions</button>
+    </body></html>` };
+  }
+  let messageMenuReads = 0;
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR);
+  const touch = width <= 760 && Boolean(process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -185,6 +193,14 @@ async function run(browser,width,lang){
       return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
     let status=200;
+    if (process.env.MESSAGE_MENU && key === 'message-menu') {
+      messageMenuReads++;
+      assert.equal(url.searchParams.get('runtimeBindingId'), 'b1');
+      assert.equal(url.searchParams.get('chatId'), 'club@g.us');
+      assert.equal(url.searchParams.get('messageId'), 'shared-document');
+      payload = { text: 'Riverside message', actions: [{ id: 'reply', label: 'Reply' }, { id: 'react', label: 'React' }],
+        message: { providerMessageId: 'sender-key', chatId: 'club@g.us', senderName: 'Alex' } };
+    }
     if (process.env.WORKSPACE_SETTINGS && f.endsWith('/extensions/access/controls')) {
       const descriptor = fixtures.controls.controls[0].descriptor;
       payload = { controls: [{ descriptor: { ...descriptor, id: 'plugin.sample0.access', label: 'Installation access',
@@ -280,6 +296,32 @@ async function run(browser,width,lang){
     await page.waitForSelector('.account-menu-identity img', { visible: true, timeout: 5000 });
     assert.deepEqual(errors, []);
     console.log('Account avatar and menu verified at ' + width);
+    await browserContext.close();
+    return;
+  }
+  if (process.env.MESSAGE_MENU) {
+    await go('/chats?account=a0&runtimeBindingId=b0&inbox=list');
+    await page.locator('::-p-text(Riverside club)').click();
+    const iframe = await page.waitForSelector('iframe.rich-history', { visible: true, timeout: 5000 });
+    const archive = await iframe.contentFrame();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+      document.execCommand = command => {
+        if (command !== 'copy' || !(document.activeElement instanceof HTMLTextAreaElement)) return false;
+        const field = document.activeElement;
+        window.copiedMessage = field.value.slice(field.selectionStart, field.selectionEnd);
+        return true;
+      };
+    });
+    await archive.click('button');
+    const menu = '.archive-message-context-menu';
+    await page.waitForSelector(menu, { visible: true, timeout: 5000 });
+    assert.deepEqual(await page.$$eval(menu + ' [role="menuitem"]', items => items.map(item => item.textContent.trim())), ['Copy', 'Reply', 'React']);
+    await page.locator(menu + ' ::-p-text(Copy)').click();
+    await page.waitForFunction(() => window.copiedMessage === 'Riverside message');
+    assert.equal(messageMenuReads, 1);
+    assert.deepEqual(errors, []);
+    console.log('Crew message actions and selected clipboard text verified at ' + width);
     await browserContext.close();
     return;
   }

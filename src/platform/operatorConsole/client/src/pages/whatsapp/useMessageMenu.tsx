@@ -4,12 +4,11 @@ import { NativeActionsPanel } from './NativeActionsPanel';
 import { checkedFormAnswers } from '../../../../../whatsappControls/nativeContent';
 import { NativeContentView } from './NativeContentView';
 import type { NativeContent } from '../../../../../whatsappControls/nativeContent';
-import { conversationCapabilities } from './conversationCapabilities';
 import { useCallback, useRef } from 'react';
 import { App, Input, Select, Space } from '@m3/ui';
 import type { MessageMenuLoader } from '@topomare/archive-ui';
 import { asArray, asRecord, formatCell } from '../../components/value';
-import { api, errorMessage, withQueryParams } from '../../api/client';
+import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import type { ConversationEntry } from './conversationDirectory';
 export interface ReplySelection { messageId:string; sourceChatId:string; targetChatId:string; author:string; text:string }
 interface Menu { nativeContent?:NativeContent;text:string; actions:Array<{id:string;label:string;danger?:boolean}>; message:{providerMessageId:string;chatId:string;sender?:string;senderName:string;text:string} }
@@ -18,31 +17,18 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
   const current=useRef(props);current.current=props;
   return useCallback(async(chatId,id,context)=>{
     const props=current.current;
-    let data:Menu;
-    if(context){
-      const [caps, detail] = await Promise.all([
-        conversationCapabilities(props.runtimeBindingId,chatId),
-        api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id})).catch(()=>undefined)
-      ]);
+    let data: Menu;
+    try {
+      data = await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu', {
+        runtimeBindingId: props.runtimeBindingId, chatId, messageId: id
+      }));
+    } catch (error) {
       // A crew transcript can include messages the sending account never observed.
-      if (!detail) return { text: context.text, actions: [] };
-      const actions:Menu['actions']=[];
-      if(caps.canSend)actions.push({id:'reply',label:'Reply'});
-      if(context.sender&&!context.fromMe&&chatId.endsWith('@g.us'))actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${context.senderName}`});
-      if(caps.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'});
-      if(caps.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
-      if(caps.chatActions)actions.push({id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
-      if(caps.messageActions?.includes('message:delete-everyone')&&(context.fromMe||caps.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
-      const extraActions = [
-        { id: 'unpin-message', label: 'Unpin message' }, { id: 'unstar', label: 'Unstar message' },
-        { id: 'keep', label: 'Keep disappearing message' }, { id: 'unkeep', label: 'Stop keeping message' },
-        { id: 'reactions', label: 'View reactions' },
-        ...(context.fromMe ? [{ id: 'edit', label: 'Edit message' }, { id: 'info', label: 'Delivery information' }] : [])
-      ];
-      actions.push(...extraActions.filter(action => caps.messageActions?.includes(`message:${action.id}`)));
-      actions.push(...(detail?.actions.filter(a=>a.id==='fill-form'||a.id==='native-content'||a.id.startsWith('event.'))??[]));
-      data={text:context.text,actions,message:{...context,chatId},...(detail?.nativeContent?{nativeContent:detail.nativeContent}:{})};
-    }else data=await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}));
+      if (context && error instanceof ApiError && error.status === 404) {
+        return { text: context.text, actions: [] };
+      }
+      throw error;
+    }
     const host = props.panelHost;
     const matches = new Map<string, () => void>();
     if (host && host.chatId === chatId && host.runtimeBindingId === props.runtimeBindingId && data.message.providerMessageId) {

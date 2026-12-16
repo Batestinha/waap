@@ -22,7 +22,7 @@ describe('operator WhatsApp boundaries',() => {
   it('uses already loaded account/chat capabilities for message menus',async()=>{
     const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
     const bridge=vi.fn(async()=>({canSend:true,chatActions:true,messageActions:[]}));
-    Object.assign(service,{runtimeContextFromBody:vi.fn(async()=>({runtimeBindingId:'runtime'})),executeRuntimeBridgeActionForBinding:bridge,chatArchiveMessageDetail:vi.fn(async()=>({waMsgId:'msg',bodyText:'Hello',fromMe:false,authorWid:'123@lid'}))});
+    Object.assign(service,{runtimeContextFromBody:vi.fn(async()=>({runtimeBindingId:'runtime'})),executeRuntimeBridgeActionForBinding:bridge,operatorArchivedMessage:vi.fn(async()=>({waMsgId:'msg',bodyText:'Hello',fromMe:false,authorWid:'123@lid'}))});
     await service.operatorCapabilities({runtimeBindingId:'runtime',chatId:'group@g.us'});
     await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc'});
     await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc2'});
@@ -31,12 +31,41 @@ describe('operator WhatsApp boundaries',() => {
   it('gates message actions by the provider and sender without changing WhatsApp',async()=>{
     const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
     const detail={searchDocumentId:'doc',waMsgId:'provider-id',bodyText:'Hello',authorWid:'123@lid',authorIdentity:{referenceWid:'123@lid',displayName:'Ana'},fromMe:false};
-    Object.assign(service,{chatArchiveMessageDetail:vi.fn(async()=>detail),operatorCapabilities:vi.fn(async()=>({canSend:true,chatActions:true,messageActions:['message:pin-message','message:delete-everyone'],group:{canDeleteMessages:false}}))});
+    Object.assign(service,{operatorArchivedMessage:vi.fn(async()=>detail),operatorCapabilities:vi.fn(async()=>({canSend:true,chatActions:true,messageActions:['message:pin-message','message:delete-everyone'],group:{canDeleteMessages:false}}))});
     const menu=await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc'});
     expect(menu.actions.map(action=>action.id)).toEqual(['reply','reply-private','message-user','react','forward','star','delete-local','pin-message']);
     expect(menu.message).toMatchObject({providerMessageId:'provider-id',sender:'123@lid',senderName:'Ana'});
     Object.assign(service,{operatorCapabilities:vi.fn(async()=>({canSend:false,chatActions:false,messageActions:[]}))});
     expect((await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'123@lid',messageId:'doc'})).actions).toEqual([]);
+  });
+  it('offers group actions against the selected account’s observed copy of a shared message', async () => {
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const chatId = 'group@g.us';
+    const candidate = { searchDocumentId: 'crew-doc', waMsgId: 'crew-provider-id' };
+    const observed = { searchDocumentId: 'own-doc', waMsgId: 'own-provider-id', bodyText: 'Hello', fromMe: true };
+    const account = {
+      getMessageDetail: vi.fn(async () => null),
+      findMessageByStanzaId: vi.fn().mockResolvedValueOnce(observed).mockResolvedValue(null)
+    };
+    const crew = { getMessageDetail: vi.fn(async () => candidate) };
+    const chatArchiveForRuntime = vi.fn((_context, perspective) => perspective === 'account' ? account : crew);
+    Object.assign(service, {
+      resolveRuntimeContext: vi.fn(async () => ({ runtimeBindingId: 'sender' })),
+      databaseStatus: vi.fn(async () => ({ ok: true })),
+      chatArchiveForRuntime,
+      operatorCapabilities: vi.fn(async () => ({ canSend: true, messageActions: ['message:edit', 'message:delete-everyone'] }))
+    });
+    const target = { runtimeBindingId: 'sender', chatId, messageId: 'crew-doc' };
+    const menu = await service.operatorMessageMenu(target);
+    expect(menu.message).toMatchObject({ providerMessageId: 'own-provider-id', fromMe: true });
+    expect(menu.actions.map(action => action.id)).toEqual(['reply', 'delete-everyone', 'edit']);
+    expect(account.getMessageDetail).toHaveBeenCalledWith({ chatId, waMsgId: 'crew-provider-id' });
+    expect(account.findMessageByStanzaId).toHaveBeenCalledWith({ chatId, messageId: 'crew-provider-id' });
+    await expect(service.operatorMessageMenu(target)).rejects.toMatchObject({ statusCode: 404 });
+
+    crew.getMessageDetail.mockClear();
+    await expect(service.operatorMessageMenu({ ...target, chatId: '123@lid' })).rejects.toMatchObject({ statusCode: 404 });
+    expect(crew.getMessageDetail).not.toHaveBeenCalled();
   });
   it('rejects private replies to anyone except the incoming group message sender before enqueue',async()=>{
     const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
