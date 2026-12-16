@@ -52,6 +52,17 @@ describe('evidence-based history recovery', () => {
     expect(f.sync).toHaveBeenCalledTimes(62);
     expect(f.sync.mock.calls[1]?.[1]).toMatchObject({ exactAnchor: true, oldestMessage: { messageId: '3051' } });
   });
+  it('resumes the exact serialized cursor with an empty journal after a restart', async () => {
+    const first = fixture(Array.from({ length: 2000 }, (_, i) => message(3101 + i)));
+    await first.run(job);
+    const checkpoint = JSON.parse(JSON.stringify(first.pending[0]));
+    expect(checkpoint.before).toEqual({ messageId: '3051', fromMe: false, senderWid: 'person@c.us', at: 3051000 });
+    const fresh = fixture([]);
+    await fresh.run(checkpoint);
+    expect(fresh.sync.mock.calls[0]?.[1]).toMatchObject({ exactAnchor: true, oldestMessage: { messageId: '3051', timestamp: new Date(3051000) } });
+    expect(fresh.saved.size).toBe(50);
+    expect(fresh.pending).toHaveLength(1);
+  });
   it('does not contact the primary on silence, a stale session, or an already recorded target', async () => {
     const f = fixture([message(3)]);
     await f.run({ ...job, session: 'old' });
