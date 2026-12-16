@@ -55,9 +55,11 @@ x-wa-bot-app: &wa-bot-app
     SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
     # Without a configured key the console creates one here on first start.
     SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
-    WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}}
+    WAAPS_INDEX_URL:
+    WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/waaps/index.json}}
     MEDIA_STORAGE_DIR: ${MEDIA_STORAGE_DIR:-/app/data/media-storage}
     PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
+    WAAPS_DISABLED:
     WABS_DISABLED: ${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}
     PLUGIN_SOURCE_INDEX_PATHS: ${PLUGIN_SOURCE_INDEX_PATHS:-${PLUGIN_REGISTRY_INDEX_PATHS:-}}
     PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
@@ -332,8 +334,10 @@ services:
       BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-/app/data/instance/bot-admin-token}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
       SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
-      WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}}
+      WAAPS_INDEX_URL:
+      WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/waaps/index.json}}
       PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
+      WAAPS_DISABLED:
       WABS_DISABLED: ${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}
       PLUGIN_SOURCE_INDEX_PATHS: ${PLUGIN_SOURCE_INDEX_PATHS:-${PLUGIN_REGISTRY_INDEX_PATHS:-}}
       PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}

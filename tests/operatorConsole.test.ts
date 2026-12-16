@@ -358,9 +358,9 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('database-settings');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
       title: 'WAAPS',
-      description: 'WhatsApp Bot Store. Discover and install plugins.',
+      description: 'Plugin Store for WAAP',
       apiPath: '/api/v1/plugin-store',
-      path: '/plugins/wabs',
+      path: '/plugins/waaps',
       workspace: { id: 'plugins', label: 'WAAPS' },
       order: 20
     });
@@ -2107,7 +2107,7 @@ describe('operator console', () => {
     const [js, css, routeFallback] = await Promise.all([
       server.inject({ method: 'GET', url: jsAsset ?? '/missing.js', headers: hostHeaders }),
       server.inject({ method: 'GET', url: cssAsset ?? '/missing.css', headers: hostHeaders }),
-      server.inject({ method: 'GET', url: '/bot/plugins/wabs', headers: hostHeaders })
+      server.inject({ method: 'GET', url: '/bot/plugins/waaps', headers: hostHeaders })
     ]);
     await server.close();
 
@@ -3616,7 +3616,7 @@ describe('operator console', () => {
     expect(pluginsPage).toContain('<PluginSideloadForm');
     expect(modules).toContain('/api/v1/plugins/sideload');
     expect(app).toContain('Install source');
-    expect(modules).toContain("path: wabsPath");
+    expect(modules).toContain("path: waapsPath");
     expect(modules).toContain("path: installedPluginsPath");
     expect(app).not.toContain('Downloaded Plugins');
     expect(app).not.toContain("path: '/plugin-settings'");

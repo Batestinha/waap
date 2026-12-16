@@ -1,6 +1,6 @@
 import type { OperatorConsoleManifest } from './types';
 
-const MACHINE_PAGE_PATHS = new Set(['/bot/access', '/plugins/wabs']);
+const MACHINE_PAGE_PATHS = new Set(['/bot/access', '/plugins/waaps']);
 const MACHINE_API_PATHS = new Set([
   '/api/v1/operator-console/session',
   '/api/v1/operator-console/appearance',

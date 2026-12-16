@@ -1,3 +1,4 @@
+import { platformName } from './brand';
 import { createHash, randomInt } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -62,7 +63,7 @@ function plainRoute(kind: string): OperatorConsoleBrowserAuthRoute {
 }
 
 /**
- * Built-in console sign-in: accounts and sessions live in WAAP's own database,
+ * Built-in console sign-in: accounts and sessions live in waap's own database,
  * so a fresh installation needs no external identity service. The first owner
  * is created once, with a setup code printed to the console log, which keeps
  * anyone else who can reach the port from claiming the installation first.
@@ -102,7 +103,7 @@ export class LocalOperatorConsoleAuth implements OperatorConsoleAuthProvider {
   async describe(): Promise<OperatorConsoleAuthDescriptor> {
     return {
       provider: this.kind,
-      productLabel: 'WAAP',
+      productLabel: platformName,
       hub: false,
       setupRequired: await this.ensureSetupCode()
     };

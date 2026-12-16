@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE_REPOSITORY: ghcr.io/batestinha/wabp
+  IMAGE_REPOSITORY: ghcr.io/batestinha/waap
 
 jobs:
   validate:
@@ -87,7 +87,7 @@ jobs:
   publish:
     name: Build, attest, and publish linux/amd64
     if: >-
-      github.repository == 'Batestinha/wabp' &&
+      github.repository == 'Batestinha/waap' &&
       github.ref == 'refs/heads/release/topomare-mfa-image-20260821'
     needs: validate
     runs-on: ubuntu-24.04
@@ -154,7 +154,7 @@ jobs:
           };
           const sourceCommit = required("SOURCE_COMMIT");
           const imageDigest = required("IMAGE_DIGEST");
-          const repository = "ghcr.io/batestinha/wabp";
+          const repository = "ghcr.io/batestinha/waap";
           if (!/^[a-f0-9]{40}$/u.test(sourceCommit)) {
             throw new Error("source commit is not a full Git SHA-1");
           }
@@ -208,7 +208,7 @@ jobs:
             },
             ociLabels: {
               "org.opencontainers.image.source":
-                `https://github.com/Batestinha/wabp`,
+                `https://github.com/Batestinha/waap`,
               "org.opencontainers.image.revision": sourceCommit,
               "org.opencontainers.image.version": sourceCommit,
             },

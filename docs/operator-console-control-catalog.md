@@ -16,9 +16,9 @@ Custom renderers are first-party exceptions for workflows that need substantial 
 
 ## Plugin contributions
 
-Plugins extend the console through declarations in `operatorConsole`. They can declare pages, settings, panels, tools, work queues, chat placements and composer drafts. WABP validates the declarations, checks applicability and permissions, then renders them with its own components. A plugin supplies labels, fields, data and declared operations through those contracts.
+Plugins extend the console through declarations in `operatorConsole`. They can declare pages, settings, panels, tools, work queues, chat placements and composer drafts. waap validates the declarations, checks applicability and permissions, then renders them with its own components. A plugin supplies labels, fields, data and declared operations through those contracts.
 
-When a plugin adds a tool outside its own workspace, WABP gives that contribution a transparent surface, a yellow dashed outline, and a tag showing the name from the installed manifest. These tools include panels embedded in native settings, composer tools and work queues. When several plugins share a panel, the console identifies each contributor. A plugin’s own pages use the standard workspace layout. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
+When a plugin adds a tool outside its own workspace, waap gives that contribution a transparent surface, a yellow dashed outline, and a tag showing the name from the installed manifest. These tools include panels embedded in native settings, composer tools and work queues. When several plugins share a panel, the console identifies each contributor. A plugin’s own pages use the standard workspace layout. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
 
 ## Placing plugin tools in a chat
 
@@ -218,7 +218,7 @@ registered with `registerConsoleOperations`.
   IDs as query placeholders, for example
   `.../operations/terminateEvent?eventId=:eventId`.
 - List the operations in `wa-plugin.json` in the order the code registers
-  them. WABP compares the two in order and refuses a mismatch.
+  them. waap compares the two in order and refuses a mismatch.
 - Operations that list authored texts must read the stored configuration
   (`configuration.read(scopeId).configJson`). `configuration.resolve()` is the
   runtime view, where localized texts are already flattened to strings.
@@ -227,7 +227,7 @@ registered with `registerConsoleOperations`.
 
 - **WhatsApp surfaces.** A text control names where its text goes in WhatsApp with `ui.textSurface` (`message`, `caption`,
   `group-name`, `group-description`, `community-name`, `community-description`, `channel-name`, `channel-description`,
-  `poll-question`, `poll-option`, `contact-name`; limits in `@wabs/plugin-sdk/text-surfaces`, counted in code points). A
+  `poll-question`, `poll-option`, `contact-name`; limits in `@waaps/plugin-sdk/text-surfaces`, counted in code points). A
   builder's text capabilities carry the same as `surface`. Every text builder counts the rendered preview against the
   limit ("57 / 100 characters · WhatsApp group name"). It refuses a template whose own words (every field empty) cannot
   fit, and warns when the sample values run past it. A plain text field with a surface shows the same counter. The
@@ -239,7 +239,7 @@ registered with `registerConsoleOperations`.
   capabilities text's `integrationSets`. `GET /api/v1/operator-console/controls?pluginId=` returns `textVariableSets` for
   the peers the plugin declares (dependencies and integrations, version in range), each with `available` (the peer is
   enabled in the scope). The builder lists a set's variables as "From <plugin>: <set>", optional, with a note when the
-  peer is off. At render time the consumer calls `readIntegrationTextValues` (`@wabs/plugin-sdk/integration-text`) with
+  peer is off. At render time the consumer calls `readIntegrationTextValues` (`@waaps/plugin-sdk/integration-text`) with
   the tokens the text uses. A provider that is off, absent or failing leaves them unavailable, and the text's
   `{{#if available(token)}}` decides what shows.
 

@@ -1,7 +1,7 @@
 /**
  * Tells the open chat's reader that a message is on its way, so it checks at
  * once instead of at its idle cadence (up to a minute). The composer notifies
- * it when a send is queued; WABP archives a sent message within about a second.
+ * it when a send is queued; waap archives a sent message within about a second.
  */
 // The shared archive reader's arrivalSignal feature takes any { subscribe } of this shape.
 export interface ArrivalSignal {

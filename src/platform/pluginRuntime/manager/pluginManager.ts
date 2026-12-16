@@ -1442,7 +1442,7 @@ export class PluginManager {
     const indexes = await this.getRegistryIndexes();
     const selection = selectCompatibleRegistryVersion(indexes, pluginId, version);
     if (!selection) {
-      throw new Error(`Plugin ${pluginId}${version ? `@${version}` : ''} was not found in WABS or another configured plugin source.`);
+      throw new Error(`Plugin ${pluginId}${version ? `@${version}` : ''} was not found in waaps or another configured plugin source.`);
     }
     if (selection.plugin.supersededBy) throw new Error(`Plugin ${pluginId} was replaced by ${selection.plugin.supersededBy}.`);
     if (!selection.compatible) {

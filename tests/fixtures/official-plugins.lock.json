@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "purpose": "Development-only integration sources; never fetched by WABP builds or runtime",
   "registry": {
-    "repository": "https://github.com/Batestinha/wabs",
+    "repository": "https://github.com/Batestinha/waaps",
     "commit": "d27e115c2df0adfc71222887ab2b005258eb0adb",
-    "url": "https://raw.githubusercontent.com/Batestinha/wabs/d27e115c2df0adfc71222887ab2b005258eb0adb/index.json",
+    "url": "https://raw.githubusercontent.com/Batestinha/waaps/d27e115c2df0adfc71222887ab2b005258eb0adb/index.json",
     "sha256": "4c6bc0fd8a57005835606ece129289add98f8fee1529d788d19eed452a13a836"
   },
   "plugins": [

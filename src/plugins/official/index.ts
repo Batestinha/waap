@@ -7,7 +7,7 @@ import { defineOfficialPlugins } from './languageCatalog';
 import { nlAssistantControls } from './nl-assistant/controls';
 import { nlAssistantPlugin } from './nl-assistant';
 
-// Optional official plugins are installed from WABS. Only these platform features are bundled.
+// Optional official plugins are installed from waaps. Only these platform features are bundled.
 export const BUNDLED_OFFICIAL_PLUGINS: BotPlugin[] = defineOfficialPlugins([nlAssistantPlugin]);
 export const BUNDLED_OFFICIAL_PLUGIN_SOURCES: PluginRuntimeSource[] = BUNDLED_OFFICIAL_PLUGINS.map(plugin => ({
   plugin,

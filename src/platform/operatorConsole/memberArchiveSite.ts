@@ -20,7 +20,7 @@ import { OidcClient } from '../identity/oidcClient';
 import { cookie } from './localAuth';
 
 /**
- * WABP's own member archive site, served by the operator console process on its own port and origin.
+ * waap's own member archive site, served by the operator console process on its own port and origin.
  *
  * Members never reach the console: this server has its own cookies and only these routes. It signs members in
  * with one-time links from the bot (and, optionally, an OpenID Connect account they connected), then forwards

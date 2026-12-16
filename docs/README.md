@@ -1,12 +1,12 @@
-# WABP documentation
+# waap documentation
 
 See [running a bot without groups](independent-plugins.md) for private messages, self-chat, scheduled tasks and sender replacement.
 
 See the [domain model](domain-model.md) and [migration register](domain-audit.md) for concepts and compatibility.
-Start with the [README](../README.md): what WABP is, the quick start, reaching
+Start with the [README](../README.md): what waap is, the quick start, reaching
 the console, signing in, backups, updating and how the parts fit together.
 
-## Running WABP
+## Running waap
 
 | Document | What it covers |
 | --- | --- |
@@ -26,9 +26,9 @@ the console, signing in, backups, updating and how the parts fit together.
 | Document | What it covers |
 | --- | --- |
 | [Official plugins](official-plugins.md) | The official plugins, the superseded ones, and the services they offer each other. |
-| [WABS (WhatsApp Bot Store)](wabs.md) | Plugin sources, installing and updating, publishing to WABS, sideloading, security. |
+| [waaps (Plugin Store for WAAP)](wabs.md) | Plugin sources, installing and updating, publishing to waaps, sideloading, security. |
 | [Plugin runtime](plugin-runtime-v0.2.md) | Manifests, hooks, commands, services, private messages, identity, and what each Core API version added. |
-| [Plugin SDK](../packages/plugin-sdk/README.md) | `@wabs/plugin-sdk`, module by module. |
+| [Plugin SDK](../packages/plugin-sdk/README.md) | `@waaps/plugin-sdk`, module by module. |
 | [Command audiences and conversations](plugin-command-interactions.md) | `interactionPolicy`: where a command's questions and results go. |
 | [Integration command interactions](integration-command-interactions.md) | How Integration Manager applies declared interactions. |
 | [Native WhatsApp inputs in guided flows](native-flow-engine.md) | Choice menus, inline forms, media, completion actions and Pixel verification. |
@@ -69,11 +69,11 @@ These apply to the Topomare deployment, not to a standalone installation.
 | [Assistant subscription sidecar](../ops/assistant-subscription/README.md) | Subscription clients for the AI Assistant. |
 | [Private inference](../ops/ollama/README.md) | The private Ollama deployment. |
 | [Vendored Topomare contracts](../vendor/topomare/README.md) | The compiled Topomare contracts package. |
-| [Workspace connector contracts](../packages/workspace-connector-contracts/README.md) | The protocol shared by WABP and the Workspace. |
+| [Workspace connector contracts](../packages/workspace-connector-contracts/README.md) | The protocol shared by waap and the Workspace. |
 
 ## Historical
 
-Kept for reading old releases and records; they no longer describe WABP as it is.
+Kept for reading old releases and records; they no longer describe waap as it is.
 
-- The maintainers keep the records of earlier releases (plugin model before WABS,
+- The maintainers keep the records of earlier releases (plugin model before waaps,
   workspace cutovers, soak tests, restore drills) in their deployment repository.

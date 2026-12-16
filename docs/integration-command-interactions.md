@@ -1,7 +1,7 @@
 # Interaction policies for integration commands (proposal)
 
 Status: agreed with Integration Manager's owner, 2026-11-30. Follows #149 (command
-audiences). Rollout steps 1 and 2 are done: `@wabp/workspace-connector-contracts` 0.8.0 is
+audiences). Rollout steps 1 and 2 are done: `@waap/workspace-connector-contracts` 0.8.0 is
 in this repository, and Integration Manager 1.6.0 shipped (1.6.2 is installed as of 12-02).
 Step 3, the remote catalog declaring `interaction` on its aliases, belongs to the Workspace
 platform repository (see Rollout).
@@ -20,7 +20,7 @@ The remote workflow routes every action itself:
 
 Its prompts already go to the requester's private chat, with only the requester voting.
 
-Declaring a WABP `interactionPolicy` on these commands today would silently change remote
+Declaring a waap `interactionPolicy` on these commands today would silently change remote
 behaviour:
 - Inside a declared conversation, the host strips every private-to-group fallback, which
   overrides an `actor_private` route whose `fallback` the remote chose.
@@ -44,11 +44,11 @@ WorkspaceConnectorCommandAliasV2Schema = z.object({
 }).strict();
 ```
 
-The field sits on the alias, not the capability: WABP enforces policies per command
+The field sits on the alias, not the capability: waap enforces policies per command
 registration, and one capability can be exposed under several aliases.
 
 The contract states what a declared alias means:
-1. **The host owns the private handoff.** A group invocation gets WABP's notice before the
+1. **The host owns the private handoff.** A group invocation gets waap's notice before the
    first private delivery. `actor_private` routes in that invocation must use
    `fallback: "none"`. The connector rejects a declared alias's response that routes
    `actor_private` with another fallback (`workspaceConnectorInteractionIssues`).
@@ -91,7 +91,7 @@ Workspace authorizes each invocation against its current catalog revision and di
 connector that predates the field rejects a catalog that declares it and keeps the old digest,
 so the Workspace refuses every alias invocation it makes. Connectors therefore go first:
 
-1. Contract: `@wabp/workspace-connector-contracts` 0.8.0 adds the optional field and
+1. Contract: `@waap/workspace-connector-contracts` 0.8.0 adds the optional field and
    `workspaceConnectorInteractionIssues`.
 2. Integration Manager 1.6.0: accept and map the field. Requires core API ^0.3.39. Install it
    on every account that runs Integration Manager.

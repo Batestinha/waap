@@ -97,7 +97,7 @@ export interface ChatArchiveExportTooLargeDetails extends ChatArchiveExportSumma
   maxBytes: number;
 }
 
-const tooLargeBrand = Symbol.for('@wabs/plugin-sdk/archive-export-too-large');
+const tooLargeBrand = Symbol.for('@waaps/plugin-sdk/archive-export-too-large');
 
 export class ChatArchiveExportTooLargeError extends Error {
   readonly [tooLargeBrand] = true;
@@ -149,7 +149,7 @@ export interface PluginChatArchiveExportInput {
 
 /**
  * Core API 0.3.72: how many archived messages one native WhatsApp history share could carry for a member who joined
- * at `until`. WABP counts with the rules the share uses when it reads the archive: plain text and retained files from
+ * at `until`. waap counts with the rules the share uses when it reads the archive: plain text and retained files from
  * the share's window, but no deleted or edited messages, no polls, events, locations or contacts, and photos, videos
  * and voice messages only where the archive recorded that they were not view-once.
  */

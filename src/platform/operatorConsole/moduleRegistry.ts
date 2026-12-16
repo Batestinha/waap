@@ -1,3 +1,4 @@
+import { platformName } from './brand';
 import { workspacePresentation } from './workspacePresentation';
 import type { FastifyInstance } from 'fastify';
 import type {
@@ -61,7 +62,7 @@ export class OperatorConsoleModuleRegistry {
     return {
       generatedAt: new Date().toISOString(),
       product: {
-        name: 'WAAP',
+        name: platformName,
         version: '0.1.0'
       },
       frontend,

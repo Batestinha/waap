@@ -1,5 +1,5 @@
 /**
- * `chat.serving` (USER 12-11): who serves one chat, for the read-only WABP part of its Settings. Every crew (and solo
+ * `chat.serving` (USER 12-11): who serves one chat, for the read-only waap part of its Settings. Every crew (and solo
  * bot) with a member in the chat, its members nested under it, and the Bot Profiles each member uses there. For a
  * person, each bot's profile contexts (one per group, every profile of each community, private-only ones) and the
  * remembered ask-once choices. Editing lives in the Roster and on the Bot Profiles page.

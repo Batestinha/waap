@@ -31,7 +31,7 @@ describe('PluginStoreService', () => {
     const registryRead = vi.spyOn(store.db.pluginRegistrySource, 'findMany');
     const instanceRead = vi.spyOn(store.db.pluginInstance, 'findMany').mockResolvedValue([]);
     const service = new PluginStoreService(store.db, config({
-      WABS_INDEX_URL: 'https://unavailable.example.test/index.json'
+      WAAPS_INDEX_URL: 'https://unavailable.example.test/index.json'
     }));
 
     const response = await service.getInstalledStore({ runtimeBindingId: 'runtime-1', whatsAppAccountId: 'account-1' });
@@ -66,7 +66,7 @@ describe('PluginStoreService', () => {
     let now = 1_000;
     let release!: (response: Response) => void;
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(() => new Promise((resolve) => { release = resolve; }));
-    const service = new PluginStoreService(store.db, config({ WABS_INDEX_URL: 'https://registry.example.test/index.json' }), {
+    const service = new PluginStoreService(store.db, config({ WAAPS_INDEX_URL: 'https://registry.example.test/index.json' }), {
       fetchImpl, now: () => now
     });
     const reads = [service.getStore(), service.getStore()];
@@ -156,7 +156,7 @@ describe('PluginStoreService', () => {
     });
 
     const service = new PluginStoreService(store.db, config({
-      WABS_INDEX_URL: officialCatalogPath(),
+      WAAPS_INDEX_URL: officialCatalogPath(),
       PLUGIN_SOURCE_INDEX_PATHS: [registryPath]
     }));
     const response = await service.getStore();
@@ -189,7 +189,7 @@ describe('PluginStoreService', () => {
     expect(response.plugins.find((plugin) => plugin.pluginId === 'vendor.registry')?.operatorConsole)
       .toMatchObject({ configPaths: ['enabled'] });
     expect(response.registries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'official', name: 'WABS', ok: true, pluginCount: 11 }),
+      expect.objectContaining({ type: 'official', name: 'waaps', ok: true, pluginCount: 11 }),
       expect.objectContaining({ type: 'bootstrap', name: 'Plugin source 1', ok: true, pluginCount: 1 }),
       expect.objectContaining({ id: 'db-failing', ok: false, lastStatus: 'error' })
     ]));
@@ -212,7 +212,7 @@ describe('PluginStoreService', () => {
       installedPlugin('vendor.legacy')
     );
     const service = new PluginStoreService(store.db, config({
-      WABS_DISABLED: true,
+      WAAPS_DISABLED: true,
       PLUGIN_SOURCE_INDEX_PATHS: [registryFile(registryIndex('vendor.registry')), registryFile(registryIndex('vendor.listed'))]
     }));
     const plugins = new Map((await service.getStore()).plugins.map(plugin => [plugin.pluginId, plugin]));
@@ -260,7 +260,7 @@ describe('PluginStoreService', () => {
     const current = registryIndex('vendor.current');
     const retired = { ...registryIndex('vendor.retired').plugins[0]!, supersededBy: 'vendor.current' };
     const file = registryFile({ ...current, plugins: [...current.plugins, retired] });
-    const service = new PluginStoreService(store.db, config({ WABS_DISABLED: true, PLUGIN_SOURCE_INDEX_PATHS: [file] }));
+    const service = new PluginStoreService(store.db, config({ WAAPS_DISABLED: true, PLUGIN_SOURCE_INDEX_PATHS: [file] }));
     const old = (await service.getStore()).plugins.find(row => row.pluginId === 'vendor.retired');
     expect(old).toMatchObject({ supersededBy:'vendor.current', replacementName:'Registry Plugin' });
     await expect(service.install('vendor.retired',OPERATOR_IDENTITY_ID)).rejects.toThrow('replaced by vendor.current');
@@ -296,7 +296,7 @@ describe('PluginStoreService', () => {
       trustLevel: 'OFFICIAL'
     }));
     const service = new PluginStoreService(store.db, config({
-      WABS_INDEX_URL: officialCatalogPath()
+      WAAPS_INDEX_URL: officialCatalogPath()
     }));
 
     const response = await service.getStore();
@@ -443,7 +443,7 @@ describe('PluginStoreService', () => {
       store.pluginInstallations.push(installedPlugin(pluginId, officialPluginInstallation(pluginId)));
     }
     const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation');
-    const service = new PluginStoreService(store.db, config({ WABS_INDEX_URL: officialCatalogPath() }));
+    const service = new PluginStoreService(store.db, config({ WAAPS_INDEX_URL: officialCatalogPath() }));
     const context = { whatsAppAccountId: 'test-bot', runtimeBindingId: 'test-binding' };
     const provider = await service.consolePlugin('official.community-events', context);
 
@@ -460,7 +460,7 @@ describe('PluginStoreService', () => {
     addPluginStoreDbModels(store);
     store.pluginInstallations.push(installedPlugin('official.piwigo-gallery', officialPluginInstallation('official.piwigo-gallery')));
     const service = new PluginStoreService(store.db, config({
-      WABS_INDEX_URL: officialCatalogPath()
+      WAAPS_INDEX_URL: officialCatalogPath()
     }));
 
     await expect(service.enable('official.piwigo-gallery', 'scope-1', {
@@ -487,7 +487,7 @@ describe('PluginStoreService', () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
     const service = new PluginStoreService(store.db, config({
-      WABS_INDEX_URL: registryPath
+      WAAPS_INDEX_URL: registryPath
     }));
 
     const response = await service.getStore();
@@ -964,8 +964,8 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     MEDIA_STORAGE_DIR: '/app/data/media-storage',
     PLUGIN_INSTALL_DIR: '/app/data/plugin-installations',
     PLUGIN_DATABASE_DIR: '/app/data/plugin-databases',
-    WABS_INDEX_URL: '',
-    WABS_DISABLED: false,
+    WAAPS_INDEX_URL: '',
+    WAAPS_DISABLED: false,
     PLUGIN_SOURCE_INDEX_PATHS: [],
     PLUGIN_ALLOW_SIDELOAD: false,
     PLUGIN_ALLOW_LOCAL_DEV: false,

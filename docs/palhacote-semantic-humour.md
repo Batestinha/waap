@@ -9,7 +9,7 @@ speaker votes.
 
 ## Activation
 
-1. Apply the WABP Prisma migrations as part of the normal release process.
+1. Apply the waap Prisma migrations as part of the normal release process.
 2. In **Settings → AI Routing → Accounts and usage**, configure an OpenAI API account, a private Ollama
    API account, or both. An Ollama endpoint must end in `/api/chat` and serve a
    provisioned multilingual model. Disable **Use for conversational replies**
@@ -27,9 +27,9 @@ mode, eligible accounts and any quota blocking the next request.
 The account runtime must reach the endpoint. Its `localhost` is the container
 itself. The local route accepts a private IP, a tailnet IP, or the private
 service names documented in the provider adapter. Use a trusted Ollama server
-with cloud features disabled. WABP rejects public or redirected local endpoints
+with cloud features disabled. waap rejects public or redirected local endpoints
 and cloud model tags. A key issued for Ollama's hosted API does not provision a
-local server. WABP does not install the server or download a model.
+local server. waap does not install the server or download a model.
 
 **Automatic** requires a selected OpenAI API account on the official Responses
 endpoint and confirmation for that scope. It goes directly to cloud when the
@@ -69,7 +69,7 @@ bytes, generated tokens, timeouts, retries, and retained exchanges. Request
 quotas apply before provider dispatch and each retry spends another request.
 The input byte cap includes the transport payload. Provider-reported token usage
 is available in diagnostics for retained results. Provider billing and
-provider-added tokens are outside WABP's exact accounting.
+provider-added tokens are outside waap's exact accounting.
 
 The default archive lookback is zero. An explicit lookback has a seven-day cap
 and reads at most sixteen bounded archive pages per scope on activation. A full

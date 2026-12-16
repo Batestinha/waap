@@ -13,7 +13,7 @@ export interface CrewBot { bindingId: string; name: string; standing: Standing }
 export type Departure = 'left' | 'removed' | 'dismantled';
 export interface ChatCell { present: boolean; standsAside: boolean; profile: { id: string; name: string; follows: boolean } | null; acts: boolean;
   departure: Departure | null }
-/** The WABP fixture flag (12-10): marked on the chat, followed from its community, or a WhatsApp Web canary group. */
+/** The waap fixture flag (12-10): marked on the chat, followed from its community, or a WhatsApp Web canary group. */
 export interface FixtureStatus { fixture: boolean; reason: 'marked' | 'community' | 'canary' | null; source: 'operator' | 'creation' | 'grandfathered' | null }
 export interface CrewChat { chatId: string; displayName: string; origin: string | null; members: number; cells: Record<string, ChatCell>;
   former: boolean; dismantled: { at: string; bindingId: string | null; via: 'group' | 'community' } | null; fixture: FixtureStatus }

@@ -599,7 +599,7 @@ const groupCreateInputSchema = groupRuntimeInputSchema.extend({
   participantWids: z.array(z.string().trim().min(1)).default([]),
   scopeId: z.string().trim().min(1).optional(),
   autoSendInviteV4: z.boolean().optional(),
-  /** 12-10, the WABP fixture flag: the new group is a test group. */
+  /** 12-10, the waap fixture flag: the new group is a test group. */
   fixture: z.boolean().optional()
 }).strict();
 
@@ -1394,7 +1394,7 @@ export class OperatorConsoleOperationsService {
     return this.markCreatedFixture(result, parsed.fixture);
   }
 
-  /** 12-10: a group or community created as a test group gets the WABP fixture flag (its community's groups follow it). */
+  /** 12-10: a group or community created as a test group gets the waap fixture flag (its community's groups follow it). */
   private async markCreatedFixture(result: unknown, fixture: boolean | undefined): Promise<unknown> {
     const chatId = fixture ? createdChatId(result) : undefined;
     if (!chatId) return result;

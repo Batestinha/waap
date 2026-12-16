@@ -84,7 +84,7 @@ describe('OpenID Connect relying party', () => {
       { subjects: ['alice'], emails: [], groups: [] }, 'Club ID', () => undefined, now);
     const server = createOperatorConsoleServer({ config, auth,
       accountRuntimes: { launcherState: vi.fn(async () => ({ ok: true })) } as never, operations: {} as never,
-      registry: { manifest: vi.fn(() => ({ product: { name: 'WABP' }, modules: [] })), registerRoutes: () => undefined } as never,
+      registry: { manifest: vi.fn(() => ({ product: { name: 'waap' }, modules: [] })), registerRoutes: () => undefined } as never,
       controlCatalog: { catalog: vi.fn(), search: vi.fn(), listControls: vi.fn(async () => []), createReadSession: vi.fn(() => vi.fn()),
         controlValue: vi.fn(), getActionDescriptor: vi.fn() } as never,
       pluginPages: { moduleManifests: vi.fn(async () => []) } });

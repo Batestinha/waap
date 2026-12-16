@@ -3,7 +3,7 @@
 Read [the domain model](docs/domain-model.md) and [migration register](docs/domain-audit.md) before changing ownership, routing, plugin capabilities or AI learning.
 ## Project Overview
 
-This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the live runtime event loop and stable WhatsApp operations; `whatsapp-web.js` exists only inside transport feature-gap/private-probe boundaries under `src/platform/transport`. Platform services, including the operator console (`src/platform/operatorConsole`) and the plugin runtime (`src/platform/pluginRuntime`), live under `src/platform`; the admin/control bot command surface lives under `src/adminBot`; the account runtime process lives under `src/runtime/accountRuntime`. The only bundled plugin is AI Assistant (`src/plugins/official/nl-assistant`); every other plugin lives in its own repository and is published in WABS. Plugins reach the host only through `packages/plugin-sdk`. `docs/README.md` maps the documentation.
+This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the live runtime event loop and stable WhatsApp operations; `whatsapp-web.js` exists only inside transport feature-gap/private-probe boundaries under `src/platform/transport`. Platform services, including the operator console (`src/platform/operatorConsole`) and the plugin runtime (`src/platform/pluginRuntime`), live under `src/platform`; the admin/control bot command surface lives under `src/adminBot`; the account runtime process lives under `src/runtime/accountRuntime`. The only bundled plugin is AI Assistant (`src/plugins/official/nl-assistant`); every other plugin lives in its own repository and is published in waaps. Plugins reach the host only through `packages/plugin-sdk`. `docs/README.md` maps the documentation.
 
 ## Build And Test Commands
 
@@ -83,19 +83,19 @@ repository. They do not apply to other installs.
 - Operator console controls should auto-save by default without moving scroll position, including non-dangerous secrets; use explicit save/apply buttons only for dangerous or confirmation-required entries. Dangerous controls should prompt and save on blur/change immediately, with the button kept only as a fallback.
 - Operator-console auto-save must preserve the actively edited local draft. Do not trigger page/control reloads, remount the editor, replace focused field values, reset selection/cursor state, or otherwise refresh from server data after routine auto-saves. Refresh/reload only after explicit operator actions such as manual refresh, apply/run buttons, destructive confirmations, creation/deletion workflows, or navigation away and back.
 - Plugin-facing user text must be localizable. Command replies, hook-generated messages, flow prompts, poll choices, assistant tool summaries, approval prompts, and other bot-visible plugin strings must live in the plugin message catalog and be emitted through `ctx.t`, `input.t`, or `context.i18n` translators. Do not add hard-coded English in `text`, `question`, `label`, `prompt`, `completionReply`, or direct `sendText` calls except for user-configured content and technical identifiers.
-- Any plugin message catalog change must update checked-in language packs, including `language-packs/pt-PT`, and pass `npm run language-pack:completeness`. Official plugins must pass the WABS language-catalog validator before they are exported from `src/plugins/official/index.ts`.
+- Any plugin message catalog change must update checked-in language packs, including `language-packs/pt-PT`, and pass `npm run language-pack:completeness`. Official plugins must pass the waaps language-catalog validator before they are exported from `src/plugins/official/index.ts`.
 - Any change to checked-in language packs, plugin default messages, or language-pack loading must account for persisted `LanguagePackInstallation.catalogsJson` rows. Source-backed installed packs must refresh from their source directory on runtime startup or reload, and handoff must verify the live DB/runtime catalog contains newly added keys when containers are rebuilt against existing volumes.
 
 ## Adding A Plugin
 
-1. Optional plugins belong in their own repository and are registered in WABS. Only AI Assistant is bundled under `src/plugins/official`. Use `packages/plugin-sdk` for host capabilities and declare compatibility in `wa-plugin.json`.
+1. Optional plugins belong in their own repository and are registered in waaps. Only AI Assistant is bundled under `src/plugins/official`. Use `packages/plugin-sdk` for host capabilities and declare compatibility in `wa-plugin.json`.
 2. Export a `BotPlugin` with a manifest containing `pluginId`, kind, version, commands, permissions, capabilities, dangerous actions, jobs, and config schema.
 3. Put all plugin-facing default text in `messages.ts` / `manifest.defaultMessages`, keep keys under the plugin `messageNamespace`, and add corresponding language-pack entries.
 4. Add command handlers through the command router instead of coupling to the adapter.
 5. Add policy checks before state changes or transport operations.
 6. Add tests for parser, authorization, flow, manifest behavior, and localization coverage where the plugin emits user-facing text.
 7. Update the plugin repository's `README.md` when commands or setup change. Describe console UI with the generic builders (see `docs/operator-console-control-catalog.md#plugin-console-vocabulary`), never with plugin-specific host code.
-8. Publish an immutable archive package with its SHA-256 checksum through WABS. Do not add optional implementations to `src/plugins/official/index.ts` or runtime entrypoints. Prepare pinned external integration sources with `npm run test:fixtures`; these live under ignored `.cache/official-plugin-tests` and must never enter the production image.
+8. Publish an immutable archive package with its SHA-256 checksum through waaps. Do not add optional implementations to `src/plugins/official/index.ts` or runtime entrypoints. Prepare pinned external integration sources with `npm run test:fixtures`; these live under ignored `.cache/official-plugin-tests` and must never enter the production image.
 
 ## Adding A Prisma Migration
 

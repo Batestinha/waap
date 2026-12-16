@@ -21,7 +21,7 @@ updates:
       # The transport release job qualifies patched packages against upstream.
       - dependency-name: 'whatsapp-web.js'
       - dependency-name: '@topomare/*'
-      - dependency-name: '@wabp/*'
+      - dependency-name: '@waap/*'
       - dependency-name: '@wabs/*'
   - package-ecosystem: gomod
     directory: /src/platform/transport/whatsmeow

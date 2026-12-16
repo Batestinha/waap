@@ -2898,8 +2898,8 @@ function fixture(input: {
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',
     SECRET_ENCRYPTION_KEY: '0123456789abcdef',
-    WABS_INDEX_URL: '',
-    WABS_DISABLED: false,
+    WAAPS_INDEX_URL: '',
+    WAAPS_DISABLED: false,
     PLUGIN_SOURCE_INDEX_PATHS: []
   });
   const db = input.db ?? fakeDb();
