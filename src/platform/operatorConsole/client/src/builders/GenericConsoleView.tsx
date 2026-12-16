@@ -56,15 +56,19 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
         if (!rowId) return [block];
         return block.type === 'table' ? [{ ...block, rows: block.rows.filter(row => row.id === rowId), emptyText: 'This item is no longer available here.' }] : [];
       });
-      return <ConsoleViewBody view={{ ...parsed.view, blocks }} endpoints={endpoints} context={context} onDone={() => { state.reload(); props.onChanged(); }} />;
+      return <ConsoleViewBody label={props.control.descriptor.label} view={{ ...parsed.view, blocks }} endpoints={endpoints} context={context} onDone={() => { state.reload(); props.onChanged(); }} />;
     }}</AsyncBoundary>
   </section></ReadPanel.Provider>;
 }
 
-function ConsoleViewBody(props: { view: ConsoleView; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
+function ConsoleViewBody(props: { label: string; view: ConsoleView; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
+  const { title, blocks } = props.view;
+  const [actions, list] = blocks;
+  const emptyList = blocks.length === 2 && actions?.type === 'actions' && list?.type === 'table' && !list.rows.length;
   return <Space direction="vertical" size="middle" className="full-width">
-    {props.view.title ? <Typography.Title level={5}>{props.view.title}</Typography.Title> : null}
-    {props.view.blocks.map((block, index) => <ViewBlock key={block.type === 'form' ? 'form-' + block.id : index} block={block} {...props} />)}
+    {title && title.trim().toLowerCase() !== props.label.trim().toLowerCase() && <Typography.Title level={5}>{title}</Typography.Title>}
+    {emptyList ? <Empty description={list.emptyText ?? 'Nothing here yet.'}><ViewBlock {...props} block={actions} /></Empty>
+      : blocks.map((block, index) => <ViewBlock key={block.type === 'form' ? 'form-' + block.id : index} block={block} {...props} />)}
   </Space>;
 }
 
@@ -132,7 +136,7 @@ function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>;
         ...(withActions ? [{ key: '__actions', title: '', render: (_: unknown, row: typeof block.rows[number]) => <Space wrap>{buttons(row.actions ?? [])}</Space> }] : [])
       ]} />
     : <CollectionPreview key={needle} rows={block.rows} label="items" previewSize={12} pageSize={CARD_PAGE}>
-      {rows => <ul className="view-items">{rows.map((row) => {
+      {rows => <ul className="view-items" data-pairs={(block.columns.length === 2 && !withActions) || undefined}>{rows.map((row) => {
         const [main, ...others] = row.actions ?? [];
         const hidden = more.filter(column => row.cells[column.key] !== null && row.cells[column.key] !== undefined && row.cells[column.key] !== '');
         const title = titleColumn ? cellText(row.cells[titleColumn.key]) : row.id;

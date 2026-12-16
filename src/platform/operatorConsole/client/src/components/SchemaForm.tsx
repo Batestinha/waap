@@ -426,7 +426,7 @@ export function SchemaValueInput(props: {
   if (props.schema.type === 'number' || props.ui?.widget === 'number' || props.ui?.widget === 'port' || props.ui?.widget === 'duration') {
     return (
       <InputNumber
-        style={props.compact ? { width: 'min(100%, 14rem)' } : undefined}
+        style={props.compact && !props.schema.unit ? { width: 'min(100%, 14rem)' } : undefined}
         disabled={Boolean(props.disabled)}
         value={typeof props.value === 'number' ? props.value : Number(props.value)}
         onChange={(value) => props.onChange(value)}

@@ -617,9 +617,8 @@ export function ScopeDetail(props: {
       ...(isGlobal ? [] : [{ key:'usage', label:'Used in', children:<ProfileUsagePanel key={scopeId} botProfileId={scopeId} /> }]),
   ];
 
-  return <Space direction="vertical" size="large" className="full-width">
+  return <Space direction="vertical" size={8} className="full-width">
     <ScopeSummaryPanel scope={props.scope} />
-    <Typography.Text type="secondary">Editing this profile changes every chat that uses it.</Typography.Text>
     {!reviewed && asArray(props.scope.settingsReview).length > 0 && <Alert type="warning" message="Review migrated settings"
       description={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
       action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { scopeId },
@@ -643,6 +642,7 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
         return `${groups ? `Shapes the bot in ${countLabel(groups, 'group')}` : 'Not used in any group yet'}, with ${on ? countLabel(on, 'plugin') + ' turned on' : 'no plugins turned on'}${packs ? ` and ${countLabel(packs, 'language pack')}` : ''}.`;
       })()}</p>
       <FactList facts={[
+        { label: 'Changes apply to', value: 'Every chat using this profile', technical: true },
         { label: 'Groups', value: String(asArray(props.scope.groups).length), technical: true },
         { label: 'Plugins on', value: `${instances.filter(instance => instance.enabled === true).length} of ${instances.length}`, technical: true },
         { label: 'Language packs', value: String(asArray(props.scope.languagePacks).length), technical: true },

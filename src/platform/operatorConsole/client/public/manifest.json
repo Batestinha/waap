@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "WABP control panel",
-  "short_name": "WABP",
-  "description": "WhatsApp bot platform control panel",
+  "name": "waap",
+  "short_name": "waap",
+  "description": "Platform for WhatsApp Automation",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

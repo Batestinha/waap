@@ -5,10 +5,10 @@ export const SIGNED_OUT_EVENT = "wabp:signed-out";
 export function authenticationLocale(): AuthenticationLocale {
   return document.documentElement.lang.startsWith("en") ? "en" : "pt-PT";
 }
-let productLabel = "WABP";
+let productLabel = "waap";
 /** The sign-in provider's product name shown on sign-in and sign-out buttons. */
 export function setAuthProductLabel(label: string): void {
-  productLabel = label || "WABP";
+  productLabel = label || "waap";
 }
 export function authCopy(locale = authenticationLocale()) {
   const product = productLabel;
