@@ -39,10 +39,12 @@ function database() {
   const db: Record<string, any> = { $executeRaw: vi.fn(async () => 0) };
   const normalizedData = (data: Row) => Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value === Prisma.JsonNull ? null : value]));
   for (const name of Object.keys(tables)) db[name] = {
-    count: async ({ where }: { where?: Row } = {}) => (db[name]!.findMany({ where }) as Promise<Row[]>)
-      .then(rows => rows.length),
+    count: async ({ where }: { where?: Row } = {}) => tables[name]!.filter(row =>
+      !where?.pluginId?.in || where.pluginId.in.includes(row.pluginId)).length,
     findMany: async ({ where }: { where?: Row } = {}) => structuredClone(tables[name]!.filter(row =>
-      !where?.NOT?.key?.startsWith || !row.key.startsWith(where.NOT.key.startsWith))),
+      (!where?.NOT?.key?.startsWith || !row.key.startsWith(where.NOT.key.startsWith)) &&
+      (!where?.pluginId?.in || where.pluginId.in.includes(row.pluginId)) &&
+      (!where?.status?.in || where.status.in.includes(row.status)))),
     findUnique: async ({ where }: { where: Row }) => structuredClone(tables[name]!.find(row => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null),
     updateMany: async ({ where, data }: { where: Row; data: Row }) => {
       const rows = tables[name]!.filter(row => Object.entries(where).every(([key, value]) => row[key] === value));

@@ -36,10 +36,12 @@ export const pluginAdoptionPlanSchema = z.object({
   for (const values of [value.changes.map(row => row.id), value.changes.map(row => row.pluginId), value.preservedUnavailablePluginIds]) {
     if (new Set(values).size !== values.length) context.addIssue({ code: z.ZodIssueCode.custom, message: 'Duplicate adoption identity' });
   }
-  if (value.targetPluginIds &&
-      (new Set(value.targetPluginIds).size !== value.changes.length ||
-       value.changes.some(change => !value.targetPluginIds!.includes(change.pluginId)))) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetPluginIds'], message: 'Adoption targets must match package changes' });
+  if (value.targetPluginIds) {
+    const targets = new Set(value.targetPluginIds);
+    if (targets.size !== value.targetPluginIds.length || targets.size !== value.changes.length ||
+        value.changes.some(change => !targets.has(change.pluginId))) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetPluginIds'], message: 'Adoption targets must match package changes' });
+    }
   }
 });
 export type PluginAdoptionPlan = z.infer<typeof pluginAdoptionPlanSchema>;
@@ -64,7 +66,9 @@ export async function capturePluginAdoptionSnapshot(
     const target = [...new Set(targetPluginIds)].sort();
     const where = { pluginId: { in: target } };
     const [installations, instances, identityConfigs, records, migrations] = await Promise.all([
-      db.pluginInstallation.findMany({ orderBy: { id: 'asc' } }),
+      db.pluginInstallation.findMany({
+        where: { status: { in: ['INSTALLED', 'REMOVING'] } }, orderBy: { id: 'asc' }
+      }),
       db.pluginInstance.findMany({ where, orderBy: { id: 'asc' } }),
       db.pluginIdentityConfig.findMany({ where, orderBy: { id: 'asc' } }),
       db.pluginDataRecord.count({ where }),
