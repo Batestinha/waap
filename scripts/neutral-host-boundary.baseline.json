@@ -29,9 +29,6 @@
   "src/platform/config/runtimeConfig.ts": {
     "deployment-topomare": 20
   },
-  "src/platform/i18n/defaultCatalog.ts": {
-    "deployment-topomare": 8
-  },
   "src/platform/identity/federatedSubjectLink.ts": {
     "deployment-topomare": 10
   },
