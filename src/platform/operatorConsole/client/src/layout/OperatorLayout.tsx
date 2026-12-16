@@ -8,7 +8,7 @@ import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { WaapMark } from '../components/WaapMark';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
-import { inboxListSearch, pageIdForPath, routeForPage } from '../app/paths';
+import { conversationBackSearch, pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
 import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
@@ -117,7 +117,7 @@ export function OperatorLayout(props: {
   if (returnPage && (!standaloneArchive || returnPage.renderer === 'conversations')) parent = target;
   else if (standaloneArchive) parent = '';
   else if (activePage?.renderer === 'conversations' && params.has('chatId')) {
-    if (!conversationSplit) parent = activePage.path + '?' + inboxListSearch(params);
+    if (!conversationSplit) parent = activePage.path + '?' + conversationBackSearch(params);
   } else if (activePage?.renderer === 'pluginExtension' || activePage?.renderer === 'pluginTool') {
     const settings = props.pages.find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === activePage.rendererOptions?.pluginId);
     if (settings) { fallback.set('tab', 'extensions'); if (params.has('scopeId')) fallback.set('scopeId', params.get('scopeId')!); parent = settings.path + '?' + fallback; }
@@ -128,11 +128,18 @@ export function OperatorLayout(props: {
     directory.delete('tab');
     parent = activePage.path + (directory.size ? '?' + directory : '');
   }
-  else if (activePage && ['unitId','scopeId','chatId','person','operationId','crewId'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
   else if (activePage?.navHidden && activePage.navParentId) {
     const parentPage = props.pages.find(page => page.id === activePage.navParentId);
-    if (parentPage) parent = routeForPage(parentPage) + (fallback.size ? '?' + fallback : '');
+    if (parentPage) {
+      const scopeId = params.get('scopeId');
+      if (scopeId && parentPage.renderer === 'scopes') fallback.set('scopeId', scopeId);
+      parent = routeForPage(parentPage) + (fallback.size ? '?' + fallback : '');
+      // The profile list can have an implicit runtime. Restore its exact history entry when possible.
+      if (scopeId && origin.split('?')[0] === parentPage.path &&
+          new URLSearchParams(origin.split('?')[1]).get('scopeId') === scopeId) parent = origin;
+    }
   }
+  else if (activePage && ['unitId','scopeId','chatId','person','operationId','crewId'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
   const accountDetailHasBack = activePage?.renderer === 'whatsAppAccountsProviders' && selected &&
     ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
   const isDetail = Boolean(parent || activePage?.navHidden && activePage.navParentId || accountDetailHasBack);
@@ -140,10 +147,14 @@ export function OperatorLayout(props: {
   const dismissDetail = () => {
     const next = new URLSearchParams(window.location.search);
     if (activePage?.renderer === 'conversations' && next.has('chatId')) {
-      returnFocus.current = true;
-      navigate({ pathname: location.pathname, search: inboxListSearch(next).toString() }, { replace: true });
+      const back = conversationBackSearch(next);
+      returnFocus.current = !back.has('chatId');
+      const destination = location.pathname + '?' + back;
+      if (origin === destination) navigate(-1);
+      else navigate(destination, { replace: true });
       return true;
     }
+    if (returnPage && parent === target) return false;
     if ((activePage?.renderer === 'pluginCatalog' && next.has('plugin')) || (activePage?.renderer === 'scopes' && next.has('scopeId'))) {
       for (const key of ['scopeId', 'plugin', 'tab']) next.delete(key);
       if (activePage.renderer === 'scopes') next.set('view', 'list');

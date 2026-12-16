@@ -124,10 +124,10 @@ export function ConversationsPage(props: RoutedPageProps) {
   const inboxItems = useMemo(() => page.data ? [...earlier, ...page.data.items] : [], [earlier, page.data]);
   const [refreshedAvatars, setRefreshedAvatars] = useState<{ listKey: string; photos: Map<string, ChatAvatarUpdate> }>();
   useChatAvatarRefresh(crewId, inboxChats(inboxItems).map(item => item.chat.id), crewId ? async (chatIds, signal) => {
-    const response = await api<ChatAvatarUpdate[]>('/api/v1/operator-console/actions/crew.inbox.avatars', {
+    const response = await api<{ result: ChatAvatarUpdate[] }>('/api/v1/operator-console/actions/crew.inbox.avatars', {
       method: 'POST', bodyJson: { crewId, chatIds }, signal
     });
-    return response;
+    return Array.isArray(response.result) ? response.result : [];
   } : undefined, avatars => setRefreshedAvatars(previous => {
     const photos = new Map(previous?.listKey === listKey ? previous.photos : undefined);
     for (const avatar of avatars) photos.set(avatar.id, avatar);

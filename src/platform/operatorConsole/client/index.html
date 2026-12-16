@@ -12,9 +12,14 @@
     <link rel="icon" type="image/svg+xml" href="/icons/waap-robot-v3.svg" />
     <link rel="apple-touch-icon" href="/icons/waap-robot-v3-180.png" />
     <title>WAAP</title>
+    <style>
+      /* React replaces this on startup, even if it is still waiting for session data. */
+      #startup-help { visibility: hidden; animation: show-help 0s 6s forwards; padding: 2rem; font: 1rem system-ui; color: CanvasText; background: Canvas; }
+      @keyframes show-help { to { visibility: visible; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><p id="startup-help" role="status">WAAP is taking longer than usual to open. <a href="">Reload WAAP</a></p></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

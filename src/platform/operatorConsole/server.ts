@@ -515,7 +515,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/*', (request, reply) => {
     if (request.url.startsWith('/api/')) return reply.code(404).send({ error: 'Not found.' });
     const params = request.params as { '*': string | undefined };
-    return sendStatic(reply, staticRoot, params['*'] || 'index.html', { spaFallback: true });
+    const asset = params['*'] || 'index.html';
+    return sendStatic(reply, staticRoot, asset, { spaFallback: !asset.startsWith('assets/') });
   });
 
   return server;

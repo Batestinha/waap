@@ -40,6 +40,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   const [search, setSearch] = useSearchParams();
   const sortDescending = search.get('sort') === 'desc';
   const selectedPluginId = search.get('plugin') ?? '';
+  const returnTo = search.get('returnTo');
   const machineRead = props.page.rendererOptions?.machineRead === true;
   const management = !machineRead && props.mode === 'installed';
   const requestedView = search.get('view');
@@ -78,7 +79,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
     }
     const split = !machineRead && Boolean(selectedPluginId);
     const detail = split ? <Space direction="vertical" size="large" className="full-width">
-      {management && search.get('returnTo') === waapsPath && <Link to={waapsPath}>Back to WAAPS</Link>}
+      {management && returnTo && returnTo.split('?')[0] === waapsPath && <Link to={returnTo}>Back to WAAPS</Link>}
       <PluginDetailPage key={selectedPluginId} management={management} pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={packagesChanged} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </Space> : undefined;
     const storeCard = (plugin: JsonRecord) => {
@@ -165,7 +166,11 @@ function PluginDirectory({ catalog, plugins, selection, search }: {
   const row = (plugin: JsonRecord) => {
     const id = stringValue(plugin.pluginId);
     const target = new URLSearchParams(search);
-    if (catalog && plugin.installed) target.set('returnTo', waapsPath);
+    if (catalog && plugin.installed) {
+      const directory = new URLSearchParams(search);
+      for (const key of ['plugin', 'tab', 'returnTo']) directory.delete(key);
+      target.set('returnTo', waapsPath + (directory.size ? '?' + directory : ''));
+    }
     const href = pluginDetailHref(plugin, target);
     const version = stringValue(plugin.installedVersion ?? plugin.latestCompatibleVersion ?? plugin.latestVersion);
     const duplicate = (titles.get(pluginTitle(plugin)) ?? 0) > 1;
@@ -485,6 +490,7 @@ function PluginDetailPage(props: {
 }): ReactElement {
   const [params, setParams] = useSearchParams();
   const settings = props.workspacePages.find(page => page.renderer === 'pluginSettings');
+  const returnTo = installedPluginsPath + '?' + params;
   const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
   const storePlugin = pluginFromStore(props.store, props.pluginId);
   const title = stringValue(storePlugin.name ?? props.pluginId, 'Plugin');
@@ -509,7 +515,7 @@ function PluginDetailPage(props: {
             <section className="plugin-about">
               <h3 className="plugin-about-title"><SkinLabel>Used by</SkinLabel></h3>
               {settings && <Link to={withQueryParams(settings.path, {
-                runtimeBindingId: props.runtimeBindingId, scopeId: params.get('scopeId')
+                runtimeBindingId: props.runtimeBindingId, scopeId: params.get('scopeId'), returnTo
               })}>Configure in Bots</Link>}
               <List dataSource={profiles} locale={{emptyText: 'No profiles have enabled this plugin.'}}
                 pagination={profiles.length > 8 ? {pageSize: 8, size: 'small'} : false}
@@ -517,7 +523,7 @@ function PluginDetailPage(props: {
                   const label = [stringValue(profile.name, 'Bot Profile'), stringValue(profile.botName)].filter(Boolean).join(' · ');
                   const runtimeBindingId = stringValue(profile.runtimeBindingId) || props.runtimeBindingId;
                   return <List.Item>{settings && runtimeBindingId && profile.kind !== 'GLOBAL'
-                    ? <Link to={withQueryParams(settings.path, { runtimeBindingId, scopeId: stringValue(profile.id) })}>{label}</Link>
+                    ? <Link to={withQueryParams(settings.path, { runtimeBindingId, scopeId: stringValue(profile.id), returnTo })}>{label}</Link>
                     : label}</List.Item>;
                 }} />
             </section>

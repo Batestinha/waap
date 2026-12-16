@@ -24,7 +24,21 @@ export function pageIdForPath(pathname: string, pages: OperatorConsolePageDescri
 
 export function inboxListSearch(params: URLSearchParams): URLSearchParams {
   const list = new URLSearchParams(params);
-  for (const key of ['chatId', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit']) list.delete(key);
+  for (const key of ['chatId', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit', 'pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement']) list.delete(key);
   list.set('inbox', 'list');
   return list;
+}
+
+export function conversationBackSearch(params: URLSearchParams): URLSearchParams {
+  const panel = params.get('panel');
+  if ((!panel || panel === 'chat') && !params.has('info')) return inboxListSearch(params);
+  const next = new URLSearchParams(params);
+  for (const key of ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement']) next.delete(key);
+  if (next.has('info')) {
+    next.delete('info');
+    next.set('panel', 'settings');
+  } else {
+    next.delete('panel');
+  }
+  return next;
 }

@@ -5,9 +5,20 @@ import { operatorChatIdSchema,operatorSendSchema,chatOperationSchema,operatorGro
 import { OutboxService } from '../src/platform/outbox/outboxService';
 import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
+import { conversationBackSearch } from '../src/platform/operatorConsole/client/src/app/paths';
 
 const requestId='57958ee1-7f68-4406-94e9-9e4166d793ab';
 describe('operator WhatsApp boundaries',() => {
+  it('backs out one chat level at a time without losing the account or list filter', () => {
+    const context = 'account=a&runtimeBindingId=b&filter=people';
+    const detail = new URLSearchParams(context + '&chatId=c&panel=settings&info=bots&linkedPlugin=p');
+    const settings = conversationBackSearch(detail);
+    expect(settings.toString()).toBe(context + '&chatId=c&panel=settings');
+    const chat = conversationBackSearch(settings);
+    expect(chat.toString()).toBe(context + '&chatId=c');
+    expect(conversationBackSearch(chat).toString()).toBe(context + '&inbox=list');
+    expect(detail.get('info')).toBe('bots');
+  });
   it('uses already loaded account/chat capabilities for message menus',async()=>{
     const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
     const bridge=vi.fn(async()=>({canSend:true,chatActions:true,messageActions:[]}));
@@ -101,11 +112,17 @@ describe('operator WhatsApp boundaries',() => {
     expect(pages.find(page=>page.id === 'chat-archive')).toMatchObject({ path:'/chats', title:'Chats', contextPicker:'crew' });
     // A page may move (scopes: /bot/scopes -> /settings/bot-profiles), but its original path stays a plain route alias.
     for(const page of original){
-      const presented=pages.find(candidate=>candidate.id === page.id);
+      const replacement = page.id === 'platform-messages' ? 'profile-replies' : page.id === 'platform-language' ? 'language-packs' : page.id;
+      const presented=pages.find(candidate=>candidate.id === replacement);
       expect(presented,page.id).toBeDefined();
       expect([presented?.path,...(presented?.routeAliases ?? []).filter(alias=>!alias.search).map(alias=>alias.path)],page.id).toContain(page.path);
     }
     expect(pages.find(page=>page.id === 'scopes')).toMatchObject({ path:'/settings/bot-profiles',routeAliases:expect.arrayContaining([{ path:'/bot/scopes' }]) });
-    expect(pages.some(page=>page.navParentId)).toBe(false);
+    for (const child of pages.filter(page => page.navParentId)) {
+      expect(child.navHidden).toBe(true);
+      const parent = pages.find(page => page.id === child.navParentId);
+      expect(parent?.workspace?.id).toBe(child.workspace?.id);
+      expect(parent?.navHidden).not.toBe(true);
+    }
   });
 });

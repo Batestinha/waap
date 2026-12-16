@@ -283,6 +283,7 @@ describe('operator console', () => {
       .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden);
     expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Device pool' });
     expect(withDevices.find(page => page.id === 'dovecote')).toMatchObject({ renderer: 'dovecote', navLabel: 'Number inventory' });
+    expect(withDevices.find(page => page.id === 'dovecote')?.navParentId).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
       'operator-statistics',
@@ -392,7 +393,9 @@ describe('operator console', () => {
     expect([...new Set(workspaces.map(group => group.label))]).toEqual([
       'Chats', 'Bots', 'WAAPS', 'Accounts & Devices', 'Native UI', 'Platform', 'Operations'
     ]);
-    expect(manifest.modules.flatMap(module => module.pages).filter(page => page.navParentId)).toEqual([]);
+    expect(settingsPages.filter(page => page.navParentId).map(page => [page.id, page.navParentId])).toEqual([
+      ['profile-replies', 'scopes'], ['dovecote', 'whatsapp-accounts-providers']
+    ]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'chatArchive.replay' })
@@ -2096,10 +2099,11 @@ describe('operator console', () => {
     const cssAsset = html.body.match(/href="([^"]+\.css)"/)?.[1];
     expect(jsAsset).toBeTruthy();
     expect(cssAsset).toBeTruthy();
-    const [js, css, routeFallback] = await Promise.all([
+    const [js, css, routeFallback, missingAsset] = await Promise.all([
       server.inject({ method: 'GET', url: jsAsset ?? '/missing.js', headers: hostHeaders }),
       server.inject({ method: 'GET', url: cssAsset ?? '/missing.css', headers: hostHeaders }),
-      server.inject({ method: 'GET', url: '/bot/plugins/waaps', headers: hostHeaders })
+      server.inject({ method: 'GET', url: '/bot/plugins/waaps', headers: hostHeaders }),
+      server.inject({ method: 'GET', url: '/assets/missing.js', headers: hostHeaders })
     ]);
     await server.close();
 
@@ -2114,6 +2118,9 @@ describe('operator console', () => {
     expect(css.body).toContain('.operator-sider');
     expect(routeFallback.statusCode).toBe(200);
     expect(routeFallback.body).toBe(html.body);
+    expect(missingAsset.statusCode).toBe(404);
+    expect(missingAsset.body).not.toContain('<div id="root">');
+    expect(html.body).toContain('Reload WAAP');
   });
 
   it('renders account-owned WhatsApp linking and readiness controls', () => {

@@ -135,6 +135,8 @@ async function run(browser,width,lang){
     }
   }
   let inboxReads = 0, communityReads = 0;
+  let avatarReads = 0;
+  const avatar = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
@@ -151,6 +153,9 @@ async function run(browser,width,lang){
     let payload=fixtures[key];
     let status=200;
     if (checkCommunity && key === 'crew.inbox') inboxReads++;
+    if (process.env.AVATAR_REFRESH && key === 'crew.inbox.avatars') {
+      payload = {ok:true, actionId:key, result:++avatarReads === 1 ? [{id:'club@g.us',avatarDataUrl:avatar}] : []};
+    }
     if (process.env.CHAT_LAYOUT && key === 'crew.inbox' && JSON.parse(req.postData()).query === 'unlisted') {
       const example = payload.result.items[0].chat;
       const chat = { ...example, id: 'unlisted@g.us', title: 'Unlisted ' + 'x'.repeat(85) };
@@ -209,6 +214,18 @@ async function run(browser,width,lang){
     else await page.evaluate(path=>{history.pushState(null,'',path);dispatchEvent(new PopStateEvent('popstate'))},path);
     await wait(340);
   };
+  if (process.env.AVATAR_REFRESH) {
+    await go('/chats?account=a0&runtimeBindingId=b0&inbox=list');
+    for (let count = 1; count <= 2; count++) {
+      await page.waitForResponse(response => response.url().endsWith('/crew.inbox.avatars'), {timeout:60000});
+      await wait();
+      assert.deepEqual(errors, []);
+      assert.equal(avatarReads, count);
+      assert(await page.$('.conversation-workspace .conversation-list img[src="' + avatar + '"]'));
+    }
+    await browserContext.close();
+    return;
+  }
   const button=async text=>{await page.evaluate(text=>{
     const button=[...document.querySelectorAll('button')].find(x=>x.offsetWidth&&x.innerText.includes(text));
     if(!button)throw new Error('Missing button '+text);

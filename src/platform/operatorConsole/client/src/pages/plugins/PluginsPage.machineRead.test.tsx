@@ -143,9 +143,9 @@ describe('machine reader plugin catalog', () => {
     for (const text of ['Automatic updates','Exclude from automatic updates','Review updates','Group Administration Assistant']) expect(html).toContain(text);
   });
 
-  it('opens WAAPS directly with a Manage link and no administration tabs', () => {
+  it.each(['/plugins/waaps', '/plugins/waaps?sort=desc'])('returns Manage to the same WAAPS directory %s', directory => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[directory]}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
     expect(html).toContain('Group Administration Assistant');
     expect(html).toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*aria-label="Manage Group Administration Assistant"/);
     expect(html).not.toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*>\s*<button/);
@@ -154,7 +154,7 @@ describe('machine reader plugin catalog', () => {
     const target = new URL(href?.replaceAll('&amp;', '&') ?? '', 'https://console.example');
     expect(target.pathname).toBe('/platform/plugins');
     expect(target.searchParams.get('plugin')).toBe('official.community-admin');
-    expect(target.searchParams.get('returnTo')).toBe('/plugins/waaps');
+    expect(target.searchParams.get('returnTo')).toBe(directory);
     for (const label of ['Plugin runtime status', 'Sources', 'Updates (', 'Installed (', 'Sideload']) expect(html).not.toContain(label);
   });
 

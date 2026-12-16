@@ -59,6 +59,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         description: 'One policy for all bots. Each account keeps its own counters and cooldowns.' } : {}),
       ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
+      ...(page.id === 'dovecote' && page.navHidden ? { navParentId: 'whatsapp-accounts-providers' } : {}),
       ...(['crew-chats','units','access-permissions','groups','container-runtime'].includes(page.id) ? { navHidden: true } : {}),
       // USER 12-11: Native UI is its own workspace, with both viewers (Primary and Linked device) and the bubble's way back.
       ...(page.id === 'whatsapp-web' ? { path: '/native-ui', routeAliases: [...(page.routeAliases ?? []), { path: page.path }], navHidden: false,
@@ -91,7 +92,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     rendererOptions: { preferenceRows: true, mobileNavLabel: 'Formats' }, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
   const replies = presented.find(page => page.id === 'platform-messages');
   if (replies) presented.push({ ...replies, id: 'profile-replies', title: 'Profile replies', navLabel: 'Replies',
-    description: 'Core replies and notices for this Bot Profile.', path: '/bots/profile-replies', navHidden: true, contextPicker: 'account', routeAliases: [{ path: replies.path }], workspace: workspaces.bots,
+    description: 'Core replies and notices for this Bot Profile.', path: '/bots/profile-replies', navHidden: true, navParentId: 'scopes', contextPicker: 'account', routeAliases: [{ path: replies.path }], workspace: workspaces.bots,
     rendererOptions: { ...replies.rendererOptions, accountSetting: false, profileOnly: true, allowAccountDefault: false } });
   const overview=presented.find(page => page.id === 'operator-overview');
   if(overview)presented.push({...overview,id:'operator-activity',title:'Activity',description:'What changed in this console, and what the bot and its plugins did.',navLabel:'Activity',path:'/operations/activity',routeAliases:[],renderer:'activity',order:40.5,rendererOptions:{}});
@@ -100,7 +101,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   const language=presented.find(page => page.id === 'platform-language');
   if (language) presented.push({ ...language, id: 'language-packs', title: 'Language packs', navLabel: 'Language packs',
     description: 'Generate and validate packs. Select the account for installation or rollout.', path: '/installation/language-packs',
-    routeAliases: [{ path: '/operations/language-packs' }, { path: '/accounts/language-packs' }], workspace: workspaces.platform,
+    routeAliases: [{ path: language.path }, { path: '/operations/language-packs' }, { path: '/accounts/language-packs' }], workspace: workspaces.platform,
     contextPicker: 'account', navHidden: false, defaultPage: false, order: 42, rendererOptions: { mode: 'tools', mobileNavLabel: 'Languages' } });
   const ai = presented.find(page => page.id === 'ai-routing');
   if (ai) ai.routeAliases = [...(ai.routeAliases ?? []), { path: '/installation/general' }];

@@ -62,9 +62,10 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const toolControls = new Set(extensions.flatMap(page => asArray(page.rendererOptions?.controlIds)));
   const requestedTab = params.get('tab');
   const tab = (requestedTab === 'tools' || requestedTab === 'extensions') && extensions.length ? 'extensions' : 'settings';
-  // Choosing a bot or shared setting keeps the open tab.
+  // Keep the originating package when selecting a profile from Configure in Bots.
+  const returnTo = params.get('returnTo');
   const choose = (values: Record<string, string>, options?: { replace: boolean }) =>
-    setParams({ ...values, ...(tab === 'settings' ? {} : { tab }) }, options);
+    setParams({ ...values, ...(tab === 'settings' ? {} : { tab }), ...(returnTo ? { returnTo } : {}) }, options);
   const runtimeBindingId = requestedRuntime || props.runtimeContext.selectedRuntimeBindingId;
   const lastUrlRuntime = useRef<string | undefined>(undefined);
   const previousSelection = useRef(props.runtimeContext.selectedRuntimeBindingId);
