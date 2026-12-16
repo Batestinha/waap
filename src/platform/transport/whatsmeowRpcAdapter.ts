@@ -938,7 +938,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     let historySync: ChatHistoryPreparationResult['historySync'];
     if (options.syncHistory !== false) {
       try {
-        const response = await this.requestChatHistorySync(chatId, options.syncMessageCount, options.oldestMessage);
+        const response = await this.requestChatHistorySync(chatId, options.syncMessageCount, options.oldestMessage, options.exactAnchor);
         historySync = {
           requested: response.requested,
           started: response.started,
@@ -3174,9 +3174,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private requestChatHistorySync(
     chatId: string,
     count: number = 50,
-    oldestMessage?: ChatHistorySyncSeedMessage | undefined
+    oldestMessage?: ChatHistorySyncSeedMessage | undefined,
+    exactAnchor = false
   ): Promise<SyncChatHistoryResponse> {
     const body: {
+      exactAnchor?: boolean;
       chatId: string;
       count: number;
       oldestMessage?: {
@@ -3191,6 +3193,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       count: normalizeHistorySyncMessageCount(count)
     };
     if (oldestMessage) {
+      if (exactAnchor) body.exactAnchor = true;
       body.oldestMessage = {
         chatId: oldestMessage.chatId,
         messageId: oldestMessage.messageId,

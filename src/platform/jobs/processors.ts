@@ -1,3 +1,4 @@
+import { recoverHistory } from '../chatArchive/historyRecovery';
 import { OperationalAssignments } from '../governance/crews/operationalAssignments';
 import { ChatArchiveExportService } from '../chatArchive/chatArchiveExportService';
 import { createPrivateDeliveryStatus } from '../outbox/privateDeliveryStatus';
@@ -597,6 +598,8 @@ async function main(): Promise<void> {
       flowEngine,
       groups: groupManager,
       contacts: new ContactCacheService(),
+      recoverHistory: job => recoverHistory({ db: prisma, queue, transport, archive: chatArchive,
+        session: config.WHATSAPP_SESSION_ID, binding: config.RUNTIME_BINDING_ID }, job),
       prepareLanguageRevision: async revisionId => {
         await prepareLanguageRevision(prisma, config, revisionId);
         await i18n.reloadInstalledLanguagePacks();

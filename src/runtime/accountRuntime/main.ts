@@ -1,3 +1,4 @@
+import { recoverHistory, scheduleRecovery } from '../../platform/chatArchive/historyRecovery';
 import { personalAssistant } from '../../plugins/official/nl-assistant/personal';
 import { dispatchConversation } from '../../platform/bots/conversations';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -447,6 +448,15 @@ async function main(): Promise<void> {
     db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, live: (groupWid) => transport.getGroupParticipants(groupWid), logger
   });
   const queue = createJobQueue(config);
+  const checkArchiveAfterReady = async (since: number) => {
+    await scheduleRecovery(queue, { kind: 'discover', session: config.WHATSAPP_SESSION_ID,
+      from: since, until: Date.now() });
+  };
+  const lastSession = await prisma.whatsAppSession.findUnique({
+    where: { id: config.WHATSAPP_SESSION_ID }, select: { disconnectedAt: true, readyAt: true }
+  });
+  const interruptedAt = lastSession?.disconnectedAt && (!lastSession.readyAt || lastSession.disconnectedAt > lastSession.readyAt)
+    ? lastSession.disconnectedAt.getTime() : Date.now();
   // 12-09: a deferred plugin action replays only while no later action changed the same thing (actionIntents.ts).
   const actionIntents = createRedisActionIntents(config.REDIS_URL);
   const assistantContinuationQueue = createAssistantContinuationQueue(config);
@@ -1913,6 +1923,8 @@ async function main(): Promise<void> {
         groups: groupManager,
         contacts: new ContactCacheService(),
         interactiveMessageActive: () => interactiveMessageOperations > 0,
+        recoverHistory: job => recoverHistory({ db: prisma, queue, transport, archive: chatArchive,
+          session: config.WHATSAPP_SESSION_ID, binding: config.RUNTIME_BINDING_ID }, job),
         prepareLanguageRevision: async revisionId => {
           const state = await prepareLanguageRevision(prisma, config, revisionId);
           if (state === 'superseded') await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
@@ -2007,6 +2019,10 @@ async function main(): Promise<void> {
       delete runtimeStatus.lastError;
       flowEngine.markTransportReady();
       const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid, currentBotIdentityId);
+      if (runReadyHooks || source === 'ready-event') {
+        void checkArchiveAfterReady(runtimeStatus.lastDisconnectedAt ? Date.parse(runtimeStatus.lastDisconnectedAt) : interruptedAt)
+          .catch(error => logger.warn({ error }, 'Archive recovery scheduling failed'));
+      }
       if (runtimeDraining) {
         return;
       }
@@ -2354,6 +2370,7 @@ async function main(): Promise<void> {
     dispatch: async (notice) => {
       if (!pluginEventDispatcher) throw new Error('Plugins are not loaded yet');
       await pluginEventDispatcher.dispatchScopeTransfer(notice);
+      await checkArchiveAfterReady(notice.transferredAt.getTime());
     },
     logger
   });
@@ -2505,6 +2522,12 @@ async function main(): Promise<void> {
         messageId: message.id,
         chatId: message.chatId
       }, 'Chat archive write failed');
+      if (!message.privacy?.viewOnce && !message.privacy?.disappearing) {
+        await scheduleRecovery(queue, { kind: 'repair', session: config.WHATSAPP_SESSION_ID,
+          chatId: message.chatId, missingId: message.id, from: message.timestamp.getTime(),
+          until: Math.max(Date.now(), message.timestamp.getTime()) + 15_000 })
+          .catch(cause => logger.warn({ cause }, 'Archive recovery scheduling failed'));
+      }
       return undefined;
     }
   };

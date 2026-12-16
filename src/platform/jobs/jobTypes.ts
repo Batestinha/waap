@@ -7,6 +7,7 @@ export const JOB_TYPES = [
   'workflow.reconcile',
   'outbox.send',
   'group.capabilityCheck',
+  'archive.recover',
   'contacts.refresh',
   'languagePack.prepare',
   'plugin.job',
@@ -16,6 +17,7 @@ export const JOB_TYPES = [
 export type JobType = (typeof JOB_TYPES)[number];
 
 export interface BotJobPayloads {
+  'archive.recover': import('../chatArchive/historyRecovery').RecoveryJob;
   'flowSession.expire': { flowSessionId: string };
   'flowSession.complete': { flowSessionId: string };
   'flowPrompt.expire': { flowPromptId: string };

@@ -910,6 +910,7 @@ type ObjectStateEventsResponse struct {
 }
 
 type SyncChatHistoryRequest struct {
+	ExactAnchor   bool                    `json:"exactAnchor,omitempty"`
 	ChatID        string                  `json:"chatId"`
 	Count         int                     `json:"count,omitempty"`
 	OldestMessage *ChatHistorySyncMessage `json:"oldestMessage,omitempty"`
