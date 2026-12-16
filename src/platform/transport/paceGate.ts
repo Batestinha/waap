@@ -154,6 +154,7 @@ export const TRANSPORT_PACE_RULES = {
   leaveGroup: GOVERNED,
   deleteChat: GOVERNED,
   downloadProfilePicture: GOVERNED,
+  readProfilePicture: GOVERNED,
   getKnownGroups: GOVERNED,
   getCommunityLinkedGroups: GOVERNED,
   listCommunityGroupSuggestions: GOVERNED,

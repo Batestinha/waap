@@ -63,6 +63,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   sendDocument: BYPASS,
   downloadMedia: BYPASS,
   downloadProfilePicture: GROUP_READ,
+  readProfilePicture: GROUP_READ,
   deleteMessage: BYPASS,
   markMessageRead: BYPASS,
   editMessage: BYPASS,

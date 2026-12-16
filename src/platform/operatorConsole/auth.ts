@@ -68,6 +68,7 @@ const CENTRAL_REQUEST_HEADERS = new Set([
 const CENTRAL_ROUTE_METHODS = new Map<string, 'GET' | 'POST' | 'PATCH'>([
   ['/v1/integrations/operator-console/session', 'GET'],
   ['/v1/auth/appearance', 'GET'],
+  ['/v1/auth/operator-profile', 'GET'],
   ['/v1/auth/appearance/phone', 'PATCH'],
   ['/v1/auth/appearance/desktop', 'PATCH'],
   ['/v1/auth/login', 'GET'],
@@ -91,7 +92,9 @@ export function createOperatorConsoleCentralFetch(
     const target = new URL(inputRequest?.url ?? String(input));
     const method = (init?.method ?? inputRequest?.method ?? 'GET').toUpperCase();
     const expectedMethod = CENTRAL_ROUTE_METHODS.get(target.pathname);
-    const appearance = target.pathname === '/v1/auth/appearance' || expectedMethod === 'PATCH';
+    const operatorProfile = target.pathname === '/v1/auth/operator-profile';
+    const proxyRoute = operatorProfile || target.pathname === '/v1/auth/appearance' || expectedMethod === 'PATCH';
+    const maxResponseBytes = operatorProfile ? 352_000 : CENTRAL_RESPONSE_TRANSPORT_MAX_BYTES;
     if (
       target.origin !== TOPOMARE_BROWSER_CONTROL_ORIGIN ||
       target.username ||
@@ -100,7 +103,7 @@ export function createOperatorConsoleCentralFetch(
       expectedMethod === undefined ||
       method !== expectedMethod ||
       ((target.pathname === '/v1/integrations/operator-console/session' ||
-        target.pathname === '/v1/auth/logout' || target.pathname === '/v1/auth/logout/workspace' || target.pathname === '/v1/auth/hub' || appearance) && target.search)
+        target.pathname === '/v1/auth/logout' || target.pathname === '/v1/auth/logout/workspace' || target.pathname === '/v1/auth/hub' || proxyRoute) && target.search)
     ) {
       throw new Error(
         `Refusing a request outside the Central browser-control contract rooted at ${OPERATOR_CONSOLE_SESSION_URL}.`
@@ -116,8 +119,8 @@ export function createOperatorConsoleCentralFetch(
     new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
     const requestHeaders: Record<string, string> = {};
     headers.forEach((value, name) => {
-      const appearanceHeader = appearance && (name === 'x-topomare-appearance-proxy' || (method === 'PATCH' && name === 'content-type'));
-      if (!CENTRAL_REQUEST_HEADERS.has(name) && !appearanceHeader) {
+      const proxyHeader = proxyRoute && (name === 'x-topomare-appearance-proxy' || (method === 'PATCH' && name === 'content-type'));
+      if (!CENTRAL_REQUEST_HEADERS.has(name) && !proxyHeader) {
         throw new Error(`Refusing unsupported Central request header ${name}.`);
       }
       requestHeaders[name] = value;
@@ -125,7 +128,7 @@ export function createOperatorConsoleCentralFetch(
 
     if (body && requestHeaders['content-type'] !== 'application/json') throw new Error('Central appearance requires JSON.');
     if (body) requestHeaders['content-length'] = String(Buffer.byteLength(body));
-    if (appearance && !requestHeaders['x-topomare-appearance-proxy']) throw new Error('Central appearance proxy credential is required.');
+    if (proxyRoute && !requestHeaders['x-topomare-appearance-proxy']) throw new Error('Central appearance proxy credential is required.');
     return new Promise<Response>((resolve, reject) => {
       let settled = false;
       const fail = (error: unknown) => {
@@ -147,7 +150,7 @@ export function createOperatorConsoleCentralFetch(
         const declaredLength = Number(response.headers['content-length']);
         if (
           Number.isFinite(declaredLength) &&
-          declaredLength > CENTRAL_RESPONSE_TRANSPORT_MAX_BYTES
+          declaredLength > maxResponseBytes
         ) {
           const error = new Error('Central authentication response is too large.');
           response.destroy(error);
@@ -158,7 +161,7 @@ export function createOperatorConsoleCentralFetch(
         let totalBytes = 0;
         response.on('data', (chunk: Buffer) => {
           totalBytes += chunk.length;
-          if (totalBytes > CENTRAL_RESPONSE_TRANSPORT_MAX_BYTES) {
+          if (totalBytes > maxResponseBytes) {
             response.destroy(new Error('Central authentication response is too large.'));
             return;
           }

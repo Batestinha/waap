@@ -12,8 +12,8 @@ import { archivedStickerActionLabel, archivedStickerPackActionLabel, decideArchi
 import { chatArchiveBackendRequestSchema, chatArchiveWebRequestSchema, type ChatArchiveBackendAuthorization, type ChatArchiveWebActor, type ChatArchiveWebChat, type ChatArchiveWebJsonResponse, type ChatArchiveWebMessage, type ChatArchiveWebRequest, type ChatArchiveWebSelection } from './chatArchiveWebContracts';
 import { logger } from '../logging/logger';
 import type { MemberReader } from './archiveMemberReader';
+import { isArchiveViewerMessage } from './chatArchiveTranscript';
 import { browserArchivePage } from './chatArchiveBrowserPage';
-import { archiveOwnedMessages } from './chatArchiveOwnership';
 import { archiveMessageKey } from './chatArchiveMessageKey';
 import { canonicalArchiveQuery, type ArchiveBindingWindow, type CanonicalArchiveFilters, type CanonicalArchiveQuery } from './chatArchiveWebMessageQuery';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
@@ -157,6 +157,7 @@ export class ChatArchiveWebService {
     trace.stage = 'archive';
     const authorized = await this.windows(request.selection, grants, now);
     if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, authorized, now, authorization) };
+    if (request.op === 'avatars') return { kind: 'json', body: await this.avatars(request, authorized, now, authorization) };
     const personal = 'personal' in request.selection;
     const chat = await this.options.db.waChat.findFirst({ where: { id: request.chatId, runtimeBindingId: { in: windowBindings(authorized) },
       ...(personal ? { context: 'PRIVATE', OR: this.chatKeys(authorized) } : {}) },
@@ -291,7 +292,7 @@ export class ChatArchiveWebService {
       if (!message) throw notFound();
       const decision = await this.stickerDecision(request, chat.chatId, grants, message, now);
       await this.assertStillAuthorized(request, windows, authorization);
-      return { kind: 'json', body: { schemaVersion: 1, message: this.project(message, chat.id, DETAIL_CHARACTERS, now), ...this.stickerActions(decision, request.locale) } };
+      return { kind: 'json', body: { schemaVersion: 1, message: this.project(message, chat.id, DETAIL_CHARACTERS, now, new Set(grants.identityIds), personal), ...this.stickerActions(decision, request.locale) } };
     }
     if (request.op === 'media') {
       const row = await this.options.db.waMessageMedia.findFirst({ where: { id: request.mediaId, runtimeBindingId: { in: windowBindings(windows) }, redactedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], message: { is: { searchDocument: { is: where } } } }, select: { id: true, sizeBytes: true } });
@@ -516,6 +517,31 @@ export class ChatArchiveWebService {
     };
   }
 
+  private async avatars(request: Extract<ChatArchiveWebRequest, { op: 'avatars' }>, windows: Window[], now: Date,
+    authorization?: ChatArchiveBackendAuthorization) {
+    if ('personal' in request.selection) return { schemaVersion: 1 as const, avatars: [] };
+    const byChat = new Map(windows.filter(window => !window.validUntil || window.validUntil > now)
+      .map(window => [window.chatId, window.linkedParentChatId]));
+    const rows = await this.options.db.waChat.findMany({
+      where: { id: { in: request.chatIds }, context: 'GROUP', chatId: { in: [...byChat.keys()] },
+        runtimeBindingId: { in: windowBindings(windows) } },
+      select: { id: true, chatId: true, group: { select: { communityMetadata: { select: { linkedParentChatId: true } } } } }
+    });
+    const parent = (row: typeof rows[number]) => row.group?.communityMetadata?.linkedParentChatId ?? byChat.get(row.chatId);
+    const ids = [...new Set(rows.flatMap(row => {
+      const parentId = parent(row);
+      return parentId ? [row.chatId, parentId] : [row.chatId];
+    }))];
+    const photos = await this.archiveFor(windows).conversationAvatarDataUrls(ids);
+    await this.assertStillAuthorized(request, windows, authorization);
+    return { schemaVersion: 1 as const, avatars: rows.map(row => {
+      const avatarDataUrl = photos.get(row.chatId);
+      const communityAvatarDataUrl = photos.get(parent(row) ?? '');
+      return { id: row.id, ...(avatarDataUrl ? { avatarDataUrl } : {}),
+        ...(communityAvatarDataUrl ? { communityAvatarDataUrl } : {}) };
+    }) };
+  }
+
   private async chats(request: Extract<ChatArchiveWebRequest, { op: 'chats' }>, windows: Window[], now: Date, authorization?: ChatArchiveBackendAuthorization) {
     const personal = 'personal' in request.selection;
     const rows = await this.options.db.waChat.findMany({
@@ -598,7 +624,7 @@ export class ChatArchiveWebService {
       const record = recordById.get(item.id)!;
       return [record.chatId, parentFor(record) ?? ''].filter(Boolean);
     }))];
-    const avatars = await this.archiveFor(windows).conversationAvatarDataUrls(avatarIds);
+    const avatars = await this.archiveFor(windows).conversationAvatarDataUrls(avatarIds, true);
     const enriched = page.map(item => {
       const preview = previewsById.get(previewIds.get(item.id) ?? '');
       const record = recordById.get(item.id)!;
@@ -650,11 +676,8 @@ export class ChatArchiveWebService {
       const avatarDataUrls = await this.archiveFor(windows).avatarDataUrlsForMessages(details, {
         maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
       });
-      const bindings = [...new Set([this.options.runtimeBindingId, ...windowBindings(windows.filter(window => window.chatId === chat.chatId))])];
-      const embeddedOwnMessageIds = request.presentation === 'embedded'
-        ? await archiveOwnedMessages(this.options.db, bindings, details) : undefined;
       const document = await this.options.exporter.exportAuthorizedMessages({
-        avatarDataUrls, embeddedOwnMessageIds,
+        avatarDataUrls,
         chatId: chat.id, chatTitle: chatMetadata(chat, windows).title, format: 'html',
         messages: details.map(detail => sanitizedExportMessage(detail, chat.id, now)), maxBytes: MAX_BINARY_BYTES,
         viewerIdentityIds,
@@ -672,7 +695,9 @@ export class ChatArchiveWebService {
       return request.deferredMedia ? browserArchivePage(body, details, request.knownRevision) : body;
     }
     if ('personal' in request.selection) await this.assertStillAuthorized(request, windows, authorization);
-    const items = { ...metadata, items: details.map(detail => this.project(detail, chat.id, PREVIEW_CHARACTERS, now)) };
+    const viewer = new Set(viewerIdentityIds);
+    const items = { ...metadata, items: details.map(detail =>
+      this.project(detail, chat.id, PREVIEW_CHARACTERS, now, viewer, chat.context === 'PRIVATE')) };
     if (request.pageSize !== 1 || cursor || request.query || order !== 'desc') return items;
     const head = page[0];
     const activity = await this.archiveFor(windows.filter(window => window.chatId === chat.chatId)).latestChatActivity({
@@ -885,9 +910,10 @@ export class ChatArchiveWebService {
     return new Date(Math.min(now.getTime(), until ? new Date(until).getTime() - 1 : now.getTime(), Math.max(...applicable.map(window => window.validUntil ? window.validUntil.getTime() - 1 : now.getTime()))));
   }
 
-  private project(detail: ChatArchiveSearchResult, chatId: string, maxText: number, now: Date): ChatArchiveWebMessage {
+  private project(detail: ChatArchiveSearchResult, chatId: string, maxText: number, now: Date,
+    viewer: ReadonlySet<string>, direct: boolean): ChatArchiveWebMessage {
     const text = publicMessageText(detail.bodyText, detail.mentions);
-    return { id: detail.searchDocumentId, chatId, sentAt: detail.timestamp.toISOString(), author: { name: authorName(detail) }, fromMe: detail.fromMe, type: detail.messageType, text: text.slice(0, maxText), textTruncated: text.length > maxText,
+    return { id: detail.searchDocumentId, chatId, sentAt: detail.timestamp.toISOString(), author: { name: authorName(detail) }, fromMe: isArchiveViewerMessage(detail, viewer, direct), type: detail.messageType, text: text.slice(0, maxText), textTruncated: text.length > maxText,
       media: (detail.media ?? []).filter(media => media.hasBinary && (!media.expiresAt || media.expiresAt > now)).map(media => ({ id: media.id, mimeType: normalizedArchiveMediaMimeType(media.mimeType), ...(media.filename ? { filename: media.filename } : {}), ...(media.sizeBytes !== undefined && media.sizeBytes !== null ? { sizeBytes: media.sizeBytes } : {}) })),
       ...(detail.replyTo ? { reply: { messageId: detail.replyTo.messageId, text: (detail.replyTo.bodyText ?? '').slice(0, PREVIEW_CHARACTERS), authorName: detail.replyTo.authorIdentity?.displayName || 'WhatsApp' } } : {}),
       ...publicObjectView(detail)

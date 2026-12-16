@@ -58,6 +58,7 @@ export async function chatServing(db: Db, input: { chatId: string; bindingId?: s
   const crewName = (key: string, solo: boolean) => {
     if (solo) return nameOf.get(key) ?? key;
     const crew = document.crews.find((candidate) => candidate.id === key);
+    if (crew?.name) return crew.name;
     const names = crew ? [crew.employerBindingId, ...crew.workers.map((worker) => worker.bindingId)].map((id) => nameOf.get(id) ?? id) : [key];
     return names.length > 3 ? `${names[0]} + ${names.length - 1} others` : names.join(' + ');
   };

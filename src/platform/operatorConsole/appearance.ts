@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { appearanceUnavailable, forwardAppearance, usesCentralAppearance, type AppearanceOptions } from '../integrations/centralAppearance';
+import { appearanceUnavailable, forwardAppearance, readCentralOperatorProfile, usesCentralAppearance, type AppearanceOptions } from '../integrations/centralAppearance';
 import type { OperatorConsolePrincipal } from './authProvider';
 
 export const APPEARANCE_BODY_LIMIT = 512;
@@ -22,6 +22,10 @@ export function parseAppearancePatch(profile: Profile, body: unknown) {
 
 export class OperatorAppearanceService {
   constructor(private readonly db: PrismaClient, private readonly options: AppearanceOptions) {}
+
+  accountProfile(principal: OperatorConsolePrincipal, request: FastifyRequest) {
+    return readCentralOperatorProfile(this.options, principal, request);
+  }
 
   async get(principal: OperatorConsolePrincipal, request: FastifyRequest) {
     if (usesCentralAppearance(principal.provider)) return this.proxy(principal, request);

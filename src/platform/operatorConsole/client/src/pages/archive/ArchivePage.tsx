@@ -33,7 +33,7 @@ const archiveUpdatePageSchema = z.object({
   activity: z.object({ at: z.string().datetime(), key: z.string().min(1).max(200) }).optional()
 });
 
-export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
+export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; viewerBindingId?: string | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const { resolvedTheme, skin } = useSkin();
@@ -59,7 +59,9 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
       if (body.op === 'chats' && conversation.current) return Response.json({ schemaVersion: 1, items: [{ ...conversation.current, kind: conversation.current.id.endsWith('@g.us') ? 'group' : 'personal', retired: false, firstMessageAt: null }], pageInfo: { nextCursor: null, hasNextPage: false } });
       const { op, selection: _selection, presentation: _presentation, ...criteria } = body;
       const accountView = conversation.current && !conversation.current.id.endsWith('@g.us') ? { perspective: 'account' as const } : {};
-      const params = Object.fromEntries(Object.entries({ ...criteria, runtimeBindingId, ...accountView, ...(op === 'media-view' ? { mediaOnly: true } : {}) })
+      const viewer = props.viewerBindingId && (op === 'view' || op === 'media-view')
+        ? { viewerBindingId: props.viewerBindingId } : {};
+      const params = Object.fromEntries(Object.entries({ ...criteria, runtimeBindingId, ...accountView, ...viewer, ...(op === 'media-view' ? { mediaOnly: true } : {}) })
         .map(([key, value]) => [key, typeof value === 'boolean' ? String(value) : value])) as Record<string, string | number | undefined>;
       if (op === 'export' || op === 'media') {
         const path = op === 'media' ? withQueryParams(`${mediaPath}/${encodeURIComponent(String(body.mediaId))}/download`, { runtimeBindingId, ...accountView })
@@ -100,7 +102,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
     }
   // Arrival metadata updates the directory, not the reader's request identity.
   // Recreating the adapter here would reload its iframe and reset reading position.
-  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.conversation?.title, props.page.refreshIntervalMs, arrivals]);
+  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.conversation?.title, props.viewerBindingId, props.page.refreshIntervalMs, arrivals]);
   const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>, replace = false) => {
     if (props.conversation) params.set('chatId', props.conversation.id);
     const target = { pathname: location.pathname, search: `?${params}`, hash: location.hash };

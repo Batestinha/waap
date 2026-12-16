@@ -77,6 +77,7 @@ import type {
   DownloadMediaToFileOptions,
   DownloadMediaToFileResult,
   DownloadedMedia,
+  ProfilePictureResult,
   DownloadedMediaFile,
   GroupCapabilities,
   GroupControlReadOptions,
@@ -418,6 +419,7 @@ interface SyncChatHistoryResponse {
 
 interface DownloadedMediaResponse {
   found: boolean;
+  profilePictureAbsent?: boolean | undefined;
   filename?: string | undefined;
   mimeType?: string | undefined;
   dataBase64?: string | undefined;
@@ -1342,14 +1344,20 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async downloadProfilePicture(wid: string): Promise<DownloadedMedia | null> {
+    const result = await this.readProfilePicture(wid);
+    return result.status === 'found' ? { mimeType: result.mimeType, buffer: result.buffer } : null;
+  }
+
+  async readProfilePicture(wid: string): Promise<ProfilePictureResult> {
     const response = await this.request<DownloadedMediaResponse>(
       'GET',
       `/v1/contacts/${encodeURIComponent(wid)}/picture`
     );
     if (!response.found || !response.dataBase64 || !response.mimeType) {
-      return null;
+      return { status: response.profilePictureAbsent === true ? 'absent' : 'unavailable' };
     }
     return {
+      status: 'found',
       mimeType: response.mimeType,
       buffer: Buffer.from(response.dataBase64, 'base64')
     };

@@ -53,6 +53,19 @@ function fakeDb(input: {
 const actor = 'operator-console:test';
 
 describe('CrewRegistry', () => {
+  it('keeps a custom name when membership changes', async () => {
+    const { db, settings } = fakeDb();
+    const audit = { record: vi.fn(async () => undefined) };
+    const crews = new CrewRegistry(db as never, audit);
+    const { crewId } = await crews.create({ employerBindingId: MAG, name: 'Initial crew', actor });
+    await crews.rename({ crewId, name: '  Weekend crew  ', actor });
+    await crews.addWorker({ crewId, workerBindingId: GIZ, actor });
+    expect(parseCrewDocument(settings.get(CREWS_SETTING_KEY)).crews[0]).toMatchObject({
+      id: crewId, name: 'Weekend crew', employerBindingId: MAG, workers: [{ bindingId: GIZ }]
+    });
+    await expect(crews.rename({ crewId, name: '  ', actor })).rejects.toThrow();
+  });
+
   it('compares the ordered roster inside the removal transaction before promotion or dissolution', async () => {
     const { db, settings } = fakeDb();
     const audit = { record: vi.fn(async () => undefined) };

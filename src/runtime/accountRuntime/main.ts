@@ -108,6 +108,8 @@ import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/run
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
 import { HOST_CONTRACTS, historyCourierId, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
+import { syncBotPresentation } from '../../platform/bots/presentationSync';
+import { editBotPresentation } from '../../platform/bots/botService';
 import { automationHold } from '../../platform/transport/accountRestrictions';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { acknowledgedPairingCodeValue } from '../../platform/transport/pairingCode';
@@ -1674,6 +1676,11 @@ async function main(): Promise<void> {
       return transport.getGroupMembershipRequests(groupWid);
     },
     getUserProfileNames: (wids) => transport.getUserProfileNames(wids),
+    getIdentityProfilePicture: async (identityId) => {
+      if (!transport.readProfilePicture) return { status: 'unavailable' };
+      const address = await identityAddresses.resolveStableIdentityById(identityId, 'whatsmeow');
+      return transport.readProfilePicture(address.deliveryChatId);
+    },
     getAuthoritativeGroupParticipantSnapshot: (groupWid) => {
       if (!transport.getGroupParticipantSnapshot) {
         throw new Error('Authoritative whatsmeow group participant snapshots are unavailable.');
@@ -1836,6 +1843,26 @@ async function main(): Promise<void> {
   let assistantWorker: Awaited<ReturnType<typeof createBotJobWorker>> | undefined;
   let outboxWorker: Awaited<ReturnType<typeof createOutboxDeliveryWorker>> | undefined;
   let runtimeDraining = false;
+  let refreshingConversationAvatars = false;
+  const canRefreshConversationAvatars = () => !runtimeDraining && runtimeStatus.whatsappReady;
+  const conversationAvatarTimer = setInterval(() => {
+    const read = runtimeTransport.readProfilePicture?.bind(runtimeTransport);
+    if (!read || refreshingConversationAvatars || !canRefreshConversationAvatars()) return;
+    refreshingConversationAvatars = true;
+    void chatArchive.refreshRequestedAvatars(read, canRefreshConversationAvatars)
+      .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Conversation avatar refresh deferred'))
+      .finally(() => { refreshingConversationAvatars = false; });
+  }, 30_000).unref();
+  let presentationTimer: ReturnType<typeof setInterval> | undefined;
+  let presentationInFlight = false;
+  const syncPresentation = () => {
+    const ready = () => !runtimeDraining && runtimeStatus.whatsappReady && currentBotIdentityId !== undefined;
+    if (!ready() || presentationInFlight) return;
+    presentationInFlight = true;
+    void syncBotPresentation({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, transport, ready })
+      .catch(error => logger.warn({ error: describeRuntimeError(error) }, 'WhatsApp profile sync failed'))
+      .finally(() => { presentationInFlight = false; });
+  };
   let verifiedReadyInFlight: Promise<void> | undefined;
   let initializeVerifiedPluginRuntime: (() => Promise<void>) | undefined;
   let pluginRuntimeMarkedActive = false;
@@ -2023,6 +2050,8 @@ async function main(): Promise<void> {
       delete runtimeStatus.qrCode;
       delete runtimeStatus.lastError;
       flowEngine.markTransportReady();
+      syncPresentation();
+      presentationTimer ??= setInterval(syncPresentation, 30_000).unref();
       const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid, currentBotIdentityId);
       if (runReadyHooks || source === 'ready-event') {
         void checkArchiveAfterReady(runtimeStatus.lastDisconnectedAt ? Date.parse(runtimeStatus.lastDisconnectedAt) : interruptedAt)
@@ -3947,6 +3976,8 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     runtimeDraining = true;
+    clearInterval(conversationAvatarTimer);
+    if (presentationTimer) clearInterval(presentationTimer);
     void (async () => {
       let drainAcknowledged = false;
       // Crew members waiting for their restart turn must not count on this bot from now on (never holding up the drain).
@@ -4759,11 +4790,14 @@ function createRuntimeAdminActions(input: {
         }
         case 'whatsapp.account.displayName.set': {
           const parsed = runtimeActionSchemas.accountDisplayName.parse(body);
+          const bot = await input.db.bot.findUnique({ where: { whatsAppAccountId: input.config.WHATSAPP_ACCOUNT_ID },
+            select: { id: true, revision: true } });
+          if (bot) {
+            await editBotPresentation(input.db, { botId: bot.id, revision: bot.revision, name: parsed.displayName });
+            return { queued: true, displayName: parsed.displayName };
+          }
           await input.transport.setAccountDisplayName(parsed.displayName);
-          return {
-            updated: true,
-            displayName: parsed.displayName
-          };
+          return { updated: true, displayName: parsed.displayName };
         }
         case 'whatsapp.session.unpair': {
           if (!input.transport.unpair) {

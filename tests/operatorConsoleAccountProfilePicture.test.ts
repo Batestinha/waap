@@ -38,4 +38,22 @@ describe('account profile pictures', () => {
     expect(store.write).not.toHaveBeenCalled();
     expect(db.waArchiveAvatar.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: expect.objectContaining({ storageKey: 'a/avatar.bin' }) }));
   });
+  it('backs off after an unavailable lookup and clears a picture only when its removal is confirmed', async () => {
+    const cached = { wid: '123@lid', id: 'avatar', mimeType: 'image/jpeg', sha256: 'digest',
+      refreshedAt: new Date(0), storageKey: 'a/avatar.bin', refreshRequestedAt: new Date() };
+    const db = { waArchiveAvatar: {
+      findMany: vi.fn().mockResolvedValue([{ wid: cached.wid }]), findUnique: vi.fn().mockResolvedValue(cached), upsert: vi.fn()
+    } };
+    const store = { read: vi.fn(), write: vi.fn(), delete: vi.fn(async () => undefined) };
+    const service = new ChatArchiveService(db as unknown as PrismaClient, 'account-a', { runtimeBindingId: 'runtime-a', mediaStore: store });
+    await service.refreshRequestedAvatars(async () => ({ status: 'unavailable' }), () => true);
+    expect(db.waArchiveAvatar.upsert.mock.calls[0]?.[0].update).not.toHaveProperty('storageKey');
+    expect(store.delete).not.toHaveBeenCalled();
+
+    await service.refreshRequestedAvatars(async () => ({ status: 'absent' }), () => true);
+    expect(db.waArchiveAvatar.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ storageKey: null, refreshedAt: expect.any(Date) })
+    }));
+    expect(store.delete).toHaveBeenCalledWith(cached.storageKey);
+  });
 });

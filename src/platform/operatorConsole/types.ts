@@ -358,7 +358,7 @@ export interface RuntimeContextBot {
   managed: boolean;
   task: string | null;
   /** The bot's place in a crew of worker bots (Settings → Bot crews), when it has one. */
-  crew?: { role: 'employer' | 'worker'; crewId: string; employerBindingId: string } | undefined;
+  crew?: { role: 'employer' | 'worker'; crewId: string; employerBindingId: string; name?: string } | undefined;
 }
 
 export interface RuntimeContextState {

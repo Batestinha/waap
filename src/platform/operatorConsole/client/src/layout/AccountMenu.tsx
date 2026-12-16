@@ -1,9 +1,8 @@
 import type { ReactElement, ReactNode } from 'react';
-import { useState } from 'react';
-import { Button, Drawer, Popover, showKeyboardShortcuts } from '@m3/ui';
+import { useEffect, useState } from 'react';
+import { Avatar, Button, Drawer, Popover, showKeyboardShortcuts } from '@m3/ui';
 import { EllipsisVertical, Home, Keyboard, KeyRound, LogOut } from 'lucide-react';
-import { SkinIcon } from '../components/SkinIcon';
-import { authCopy } from '../api/browser-auth';
+import { authCopy, observedFetch } from '../api/browser-auth';
 import type { OperatorConsoleSession } from '../types';
 import { AppearanceSettings } from './AppearanceMenu';
 
@@ -21,12 +20,28 @@ export function AccountMenu(props: {
   const [localOpen, setLocalOpen] = useState(false);
   const open = props.mobileMenu?.open ?? localOpen;
   const setOpen = props.mobileMenu?.setOpen ?? setLocalOpen;
-  const name = props.session?.displayName || 'Operator';
+  const operatorId = props.session?.operatorId;
+  const provider = props.session?.provider;
+  const [profile, setProfile] = useState<{ operatorId: string; displayName: string; avatarDataUrl?: string }>();
+  useEffect(() => {
+    if (!operatorId || provider !== 'topomare-session') return;
+    const controller = new AbortController();
+    void observedFetch('/api/v1/operator-console/account-profile', { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return;
+        const data = await response.json() as { displayName: string; avatarDataUrl?: string };
+        if (!controller.signal.aborted) setProfile({ ...data, operatorId });
+      }).catch(() => undefined);
+    return () => controller.abort();
+  }, [operatorId, provider]);
+  const account = profile?.operatorId === operatorId && provider === 'topomare-session' ? profile : undefined;
+  const name = account?.displayName || props.session?.displayName || 'Operator';
+  const avatar = <Avatar key={account?.avatarDataUrl ?? name} size={30} alt="" src={account?.avatarDataUrl}>{initials(name)}</Avatar>;
   const local = props.session?.provider === 'local';
   const oidc = props.session?.provider === 'oidc';
   const content = <div className="account-menu" role="menu" aria-label="Account and appearance">
     <div className="account-menu-identity">
-      <span className="account-menu-avatar" aria-hidden="true">{initials(name)}</span>
+      {avatar}
       <span className="account-menu-name">{name}</span>
     </div>
     {props.mobileMenu?.content}
@@ -51,6 +66,9 @@ export function AccountMenu(props: {
       forceRender destroyOnClose title={menuName}>{content}</Drawer>
   </>;
   return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} content={content} overlayClassName="account-menu-popover">
-    <Button type="text" className="account-menu-trigger" icon={<SkinIcon name="menu" />} aria-label={menuName} title={menuName} />
+    <Button type="text" className="account-menu-trigger account-menu-desktop" aria-label={`${menuName} · ${name}`}>
+      {avatar}
+      <span className="account-menu-name" title={name}>{name}</span>
+    </Button>
   </Popover>;
 }

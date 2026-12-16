@@ -223,6 +223,7 @@ export interface PluginEventDispatcherDeps {
   getGroupParticipants?: NonNullable<PluginRuntimeContext['getGroupParticipants']> | undefined;
   getGroupMembershipRequests?: NonNullable<PluginRuntimeContext['getGroupMembershipRequests']> | undefined;
   getUserProfileNames?: NonNullable<PluginRuntimeContext['getUserProfileNames']> | undefined;
+  getIdentityProfilePicture?: PluginRuntimeContext['getIdentityProfilePicture'];
   getAuthoritativeGroupParticipantSnapshot?: NonNullable<
     PluginRuntimeContext['getAuthoritativeGroupParticipantSnapshot']
   > | undefined;
@@ -1708,6 +1709,7 @@ export class PluginEventDispatcher {
       ...(this.deps.getGroupParticipants ? { getGroupParticipants: this.deps.getGroupParticipants } : {}),
       ...(this.deps.getGroupMembershipRequests ? { getGroupMembershipRequests: this.deps.getGroupMembershipRequests } : {}),
       ...(this.deps.getUserProfileNames ? { getUserProfileNames: this.deps.getUserProfileNames } : {}),
+      ...(this.deps.getIdentityProfilePicture ? { getIdentityProfilePicture: this.deps.getIdentityProfilePicture } : {}),
       ...(this.deps.getAuthoritativeGroupParticipantSnapshot
         ? { getAuthoritativeGroupParticipantSnapshot: this.deps.getAuthoritativeGroupParticipantSnapshot }
         : {}),

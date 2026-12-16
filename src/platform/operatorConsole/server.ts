@@ -356,6 +356,11 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/settings', async () => deps.accountRuntimes.launcherState());
   server.get('/api/v1/operator-console/session', async (request) =>
     requireAuthenticatedPrincipal(authenticatedPrincipals, request));
+  server.get('/api/v1/operator-console/account-profile', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    return deps.appearance?.accountProfile(principal, request) ?? { displayName: principal.displayName };
+  });
   const appearanceQuery = z.object({}).strict();
   server.get(APPEARANCE_PATH, async (request, reply) => {
     reply.header('cache-control', 'no-store');

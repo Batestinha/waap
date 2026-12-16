@@ -40,7 +40,25 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        employerBindingId: { type: 'string', min: 1, required: true }
+        employerBindingId: { type: 'string', min: 1, required: true },
+        name: { type: 'string', min: 1, max: 100 }
+      }
+    }
+  }),
+  action({
+    id: 'crew.rename',
+    title: 'Rename a crew',
+    description: 'Set the name displayed for the crew.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        name: { type: 'string', min: 1, max: 100, required: true }
       }
     }
   }),
@@ -185,6 +203,16 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         peopleLimit: { type: 'number', min: 1, max: 1000 }
       }
     }
+  }),
+  action({
+    id: 'crew.inbox.avatars',
+    title: 'Cached chat avatars',
+    description: 'Read refreshed thumbnails for the open Chats list.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
   }),
   action({
     id: 'crew.inbox',

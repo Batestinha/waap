@@ -1,9 +1,12 @@
 import { ruleInput, crewRules, changeCrewRule, joinPreview } from '../governance/crews/profileRules';
 import { conversationContract } from '../../../packages/plugin-sdk/src/conversation';
 import { z } from 'zod';
+import { botPresentationKey, presentationState } from '../bots/presentationSync';
+import { AccountProfilePictureService } from './accountProfilePicture';
+import { LocalChatArchiveMediaStore } from '../chatArchive/chatArchiveMediaStore';
 import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
-import { changeAccount, copyProfile, createBot, creation, linkedSender, restoreAccount, presentation, routeInput, setBotRoute } from '../bots/botService';
+import { changeAccount, copyProfile, createBot, creation, editBotPresentation, linkedSender, restoreAccount, presentation, routeInput, setBotRoute } from '../bots/botService';
 import { runBotTask } from '../bots/execution';
 import { loadConsolePluginSource } from './consolePluginSource';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
@@ -62,7 +65,17 @@ export class BotDirectory {
     const visible = profiles.map(({ pluginInstances, ...profile }) => ({ ...profile, pluginInstances: pluginInstances
       .filter(instance => !providers.has(instance.pluginId) || (instance.configJson as { personalMessages?: boolean } | null)?.personalMessages === true)
       .map(({ pluginId }) => ({ pluginId })) }));
-    return { bots, rules: await crewRules(this.db), accounts: accounts.map(a => ({ id: a.id, name:
+    const presentationRows = bots.length ? await this.db.runtimeSetting.findMany({
+      where: { key: botPresentationKey, whatsAppAccountId: { in: bots.map(bot => bot.whatsAppAccountId) } },
+      select: { whatsAppAccountId: true, valueJson: true }
+    }) : [];
+    const presentationByAccount = new Map(presentationRows.map(row => [row.whatsAppAccountId, presentationState(row.valueJson)]));
+    return { bots: bots.map(bot => {
+      const state = presentationByAccount.get(bot.whatsAppAccountId);
+      const syncStatus = state?.botId !== bot.id ? 'pending' : state.failed ? 'failed' :
+        state.namePending || state.picturePending ? 'pending' : 'applied';
+      return { ...bot, syncStatus };
+    }), rules: await crewRules(this.db), accounts: accounts.map(a => ({ id: a.id, name:
       [...new Set([a.displayName || a.runtimeBinding?.displayName, a.phoneNumber].filter(Boolean))].join(' · ') || a.id,
       chats: a.runtimeBinding?._count.groups ?? 0, privateAssignments: a.runtimeBinding?._count.privateChatProfiles ?? 0,
       bindingId: a.runtimeBinding?.id, running: a.runtimeBinding?.desiredRunning, state: a.runtimeBinding?.whatsAppSession.state,
@@ -75,10 +88,16 @@ export class BotDirectory {
     switch (input.action) {
       case 'rule': return changeCrewRule(this.db, input, actor);
       case 'joinPreview': return this.db.$transaction(tx => joinPreview(tx, input.crewId, input.bindingId));
-      case 'create': return createBot(this.db, { name: input.name, avatar: input.avatar, accountId: input.accountId }, actor);
+      case 'create': {
+        const picture = input.avatar === undefined
+          ? await new AccountProfilePictureService(this.db, new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR)).read(input.accountId)
+          : null;
+        const cached = picture && picture.buffer.length <= 375_000 && /^image\/(jpeg|png|webp)$/.test(picture.mimeType)
+          ? `data:${picture.mimeType};base64,${picture.buffer.toString('base64')}` : undefined;
+        return createBot(this.db, { name: input.name, avatar: input.avatar ?? cached, accountId: input.accountId }, actor, cached !== undefined);
+      }
       case 'restore': return restoreAccount(this.db, input.accountId, actor);
-      case 'edit': return this.db.bot.update({ where: { id: input.botId, revision: input.revision },
-        data: { name: input.name, ...(input.avatar !== undefined && { avatar: input.avatar }), revision: { increment: 1 } } });
+      case 'edit': return editBotPresentation(this.db, input);
       case 'route': return setBotRoute(this.db, { botId: input.botId, surface: input.surface, profileId: input.profileId,
         ordinarySelfPlugins: input.ordinarySelfPlugins });
       case 'account': return changeAccount(this.db, { ...input, actor, pluginDatabaseDir: this.config.PLUGIN_DATABASE_DIR });

@@ -147,6 +147,7 @@ export interface PluginRuntimeContext {
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
   getGroupMembershipRequests?(groupWid: string): Promise<import('../../../../packages/plugin-sdk/src/transport').GroupMembershipRequest[]>;
+  getIdentityProfilePicture?: ((identityId: string) => Promise<import('../../transport/transportTypes').ProfilePictureResult>) | undefined;
   getUserProfileNames?(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
   getAuthoritativeGroupParticipantSnapshot?(groupWid: string): Promise<GroupParticipantSnapshot>;
   isKnownContact?(wid: string): Promise<boolean>;

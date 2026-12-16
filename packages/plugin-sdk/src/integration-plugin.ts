@@ -51,6 +51,7 @@ export interface IntegrationServiceContext<Configuration> extends ServicePluginC
 }
 
 export interface IntegrationRuntimeContext<Configuration> extends IntegrationServiceContext<Configuration> {
+  getIdentityProfilePicture?: ((identityId: string) => Promise<import('./transport').ProfilePictureResult>) | undefined;
   logger: PluginDiagnosticLogger;
   dataStore: PluginDataStore;
   i18n: PluginIdentityI18n;

@@ -1640,13 +1640,13 @@ func (s *Server) handleProfilePicture(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	data, mimeType, status, err := readProfilePreview(r.Context(), client, jid)
+	data, mimeType, absent, status, err := readProfilePreview(r.Context(), client, jid)
 	if err != nil {
 		writeError(w, status, err.Error())
 		return
 	}
 	if len(data) == 0 {
-		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
+		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false, ProfilePictureAbsent: absent})
 		return
 	}
 	writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{
