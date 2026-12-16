@@ -3605,7 +3605,7 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/plugin-store');
     expect(app).toContain('function PluginsPage');
     expect(app).toContain("mode: 'catalog' | 'installed'");
-    expect(app).toContain('waaps');
+    expect(app).toContain('WAAPS');
     expect(app).toContain('Installed (');
     expect(app).toContain('Registries');
     expect(app).toContain('Sources');
