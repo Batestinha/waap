@@ -3,8 +3,8 @@
 Current package version: 0.1.0 (wire protocol 1).
 
 The requests between the operator console (core) and the primary-device sidecar
-(`ops/primary-device`): the Android device, running in Waydroid on the WABP host, on which
-WABP's own WhatsApp accounts are registered. See [the sidecar](../../ops/primary-device/README.md).
+(`ops/primary-device`): the Android device, running in Waydroid on the waap host, on which
+waap's own WhatsApp accounts are registered. See [the sidecar](../../ops/primary-device/README.md).
 
 **Transport.** HTTP/1.1 with JSON bodies over a Unix socket in a volume that only the console
 and the sidecar mount. `GET /hello` lists the protocols the sidecar speaks.

@@ -1,3 +1,4 @@
+import { storeName } from './brand';
 import { crewPluginDataHome } from '../governance/crews/crewPluginData';
 import type { PluginUpdateResult, ReviewedPluginUpdate } from './types';
 import { PluginUpdates, withPluginUpdateLock } from './pluginUpdates';
@@ -447,7 +448,7 @@ export class PluginStoreService {
   private async updateCandidates() {
     const store = await this.getStore();
     if (store.registries.some(r => r.enabled) && !store.registries.some(r => r.enabled && r.ok)) {
-      throw new Error('Neither WABS nor another enabled plugin source could be reached. Check Sources and retry.');
+      throw new Error('Neither waaps nor another enabled plugin source could be reached. Check Sources and retry.');
     }
     return store.plugins;
   }
@@ -711,14 +712,14 @@ export class PluginStoreService {
   }
 
   private officialRegistrySource(existing: OperatorConsoleRegistrySource[]): OperatorConsoleRegistrySource | undefined {
-    const url = this.config.WABS_INDEX_URL.trim();
-    if (!url || this.config.WABS_DISABLED || existing.some((source) => source.url === url)) {
+    const url = this.config.WAAPS_INDEX_URL.trim();
+    if (!url || this.config.WAAPS_DISABLED || existing.some((source) => source.url === url)) {
       return undefined;
     }
     return {
       id: 'official',
       type: 'official',
-      name: 'WABS',
+      name: storeName,
       url,
       enabled: true,
       mutable: false,
@@ -1235,7 +1236,7 @@ function safetyReview(
     requiredBotCapabilities: row?.requiredBotCapabilities ?? packageManifest?.requiredBotCapabilities ?? [],
     trustLevel: installation?.trustLevel ?? row?.trust ?? 'UNSAFE',
     hasChecksum: row?.hasChecksum ?? Boolean(installation?.checksumSha256),
-    note: 'Metadata from WABS and other plugin sources is advisory. Package manifests, SHA-256 checksums, compatibility, and local loading policy are checked before loading.'
+    note: 'Metadata from waaps and other plugin sources is advisory. Package manifests, SHA-256 checksums, compatibility, and local loading policy are checked before loading.'
   };
 }
 

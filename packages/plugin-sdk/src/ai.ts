@@ -62,14 +62,14 @@ export interface PluginReleaseCheckpoint { since: string; revision?: string }
 export interface PluginReleaseEvidence {
   component: string; version: string; url: string; notes: string;
   checkpoint: PluginReleaseCheckpoint; unavailable?: boolean;
-  /** Core API 0.3.74: the component's display name ("WABP" for the core, the plugin's manifest name). */
+  /** Core API 0.3.74: the component's display name ("waap" for the core, the plugin's manifest name). */
   name?: string;
-  /** The component's release history does not reach back to the checkpoint: older changes are not in `notes` (WABP 12-08). */
+  /** The component's release history does not reach back to the checkpoint: older changes are not in `notes` (waap 12-08). */
   partial?: true;
 }
 /**
  * Core API 0.3.74: how the executing scope is set up, for writing member news. Each fact is one plain-English sentence
- * about an optional WABP feature (for example which archive website, if any, serves the community, or whether the AI
+ * about an optional waap feature (for example which archive website, if any, serves the community, or whether the AI
  * assistant answers its members), and says which kinds of change do not reach the members when the feature is off or
  * served by something else.
  */

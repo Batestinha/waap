@@ -25,19 +25,19 @@ describe('machine reader plugin catalog', () => {
       setSelectedRuntimeBindingId: vi.fn(), reload: async () => {}, replaceState: vi.fn()
     },
     manifest: {
-      generatedAt: '2026-11-22T00:00:00Z', product: { name: 'WABP', version: 'test' },
+      generatedAt: '2026-11-22T00:00:00Z', product: { name: 'WAAP', version: 'test' },
       frontend: { buildId: null, stale: false }, remote: { enabled: false, mode: 'local' }, modules: []
     },
     page: {
-      id: 'plugin-catalog', title: 'WABS', navLabel: 'WABS', description: 'Plugin catalog',
-      path: '/plugins/wabs', renderer: 'pluginCatalog', apiPath: '/api/v1/plugin-store',
+      id: 'plugin-catalog', title: 'WAAPS', navLabel: 'WAAPS', description: 'Plugin catalog',
+      path: '/plugins/waaps', renderer: 'pluginCatalog', apiPath: '/api/v1/plugin-store',
       order: 20, rendererOptions: { machineRead: true }
     }
   };
 
   it('renders a readable plugin and no mutation or detail controls even with a selected plugin query', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?plugin=official.community-admin&view=sources']}><PluginsPage {...props} /></MemoryRouter>);
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps?plugin=official.community-admin&view=sources']}><PluginsPage {...props} /></MemoryRouter>);
     expect(html).toContain('Group Administration Assistant');
     expect(html).toContain('Manage community groups');
     expect(html).not.toContain('Sideload');
@@ -63,7 +63,7 @@ describe('machine reader plugin catalog', () => {
   ])('orders plugins by display name for %s', (query, expected) => {
     const plugins = catalog.map(plugin => ({ ...plugin, updateAvailable: plugin.installed }));
     usePageData.mockReturnValue({ data: { plugins }, loading: false, error: '', reload: vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`${query === 'view=store' ? '/plugins/wabs' : '/platform/plugins'}?${query}`]}>
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`${query === 'view=store' ? '/plugins/waaps' : '/platform/plugins'}?${query}`]}>
       <PluginsPage {...props} mode={query === 'view=store' ? 'catalog' : 'installed'} page={{ ...props.page, rendererOptions: {} }} />
     </MemoryRouter>);
     const names = query === 'view=store'
@@ -110,14 +110,14 @@ describe('machine reader plugin catalog', () => {
 
   it('shows requirements and integrations by name on the read-only catalog cards', () => {
     usePageData.mockReturnValue({data:{plugins:catalog},loading:false,error:'',reload:vi.fn()});
-    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs']}><PluginsPage {...props} /></MemoryRouter>);
+    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps']}><PluginsPage {...props} /></MemoryRouter>);
     expect(html).toMatch(/Requires<\/dt>[^]*?Integration Manager[^]*?\^1\.0\.0/);
     expect(html).toMatch(/Supports<\/dt>[^]*?Calendar/);
   });
   it('names a plugin once under Supports when it backs several integrations', () => {
     const integration = catalog[0]!.integrations![0]!;
     usePageData.mockReturnValue({data:{plugins:[{...catalog[0],integrations:[integration,{...integration,description:'Second use'}]}]},loading:false,error:'',reload:vi.fn()});
-    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs']}><PluginsPage {...props} /></MemoryRouter>);
+    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps']}><PluginsPage {...props} /></MemoryRouter>);
     const supports=html.match(/Supports<\/dt><dd><ul>([^]*?)<\/ul>/)![1]!;
     expect(supports.match(/<li/g)).toHaveLength(1);
   });
@@ -143,9 +143,9 @@ describe('machine reader plugin catalog', () => {
     for (const text of ['Automatic updates','Exclude from automatic updates','Review updates','Group Administration Assistant']) expect(html).toContain(text);
   });
 
-  it('opens WABS directly with a Manage link and no administration tabs', () => {
+  it('opens WAAPS directly with a Manage link and no administration tabs', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
     expect(html).toContain('Group Administration Assistant');
     expect(html).toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*aria-label="Manage Group Administration Assistant"/);
     expect(html).not.toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*>\s*<button/);
@@ -154,14 +154,14 @@ describe('machine reader plugin catalog', () => {
     const target = new URL(href?.replaceAll('&amp;', '&') ?? '', 'https://console.example');
     expect(target.pathname).toBe('/platform/plugins');
     expect(target.searchParams.get('plugin')).toBe('official.community-admin');
-    expect(target.searchParams.get('returnTo')).toBe('/plugins/wabs');
+    expect(target.searchParams.get('returnTo')).toBe('/plugins/waaps');
     for (const label of ['Plugin runtime status', 'Sources', 'Updates (', 'Installed (', 'Sideload']) expect(html).not.toContain(label);
   });
 
-  it('only offers installation for a new WABS package', () => {
+  it('only offers installation for a new WAAPS package', () => {
     usePageData.mockReturnValue({ data: {plugins:catalog}, loading:false, error:'', reload:vi.fn() });
     useOptionalPageData.mockReturnValue({ data: {plugin:catalog[2]}, loading:false, error:'', reload:vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?plugin=example.calendar']}>
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps?plugin=example.calendar']}>
       <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
     expect(html).toContain('>Install<');
     for (const label of ['Set trust', 'Purge data', '>Verify<', '>Update<', 'Configure in Bots']) expect(html).not.toContain(label);

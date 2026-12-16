@@ -57,7 +57,7 @@ describe('shared operator archive browser', () => {
     });
   });
 
-  it('keeps bot-session direction and loads page avatars in the WABP archive viewer', async () => {
+  it('keeps bot-session direction and loads page avatars in the waap archive viewer', async () => {
     const recordedMessage = { id: 'stored-message-1', chatId: 'group@g.us', waMsgId: 'message-1', authorWid: null };
     const db = {
       botSetting: { findUnique: vi.fn(async () => null) },

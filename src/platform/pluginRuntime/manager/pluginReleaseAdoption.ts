@@ -150,7 +150,7 @@ export async function preparePluginAdoption(input: {
 }
 
 /**
- * Called only by the restricted release adapter while every WABP writer is fenced.
+ * Called only by the restricted release adapter while every waap writer is fenced.
  * The controller owns signed release/recovery admission and filesystem/session recovery.
  * Artifact publication precedes this atomic database transaction. Orphaned staged
  * artifacts and predecessor paths remain retained if activation is interrupted.

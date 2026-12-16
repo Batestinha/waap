@@ -208,7 +208,7 @@ probe whose WhatsApp module is missing fails before it acts.
 The maintainers' private repository, `wabp-maintainers`, holds the job that
 qualifies repairs for confirmed incidents, with its timers and the
 `compatibility-repair/<component>` branch rules. Other installs see the same
-incidents in the console and update to a newer WABP release.
+incidents in the console and update to a newer waap release.
 
 The maintainers' promotion uses both pinned images and the normal release controller. The
 production monitor must return a fresh result for the new image, including
@@ -217,7 +217,7 @@ new incidents and rolls back a candidate that fails verification.
 
 ## Media runtime qualification
 
-In production the runtime is its own component, released apart from WABP: see
+In production the runtime is its own component, released apart from waap: see
 [`ops/web-viewer`](../ops/web-viewer/README.md). There it also runs this page code
 and the live journeys (protocol 2), so a layout fix or a Chromium update restarts
 only the viewer. Elsewhere the console image
@@ -233,8 +233,8 @@ write access to that node and map it only into the runtime. The
 host must create the node before the signed console plane starts.
 
 In production the `whatsapp-web-runtime` service stays defined and hardened, behind its
-own Compose profile, which the canonical `up` never names. WABP's `securityServices` in
-the signed host profile keeps listing it: a WABP release requires that list to equal its
+own Compose profile, which the canonical `up` never names. waap's `securityServices` in
+the signed host profile keeps listing it: a waap release requires that list to equal its
 own service set, and the security overlay is rendered from it. Nothing starts the service
 unless someone names the profile, as a manual rollback does.
 

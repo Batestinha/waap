@@ -1,5 +1,5 @@
 import { CHAT_ARCHIVE_NOTICE_TEMPLATE_UI } from '../../chatArchive/chatArchiveNoticeTemplate';
-import { DEFAULT_WABS_INDEX_URL } from '../../pluginRuntime/manager/wabsIndex';
+import { DEFAULT_WAAPS_INDEX_URL } from '../../pluginRuntime/manager/waapsIndex';
 import { defineControl } from './define';
 import { DEPLOYMENT_BOOTSTRAP_ENV } from '../../integrations/deploymentControls';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from './types';
@@ -298,8 +298,8 @@ export const RUNTIME_BINDING_CONFIG_CONTROL_KEYS = [
   'MEDIA_STORAGE_DIR',
   'PLUGIN_INSTALL_DIR',
   'PLUGIN_DATABASE_DIR',
-  'WABS_INDEX_URL',
-  'WABS_DISABLED',
+  'WAAPS_INDEX_URL',
+  'WAAPS_DISABLED',
   'PLUGIN_SOURCE_INDEX_PATHS',
   'PLUGIN_ALLOW_LOCAL_DEV',
   'PLUGIN_MAX_PACKAGE_BYTES',
@@ -330,7 +330,7 @@ const baseControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'WABP_BOT_NETWORK_ALIAS', reason: 'Docker network alias used by Piwigo to reach this bot runtime.', order: 83 }),
   internalBootstrapEnv({ key: 'WABP_POSTGRES_NETWORK_ALIAS', reason: 'Docker network alias for this project used by managed runtime containers to reach this project Postgres.', order: 84 }),
   internalBootstrapEnv({ key: 'WABP_REDIS_NETWORK_ALIAS', reason: 'Docker network alias for this project used by managed runtime containers to reach this project Redis.', order: 85 }),
-  internalBootstrapEnv({ key: 'PIWIGO_WABP_CONFIG_DIR', reason: 'Host directory containing the Piwigo-generated WABP config and shared secret files.', order: 86 }),
+  internalBootstrapEnv({ key: 'PIWIGO_WABP_CONFIG_DIR', reason: 'Host directory containing the Piwigo-generated waap config and shared secret files.', order: 86 }),
   internalBootstrapEnv({ key: 'PIWIGO_WABP_CONFIG_GID', reason: 'Numeric group ID allowed to read the group-restricted Piwigo integration secrets.', order: 87, schema: { type: 'number', min: 1 } }),
   internalBootstrapEnv({ key: 'SECRET_ENCRYPTION_KEY', reason: 'Deployment-owned key used for local credential encryption. Preserve it across releases.', order: 100, schema: { type: 'secret', min: 16 } }),
   bootstrap({ key: 'OPERATOR_CONSOLE_HOST', description: 'Bind address inside the operator-console container.', order: 140, schema: { type: 'string' }, ui: { widget: 'text' }, defaultValue: '0.0.0.0' }),
@@ -345,7 +345,7 @@ const baseControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_AUDIENCE', reason: 'Exact audience of Workspace connector service tokens.', order: 213 }),
   internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_CLIENT_ID', reason: 'Deployment OIDC client ID for the Workspace connector.', order: 214 }),
   internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE', reason: 'Absolute file containing the Workspace connector OIDC client secret.', order: 215, schema: { type: 'string', format: 'path' } }),
-  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_INSTALLATION_ID', reason: 'Stable installation id bound to this WABP deployment.', order: 216 }),
+  internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_INSTALLATION_ID', reason: 'Stable installation id bound to this waap deployment.', order: 216 }),
   internalBootstrapEnv({ key: 'EVENT_CALENDAR_PUBLICATION_MODE', reason: 'Deployment-attested calendar authority mode; active Calendar-to-Workspace releases use workspace-only publication.', order: 217, schema: { type: 'enum', enum: enumOptions(['legacy', 'dual', 'workspace']) }, defaultValue: 'legacy' }),
   internalBootstrapEnv({ key: 'WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED', reason: 'Deployment-owned generic Workspace delivery polling switch; calendar-only releases keep it disabled.', order: 218, schema: { type: 'boolean' }, defaultValue: false }),
   bootstrap({ key: 'OPERATOR_CONSOLE_ALLOW_BROAD_BIND', description: 'Permit 0.0.0.0 container binding. Host published port should still remain private.', order: 220, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: true }),
@@ -371,8 +371,8 @@ const baseControls: ControlDescriptor[] = [
   runtimeBindingConfigControl({ key: 'MEDIA_STORAGE_DIR', description: 'Media storage directory inside the named volume.', order: 130, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/media-storage', domain: 'container-runtime', section: 'Storage' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_INSTALL_DIR', description: 'Trusted plugin installation directory inside the named volume.', order: 140, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-installations', domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_DATABASE_DIR', description: 'Plugin-owned SQLite database directory inside the named volume.', order: 150, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-databases', domain: 'plugins', section: 'Plugin Runtime' }),
-  runtimeBindingConfigControl({ key: 'WABS_INDEX_URL', description: 'Index URL of WABS (WhatsApp Bot Store).', order: 160, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: DEFAULT_WABS_INDEX_URL, domain: 'plugins', section: 'Plugin Runtime' }),
-  runtimeBindingConfigControl({ key: 'WABS_DISABLED', description: 'Stop loading plugins from WABS.', order: 170, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'WAAPS_INDEX_URL', description: 'Index URL of waaps (Plugin Store for WAAP).', order: 160, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: DEFAULT_WAAPS_INDEX_URL, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'WAAPS_DISABLED', description: 'Stop loading plugins from waaps.', order: 170, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_SOURCE_INDEX_PATHS', description: 'Index paths or URLs of additional plugin sources.', order: 180, schema: { type: 'array', items: { type: 'string', format: 'path' } }, ui: { widget: 'tags' }, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_ALLOW_LOCAL_DEV', description: 'Allow local development plugin directories to load.', order: 190, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 210, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
@@ -443,22 +443,22 @@ const baseControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 950, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
   internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BASE_URL', reason: 'Internal deployment URL of the Piwigo gallery integration.', order: 960, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'TOPOMARE_OIDC_ISSUER', reason: 'Canonical Topomare OIDC issuer used by the Gallery service client.', order: 961, schema: { type: 'string', format: 'url' } }),
-  internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID', reason: 'Topomare OIDC client id used by the WABP Gallery service identity.', order: 962 }),
-  internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE', reason: 'Absolute file containing the Topomare WABP Gallery service OIDC client secret.', order: 963 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID', reason: 'Topomare OIDC client id used by the waap Gallery service identity.', order: 962 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE', reason: 'Absolute file containing the Topomare waap Gallery service OIDC client secret.', order: 963 }),
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE', reason: 'Exact audience accepted only by the Piwigo Gallery callback receiver.', order: 964 }),
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID', reason: 'Exact Piwigo service client accepted only by the Gallery callback receiver.', order: 965 }),
   internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE', reason: 'Exact Topomare API audience accepted only for registration federated-link provisioning.', order: 965.1 }),
   internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_MODE', reason: 'Deployment gate for the authenticated archive application and private command notice.', order: 965.3, schema: { type: 'enum', enum: enumOptions(['off', 'active']) }, defaultValue: 'off' }),
   internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_PUBLIC_URL', reason: 'Canonical HTTPS origin of the archive application, required when active.', order: 965.4, schema: { type: 'string', format: 'url' } }),
-  internalBootstrapEnv({ key: 'WABP_ARCHIVE_PUBLIC_URL', reason: 'Origin of WABP\'s own member archive site; members sign in there with one-time links from the bot.', order: 965.45, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'WABP_ARCHIVE_PUBLIC_URL', reason: 'Origin of waap\'s own member archive site; members sign in there with one-time links from the bot.', order: 965.45, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'WABP_DEFAULT_SEARXNG_URL', reason: 'Origin of the private SearXNG that standalone installs bundle; the assistant\'s web search uses it when no search provider is chosen in settings.', order: 965.46, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID', reason: 'Dedicated archive BFF service client with the wabp-chatarchive audience.', order: 965.5 }),
   internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SCOPE_IDS', reason: 'Bot Profiles that the archive application can access.', order: 965.6, schema: { type: 'array', items: { type: 'string' } } }),
   internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID', reason: 'Dedicated Topomare registration provisioner client accepted by the federated-link boundary.', order: 965.2 }),
-  internalBootstrapEnv({ key: 'TOPOMARE_WABP_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace assigned to this WABP deployment.', order: 966 }),
+  internalBootstrapEnv({ key: 'TOPOMARE_WABP_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace assigned to this waap deployment.', order: 966 }),
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace expected from the target Piwigo deployment.', order: 967 }),
   internalBootstrapEnv({ key: 'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE', reason: 'Absolute file containing the dedicated hosted-calendar publication secret.', order: 968 }),
-  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_CONFIG_GID', reason: 'Dedicated supplemental group selected and attested by the WABP MFA sender release workflow.', order: 969, schema: { type: 'number', min: 1 } }),
+  internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_CONFIG_GID', reason: 'Dedicated supplemental group selected and attested by the waap MFA sender release workflow.', order: 969, schema: { type: 'number', min: 1 } }),
   internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE', reason: 'Exact receiver-only container bearer path selected and attested as one paired release setting.', order: 970, schema: { type: 'string', format: 'path' } }),
   internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE', reason: 'Exact receiver-only stable fingerprint-key path selected and attested as one paired release setting.', order: 971, schema: { type: 'string', format: 'path' } }),
   internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE', reason: 'Exact receiver-only artifact receipt path selected and attested as one paired release setting.', order: 972, schema: { type: 'string', format: 'path' } }),
@@ -507,7 +507,7 @@ function trafficLimitControls(controls: readonly ControlDescriptor[]): ControlDe
       defaultValue: defaults[end],
       dangerous: true,
       confirmationMessage: 'Traffic limits decide how far this account’s traffic settings may go. Beyond the defaults, '
-        + 'WABP may use WhatsApp faster than a person would, which can get the account restricted or banned.'
+        + 'waap may use WhatsApp faster than a person would, which can get the account restricted or banned.'
     }));
   });
 }

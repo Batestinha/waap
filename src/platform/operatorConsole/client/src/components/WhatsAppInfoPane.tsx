@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Button, Dropdown, Typography } from '@m3/ui';
 import { ArrowLeft, ChevronRight, Ellipsis, Info, Puzzle, RefreshCw, Smartphone, type LucideIcon } from 'lucide-react';
 import { PluginContribution } from './PluginContribution';
-import { WabpMark } from './WabpMark';
+import { WaapMark } from './WaapMark';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 export interface WhatsAppInfoPage {
@@ -28,7 +28,7 @@ const BLOCKS: Array<{ origin: NonNullable<WhatsAppInfoPage['origin']>; label: st
   { origin: 'wabp', label: 'WAAP · read only' },
   { origin: 'plugin', label: 'Plugin settings' }
 ];
-const blockIcon = (origin: NonNullable<WhatsAppInfoPage['origin']>) => origin === 'wabp' ? <WabpMark size={16} />
+const blockIcon = (origin: NonNullable<WhatsAppInfoPage['origin']>) => origin === 'wabp' ? <WaapMark size={16} />
   : origin === 'plugin' || origin === 'contextual' ? <Puzzle size={16} aria-hidden /> : <Smartphone size={16} aria-hidden />;
 
 export function WhatsAppInfoPane(props: {

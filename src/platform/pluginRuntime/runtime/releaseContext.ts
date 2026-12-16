@@ -144,8 +144,8 @@ export function scopedReleaseContext(manager: Pick<PluginManager, 'listManifests
     const manifests = manager.listManifests();
     const installed = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED', pluginId: { in: manifests.map(m => m.pluginId) } },
       select: { pluginId: true, version: true, sourceUri: true, installedPath: true, sourceKind: true } });
-    const components: Component[] = [{ name: 'WABP', title: 'WABP', version: coreRevision?.slice(0, 12) ?? 'unknown',
-      repo: 'Batestinha/wabp', ...(coreRevision && sha.safeParse(coreRevision).success && { ref: coreRevision }) }];
+    const components: Component[] = [{ name: 'WABP', title: 'waap', version: coreRevision?.slice(0, 12) ?? 'unknown',
+      repo: 'Batestinha/waap', ...(coreRevision && sha.safeParse(coreRevision).success && { ref: coreRevision }) }];
     for (const m of manifests) {
       if (!await manager.isEnabled(m.pluginId, scopeId)) continue;
       const row = installed.find(r => r.pluginId === m.pluginId && r.version === m.version);

@@ -19,7 +19,7 @@ export async function routeIncomingInteraction(input: {
   dispatchPromptLock(lock: FlowPromptLock): Promise<unknown>;
   onUnclaimed(kind: 'structured' | 'ordinary'): Promise<void>;
   /**
-   * The bot account's own message (sent by WABP, or the echo of a native control it sent), not the owner's self-chat.
+   * The bot account's own message (sent by waap, or the echo of a native control it sent), not the owner's self-chat.
    * It answers no prompt: in a private chat it is attributed to the other person, who never sent it.
    */
   botOwnMessage?: boolean | undefined;

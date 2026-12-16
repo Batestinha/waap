@@ -1,13 +1,13 @@
 # Domain migration register
 
-Baseline WABP 66f8155a and WABS 9f2093e. This is a staged migration. Each
+Baseline waap 66f8155a and waaps 9f2093e. This is a staged migration. Each
 owner must verify its exit condition before retiring the previous path.
 
 | Phase and owner | Existing dependency | Exit condition |
 | --- | --- | --- |
 | 2 · account runtime | RuntimeBinding, crew registry, private assignments, operational routes and jobs use sender bindings. | Reassign a stopped sender without losing duties or moving credentials. Verify replacement membership and inactive source. |
 | 2 · storage | BotProfile and Unit have cascading account relations. Plugin SQLite files may live under an account or a crew. | Reconcile owners, back up data and check migration versions before moving any files. Preserve crew stores. |
-| 3 · SDK and WABS | SDK and package parsers require managed_group. Help planes, command reach and group capabilities assume membership. | Validate old packages unchanged and exercise an independent plugin on each declared surface. |
+| 3 · SDK and waaps | SDK and package parsers require managed_group. Help planes, command reach and group capabilities assume membership. | Validate old packages unchanged and exercise an independent plugin on each declared surface. |
 | 3 · runtime | Startup waits for identity verification. Private-only contexts use direct:person IDs. Self echoes carry fromMe. | Exercise zero-account jobs, closed and public PMs, self-chat origin verification, and prompt continuation before profile selection. |
 | 3 · interaction router | FlowSession already stores origin, conversation, participant, owner and unit. | Preserve those links and recheck access on continuation. Test two prompts and revoked membership. |
 | 4 · AI Assistant | Managed targets exclude direct contexts. Named voices can span multiple senders and profiles. | Reconcile provenance, isolate bot/unit learning, check reset, consent and stale jobs. Leave ambiguous history available for review. |

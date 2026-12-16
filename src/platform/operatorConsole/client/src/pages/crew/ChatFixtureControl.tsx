@@ -6,7 +6,7 @@ import { runAction, type FixtureStatus } from './crewModel';
 type Mark = 'production' | 'fixture' | 'inherit';
 
 /**
- * The WABP fixture flag of one chat (user 12-10): a test group or production, for every bot alike. A chat of a community
+ * The waap fixture flag of one chat (user 12-10): a test group or production, for every bot alike. A chat of a community
  * can follow its community's main group instead of a mark of its own. Saves on change.
  */
 export function ChatFixtureControl(props: { chatId: string; status: FixtureStatus; inCommunity: boolean; communityRoot?: boolean; onChanged: () => void }): ReactElement {

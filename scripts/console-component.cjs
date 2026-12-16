@@ -221,10 +221,10 @@ function resolveImport(tree, from, specifier) {
   let base;
   if (specifier.startsWith('.')) {
     base = path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier));
-  } else if (specifier === '@wabs/plugin-sdk') {
+  } else if (specifier === '@wabs/plugin-sdk' || specifier === '@waaps/plugin-sdk') {
     base = 'packages/plugin-sdk/src/index';
-  } else if (specifier.startsWith('@wabs/plugin-sdk/')) {
-    base = `packages/plugin-sdk/src/${specifier.slice('@wabs/plugin-sdk/'.length)}`;
+  } else if (specifier.startsWith('@wabs/plugin-sdk/') || specifier.startsWith('@waaps/plugin-sdk/')) {
+    base = `packages/plugin-sdk/src/${specifier.split('/').slice(2).join('/')}`;
   } else {
     return null;
   }

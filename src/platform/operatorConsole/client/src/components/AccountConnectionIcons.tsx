@@ -1,5 +1,5 @@
 import type { SVGProps } from 'react';
-import { WhatsAppIcon } from './WabpMark';
+import { WhatsAppIcon } from './WaapMark';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 

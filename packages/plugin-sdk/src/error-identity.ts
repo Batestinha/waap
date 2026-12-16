@@ -1,4 +1,4 @@
-const ERROR_KINDS = Symbol.for('@wabs/plugin-sdk/error-kinds/v1');
+const ERROR_KINDS = Symbol.for('@waaps/plugin-sdk/error-kinds/v1');
 function kinds(value: unknown): readonly string[] {
   if (!value || (typeof value !== 'object' && typeof value !== 'function')) return [];
   const data = Object.getOwnPropertyDescriptor(value, ERROR_KINDS)?.value;

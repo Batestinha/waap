@@ -1,14 +1,14 @@
-# WABS (WhatsApp Bot Store)
+# waaps (Plugin Store for WAAP)
 
-WABS is the list of plugins WABP installs from. It is used from the local operator console: it is not a hosted marketplace and it does not let a remote service push code into a bot.
+waaps is the list of plugins waap installs from. It is used from the local operator console: it is not a hosted marketplace and it does not let a remote service push code into a bot.
 
-The bot owner opens their own private operator console, reviews plugin metadata from WABS and any other configured plugin source, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. These sources provide metadata and package source URLs only. Package download, checksum verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
+The bot owner opens their own private operator console, reviews plugin metadata from waaps and any other configured plugin source, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. These sources provide metadata and package source URLs only. Package download, checksum verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
 
 The console reads each source at most every 5 minutes (`CONSOLE_REGISTRY_CACHE_TTL_MS`), so a newly published release can take that long to appear.
 
 Under **Platform → Plugins → Updates**, **Update all** installs available compatible releases across the bot accounts sharing the installation. Its result shows which plugins updated, were skipped, or failed. The batch continues if the browser tab closes. **Automatic updates** starts off and checks hourly when enabled. **Exclude from automatic updates** lets the owner pin individual plugins, including ones that are already current. If a new release requires changing an exempt dependency, the automatic check skips that release. A manual update includes exempt plugins.
 
-Open **WABS** to browse and install plugins. **Manage** on an installed card opens **Platform → Plugins**, where Installed, Updates and Sources cover package administration and sideloading. Each installed package lists the Bot Profiles using it.
+Open **waaps** to browse and install plugins. **Manage** on an installed card opens **Platform → Plugins**, where Installed, Updates and Sources cover package administration and sideloading. Each installed package lists the Bot Profiles using it.
 
 Open **Bots → Bot Profiles → Plugins** to enable or disable a plugin and open its settings or tools. The plugin selector keeps the current profile. The profile selector keeps the current plugin. **Profile plugins** returns to the selected profile’s list. **Operations → Diagnostics** shows plugin runtime status.
 
@@ -26,7 +26,7 @@ Per-plugin management detail also reports declared plugin-owned SQLite database 
 ## Architecture
 
 - Local operator console: owns install, update, remove, trust, config, and scope enablement.
-- WABS: the index at `https://batestinha.github.io/wabs/index.json`, configured by `WABS_INDEX_URL`.
+- waaps: the index at `https://batestinha.github.io/waaps/index.json`, configured by `WAAPS_INDEX_URL`.
 - Other plugin sources: JSON indexes hosted anywhere the owner can reach, such as GitHub Pages.
 - Package assets: archives hosted by plugin authors, commonly on GitHub Releases.
 - Local authority: source metadata is advisory; the bot verifies package manifests and trust policy locally.
@@ -46,17 +46,17 @@ A plugin author or community can publish without owning a domain:
 
 The bot owner adds the GitHub Pages URL under Platform → Plugins → **Sources** in their local operator console. Adding a source does not install anything.
 
-## The WABS Index
+## The waaps Index
 
-WABP loads the WABS index by default from:
+waap loads the waaps index by default from:
 
 ```env
-WABS_INDEX_URL=https://batestinha.github.io/wabs/index.json
+WAAPS_INDEX_URL=https://batestinha.github.io/waaps/index.json
 ```
 
-Set `WABS_DISABLED=true` to hide WABS and stop loading it. Other plugin sources (added in the console, or listed in `PLUGIN_SOURCE_INDEX_PATHS`) remain owner-controlled. WABS can offer first-party plugins that are not bundled or installed by default. Its metadata is still advisory: local install, trust, configuration, and scope enablement remain operator decisions.
+Set `WAAPS_DISABLED=true` to hide waaps and stop loading it. Other plugin sources (added in the console, or listed in `PLUGIN_SOURCE_INDEX_PATHS`) remain owner-controlled. waaps can offer first-party plugins that are not bundled or installed by default. Its metadata is still advisory: local install, trust, configuration, and scope enablement remain operator decisions.
 
-WABP includes the bundled AI Assistant; every other official plugin comes from WABS (see [Official plugins](official-plugins.md)). An entry may name a successor in `supersededBy`, as WABS does for Moderation, Community Subgroups and Workspace Connector. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and immutable release archive. Opening WABS downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest before publishing an immutable local installation. Publishing, installing, and loading packages do not require signing keys. Local development and operator loading policies remain authoritative during upgrades.
+waap includes the bundled AI Assistant; every other official plugin comes from waaps (see [Official plugins](official-plugins.md)). An entry may name a successor in `supersededBy`, as waaps does for Moderation, Community Subgroups and Workspace Connector. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and immutable release archive. Opening waaps downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest before publishing an immutable local installation. Publishing, installing, and loading packages do not require signing keys. Local development and operator loading policies remain authoritative during upgrades.
 
 An existing installation must migrate in place before using an image that removes the old catalog files. Keep plugin IDs, scope instances, raw configuration JSON, enabled flags, plugin databases, and queued deliveries. Stage verified replacement packages first, then adopt installation references under the release recovery transaction. Never uninstall and reinstall to perform this migration. If staging, compatibility, state checks, or recovery evidence fails, retain the current release.
 
@@ -70,7 +70,7 @@ Rollback restores package references while retaining settings, records, delivery
 
 ## Plugin Title And Author
 
-Every plugin declares its own title and author. WABP shows exactly what the plugin declares, as the title and a "by <author>" line, and never substitutes an index field, a category or the plugin ID.
+Every plugin declares its own title and author. waap shows exactly what the plugin declares, as the title and a "by <author>" line, and never substitutes an index field, a category or the plugin ID.
 
 - Packaged plugins declare both in `wa-plugin.json`, which must use `"schemaVersion"` 2 or 3 (3 for packages that declare `memberSubscriptions`):
 
@@ -84,10 +84,10 @@ Every plugin declares its own title and author. WABP shows exactly what the plug
   ```
 
   `name` is the title people see: at most 80 characters, no surrounding whitespace, and never the plugin ID or another dotted identifier. `author.name` is required (at most 80 characters); `author.url` is optional and must be `https://`. No other author fields are allowed.
-- WABP refuses to install or update a package that doesn't declare them. `schemaVersion` 1 packages are no longer installable; ones installed before the rule keep loading and show "Author not declared" until they are updated.
+- waap refuses to install or update a package that doesn't declare them. `schemaVersion` 1 packages are no longer installable; ones installed before the rule keep loading and show "Author not declared" until they are updated.
 - If the exported `BotPlugin.manifest` repeats `name` or `author`, they must match `wa-plugin.json`.
-- Plugins bundled into WABP declare `name` and `author` in their `PluginManifest`; WABP will not start one that doesn't.
-- WABS and other sources republish each plugin's declared `name` and `author` in its entry, so plugins that aren't installed yet show them too. WABP rejects an index with an entry that lacks them.
+- Plugins bundled into waap declare `name` and `author` in their `PluginManifest`; waap will not start one that doesn't.
+- waaps and other sources republish each plugin's declared `name` and `author` in its entry, so plugins that aren't installed yet show them too. waap rejects an index with an entry that lacks them.
 
 
 ```json
@@ -152,12 +152,12 @@ Optional display fields include `category`, `tags`, `homepageUrl`, `docsUrl`, `c
 
 Every plugin operator-console control must declare `ui.helpText`. The console renders it as the operator-facing tooltip for that setting, and index/package validation rejects plugin controls that omit it.
 
-## Publishing to WABS
+## Publishing to waaps
 
 The official plugins publish like this:
 
 1. A plugin release runs the repository's release workflow on a merged commit. It builds `<plugin-id>-<version>.tgz` reproducibly, so the release archive has the same SHA-256 as a local build of that commit.
-2. A WABS pull request adds a version entry to `plugins/<plugin-id>.json`. The entry repeats the manifest fields of the plugin's previous entry, taken from the new archive's `wa-plugin.json`, plus `source` (the release asset URL) and `checksumSha256`. WABS CI validates the index; merging it publishes the index on GitHub Pages.
+2. A waaps pull request adds a version entry to `plugins/<plugin-id>.json`. The entry repeats the manifest fields of the plugin's previous entry, taken from the new archive's `wa-plugin.json`, plus `source` (the release asset URL) and `checksumSha256`. waaps CI validates the index; merging it publishes the index on GitHub Pages.
 3. Operators then see the release in their console (after the cache refresh, at most 5 minutes) and install it with **Update all** or from the plugin's page.
 
 Publish a release only once the cores it needs (`coreApiRange`) are live where it will be installed; an older core refuses it.
@@ -168,8 +168,8 @@ Publishing is intentionally decentralized:
 
 1. The plugin author packages a plugin with a safe `wa-plugin.json` manifest.
 2. The author publishes a release asset, usually a `.tgz` archive.
-3. The author either submits a pull request to WABS or hosts an independent index.
-4. The bot owner adds that index URL locally, if it is not WABS, and chooses what to install.
+3. The author either submits a pull request to waaps or hosts an independent index.
+4. The bot owner adds that index URL locally, if it is not waaps, and chooses what to install.
 
 There are no public upload accounts, payments, ratings, comments, popularity metrics, or remotely driven bot changes in this design.
 

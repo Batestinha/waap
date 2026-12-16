@@ -1,3 +1,4 @@
+import { platformName } from '../../../brand';
 export type AuthenticationLocale = "pt-PT" | "en";
 const attemptKey = "wabp-auto-login";
 export const AUTH_INVALID_EVENT = "wabp:auth-invalid";
@@ -5,10 +6,10 @@ export const SIGNED_OUT_EVENT = "wabp:signed-out";
 export function authenticationLocale(): AuthenticationLocale {
   return document.documentElement.lang.startsWith("en") ? "en" : "pt-PT";
 }
-let productLabel = "WAAP";
+let productLabel: string = platformName;
 /** The sign-in provider's product name shown on sign-in and sign-out buttons. */
 export function setAuthProductLabel(label: string): void {
-  productLabel = label || "WAAP";
+  productLabel = label || platformName;
 }
 export function authCopy(locale = authenticationLocale()) {
   const product = productLabel;

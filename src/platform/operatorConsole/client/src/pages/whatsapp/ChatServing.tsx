@@ -76,7 +76,7 @@ export function ServingView(props: { serving: ChatServing; paths: ServingPaths }
 }
 
 /**
- * WABP's pages in a chat's Settings (USER 12-11): read only, after WhatsApp's own. `serving` is the `chat.serving` read.
+ * waap's pages in a chat's Settings (USER 12-11): read only, after WhatsApp's own. `serving` is the `chat.serving` read.
  */
 export function wabpSettingsPages(props: {
   chatId: string; person: boolean;

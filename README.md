@@ -39,7 +39,7 @@ bash -o pipefail -c 'gh release download -R Batestinha/waap -p install.sh -O- | 
 ```
 
 The installer prints the console URL, owner setup code and installation directory
-(default `~/.local/share/wabp`). Run it again to resume the same release. A
+(default `~/.local/share/waap`). Run it again to resume the same release. A
 private image pull may prompt for a GitHub token with `read:packages`.
 
 1. Open the printed URL (normally <http://localhost:3100/login>).
@@ -70,11 +70,11 @@ example, for a LAN address:
 
 ```dotenv
 OPERATOR_CONSOLE_PUBLISH_IP=192.168.1.20
-WABP_CONSOLE_PUBLIC_ORIGINS=http://192.168.1.20:3100
+WAAP_CONSOLE_PUBLIC_ORIGINS=http://192.168.1.20:3100
 ```
 
 Then run `docker compose up -d` again. List every address you will type in the
-browser in `WABP_CONSOLE_PUBLIC_ORIGINS`, separated by commas. Requests for any
+browser in `WAAP_CONSOLE_PUBLIC_ORIGINS`, separated by commas. Requests for any
 other host name are refused.
 
 - **Tailscale:** publish on the machine's Tailscale address, or put
@@ -102,20 +102,20 @@ docker compose exec -T operator-console \
   node dist/src/platform/operatorConsole/localAccountCli.js reset-password <username> <<< 'a new long password'
 ```
 
-Sign-in is pluggable (`WABP_CONSOLE_AUTH_PROVIDER`). To sign operators in
+Sign-in is pluggable (`WAAP_CONSOLE_AUTH_PROVIDER`). To sign operators in
 through your own identity provider (Keycloak, Authentik, Authelia, Entra ID,
 Google...) instead, register `<console origin>/api/v1/auth/callback` as a
 redirect URI there and set:
 
 ```dotenv
-WABP_CONSOLE_AUTH_PROVIDER=oidc
-WABP_OIDC_ISSUER=https://id.example.org/realms/club
-WABP_OIDC_CLIENT_ID=wabp
-WABP_OIDC_CLIENT_SECRET=...
+WAAP_CONSOLE_AUTH_PROVIDER=oidc
+WAAP_OIDC_ISSUER=https://id.example.org/realms/club
+WAAP_OIDC_CLIENT_ID=waap
+WAAP_OIDC_CLIENT_SECRET=...
 # Who may operate the console (at least one; any match admits):
-WABP_CONSOLE_OIDC_ALLOWED_EMAILS=you@example.org
-# WABP_CONSOLE_OIDC_ALLOWED_GROUPS=wabp-operators
-# WABP_CONSOLE_OIDC_ALLOWED_SUBJECTS=...
+WAAP_CONSOLE_OIDC_ALLOWED_EMAILS=you@example.org
+# WAAP_CONSOLE_OIDC_ALLOWED_GROUPS=waap-operators
+# WAAP_CONSOLE_OIDC_ALLOWED_SUBJECTS=...
 ```
 
 ### Member chat archive site (optional)
@@ -124,15 +124,15 @@ With the Chat Archive plugin, waap can serve its own website where community
 members read the chats they belong to:
 
 ```dotenv
-WABP_ARCHIVE_PUBLIC_URL=https://archive.example.org   # or http://192.168.1.20:3101 on a LAN
-WABP_ARCHIVE_PUBLISH_IP=0.0.0.0                       # publish port 3101 beyond this machine
+WAAP_ARCHIVE_PUBLIC_URL=https://archive.example.org   # or http://192.168.1.20:3101 on a LAN
+WAAP_ARCHIVE_PUBLISH_IP=0.0.0.0                       # publish port 3101 beyond this machine
 ```
 
 - Members send `/chatarchive` to the bot in WhatsApp. It replies with a
   personal sign-in link that works once, for 15 minutes.
 - The site shows what the archive rules allow that member to see; operators
   manage those rules in the console.
-- If you set the `WABP_OIDC_*` settings above, a signed-in member can also
+- If you set the `WAAP_OIDC_*` settings above, a signed-in member can also
   connect their account at your identity provider and sign in with it next
   time. Register `<archive origin>/auth/oidc/callback` for that.
 - The site runs in the console container on port 3101, with its own cookies.
@@ -141,12 +141,12 @@ WABP_ARCHIVE_PUBLISH_IP=0.0.0.0                       # publish port 3101 beyond
 
 ### Backups
 
-Everything waap keeps lives in Docker volumes prefixed `whatsapp-bot-platform_`:
+New standalone installations use Docker volumes prefixed `waap_`. Existing installations keep their original volume prefix, usually `whatsapp-bot-platform_`. Back up all of the following together.
 
 - the database;
 - WhatsApp sessions;
 - media and plugins;
-- `whatsapp-bot-platform_instance-data`, which holds the key that encrypts
+- the `instance-data` volume, which holds the key that encrypts
   stored credentials.
 
 **Back up the instance-data volume together with the database.** Without the
@@ -155,9 +155,11 @@ key, stored credentials can't be read. To use your own key instead, set
 
 ### Managing the installation
 
-In the printed installation directory, run `docker compose --env-file .wabp-image.env ps`
+In the printed installation directory, run `docker compose -p waap --env-file .waap-image.env ps`
 to inspect the pinned release. When using a custom `.env`, pass `--env-file .env`
-before `--env-file .wabp-image.env`. Back up your data before changing versions.
+before `--env-file .waap-image.env`. On an earlier installation, use the existing project and `.wabp-image.env` instead. Back up your data before changing versions.
+
+Standalone Compose accepts `WAAP_*` environment variables for the platform and `WAAPS_*` for the store. Existing `WABP_*` and `WABS_*` settings remain valid. Set only one spelling per option.
 
 For a source installation, clone this repository and run `docker compose up -d --build`.
 Update a source installation with `git pull` followed by the same Compose command.

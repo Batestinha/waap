@@ -689,6 +689,12 @@ def compose_file_digests(repo_root: Path) -> dict[str, str]:
 
 
 def release_override_reason(name: str) -> str | None:
+    # Production still emits signed legacy keys. Standalone aliases must not shadow those values.
+    if name.startswith("WAAP_"):
+        canonical = "WABP_" + name[len("WAAP_"):]
+        if canonical == "WABP_RELEASE_IMAGE_MANIFEST_SHA256":
+            return "release manifest digest"
+        name = canonical
     if name in RELEASE_IMAGE_ENVIRONMENT_VARIABLES:
         return "release image reference"
     if name in RELEASE_RUNTIME_CONTROL_VARIABLES:

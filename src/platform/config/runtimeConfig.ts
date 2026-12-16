@@ -2,7 +2,7 @@ import { withSecretEncryptionKeyFromFile } from './instanceSecret';
 import { chatArchiveWebConfigFromAppConfig } from '../chatArchive/chatArchiveWebConfig';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { DEFAULT_WABS_INDEX_URL } from '../pluginRuntime/manager/wabsIndex';
+import { DEFAULT_WAAPS_INDEX_URL } from '../pluginRuntime/manager/waapsIndex';
 import { loadRuntimeEnv } from './env';
 import { withCurrentSettingNames } from './formerSettingNames';
 import { commaSeparatedList, optionalUrlString, readStrictDeploymentSecretFile } from './configPrimitives';
@@ -94,8 +94,8 @@ export const appConfigSchema = z.object({
   MEDIA_STORAGE_DIR: z.string().min(1).default('/app/data/media-storage'),
   PLUGIN_INSTALL_DIR: z.string().min(1).default('/app/data/plugin-installations'),
   PLUGIN_DATABASE_DIR: z.string().min(1).default('/app/data/plugin-databases'),
-  WABS_INDEX_URL: optionalUrlStringWithDefault(DEFAULT_WABS_INDEX_URL),
-  WABS_DISABLED: booleanValue(false),
+  WAAPS_INDEX_URL: optionalUrlStringWithDefault(DEFAULT_WAAPS_INDEX_URL),
+  WAAPS_DISABLED: booleanValue(false),
   PLUGIN_SOURCE_INDEX_PATHS: commaSeparatedList,
   PLUGIN_ALLOW_SIDELOAD: booleanValue(false),
   PLUGIN_ALLOW_LOCAL_DEV: booleanValue(false),

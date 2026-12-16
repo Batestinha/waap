@@ -81,7 +81,7 @@ behavior layer.
 
 Managed allocation begins at host port `3220`. In the Topomare deployment,
 Central Topomare reserves host ports `3200` and `3210` through `3213` for its
-API, Hub, Catalog, Rockdev, and media gateway, so none may be assigned to a WABP
+API, Hub, Catalog, Rockdev, and media gateway, so none may be assigned to a waap
 account runtime. Existing
 runtime env files must be given an explicit `ACCOUNT_RUNTIME_HOST_PORT` before
 their next recreate; there is no legacy env alias or inferred compatibility

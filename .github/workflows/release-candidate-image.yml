@@ -1,4 +1,4 @@
-name: Build WABP release candidate image
+name: Build waap release candidate image
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       existing_digest:
-        description: Run only the isolated smoke against an existing WABP candidate digest
+        description: Run only the isolated smoke against an existing waap candidate digest
         type: string
         required: false
   push:
@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: wabp-candidate-image-${{ github.ref }}-${{ inputs.existing_digest || 'build' }}
+  group: waap-candidate-image-${{ github.ref }}-${{ inputs.existing_digest || 'build' }}
   cancel-in-progress: false
 
 jobs:
@@ -43,7 +43,7 @@ jobs:
           IMAGE_DIGEST: ${{ inputs.existing_digest }}
         run: |
           [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
-          bash scripts/verify-native-candidate.sh "ghcr.io/batestinha/wabp@${IMAGE_DIGEST}"
+          bash scripts/verify-native-candidate.sh "ghcr.io/batestinha/waap@${IMAGE_DIGEST}"
   image:
     if: github.event_name != 'workflow_dispatch' || inputs.existing_digest == ''
     runs-on: ubuntu-24.04
@@ -73,7 +73,7 @@ jobs:
           platforms: linux/amd64
           pull: true
           push: true
-          tags: ghcr.io/batestinha/wabp:${{ github.sha }}
+          tags: ghcr.io/batestinha/waap:${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -84,7 +84,7 @@ jobs:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           set -Eeuo pipefail
-          image_reference="ghcr.io/batestinha/wabp@${IMAGE_DIGEST}"
+          image_reference="ghcr.io/batestinha/waap@${IMAGE_DIGEST}"
           docker run --rm --network=none --entrypoint=node "$image_reference" -e '
             const fs = require("node:fs");
             for (const path of ["dist/src/runtime/accountRuntime/main.js", "dist/src/platform/operatorConsole/server.js", "dist/src/platform/templates/resolvedMessage.js", "packages/plugin-sdk/dist/templates-v2.js", "packages/plugin-sdk/dist/template-mentions.js", "/usr/local/bin/wabp-whatsmeow-daemon"]) {
@@ -95,15 +95,15 @@ jobs:
           mkdir -p release-evidence
           SOURCE_TREE="$(git rev-parse HEAD^{tree})" node --input-type=module -e '
             import { writeFileSync } from "node:fs";
-            writeFileSync("release-evidence/image.json", JSON.stringify({sourceCommit: process.env.GITHUB_SHA, sourceTree: process.env.SOURCE_TREE, imageReference: "ghcr.io/batestinha/wabp@" + process.env.IMAGE_DIGEST, imageDigest: process.env.IMAGE_DIGEST}, null, 2) + "\n");
+            writeFileSync("release-evidence/image.json", JSON.stringify({sourceCommit: process.env.GITHUB_SHA, sourceTree: process.env.SOURCE_TREE, imageReference: "ghcr.io/batestinha/waap@" + process.env.IMAGE_DIGEST, imageDigest: process.env.IMAGE_DIGEST}, null, 2) + "\n");
           '
       - name: Exercise the rebuilt console and account runtime
         if: inputs.native_smoke
         env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: bash scripts/verify-native-candidate.sh "ghcr.io/batestinha/wabp@${IMAGE_DIGEST}"
+        run: bash scripts/verify-native-candidate.sh "ghcr.io/batestinha/waap@${IMAGE_DIGEST}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: wabp-candidate-image-${{ github.sha }}
+          name: waap-candidate-image-${{ github.sha }}
           path: release-evidence/image.json
           retention-days: 30

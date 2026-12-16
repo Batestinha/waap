@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 /**
  * Version 2 (Core API 0.3.81, 2026-12-10): one target per use instead of one per provider. Version 1 named a `baileys` target (the
- * phone-number JID) and a `whatsmeow` target; WABP has had only the whatsmeow connection since 2026-12-09. Evidence is
+ * phone-number JID) and a `whatsmeow` target; waap has had only the whatsmeow connection since 2026-12-09. Evidence is
  * built fresh by the identity address service for each operation and never stored, so no version 1 value is read.
  */
 export const GROUP_PARTICIPANT_IDENTITY_EVIDENCE_VERSION = 2 as const;

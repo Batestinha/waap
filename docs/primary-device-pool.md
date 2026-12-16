@@ -98,7 +98,7 @@ One policy, in one file, shown and edited on a console settings page:
 
   For an external primary, declare the exit the phone already uses in the account's Primary device panel.
   `never` allows the host address, `until-full` allows the host address or an available dedicated exit, and `always`
-  requires a dedicated exit. A declared tunnel occupies one slot in the same pool as Android. WABP cannot configure
+  requires a dedicated exit. A declared tunnel occupies one slot in the same pool as Android. waap cannot configure
   the external phone, so an unavailable declaration blocks the linked connections until the route is available or the
   operator updates the declaration to match the phone.
 - `usersPerDevice` and `runningUsersPerDevice`: how many Android users a device may have, and how many may run.

@@ -42,7 +42,7 @@ import {
 export const PLUGIN_PACKAGE_MANIFEST_FILE = 'wa-plugin.json';
 /**
  * wa-plugin.json schema versions. Version 2 makes every package declare its own
- * title (`name`) and `author`; WABP installs only version 2 packages. Version 1
+ * title (`name`) and `author`; waap installs only version 2 packages. Version 1
  * stays readable so packages installed before the rule keep loading until updated.
  */
 export const PLUGIN_PACKAGE_SCHEMA_VERSION = 3;
@@ -674,7 +674,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
 
 /**
  * Installs and updates accept only packages that declare their own title and
- * author (schemaVersion 2). WABP never derives either from a registry, a
+ * author (schemaVersion 2). waap never derives either from a registry, a
  * category or the plugin ID. Packages installed before the rule still load,
  * and release adoption may re-prepare exactly those installed bytes.
  */

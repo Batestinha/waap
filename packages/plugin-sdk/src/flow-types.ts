@@ -27,7 +27,7 @@ export interface FlowOption {
   description?: string | undefined;
   /**
    * Core API 0.3.68. A staged image the plugin owns that shows this option. When every option of a private choice
-   * has one, WABP may show the choice as an image carousel (two to ten options); otherwise as an ordinary choice.
+   * has one, waap may show the choice as an image carousel (two to ten options); otherwise as an ordinary choice.
    */
   imageId?: string | undefined;
   value: unknown;
@@ -70,7 +70,7 @@ export interface FlowStep {
    */
   confirmationMode?: 'typed' | 'tap' | undefined;
   introduction?: FlowOutput | ((state: FlowState) => FlowOutput | undefined) | undefined;
-  /** @deprecated Core API 0.3.68: give each option an `imageId` instead and WABP decides whether to show a carousel. */
+  /** @deprecated Core API 0.3.68: give each option an `imageId` instead and waap decides whether to show a carousel. */
   carousel?: { cards: Array<{ imageId: string; description: string; optionIds: string[] }> } | undefined;
   fields?: FlowFormField[] | undefined;
   prompt: string;

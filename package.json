@@ -1,7 +1,7 @@
 {
-  "name": "whatsapp-bot-platform",
+  "name": "waap",
   "version": "0.1.6",
-  "description": "A TypeScript WhatsApp bot hosting platform with an admin bot, scoped governance, runtime jobs, and optional plugins.",
+  "description": "Platform for WhatsApp Automation",
   "private": true,
   "license": "MIT",
   "engines": {
@@ -86,7 +86,7 @@
     "@prisma/client": "^6.9.0",
     "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.29.464d09471bdd.tgz",
     "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
-    "@wabp/plugin-module-loader": "file:packages/plugin-module-loader",
+    "@waap/plugin-module-loader": "file:packages/plugin-module-loader",
     "@wppconnect/wa-js": "4.8.6",
     "ajv": "8.20.0",
     "chrono-node": "^2.9.1",

@@ -58,7 +58,7 @@ jobs:
       - name: Install upstream dependencies, apply patches, and verify them
         run: npm ci
       - run: npm run prisma:generate
-      - name: Build WABP backend, plugin SDK, and operator console
+      - name: Build waap backend, plugin SDK, and operator console
         run: npm run build
       - name: Type-check the operator console
         run: npm run operator-console:typecheck

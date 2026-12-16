@@ -13,7 +13,7 @@ import { importPluginModule } from '../src/platform/pluginRuntime/manager/plugin
 
 async function main() {
   const { values } = parseArgs({ options: { index: { type: 'string' }, archives: { type: 'string' } } });
-  const registryUrl = `https://raw.githubusercontent.com/Batestinha/wabs/${lock.registry.commit}/index.json`;
+  const registryUrl = `https://raw.githubusercontent.com/Batestinha/waaps/${lock.registry.commit}/index.json`;
   const registryBytes = values.index ? await readFile(values.index) : await downloadIndex(registryUrl);
   assert.equal(createHash('sha256').update(registryBytes).digest('hex'), lock.registry.sha256);
   const registry = pluginRegistryIndexSchema.parse(JSON.parse(registryBytes.toString()));

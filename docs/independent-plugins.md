@@ -24,7 +24,7 @@ provider. Leave that switch off to use only explicit requests.
 
 See the [four examples](../examples/bot-plugins/examples.ts). Each example
 is a separate entrypoint. Export one object as the package default and use
-the public SDK types from `@wabs/plugin-sdk`. Include the ordinary package
+the public SDK types from `@waaps/plugin-sdk`. Include the ordinary package
 metadata, description, entrypoint and member subscriptions, even when the
 subscriptions list is empty. The runtime and package manifests must agree.
 
@@ -36,7 +36,7 @@ subscriptions list is empty. The runtime and package manifests must agree.
 }
 ```
 
-Declare the same execution block on the WABS version. Existing
+Declare the same execution block on the waaps version. Existing
 `managed_group` releases keep their current contracts. Execution v1
 supports scoped storage and plain text responses. It cannot combine those
 with legacy runtime registration hooks or privileged operations. Installed

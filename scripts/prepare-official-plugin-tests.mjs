@@ -54,7 +54,7 @@ for (const plugin of lock.plugins) {
   console.log(`Prepared ${plugin.pluginId} ${plugin.version} at ${plugin.commit.slice(0, 12)}`);
 }
 assert.match(lock.registry.commit, /^[a-f0-9]{40}$/u);
-assert.equal(lock.registry.url, `https://raw.githubusercontent.com/Batestinha/wabs/${lock.registry.commit}/index.json`);
+assert.equal(lock.registry.url, `https://raw.githubusercontent.com/Batestinha/waaps/${lock.registry.commit}/index.json`);
 const index = path.join(destination, 'index.json');
 let bytes;
 try { bytes = await readFile(index); } catch { /* First preparation. */ }

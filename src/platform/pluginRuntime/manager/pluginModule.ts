@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 
 // Load through Node rather than a source transformer or test VM. The small
 // runtime package retains native import in the CommonJS production build.
-const nativeLoader = createRequire(__filename)('@wabp/plugin-module-loader') as {
+const nativeLoader = createRequire(__filename)('@waap/plugin-module-loader') as {
   importPluginModule(absoluteEntrypoint: string): Promise<unknown>;
 };
 

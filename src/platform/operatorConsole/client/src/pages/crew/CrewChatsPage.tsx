@@ -17,7 +17,7 @@ import { DepartureTag, FixtureTag, ORIGIN_LABEL, ProfileCell, pagePath, profiles
 import { ChatFixtureControl } from './ChatFixtureControl';
 
 type Filter = 'all' | 'communities' | 'groups' | 'people' | 'differ';
-/** 12-10 (user): production groups and test groups (the WABP fixture flag) apart; chats the crew left listed too. */
+/** 12-10 (user): production groups and test groups (the waap fixture flag) apart; chats the crew left listed too. */
 type Kind = 'production' | 'fixture' | 'both';
 type When = 'current' | 'former' | 'both';
 

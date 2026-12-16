@@ -284,7 +284,7 @@ async function deliverPrivateTaskQuestion(engine: FlowEngine, context: Assistant
     prompt = await engine.promptChoice({
       ...common,
       question: questions.length ? `${text}\n\n${assistantClarifyQuestionsText(questions)}` : text,
-      // The model's likely answers. WABP picks buttons, a list or numbered text, or a carousel when each has an image
+      // The model's likely answers. waap picks buttons, a list or numbered text, or a carousel when each has an image
       // it can show in this chat.
       options: options.map((label, index) => ({ id: `option:${index + 1}`, label })),
       ...(images && options.length ? { nativeSpec: { kind: 'carousel' as const, cards: options.map((label, index) => ({
