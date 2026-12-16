@@ -319,40 +319,40 @@ services:
 
 volumes:
   postgres-data:
-    name: topomare-wabp-postgres-v1
+    name: topomare-waap-postgres-v1
     external: true
   redis-data:
-    name: topomare-wabp-redis-v1
+    name: topomare-waap-redis-v1
     external: true
   whatsapp-auth:
-    name: topomare-wabp-whatsapp-auth-v1
+    name: topomare-waap-whatsapp-auth-v1
     external: true
   operator-console-whatsapp-web:
-    name: topomare-wabp-operator-console-whatsapp-web-v1
+    name: topomare-waap-operator-console-whatsapp-web-v1
     external: true
   media-storage:
-    name: topomare-wabp-media-v1
+    name: topomare-waap-media-v1
     external: true
   plugin-installations:
-    name: topomare-wabp-plugin-installations-v1
+    name: topomare-waap-plugin-installations-v1
     external: true
   plugin-databases:
-    name: topomare-wabp-plugin-databases-v1
+    name: topomare-waap-plugin-databases-v1
     external: true
   app-logs:
-    name: topomare-wabp-logs-v1
+    name: topomare-waap-logs-v1
     external: true
   app-tmp:
-    name: topomare-wabp-tmp-v1
+    name: topomare-waap-tmp-v1
     external: true
   backups:
-    name: topomare-wabp-backups-v1
+    name: topomare-waap-backups-v1
     external: true
   piwigo-wabp-config:
-    name: topomare-wabp-piwigo-config-v1
+    name: topomare-waap-piwigo-config-v1
     external: true
   runtime-config:
-    name: topomare-wabp-runtime-config-v1
+    name: topomare-waap-runtime-config-v1
     external: true
 
 networks:

@@ -192,13 +192,25 @@ container, including PostgreSQL, Redis and separate account runtimes, uses
 `restart: "no"`. The release validator rejects daemon-managed restart policies:
 only the storage-gated systemd lifecycle and attested broker may start containers.
 
-The `backup` profile is also one-shot. Production backup is admitted only by
-`topomare-wabp-coordinated-backup@<capture-id>.service`; its release-gated
+The `backup` profile is also one-shot. On strongsidecar, request a coordinated
+production backup through `topomare-waap-coordinated-backup@<capture-id>.service`.
+This name aliases the signed `topomare-wabp-coordinated-backup@.service` unit. Its release-gated
 orchestrator stops every account/core writer, shares the broker lifecycle lock,
 proves that only the canonical healthy PostgreSQL and Redis authority
 containers remain, and emits a root-owned capture receipt. It deliberately
 leaves all writers stopped until the coordinated recovery controller decides
 whether to copy, cut over, resume, or roll back.
+
+The twelve managed Docker volumes use `topomare-waap-*` names and mount the
+existing production data directories. Keep the legacy volume names available to
+signed rollback releases. Each pair resolves to the same data, so only one
+release may write to those volumes at a time.
+
+When a release changes only the host configuration, preserve the signed
+production image for each role as the base for its replacement image. The
+production application image carries the account deployment pin used by the
+login-code relay. The console image may come from a separately signed console
+release.
 
 Named per-account lifecycle uses the same attested release mode and plan from either the operator
 console or the host CLI. `account-run` accepts only a direct child of the fixed
