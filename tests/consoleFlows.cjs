@@ -534,6 +534,15 @@ async function run(browser,width,lang){
     if(mobile){
       await press(drawer);
       await audit('drawer');
+      assert(await page.$eval('.operator-mobile-nav',dialog=>{
+        const title=document.getElementById(dialog.getAttribute('aria-labelledby'));
+        const description=document.getElementById(dialog.getAttribute('aria-describedby'));
+        const brand=dialog.querySelector('.operator-drawer-brand');
+        const close=dialog.querySelector('[data-slot=sheet-close]');
+        return title?.textContent==='WAAP' && description?.textContent==='Platform for WhatsApp automation'
+          && brand.querySelector('svg[aria-hidden=true]') !== null
+          && brand.getBoundingClientRect().right<=close.getBoundingClientRect().left;
+      }));
       assert.match(await page.$eval('.operator-mobile-nav',el=>el.innerText),/Bots/i);
       await press('.operator-mobile-nav [data-ui=drawer-close] button');
       assert.equal(await page.$('.operator-mobile-nav'),null);

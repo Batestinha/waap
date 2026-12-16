@@ -13,7 +13,7 @@ import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
-import { Sheet, SheetClose, SheetContent, SheetTitle } from '../components/MaterialPrimitives';
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '../components/MaterialPrimitives';
 import { MobileSections } from './MobileSections';
 import { WorkspaceMenu } from './WorkspaceMenu';
 import { navIcon } from '../components/NavigationIcon';
@@ -296,8 +296,14 @@ export function OperatorLayout(props: {
   };
   const otherDestinations = !machineRead && groups.length ? visiblePages.filter(page => !page.workspace) : [];
   const drawer = isMobile && <Sheet open={mobileNav} onOpenChange={setMobileNav}>
-    <SheetContent side="left" data-ui="drawer" showCloseButton={false} finalFocus={workspaceTrigger} className="operator-mobile-nav" aria-describedby={undefined}>
-      <SheetTitle>Workspaces</SheetTitle>
+    <SheetContent side="left" data-ui="drawer" showCloseButton={false} finalFocus={workspaceTrigger} className="operator-mobile-nav">
+      <div className="operator-drawer-brand">
+        <WaapMark size={28} />
+        <div>
+          <SheetTitle>{props.manifest.product.name}</SheetTitle>
+          <SheetDescription>Platform for WhatsApp automation</SheetDescription>
+        </div>
+      </div>
       <span data-ui="drawer-close"><SheetClose aria-label="Close workspaces" title="Close workspaces"><X size={20} /></SheetClose></span>
       {workspaceLinks}
       {otherDestinations.length > 0 && <WorkspacePages label="Other destinations" destinations={otherDestinations.map(page => ({
