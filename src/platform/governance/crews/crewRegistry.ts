@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { applyStartingDefault, captureStartingDefault, parseStartingDefault, planStartingDefault, type CrewStartingDefault, type StartingDefaultPlan } from './crewStartingDefault';
+import { reconcileMembers } from './profileRules';
+import { parseStartingDefault, type CrewStartingDefault } from './crewStartingDefault';
 import { deploymentBindingRoles } from '../../integrations/deploymentIntegrations';
 import { readCrewRoleServing } from './crewRoleServing';
 import { crewRoleDrainKey, parseCrewRoleDrain, readCrewRoleStates, type CrewRoleDrain, type CrewRoleMemberState } from './crewRoleState';
@@ -277,7 +278,7 @@ export class CrewRegistry {
     });
   }
 
-  async addWorker(input: { crewId: string; workerBindingId: string; duties?: readonly CrewDuty[] | undefined; actor: string }) {
+  async addWorker(input: { expected?: string | undefined; crewId: string; workerBindingId: string; duties?: readonly CrewDuty[] | undefined; actor: string }) {
     await this.requireBinding(input.workerBindingId);
     const added = await this.change('runtime.crew.worker_added', input.actor, (document) => {
       const crew = this.requireCrew(document, input.crewId);
@@ -285,40 +286,8 @@ export class CrewRegistry {
       crew.workers.push({ bindingId: input.workerBindingId, duties: normalizeDuties(input.duties ?? ['standby']),
         addedAt: this.now().toISOString(), addedBy: input.actor });
       return { crewId: crew.id, workerBindingId: input.workerBindingId };
-    });
-    // Bot Profiles v2: a new crew bot starts from the crew's starting default (never changing what it already has).
-    const applied = await this.applyStartingDefault({ crewId: input.crewId, bindingId: input.workerBindingId, actor: input.actor }).catch(() => undefined);
-    return { ...added, ...(applied ? { startingDefault: applied } : {}) };
-  }
-
-  /** Bot Profiles v2: makes a crew bot's current setup the crew's starting default. */
-  async setStartingDefault(input: { crewId: string; fromBindingId: string; actor: string }) {
-    const document = await readCrews(this.db);
-    const crew = this.requireCrew(document, input.crewId);
-    if (crew.employerBindingId !== input.fromBindingId && !crew.workers.some((worker) => worker.bindingId === input.fromBindingId)) {
-      throw new CrewError('The starting default comes from a bot of this crew.');
-    }
-    const captured = await captureStartingDefault(this.db, input.fromBindingId, input.actor, this.now());
-    return this.change('runtime.crew.starting_default_set', input.actor, (current) => {
-      this.requireCrew(current, input.crewId).startingDefault = captured;
-      return { crewId: input.crewId, fromBindingId: input.fromBindingId, chats: captured.chats.length, people: captured.people.length };
-    });
-  }
-
-  /** What applying the crew's starting default would add for one of its bots (shown before applying). */
-  async previewStartingDefault(input: { crewId: string; bindingId: string }): Promise<StartingDefaultPlan> {
-    const crew = this.requireCrew(await readCrews(this.db), input.crewId);
-    if (!crew.startingDefault) return { bindingId: input.bindingId, chats: [], people: [] };
-    return planStartingDefault(this.db, crew.startingDefault, input.bindingId);
-  }
-
-  async applyStartingDefault(input: { crewId: string; bindingId: string; actor: string }) {
-    const plan = await this.previewStartingDefault(input);
-    if (!plan.chats.length && !plan.people.length) return { chats: 0, people: 0 };
-    const applied = await this.db.$transaction((tx) => applyStartingDefault(tx, plan));
-    await this.audit.record({ action: 'runtime.crew.starting_default_applied',
-      targetJson: { crewId: input.crewId, bindingId: input.bindingId, ...applied }, metadataJson: { actor: input.actor } }).catch(() => undefined);
-    return applied;
+    }, input.expected);
+    return added;
   }
 
   setDuties(input: { crewId: string; workerBindingId: string; duties: readonly CrewDuty[]; actor: string }) {
@@ -478,27 +447,30 @@ export class CrewRegistry {
     };
   }
 
-  private async change<T>(action: string, actor: string, mutate: (document: CrewDocument) => T): Promise<T> {
+  private async change<T>(action: string, actor: string, mutate: (document: CrewDocument) => T, expected?: string): Promise<T> {
     const result = await this.db.$transaction(async (tx) => {
       // Serialises crew changes: the setting row is locked for the transaction.
       await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
       const document = await readCrews(tx);
+      const before = structuredClone(document);
       const outcome = mutate(document);
+      // Remove inherited records while the previous operational route is still authoritative.
+      if (tx.crewProfileRule) await reconcileMembers(tx, before, document, actor, expected);
       const valueJson = document as unknown as Prisma.InputJsonValue;
       await tx.botSetting.upsert({ where: { key: CREWS_SETTING_KEY },
         create: { key: CREWS_SETTING_KEY, valueJson, description: 'Worker bot crews (employer + workers).' },
         update: { valueJson } });
       return outcome;
-    });
+    }, { timeout: 30000 });
     await this.audit.record({ action, targetJson: result, metadataJson: { actor } }).catch(() => undefined);
     return result;
   }
 
   private async bindings() {
     const rows = await this.db.runtimeBinding.findMany({
-      where: { id: { startsWith: 'bot-' } },
+      where: { account: { retiredAt: null, bot: { isNot: null } } },
       select: { id: true, displayName: true, desiredRunning: true, lastReadyAt: true,
-        account: { select: { displayName: true, phoneNumber: true } },
+        account: { select: { displayName: true, phoneNumber: true, bot: { select: { id: true, name: true } } } },
         whatsAppSession: { select: { state: true } },
         config: { select: { configJson: true } } },
       orderBy: { id: 'asc' }
@@ -516,7 +488,7 @@ export class CrewRegistry {
   }
 
   private async requireBinding(bindingId: string) {
-    const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { id: true } });
+    const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId, account: { retiredAt: null, bot: { isNot: null } } }, select: { id: true } });
     if (!binding) throw new CrewError(`Unknown bot account ${bindingId}.`);
   }
 
@@ -549,24 +521,4 @@ function driftKeysOf(value: unknown): string[] {
   const keys = (value as { keys?: unknown; drift?: unknown }).keys ?? (value as { drift?: unknown }).drift;
   if (Array.isArray(keys)) return keys.map((entry) => (typeof entry === 'string' ? entry : String((entry as { key?: unknown })?.key ?? ''))).filter(Boolean);
   return [];
-}
-
-/**
- * Bot Profiles v2: a crew bot that first finds a group its crew's starting default names starts there as the default
- * says (with the profile, enrolling the group, or standing aside). Only chats the bot has no choice for yet change.
- */
-export async function applyStartingDefaultToNewChats(
-  db: Pick<PrismaClient, 'botSetting' | 'botProfile' | 'groupRegistry' | 'chatProfile' | 'privateChatProfile'>,
-  bindingId: string,
-  chatIds: string[]
-): Promise<{ crewId: string; chats: number } | null> {
-  if (!chatIds.length) return null;
-  const membership = crewRoleOf(await readCrews(db), bindingId);
-  const startingDefault = membership?.crew.startingDefault;
-  if (!membership || !startingDefault || startingDefault.capturedFrom === bindingId) return null;
-  const wanted = new Set(chatIds);
-  const plan = await planStartingDefault(db, { ...startingDefault, chats: startingDefault.chats.filter((chat) => wanted.has(chat.chatId)), people: [] }, bindingId);
-  if (!plan.chats.length) return null;
-  const applied = await applyStartingDefault(db, plan);
-  return { crewId: membership.crew.id, chats: applied.chats };
 }

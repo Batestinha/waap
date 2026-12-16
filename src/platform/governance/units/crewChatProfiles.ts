@@ -11,6 +11,7 @@ export interface CrewChatBot {
   enrollmentStatus: EnrollmentStatus | null;
   standsAside: boolean;
   /** The profile this bot uses here; `derived` when Community Governor gave it (no direct choice). */
+  inheritedCrewId?: string | null | undefined;
   profile: { id: string; name: string; direct: boolean; derived: boolean } | null;
   /** Whether this bot acts in the chat now (enrolled, not standing aside, with a profile). */
   acts: boolean;
@@ -45,7 +46,7 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
     db.runtimeBinding.findMany({ select: { id: true, displayName: true, account: { select: { displayName: true } } } }),
     db.groupRegistry.findMany({
       where: { runtimeBindingId: { in: ids }, chatId: input.chatId },
-      select: { runtimeBindingId: true, enrollmentStatus: true, standsAside: true,
+      select: { inheritedCrewId: true, runtimeBindingId: true, enrollmentStatus: true, standsAside: true,
         chatProfiles: { select: { botProfileId: true, directlyAttached: true, inheritedFromCommunityGroupId: true, botProfile: { select: { name: true } } }, orderBy: { id: 'asc' } } }
     }),
     db.unitChat.findUnique({ where: { chatId: input.chatId }, select: { origin: true, unit: { select: { id: true, kind: true, name: true } } } }),
@@ -71,7 +72,7 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
     const acts = Boolean(group && group.enrollmentStatus === EnrollmentStatus.ENROLLED && !group.standsAside && profile);
     return {
       bindingId: member.bindingId, name: bindingName.get(member.bindingId) ?? member.bindingId, standing: member.standing,
-      enrollmentStatus: group?.enrollmentStatus ?? null, standsAside: group?.standsAside ?? false, profile, acts,
+      inheritedCrewId: group?.inheritedCrewId, enrollmentStatus: group?.enrollmentStatus ?? null, standsAside: group?.standsAside ?? false, profile, acts,
       enabledPluginIds: acts && profile ? pluginsOf(profile.id) : []
     };
   });

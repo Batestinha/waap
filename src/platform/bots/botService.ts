@@ -49,10 +49,17 @@ export async function setBotRoute(db: PrismaClient, input: z.input<typeof routeI
   const { botId, surface, profileId, ordinarySelfPlugins } = routeInput.parse(input);
   if (surface !== 'self' && ordinarySelfPlugins.length) throw new Error('Only self-chat supports ordinary message opt-in.');
   const key = { botId, surface };
-  if (!profileId) return db.botRoute.deleteMany({ where: key });
-  await db.botProfile.findFirstOrThrow({ where: { id: profileId, kind: { not: 'GLOBAL' } } });
-  const settings = { profileId, ordinarySelfPlugins: [...new Set(ordinarySelfPlugins)] };
-  return db.botRoute.upsert({ where: { botId_surface: key }, create: { ...key, ...settings }, update: settings });
+  return db.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+    const override = { ...key, targetId: '' };
+    await tx.botAssignmentOverride.upsert({ where: { botId_surface_targetId: override }, create: override, update: {} });
+    if (!profileId) return tx.botRoute.deleteMany({ where: key });
+    const profile = await tx.botProfile.findFirstOrThrow({ where: { id: profileId, kind: { not: 'GLOBAL' } },
+      select: { pluginInstances: { where: { enabled: true }, select: { pluginId: true } } } });
+    if (ordinarySelfPlugins.some(id => !profile.pluginInstances.some(p => p.pluginId === id))) throw new Error('Enable this plugin in the profile first.');
+    const settings = { profileId, inheritedCrewId: null, ordinarySelfPlugins: [...new Set(ordinarySelfPlugins)] };
+    return tx.botRoute.upsert({ where: { botId_surface: key }, create: { ...key, ...settings }, update: settings });
+  });
 }
 
 /** An explicit fork. Never copy conversations, roles, evidence, assignments or identity overrides. */

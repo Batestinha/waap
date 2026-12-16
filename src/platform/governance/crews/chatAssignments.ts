@@ -1,3 +1,4 @@
+import { markOverride } from './profileRules';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { CREWS_SETTING_KEY, crewRoleOf, readCrews } from './crewRegistry';
 import { crewMembers } from './crewWork';
@@ -8,9 +9,9 @@ export interface ChatSelection {
   expectedProfileId: string | null;
 }
 
-export async function assignChatProfile(tx: Prisma.TransactionClient, input: ChatSelection, profileId: string | null, actor: string) {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'profile-choice:' + input.chatId}))`;
+export async function assignChatProfile(tx: Prisma.TransactionClient, input: ChatSelection, profileId: string | null, actor: string, inherited = false) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'profile-choice:' + input.chatId}))`;
   const group = await tx.groupRegistry.findUniqueOrThrow({
     where: { runtimeBindingId_chatId: { runtimeBindingId: input.bindingId, chatId: input.chatId } },
     select: { id: true, binding: { select: { whatsAppAccountId: true } }, communityMetadata: { select: { isCommunity: true } },
@@ -23,6 +24,10 @@ export async function assignChatProfile(tx: Prisma.TransactionClient, input: Cha
   if (profileId) {
     await tx.botProfile.findFirstOrThrow({ where: { id: profileId, kind: { not: 'GLOBAL' },
       ...({}) }, select: { id: true } });
+  }
+  if (!inherited && tx.botAssignmentOverride) {
+    await markOverride(tx, input.bindingId, 'chat', input.chatId);
+    await tx.groupRegistry.update({ where: { id: group.id }, data: { inheritedCrewId: null, enabledByCrew: false } });
   }
   const oldChoices = { groupId: group.id, directlyAttached: true, ...(profileId ? { botProfileId: { not: profileId } } : {}) };
   await tx.chatProfile.deleteMany({ where: { ...oldChoices, inheritedFromCommunityGroupId: null } });

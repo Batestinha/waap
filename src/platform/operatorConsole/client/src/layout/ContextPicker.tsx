@@ -62,7 +62,7 @@ export function ContextPicker(props: {
     <Input.Search autoFocus allowClear size="small" placeholder="Find a crew or bot" aria-label="Find a crew or bot"
       value={query} onChange={event => setQuery(event.target.value)} />
     <Typography.Text type="secondary" className="context-picker-hint">
-      {props.mode === 'crew' ? 'This page works with a whole crew. A member sets the crew default. Check Send as in each chat.' : 'This page works with one bot.'}
+      {props.mode === 'crew' ? 'This page works with a whole crew. Members can override crew assignments. Check Send as in each chat.' : 'This page works with one bot.'}
     </Typography.Text>
     <div className="context-picker-list">
       {visible.map(({ crew, members }) => {

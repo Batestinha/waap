@@ -394,7 +394,7 @@ const actionSchemas = {
   groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
   crewCreate: z.object({ employerBindingId: z.string().trim().min(1) }),
-  crewWorker: z.object({ crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
+  crewWorker: z.object({ expected: z.string().optional(), crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
     duties: z.array(z.enum(CREW_DUTIES as unknown as [CrewDuty, ...CrewDuty[]])).max(10).optional() }),
   crewWorkerDuties: z.object({ crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
     duties: z.array(z.enum(CREW_DUTIES as unknown as [CrewDuty, ...CrewDuty[]])).max(10) }),
@@ -402,8 +402,6 @@ const actionSchemas = {
   crewRemove: z.object({ crewId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   crewRoleDrain: z.object({ bindingId: z.string().trim().min(1), role: z.string().trim().regex(/^[a-z][a-z0-9-]{0,40}$/),
     drained: z.boolean(), reason: z.string().trim().min(1) }),
-  crewDefaultCapture: z.object({ crewId: z.string().trim().min(1), fromBindingId: z.string().trim().min(1) }),
-  crewDefaultBot: z.object({ crewId: z.string().trim().min(1), bindingId: z.string().trim().min(1) }),
   crewChat: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema }),
   chatProfile: z.object({ bindingId: z.string().min(1), chatId: groupChatIdSchema, expectedProfileId: z.string().min(1).nullable(),
     profileId: z.string().min(1).nullable(), copyName: z.string().trim().min(1).max(120).optional() }),
@@ -2163,7 +2161,7 @@ export class OperatorConsoleOperationsService {
         return this.crews.create({ ...actionSchemas.crewCreate.parse(body), actor: this.crewActor });
       case 'crew.worker.add': {
         const input = actionSchemas.crewWorker.parse(body);
-        return this.crews.addWorker({ crewId: input.crewId, workerBindingId: input.workerBindingId, ...(input.duties ? { duties: input.duties } : {}), actor: this.crewActor });
+        return this.crews.addWorker({ expected: input.expected, crewId: input.crewId, workerBindingId: input.workerBindingId, ...(input.duties ? { duties: input.duties } : {}), actor: this.crewActor });
       }
       case 'crew.worker.duties':
         return this.crews.setDuties({ ...actionSchemas.crewWorkerDuties.parse(body), actor: this.crewActor });
@@ -2178,12 +2176,6 @@ export class OperatorConsoleOperationsService {
         return this.crews.remove({ ...actionSchemas.crewRemove.parse(body), actor: this.crewActor });
       case 'crew.role.drain':
         return this.crews.setRoleDrain({ ...actionSchemas.crewRoleDrain.parse(body), actor: this.crewActor });
-      case 'crew.default.capture':
-        return this.crews.setStartingDefault({ ...actionSchemas.crewDefaultCapture.parse(body), actor: this.crewActor });
-      case 'crew.default.preview':
-        return this.crews.previewStartingDefault(actionSchemas.crewDefaultBot.parse(body));
-      case 'crew.default.apply':
-        return this.crews.applyStartingDefault({ ...actionSchemas.crewDefaultBot.parse(body), actor: this.crewActor });
       case 'chat.crew.overview':
         return crewChatOverview(this.db, actionSchemas.crewChat.parse(body));
       case 'operational.route.move':

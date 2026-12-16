@@ -1,6 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
 import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+import { CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
+import { changeCrewRule, joinPreview } from '../src/platform/governance/crews/profileRules';
 import { BotDirectory } from '../src/platform/operatorConsole/botDirectory';
 import { personalAssistant } from '../src/plugins/official/nl-assistant/personal';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
@@ -67,6 +69,43 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
       pluginInstances: { create: [heartbeat, notes, support, registration].map(p => ({ pluginId: p.manifest.pluginId, enabled: true })) } } });
     return { bot, profile };
   }
+  it('previews crew inheritance, keeps explicit exceptions and retracts only inherited choices', async () => {
+    const { bot, profile } = await setup();
+    const a = bot.whatsAppAccountId;
+    const b = (await sender()).id;
+    const other = await createBot(db, { name: 'Worker', accountId: b });
+    const actor = 'operator';
+    const registry = new CrewRegistry(db, { record: vi.fn().mockResolvedValue(undefined) } as never);
+    const { crewId } = await registry.create({ actor, employerBindingId: a });
+    const chatId = a + '@g.us';
+    const person = (await sender()).actor;
+    await db.groupRegistry.createMany({ data: [a,b].map(runtimeBindingId => ({ runtimeBindingId, chatId, displayName: 'Shared' })) });
+    const update = async (surface: string, targetId = '', profileIds = [profile.id], follow: string[] = []) => {
+      const rule = { action: 'rule', crewId, surface, targetId, profileIds, follow };
+      const preview = await changeCrewRule(db, rule, actor);
+      await changeCrewRule(db, { ...rule, expected: preview.revision }, actor);
+      return preview;
+    };
+    await update('self');
+    await update('person', person);
+    await update('chat', chatId);
+    const join = await joinPreview(db, crewId, b);
+    await setBotRoute(db, { botId: other.id, surface: 'self', profileId: null });
+    await expect(registry.addWorker({ actor, crewId, workerBindingId: b, expected: join.revision })).rejects.toThrow('Review');
+    await registry.addWorker({ actor, crewId, workerBindingId: b, expected: (await joinPreview(db, crewId, b)).revision });
+    expect(await db.groupRegistry.count({ where: { chatId, enrollmentStatus: 'ENROLLED', inheritedCrewId: crewId } })).toBe(2);
+    expect(await db.privateChatProfile.count({ where: { identityId: person, origin: 'CREW' } })).toBe(2);
+    expect(await db.botRoute.count({ where: { inheritedCrewId: crewId } })).toBe(1);
+    await update('self', '', [profile.id], [b]);
+    expect(await db.botRoute.count({ where: { inheritedCrewId: crewId } })).toBe(2);
+    await setBotRoute(db, { botId: other.id, surface: 'self', profileId: profile.id });
+    await registry.removeWorker({ actor, crewId, workerBindingId: b, expectedRoster: [a, b], reason: 'test' });
+    expect(await db.botRoute.count({ where: { botId: other.id, inheritedCrewId: null } })).toBe(1);
+    expect(await db.privateChatProfile.count({ where: { identityId: person } })).toBe(1);
+    expect(await db.groupRegistry.count({ where: { chatId, enrollmentStatus: 'DISCOVERED' } })).toBe(1);
+    await update('chat', chatId, []);
+    expect(await db.groupRegistry.count({ where: { chatId, enrollmentStatus: 'DISCOVERED' } })).toBe(2);
+  }, 20000);
   it('runs without a group and separates shared configuration from data', async () => {
     const { bot, profile } = await setup();
     const second = await createBot(db, { name: 'Giz', accountId: (await sender()).id });

@@ -1,4 +1,5 @@
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
+import { ruleInput, crewRules, changeCrewRule, joinPreview } from '../governance/crews/profileRules';
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -11,6 +12,8 @@ const id = z.string().min(1);
 const revision = z.number().int().positive();
 const label = z.string().trim().min(1).max(100);
 const mutation = z.discriminatedUnion('action', [
+  ruleInput,
+  z.object({ action: z.literal('joinPreview'), crewId: id, bindingId: id }).strict(),
   creation.extend({ action: z.literal('create') }),
   z.object({ action: z.literal('restore'), accountId: id, confirm: z.literal(true) }).strict(),
   presentation.extend({ action: z.literal('edit'), botId: id, revision }),
@@ -45,7 +48,7 @@ export class BotDirectory {
     const visible = profiles.map(({ pluginInstances, ...profile }) => ({ ...profile, pluginInstances: pluginInstances
       .filter(instance => instance.pluginId !== assistantManifest.pluginId || (instance.configJson as { personalMessages?: boolean } | null)?.personalMessages === true)
       .map(({ pluginId }) => ({ pluginId })) }));
-    return { bots, accounts: accounts.map(a => ({ id: a.id, name: a.displayName || a.runtimeBinding?.displayName || a.id,
+    return { bots, rules: await crewRules(this.db), accounts: accounts.map(a => ({ id: a.id, name: a.displayName || a.runtimeBinding?.displayName || a.id,
       bindingId: a.runtimeBinding?.id, running: a.runtimeBinding?.desiredRunning, state: a.runtimeBinding?.whatsAppSession.state,
       envFile: a.runtimeBinding?.envFile, retiredAt: a.retiredAt, restrictions: a.restrictions,
       ready: !a.retiredAt && !a.bot && !!a.identityId && !a.runtimeBinding?.desiredRunning && a.runtimeBinding?.whatsAppSession.whatsAppAccountId === a.id })), profiles: visible, plugins, pendingVoices };
@@ -54,6 +57,8 @@ export class BotDirectory {
   async change(raw: unknown, actor: string) {
     const input = mutation.parse(raw);
     switch (input.action) {
+      case 'rule': return changeCrewRule(this.db, input, actor);
+      case 'joinPreview': return this.db.$transaction(tx => joinPreview(tx, input.crewId, input.bindingId));
       case 'create': return createBot(this.db, { name: input.name, avatar: input.avatar, accountId: input.accountId }, actor);
       case 'restore': return restoreAccount(this.db, input.accountId, actor);
       case 'edit': return this.db.bot.update({ where: { id: input.botId, revision: input.revision },

@@ -1,5 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises';
-import { applyStartingDefaultToNewChats } from '../crews/crewRegistry';
+import { discoverCrewChats } from '../crews/profileRules';
 import { joinCommunityUnit, leaveCommunityUnit } from '../units/unitMembership';
 import { usableProfileWhere } from '../units/sharedProfiles';
 import { GROUP_DISMANTLED_ACTION } from '../units/chatDepartures';
@@ -647,7 +647,7 @@ export class GroupManager {
       });
       await this.syncGroupCommunityMetadataByGroupId(record.id, group.chatId, transport);
     }
-    if (known) await this.startNewChatsFromCrewDefault(discoverableGroups.map((group) => group.chatId).filter((chatId) => !known.has(chatId)));
+    if (known) await this.applyCrewRulesToDiscoveredChats(discoverableGroups.map((group) => group.chatId).filter((chatId) => !known.has(chatId)));
     const linkedChildren = await this.discoverKnownCommunityChildren(transport);
     const repairedAnnouncementGroups = await this.repairOrphanCommunityAnnouncements(transport);
     return uniqueKnownGroups([...discoverableGroups, ...linkedChildren, ...repairedAnnouncementGroups]);
@@ -1926,15 +1926,15 @@ export class GroupManager {
   }
 
   /** Bot Profiles v2: groups this crew bot finds for the first time start as its crew's starting default says. */
-  private async startNewChatsFromCrewDefault(chatIds: string[]): Promise<void> {
+  private async applyCrewRulesToDiscoveredChats(chatIds: string[]): Promise<void> {
     if (!chatIds.length) return;
-    const applied = await applyStartingDefaultToNewChats(this.db, this.runtimeBindingId, chatIds).catch((error: unknown) => {
-      logger.warn({ error, chats: chatIds.length }, 'Crew starting default for new groups failed');
+    const applied = await discoverCrewChats(this.db, this.runtimeBindingId, chatIds).catch((error: unknown) => {
+      logger.warn({ error, chats: chatIds.length }, 'Applying crew profiles to new groups failed');
       return null;
     });
     if (!applied) return;
     await this.audit.record({
-      action: 'runtime.crew.starting_default_applied',
+      action: 'runtime.crew.profile_inherited',
       targetJson: { crewId: applied.crewId, bindingId: this.runtimeBindingId, chats: applied.chats },
       metadataJson: { trigger: 'discovery' }
     });

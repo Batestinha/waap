@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
-import { crewRoleOf, readCrews } from '../crews/crewRegistry';
+import { markOverride } from '../crews/profileRules';
+import { CREWS_SETTING_KEY, crewRoleOf, readCrews } from '../crews/crewRegistry';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { PrivateContextResolver, type PrivateContext } from './privateContextResolver';
 import { UnitResolver } from './unitResolver';
@@ -109,6 +110,19 @@ export type PersonProfileChange =
 export async function changePersonProfiles(db: Db, input: { bindingId: string; chatId: string; change: PersonProfileChange; actor: string }): Promise<{ ok: true }> {
   const identityId = await identityForChat(db, input.chatId);
   if (!identityId) throw new Error('This chat is not with a known person yet.');
+  if (db.$transaction && db.botAssignmentOverride) return db.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+    if (input.change.kind !== 'forget-choices') {
+      await markOverride(tx, input.bindingId, 'person', identityId);
+      await tx.privateChatProfile.updateMany({ where: { runtimeBindingId: input.bindingId, identityId, origin: 'CREW' }, data: { origin: 'DIRECT' } });
+    }
+    return writePersonChange(tx, identityId, input);
+  });
+  return writePersonChange(db, identityId, input);
+}
+
+async function writePersonChange(db: Pick<Db, 'privateChatProfile' | 'botProfile' | 'privateContextChoice' | 'auditLog'>,
+  identityId: string, input: Parameters<typeof changePersonProfiles>[1]): Promise<{ ok: true }> {
   const where = { runtimeBindingId: input.bindingId, identityId };
   const change = input.change;
   if (change.kind === 'add') {

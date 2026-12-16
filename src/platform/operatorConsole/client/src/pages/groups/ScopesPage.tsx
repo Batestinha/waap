@@ -614,7 +614,7 @@ export function ScopeDetail(props: {
           <ReceiptSetting key={field} field={field} scopeId={scopeId} enabled={props.scope[field] === true} runAction={props.runAction} />)}
       </Space> },
       { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
-      ...(isGlobal ? [] : [{ key:'usage', label:'Used in', children:<ProfileUsagePanel key={scopeId} botProfileId={scopeId} /> }]),
+      ...(isGlobal ? [] : [{ key:'usage', label:'Used by', children:<ProfileUsagePanel key={scopeId} botProfileId={scopeId} /> }]),
   ];
 
   return <Space direction="vertical" size={8} className="full-width">

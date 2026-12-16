@@ -58,6 +58,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       properties: {
         crewId: { type: 'string', min: 1, required: true },
         workerBindingId: { type: 'string', min: 1, required: true },
+        expected: { type: 'string' },
         duties: { type: 'array', items: { type: 'string' } }
       }
     }
@@ -101,57 +102,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       }
     },
     confirmation: { required: true }
-  }),
-  action({
-    id: 'crew.default.capture',
-    title: 'Make a bot\'s setup the crew\'s starting default',
-    description: "Bot Profiles: copies one crew bot's chat profiles, stand-asides and private-chat profiles as the setup new crew bots start from. Nothing changes for any bot now.",
-    domain: 'accounts',
-    commands: [],
-    mutation: 'durable',
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        crewId: { type: 'string', min: 1, required: true },
-        fromBindingId: { type: 'string', min: 1, required: true }
-      }
-    }
-  }),
-  action({
-    id: 'crew.default.preview',
-    title: 'Preview the starting default for a bot',
-    description: "Bot Profiles: what applying the crew's starting default would add for a bot (only chats and people it has no choice for yet).",
-    domain: 'accounts',
-    commands: [],
-    mutation: 'none',
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        crewId: { type: 'string', min: 1, required: true },
-        bindingId: { type: 'string', min: 1, required: true }
-      }
-    }
-  }),
-  action({
-    id: 'crew.default.apply',
-    title: 'Apply the starting default to a bot',
-    description: "Bot Profiles: adds the crew's starting default to a bot where it has no choice yet. Never changes what the bot already has.",
-    domain: 'accounts',
-    commands: [],
-    mutation: 'durable',
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        crewId: { type: 'string', min: 1, required: true },
-        bindingId: { type: 'string', min: 1, required: true }
-      }
-    }
   }),
   action({
     id: 'chat.crew.overview',
