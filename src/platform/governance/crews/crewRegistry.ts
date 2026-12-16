@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { reconcileDepartures, reconcileJoins } from './profileRules';
 import { parseStartingDefault, type CrewStartingDefault } from './crewStartingDefault';
 import { readCrewRoleServing } from './crewRoleServing';
@@ -27,8 +28,11 @@ export interface CrewWorker {
   addedBy: string;
 }
 
+export const crewNameSchema = z.string().trim().min(1).max(100);
+
 export interface Crew {
   id: string;
+  name?: string;
   employerBindingId: string;
   workers: CrewWorker[];
   createdAt: string;
@@ -138,6 +142,7 @@ export function parseCrewDocument(value: unknown): CrewDocument {
       // always shared synergetically now (crewWork.ts), so they are ignored here and dropped by the next crew write.
       return [{
         id: c.id,
+        ...(typeof c.name === 'string' && c.name.trim() ? { name: c.name.trim() } : {}),
         employerBindingId: c.employerBindingId,
         createdAt: String(c.createdAt ?? ''),
         createdBy: String(c.createdBy ?? ''),
@@ -266,14 +271,25 @@ export class CrewRegistry {
       select: { id: true, name: true, kind: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   }
 
-  async create(input: { employerBindingId: string; actor: string }) {
+  async create(input: { employerBindingId: string; actor: string; name?: string | undefined }) {
+    const name = input.name === undefined ? undefined : crewNameSchema.parse(input.name);
     await this.requireBinding(input.employerBindingId);
     return this.change('runtime.crew.created', input.actor, (document) => {
       this.requireFree(document, input.employerBindingId);
       const crew: Crew = { id: randomUUID(), employerBindingId: input.employerBindingId, workers: [],
+        ...(name ? { name } : {}),
         createdAt: this.now().toISOString(), createdBy: input.actor };
       document.crews.push(crew);
       return { crewId: crew.id, employerBindingId: crew.employerBindingId };
+    });
+  }
+
+  async rename(input: { crewId: string; name: string; actor: string }) {
+    const name = crewNameSchema.parse(input.name);
+    return this.change('runtime.crew.renamed', input.actor, document => {
+      const crew = this.requireCrew(document, input.crewId);
+      crew.name = name;
+      return { crewId: crew.id, name };
     });
   }
 

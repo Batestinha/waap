@@ -68,9 +68,12 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
           <Button disabled={busy} icon={account.running ? <Square size={15} /> : <Play size={15} />}>{account.running ? 'Stop' : 'Start'}</Button>
         </Popconfirm>}
       </Space>
-        <SettingRow label="Name"><Input key={bot.id + bot.name} aria-label="Name" defaultValue={bot.name} maxLength={100}
+        {bot.syncStatus === 'pending' && <Alert type="info" message="WhatsApp profile update pending" />}
+        {bot.syncStatus === 'failed' && <Alert type="warning" message="WhatsApp profile update failed"
+          action={<Button disabled={busy} onClick={() => void change(edit)}>Retry</Button>} />}
+        <SettingRow label="Name" help="This name is applied to the linked WhatsApp account."><Input key={bot.id + bot.name} aria-label="Name" defaultValue={bot.name} maxLength={100}
           onBlur={event => { if (event.target.value.trim() !== bot.name) void change({ ...edit, name: event.target.value }); }} /></SettingRow>
-        <SettingRow label="Picture" help="JPEG, PNG or WebP up to 375 KB">
+        <SettingRow label="Picture" help="JPEG, PNG or WebP up to 375 KB. The picture is applied to WhatsApp.">
           {bot.avatar && <><img src={bot.avatar} width={48} height={48} alt={bot.name} />
             <Button disabled={busy} onClick={() => change({ ...edit, avatar: null })}>Remove picture</Button></>}
           <input type="file" aria-label="Picture" accept="image/jpeg,image/png,image/webp" disabled={busy}
@@ -83,7 +86,7 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
               reader.readAsDataURL(file);
             }} />
         </SettingRow>
-        <SettingRow label={account?.name ?? 'Account unavailable'} help="Stop both senders and transfer any managed communities first. Check the name and picture in WhatsApp after replacement.">
+        <SettingRow label={account?.name ?? 'Account unavailable'} help="Stop both senders and transfer any managed communities first. The bot’s name and picture will carry over when the new account connects.">
           <Select aria-label="Replacement account" placeholder="Choose a linked account" className="full-width" showSearch optionFilterProp="label"
             value={replacement || undefined} onChange={setReplacement} disabled={busy}
             options={data.accounts.filter(a => a.ready && !data.bots.some(b => b.whatsAppAccountId === a.id)).map(option)} />

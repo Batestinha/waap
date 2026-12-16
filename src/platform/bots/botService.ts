@@ -4,6 +4,7 @@ import { pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { reconcileSenderChats } from '../governance/crews/profileRules';
+import { queuePresentation, readPresentation } from './presentationSync';
 import { CREWS_SETTING_KEY } from '../governance/crews/crewRegistry';
 
 const name = z.string().trim().min(1).max(100);
@@ -24,7 +25,7 @@ export function linkedSender(account: { id: string; identityId: string | null; l
 
 export const creation = presentation.extend({ accountId: z.string().min(1) });
 
-export async function createBot(db: PrismaClient, input: z.input<typeof creation>, actor = 'operator') {
+export async function createBot(db: PrismaClient, input: z.input<typeof creation>, actor = 'operator', importedPicture = false) {
   const values = creation.parse(input);
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
@@ -35,9 +36,28 @@ export async function createBot(db: PrismaClient, input: z.input<typeof creation
         await tx.runtimeLease.count({ where: { runtimeBindingId: binding.id, expiresAt: { gt: new Date() } } }))
       throw new Error('Choose a stopped, verified, unassigned linked account.');
     await requireIdle(tx, [binding.id], [account.id]);
-    return tx.bot.create({ data: { name: values.name, avatar: values.avatar ?? null, whatsAppAccountId: account.id,
+    const bot = await tx.bot.create({ data: { name: values.name, avatar: values.avatar ?? null, whatsAppAccountId: account.id,
       changes: { create: { actor, toAccountId: account.id } },
       units: { create: { kind: 'ACCOUNT', name: values.name, whatsAppAccountId: account.id } } } });
+    await queuePresentation(tx, account.id, bot.id, { name: values.name !== account.displayName,
+      picture: Boolean(values.avatar) && !importedPicture, importedPicture });
+    return bot;
+  }, { isolationLevel: 'Serializable' });
+}
+
+export async function editBotPresentation(db: PrismaClient, input: z.input<typeof presentation> & { botId: string; revision: number }) {
+  const values = presentation.parse({ name: input.name, avatar: input.avatar });
+  return db.$transaction(async tx => {
+    const current = await tx.bot.findUniqueOrThrow({ where: { id: input.botId, revision: input.revision } });
+    const nameChanged = current.name !== values.name;
+    const pictureChanged = values.avatar !== undefined && current.avatar !== values.avatar;
+    const queued = await readPresentation(tx, current.whatsAppAccountId, current.id);
+    if (!nameChanged && !pictureChanged && !queued?.failed) return current;
+    const bot = await tx.bot.update({ where: { id: current.id, revision: current.revision }, data: {
+      name: values.name, ...(values.avatar !== undefined && { avatar: values.avatar }), revision: { increment: 1 }
+    } });
+    await queuePresentation(tx, bot.whatsAppAccountId, bot.id, { name: nameChanged, picture: pictureChanged });
+    return bot;
   }, { isolationLevel: 'Serializable' });
 }
 
@@ -194,6 +214,8 @@ export async function changeAccount(db: PrismaClient, input: {
       whatsAppAccountId: target.id, revision: { increment: 1 },
       changes: { create: { fromAccountId: bot.whatsAppAccountId, toAccountId: target.id, actor: input.actor } }
     } });
+    const previousPresentation = await readPresentation(tx, source.whatsAppAccountId, bot.id);
+    await queuePresentation(tx, target.id, bot.id, { name: true, picture: bot.avatar !== null || previousPresentation?.managesPicture === true });
     if (inCrew) await reconcileSenderChats(tx, next.id, input.actor, false);
     await tx.runtimeBinding.update({ where: { id: source.id }, data: { autoRecoverEnabled: false, desiredRunning: false } });
     await tx.whatsAppAccount.update({ where: { id: source.whatsAppAccountId }, data: { retiredAt: new Date() } });

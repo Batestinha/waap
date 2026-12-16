@@ -26,6 +26,13 @@ A disconnected sender remains assigned. Replacing it retires the previous
 account and keeps its history. Restoring a retired account makes it a spare.
 Only an operator can assign it to another bot.
 
+The bot's WAAP name and configured picture are applied to its linked
+WhatsApp account after the runtime verifies the connection. When
+creating a bot, WAAP can adopt the account's cached WhatsApp picture.
+A replacement receives the bot's current presentation. Removing a
+picture in WAAP clears it in WhatsApp. If WhatsApp declines an update,
+the roster shows the failure and offers a retry.
+
 ## Profiles in the console
 
 Open **Bots → Roster** to select a bot or a crew. **Profiles** holds shared

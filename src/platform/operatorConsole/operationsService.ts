@@ -152,7 +152,7 @@ import { requireReviewedUpdates } from './pluginUpdates';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { ScopeTransferConsole } from './scopeTransferConsole';
-import { CrewRegistry, CREW_DUTIES, readCrews, type CrewDuty } from '../governance/crews/crewRegistry';
+import { crewNameSchema, CrewRegistry, CREW_DUTIES, readCrews, type CrewDuty } from '../governance/crews/crewRegistry';
 import { crewChatOverview, setChatStandsAside } from '../governance/units/crewChatProfiles';
 import { changePersonProfiles, crewPersonOverview } from '../governance/units/crewPersonProfiles';
 import { profileUsage } from '../governance/units/profileUsage';
@@ -373,7 +373,8 @@ const actionSchemas = {
   groupNewScope: z.object({ kind: z.nativeEnum(BotProfileKind), name: z.string().trim().min(1), memberCollection: z.boolean().optional() }),
   groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
-  crewCreate: z.object({ employerBindingId: z.string().trim().min(1) }),
+  crewCreate: z.object({ employerBindingId: z.string().trim().min(1), name: crewNameSchema.optional() }),
+  crewRename: z.object({ crewId: z.string().trim().min(1), name: crewNameSchema }),
   crewWorker: z.object({ expected: z.string().optional(), crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
     duties: z.array(z.enum(CREW_DUTIES as unknown as [CrewDuty, ...CrewDuty[]])).max(10).optional() }),
   crewWorkerDuties: z.object({ crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
@@ -2136,6 +2137,8 @@ export class OperatorConsoleOperationsService {
         return this.crews.overview();
       case 'crew.create':
         return this.crews.create({ ...actionSchemas.crewCreate.parse(body), actor: this.crewActor });
+      case 'crew.rename':
+        return this.crews.rename({ ...actionSchemas.crewRename.parse(body), actor: this.crewActor });
       case 'crew.worker.add': {
         const input = actionSchemas.crewWorker.parse(body);
         return this.crews.addWorker({ expected: input.expected, crewId: input.crewId, workerBindingId: input.workerBindingId, ...(input.duties ? { duties: input.duties } : {}), actor: this.crewActor });

@@ -53,7 +53,7 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
     db.operationalAssignment.findMany({ where: { targetId: input.chatId, targetKind: { in: ['group', 'community'] }, active: true }, orderBy: { profileId: 'asc' } })
   ]);
   const bindingName = new Map(bindings.map((binding) => [binding.id, binding.account?.bot?.name ?? binding.account?.displayName ?? binding.displayName ?? binding.id]));
-  const roster = document.crews.map(crew => ({ kind: 'crew' as const, id: crew.id, name: [crew.employerBindingId, ...crew.workers.map(w => w.bindingId)]
+  const roster = document.crews.map(crew => ({ kind: 'crew' as const, id: crew.id, name: crew.name ?? [crew.employerBindingId, ...crew.workers.map(w => w.bindingId)]
     .map(id => bindingName.get(id) ?? id).sort().join(' + ') }));
   const solo = bindings.filter(binding => !crewRoleOf(document, binding.id)).map(binding => ({ kind: 'solo' as const, id: binding.id, name: bindingName.get(binding.id)! }));
   const assignedProfiles = assignments.length ? await db.botProfile.findMany({ where: { id: { in: assignments.map(assignment => assignment.profileId) } },

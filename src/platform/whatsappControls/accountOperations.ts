@@ -49,6 +49,9 @@ export const nativeAccountOperation = z
       })
       .strict(),
     z.object({ kind: z.literal('qr.read') }).strict(),
+    z.object({ kind: z.literal('profile.picture.set'), picture: z.string().min(4).max(500_000)
+      .regex(/^[A-Za-z0-9+/]+=*$/) }).strict(),
+    z.object({ kind: z.literal('profile.picture.clear') }).strict(),
     z.object({ kind: z.literal('qr.rotate') }).strict(),
     z
       .object({

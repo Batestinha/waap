@@ -402,7 +402,8 @@ export class OperatorConsoleAccountRuntimeService {
     const crews: CrewDocument = await readCrews(this.db).catch((): CrewDocument => ({ version: 1, crews: [] }));
     for (const bot of bots) {
       const membership = crewRoleOf(crews, bot.runtimeBindingId);
-      if (membership) bot.crew = { role: membership.role, crewId: membership.crew.id, employerBindingId: membership.crew.employerBindingId };
+      if (membership) bot.crew = { role: membership.role, crewId: membership.crew.id, employerBindingId: membership.crew.employerBindingId,
+        ...(membership.crew.name ? { name: membership.crew.name } : {}) };
     }
     return {
       bots,

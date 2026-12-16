@@ -14,7 +14,8 @@ import { heartbeat, notes, support, registration } from '../examples/bot-plugins
 import { validatePluginManifest } from '../packages/plugin-sdk/src/manifest';
 import { pluginPackageManifestSchema, assertRuntimeManifestMatchesPackage, assertRegistryRelationshipsMatchPackage } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
 import { acceptsInput, runBotTask, verifiedSelfChat } from '../src/platform/bots/execution';
-import { createBot, copyProfile, changeAccount, setBotRoute } from '../src/platform/bots/botService';
+import { createBot, copyProfile, changeAccount, editBotPresentation, setBotRoute } from '../src/platform/bots/botService';
+import { readPresentation, syncBotPresentation } from '../src/platform/bots/presentationSync';
 import { dispatchConversation } from '../src/platform/bots/conversations';
 import { PrivateContextResolver } from '../src/platform/governance/units/privateContextResolver';
 import { UnitResolver } from '../src/platform/governance/units/unitResolver';
@@ -167,6 +168,42 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     expect(await db.groupRegistry.findMany({ where: { inheritedCrewId: crewId },
       select: { runtimeBindingId: true, chatId: true } })).toEqual([{ runtimeBindingId: b, chatId }]);
   });
+  it('applies each part of the presentation, retries a failed photo and carries it to the replacement', async () => {
+    const { bot } = await setup();
+    const avatar = 'data:image/jpeg;base64,AA==';
+    let edited = await editBotPresentation(db, { botId: bot.id, revision: bot.revision, name: 'New name', avatar });
+    const setAccountDisplayName = vi.fn(async (_value: string) => {});
+    const operateNativeAccount = vi.fn(async (_operation: unknown) => {}).mockRejectedValueOnce(new Error('photo refused'));
+    const sync = (accountId = bot.whatsAppAccountId, ready = true) => syncBotPresentation({
+      db, accountId, ready: () => ready, transport: { setAccountDisplayName, operateNativeAccount }
+    });
+    await sync(bot.whatsAppAccountId, false);
+    expect(setAccountDisplayName).not.toHaveBeenCalled();
+    await sync();
+    expect(setAccountDisplayName).toHaveBeenCalledWith('New name');
+    expect(await readPresentation(db, bot.whatsAppAccountId, bot.id)).toMatchObject({ namePending: false, picturePending: true, failed: true });
+    await sync();
+    expect(operateNativeAccount).toHaveBeenCalledTimes(1);
+
+    edited = await editBotPresentation(db, { botId: bot.id, revision: edited.revision, name: edited.name });
+    await sync();
+    expect(setAccountDisplayName).toHaveBeenCalledTimes(1);
+    expect(operateNativeAccount).toHaveBeenLastCalledWith({ kind: 'profile.picture.set', picture: 'AA==' });
+
+    const spare = await sender();
+    await changeAccount(db, { botId: bot.id, accountId: spare.id, revision: edited.revision, actor: 'operator', pluginDatabaseDir });
+    await sync();
+    expect(setAccountDisplayName).toHaveBeenCalledTimes(1);
+    await sync(spare.id);
+    expect(setAccountDisplayName).toHaveBeenCalledTimes(2);
+    expect(operateNativeAccount).toHaveBeenCalledTimes(3);
+
+    const latest = await db.bot.findUniqueOrThrow({ where: { id: bot.id } });
+    await editBotPresentation(db, { botId: bot.id, revision: latest.revision, name: latest.name, avatar: null });
+    await sync(spare.id);
+    expect(operateNativeAccount).toHaveBeenLastCalledWith({ kind: 'profile.picture.clear' });
+  });
+
   it('runs without a group and separates shared configuration from data', async () => {
     const { bot, profile } = await setup();
     const second = await createBot(db, { name: 'Giz', accountId: (await sender()).id });

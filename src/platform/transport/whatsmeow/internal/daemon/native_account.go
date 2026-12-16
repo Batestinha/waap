@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ type nativeAccountRequest struct {
 	Mode        string   `json:"mode"`
 	Contacts    []string `json:"contacts"`
 	Contact     string   `json:"contact"`
+	Picture     string   `json:"picture"`
 }
 
 func (s *Server) handleNativeAccount(w http.ResponseWriter, r *http.Request) {
@@ -130,6 +132,24 @@ func (s *Server) nativeAccount(ctx context.Context, client *whatsmeow.Client, op
 		return nil, client.SetStatusMessage(ctx, types.SetStatusInput{Text: &op.Text, Emoji: &types.SetStatusEmoji{Content: op.Emoji}, Duration: jsontime.SInt(op.Seconds)})
 	case "about.clear":
 		return nil, client.SetStatusMessage(ctx, types.SetStatusInput{})
+	case "profile.picture.set", "profile.picture.clear":
+		if client.Store == nil || client.Store.ID == nil {
+			return nil, fmt.Errorf("account identity unavailable")
+		}
+		var photo []byte
+		if op.Kind == "profile.picture.set" {
+			data, err := base64.StdEncoding.Strict().DecodeString(op.Picture)
+			if err != nil || len(data) == 0 || len(data) > 375_000 {
+				return nil, fmt.Errorf("invalid profile picture")
+			}
+			photo, err = squareGroupJPEG(data, 640)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// In the profile picture protocol an empty target means this companion's own account.
+		_, err := client.SetGroupPhoto(ctx, types.EmptyJID, photo)
+		return nil, err
 	case "about.read", "username.read":
 		if client.Store == nil || client.Store.ID == nil {
 			return nil, fmt.Errorf("account identity unavailable")
