@@ -350,7 +350,6 @@ function platformSettingsModule(): OperatorConsoleModule {
         ...(request.params as Record<string, unknown>),
         ...(request.query as Record<string, unknown>)
       }));
-      server.delete('/api/v1/chat/archive', async (request) => deps.operations.deleteChatArchive(request.query as Record<string, unknown>));
       server.get('/api/v1/chat/archive-export', async (request, reply) => {
         const document = await deps.operations.chatArchiveExport(request.query as Record<string, string | undefined>);
         reply.header('Content-Disposition', `${document.disposition}; filename="${document.filename}"`);

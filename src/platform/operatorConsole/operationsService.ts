@@ -203,26 +203,6 @@ const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().
 const requiredRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1));
 const optionalBooleanQueryParam = z.preprocess(booleanQueryValue, z.boolean().optional());
 
-/**
- * The history fetch from a console-view form (Core API 0.3.50): a plain date for `since` is that day's start and for
- * `until` the next day's start (the chosen day included), in UTC; empty fields are left out. Datetimes pass unchanged.
- */
-export function replayDateBody(body: unknown): unknown {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
-  const next: Record<string, unknown> = { ...(body as Record<string, unknown>) };
-  for (const key of ['since', 'until'] as const) {
-    const value = next[key];
-    if (value === '' || value === null) delete next[key];
-    else if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      const day = new Date(`${value}T00:00:00.000Z`);
-      if (key === 'until') day.setUTCDate(day.getUTCDate() + 1);
-      next[key] = day.toISOString();
-    }
-  }
-  if (next.limit === '' || next.limit === null) delete next.limit;
-  return next;
-}
-
 const actionEnvelopeSchema = z.object({
   confirm: z.boolean().optional(),
   envFile: z.string().trim().min(1).optional(),
@@ -2079,16 +2059,13 @@ export class OperatorConsoleOperationsService {
       throw httpError(501, `Operator-console action ${actionId} requires the bot runtime bridge.`);
     }
 
-    const actionBody = actionId === 'chatArchive.replayNow'
-      ? replayDateBody(operatorActionBodyWithDefaults(action, body ?? {}))
-      : operatorActionBodyWithDefaults(action, body ?? {});
+    const actionBody = operatorActionBodyWithDefaults(action, body ?? {});
     const envelope = actionEnvelopeSchema.parse(actionBody);
     if (action.dangerous && envelope.confirm !== true) {
       throw httpError(409, `Operator-console action ${actionId} requires confirm=true.`);
     }
 
-    const runtimeBody = actionId === 'chatArchive.replayNow' ||
-      actionId === 'whatsapp.transport.pairing.request' ||
+    const runtimeBody = actionId === 'whatsapp.transport.pairing.request' ||
       actionId === 'whatsapp.transport.qr.start' ||
       actionId === 'whatsapp.transport.unpair' ||
       actionId === 'whatsapp.account.displayName.set' ||

@@ -56,6 +56,7 @@ export function archiveExportUrl(input: ArchiveExportUrlInput): string {
     maxMessages: String(input.maxMessages),
     overflowStrategy: input.overflowStrategy
   });
+  if (!input.chatId.endsWith('@g.us')) params.set('perspective', 'account');
   if (input.disposition) params.set('disposition', input.disposition);
   setOptionalParam(params, 'since', input.since);
   setOptionalParam(params, 'until', input.until);

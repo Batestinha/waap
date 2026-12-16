@@ -4187,18 +4187,6 @@ button.conversation-preview-message {
 .profile-reply-preview { display: grid; gap: 5px; min-width: 0; text-align: start; }
 .profile-reply-preview > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--m-text-soft); font-size: 13px; font-weight: 400; }
 
-.archive-management-options { min-width: 0; padding: 8px 12px; }
-.archive-management-options > summary { cursor: pointer; color: var(--m-text-soft); }
-.archive-management-options[open] > summary { margin-bottom: 10px; }
-.archive-management-options [data-ui="range-picker"] { max-width: 100%; }
-@media (max-width: 760px) {
-  .archive-management-options [data-ui="range-picker"] { display: grid; width: 100%; }
-  .archive-management-options [data-ui="range-picker"] input { min-width: 0; width: 100%; }
-  .archive-management-options [data-ui="range-picker"] > span { display: none; }
-}
-.archive-management-item { min-width: 0; background: var(--m-surface-2); border-radius: var(--m-r-12); }
-.archive-management-item .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
-
 /* Keep the window toolbar inside its own pane and let long navigation lists scroll independently. */
 .operator-frame { display: contents; }
 .operator-sidebar {
