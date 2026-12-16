@@ -1,9 +1,6 @@
 import type { AppConfig } from '../../config/runtimeConfig';
 import { parseCanonicalHttpsIssuer } from '../../identity/clientCredentialsTokenProvider';
 
-export const TOPOMARE_REGISTRATION_LINK_PATH =
-  '/v1/internal/topomare-registration/federated-link';
-
 export interface TopomareRegistrationLinkOidcConfig {
   issuer: string;
   audience: string;

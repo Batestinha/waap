@@ -4,6 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import {
   PrismaTopomareMfaWhatsappReceiptStore,
+  TopomareMfaWhatsappReplayConflictError,
   TopomareMfaWhatsappFingerprintNamespaceError,
   TopomareMfaWhatsappRateLimitError
 } from '../src/platform/integrations/topomareMfaWhatsapp/receiptStore';
@@ -25,6 +26,18 @@ describe('Prisma Topomare MFA WhatsApp receipt lifecycle', () => {
       expect.objectContaining({ dimension: 'ACCOUNT', count: 1 }),
       expect.objectContaining({ dimension: 'RECIPIENT', count: 1 })
     ]));
+  });
+
+  it('does not re-admit a claimed challenge on standby or account replacement', async () => {
+    const db = transactionalPrisma();
+    const store = new PrismaTopomareMfaWhatsappReceiptStore(db.client, () => NOW);
+    await store.claim(claimInput());
+    const standby = { ...claimInput(), whatsAppAccountId: 'standby' };
+    await expect(store.claim(standby)).resolves.toEqual({ status: 'IN_PROGRESS' });
+    await expect(store.claim({ ...standby, payloadHmac: '9'.repeat(64) }))
+      .rejects.toThrow(TopomareMfaWhatsappReplayConflictError);
+    expect(db.state.receipts).toHaveLength(1);
+    expect(db.state.rates).toHaveLength(2);
   });
 
   it('rolls back receipt and both rate dimensions when atomic admission exceeds a limit', async () => {
@@ -208,15 +221,15 @@ function transactionalPrisma() {
       findFirst: async ({ where }: { where: Record<string, unknown> }) => (
         target.receipts.find((row) => namespaceMismatch(row, where)) ?? null
       ),
-      findUnique: async ({ where }: { where: { whatsAppAccountId_purpose_challengeHmac: {
-        whatsAppAccountId: string; purpose: string; challengeHmac: string;
+      findUnique: async ({ where }: { where: { fingerprintKeyNamespace_purpose_challengeHmac: {
+        fingerprintKeyNamespace: string; purpose: string; challengeHmac: string;
       } } }) => {
-        const key = where.whatsAppAccountId_purpose_challengeHmac;
-        return target.receipts.find((row) => row.whatsAppAccountId === key.whatsAppAccountId
+        const key = where.fingerprintKeyNamespace_purpose_challengeHmac;
+        return target.receipts.find((row) => row.fingerprintKeyNamespace === key.fingerprintKeyNamespace
           && row.purpose === key.purpose && row.challengeHmac === key.challengeHmac) ?? null;
       },
       create: async ({ data }: { data: Omit<ReceiptRow, 'id' | 'providerReceiptHmac' | 'providerAcceptedAt' | 'failureCode' | 'sentAt'> }) => {
-        if (target.receipts.some((row) => row.whatsAppAccountId === data.whatsAppAccountId
+        if (target.receipts.some((row) => row.fingerprintKeyNamespace === data.fingerprintKeyNamespace
           && row.purpose === data.purpose && row.challengeHmac === data.challengeHmac)) {
           throw new Error('simulated unique receipt violation');
         }
@@ -296,7 +309,7 @@ function namespaceMismatch(
   where: Record<string, unknown>
 ): boolean {
   const not = where.NOT as { fingerprintKeyNamespace: string; fingerprintKeyId: string };
-  return row.whatsAppAccountId === where.whatsAppAccountId
+  return (where.OR as Record<string, unknown>[]).some(part => row.whatsAppAccountId === part.whatsAppAccountId || row.fingerprintKeyNamespace === part.fingerprintKeyNamespace)
     && (row.fingerprintKeyNamespace !== not.fingerprintKeyNamespace
       || row.fingerprintKeyId !== not.fingerprintKeyId);
 }

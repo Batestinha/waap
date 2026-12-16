@@ -46,6 +46,7 @@ export interface PluginRuntimeSource {
 }
 
 export interface LoadedPluginRecord extends PluginRuntimeSource {
+  verifiedDigest?: string | undefined;
   /** The package's name (wa-plugin.json): packaged plugins may leave it out of their code manifest. */
   packageName?: string | undefined;
 }
@@ -184,6 +185,7 @@ export class PluginRuntimeLoader {
     return {
       plugin,
       packageDir: installation.installedPath,
+      verifiedDigest: installation.installedPath.split('/').includes('.artifacts') ? installation.checksumSha256 ?? undefined : undefined,
       packageName: packageManifest.name
     };
   }

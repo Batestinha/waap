@@ -2054,6 +2054,7 @@ model TopomareMfaWhatsappReceipt {
   account                 WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Restrict)
 
   @@unique([whatsAppAccountId, purpose, challengeHmac], map: "TopomareMfaReceipt_account_purpose_challenge_key")
+  @@unique([fingerprintKeyNamespace, purpose, challengeHmac], map: "SensitiveDelivery_namespace_purpose_challenge_key")
   @@index([whatsAppAccountId, fingerprintKeyId])
   @@index([state, claimExpiresAt])
   @@index([sentAt])
