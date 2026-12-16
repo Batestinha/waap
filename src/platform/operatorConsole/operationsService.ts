@@ -269,6 +269,7 @@ const chatArchiveMessagesInputSchema = z.object({
 );
 const chatArchiveViewInputSchema = z.object({
   perspective: z.literal('account').optional(),
+  viewerBindingId: requiredRuntimeBindingIdSchema.optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam,
   query: optionalArchiveQueryParam,
@@ -394,6 +395,8 @@ const actionSchemas = {
   crewChats: z.object({ directory: z.boolean().optional(), savedBy: z.string().max(200).optional(), inboundTo: z.string().max(200).optional(),
     profileId: z.string().max(200).optional(), profileSource: z.enum(['direct', 'inherited']).optional(), crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(), peopleLimit: z.coerce.number().int().min(1).max(1000).optional() }),
   unitDetail: z.object({ crewId: z.string().trim().min(1), unitId: z.string().trim().min(1) }),
+  crewInboxAvatars: z.object({ crewId: z.string().trim().min(1).max(200),
+    chatIds: z.array(z.string().trim().min(1).max(200)).min(1).max(80) }).strict(),
   crewInbox: z.object({ crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(),
     filter: z.enum(['all', 'people', 'community', 'standalone']).optional(), sort: z.enum(['recent', 'az', 'za', 'messages', 'size', 'oldest']).optional(),
     fixtures: z.enum(['production', 'fixture', 'both']).optional(), when: z.enum(['current', 'former', 'both']).optional(),
@@ -2183,6 +2186,8 @@ export class OperatorConsoleOperationsService {
         return crewChats(this.db, actionSchemas.crewChats.parse(body));
       case 'crew.inbox':
         return this.crewInbox(actionSchemas.crewInbox.parse(body));
+      case 'crew.inbox.avatars':
+        return this.crewInboxAvatars(actionSchemas.crewInboxAvatars.parse(body));
       case 'chat.serving':
         return chatServing(this.db, actionSchemas.chatServing.parse(body));
       case 'unit.detail':
@@ -3284,7 +3289,7 @@ export class OperatorConsoleOperationsService {
     const previews = await archive.latestMessagePreviews({ ...dates, chatIds: page.map(item => item.id), includeExpired: false });
     const byChat = new Map(previews.map(preview => [preview.chatId, preview]));
     const avatarIds = [...new Set(page.flatMap(item => [item.id, chats.find(chat => chat.chatId === item.id)?.communityChatId ?? ''].filter(Boolean)))];
-    const avatars = await archive.conversationAvatarDataUrls(avatarIds);
+    const avatars = await archive.conversationAvatarDataUrls(avatarIds, true);
     const enriched = page.map(item => {
       const preview = byChat.get(item.id);
       const avatarDataUrl = avatars.get(item.id);
@@ -3297,6 +3302,13 @@ export class OperatorConsoleOperationsService {
     });
     return { schemaVersion: 1, items: enriched, ...(parsed.includeGroupSummaries ? { groupSummaries: groups } : {}), pageInfo: { hasNextPage,
       nextCursor: hasNextPage && last ? Buffer.from(JSON.stringify({ hash: fingerprint, id: last.id, t: last.lastMessageAt ?? '' })).toString('base64url') : null } };
+  }
+
+  private async crewInboxAvatars(input: z.infer<typeof actionSchemas.crewInboxAvatars>) {
+    const crew = (await readCrews(this.db)).crews.find(candidate => candidate.id === input.crewId);
+    const context = await this.runtimeContextFromBody({ runtimeBindingId: crew?.employerBindingId ?? input.crewId });
+    const photos = await this.chatArchiveForRuntime(context).conversationAvatarDataUrls(input.chatIds);
+    return [...new Set(input.chatIds)].map(id => ({ id, avatarDataUrl: photos.get(id) }));
   }
 
   /** `crew.inbox`: the crew's list, its archive read from the employer's crew perspective (gaps filled from members). */
@@ -3317,7 +3329,7 @@ export class OperatorConsoleOperationsService {
       },
       previews: async chatIds => new Map((await service.latestMessagePreviews({ chatIds, includeExpired: false }))
         .map(({ searchDocumentId: _id, chatId, ...preview }) => [chatId, preview as never])),
-      avatars: chatIds => service.conversationAvatarDataUrls(chatIds)
+      avatars: chatIds => service.conversationAvatarDataUrls(chatIds, true)
     };
     return crewInbox(this.db, input, { archive, relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
       (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: employer },
@@ -3327,6 +3339,13 @@ export class OperatorConsoleOperationsService {
   async chatArchiveView(input: unknown = {}) {
     const parsed = chatArchiveViewInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
+    const viewerBindingId = parsed.viewerBindingId ?? context.runtimeBindingId;
+    if (viewerBindingId !== context.runtimeBindingId) {
+      const crew = (await readCrews(this.db)).crews.find(candidate => candidate.employerBindingId === context.runtimeBindingId);
+      if (!crew?.workers.some(worker => worker.bindingId === viewerBindingId)) {
+        throw httpError(400, 'Choose a viewer from the archive’s crew.');
+      }
+    }
     const archive = this.chatArchiveForRuntime(context, conversationPerspective(parsed));
     const { locale } = parsed;
     const criteria = { chatId: parsed.chatId, query: parsed.query,
@@ -3360,12 +3379,12 @@ export class OperatorConsoleOperationsService {
     const avatarDataUrls = await archive.avatarDataUrlsForMessages(renderedDetails, {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
     });
-    const embeddedOwnMessageIds = await archiveOwnedMessages(this.db, [context.runtimeBindingId], renderedDetails);
+    const embeddedOwnMessageIds = await archiveOwnedMessages(this.db, viewerBindingId, renderedDetails);
     const document = await exporter.exportAuthorizedMessages({
       avatarDataUrls, embeddedOwnMessageIds,
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
-      operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:detail.fromMe,senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),
+      operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:embeddedOwnMessageIds.has(detail.searchDocumentId),senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
       mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, offerStickerSend: false, generatedAt: new Date(page.pageInfo.asOf),
       ...(parsed.includeTimelineEvents && criteria.since ? {

@@ -22,6 +22,7 @@ const page = { pageSize: z.number().int().min(1).max(100).optional(), cursor: z.
 export const chatArchiveWebRequestSchema = z.discriminatedUnion('op', [
   z.object({ ...base, op: z.literal('catalog') }).strict(),
   z.object({ ...selected, op: z.literal('chats'), chatId: chatArchiveWebIdSchema.optional(), ...filters, ...page, status: z.enum(['all', 'active', 'retired']).optional() }).strict(),
+  z.object({ ...selected, op: z.literal('avatars'), chatIds: z.array(chatArchiveWebIdSchema).min(1).max(80) }).strict(),
   z.object({ ...selected, op: z.literal('messages'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering }).strict(),
   z.object({ ...selected, op: z.literal('view'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering, ...presentation, includeMediaTotal: z.literal(true).optional(), includeTimelineEvents: z.literal(true).optional() }).strict(),
   z.object({ ...selected, op: z.literal('media-view'), chatId: chatArchiveWebIdSchema, ...filters, ...page, ...ordering, ...presentation }).strict(),
@@ -136,6 +137,14 @@ export const chatArchiveWebChatSchema = z.object({
 }).strict();
 export const chatArchiveWebCatalogSchema = z.object({ schemaVersion: z.literal(1), scopes: z.array(z.object({ id: chatArchiveWebIdSchema, name: z.string() }).strict()), personal: z.object({ available: z.boolean() }).strict() }).strict();
 export const chatArchiveWebChatsSchema = z.object({ schemaVersion: z.literal(1), items: z.array(chatArchiveWebChatSchema), pageInfo }).strict();
+export const chatArchiveWebAvatarsSchema = z.object({
+  schemaVersion: z.literal(1),
+  avatars: z.array(z.object({
+    id: chatArchiveWebIdSchema,
+    avatarDataUrl: chatArchiveWebChatSchema.shape.avatarDataUrl,
+    communityAvatarDataUrl: chatArchiveWebChatSchema.shape.avatarDataUrl
+  }).strict()).max(80)
+}).strict();
 export const chatArchiveWebActivitySchema = z.object({
   at: date,
   key: z.string().min(1).max(200)
@@ -173,4 +182,4 @@ export const chatArchiveWebErrorSchema = z.object({ error: z.object({ code: z.st
 export type ChatArchiveWebMessage = z.infer<typeof chatArchiveWebMessageSchema>;
 export type ChatArchiveWebChat = z.infer<typeof chatArchiveWebChatSchema>;
 export type ChatArchiveWebCatalog = z.infer<typeof chatArchiveWebCatalogSchema>;
-export type ChatArchiveWebJsonResponse = ChatArchiveWebCatalog | z.infer<typeof chatArchiveWebChatsSchema> | z.infer<typeof chatArchiveWebMessagesSchema> | z.infer<typeof chatArchiveWebViewSchema> | z.infer<typeof chatArchiveWebMediaViewSchema> | z.infer<typeof chatArchiveWebMessageResponseSchema> | z.infer<typeof chatArchiveWebSendStickerResponseSchema> | z.infer<typeof chatArchiveWebLocationSchema> | z.infer<typeof chatArchiveWebPageLocationSchema>;
+export type ChatArchiveWebJsonResponse = ChatArchiveWebCatalog | z.infer<typeof chatArchiveWebAvatarsSchema> | z.infer<typeof chatArchiveWebChatsSchema> | z.infer<typeof chatArchiveWebMessagesSchema> | z.infer<typeof chatArchiveWebViewSchema> | z.infer<typeof chatArchiveWebMediaViewSchema> | z.infer<typeof chatArchiveWebMessageResponseSchema> | z.infer<typeof chatArchiveWebSendStickerResponseSchema> | z.infer<typeof chatArchiveWebLocationSchema> | z.infer<typeof chatArchiveWebPageLocationSchema>;

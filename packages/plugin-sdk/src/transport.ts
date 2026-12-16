@@ -1289,6 +1289,11 @@ export interface TransportPairingCode {
   acceptanceReference?: string | undefined;
 }
 
+export type ProfilePictureResult =
+  | ({ status: 'found' } & DownloadedMedia)
+  | { status: 'absent' }
+  | { status: 'unavailable' };
+
 export interface TransportAdapter {
   operateContact?(wid: string, operation: ContactOperation): Promise<unknown>;
   operateChat?(chatId: string, operation: ChatOperation): Promise<unknown>;
@@ -1365,6 +1370,7 @@ export interface TransportAdapter {
     options?: DownloadMediaToFileOptions
   ): Promise<DownloadMediaToFileResult>;
   downloadProfilePicture?(wid: string): Promise<DownloadedMedia | null>;
+  readProfilePicture?(wid: string): Promise<ProfilePictureResult>;
   deleteMessage(messageId: string): Promise<MessageDeletionResult>;
   markMessageRead?(messageId: string, readAt: Date): Promise<void>;
   editMessage?(messageId: string, text: string, options?: SendTextOptions): Promise<void>;

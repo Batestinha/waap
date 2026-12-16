@@ -205,6 +205,16 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'crew.inbox.avatars',
+    title: 'Cached chat avatars',
+    description: 'Read refreshed thumbnails for the open Chats list.',
+    domain: 'accounts',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented'
+  }),
+  action({
     id: 'crew.inbox',
     title: "A crew's Chats list",
     description: "The Chats composer's list: a crew's communities with their groups nested under the root, its standalone groups and every person it knows, with or without messages. Filtered, sorted and paged.",

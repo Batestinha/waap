@@ -326,6 +326,18 @@ function timestampInTranscriptWindow(
     && (!window.until || timestamp < window.until);
 }
 
+export function isArchiveViewerMessage(
+  message: Pick<ChatArchiveSearchResult, 'fromMe' | 'authorIdentity'>,
+  viewerIdentityIds: ReadonlySet<string> | undefined,
+  privateViewerPerspective?: boolean
+): boolean {
+  const authorId = message.authorIdentity?.identityId;
+  if (viewerIdentityIds && authorId) return viewerIdentityIds.has(authorId);
+  // A verified 1:1 archive can identify legacy counterpart rows without a stable sender record.
+  if (privateViewerPerspective) return !message.fromMe;
+  return viewerIdentityIds === undefined && message.fromMe;
+}
+
 function transcriptMessage(
   message: ChatArchiveSearchResult,
   avatarDataUrls: Map<string, string> | undefined,
@@ -335,12 +347,9 @@ function transcriptMessage(
 ): ChatArchiveTranscriptMessage {
   const hidePollVoters = message.payload?.kind === 'poll' && message.payload.poll.hideParticipantName;
   const archiveDisposition = classifyChatArchiveRow(message).disposition;
-  const outgoing = embeddedOwnMessageIds ? embeddedOwnMessageIds.has(message.searchDocumentId) : privateViewerPerspective
-    ? !message.fromMe
-    : viewerIdentityIds === undefined
-      ? message.fromMe
-      : Boolean(message.authorIdentity?.identityId
-        && viewerIdentityIds.has(message.authorIdentity.identityId));
+  const outgoing = embeddedOwnMessageIds
+    ? embeddedOwnMessageIds.has(message.searchDocumentId)
+    : isArchiveViewerMessage(message, viewerIdentityIds, privateViewerPerspective);
   return {
     id: message.waMsgId,
     timestamp: message.timestamp,

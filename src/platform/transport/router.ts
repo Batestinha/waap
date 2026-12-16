@@ -51,6 +51,7 @@ const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'prepareChatHistoryForArchive',
   'getChatMessages',
   'downloadProfilePicture',
+  'readProfilePicture',
   'isKnownContact',
   'saveContactToAddressBook'
 ]);

@@ -973,7 +973,7 @@ describe('ChatArchiveExportService', () => {
     expect(botEntry).toContain('bot-owned');
   });
 
-  it('aligns the human on the right in a private bot conversation regardless of identity matching', async () => {
+  it('aligns a verified private viewer on the right when a legacy counterpart row has no sender identity', async () => {
     const service = new ChatArchiveExportService({} as never, {} as never);
     const html = (await service.exportAuthorizedMessages({
       chatId: 'private-chat',
@@ -981,7 +981,7 @@ describe('ChatArchiveExportService', () => {
       format: 'html',
       presentation: 'embedded',
       deferredMedia: true,
-      viewerIdentityIds: ['identity-bot'],
+      viewerIdentityIds: ['identity-human'],
       privateViewerPerspective: true,
       messages: [
         message('human-message', {

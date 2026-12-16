@@ -18,8 +18,7 @@
 .account-menu { display: flex; flex-direction: column; gap: 12px; min-width: 260px; max-width: 320px; }
 .account-menu-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .account-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--m-text); font-weight: 600; }
-.account-menu-avatar { flex: 0 0 auto; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
-  background: var(--m-accent-soft); color: var(--m-on-accent-soft); font-size: 13px; font-weight: 600; }
+.account-menu-desktop { display: inline-flex; gap: 8px; align-items: center; max-width: 15rem; }
 .account-menu-section { display: flex; flex-direction: column; gap: 6px; }
 .account-menu-heading { color: var(--m-text-soft); font-size: 12px; font-weight: 600; }
 .account-menu-items { display: flex; flex-direction: column; }

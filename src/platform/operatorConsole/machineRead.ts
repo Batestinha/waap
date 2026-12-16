@@ -4,6 +4,7 @@ const MACHINE_PAGE_PATHS = new Set(['/bot/access', '/plugins/waaps']);
 const MACHINE_API_PATHS = new Set([
   '/api/v1/operator-console/session',
   '/api/v1/operator-console/appearance',
+  '/api/v1/operator-console/account-profile',
   '/api/v1/operator-console/manifest',
   '/api/v1/runtime-context',
   '/api/v1/permissions',

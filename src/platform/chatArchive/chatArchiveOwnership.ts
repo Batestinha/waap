@@ -1,11 +1,10 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { crewRoleOf, readCrews } from '../governance/crews/crewRegistry';
 import { normalizeDeviceWid, readRuntimeAccountIdentityMatcher } from '../identity/identityAddressService';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey, whatsAppMessageIdLookup } from '../transport/messageIds';
 import type { ChatArchiveSearchResult } from './chatArchiveService';
 import { archiveMessageKey } from './chatArchiveMessageKey';
 
-type OwnershipDb = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'waMessage'>;
+type OwnershipDb = Pick<PrismaClient, 'runtimeBinding' | 'waMessage'>;
 
 function observedAddress(value: string | null | undefined): string {
   return normalizeDeviceWid(value ?? '').toLowerCase();
@@ -24,21 +23,11 @@ function authorAddresses(message: ChatArchiveSearchResult): string[] {
 /** Classify the authorized page before projecting away account and author identifiers. */
 export async function archiveOwnedMessages(
   db: OwnershipDb,
-  archiveBindings: readonly string[],
+  bindingId: string,
   messages: readonly ChatArchiveSearchResult[],
 ): Promise<ReadonlySet<string>> {
   if (messages.length === 0) return new Set();
-  const registry = await readCrews(db);
-  const ownBindings = new Set(archiveBindings);
-  for (const binding of archiveBindings) {
-    const crew = crewRoleOf(registry, binding)?.crew;
-    if (crew) {
-      ownBindings.add(crew.employerBindingId);
-      for (const worker of crew.workers) ownBindings.add(worker.bindingId);
-    }
-  }
-  const bindings = [...ownBindings];
-  const matchesAccount = await readRuntimeAccountIdentityMatcher(db, bindings);
+  const matchesAccount = await readRuntimeAccountIdentityMatcher(db, [bindingId]);
   const owned = new Set<string>();
   const unresolved = [];
   for (const message of messages) {
@@ -51,8 +40,7 @@ export async function archiveOwnedMessages(
   }
   if (!unresolved.length) return owned;
 
-  // The reader's copy may say fromMe=false for a crew mate's message.
-  // Look for its stanza in that chat as recorded by any crew sender.
+  // Use the selected bot’s sent copy when the serving account archived the received copy.
   const recordedIds = new Set(unresolved.filter(({ message }) => message.fromMe).map(({ message }) => message.waMessageId));
   const stanzaKey = (chatId: string, stanza: string) => JSON.stringify([chatId, stanza]);
   const requestedStanzas = new Set<string>();
@@ -74,7 +62,7 @@ export async function archiveOwnedMessages(
     }
   }
   const rows = await db.waMessage.findMany({
-    where: { runtimeBindingId: { in: bindings }, fromMe: true, OR: lookups },
+    where: { runtimeBindingId: bindingId, fromMe: true, OR: lookups },
     select: { id: true, chatId: true, waMsgId: true, authorWid: true },
   });
   const confirmedIds = new Set<string>();

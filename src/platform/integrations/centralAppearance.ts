@@ -30,18 +30,41 @@ export type AppearanceOptions = {
   fetch?: typeof fetch | undefined;
 };
 
-export async function forwardAppearance(
-  options: AppearanceOptions, principal: OperatorConsolePrincipal, request: FastifyRequest,
-  profile?: 'phone' | 'desktop', patch?: unknown
-): Promise<unknown> {
+function centralOperatorRequest(options: AppearanceOptions, principal: OperatorConsolePrincipal, request: FastifyRequest) {
   const { centralSessionUrl, proxyToken } = options;
   if (!centralSessionUrl || !proxyToken || principal.topomareUserId !== principal.operatorId) throw appearanceUnavailable();
   const session = appearanceTokenSchema.safeParse(readCookie(request.headers.cookie, TOPOMARE_SESSION_COOKIE));
   if (!session.success) throw appearanceUnavailable();
   const target = new URL(centralSessionUrl);
-  target.pathname = profile ? `/v1/auth/appearance/${profile}` : '/v1/auth/appearance';
   const headers = new Headers({ host: new URL(principal.origin).host, accept: 'application/json',
     [APPEARANCE_PROXY_HEADER]: proxyToken, cookie: `${TOPOMARE_SESSION_COOKIE}=${session.data}` });
+  return { target, headers };
+}
+
+export async function readCentralOperatorProfile(options: AppearanceOptions, principal: OperatorConsolePrincipal,
+  request: FastifyRequest): Promise<{ displayName: string; avatarDataUrl?: string | undefined }> {
+  const fallback = { displayName: principal.displayName };
+  if (!usesCentralAppearance(principal.provider)) return fallback;
+  try {
+    const { target, headers } = centralOperatorRequest(options, principal, request);
+    target.pathname = '/v1/auth/operator-profile';
+    const response = await (options.fetch ?? centralFetch)(target, { method: 'GET', headers, signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) return fallback;
+    return z.object({
+      displayName: z.string().trim().min(1).max(240),
+      avatarDataUrl: z.string().max(349_600).regex(/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/u).optional()
+    }).strict().parse(await response.json());
+  } catch {
+    return fallback;
+  }
+}
+
+export async function forwardAppearance(
+  options: AppearanceOptions, principal: OperatorConsolePrincipal, request: FastifyRequest,
+  profile?: 'phone' | 'desktop', patch?: unknown
+): Promise<unknown> {
+  const { target, headers } = centralOperatorRequest(options, principal, request);
+  target.pathname = profile ? `/v1/auth/appearance/${profile}` : '/v1/auth/appearance';
   if (profile) {
     const csrf = appearanceTokenSchema.safeParse(readCookie(request.headers.cookie, TOPOMARE_CSRF_COOKIE));
     const header = request.headers[TOPOMARE_CSRF_HEADER];

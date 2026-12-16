@@ -45,6 +45,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'sendDocument',
   'downloadMedia',
   'downloadProfilePicture',
+  'readProfilePicture',
   'deleteMessage',
   'markMessageRead',
   'editMessage',

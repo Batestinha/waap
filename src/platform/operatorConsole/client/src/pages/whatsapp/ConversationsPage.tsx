@@ -7,7 +7,7 @@ import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilter
 import { resolveChatSender } from './chatSender';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
-import { ConversationAvatar, ConversationSplitPane, useConversationSplit } from "@topomare/archive-ui";
+import { ConversationAvatar, ConversationSplitPane, useChatAvatarRefresh, useConversationSplit, type ChatAvatarUpdate } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, SkinLabel, Space, Typography } from '@m3/ui';
@@ -121,8 +121,32 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [earlier, setEarlier] = useState<InboxItem[]>([]);
   useEffect(() => { setCursor(''); setEarlier([]); }, [listKey]);
   const page = useDirectoryRead<CrewInbox>('crew.inbox', listInput && { ...listInput, ...(cursor ? { cursor } : {}) }, props.refreshKey, props.onAuthLost);
-  const inbox = page.data ? { ...page.data, items: [...earlier, ...page.data.items] } : null;
-  const loaded = useMemo(() => inboxChats(inbox?.items ?? []), [inbox]);
+  const inboxItems = useMemo(() => page.data ? [...earlier, ...page.data.items] : [], [earlier, page.data]);
+  const [refreshedAvatars, setRefreshedAvatars] = useState<{ listKey: string; photos: Map<string, ChatAvatarUpdate> }>();
+  useChatAvatarRefresh(crewId, inboxChats(inboxItems).map(item => item.chat.id), crewId ? async (chatIds, signal) => {
+    const response = await api<ChatAvatarUpdate[]>('/api/v1/operator-console/actions/crew.inbox.avatars', {
+      method: 'POST', bodyJson: { crewId, chatIds }, signal
+    });
+    return response;
+  } : undefined, avatars => setRefreshedAvatars(previous => {
+    const photos = new Map(previous?.listKey === listKey ? previous.photos : undefined);
+    for (const avatar of avatars) photos.set(avatar.id, avatar);
+    return { listKey, photos };
+  }));
+  const items = useMemo(() => {
+    if (refreshedAvatars?.listKey !== listKey) return inboxItems;
+    const apply = (chat: InboxChat) => {
+      const avatar = refreshedAvatars.photos.get(chat.id);
+      if (!avatar || avatar.avatarDataUrl === chat.avatarDataUrl) return chat;
+      return { ...chat, avatarDataUrl: avatar.avatarDataUrl };
+    };
+    return inboxItems.map(item => item.type === 'chat' ? { ...item, chat: apply(item.chat) } : {
+      ...item, community: { ...item.community, root: apply(item.community.root), children: item.community.children.map(apply),
+        former: item.community.former.map(group => ({ ...group, chats: group.chats.map(apply) })) }
+    });
+  }, [inboxItems, listKey, refreshedAvatars]);
+  const inbox = page.data ? { ...page.data, items } : null;
+  const loaded = useMemo(() => inboxChats(items), [items]);
   const inList = loaded.find(row => row.chat.id === chatId || row.chat.aliases?.includes(chatId));
   // A chat or community named in the URL but not on the loaded pages (or filtered out) is read on its own.
   const focus = useDirectoryRead<CrewInbox>('crew.inbox', crewId && ((chatId && !inList && page.data) || unitId)
@@ -218,7 +242,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   const location = useLocation();
   const [exportKey, setExportKey] = useState('');
   const historyReader = chatId.endsWith('@g.us') ? employer : reader;
-  const conversationKey = JSON.stringify([crewId, historyReader, chatId]);
+  const viewerBindingId = chatId.endsWith('@g.us') ? sendAs || historyReader : historyReader;
+  const conversationKey = JSON.stringify([crewId, historyReader, viewerBindingId, chatId]);
   // Plugin surfaces follow the profile of the bot that sends here (R2).
   const surfaceBot = sendAs || reader;
   const surfaces = useOptionalPageData<ChatSurfaces>(surfaceBot && selected && !selected.former
@@ -382,7 +407,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
                 <Button size="small" className="history-toggle" aria-expanded={historyOpen}
                   onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{historyReader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: historyReader }}
-                key={`${conversationKey}:${reader}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
+                key={`${conversationKey}:${reader}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} viewerBindingId={viewerBindingId} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former

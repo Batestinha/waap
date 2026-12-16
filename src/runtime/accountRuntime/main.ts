@@ -1671,6 +1671,11 @@ async function main(): Promise<void> {
       return transport.getGroupMembershipRequests(groupWid);
     },
     getUserProfileNames: (wids) => transport.getUserProfileNames(wids),
+    getIdentityProfilePicture: async (identityId) => {
+      if (!transport.readProfilePicture) return { status: 'unavailable' };
+      const address = await identityAddresses.resolveStableIdentityById(identityId, 'whatsmeow');
+      return transport.readProfilePicture(address.deliveryChatId);
+    },
     getAuthoritativeGroupParticipantSnapshot: (groupWid) => {
       if (!transport.getGroupParticipantSnapshot) {
         throw new Error('Authoritative whatsmeow group participant snapshots are unavailable.');
@@ -1833,6 +1838,16 @@ async function main(): Promise<void> {
   let assistantWorker: Awaited<ReturnType<typeof createBotJobWorker>> | undefined;
   let outboxWorker: Awaited<ReturnType<typeof createOutboxDeliveryWorker>> | undefined;
   let runtimeDraining = false;
+  let refreshingConversationAvatars = false;
+  const canRefreshConversationAvatars = () => !runtimeDraining && runtimeStatus.whatsappReady;
+  const conversationAvatarTimer = setInterval(() => {
+    const read = runtimeTransport.readProfilePicture?.bind(runtimeTransport);
+    if (!read || refreshingConversationAvatars || !canRefreshConversationAvatars()) return;
+    refreshingConversationAvatars = true;
+    void chatArchive.refreshRequestedAvatars(read, canRefreshConversationAvatars)
+      .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Conversation avatar refresh deferred'))
+      .finally(() => { refreshingConversationAvatars = false; });
+  }, 30_000).unref();
   let presentationTimer: ReturnType<typeof setInterval> | undefined;
   let presentationInFlight = false;
   const syncPresentation = () => {
@@ -3954,6 +3969,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     runtimeDraining = true;
+    clearInterval(conversationAvatarTimer);
     if (presentationTimer) clearInterval(presentationTimer);
     void (async () => {
       let drainAcknowledged = false;

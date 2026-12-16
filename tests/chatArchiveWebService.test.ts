@@ -236,49 +236,29 @@ describe('archive web service authorization', () => {
     expect(archive.avatarDataUrlsForMessages).not.toHaveBeenCalled();
   });
 
-  it('classifies archive and crew senders before removing their private addresses from the embedded response', async () => {
+  it('renders embedded conversations from the signed-in member’s stable identity and strips raw WhatsApp addresses', async () => {
     const { db, archive, exporter, service } = harness();
     const timestamp = new Date('2026-08-03T00:00:00Z');
-    const ids = ['employer', 'worker', 'employer-lid', 'employer-lid-followup', 'same-name', 'older-own', 'earlier-foreign'];
-    db.waMessageSearchDocument.count.mockResolvedValue(ids.length);
+    const ids = ['viewer', 'same-name', 'bot'];
     db.waMessageSearchDocument.findMany.mockResolvedValue(ids.map(id => ({ id, timestamp, paginationTimestamp: timestamp })) as never);
-    db.botSetting.findUnique.mockResolvedValue({ valueJson: { crews: [{ id: 'crew', employerBindingId: 'runtime', workers: [{ bindingId: 'worker-binding' }] }] } });
-    db.runtimeBinding.findMany.mockResolvedValue([
-      { account: { identityId: 'employer-identity', wid: '111@c.us', identity: { wid: '111@c.us', aliases: [] } }, whatsAppSession: { wid: '111:4@s.whatsapp.net' } },
-      { account: { identityId: 'worker-identity', wid: '222@c.us', identity: { wid: '222@c.us', aliases: [{ wid: '900@lid' }] } }, whatsAppSession: { wid: '222:3@s.whatsapp.net' } },
-    ]);
-    db.waMessage.findMany.mockResolvedValue([
-      { id: 'row-older-own', chatId: 'retired@g.us', waMsgId: 'raw-older-own', authorWid: null },
-      { id: 'employer-sent-copy', chatId: 'retired@g.us', waMsgId: 'true_retired@g.us_STANZAABC_111@c.us', authorWid: '111@c.us' },
-      { id: 'foreign-copy', chatId: 'foreign@g.us', waMsgId: 'true_foreign@g.us_raw-same-name', authorWid: null },
-    ]);
     archive.getMessageDetail.mockImplementation(async ({ searchDocumentId }) => ({
       searchDocumentId, waMessageId: 'row-' + searchDocumentId, waMsgId: 'raw-' + searchDocumentId,
       chatId: 'retired@g.us', timestamp, messageType: 'text', bodyText: 'Message', hasMedia: false,
-      mentions: [], reactions: [], fromMe: ['older-own', 'earlier-foreign'].includes(searchDocumentId),
-      ...(searchDocumentId === 'worker' ? { authorWid: '900:3@lid' } : {}),
-      ...(searchDocumentId === 'employer-lid' ? { waMsgId: 'false_retired@g.us_STANZAABC_910:2@lid' } : {}),
-      ...(searchDocumentId === 'employer-lid-followup' ? { authorWid: '910:3@lid' } : {}),
-      ...(searchDocumentId === 'older-own' ? {} : {
-        authorIdentity: { identityId: searchDocumentId + '-identity', displayName: 'Alex', wids: [], lids: [], aliases: [] },
-      }),
+      mentions: [], reactions: [], fromMe: searchDocumentId === 'bot', authorWid: '900:3@lid',
+      authorIdentity: { identityId: searchDocumentId === 'viewer' ? 'identity' : searchDocumentId,
+        displayName: 'Alex', wids: ['900@lid'], lids: ['900@lid'], aliases: ['900@lid'] }
     }));
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>history</html>') });
 
     await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', presentation: 'embedded' }));
 
     const rendered = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
-    expect(rendered.embeddedOwnMessageIds).toEqual(new Set(['employer', 'worker', 'employer-lid', 'employer-lid-followup', 'older-own']));
+    expect(rendered.viewerIdentityIds).toEqual(['identity']);
+    expect(rendered.embeddedOwnMessageIds).toBeUndefined();
     expect(rendered.messages).toContainEqual(expect.objectContaining({
-      searchDocumentId: 'older-own', authorIdentity: expect.objectContaining({ identityId: '', displayName: 'Topo & Maré' }),
+      searchDocumentId: 'viewer', authorIdentity: expect.objectContaining({ identityId: 'identity', displayName: 'Alex', wids: [] }),
     }));
     expect(rendered.messages.every((message: { authorWid?: string }) => message.authorWid === undefined)).toBe(true);
-    expect(db.waMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
-      runtimeBindingId: { in: ['runtime', 'worker-binding'] }, fromMe: true,
-      OR: expect.arrayContaining([expect.objectContaining({
-        chatId: 'retired@g.us', waMsgId: { startsWith: 'true_retired@g.us_STANZAABC_' },
-      })]),
-    }) }));
   });
 
   it('revalidates revisions, ignores observation refresh, and rejects real revocation before an unchanged response', async () => {

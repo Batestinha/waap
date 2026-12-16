@@ -53,48 +53,51 @@ func squareGroupJPEG(data []byte, side int) ([]byte, error) {
 }
 
 // Only the authenticated WhatsApp response supplies the preview URL.
-func readProfilePreview(ctx context.Context, client *whatsmeow.Client, jid types.JID) ([]byte, string, int, error) {
+func readProfilePreview(ctx context.Context, client *whatsmeow.Client, jid types.JID) ([]byte, string, bool, int, error) {
 	info, err := client.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: true})
-	if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) || errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) {
-		return nil, "", 0, nil
+	if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) {
+		return nil, "", true, 0, nil
+	}
+	if errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) {
+		return nil, "", false, 0, nil
 	}
 	if err != nil {
-		return nil, "", http.StatusInternalServerError, err
+		return nil, "", false, http.StatusInternalServerError, err
 	}
 	if info == nil || strings.TrimSpace(info.URL) == "" {
-		return nil, "", 0, nil
+		return nil, "", false, 0, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, info.URL, nil)
 	if err != nil {
-		return nil, "", http.StatusInternalServerError, err
+		return nil, "", false, http.StatusInternalServerError, err
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, "", http.StatusBadGateway, err
+		return nil, "", false, http.StatusBadGateway, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, "", 0, nil
+		return nil, "", false, 0, nil
 	}
 	const limit = 2 << 20
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
-		return nil, "", http.StatusBadGateway, err
+		return nil, "", false, http.StatusBadGateway, err
 	}
 	if len(data) == 0 || len(data) > limit {
-		return nil, "", 0, nil
+		return nil, "", false, 0, nil
 	}
 	mime := strings.TrimSpace(strings.Split(res.Header.Get("Content-Type"), ";")[0])
 	if mime == "" {
 		mime = "image/jpeg"
 	}
-	return data, mime, 0, nil
+	return data, mime, false, 0, nil
 }
 
 func groupInviteThumbnail(ctx context.Context, client *whatsmeow.Client, jid types.JID) []byte {
 	previewCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	data, _, _, err := readProfilePreview(previewCtx, client, jid)
+	data, _, _, _, err := readProfilePreview(previewCtx, client, jid)
 	if err != nil || len(data) == 0 {
 		return nil
 	}
