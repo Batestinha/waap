@@ -41,6 +41,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Make the pinned pre-adoption tests available to a shallow checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: f80ebd38b061430ecf4e76484ec56c76ab8d608d
+          path: .cache/official-plugin-tests/historical-source
+          sparse-checkout: src/plugins/official/nl-assistant
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.23.2
