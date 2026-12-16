@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
@@ -38,7 +38,10 @@ describePostgres('Topomare MFA WhatsApp real PostgreSQL receipt integration', ()
         await db.$executeRawUnsafe(statement);
       }
     }
-    for (const accountId of ['account-race', 'account-rate', 'account-cas', 'account-key']) {
+    const replay = readFileSync(resolve('prisma/migrations/20261216010000_sensitive_delivery_replay/migration.sql'), 'utf8');
+    await db.$executeRawUnsafe(replay.slice(replay.indexOf('DO $$'), replay.indexOf('CREATE UNIQUE INDEX')));
+    await db.$executeRawUnsafe(replay.slice(replay.indexOf('CREATE UNIQUE INDEX'), replay.indexOf('COMMIT;')));
+    for (const accountId of ['standby', 'account-race', 'account-rate', 'account-cas', 'account-key']) {
       await db.$executeRaw`INSERT INTO "WhatsAppAccount" ("id") VALUES (${accountId})`;
     }
   });
@@ -55,14 +58,14 @@ describePostgres('Topomare MFA WhatsApp real PostgreSQL receipt integration', ()
     const store = new PrismaTopomareMfaWhatsappReceiptStore(db, () => NOW);
     const concurrent = await Promise.all([
       store.claim(claimInput('account-race')),
-      store.claim(claimInput('account-race'))
+      store.claim(claimInput('standby', { challengeHmac: baseClaimInput('account-race').challengeHmac }))
     ]);
     expect(concurrent.map(({ status }) => status).sort()).toEqual(['CLAIMED', 'IN_PROGRESS']);
     await expect(db.topomareMfaWhatsappReceipt.count({
-      where: { whatsAppAccountId: 'account-race' }
+      where: { whatsAppAccountId: { in: ['account-race', 'standby'] } }
     })).resolves.toBe(1);
     await expect(db.topomareMfaWhatsappRateWindow.count({
-      where: { whatsAppAccountId: 'account-race' }
+      where: { whatsAppAccountId: { in: ['account-race', 'standby'] } }
     })).resolves.toBe(2);
 
     await store.claim(claimInput('account-rate', { recipientLimit: 1, accountLimit: 1 }));
@@ -92,6 +95,8 @@ describePostgres('Topomare MFA WhatsApp real PostgreSQL receipt integration', ()
     })).rejects.toThrow(/could not be completed/u);
     await store.complete({ ...completeInput('account-cas'), claimToken: claim.claimToken });
     await expect(store.claim(claimInput('account-cas'))).resolves.toEqual({ status: 'SENT' });
+    await expect(store.claim(claimInput('standby', { challengeHmac: baseClaimInput('account-cas').challengeHmac })))
+      .resolves.toEqual({ status: 'SENT' });
     await expect(db.$executeRaw`
       DELETE FROM "WhatsAppAccount" WHERE "id" = ${'account-cas'}
     `).rejects.toThrow();
@@ -128,7 +133,7 @@ function baseClaimInput(accountId: string) {
     purpose: 'TOPOMARE_LOGIN_OTP' as const,
     fingerprintKeyNamespace: NAMESPACE,
     fingerprintKeyId: KEY_ID,
-    challengeHmac: '1'.repeat(64),
+    challengeHmac: createHash('sha256').update(accountId).digest('hex'),
     recipientHmac: '2'.repeat(64),
     payloadHmac: '4'.repeat(64),
     accountRateHmac: '3'.repeat(64),
@@ -142,7 +147,7 @@ function completeInput(accountId: string) {
   return {
     whatsAppAccountId: accountId,
     purpose: 'TOPOMARE_LOGIN_OTP' as const,
-    challengeHmac: '1'.repeat(64),
+    challengeHmac: createHash('sha256').update(accountId).digest('hex'),
     payloadHmac: '4'.repeat(64),
     claimToken: '',
     providerReceiptHmac: '5'.repeat(64),

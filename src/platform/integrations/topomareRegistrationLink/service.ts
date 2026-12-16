@@ -9,7 +9,6 @@ import type {
 } from '../piwigoGalleryCallback/tokenVerifier';
 import type { TopomareRegistrationLinkOidcConfig } from './config';
 
-export const TOPOMARE_REGISTRATION_LINK_BODY_LIMIT_BYTES = 16_384;
 
 const requestSchema = z.object({
   schemaVersion: z.literal(1),
@@ -33,6 +32,7 @@ export class TopomareRegistrationLinkService {
     config: TopomareRegistrationLinkOidcConfig;
     tokenVerifier: PiwigoGalleryCallbackTokenVerifier;
     db?: PrismaClient | undefined;
+    authorize?: ReturnType<typeof import('../accountDelivery').accountPolicy> | undefined;
     websiteAccountAccess?: () => Promise<boolean>;
     resolveNumber?: ((number: string) => Promise<{ identityId: string; phoneNumber?: string | null | undefined; deliveryChatId: string }>) | undefined;
     isKnownContact?: ((chatId: string) => Promise<boolean>) | undefined;
@@ -53,6 +53,8 @@ export class TopomareRegistrationLinkService {
     const address = await this.input.resolveNumber(input.whatsappNumber);
     if (address.phoneNumber?.replace(/^\+/u, '') !== input.whatsappNumber.slice(1)
       || !await this.input.isKnownContact(address.deliveryChatId)) throw new TopomareRegistrationLinkHttpError(409, 'identity_unavailable');
+    if (this.input.authorize && !await this.input.authorize('resolve', address.identityId))
+      throw new TopomareRegistrationLinkHttpError(403, 'link_scope_denied');
     return { schemaVersion: 1, identityId: address.identityId, whatsappNumber: input.whatsappNumber };
   }
 
@@ -83,6 +85,8 @@ export class TopomareRegistrationLinkService {
       await transaction.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended('topomare-registration-link', 0))
       `;
+      if (this.input.authorize && !await this.input.authorize('link', request.wabpIdentityId))
+        throw new TopomareRegistrationLinkHttpError(403, 'link_scope_denied');
       const priorReceipt = await transaction.topomareRegistrationLinkReceipt.findUnique({
         where: { idempotencyKey: request.idempotencyKey }
       });

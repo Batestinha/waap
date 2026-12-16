@@ -1,4 +1,7 @@
 {
+  "official.integration-manager.otp.recoveryCode": "Código de recuperação da palavra-passe de Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.",
+  "official.integration-manager.otp.registrationCode": "Código de registo de Topo & Maré: {code}\n\nExpira em 5 minutos. Se não pediste este código, ignora esta mensagem.",
+  "official.integration-manager.otp.loginCode": "Código de início de sessão em Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.",
   "official.integration-manager.assistant.read.hub": "Consulta a ligação configurada para o Hub da comunidade.",
   "official.integration-manager.cancelFailed": "Não foi possível cancelar o pedido ativo do espaço de trabalho. Tenta novamente.",
   "official.integration-manager.cancelled": "O pedido ativo do espaço de trabalho foi cancelado e os ficheiros temporários foram removidos.",

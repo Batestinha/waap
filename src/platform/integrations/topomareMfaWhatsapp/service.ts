@@ -28,10 +28,6 @@ import {
 } from './receiptStore';
 import { mfaSendFailureDisposition, sealMfaTransport } from './sendPath';
 
-export const TOPOMARE_MFA_WHATSAPP_PATH = '/v1/whatsapp/topomare-login-otp';
-export const TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH =
-  '/v1/whatsapp/topomare-password-recovery-otp';
-export const TOPOMARE_MFA_WHATSAPP_BODY_LIMIT_BYTES = 1_024;
 export const TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE = 'TOPOMARE_REGISTRATION_OTP' as const;
 export const TOPOMARE_MFA_WHATSAPP_PURPOSE = 'TOPOMARE_LOGIN_OTP' as const;
 export const TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PURPOSE =
@@ -48,11 +44,6 @@ const LOGIN_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 const RECOVERY_IDEMPOTENCY_KEY_PATTERN = /^password-recovery-[A-Za-z0-9_-]{43}$/u;
 const BEARER_TOKEN_PATTERN = /^[\x21-\x7e]{16,4096}$/u;
 const FINGERPRINT_KEY_PATTERN = /^[A-Za-z0-9_-]{43,128}$/u;
-const MESSAGE_KEYS: Record<TopomareMfaWhatsappPurpose, string> = {
-  TOPOMARE_REGISTRATION_OTP: 'core.mfa.topomareRegistrationOtp',
-  TOPOMARE_LOGIN_OTP: 'core.mfa.topomareLoginOtp',
-  TOPOMARE_PASSWORD_RECOVERY_OTP: 'core.mfa.topomarePasswordRecoveryOtp'
-};
 const PROVIDER_MUTATION_RESERVE_MS = 750;
 const MINIMUM_PROVIDER_BUDGET_MS = 250;
 
@@ -96,10 +87,9 @@ export interface TopomareMfaWhatsappServiceOptions {
   audit: AuditLogger;
   releaseBinding: TopomareMfaReleaseBinding;
   sensitiveMessages?: { register(input: { chatId: string; idempotencyKey: string; purpose: string }): Promise<void> } | undefined;
+  authorize: ReturnType<typeof import('../accountDelivery').accountPolicy>;
   websiteAccountAccess?: (() => Promise<boolean>) | undefined;
   resolveMessageSettings?: (() => Promise<unknown>) | undefined;
-  /** Catalog namespace of the OTP explanation texts: the registration owner's plugin id (host contract). */
-  explanationNamespace?: (() => string) | undefined;
   now?: (() => Date) | undefined;
   monotonicNow?: (() => number) | undefined;
 }
@@ -402,9 +392,24 @@ export class TopomareMfaWhatsappService {
     let text: string;
     let explanation: string | undefined;
     try {
-      const messageKey = MESSAGE_KEYS[request.purpose];
+      const settings = workspaceOtpMessageSettingsSchema.parse(await runBeforeDeadline(
+        () => this.options.resolveMessageSettings?.() ?? Promise.resolve({}),
+        providerDeadlineMs, this.monotonicNow
+      ));
+      const purpose = request.purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE ? 'login'
+        : request.purpose === TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE ? 'registration' : 'recovery';
+      const authorize = this.options.authorize;
+      const plan = await runBeforeDeadline(
+        () => authorize(purpose, address.identityId, request.locale, settings.otpCodeSeparate),
+        providerDeadlineMs, this.monotonicNow);
+      if (!plan?.template) throw new Error('Account delivery declined.');
+      const separate = plan.action === 'separate';
+      const messageKey = plan.template;
       const translate = this.options.i18n.translator(request.locale);
-      text = translate(messageKey, { code: request.code });
+      // Do not pass protected substitutions to plugin catalogs or extensions.
+      const pattern = !separate ? translate(messageKey) : '';
+      if (!separate && pattern.split('{code}').length !== 2) throw new Error('Invalid template');
+      text = separate ? request.code : pattern.replace('{code}', request.code);
       if (
         !text
         || text === messageKey
@@ -414,15 +419,8 @@ export class TopomareMfaWhatsappService {
       ) {
         throw new Error('Topomare MFA WhatsApp message catalog entry is unavailable.');
       }
-      const settings = workspaceOtpMessageSettingsSchema.parse(await runBeforeDeadline(
-        () => this.options.resolveMessageSettings?.() ?? Promise.resolve({}),
-        providerDeadlineMs, this.monotonicNow
-      ));
-      if (settings.otpCodeSeparate) {
-        const purpose = request.purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE ? 'login'
-          : request.purpose === TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE ? 'registration' : 'recovery';
-        const namespace = this.options.explanationNamespace?.();
-        const key = namespace ? `${namespace}.otp.${purpose}Explanation` : '';
+      if (separate) {
+        const key = messageKey;
         const configured = purpose === 'login' ? settings.otpLoginExplanation
           : purpose === 'registration' ? settings.otpRegistrationExplanation : settings.otpRecoveryExplanation;
         explanation = configured || (key ? translate(key) : '');
@@ -474,8 +472,16 @@ export class TopomareMfaWhatsappService {
       await this.failClaim(claim.claimToken, fingerprints, 'FAILED', 'sensitive_provenance_unavailable', requestDeadlineMs);
       throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
     }
-    try {
+    const recheckDispatch = async () => {
       await this.requireAccountAccess(providerDeadlineMs);
+      const authorize = this.options.authorize;
+      const purpose = request.purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE ? 'login'
+        : request.purpose === TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE ? 'registration' : 'recovery';
+      if (!await runBeforeDeadline(() => authorize(purpose, address.identityId, request.locale, !!explanation),
+        providerDeadlineMs, this.monotonicNow)) throw new Error('Account access withdrawn');
+    };
+    try {
+      await recheckDispatch();
     } catch (error) {
       await this.failClaim(claim.claimToken, fingerprints, 'FAILED', 'account_access_disabled', requestDeadlineMs);
       throw error;
@@ -534,7 +540,7 @@ export class TopomareMfaWhatsappService {
       try {
         const budget = Math.min(this.options.config.sendTimeoutMs, Math.floor(providerDeadlineMs - this.monotonicNow()));
         if (budget < MINIMUM_PROVIDER_BUDGET_MS) throw new TopomareMfaWhatsappDeadlineError();
-        await this.requireAccountAccess(providerDeadlineMs);
+        await recheckDispatch();
         const reply = await runBeforeDeadline(() => this.transport.sendText(address.deliveryChatId, explanation!, {
           idempotencyKey: `${sendKey}:explanation`,
           sensitiveContent: 'authentication-code',

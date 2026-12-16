@@ -21,9 +21,6 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'router.notAuthorized': 'Not authorized.',
   'router.commandFailed': 'Command failed. Check the bot logs for details.',
   'conversation.continuePrivate': 'I’ll continue with you in a private message.',
-  'mfa.topomareRegistrationOtp': 'Topo & Maré registration code: {code}\n\nIt expires in 5 minutes. If you did not request it, ignore this message.',
-  'mfa.topomareLoginOtp': 'Topomare sign-in code: {code}\n\nIt expires in 5 minutes. If you did not request this code, ignore this message.',
-  'mfa.topomarePasswordRecoveryOtp': 'Topomare password recovery code: {code}\n\nIt expires in 5 minutes. If you did not request this code, ignore this message.',
   'cancel.cancelled': 'Cancelled active work.',
   'cancel.nothing': 'Nothing active to cancel.',
   'cancel.failed': 'Some work could not be cancelled. It may still be active. Try /cancel again.',
@@ -498,10 +495,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
 };
 
 export const CORE_PT_PT_SECURITY_MESSAGES: MessageCatalog = {
-  'mfa.topomareLoginOtp': 'Código de início de sessão em Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.',
-  'mfa.topomareRegistrationOtp': 'Código de registo de Topo & Maré: {code}\n\nExpira em 5 minutos. Se não pediste este código, ignora esta mensagem.',
   'archive.webNotice': 'Também podes consultar as conversas disponíveis para ti no Arquivo de Conversas: {archiveUrl}',
   'archive.webNoticeTitle': 'Arquivo de Conversas',
   'archive.webNoticeDescription': 'Consulta o histórico dos grupos e as tuas conversas pessoais disponíveis.',
-  'mfa.topomarePasswordRecoveryOtp': 'Código de recuperação da palavra-passe de Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.'
 };
