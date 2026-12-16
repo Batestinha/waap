@@ -1,18 +1,16 @@
 import './conversation-adwaita.css';
 import { inboxListSearch } from '../../app/paths';
-import { HeaderSlot, useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageActions } from '../../components/PageActions';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { ChatPanelsContext, InlinePanel, integratedPages, type PanelHost } from './ChatPanels';
 import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilters';
 import { resolveChatSender } from './chatSender';
-import { PanelTabs } from '../../components/modern';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane, useConversationSplit } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, SkinLabel, Space, Typography, useSkin } from '@m3/ui';
+import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, SkinLabel, Space, Typography } from '@m3/ui';
 import { Archive, ArrowLeft, Check, ChevronDown, ChevronRight, Ellipsis, MessageCircle, Plus, Settings, UserRound, Users, RefreshCw } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
@@ -61,9 +59,7 @@ function entryOf(chat: InboxChat): ConversationEntry {
  */
 export function ConversationsPage(props: RoutedPageProps) {
   const { message, modal } = App.useApp();
-  const { skin } = useSkin();
   const split = useConversationSplit();
-  const phoneAppBar = Boolean(useHeaderSlot('detailHeading')) && !split;
   const crew = useCrew(props);
   const crewId = crew?.crewId ?? '';
   const employer = crew?.bindingId ?? '';
@@ -274,8 +270,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       })}>Join</Button>
     ] : []}>
       <Button type="text" block className="community-chat-link" onClick={() => select(group.chatId)}>
-        <Users size={18}/>{group.displayName}{group.isCommunityAnnounce ? ' · Announcements' : group.isGeneralSubgroup ? ' · General' : ''}<ChevronRight size={16}/>
-      </Button>
+        <Users size={18}/>{group.displayName}{group.isCommunityAnnounce ? ' · Announcements' : group.isGeneralSubgroup ? ' · General' : ''}<ChevronRight size={16}/></Button>
     </List.Item>;
   };
   const renderGroupDirectory = (linked: typeof liveChildren) => {
@@ -304,34 +299,23 @@ export function ConversationsPage(props: RoutedPageProps) {
     options={senderOptions} /> : <strong>{senderName}</strong>;
   const composerSender = senders.length <= 1
     ? <span className="composer-sender-name"><SkinLabel>Send as</SkinLabel> <strong>{senderName}</strong></span>
-    : skin === 'breeze'
-      ? <div className="composer-sender-name">
-        <span><SkinLabel>Send as</SkinLabel></span>
-        <Select size="small" className="composer-sender-select" aria-label="Send as" value={sendAs}
-          options={senderOptions} onChange={setSendAs} popupMatchSelectWidth={false} />
-      </div>
-      : <Dropdown trigger={['click']} placement="topLeft" menu={{
+    : <Dropdown trigger={['click']} placement="topLeft" menu={{
         items: senderOptions.map(({ value, label }) => ({ key: value, label, icon: value === sendAs ? <Check size={16}/> : undefined })),
         onClick: ({ key }) => setSendAs(key)
       }}>
-        <Button className="composer-sender-menu" type={skin === 'm3' ? 'tonal' : 'text'} size="small"
-          icon={skin === 'adwaita' ? <UserRound size={16}/> : undefined} aria-label={`Send as ${senderName}`}
+        <Button className="composer-sender-menu" type="text" size="small"
+          icon={<UserRound size={16}/>} aria-label={`Send as ${senderName}`}
           title={`Send as ${senderName}`}>
-          {skin === 'm3' && <span className="composer-sender-prefix">Send as</span>}
-          <strong>{senderName}</strong><ChevronDown size={14} aria-hidden />
-        </Button>
+
+          <strong>{senderName}</strong><ChevronDown size={14} aria-hidden /></Button>
       </Dropdown>;
 
-  const adwaita = skin === 'adwaita';
-  const breezePane = split && skin === 'breeze';
-  const actionsInPane = adwaita || breezePane || phoneAppBar;
   const communityParent = selected?.parentId || (found?.community?.root.id !== selected?.id ? found?.community?.root.id : undefined);
   const communityName = selected?.parentName ?? found?.community?.root.title ?? 'Community';
   const titleContext = selected && <Space className="conversation-title-context" size={4} wrap>
     {communityParent
       ? <Button type="link" size="small" onClick={() => select(communityParent)}>
-        {communityName} <ChevronRight size={12} />
-      </Button>
+        {communityName} <ChevronRight size={12} /></Button>
       : <Typography.Text type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
   </Space>;
   const chatToolItems = chatMenu.map((slot, i) => ({
@@ -339,20 +323,17 @@ export function ConversationsPage(props: RoutedPageProps) {
     onClick: () => modal.info({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }),
   }));
   const chatTools = chatToolItems.length > 0 && <Dropdown trigger={['click']} menu={{ items: chatToolItems }}>
-    <Button type="text" aria-label="Chat tools" icon={adwaita ? <Ellipsis size={17} /> : undefined}>{!adwaita && '•••'}</Button>
+    <Button type="text" aria-label="Chat tools" icon={<Ellipsis size={17} />} />
   </Dropdown>;
-  const panelTabs = <PanelTabs label="Conversation" className="conversation-header-actions" active={panel} onChange={selectPanel}
-    items={tabs.map(item => ({ id: stringValue(item.id), label: stringValue(item.label),
-      icon: item.id === 'chat' ? <MessageCircle size={16} /> : <Settings size={16} /> }))} />;
   const paneActions = tabs.filter(item => item.id !== panel).map(item => {
     const id = stringValue(item.id);
     const label = stringValue(item.label);
     return <Button key={id} type="text" aria-label={label} title={label}
       icon={id === 'chat' ? <MessageCircle size={16} /> : <Settings size={16} />}
-      onClick={() => selectPanel(id)}>{breezePane && label}</Button>;
+      onClick={() => selectPanel(id)} />;
   });
-  const back = <Button className={phoneAppBar ? undefined : 'conversation-back'} type="text" aria-label="Back to chats"
-    icon={<ArrowLeft size={phoneAppBar ? 22 : 20} />} onClick={showList} />;
+  const back = <Button className="conversation-back" type="text" aria-label="Back to chats"
+    icon={<ArrowLeft size={20} />} onClick={showList} />;
   return <>
     <PageActions
       primary={selected ? undefined : { id: 'new-message', label: 'New chat', icon: <Plus size={20} />, run: newConversation }}
@@ -369,9 +350,6 @@ export function ConversationsPage(props: RoutedPageProps) {
         onClick: () => navigate(withQueryParams(archiveManagement.path, {
           runtimeBindingId: reader || employer, returnTo: location.pathname + location.search,
         })),
-      }] : []), ...(phoneAppBar && selected ? chatToolItems : []), ...(phoneAppBar && communityParent ? [{
-        key: 'open-community', label: 'Open ' + communityName, icon: <Users size={16} />,
-        onClick: () => select(communityParent),
       }] : [])]}
       extra={<SyncChatsAndContacts compact runtimeBindingId={employer} runtimeBindingIds={bots.map(bot => bot.bindingId)} onSynced={reload} />}
     />
@@ -385,27 +363,13 @@ export function ConversationsPage(props: RoutedPageProps) {
       />
     <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>
-        {phoneAppBar ? <>
-          <HeaderSlot name="detailHeading">
-            <span className="conversation-phone-title" title={title}>{title}</span>
-          </HeaderSlot>
-          <HeaderSlot name="detailActions">{paneActions}</HeaderSlot>
-        </> : adwaita ? <div className="conversation-adwaita-header"><AdwaitaHeaderBar
+        <div className="conversation-adwaita-header"><AdwaitaHeaderBar
           title={<div className="conversation-adwaita-title"><strong title={title}>{title}</strong>{titleContext}</div>}
           start={<>{split && back}<ConversationAvatar size={32} src={selected.avatarDataUrl} kind={selected.kind} label={title} /></>}
           end={<>{paneActions}{chatTools}<div ref={setHistoryHeaderTarget} /></>} /></div>
-          : <header className="conversation-header">
-            {split && back}
-            <ConversationAvatar size={breezePane ? 30 : 40} src={selected.avatarDataUrl} kind={selected.kind} label={title} />
-            <div className="conversation-title"><Typography.Text strong ellipsis title={title}>{title}</Typography.Text>{titleContext}</div>
-            {chatTools}
-            {breezePane ? <div className="conversation-breeze-pane-tools" role="toolbar" aria-label="Conversation actions">
-              {paneActions}<div ref={setHistoryHeaderTarget} />
-            </div> : panelTabs}
-          </header>}
         <div className="conversation-body">
-          <section id="panel-chat" role={actionsInPane ? undefined : 'tabpanel'}
-            aria-labelledby={actionsInPane ? undefined : 'tab-chat'} aria-label={actionsInPane ? 'Messages' : undefined}
+          <section id="panel-chat"
+            aria-label="Messages"
             className="conversation-chat" hidden={panel !== 'chat'}>
             {selected.kind === 'community' ? (panel === 'chat' ? <div className="conversation-settings">
               <Typography.Title level={4}>Community conversations</Typography.Title>
@@ -419,7 +383,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
                 <Button size="small" className="history-toggle" aria-expanded={historyOpen}
                   onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{reader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: reader }}
-                key={`${reader}:${chatId}:${messageRevision}`} historyHeaderTarget={(adwaita || breezePane) && panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
+                key={`${reader}:${chatId}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
@@ -431,8 +395,8 @@ export function ConversationsPage(props: RoutedPageProps) {
                     onQueued={() => { page.reload(); arrivals.notify(); }}/>}
             </>}
           </section>
-          <section hidden={!settingsOpen} role={actionsInPane ? undefined : 'tabpanel'} id="panel-settings"
-            aria-labelledby={actionsInPane ? undefined : 'tab-settings'} aria-label={actionsInPane ? 'Conversation settings' : undefined}
+          <section hidden={!settingsOpen} id="panel-settings"
+            aria-label="Conversation settings"
             className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
             {surfaces.error ? <Alert showIcon type="warning" message="Chat plugin tools are unavailable"
               action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
@@ -453,8 +417,7 @@ export function ConversationsPage(props: RoutedPageProps) {
           </div> : null}</section>
           {!['chat', 'settings'].includes(panel) ? <Button onClick={() => selectPanel('chat')}>Return to chat</Button> : null}
         </div>
-      </> : adwaita ? <div className="conversation-welcome"><AdwaitaStatusPage icon={<MessageCircle />} title="Choose a chat or a person" /></div>
-        : <div className="conversation-welcome"><MessageCircle size={56}/><Typography.Title level={3}>Choose a chat or a person</Typography.Title></div>}
+      </> : <div className="conversation-welcome"><AdwaitaStatusPage icon={<MessageCircle />} title="Choose a chat or a person" /></div>}
     </main>
     <CreateGroupDrawer open={dialog?.kind === 'group'} runtimeBindingId={dialog?.bindingId ?? employer} scopes={profileOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityDrawer open={dialog?.kind === 'community'} runtimeBindingId={dialog?.bindingId ?? employer} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>

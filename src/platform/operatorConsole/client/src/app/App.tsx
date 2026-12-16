@@ -31,7 +31,7 @@ const syncAppearance: Omit<AppearanceSync, 'owner'> = {
 export function App(): ReactElement {
   const [appearanceOwner, setAppearanceOwner] = useState<string | null>();
   return (
-    <SkinProvider app="wabp-console" sync={{ ...syncAppearance, owner: appearanceOwner }}>
+    <SkinProvider app="wabp-console" fixedSkin="adwaita" sync={{ ...syncAppearance, owner: appearanceOwner }}>
       <ConfigProvider theme={consoleTheme}>
         <AntApp>
           <OperatorEditActivityProvider>

@@ -5,8 +5,8 @@ import { redactAuditValue } from '../../../../../audit/redaction';
 import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Dropdown, ListDetail, ListSection, Modal, Select, Skeleton, SkinLabel, Typography, WorkspaceFilterChips, useSkin } from '@m3/ui';
-import { AlertTriangle, Bot, Ellipsis, History, MessageSquare, Puzzle, RefreshCw, Settings, SlidersHorizontal, Smartphone } from 'lucide-react';
+import { Alert, Button, ListDetail, ListSection, Modal, Select, Skeleton, SkinLabel, WorkspaceFilterChips } from '@m3/ui';
+import { AlertTriangle, Bot, History, MessageSquare, Puzzle, RefreshCw, Settings, SlidersHorizontal, Smartphone } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';
 import { asRecord, stringValue } from '../../components/value';
@@ -188,7 +188,6 @@ async function loadActivity(view: View): Promise<ActivityEvent[]> {
 }
 
 export function ActivityPage(props: RoutedPageProps): ReactElement {
-  const { skin } = useSkin();
   const [personOpen, setPersonOpen] = useState(false);
   const [params] = useSearchParams();
   const operationId = params.get('operationId');
@@ -212,7 +211,6 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
     const haystack = [activityActor(row).label, activityPhrase(row), ...activityContext(row), row.action].join(' ').toLocaleLowerCase();
     return haystack.includes(query.trim().toLocaleLowerCase());
   }), [rows, actor, query]);
-  const desktopBreeze = Boolean(useHeaderSlot('status'));
   const [selectedId, setSelectedId] = useState('');
   const desktop = Boolean(useHeaderSlot('search'));
   const [detailOpen, setDetailOpen] = useState(false);
@@ -241,11 +239,6 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
   };
   const clearFilters = () => { setQuery(''); setActor(undefined); };
   const refreshActivity = () => setRefresh(value => value + 1);
-  const filters = [
-    ...views.map(option => ({ key: option.value, label: option.label, onClick: () => changeView(option.value) })),
-    { key: 'person', label: actor ? `Person · ${actor}` : 'Filter by person', onClick: () => setPersonOpen(true) },
-    ...(query.trim() || actor ? [{ key: 'clear', label: 'Clear filters', onClick: clearFilters }] : []),
-  ];
   const directory = groups.map(group => <ListSection key={group.label} title={group.label}>
     {group.items.map(row => <EntityRow key={row.id} title={eventTitle(row)}
       leading={<RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>}
@@ -261,15 +254,10 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
   return <div className={`m-page activity-page${selected ? ' activity-browser-page' : ' m-page-narrow'}`}>
     <PageSearch query={query} onQuery={setQuery} label="Search activity"
       actions={<>
-        <Button type="text" icon={<RefreshCw size={17} />} aria-label="Refresh" onClick={refreshActivity}>
-          {desktopBreeze && 'Refresh'}
-        </Button>
-        {skin === 'breeze' ? <Dropdown trigger={['click']} menu={{ items: filters }}><Button type="text" icon={<Ellipsis size={18} />} aria-label="Activity options">
-          {desktopBreeze && 'Filters'}
-        </Button></Dropdown>
-          : <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={actor ? `Filter by person: ${actor}` : 'Filter by person'} onClick={() => setPersonOpen(true)} />}
+        <Button type="text" icon={<RefreshCw size={17} />} aria-label="Refresh" onClick={refreshActivity} />
+        <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={actor ? `Filter by person: ${actor}` : 'Filter by person'} onClick={() => setPersonOpen(true)} />
       </>}
-      controls={skin !== 'breeze' && <WorkspaceFilterChips label="Activity filters" value={view} options={views} onChange={changeView}>
+      controls={<WorkspaceFilterChips label="Activity filters" value={view} options={views} onChange={changeView}>
         {actor && <Button size="small" onClick={() => setActor(undefined)} aria-label={`Clear person filter: ${actor}`}>{actor} ×</Button>}
       </WorkspaceFilterChips>} />
     {personOpen && <Modal title="Filter activity by person" open footer={null} onCancel={() => setPersonOpen(false)}>

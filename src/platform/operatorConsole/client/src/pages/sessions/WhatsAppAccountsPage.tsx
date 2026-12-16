@@ -14,11 +14,11 @@ import { navIcon } from '../../components/NavigationIcon';
 import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdentity, accountReadiness, linkedConnectionDescription, type WhatsAppAccountGroup } from './accountModel';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Button, Collapse, Drawer, Dropdown, Empty, Input, ListDetail, Segmented, Space, Typography, useMediaQuery, useSkin } from '@m3/ui';
-import { ChevronDown, Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { App, Alert, Button, Collapse, Drawer, Empty, Input, ListDetail, Segmented, Space, Typography, useMediaQuery } from '@m3/ui';
+import { Play, RefreshCw, RotateCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
-import { useOptionalPageData, usePageData } from '../../app/hooks';
+import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import {
   DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, FactList, Section, SettingRow,
@@ -26,19 +26,12 @@ import {
 } from '../../components/modern';
 import { AccountRuntimePanel } from '../runtime/ContainerRuntimePage';
 import { WhatsAppWebConnectionPanel } from '../whatsappWeb/WhatsAppWebConnectionPanel';
-import type {
-  WhatsAppSessionSummary,
-  AccountRuntimeState,
-  WhatsAppProviderLinkSummary,
-  WhatsAppSessionProviderLinkState,
-  WhatsAppSessionLinkState
-} from '../../types';
+import type { WhatsAppProviderLinkSummary, WhatsAppSessionProviderLinkState, WhatsAppSessionLinkState } from '../../types';
 import { api, errorMessage } from '../../api/client';
 import {
   whatsAppAccountRecoveryAction,
   type WhatsAppAccountRecoveryAction
 } from './whatsAppAccountState';
-
 
 interface PairingCodeRequestResult {
   code?: string | undefined;
@@ -114,7 +107,6 @@ function AccountDetail(props: {
   onChanged: () => void;
   onDeleted: () => void;
 }): ReactElement {
-  const { skin } = useSkin();
   const [params, setParams] = useSearchParams();
   const web = usesWebViewer(props.tab, params);
   const runtime = selectAccountRuntime(props.account.runtimes);
@@ -125,7 +117,7 @@ function AccountDetail(props: {
   const toolProfiles = accountProfiles.data?.filter(profile => profile.kind !== 'GLOBAL') ?? [];
   const activeProfile = toolProfiles.find(profile => profile.id === params.get('toolProfile'))?.id;
   const mobileHeader = useMediaQuery('(max-width: 991px)');
-  const compactDevices = useIsPhone() && skin !== 'breeze';
+  const compactDevices = useIsPhone();
   const devices = [
     { value: 'bot', label: compactDevices ? 'Bot' : 'Bot connection' },
     { value: 'web', label: compactDevices ? 'WhatsApp Web' : 'WhatsApp Web viewer' }
@@ -147,12 +139,8 @@ function AccountDetail(props: {
       onTab={(id) => props.onTab(id as AccountTab)}
     />
     <DetailBody>
-      {props.tab === 'linked' ? <div className="account-linked-choice">{skin === 'breeze'
-        ? <Dropdown trigger={['click']} menu={{ items: devices.map(device => ({
-          key: device.value, label: device.label, onClick: () => selectDevice(device.value),
-        })) }}><Button type="text" icon={<ChevronDown size={16} />} aria-label="Linked device">{web ? 'WhatsApp Web' : 'Bot'}</Button></Dropdown>
-        : <Segmented className="account-linked-selector" aria-label="Linked device" value={web ? 'web' : 'bot'}
-            options={devices} onChange={selectDevice} />}</div> : null}
+      {props.tab === 'linked' ? <div className="account-linked-choice"><Segmented className="account-linked-selector" aria-label="Linked device" value={web ? 'web' : 'bot'}
+            options={devices} onChange={selectDevice} /></div> : null}
       {accountHome ? <AccountLifecycle {...props.routed} named accounts={[props.account]} /> : null}
       {props.tab === 'telephony' ? <AccountTelephony accountId={props.account.whatsAppAccountId}
         number={props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber}
@@ -791,7 +779,6 @@ function ActiveLinkingPanel(props: {
   );
 }
 
-
 /**
  * The WhatsApp connection's entry in a link state. The server lists only it; an entry of any other provider, from
  * before, is never shown, and a session without one is read from its WhatsApp ID.
@@ -913,7 +900,6 @@ function providerStatusLabel(status: WhatsAppSessionProviderLinkState['status'])
   }
   return status;
 }
-
 
 const QR_QUIET_ZONE_MODULES = 4;
 const QR_TARGET_SIZE_PX = 360;

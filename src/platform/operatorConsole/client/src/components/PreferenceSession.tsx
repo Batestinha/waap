@@ -1,6 +1,4 @@
 import { PreferencesFooter } from '@m3/ui';
-import { createPortal } from 'react-dom';
-import { PageStatus, useHeaderSlot } from '../layout/HeaderSlots';
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 interface DraftState {
@@ -58,17 +56,12 @@ export function PreferenceSession({ children }: { children: ReactNode }) {
   const existing = useContext(PreferenceContext);
   const [registry] = useState(createDraftRegistry);
   const snapshot = useSyncExternalStore(registry.subscribe, registry.snapshot, () => emptyStatus);
-  const statusBar = useHeaderSlot('status');
-  const actionsSlot = useHeaderSlot('actions');
   if (existing) return children;
-  const toolbar = Boolean(statusBar && actionsSlot);
   const controls = <PreferencesFooter busy={snapshot.busy} dirty={snapshot.dirty} canDefault={snapshot.canDefault}
-    toolbar={toolbar}
     onApply={() => registry.execute('apply')} onReset={() => registry.execute('reset')} onDefaults={() => registry.execute('defaults')} />;
   return <PreferenceContext.Provider value={registry}>
     {children}
-    {toolbar && actionsSlot ? createPortal(controls, actionsSlot) : controls}
-    {toolbar && <PageStatus>{snapshot.busy ? 'Saving…' : snapshot.dirty ? 'Changes pending' : 'Saved'}</PageStatus>}
+    {controls}
   </PreferenceContext.Provider>;
 }
 

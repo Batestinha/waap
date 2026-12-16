@@ -1,28 +1,25 @@
 import { ProfilePluginToggle } from '../plugins/ProfilePluginToggle';
 import { ContextualTools } from '../plugins/ContextualTools';
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
-import { ProfileUsagePanel, useProfileUsage } from './ProfileUsagePanel';
+import { ProfileUsagePanel } from './ProfileUsagePanel';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, DirectoryItem, Drawer, Empty, Form, Input, InputNumber, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography, WorkspaceCollection, useSkin } from '@m3/ui';
+import { Alert, Button, Card, Checkbox, DirectoryItem, Drawer, Empty, Form, Input, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography, WorkspaceCollection } from '@m3/ui';
 import type { DataNode } from '@m3/ui';
-import { Copy, Eye, Pencil, Play, Plus, Puzzle, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
-import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, RowIcon, Section, SplitWorkspace, StatusLabel, useIsPhone } from '../../components/modern';
+import { Copy, Eye, Pencil, Plus, Puzzle, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, SplitWorkspace, useIsPhone } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { ActionResultDrawer } from '../../components/ActionResultDrawer';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { PageActions } from '../../components/PageActions';
-import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageSearch } from '../../components/PageSearch';
-import { PageStatus, useHeaderSlot } from '../../layout/HeaderSlots';
+import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { ResourceList } from '../../components/ResourceList';
-import { StatusTag } from '../../components/StatusTag';
-import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
-import { api, errorMessage, withQueryParams } from '../../api/client';
+import { withQueryParams } from '../../api/client';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
 import type { OperatorConsoleActionDescriptor } from '../../types';
 
@@ -32,7 +29,6 @@ type ScopeConfigDrawer = 'plugins' | 'language' | 'ai' | 'usage' | 'receipts' | 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const phone = useIsPhone();
-  const { skin } = useSkin();
   const desktop = Boolean(useHeaderSlot('search'));
   const [scopeParams, setScopeParams] = useSearchParams();
   const selectedScopeId = scopeParams.get('scopeId');
@@ -55,7 +51,6 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   const selectedScope = selectedScopeId
     ? scopeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? treeRows.find((scope) => stringValue(scope.id) === selectedScopeId) ?? {}
     : {};
-  const focusedProfile = desktop && skin === 'm3' && Boolean(selectedScope.id);
   const selectedScopeKind = stringValue(selectedScope.kind);
   const selectedScopeIsRenamable = Boolean(selectedScope.id && selectedScopeKind !== 'GLOBAL');
   const selectedScopeIsDeletable = Boolean(selectedScope.id && selectedScopeKind !== 'GLOBAL');
@@ -64,13 +59,6 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   useEffect(() => {
     if (previousRuntime.current !== runtimeBindingId) { previousRuntime.current = runtimeBindingId; setSelectedScopeId(null); }
   }, [runtimeBindingId]);
-
-  useEffect(() => {
-    if (!phone && skin === 'breeze' && !selectedScopeId && !profilesOnly && scopeRows.length) {
-      const first = scopeRows.find((scope) => stringValue(scope.kind) !== 'GLOBAL') ?? scopeRows[0];
-      if (first) { const next = new URLSearchParams(scopeParams); next.set('scopeId', stringValue(first.id)); setScopeParams(next, { replace: true }); }
-    }
-  }, [phone, skin, selectedScopeId, profilesOnly, scopeRows]);
 
   if (!runtimeBindingId) {
     return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its Bot Profiles." />;
@@ -89,8 +77,8 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
         menu={selectedScopeIsDeletable ? [{
           key: 'remove-profile', label: 'Delete this Bot Profile…', icon: <Trash2 size={16} />, danger: true, onClick: () => setScopeActionDrawer('delete'),
         }] : []} />
-      {desktop && skin === 'breeze' && scopes.data && <PageStatus>{scopeRows.length} Bot Profiles</PageStatus>}
-      <div className={`m-page shared-settings-page${focusedProfile ? ' profile-library-detail' : desktop && skin === 'm3' ? ' profile-library-browse' : ''}`}>
+
+      <div className="m-page shared-settings-page">
         <SplitWorkspace
           className="shared-settings-split"
           railWidth={320}
@@ -104,7 +92,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                     roots={asArray(data.roots)}
                     scopes={scopeRows}
                     selectedScopeId={selectedScopeId}
-                    showSearch={!focusedProfile}
+                    showSearch
                     onSelectScope={setSelectedScopeId}
                   />
                 )}
@@ -140,7 +128,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                   action={<Button danger icon={<Trash2 size={15} />} onClick={() => setScopeActionDrawer('delete')}>Delete</Button>} />
               </DangerZone> : null}
             </DetailBody>
-          </> : desktop && skin === 'm3' ? undefined : <EmptyState icon={<Settings size={22} />} title="Choose a Bot Profile" description="Choose plugins, replies, language and read receipts for the chats that use this profile." />}
+          </> : <EmptyState icon={<Settings size={22} />} title="Choose a Bot Profile" description="Choose plugins, replies, language and read receipts for the chats that use this profile." />}
         />
       </div>
       <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} onCreated={setSelectedScopeId} />
@@ -469,7 +457,6 @@ function duplicateScopeSummary(
   ];
 }
 
-
 interface DeleteScopeFormValues {
   confirmationText: string;
 }
@@ -610,7 +597,6 @@ export function ScopeDetail(props: {
     observer.observe(list);
     return () => observer.disconnect();
   }, [activeDrawer]);
-  const desktopBreeze = Boolean(useHeaderSlot('status'));
   const isGlobal = stringValue(props.scope.kind) === 'GLOBAL';
 
   const repliesPath = withQueryParams('/bots/profile-replies', { scopeId, runtimeBindingId: props.runtimeBindingId });
@@ -638,11 +624,7 @@ export function ScopeDetail(props: {
       description={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
       action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { scopeId },
         refreshOnSuccess: false, onSuccess: () => setReviewed(true), successMessage: 'Review complete.' })}>Mark reviewed</Button>} />}
-    {desktopBreeze ? <>
-      <PageViewSelector label="Bot Profile settings" options={panels.map(panel => ({ value: panel.key, label: panel.label }))}
-        value={activeDrawer} onChange={selectPanel} />
-      {panels.find(panel => panel.key === activeDrawer)?.children}
-    </> : <div ref={sections} className="profile-section-frame"><Tabs className="profile-sections" activeKey={activeDrawer} onChange={selectPanel} items={panels} /></div>}
+    <div ref={sections} className="profile-section-frame"><Tabs className="profile-sections" activeKey={activeDrawer} onChange={selectPanel} items={panels} /></div>
   </Space>;
 }
 
@@ -1096,7 +1078,6 @@ function quotaUsageIdentityLabel(identity: JsonRecord): string {
 function formatRequestCount(count: number): string {
   return `${count.toLocaleString()} request${count === 1 ? '' : 's'}`;
 }
-
 
 function languageChoices(data: JsonRecord): Array<{ locale: string; label: string }> {
   const installed = asArray(data.installedPacks).map(asRecord).map((pack) => ({ locale: stringValue(pack.locale), label: stringValue(pack.displayName ?? pack.locale) })).filter((choice) => choice.locale);

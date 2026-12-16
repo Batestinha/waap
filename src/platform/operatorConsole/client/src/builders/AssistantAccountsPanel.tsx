@@ -4,11 +4,10 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Alert, App, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, SkinLabel, Space, Switch, Table, Tag, Typography, useSkin, type TableColumnsType } from '@m3/ui';
+import { Alert, App, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, SkinLabel, Space, Switch, Table, Tag, Typography, type TableColumnsType } from '@m3/ui';
 import { RefreshCw, ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Settings2, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import { AI_ACCOUNTS_API as BASE } from '../../../aiRoutingContract';
-import { HeaderSlot } from '../layout/HeaderSlots';
 import { useIsPhone } from '../components/modern';
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -312,10 +311,8 @@ function ServiceItem(props: { account: AssistantAccount; index: number; busy: bo
   </li>;
 }
 
-/** The account's settings and technical details, on demand: a side sheet (Material) or a settings panel (Breeze). */
 function ServiceSettings(props: { account: AssistantAccount; index: number; total: number; busy: boolean; handlers: AccountHandlers; onClose: () => void }): ReactElement {
   const { account, handlers } = props;
-  const { skin } = useSkin();
   const phone = useIsPhone();
   const facts: Array<[string, string]> = [
     ['Provider', `${PROVIDER_LABELS[account.provider] ?? account.provider} · ${account.accessType === 'subscription' ? 'subscription sign-in' : 'API key'} · ${account.locality === 'local' ? 'local' : 'cloud'}`],
@@ -326,7 +323,7 @@ function ServiceSettings(props: { account: AssistantAccount; index: number; tota
     ...(account.lastErrorCode ? [['Last error', account.lastErrorCode] as [string, string]] : []),
     ['Endpoint', account.endpoint || 'Provider default']
   ];
-  return <Drawer open title={account.label} onClose={props.onClose} placement={phone ? 'bottom' : 'right'} width={skin === 'breeze' ? 440 : 400}
+  return <Drawer open title={account.label} onClose={props.onClose} placement={phone ? 'bottom' : 'right'} width={400}
     {...(phone ? { height: '85dvh' } : {})} className="ai-service-settings" destroyOnClose>
     <div className="ai-settings">
       <section className="ai-settings-group">
@@ -484,14 +481,8 @@ function InventoryDialog({ account, onClose, reload }: { account: AssistantAccou
   </Modal>;
 }
 
-/**
- * AI accounts (USER 12-14 review): the accounts come before the statistics, failures are never ordinary metadata, and
- * usage is a sortable table. view "accounts": this month at a glance, the shared limits, then the accounts (Material:
- * expandable list items; Breeze: a table with a properties pane). view "usage": the same summary and the usage tables.
- */
 export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accounts' | 'usage'; onShowUsage?: () => void }): ReactElement {
   const { message } = App.useApp();
-  const { skin } = useSkin();
   const [accounts, setAccounts] = useState<AssistantAccount[]>([]);
   const [budget, setBudget] = useState<AssistantBudget | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -651,10 +642,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
           <h3 className="m-section-title" id="ai-accounts-title"><SkinLabel>Accounts</SkinLabel></h3>
           <p className="m-section-description">In order of preference. Each feature uses the accounts allowed by its task and Bot Profile.</p>
         </div>
-        {skin === 'breeze'
-          ? <HeaderSlot name="actions"><Button icon={<Plus size={16} />} onClick={() => openEditor('new')}>Add account</Button>
-            <Button icon={<RefreshCw size={16} />} disabled={busy} onClick={() => void load()}>Refresh</Button></HeaderSlot>
-          : <div className="m-section-actions"><Button type="primary" icon={<Plus size={16} />} onClick={() => openEditor('new')}>Add account</Button></div>}
+        <div className="m-section-actions"><Button type="primary" icon={<Plus size={16} />} onClick={() => openEditor('new')}>Add account</Button></div>
       </div>
       {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
       {!loadError && budget && accounts.length === 0 ? <Alert type="warning" showIcon message="Add an account to make models available to AI features." /> : null}

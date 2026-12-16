@@ -7,7 +7,7 @@ import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SelectProps } from '@m3/ui';
-import { AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, Select, SkinLabel, Space, Switch, Tooltip, Typography, modal, useSkin } from '@m3/ui';
+import { AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, Select, SkinLabel, Space, Switch, Tooltip, Typography, modal } from '@m3/ui';
 import { ArrowDown, ArrowUp, CircleHelp, Plus, Trash2 } from 'lucide-react';
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
@@ -28,8 +28,7 @@ export function SchemaForm(props: {
   sectionOrder?: 'alphabetical' | 'control' | undefined;
   renderAfterControl?: (control: ControlValueResponse) => ReactNode;
 }): ReactElement {
-  const { skin } = useSkin();
-  const boxed = skin === 'adwaita' && props.preferenceRows;
+  const boxed = props.preferenceRows;
   const visible = useMemo(() => props.controls
     .filter((control) => control.descriptor.visibility !== 'internal')
     .sort((left, right) => props.sectionOrder === 'control'
@@ -86,7 +85,6 @@ function ControlField(props: {
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
 }): ReactElement {
   const { descriptor } = props.control;
-  const { skin } = useSkin();
   const [draft, setDraft] = useState<unknown>(() => controlDraft(props.control));
   const baselineDraft = useRef<unknown>(controlDraft(props.control));
   const confirming = useRef(false);
@@ -116,11 +114,10 @@ function ControlField(props: {
     }
     let confirmed = false;
     if (descriptor.dangerous) {
-      const question = descriptor.confirmation?.message ?? `Apply ${descriptor.label}?`;
       confirming.current = true;
-      const accepted = skin === 'adwaita' ? await new Promise<boolean>(resolve => {
+      const accepted = await new Promise<boolean>(resolve => {
         void modal.confirm({ title: `Apply ${descriptor.label}?`, content: descriptor.confirmation?.message, okText: 'Apply', okType: 'danger' }).then(resolve);
-      }) : window.confirm(question);
+      });
       confirming.current = false;
       if (!accepted) {
         setDraft(baselineDraft.current);

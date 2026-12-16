@@ -1,8 +1,3 @@
-/*
- * AI Routing accounts and usage (USER 12-14 review). Shared layout first, then each skin's own presentation:
- * Material = tonal summary cards, a grouped form and expandable list items; Breeze = a status strip, an aligned
- * desktop form, a table with a contextual tool bar and a properties group box.
- */
 .ai-panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .ai-summary { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ai-summary-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
@@ -24,39 +19,6 @@
 .ai-facts > div { display: contents; }
 .ai-facts dt { color: var(--m-text-soft); }
 .ai-facts dd { margin: 0; color: var(--m-text); overflow-wrap: anywhere; }
-
-/* Material 3: summary = tonal cards with headline numbers; services = list items, settings in a sheet; M3 type scale. */
-[data-skin="m3"] .ai-summary-title { font-size: 22px; line-height: 28px; font-weight: 400; color: var(--m-text); }
-[data-skin="m3"] .ai-summary-note { font-size: 14px; line-height: 20px; }
-[data-skin="m3"] .ai-stat { padding: 16px; border-radius: 16px; background: var(--ui-surface-container); }
-[data-skin="m3"] .ai-stat-label { font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: .1px; }
-[data-skin="m3"] .ai-stat-value { font-size: 32px; line-height: 40px; font-weight: 400; }
-[data-skin="m3"] .ai-stat-note { font-size: 12px; line-height: 16px; letter-spacing: .4px; }
-[data-skin="m3"] .ai-stat[data-tone="high"] { background: color-mix(in srgb, var(--m-critical) 16%, var(--m-surface)); }
-[data-skin="m3"] .ai-facts { font-size: 14px; line-height: 20px; }
-[data-skin="m3"] .ai-row-failing td { background: color-mix(in srgb, var(--m-critical) 8%, transparent); }
-
-/* Breeze: a compact status strip, an aligned form, the connected services as a KDE item view, settings in a side sheet. */
-[data-skin="breeze"] .ai-panel { gap: 12px; }
-[data-skin="breeze"] .ai-summary { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 20px; padding: 8px 12px;
-  border: 1px solid var(--m-border); border-radius: 5px; background: var(--m-surface); }
-[data-skin="breeze"] .ai-summary-head { flex-direction: column; gap: 0; margin-right: 8px; }
-[data-skin="breeze"] .ai-summary-title { font-size: 13px; font-weight: 600; color: var(--m-text); }
-[data-skin="breeze"] .ai-summary-note { font-size: 12px; }
-[data-skin="breeze"] .ai-stats { display: flex; flex-wrap: wrap; gap: 6px 24px; }
-[data-skin="breeze"] .ai-stat { flex-direction: row; align-items: baseline; gap: 6px; }
-[data-skin="breeze"] .ai-stat-label { font-size: 12px; }
-[data-skin="breeze"] .ai-stat-value { font-size: 16px; font-weight: 600; }
-[data-skin="breeze"] .ai-stat-note { font-size: 12px; }
-[data-skin="breeze"] .ai-limit-fields { grid-template-columns: max-content minmax(140px, 220px); gap: 6px 10px; align-items: center; }
-[data-skin="breeze"] .ai-limit-field { display: contents; }
-[data-skin="breeze"] .ai-limit-label { text-align: right; font-size: 13px; color: var(--m-text); }
-[data-skin="breeze"] .ai-limit-label::after { content: ":"; }
-[data-skin="breeze"] .ai-facts { font-size: 13px; gap: 4px 12px; }
-[data-skin="breeze"] .ai-facts dt { text-align: right; }
-[data-skin="breeze"] .ai-facts dt::after { content: ":"; }
-[data-skin="breeze"] .ai-row-failing td { color: var(--m-critical); }
-
 
 /* Connected services (USER 12-14: an activity, not a record): identity, availability, what needs attention, one action. */
 .ai-services { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -99,44 +61,6 @@
   .ai-service-grip { display: none; }
 }
 
-/* Material: two/three-line list items on a tonal surface, a 40 px leading avatar, trailing state and action;
-   settings in a side sheet with M3 type. */
-[data-skin="m3"] .ai-services { gap: 2px; }
-[data-skin="m3"] .ai-service { min-height: 88px; padding: 12px 16px 12px 8px; border-radius: 4px; background: var(--ui-surface-container-high); }
-[data-skin="m3"] .ai-service:first-child { border-radius: 16px 16px 4px 4px; }
-[data-skin="m3"] .ai-service:last-child { border-radius: 4px 4px 16px 16px; }
-[data-skin="m3"] .ai-service:only-child { border-radius: 16px; }
-[data-skin="m3"] .ai-service-avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--m-accent-soft); color: var(--m-on-accent-soft); font-size: 16px; font-weight: 500; }
-[data-skin="m3"] .ai-service-overline { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: .5px; }
-[data-skin="m3"] .ai-service-name { font-size: 16px; line-height: 24px; font-weight: 400; letter-spacing: .5px; }
-[data-skin="m3"] .ai-service-identity, [data-skin="m3"] .ai-service-attention { font-size: 14px; line-height: 20px; letter-spacing: .25px; }
-[data-skin="m3"] .ai-service-state { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: .5px; }
-[data-skin="m3"] .ai-settings-heading { font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: .15px; }
-[data-skin="m3"] .ai-settings-help, [data-skin="m3"] .ai-settings-row { font-size: 14px; line-height: 20px; }
-[data-skin="m3"] .ai-settings-row { min-height: 56px; }
-[data-skin="m3"] .ai-settings-group + .ai-settings-group { padding-top: 20px; border-top: 1px solid var(--m-divider); }
-
-/* Breeze: a KDE item view of delegates (icon, title, subtitle, inline actions) with dividers, like Online Accounts;
-   the settings panel is an aligned KDE form with group headings. */
-[data-skin="breeze"] .ai-services { border: 1px solid var(--m-border); border-radius: 3px; background: var(--m-surface); overflow: hidden; }
-[data-skin="breeze"] .ai-service { min-height: 52px; padding: 6px 10px 6px 4px; gap: 10px; }
-[data-skin="breeze"] .ai-service + .ai-service { border-top: 1px solid var(--m-divider); }
-[data-skin="breeze"] .ai-service:hover { background: var(--breeze-tint); }
-[data-skin="breeze"] .ai-service-avatar { width: 32px; height: 32px; border-radius: 3px; background: color-mix(in srgb, var(--m-highlight) 22%, var(--m-surface)); color: var(--m-text); font-size: 15px; }
-[data-skin="breeze"] .ai-service-overline { display: none; }
-[data-skin="breeze"] .ai-service-name { font-size: 13px; font-weight: 600; }
-[data-skin="breeze"] .ai-service-identity, [data-skin="breeze"] .ai-service-attention, [data-skin="breeze"] .ai-service-state { font-size: 12px; }
-[data-skin="breeze"] .ai-service-actions [data-ui="button"][data-type="text"] { opacity: .75; }
-[data-skin="breeze"] .ai-settings { gap: 14px; }
-[data-skin="breeze"] .ai-settings-heading { font-size: 13px; font-weight: 600; padding-bottom: 3px; border-bottom: 1px solid var(--m-border-strong); }
-[data-skin="breeze"] .ai-settings-help, [data-skin="breeze"] .ai-settings-row { font-size: 13px; }
-[data-skin="breeze"] .ai-settings-row { justify-content: flex-start; min-height: 30px; }
-[data-skin="breeze"] .ai-settings-row > span:first-child { flex: 0 0 130px; text-align: right; }
-[data-skin="breeze"] .ai-settings-row > span:first-child::after { content: ":"; }
-[data-skin="breeze"] .ai-settings-field > :last-child { flex: 1 1 auto; max-width: none; }
-[data-skin="breeze"] .ai-settings-buttons { padding-left: 142px; }
-@media (max-width: 760px) { [data-skin="breeze"] .ai-settings-buttons { padding-left: 0; } [data-skin="breeze"] .ai-settings-row > span:first-child { flex-basis: 110px; } }
-
 /* Route preview: each task read as an answer; the reasoning on demand. */
 .routes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .route { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: start; min-width: 0; }
@@ -155,16 +79,3 @@
 .route-details { margin: 6px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; }
 .route-details > div { display: contents; }
 .route-details dd { margin: 0; }
-[data-skin="m3"] .routes { gap: 2px; }
-[data-skin="m3"] .route { padding: 16px; border-radius: 4px; background: var(--ui-surface-container-high); }
-[data-skin="m3"] .route:first-child { border-radius: 16px 16px 4px 4px; }
-[data-skin="m3"] .route:last-child { border-radius: 4px 4px 16px 16px; }
-[data-skin="m3"] .route:only-child { border-radius: 16px; }
-[data-skin="m3"] .route-task { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: .5px; }
-[data-skin="m3"] .route-answer { font-size: 16px; line-height: 24px; }
-[data-skin="m3"] .route-fallback, [data-skin="m3"] .route-attention, [data-skin="m3"] .route-why { font-size: 14px; line-height: 20px; }
-[data-skin="breeze"] .routes { border: 1px solid var(--m-border); border-radius: 3px; background: var(--m-surface); }
-[data-skin="breeze"] .route { padding: 8px 12px; font-size: 13px; }
-[data-skin="breeze"] .route + .route { border-top: 1px solid var(--m-divider); }
-[data-skin="breeze"] .route-task { font-weight: 600; color: var(--m-text); }
-[data-skin="breeze"] .route-fallback, [data-skin="breeze"] .route-attention, [data-skin="breeze"] .route-why { font-size: 12px; }

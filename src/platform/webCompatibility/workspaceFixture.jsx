@@ -40,7 +40,7 @@ const pages = workspacePresentation({ id: 'accounts', pages: [{ id: 'whatsapp-ac
 const manifest = { product: { name: 'WABP', version: 'fixture' }, modules: [{ pages }], navigation: {} };
 const runtimeContext = { state: { bots: [{ runtimeBindingId: 'fixture', label: 'Example account', whatsAppSessionId: 'fixture', whatsAppAccountDisplayName: 'Example account', running: true, crew: { role: 'employer' } }, { runtimeBindingId: 'fixture-worker', label: 'Example worker', whatsAppSessionId: 'fixture-worker', whatsAppAccountDisplayName: 'Example worker', running: true, crew: { role: 'worker', employerBindingId: 'fixture' } }] }, selectedRuntimeBindingId: 'fixture', setSelectedRuntimeBindingId: () => { }, reload: async () => { }, loading: false };
 const props = { manifest, refreshKey: 0, onAuthLost: () => { }, runtimeContext };
-createRoot(document.getElementById('root')).render(<SkinProvider app="workspace-fixture"><ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}><App>
+createRoot(document.getElementById('root')).render(<SkinProvider app="workspace-fixture" fixedSkin="adwaita"><ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}><App>
   <BrowserRouter><NavigationProbe />
   <AccountContextProvider pages={pages} runtimeContext={runtimeContext} refreshKey={0} onAuthLost={() => { }}>
     {selectedRuntime => <OperatorLayout manifest={manifest} pages={pages} runtimeContext={selectedRuntime} refresh={() => { }} logout={() => { }}>
