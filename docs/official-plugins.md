@@ -167,3 +167,11 @@ python3 scripts/edition-release-journal.py --checkout <repo> --revision <commit>
 ```
 
 `--days` and `--max-entries` change the span; a full (not shallow) clone is needed for the span to reach back. The repository credential stays with the release operator. Official plugins write the same file when packaging (`scripts/edition_journal.py`). The composer lists sources it could not read, or read only in part, and carries their checkpoints into the next suggestion.
+
+## Qualifying the assistant cutover
+
+After `npm run test:fixtures`, run
+`node_modules/.bin/tsx scripts/qualify-conversation-package.ts <WAAPS index.json> <archive.tgz>`.
+This checks the digest and package contracts, loads the immutable artifact with
+the normal installation policy and simulates adoption and rollback with both
+enabled and disabled profiles. It uses no live account.
