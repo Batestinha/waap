@@ -1082,7 +1082,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
 
   ...([
     ['plugin.list', '/plugin list', 'Read plugin instances.'],
-    ['plugin.wabs', '/plugin wabs', 'Read waaps metadata.'],
+    ['plugin.wabs', '/plugin waaps', 'Read waaps metadata.'],
     ['plugin.status', '/plugin status', 'Read plugin status.'],
     ['plugin.explain', '/plugin explain', 'Explain plugin metadata and policy.']
   ] as const).map(([id, command, description]) => action({

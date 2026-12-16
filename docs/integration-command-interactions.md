@@ -1,7 +1,7 @@
 # Interaction policies for integration commands (proposal)
 
 Status: agreed with Integration Manager's owner, 2026-11-30. Follows #149 (command
-audiences). Rollout steps 1 and 2 are done: `@wabp/workspace-connector-contracts` 0.8.0 is
+audiences). Rollout steps 1 and 2 are done: `@waap/workspace-connector-contracts` 0.8.0 is
 in this repository, and Integration Manager 1.6.0 shipped (1.6.2 is installed as of 12-02).
 Step 3, the remote catalog declaring `interaction` on its aliases, belongs to the Workspace
 platform repository (see Rollout).
@@ -91,7 +91,7 @@ Workspace authorizes each invocation against its current catalog revision and di
 connector that predates the field rejects a catalog that declares it and keeps the old digest,
 so the Workspace refuses every alias invocation it makes. Connectors therefore go first:
 
-1. Contract: `@wabp/workspace-connector-contracts` 0.8.0 adds the optional field and
+1. Contract: `@waap/workspace-connector-contracts` 0.8.0 adds the optional field and
    `workspaceConnectorInteractionIssues`.
 2. Integration Manager 1.6.0: accept and map the field. Requires core API ^0.3.39. Install it
    on every account that runs Integration Manager.
