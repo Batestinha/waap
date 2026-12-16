@@ -1,17 +1,14 @@
 # Plugin runtime
 
-This describes the plugin runtime at **Core API 0.3.60** (`@waaps/plugin-sdk`
-0.3.71). The file keeps its old name (`plugin-runtime-v0.2.md`) because other
-repositories link to it. [Core API versions](#core-api-versions) lists what
-each recent version added.
+This describes the plugin runtime through **Core API 0.3.100**. The file
+keeps its old name (`plugin-runtime-v0.2.md`) because other repositories link
+to it. [Core API versions](#core-api-versions) lists what recent versions added.
 
-The runtime lives under `src/platform/pluginRuntime`.
-
-- **Bundled:** AI Assistant (`src/plugins/official/nl-assistant`) is the only
-  plugin built into the image.
-- **Installed packages:** every other plugin is a package installed from
-  WAAPS or another plugin source (see [WAAPS](wabs.md)), which the
-  runtime manager verifies and loads.
+The runtime lives under `src/platform/pluginRuntime`. It verifies and loads
+packages installed from WAAPS or another plugin source (see [WAAPS](wabs.md)).
+AI Assistant uses the verified `host.conversation.v1` contract and is installed
+as `official.nl-assistant`. Upgrades from the bundled Assistant preserve its
+existing installation identity and configuration.
 
 A plugin exports a `BotPlugin`: a manifest plus optional `registerCommands`,
 `registerHooks` and `registerServices` functions. Lifecycle install, update

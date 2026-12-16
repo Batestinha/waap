@@ -11,11 +11,14 @@ async function main() {
     DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1' });
   const { pluginRegistryIndexSchema } = await import('../src/platform/pluginRuntime/manager/pluginRegistryIndex');
   const { PluginPackageSourceService } = await import('../src/platform/pluginRuntime/manager/pluginPackageSource');
+  const { satisfiesSemverRange } = await import('../src/platform/pluginRuntime/semver');
   const { assertRegistryRelationshipsMatchPackage } = await import('../src/platform/pluginRuntime/manager/pluginPackageManifest');
   const registry = pluginRegistryIndexSchema.parse(JSON.parse(await readFile(indexPath, 'utf8')));
   const entry = registry.plugins.find(item => item.pluginId === 'official.nl-assistant');
   const version = entry?.versions.find(item => item.version === '1.0.0');
   assert(version?.checksumSha256 && version.source.kind === 'archive');
+  assert(!satisfiesSemverRange('0.3.99', version.coreApiRange),
+    'WAAPS must block the archive on hosts that lack the conversation provider');
   const bytes = await readFile(archivePath);
   const dir = await mkdtemp(path.resolve('.cache/conversation-check-'));
   console.log('Qualification directory', dir);
@@ -27,6 +30,7 @@ async function main() {
       registryVersion: version, trustLevel: 'VERIFIED' });
     assert.equal(prepared.packageManifest.pluginId, entry!.pluginId);
     assert.equal(prepared.packageManifest.version, version.version);
+    assert.equal(prepared.packageManifest.coreApiRange, version.coreApiRange);
     assert.deepEqual(prepared.packageManifest.hostContracts, version.hostContracts);
     assertRegistryRelationshipsMatchPackage(version, prepared.packageManifest);
     const fixture = path.join(dir, 'prepared.json');
