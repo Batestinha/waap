@@ -161,3 +161,31 @@ describe('in-place plugin package adoption', () => {
       .rejects.toThrow('Enabled plugin');
   });
 });
+
+describe('retiring a bundled installation', () => {
+  it.each([true, false])('keeps enabled=%s and its overrides on adoption and rollback', async enabled => {
+    const { db, tables } = database();
+    const prepared: PreparedPluginPackage = process.env.WAAP_CONVERSATION_FIXTURE
+      ? JSON.parse(readFileSync(process.env.WAAP_CONVERSATION_FIXTURE, 'utf8')) : archivedPlugin;
+    const pluginId = prepared.packageManifest.pluginId;
+    for (const rows of Object.values(tables)) {
+      for (const row of rows) if (row.pluginId === archivedPlugin.packageManifest.pluginId) row.pluginId = pluginId;
+    }
+    Object.assign(tables.pluginInstallation![0]!, { sourceKind: 'BUNDLED', version: '0.6.1', installedPath: null,
+      manifestJson: { pluginId, version: '0.6.1' }, packageManifestJson: { pluginId, version: '0.6.1' } });
+    tables.pluginInstance![0]!.enabled = enabled;
+    const snapshot = await capturePluginAdoptionSnapshot(db);
+    const plan = await preparePluginAdoption({ snapshot, packages: [prepared], policy,
+      previousSourceCommit: '1'.repeat(40), sourceCommit: '2'.repeat(40),
+      coordinatedReleaseSha256: '3'.repeat(64), recoveryReceiptSha256: '4'.repeat(64) });
+    await adoptPluginRelease(db, plan, verifyArtifacts);
+    expect(tables.pluginInstallation![0]).toMatchObject({ pluginId, sourceKind: 'ARCHIVE', id: 'preserved-installation' });
+    expect((await capturePluginAdoptionSnapshot(db)).protectedStateSha256).toBe(snapshot.protectedStateSha256);
+    expect(tables.pluginInstance![0]!.enabled).toBe(enabled);
+    expect(Object.keys(tables.pluginInstallation![0]!.manifestJson.defaultMessages).length).toBeGreaterThan(0);
+    await rollbackPluginRelease(db, plan, verifyArtifacts);
+    const restored = await capturePluginAdoptionSnapshot(db);
+    expect(restored.inventorySha256).toBe(snapshot.inventorySha256);
+    expect(restored.protectedStateSha256).toBe(snapshot.protectedStateSha256);
+  }, 30_000);
+});

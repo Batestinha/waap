@@ -3,7 +3,7 @@
 Read [the domain model](docs/domain-model.md) and [migration register](docs/domain-audit.md) before changing ownership, routing, plugin capabilities or AI learning.
 ## Project Overview
 
-This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the live runtime event loop and stable WhatsApp operations; `whatsapp-web.js` exists only inside transport feature-gap/private-probe boundaries under `src/platform/transport`. Platform services, including the operator console (`src/platform/operatorConsole`) and the plugin runtime (`src/platform/pluginRuntime`), live under `src/platform`; the admin/control bot command surface lives under `src/adminBot`; the account runtime process lives under `src/runtime/accountRuntime`. The only bundled plugin is AI Assistant (`src/plugins/official/nl-assistant`); every other plugin lives in its own repository and is published in waaps. Plugins reach the host only through `packages/plugin-sdk`. `docs/README.md` maps the documentation.
+This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the live runtime event loop and stable WhatsApp operations; `whatsapp-web.js` exists only inside transport feature-gap/private-probe boundaries under `src/platform/transport`. Platform services, including the operator console (`src/platform/operatorConsole`) and the plugin runtime (`src/platform/pluginRuntime`), live under `src/platform`; the admin/control bot command surface lives under `src/adminBot`; the account runtime process lives under `src/runtime/accountRuntime`. All plugins, including AI Assistant, live in their own repositories and are distributed through WAAPS. Plugins reach the host only through `packages/plugin-sdk`. `docs/README.md` maps the documentation.
 
 ## Build And Test Commands
 

@@ -5,7 +5,7 @@ import { automationHold, observeRestriction } from '../src/platform/transport/ac
 import { CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
 import { changeCrewRule, joinPreview } from '../src/platform/governance/crews/profileRules';
 import { BotDirectory } from '../src/platform/operatorConsole/botDirectory';
-import { personalAssistant } from '../src/plugins/official/nl-assistant/personal';
+import { personalAssistant } from '../.cache/official-plugin-tests/legacy-assistant/personal';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';

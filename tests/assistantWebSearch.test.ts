@@ -6,8 +6,7 @@ import { pluginPackageModuleManifest } from '../src/platform/operatorConsole/plu
 import { pluginSettingsSections } from '../src/platform/operatorConsole/pluginSettingsLayout';
 import { pluginOperatorConsoleMetadataSchema } from '../src/platform/pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import type { PluginSettingsSection } from '../packages/plugin-sdk/src/controls-types';
-import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
-import { OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS } from '../src/plugins/official';
+import { assistantManifest } from '../.cache/official-plugin-tests/legacy-assistant/manifest';
 import { assistantDeveloperPrompt } from '../src/platform/nlAssistant/model';
 import type { AssistantToolContext, AssistantToolDescriptor } from '../src/platform/nlAssistant/tools';
 import {
@@ -30,7 +29,7 @@ import {
   webSearchServiceOrigin,
   type FixedWebSearchInput
 } from '../src/platform/nlAssistant/webSearch';
-import { nlAssistantControls } from '../src/plugins/official/nl-assistant/controls';
+import { nlAssistantControls } from '../.cache/official-plugin-tests/legacy-assistant/controls';
 
 const toolDescriptor = (name: string): AssistantToolDescriptor => ({
   name,
@@ -115,7 +114,7 @@ describe('assistant web search', () => {
     expect(pluginControlCoverageIssues({
       plugins: [{ manifest: assistantManifest } as never],
       controls: nlAssistantControls,
-      internalPaths: OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS
+      internalPaths: [{ pluginId: assistantManifest.pluginId, path: 'requireConfirmation', reason: 'Legacy fixture field' }]
     })).toEqual([]);
   });
 

@@ -19,7 +19,7 @@ import {
   type PollVoteUpdate
 } from './support/transportTypes';
 import type { NormalizedMessage } from './support/transportTypes';
-import { createAssistantFlowChoiceHelp } from '../src/plugins/official/nl-assistant/flowHelp';
+import { createAssistantFlowChoiceHelp } from '../.cache/official-plugin-tests/legacy-assistant/flowHelp';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';

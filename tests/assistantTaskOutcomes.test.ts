@@ -5,7 +5,7 @@ import { ASSISTANT_RESPONSE_DISPATCHED_FIELD, StaticAssistantToolRegistry, type 
 import type { AssistantModelTurn, AssistantRunInput } from '../src/platform/nlAssistant/assistant';
 import {
   assistantTaskCheckDelayMs, isOpenAssistantTask, pendingCheckDelayMs, runConfirmedAssistant, taskContinuation
-} from '../src/plugins/official/nl-assistant/taskWorkflow';
+} from '../.cache/official-plugin-tests/legacy-assistant/taskWorkflow';
 import type { FlowEngine } from '../src/adminBot/flows/flowEngine';
 import type { WorkflowActionResult, WorkflowNode } from '../src/platform/workflows/contracts';
 import type { WorkflowRunRecord } from '../src/platform/workflows/store';

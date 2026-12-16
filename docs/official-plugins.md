@@ -1,13 +1,16 @@
 # Official plugins
 
 WAAP's core manages accounts, groups, communities, scopes, permissions,
-conversations, jobs and the console. Community features come as plugins:
+conversations, jobs and the console. Every official plugin has its own repository.
+Install plugins from [WAAPS](https://github.com/Batestinha/waaps) in the console.
+Choose **Bots → Bot Profiles → Plugins** to enable and configure a plugin.
 
-- **Bundled:** AI Assistant (`official.nl-assistant`) ships inside the image,
-  under `src/plugins/official/nl-assistant`.
-- **Everything else** lives in its own repository and is published in
-  [WAAPS](https://github.com/Batestinha/waaps). You install it from the
-  console (**WAAPS**), then enable and configure it under **Bots → Bot Profiles → Plugins**.
+AI Assistant uses its existing identity `official.nl-assistant`. For an upgrade
+from a bundled version, include the verified archive in the coordinated plugin
+adoption plan. Keep the existing installation row, profile settings, overrides,
+language catalogs and history. On rollback restore its previous installation
+reference and matching core image. Fresh installations have no assistant until
+an operator installs and enables the package.
 
 Opening WAAPS downloads only metadata. Installing or updating a plugin
 downloads its immutable release archive and checks its SHA-256 checksum first.
@@ -19,6 +22,7 @@ WAAPS lists the versions and the core API range each release needs; see
 | Plugin | ID | What it does |
 | --- | --- | --- |
 | [Address Book Sync](https://github.com/Batestinha/waap-plugin-address-book-sync) | `official.address-book-sync` | Saves group members to the bot's WhatsApp contacts once it learns their names; retries pending contacts and repairs labels it saved before. |
+| [AI Assistant](https://github.com/Batestinha/waap-plugin-nl-assistant) | `official.nl-assistant` | Answers questions and confirms actions in groups and private chats. |
 | [Archive Courier](https://github.com/Batestinha/waap-plugin-archive-courier) | `official.archive-courier` | Privately sends readable group archives: automatically to newcomers, or on request to an eligible recipient. |
 | [Bot News](https://github.com/Batestinha/waap-plugin-bot-news) | `official.bot-news` | News about the bot (new features, commands, rule changes), posted once in a community's updates group, which members join with `/updates`. |
 | [Calendar](https://github.com/Batestinha/waap-plugin-calendar) | `official.calendar` | Publishes a community's event schedule to the calendar feed of the workspace connected to the bot account. |

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const bundled = ['nl-assistant'];
+const bundled = [];
 const directories = relative => readdirSync(path.join(root, relative), { withFileTypes: true })
   .filter(entry => entry.isDirectory() || entry.isSymbolicLink()).map(entry => entry.name).sort();
 assert.deepEqual(directories('src/plugins/official'), bundled, 'Only the declared bundled plugins may ship in WABP');
@@ -41,4 +41,4 @@ if (process.argv.includes('--image')) {
     assert.ok(files.some(file => path.matchesGlob(file, pattern)), `Missing production compatibility fixture: ${pattern}`);
   }
 }
-console.log('Verified the NL Assistant bundle and external plugin boundaries.');
+console.log('Verified the empty core plugin bundle and external plugin boundaries.');

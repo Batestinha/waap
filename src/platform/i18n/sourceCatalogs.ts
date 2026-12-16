@@ -3,12 +3,11 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
 import { messageCatalogSchema, messageNamespaceSchema } from './schemas';
-import { assistantMessages } from '../../plugins/official/nl-assistant/messages';
 import { CORE_EN_MESSAGES, CORE_MESSAGE_NAMESPACE } from './defaultCatalog';
 import type { MessageCatalog } from './types';
 
 export function collectDefaultLanguageCatalogs(): Record<string, MessageCatalog> {
-  return { [CORE_MESSAGE_NAMESPACE]: CORE_EN_MESSAGES, 'official.nl-assistant': assistantMessages };
+  return { [CORE_MESSAGE_NAMESPACE]: CORE_EN_MESSAGES };
 }
 
 /** Only immutable installed source defaults belong in a redistributable pack. */
@@ -17,7 +16,6 @@ export async function collectInstalledLanguageCatalogs(db: Pick<PrismaClient, 'p
   const rows = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED' },
     select: { pluginId: true, version: true, manifestJson: true }, orderBy: { pluginId: 'asc' } });
   for (const row of rows) {
-    if (row.pluginId === 'official.nl-assistant') continue;
     let manifest = row.manifestJson;
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest) || !Object.hasOwn(manifest, 'defaultMessages')) {
       const definition = await db.pluginDefinition.findUnique({ where: { pluginId_version: { pluginId: row.pluginId, version: row.version } },

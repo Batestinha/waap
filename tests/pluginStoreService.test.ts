@@ -7,7 +7,7 @@ import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { CONSOLE_REGISTRY_CACHE_TTL_MS, PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
 import { piwigoGalleryManifest } from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
-import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
+import { assistantManifest } from '../.cache/official-plugin-tests/legacy-assistant/manifest';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
@@ -136,7 +136,7 @@ describe('PluginStoreService', () => {
     expect(packageLoad.mock.calls.map(([installation]) => installation.pluginId)).toEqual(['vendor.selected']);
   });
 
-  it('merges bundled, installed, and registry plugins while isolating registry failures', async () => {
+  it('merges installed and registry plugins while isolating registry failures', async () => {
     const registryPath = registryFile(registryIndex('vendor.registry'));
     const missingRegistry = path.join(tempDir(), 'missing.json');
     const store = createPluginDb();
@@ -162,7 +162,6 @@ describe('PluginStoreService', () => {
     const response = await service.getStore();
 
     expect(response.plugins.map((plugin) => plugin.pluginId)).toEqual(expect.arrayContaining([
-      'official.nl-assistant',
       'official.address-book-sync',
       'official.community-permanent-member-tag',
       'official.geocoder',
@@ -226,7 +225,7 @@ describe('PluginStoreService', () => {
     // A plugin that isn't installed shows what its registry entry republishes.
     expect(plugins.get('vendor.listed')).toMatchObject({ installed: false, name: 'Registry Plugin',
       author: { name: 'Registry Author', url: 'https://registry.example.test/author' } });
-    expect(plugins.get('official.nl-assistant')).toMatchObject({ name: 'AI Assistant', author: { name: 'Batestinha', url: 'https://github.com/Batestinha' } });
+    expect(plugins.has('official.nl-assistant')).toBe(false);
   });
 
   it('adds, checks, disables, and deletes DB registry sources', async () => {
@@ -266,24 +265,13 @@ describe('PluginStoreService', () => {
     await expect(service.install('vendor.retired',OPERATOR_IDENTITY_ID)).rejects.toThrow('replaced by vendor.current');
   });
 
-  it('treats bundled plugin installs as idempotent after definition sync', async () => {
+  it('requires an available package to install the assistant after definition sync', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
-    const service = new PluginStoreService(store.db, config());
-
-    await expect(service.install('official.nl-assistant', OPERATOR_IDENTITY_ID, assistantManifest.version)).resolves.toMatchObject({
-      pluginId: 'official.nl-assistant',
-      version: assistantManifest.version,
-      status: 'INSTALLED',
-      trustLevel: 'OFFICIAL',
-      sourceKind: 'BUNDLED'
-    });
-    expect((store.db as any).auditLog.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        actorIdentityId: OPERATOR_IDENTITY_ID,
-        action: 'plugin.install.noop_bundled'
-      })
-    });
+    const service = new PluginStoreService(store.db, config({ WAAPS_INDEX_URL: officialCatalogPath() }));
+    await expect(service.install('official.nl-assistant', OPERATOR_IDENTITY_ID, assistantManifest.version))
+      .rejects.toThrow(/was not found/);
+    expect(store.pluginInstallations.some(item => item.pluginId === assistantManifest.pluginId)).toBe(false);
   });
 
   it('preserves installed plugins that are no longer bundled during definition sync', async () => {

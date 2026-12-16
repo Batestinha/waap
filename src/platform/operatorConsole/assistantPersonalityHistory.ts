@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { assistantMessages } from '../../plugins/official/nl-assistant/messages';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { deterministicPersonalityTurn, isMove, localTerm, reflectionEvidence } from '../nlAssistant/personality';
 import { personalityEvidenceKeys, personalityStanza } from '../nlAssistant/personalityStore';
@@ -22,9 +21,19 @@ export const historyFilter = z.object({
   'The history cursor belongs to different groups.').refine(({ from, through }) => from <= through && Date.parse(through) - Date.parse(from) < 366 * day &&
   through <= new Date().toISOString().slice(0, 10), 'Choose up to 366 days ending today or earlier.');
 export const exampleIds = z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(exampleLimit).refine(unique);
+const practiceLabels = {
+  'open_decision': 'Lead with an unresolved decision',
+  'worked_example': 'Give a concrete example',
+  'guiding_question': 'Ask one guiding question',
+  'compare_options': 'Compare the available options',
+  'next_step': 'Identify the next step',
+  'warm_welcome': 'Welcome newcomers warmly',
+  'light_humor': 'Use light humor',
+};
+
 export function practiceLabel(value: string): string | undefined {
   const term = localTerm(value);
-  return isMove(value) ? assistantMessages['official.nl-assistant.personality.move.' + value]
+  return isMove(value) ? practiceLabels[value]
     : term && `“${term.term}” for “${term.meaning}”`;
 }
 

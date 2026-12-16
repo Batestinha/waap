@@ -1,3 +1,4 @@
+import { webSearchAccountControls } from './webSearchAccountControls';
 import { usableProfileWhere } from '../../governance/units/sharedProfiles';
 import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
 import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from '../../../../packages/plugin-sdk/src/controls';
@@ -156,7 +157,7 @@ export class ControlCatalogService {
       run: (target, fieldIds, commit) => this.translateSavedText(target, fieldIds, commit),
       quietMs: deps.textTranslationQuietMs, maxWaitMs: deps.textTranslationMaxWaitMs
     });
-    this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS, messageCatalogControl('core'),
+    this.staticControls = [...builtinControls, ...webSearchAccountControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS, messageCatalogControl('core'),
       ...BUNDLED_OFFICIAL_PLUGINS.filter(plugin => !plugin.manifest.configuration?.configuredMessages)
         .map(plugin => messageCatalogControl(plugin.manifest.messageNamespace, plugin.manifest.pluginId))].sort(byOrder);
     this.actions = [...builtinActions].sort(byOrder);

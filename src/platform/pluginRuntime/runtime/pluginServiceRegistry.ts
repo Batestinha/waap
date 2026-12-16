@@ -43,6 +43,7 @@ interface PluginServiceCallCancellation {
 }
 
 export interface PluginServiceRegistryDeps {
+  conversationPluginId?: string | undefined;
   pluginManager: PluginManagerForServices;
   setMemberBoolean?: ((pluginId: string, scopeId: string, identityId: string, setting: string, value: boolean) => Promise<void>) | undefined;
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentityById'>;
@@ -198,7 +199,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
             },
             run: async (context, input) => ({
               content: await withInvocationAudience(context.message?.chatId ? {scopeId: context.scopeId, actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
-                surface: context.message.context, chatId: context.message.chatId} : undefined, () => this.invoke('official.nl-assistant', {
+                surface: context.message.context, chatId: context.message.chatId} : undefined, () => this.invoke(this.conversationCaller(), {
                 serviceId: record.serviceId, method: record.method.name, scopeId: context.scopeId,
                 actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
                 groupId: context.groupId, groupWid: context.groupWid, managementMode: context.managementMode,
@@ -218,6 +219,11 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
         throw new Error(`Plugin ${plugin.manifest.pluginId} declared service ${declared.serviceId} but did not register it.`);
       }
     }
+  }
+
+  private conversationCaller(): string {
+    if (!this.deps.conversationPluginId) throw new Error('No conversation provider installed.');
+    return this.deps.conversationPluginId;
   }
 
   assistantReads(): AssistantTool[] {
