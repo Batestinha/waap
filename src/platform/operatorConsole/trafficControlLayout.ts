@@ -6,7 +6,7 @@ export const PRIVATE_MESSAGE_CONTROL_PREFIX = 'runtime.transport.privateMessageS
 export const TRAFFIC_LIMIT_CONTROL_PREFIX = 'runtime.transport.trafficLimits.';
 const limitIds = (policy: 'groupControlGovernor' | 'privateMessageSafety', keys: readonly string[]) =>
   keys.flatMap((key) => ['max', 'min'].map((end) => `${TRAFFIC_LIMIT_CONTROL_PREFIX}${policy}.${key}.${end}`));
-const LIMITS_DESCRIPTION = 'How far each setting above may go for all bots. Beyond the defaults, WABP may use WhatsApp faster than a person would; every change asks first.';
+const LIMITS_DESCRIPTION = 'How far each setting above may go for all bots. Beyond the defaults, waap may use WhatsApp faster than a person would; every change asks first.';
 export const NATIVE_CONTROL_IDS = NATIVE_CONTROL_TYPES.map((type) => 'runtime.transport.nativeControls.' + type);
 
 export const TRAFFIC_CONTROL_GROUPS = [

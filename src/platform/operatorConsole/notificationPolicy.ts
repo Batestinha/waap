@@ -5,7 +5,7 @@ import type { OperatorConsoleNotificationDomain, OperatorConsoleNotificationSeve
 export const NOTIFICATION_CATEGORIES = [
   { id: 'runtime-problems', label: 'Bot runtime problems', description: 'Unexpected stops and unavailable runtime bridges.', enabled: true },
   { id: 'whatsapp-problems', label: 'WhatsApp problems', description: 'Connection, provider and login problems that need attention.', enabled: true },
-  { id: 'plugin-problems', label: 'Plugin problems', description: 'Plugin failures, incompatible packages and WABS or other source errors.', enabled: true },
+  { id: 'plugin-problems', label: 'Plugin problems', description: 'Plugin failures, incompatible packages and waaps or other source errors.', enabled: true },
   { id: 'system-problems', label: 'System and database problems', description: 'Service, database and operational failures.', enabled: true },
   { id: 'security-problems', label: 'Security problems', description: 'Security failures. Expected policy denials remain in routine activity.', enabled: true },
   { id: 'security-changes', label: 'Security changes', description: 'Changes to owners, permissions and plugin trust, grouped in five-minute windows.', enabled: true },

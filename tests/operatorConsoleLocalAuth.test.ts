@@ -40,7 +40,7 @@ describe('operator-console built-in sign-in', () => {
   it('creates the first owner only with the logged setup code, then signs in with a session and CSRF pair', async () => {
     const harness = testHarness();
     const provider = await harness.server.inject({ url: '/api/v1/auth/provider', headers: { host } });
-    expect(provider.json()).toEqual({ provider: 'local', productLabel: 'WABP', hub: false, setupRequired: true });
+    expect(provider.json()).toEqual({ provider: 'local', productLabel: 'waap', hub: false, setupRequired: true });
     const code = harness.setupCode();
     expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
 
@@ -140,7 +140,7 @@ function testHarness(env: Record<string, string> = {}) {
     accountRuntimes: { launcherState: vi.fn(async () => ({ ok: true })) } as never,
     operations: {} as never,
     registry: {
-      manifest: vi.fn(() => ({ product: { name: 'WABP' }, modules: [] })),
+      manifest: vi.fn(() => ({ product: { name: 'waap' }, modules: [] })),
       registerRoutes: (instance: { post: Function }) => {
         instance.post('/api/v1/test-mutation', async () => ({ ok: true }));
       }

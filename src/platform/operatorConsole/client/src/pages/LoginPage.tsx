@@ -35,7 +35,7 @@ function LoginShell({ children }: { children: ReactElement | ReactElement[] }): 
   return <main className="login-screen">
     <section className="login-panel" aria-live="polite">
       <span className="login-mark"><WabpMark size={44} /></span>
-      <h1>WABP</h1>
+      <h1>waap</h1>
       {children}
     </section>
   </main>;
@@ -127,15 +127,15 @@ function LocalSignIn({ descriptor, signedOut }: { descriptor: OperatorConsoleAut
 
 function localCopy() {
   return authenticationLocale() === 'en' ? {
-    intro: 'Sign in to this WABP console.', signedOut: 'You signed out of this WABP console.',
-    setupIntro: 'Create the owner account of this new WABP console.',
+    intro: 'Sign in to this waap console.', signedOut: 'You signed out of this waap console.',
+    setupIntro: 'Create the owner account of this new waap console.',
     setupCode: 'Setup code', setupCodeHelp: 'Printed in the console log: docker compose logs operator-console',
     username: 'Username', password: 'Password', confirm: 'Repeat the password',
     passwordHelp: 'At least 12 characters.', mismatch: 'The passwords differ.', required: 'Required',
     createOwner: 'Create owner and sign in', signIn: 'Sign in', failed: 'Sign-in failed. Try again.'
   } : {
-    intro: 'Entre nesta consola WABP.', signedOut: 'Saiu desta consola WABP.',
-    setupIntro: 'Crie a conta de proprietário desta nova consola WABP.',
+    intro: 'Entre nesta consola waap.', signedOut: 'Saiu desta consola waap.',
+    setupIntro: 'Crie a conta de proprietário desta nova consola waap.',
     setupCode: 'Código de configuração', setupCodeHelp: 'Impresso no registo da consola: docker compose logs operator-console',
     username: 'Nome de utilizador', password: 'Palavra-passe', confirm: 'Repita a palavra-passe',
     passwordHelp: 'Pelo menos 12 caracteres.', mismatch: 'As palavras-passe são diferentes.', required: 'Obrigatório',
