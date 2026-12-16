@@ -1,3 +1,4 @@
+import { validateConsolePanelPurposes } from '../../../../packages/plugin-sdk/src/console-extensions';
 import { executionSchema, validateExecution } from '../../../../packages/plugin-sdk/src/execution';
 import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { pluginAiTasksSchema, validatePluginAiTasks } from '../../../../packages/plugin-sdk/src/ai';
@@ -427,6 +428,9 @@ export const pluginPackageManifestSchema = z.object({
   if (manifest.schemaVersion === 3 && !manifest.memberSubscriptions) ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: 'Declare member subscriptions, using [] for none.' });
   try { validatePluginAiTasks(manifest.aiTasks, manifest.messageNamespace, manifest.coreApiRange); } catch (error) { ctx.addIssue({ code: 'custom', path: ['aiTasks'], message: String(error) }); }
   try { validateMemberSubscriptions(manifest); } catch (error) { ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: String(error) }); }
+  try { validateConsolePanelPurposes(manifest.operatorConsole, manifest.coreApiRange); } catch (error) {
+    ctx.addIssue({ code: 'custom', path: ['operatorConsole', 'panels'], message: error instanceof Error ? error.message : String(error) });
+  }
   try { validatePluginConsoleOperations(manifest); } catch (error) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consoleOperations'], message: error instanceof Error ? error.message : String(error) });
   }

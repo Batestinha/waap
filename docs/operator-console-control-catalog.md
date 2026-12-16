@@ -20,6 +20,14 @@ Plugins extend the console through declarations in `operatorConsole`. They can d
 
 When a plugin adds an extension outside its own workspace, WAAP gives that contribution a transparent surface, a yellow dashed outline, and a tag showing the name from the installed manifest. These contributions include panels embedded in native settings, composer tools and work queues. When several plugins share a panel, the console identifies each contributor. A plugin’s own pages use the standard workspace layout. The host owns the styling and source attribution. Plugin packages have no CSS or component injection interface.
 
+### Configuration in the plugin workspace
+
+Every setting exposed by an extension must also be editable in the owning plugin’s Settings.
+Mark its panel with `purpose: "configuration"`, including mixed task and settings panels.
+The same builder, target checks and operations handle both entry points. Use `purpose: "task"`
+for single actions, queues and inspection. The console keeps unclassified older packages on
+the Extensions tab until their next release. See the [SDK guide](../packages/plugin-sdk/README.md#console-extensions).
+
 ## Placing console extensions in a chat
 
 Core API 0.3.93 adds optional `operatorConsole.chatPanels`. A package can place controls it already owns inside a chat. For example, a plugin with two existing settings can put them under Permissions.

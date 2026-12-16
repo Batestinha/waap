@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { compareSemver, isSemverRange } from './semver';
 
 /** Places where a plugin can offer an operator a task. */
 export const consoleExtensionTargetSchema = z.enum(['account', 'person', 'group', 'community', 'profile', 'installation']);
@@ -18,6 +19,36 @@ export const consoleExtensionSchema = z.object({
 export type ConsoleExtension = z.infer<typeof consoleExtensionSchema>;
 
 const extensionReference = { extensionId: contributionId.optional(), toolId: contributionId.optional() };
+export const PANEL_PURPOSE_CORE_VERSION = '0.3.101';
+/** A panel that edits any persistent setting is configuration, even if it also offers tasks. */
+export const consolePanelPurposeSchema = z.enum(['configuration', 'task']);
+export type ConsolePanelPurpose = z.infer<typeof consolePanelPurposeSchema>;
+
+/** Use publishing for new WAAPS entries. Older installed archives keep their original layout. */
+export function validateConsolePanelPurposes(metadata: {
+  panels?: readonly { id: string; purpose?: ConsolePanelPurpose | undefined }[] | undefined;
+  extensions?: readonly ConsoleExtension[] | undefined;
+  tools?: readonly ConsoleExtension[] | undefined;
+}, coreApiRange: string | undefined, publishing = false): void {
+  const minimum = coreApiRange && coreApiRange !== '*' && isSemverRange(coreApiRange)
+    && compareSemver(coreApiRange.replace(/^[~^]|^>=/u, ''), PANEL_PURPOSE_CORE_VERSION) >= 0;
+  const panels = new Map((metadata.panels ?? []).map(panel => [panel.id, panel]));
+  for (const panel of panels.values()) {
+    if (panel.purpose === undefined) continue;
+    consolePanelPurposeSchema.parse(panel.purpose);
+    if (!minimum) throw new Error('Panel purpose requires a minimum Core API of ' + PANEL_PURPOSE_CORE_VERSION + '.');
+  }
+  for (const extension of metadata.extensions ?? metadata.tools ?? []) {
+    for (const id of extension.panelIds) {
+      const panel = panels.get(id);
+      if (!panel) throw new Error(`Extension ${extension.id} references unknown panel ${id}.`);
+      if ((publishing || minimum) && panel.purpose === undefined) {
+        throw new Error(`Extension panel ${id} must declare purpose "configuration" or "task".`);
+      }
+    }
+  }
+}
+
 type ExtensionReference = { extensionId?: string | undefined; toolId?: string | undefined };
 export const consoleExtensionId = (reference: ExtensionReference): string | undefined =>
   reference.extensionId ?? reference.toolId;

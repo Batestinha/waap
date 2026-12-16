@@ -35,6 +35,27 @@ describe('plugin package manifest', () => {
     });
   });
 
+  it('gates panel purposes on the new Core API and preserves historical tools', () => {
+    for (const key of ['extensions', 'tools']) {
+      const parse = (coreApiRange: string, purpose?: string) => pluginPackageManifestSchema.parse(packageManifest({
+        coreApiRange, consoleOperations: [{ operationId: 'vendor.plugin.read', description: 'Read', access: 'read', authorization: 'operator' }],
+        operatorConsole: {
+          [key]: [{ id: 'delivery', label: 'Delivery', targets: ['group'], panelIds: ['editor'] }],
+          panels: [{ id: 'editor', label: 'Editor', description: 'Edit', order: 1, purpose,
+            builderId: 'generic.console-view.v1', stateOperation: 'read',
+            builderEndpoints: { state: '/api/v1/plugins/vendor.plugin/:scopeId/operations/read' } }]
+        }
+      }));
+      expect(() => parse('^0.3.100')).not.toThrow();
+      expect(() => parse('*', 'task')).toThrow(/minimum Core API/);
+      expect(() => parse('^0.3.100', 'configuration')).toThrow(/minimum Core API/);
+      expect(() => parse('^0.3.101')).toThrow(/must declare purpose/);
+      expect(() => parse('^0.3.101', 'unknown')).toThrow(/purpose/);
+      expect(() => parse('>=0.3.101', 'configuration')).not.toThrow();
+      expect(() => parse('~0.3.101', 'task')).not.toThrow();
+    }
+  });
+
   it('rejects invalid ids, ranges, and entrypoints', () => {
     expect(() => pluginPackageManifestSchema.parse(packageManifest({ pluginId: 'Vendor.Plugin' })))
       .toThrow();

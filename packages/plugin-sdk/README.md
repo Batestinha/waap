@@ -199,6 +199,21 @@ Declare source wording in `manifest.defaultMessages`, under your own message nam
 
 ## Console Extensions
 
+Every operator-editable setting must be editable under **Settings** in the plugin workspace.
+Chat and other console placements reuse those editors. Starting with Core API 0.3.101, declare
+`purpose` on every `operatorConsole.panels[]` entry used by an extension or legacy tool.
+Use `"configuration"` for settings, persistent permissions, destinations and mixed panels.
+Use `"task"` for one-off work such as sending a draft or retrying delivery.
+New WAAPS releases with extension panels must set a compatible minimum core version.
+Use `validateConsolePanelPurposes(operatorConsole, coreApiRange, true)` before packaging.
+
+Place configuration panels by their full control ID in `settings.sections[].controlIds`,
+or let WAAP use their section and order. The workspace supplies the selected extension
+target. Offer a `profile` target for profile-wide edits that a chat-specific view hides.
+Test editing and reading the setting back with distinct profile and unit IDs.
+A plugin with no editable settings needs no placeholder controls.
+
+
 A package can publish a task from one or more places in the console with `operatorConsole.extensions`. Each declaration has a local `id`, a `label`, `targets` and an ordered list of `panelIds`. The console resolves the panels inside that package. Each panel keeps its existing read operation, action permissions and host renderer. Its settings page remains available.
 
 ```json

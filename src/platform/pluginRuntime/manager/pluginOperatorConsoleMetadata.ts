@@ -1,4 +1,4 @@
-import { chatPanelSchema, chatComposerToolSchema, chatSettingsSectionSchema, consoleExtensionSchema, consoleExtensionId, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/console-extensions';
+import { consolePanelPurposeSchema, chatPanelSchema, chatComposerToolSchema, chatSettingsSectionSchema, consoleExtensionSchema, consoleExtensionId, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/console-extensions';
 import { z } from 'zod';
 import { WHATSAPP_TEXT_SURFACE_IDS } from '../../../../packages/plugin-sdk/src/text-surfaces';
 import { INTEGRATION_TEXT_SET_ID_PATTERN } from '../../../../packages/plugin-sdk/src/integration-text';
@@ -278,6 +278,7 @@ export const operatorConsoleInternalConfigPathSchema = z.object({
  * /api/v1/plugins/<pluginId>/:scopeId/operations/<operation>). Ids travel as query placeholders.
  */
 export const operatorConsolePluginPanelSchema = z.object({
+  purpose: consolePanelPurposeSchema.optional(),
   id: z.string().regex(/^[a-z][A-Za-z0-9-]*$/, 'Invalid operator-console panel id'),
   label: z.string().min(1).max(120),
   description: z.string().min(1).max(1000),
