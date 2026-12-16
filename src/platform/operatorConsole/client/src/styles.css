@@ -3666,6 +3666,7 @@ button.m-row-main { cursor:pointer; }
 
 .bot-roster-workspace { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.5rem; align-items: start; }
 .roster-identities .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
+.roster-crew > .m-row + .m-row > .m-row-main { padding-inline-start: clamp(2rem, 4vw, 2.875rem); }
 .crew-chat-open { color: inherit; background: transparent; padding: 0; border: 0; text-align: left; font: inherit; font-weight: 600; cursor: pointer; }
 
 .crew-filters, .crew-chats-list { min-width: 0; max-width: 100%; }

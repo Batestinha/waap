@@ -192,7 +192,7 @@ function CrewRoster(props: RoutedPageProps) {
       const bots = members(crew).flatMap(binding => botFor(binding) ?? []);
       if (needle && !bots.some(matches)) return null;
       return <Section key={crew.id} title="Crew" flush>
-        <div className="m-list roster-identities">
+        <div className="m-list roster-identities roster-crew">
           <EntityRow title={bots.map(b => b.name).join(' + ') || 'Review crew'} leading={<RowIcon><Users size={18} /></RowIcon>}
             subtitle="Members, assignments, coverage and handover" onClick={() => select(crew.id)} />
           {bots.map(rosterRow)}
