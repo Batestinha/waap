@@ -112,7 +112,7 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
         resetLoginAttempt();
         lastManifest.current = nextManifest;
         setManifest(nextManifest);
-        setAuthProductLabel(nextSession.provider === 'topomare-session' ? 'Topo & Maré' : 'waap');
+        setAuthProductLabel(nextSession.provider === 'topomare-session' ? 'Topo & Maré' : 'WAAP');
         setSession(nextSession);
         setAuthenticated(true);
       } catch (error) {

@@ -25,11 +25,11 @@ describe('machine reader plugin catalog', () => {
       setSelectedRuntimeBindingId: vi.fn(), reload: async () => {}, replaceState: vi.fn()
     },
     manifest: {
-      generatedAt: '2026-11-22T00:00:00Z', product: { name: 'waap', version: 'test' },
+      generatedAt: '2026-11-22T00:00:00Z', product: { name: 'WAAP', version: 'test' },
       frontend: { buildId: null, stale: false }, remote: { enabled: false, mode: 'local' }, modules: []
     },
     page: {
-      id: 'plugin-catalog', title: 'waaps', navLabel: 'waaps', description: 'Plugin catalog',
+      id: 'plugin-catalog', title: 'WAAPS', navLabel: 'WAAPS', description: 'Plugin catalog',
       path: '/plugins/waaps', renderer: 'pluginCatalog', apiPath: '/api/v1/plugin-store',
       order: 20, rendererOptions: { machineRead: true }
     }
@@ -143,7 +143,7 @@ describe('machine reader plugin catalog', () => {
     for (const text of ['Automatic updates','Exclude from automatic updates','Review updates','Group Administration Assistant']) expect(html).toContain(text);
   });
 
-  it('opens waaps directly with a Manage link and no administration tabs', () => {
+  it('opens WAAPS directly with a Manage link and no administration tabs', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
     expect(html).toContain('Group Administration Assistant');
@@ -158,7 +158,7 @@ describe('machine reader plugin catalog', () => {
     for (const label of ['Plugin runtime status', 'Sources', 'Updates (', 'Installed (', 'Sideload']) expect(html).not.toContain(label);
   });
 
-  it('only offers installation for a new waaps package', () => {
+  it('only offers installation for a new WAAPS package', () => {
     usePageData.mockReturnValue({ data: {plugins:catalog}, loading:false, error:'', reload:vi.fn() });
     useOptionalPageData.mockReturnValue({ data: {plugin:catalog[2]}, loading:false, error:'', reload:vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps?plugin=example.calendar']}>

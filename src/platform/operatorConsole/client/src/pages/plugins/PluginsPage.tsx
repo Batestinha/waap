@@ -74,11 +74,11 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       const next = new URLSearchParams(search);
       next.delete('view');
       if (selected.installed) return <Navigate replace to={installedPluginsPath + '?' + next} />;
-      return <Alert type="info" message="This plugin is not installed." action={<Link to={waapsPath + '?' + next}>View in waaps</Link>} />;
+      return <Alert type="info" message="This plugin is not installed." action={<Link to={waapsPath + '?' + next}>View in WAAPS</Link>} />;
     }
     const split = !machineRead && Boolean(selectedPluginId);
     const detail = split ? <Space direction="vertical" size="large" className="full-width">
-      {management && search.get('returnTo') === waapsPath && <Link to={waapsPath}>Back to waaps</Link>}
+      {management && search.get('returnTo') === waapsPath && <Link to={waapsPath}>Back to WAAPS</Link>}
       <PluginDetailPage key={selectedPluginId} management={management} pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={packagesChanged} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </Space> : undefined;
     const storeCard = (plugin: JsonRecord) => {
@@ -410,7 +410,7 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
   const { message, modal } = App.useApp();
   const id = stringValue(props.registry.id);
   const mutable = props.registry.mutable !== false;
-  const sourceName = !mutable && id === 'official' ? 'waaps' : stringValue(props.registry.name);
+  const sourceName = !mutable && id === 'official' ? 'WAAPS' : stringValue(props.registry.name);
   const [name, setName] = useState(sourceName);
   const [url, setUrl] = useState(stringValue(props.registry.url));
   const [trustLabel, setTrustLabel] = useState(stringValue(props.registry.trustLabel));
@@ -469,7 +469,7 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
   </ItemDetails>;
 }
 
-/** The author a plugin declares about itself; waap never substitutes anything else. */
+/** The author a plugin declares about itself; WAAP never substitutes anything else. */
 function PluginAuthorLine(props: { plugin: Record<string, unknown>; linked?: boolean; bare?: boolean }): ReactElement {
   const author = asRecord(props.plugin.author);
   const name = stringValue(author.name);
@@ -605,9 +605,9 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
         <div className="plugin-get-status">
           {props.plugin.supersededBy ? <span>Replaced by {stringValue(props.plugin.replacementName, stringValue(props.plugin.supersededBy))}</span>
             : props.plugin.installed ? <span><CheckCircle2 size={16} aria-hidden="true" /> Installed · version {stringValue(props.plugin.installedVersion)}</span>
-              : <span>Not installed · version {version}{props.plugin.compatible === false ? ' · not compatible with this waap' : ''}</span>}
+              : <span>Not installed · version {version}{props.plugin.compatible === false ? ' · not compatible with this WAAP' : ''}</span>}
           {props.plugin.installBlockedReason ? <span className="plugin-get-blocked">{stringValue(props.plugin.installBlockedReason)}</span> : null}
-          {props.plugin.compatible === false && props.plugin.installed ? <span className="plugin-get-blocked">Not compatible with this waap version.</span> : null}
+          {props.plugin.compatible === false && props.plugin.installed ? <span className="plugin-get-blocked">Not compatible with this WAAP version.</span> : null}
         </div>
         <PageActions
           primary={!props.management && !props.plugin.supersededBy ? {

@@ -13,7 +13,7 @@ export interface WhatsAppInfoPage {
   toolbar?: ReactNode;
   content: ReactNode;
   href?: string;
-  /** USER 12-11: Settings tells WhatsApp's own settings apart from waap's and from plugins'. Default: native. */
+  /** USER 12-11: Settings tells WhatsApp's own settings apart from WAAP's and from plugins'. Default: native. */
   embedded?: boolean;
   origin?: 'contextual' | 'native' | 'wabp' | 'plugin' | undefined;
   /** Plugin pages: the plugin that provides the feature. */
@@ -25,7 +25,7 @@ export interface WhatsAppInfoPage {
 const BLOCKS: Array<{ origin: NonNullable<WhatsAppInfoPage['origin']>; label: string }> = [
   { origin: 'native', label: 'WhatsApp' },
   { origin: 'contextual', label: 'In this chat' },
-  { origin: 'wabp', label: 'waap · read only' },
+  { origin: 'wabp', label: 'WAAP · read only' },
   { origin: 'plugin', label: 'Plugin settings' }
 ];
 const blockIcon = (origin: NonNullable<WhatsAppInfoPage['origin']>) => origin === 'wabp' ? <WaapMark size={16} />
@@ -175,7 +175,7 @@ export function WhatsAppInfoPane(props: {
     {active ? <header className="whatsapp-info-detail-header">
       <Button type="text" aria-label="Back to Settings" onClick={() => open()} icon={<ArrowLeft size={20} />} />
       <h2 tabIndex={-1} ref={heading}>{active.title}</h2>
-      {active.origin === 'wabp' && <span className="whatsapp-info-origin is-wabp">{blockIcon(active.origin)} waap · read only</span>}
+      {active.origin === 'wabp' && <span className="whatsapp-info-origin is-wabp">{blockIcon(active.origin)} WAAP · read only</span>}
       {active.pluginName && <span className="whatsapp-info-origin">From {active.pluginName}</span>}
       {active.toolbar ? <div className="whatsapp-info-detail-toolbar">{active.toolbar}</div> : null}
     </header> : null}

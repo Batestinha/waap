@@ -16,7 +16,7 @@ const pages = [
   ...(id==='chat-archive'?{runtimeContext:'single-required'}:{}),
   rendererOptions: id==='plugin-catalog'? {sideload:{queryKey:'sideload'},updates:{policyPath:'/api/update-policy',updateAllPath:'/api/update-all'}}:
     id==='operator-notifications'?{preferencesApiPath:'/api/prefs'}:{}}));
-const manifest={product:{name:'waap'},modules:[present({id:'demo',pages,permissions:[],actions:[],controls:[]})]};
+const manifest={product:{name:'WAAP'},modules:[present({id:'demo',pages,permissions:[],actions:[],controls:[]})]};
 manifest.modules.push(present({id:'plugin:sample0',title:'Club Calendar',pages:[
   {id:'sample-settings',renderer:'pluginSettings',title:'Club Calendar',path:'/sample-settings',apiPath:'/api/sample0',rendererOptions:{pluginId:'sample0'}},
   {id:'sample-tool',renderer:'pluginTool',title:'Schedule',path:'/sample-tool',apiPath:'/api/sample0',rendererOptions:{pluginId:'sample0',toolId:'schedule',targets:['group'],controlIds:[]}}
@@ -39,7 +39,7 @@ const fixtures={manifest,session:{displayName:'Operator',provider:'oidc',authori
 fixtures.tree={orphanChildGroups:[],standaloneGroups:[],communities:[],groups:[],roots:fixtures.list};
 fixtures.detail={...fixtures.list[0],pluginInstances:[{pluginId:'sample0',enabled:true}]};
 Object.assign(fixtures,{
-  provider:{provider:'local',productLabel:'waap'},
+  provider:{provider:'local',productLabel:'WAAP'},
   detail: { name: 'Club profile', pluginInstances: [{ pluginId: 'sample0', enabled: true }],
     summary: '2 upcoming', rows: [{ label: 'Next event', value: 'Riverside walk · 20 Dec · 10:00' }] },
   'chat.crew.overview':{result:{crewId:'demo',assignments:[],routeOptions:[],sharedPluginIds:[],
@@ -251,7 +251,7 @@ async function run(browser,width,lang){
       const text=row.querySelector('.m-row-subtitle').getBoundingClientRect();
       return text.width>200 && text.bottom<=row.querySelector('.m-row-trailing').getBoundingClientRect().top;
     }));
-    else assert.equal(await page.$eval('.operator-product-name',n=>n.querySelector('svg') && n.innerText),'waap');
+    else assert.equal(await page.$eval('.operator-product-name',n=>n.querySelector('svg') && n.innerText),'WAAP');
     await go('/platform/pacing');
     await shot('pacing');
     await visible('.operator-preferences [data-ui=input-group]');

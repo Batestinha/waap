@@ -22,7 +22,7 @@ const envFileParamsSchema = z.object({
 const transportProviderParamsSchema = envFileParamsSchema.extend({
   // A bot's one WhatsApp connection (whatsmeow), or the runtime's own `web` provider.
   providerId: z.string().trim().min(1).refine((providerId) => isWhatsAppConnectionProvider(providerId) || providerId === 'web', {
-    message: 'waap links one WhatsApp connection per account, through whatsmeow.'
+    message: 'WAAP links one WhatsApp connection per account, through whatsmeow.'
   })
 });
 
@@ -946,7 +946,7 @@ function pluginsModule(): OperatorConsoleModule {
     manifest: {
       id: 'plugins',
       title: 'Plugins',
-      description: 'Installing plugins from waaps and managing installed plugins.',
+      description: 'Installing plugins from WAAPS and managing installed plugins.',
       navOrder: 90,
       permissions: ['operator_console.read', 'plugin.inspect', 'plugin.install', 'plugin.update', 'plugin.remove', 'plugin.trust', 'plugin.enable', 'plugin.configure'],
       actions: [

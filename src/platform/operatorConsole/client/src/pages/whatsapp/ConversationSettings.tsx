@@ -103,7 +103,7 @@ export function ConversationSettings(props: {
         {detail?.muted !== false ? <Button disabled={busy} onClick={() => void apply({ kind: 'unmute' })}>Unmute</Button> : null}
       </SettingRow>
       {props.isDirect ? <SettingRow label="Disappearing messages"
-        help={detail?.disappearingSeconds !== undefined ? 'Read from WhatsApp' : duration === undefined ? 'Current timer unknown' : 'Last change requested from waap'}>
+        help={detail?.disappearingSeconds !== undefined ? 'Read from WhatsApp' : duration === undefined ? 'Current timer unknown' : 'Last change requested from WAAP'}>
         <Select aria-label="Disappearing messages" placeholder="Choose a timer" value={detail?.disappearingSeconds ?? duration ?? null} options={TIMER_OPTIONS}
           disabled={busy} onChange={(value: number) => void apply({ kind: 'disappearing', durationSeconds: value }, () => setDuration(value))} />
       </SettingRow> : null}

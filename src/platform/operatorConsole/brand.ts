@@ -1,6 +1,6 @@
 /** Product names stay fixed when the interface language changes. */
-export const platformName = 'waap';
-export const storeName = 'waaps';
+export const platformName = 'WAAP';
+export const storeName = 'WAAPS';
 export const platformExpansion = {
   en: 'Platform for WhatsApp Automation',
   'pt-PT': 'Plataforma de Automação para WhatsApp',
