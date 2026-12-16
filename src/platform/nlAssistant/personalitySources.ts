@@ -21,8 +21,10 @@ export function historySetting({ scopeId, botIdentityId }: PersonalityKey, accou
 }
 
 export async function personalitySources(db: Prisma.TransactionClient, scopeId: string, binding: string) {
+  const chats = await db.unitChat.findMany({ where: { unitId: scopeId }, select: { chatId: true } });
   const links = await db.chatProfile.findMany({
-    where: { botProfileId: scopeId, group: { runtimeBindingId: binding, enrollmentStatus: { in: ['ENROLLED', 'LEFT'] } } },
+    distinct: ['groupId'],
+    where: { group: { chatId: { in: chats.map(c => c.chatId) }, runtimeBindingId: binding, enrollmentStatus: { in: ['ENROLLED', 'LEFT'] } } },
     select: { group: { select: { chatId: true, displayName: true, enrollmentStatus: true,
       communityMetadata: { select: { isCommunity: true } } } } }
   });

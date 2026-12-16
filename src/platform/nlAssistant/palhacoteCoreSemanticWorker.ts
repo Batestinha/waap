@@ -174,8 +174,9 @@ export class AssistantSemanticHumourWorker {
       const candidate = await tx.assistantHumourCandidate.findFirst({ where: due, select: { id: true } });
       if (!candidate) return [];
       const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantScopePersonality"
-        WHERE id = ${target.profileId} AND EXISTS (SELECT 1 FROM "AssistantVoiceAssignment" a WHERE a."voiceId"=${target.profileId}
-          AND a."scopeId"=${target.scopeId} AND a."botIdentityId"=${target.botIdentityId})
+        WHERE id = ${target.profileId} AND "unitId"=${target.scopeId}
+          AND EXISTS (SELECT 1 FROM "Bot" b JOIN "WhatsAppAccount" a ON a.id=b."whatsAppAccountId"
+            WHERE b.id="AssistantScopePersonality"."ownerBotId" AND a."identityId"=${target.botIdentityId})
           AND mode <> 'PAUSED' FOR UPDATE`;
       if (!locked || await tx.assistantHumourCandidate.findFirst({
         where: { ...source, leaseUntil: { gt: now } }, select: { id: true }

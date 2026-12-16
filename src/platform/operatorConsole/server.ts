@@ -164,6 +164,13 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
           return reply.send({ bots: [{ runtimeBindingId, label: bot.label, running: bot.running }],
             counts: { total: 1, running: bot.running ? 1 : 0 } });
         }
+        if (pathname === '/api/v1/permissions') {
+          const query = z.object({ runtimeBindingId: z.string() }).safeParse(request.query);
+          if (!query.success || query.data.runtimeBindingId !== runtimeBindingId) {
+            return reply.code(403).send({ error: 'Machine browser reader runtime mismatch.' });
+          }
+          return reply.send(await deps.operations.machineReadRoles(runtimeBindingId));
+        }
         if (pathname === '/api/v1/scopes/list') return reply.send([]);
         if (pathname === '/api/v1/plugin-store') {
           const query = z.object({ scopeId: z.string().min(1).max(160).optional(), pluginId: z.string().min(1).max(160).optional() }).parse(request.query);
@@ -185,10 +192,29 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
     return deps.operations.statistics.report(request.query, principal.permissions.full);
   });
+  server.get('/api/v1/bots', (request, reply) => {
+    if (!requireAuthenticatedPrincipal(authenticatedPrincipals, request).permissions.full) return reply.code(403).send();
+    return deps.operations.botDirectory.read();
+  });
+  server.post('/api/v1/bots', async (request, reply) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    if (!principal.permissions.full) return reply.code(403).send();
+    const body = request.body as Record<string, unknown> | null;
+    await deps.operations.auditOperatorConsoleSystemAction('operator_console.bot_directory.requested', {
+      operatorPrincipalId: principal.operatorId,
+      ...Object.fromEntries(['action','botId','profileId','surface','pluginId','accountId'].flatMap(field =>
+        typeof body?.[field] === 'string' ? [[field, body[field].slice(0, 120)]] : []))
+    });
+    return deps.operations.botDirectory.change(request.body, principal.operatorId);
+  });
   const personalityEndpoint = '/api/v1/plugins/official.nl-assistant/:scopeId/personality';
   const personalityContext = (request: FastifyRequest) => ({
     ...z.object({ scopeId: z.string().trim().min(1) }).parse(request.params),
     ...z.object({ runtimeBindingId: z.string().trim().min(1) }).parse(request.query)
+  });
+  server.get(personalityEndpoint + '/units', request => {
+    const { runtimeBindingId, scopeId } = personalityContext(request);
+    return deps.operations.assistantPersonality.units(runtimeBindingId, scopeId);
   });
   server.get(personalityEndpoint, request => {
     const context = personalityContext(request);

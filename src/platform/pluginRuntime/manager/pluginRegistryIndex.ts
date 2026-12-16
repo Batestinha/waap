@@ -1,3 +1,4 @@
+import { executionSchema, validateExecution } from '../../../../packages/plugin-sdk/src/execution';
 import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { PLUGIN_HOST_CONTRACT_PATTERN } from '../manifest';
 import { pluginAiTasksSchema, validatePluginAiTasks } from '../../../../packages/plugin-sdk/src/ai';
@@ -49,6 +50,7 @@ export const registryPluginVersionSchema = z.object({
   dataVersion: z.string().min(1).optional(),
   aiTasks: pluginAiTasksSchema.optional(),
   scopeClock: scopeClockMetadataSchema.optional(),
+  execution: executionSchema.optional(),
   crewCollection: z.boolean().optional(),
   configuration: pluginConfigurationMetadataSchema.optional(),
   consoleOperations: z.array(pluginConsoleOperationDeclarationSchema).optional(),
@@ -82,6 +84,7 @@ export const registryPluginVersionSchema = z.object({
   help: pluginHelpMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.optional()
 }).superRefine((version, ctx) => {
+  try { validateExecution(version); } catch (error) { ctx.addIssue({ code: 'custom', path: ['execution'], message: String(error) }); }
   if (version.humanOnlyRoles?.some(key => !version.roles.some(role => role.key === key))) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['humanOnlyRoles'], message: 'Choose a role declared by this plugin version.' });
   }

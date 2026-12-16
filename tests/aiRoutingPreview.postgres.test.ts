@@ -14,10 +14,15 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
   const db = new PrismaClient({ datasourceUrl: url ?? 'postgresql://unused@localhost:1/unused' });
   const now = new Date('2097-03-15T10:00:00Z');
   const bot = randomUUID(), account = randomUUID(), binding = randomUUID(), scope = randomUUID(), parent = randomUUID();
+  const owner = randomUUID(), unit = randomUUID();
   const cloud = randomUUID(), local = randomUUID();
   const approvals: string[] = [];
   let ownsBudget = false;
   afterAll(async () => {
+    await db.assistantScopePersonality.deleteMany({ where: { ownerBotId: owner } });
+    await db.unit.deleteMany({ where: { id: unit } });
+    await db.bot.deleteMany({ where: { id: owner } });
+    await db.botProfile.deleteMany({ where: { id: { in: [scope, parent] } } });
     await db.whatsAppAccount.deleteMany({ where: { id: account } });
     await db.waIdentity.deleteMany({ where: { id: bot } });
     await db.assistantModelAccount.deleteMany({ where: { id: { in: [local, cloud] } } });
@@ -38,6 +43,8 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     await db.botProfile.create({ data: { id: scope, kind: 'GROUP_BUNDLE', name: 'Example scope', whatsAppAccountId: account, parentScopeId: parent } });
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: parent, enabled: true,
       configJson: { enabled: true, model: { provider: 'openai' } } } });
+    await db.bot.create({ data: { id: owner, name: 'Test', whatsAppAccountId: account,
+      units: { create: { id: unit, kind: 'ACCOUNT', name: 'Self' } }, routes: { create: { surface: 'self', profileId: scope } } } });
     const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, scopeId: scope, ...direction }, now);
     await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', scopeId: scope })).rejects.toMatchObject({ statusCode: 404 });
     await expect(aiRoutingPreview(db, { scopeId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');
@@ -64,10 +71,10 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     expect(restricted.scope?.locality).toBe('local-only');
     expect(restricted.routes.every(row => row.accounts.every(a => a.locality !== 'cloud'))).toBe(true);
     await db.assistantProfileAiPolicy.delete({ where: { botProfileId: parent } });
-    const profile = await db.assistantScopePersonality.create({ data: { scopeId: scope, botIdentityId: bot, mode: 'REVIEW' } });
-    await db.runtimeSetting.create({ data: { ...conversationSetting(account, scope, bot),
-      valueJson: newConversationLearning(scope, profile.id, now, false) } });
-    const key = semanticHumourSetting(account, scope, bot);
+    const profile = await db.assistantScopePersonality.create({ data: { ownerBotId: owner, unitId: unit, mode: 'REVIEW' } });
+    await db.runtimeSetting.create({ data: { ...conversationSetting(account, unit, bot),
+      valueJson: newConversationLearning(unit, profile.id, now, false) } });
+    const key = semanticHumourSetting(account, unit, bot);
     const policy = { enabledAt: now.toISOString(), config: { mode: 'hybrid', cloudAccountId: cloud, localAccountId: local } };
     await db.runtimeSetting.create({ data: { ...key, valueJson: policy } });
     expect((await scoped()).routes[2]?.accounts.map(a => a.id)).toEqual([cloud]);
@@ -84,7 +91,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     const exhausted = (await scoped()).routes[2];
     expect(exhausted?.status).toBe('Budget reached');
     expect(exhausted?.details).toContainEqual({ label: 'Classification mode', value: 'Automatic' });
-    expect(exhausted?.details).toContainEqual({ label: 'Bot Profile cloud allowance', value: '0 left today · 20 left this month' });
+    expect(exhausted?.details).toContainEqual({ label: 'Unit cloud allowance', value: '0 left today · 20 left this month' });
     await db.assistantModelAccount.update({ where: { id: cloud }, data: { monthlyCallLimit: 0 } });
     expect((await scoped()).routes[1]?.accounts.map(a => a.id)).toEqual([local]);
     await db.botSetting.create({ data: { key: ASSISTANT_INSTALLATION_BUDGET_SETTING, valueJson: { monthlyCallLimit: 0, monthlyTokenLimit: null } } });

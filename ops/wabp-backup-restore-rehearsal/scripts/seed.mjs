@@ -255,7 +255,7 @@ COMMIT;
 }
 
 async function seedGalleryDatabase() {
-  const packageDir = '/app/src/plugins/official/piwigo-gallery';
+  const packageDir = path.join(path.dirname(expectationsPath), 'gallery');
   const declarations = [{
     name: GALLERY_DATABASE,
     engine: 'sqlite',

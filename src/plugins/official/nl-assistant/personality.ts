@@ -21,8 +21,9 @@ export async function interpretFeedback(input: ReflectionInput, model: Assistant
 }
 export function assistantReplyAudience(input: {
   chatId: string; chatSurface: 'group' | 'private'; context: string;
-  plane: 'managed_group' | 'platform_admin'; groupWid?: string | undefined; actorIdentityId: string;
+  plane: 'managed_group' | 'platform_admin' | 'personal'; groupWid?: string | undefined; actorIdentityId: string;
 }): AssistantReplyAudience | undefined {
+  if (input.plane === 'personal') return;
   if (input.chatSurface === 'private' && input.context === 'private') return { memberIdentityId: input.actorIdentityId };
   if (input.plane === 'managed_group' && input.chatSurface === 'group' && input.groupWid === input.chatId) {
     return { groupWid: input.groupWid };

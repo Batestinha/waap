@@ -1,12 +1,13 @@
 # WABP — WhatsApp Bot Platform
 
-WABP is a self-hosted platform for running WhatsApp bots that help manage
-communities: groups and their sub-groups, members and roles, events, polls,
-welcomes for newcomers, chat archives and more. You run it on your own machine
-or server, link one or more WhatsApp accounts to it, and manage everything from
-a web console. Features beyond the core come as plugins from the
-[WABS](https://github.com/Batestinha/wabs), which you install from the
-console.
+WABP is a self-hosted platform for running bots. A bot can keep notes in
+WhatsApp’s Message yourself chat, answer private messages, manage a
+community or run a scheduled integration without a WhatsApp account.
+You choose what it does in the operator console. Install additional
+plugins from [WABS](https://github.com/Batestinha/wabs).
+
+Read the [domain model](docs/domain-model.md) and
+[run a bot without groups](docs/independent-plugins.md).
 
 WABP needs no website, domain or external login service. It works on a home
 server reached only from your own network or over Tailscale, and it can also
@@ -189,11 +190,11 @@ browser ──> operator console ──> lifecycle-broker ──> one bot contai
 - **lifecycle-broker:** the only container with access to the Docker socket.
   It accepts start, stop and restart for a bot whose settings the console
   wrote, and nothing else.
-- **Bot (account runtime):** one container per linked WhatsApp account. It runs
+- **Account runtime** runs one container per linked WhatsApp account. It runs
   the whatsmeow transport, commands, flows, jobs, the outbox and the installed
   plugins.
-- **Plugins:** versioned packages listed in WABS, installed and enabled per bot
-  and per community from the console. Plugins work through a versioned SDK
+- **Plugins:** versioned packages listed in WABS, installed and enabled through
+  Bot Profiles in the console. Plugins work through a versioned SDK
   (`packages/plugin-sdk`). Where a plugin needs an outside service (a
   calendar, a gallery, an identity provider), it gets it through a declared
   capability rather than a hard-coded website.

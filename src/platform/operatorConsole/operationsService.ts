@@ -1,3 +1,4 @@
+import { BotDirectory } from './botDirectory';
 import { chatSurfaceTarget, chatSurfaceDetailQuery, chatSurfaceDraftRequest, chatSurfaceDraftTarget, chatToolContexts, discoverChatSurfaces, enabledByProfile, validateChatDraftInput, type SurfaceContext } from './chatSurfaceDiscovery';
 import { pluginToolPath } from './pluginPackagePages';
 import { pluginSettingsPath } from './pluginSettingsLayout';
@@ -744,6 +745,7 @@ export class OperatorConsoleOperationsService {
   private readonly pluginStore: PluginStoreService;
   private readonly settings: BotSettingsService;
   readonly assistantAccounts: AssistantAccountsService;
+  readonly botDirectory: BotDirectory;
   readonly assistantPersonality: AssistantPersonalityService;
   private readonly chatArchive: ChatArchiveService;
   private readonly chatArchiveAccess: ChatArchiveAccessService;
@@ -849,6 +851,7 @@ export class OperatorConsoleOperationsService {
   ) {
     this.statistics = new StatisticsService(db);
     this.assistantAccounts = new AssistantAccountsService(db, config, { discoverOnChange: true });
+    this.botDirectory = new BotDirectory(db, config);
     this.assistantPersonality = new AssistantPersonalityService(db);
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.scopes = new ScopeManager(db, config.WHATSAPP_ACCOUNT_ID);
@@ -1799,6 +1802,26 @@ export class OperatorConsoleOperationsService {
     const parsed = selectedRuntimeSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     return this.pluginStore.getInstalledStore(context);
+  }
+
+  /** Only public role declarations. Assignments and overrides stay with the owning plugin. */
+  async machineReadRoles(runtimeBindingId: string) {
+    await this.resolveRuntimeContext({ runtimeBindingId });
+    const plugins = await this.db.pluginInstallation.findMany({
+      where: { status: 'INSTALLED' }, orderBy: { pluginId: 'asc' },
+      select: { pluginId: true, packageManifestJson: true, manifestJson: true }
+    });
+    const roles = plugins.flatMap(plugin => {
+      const pkg = pluginPackageManifestSchema.safeParse(plugin.packageManifestJson);
+      if (!pkg.success || pkg.data.pluginId !== plugin.pluginId) return [];
+      const runtime = plugin.manifestJson;
+      const messages = runtime && typeof runtime === 'object' && !Array.isArray(runtime) ? runtime.defaultMessages : null;
+      return pkg.data.roles.map(role => {
+        const label = messages && typeof messages === 'object' && !Array.isArray(messages) ? messages[role.labelKey] : null;
+        return { name: plugin.pluginId + ':' + role.key, label: typeof label === 'string' ? label : role.key };
+      });
+    });
+    return { machineRead: true, roles };
   }
 
   async pluginStoreOverview(input: unknown = {}) {

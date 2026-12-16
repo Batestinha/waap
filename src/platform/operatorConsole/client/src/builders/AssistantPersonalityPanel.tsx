@@ -13,9 +13,30 @@ import { PersonalitySemanticHumour } from './PersonalitySemanticHumour';
 export function AssistantPersonalityPanel({ control, context, config }: OperatorControlBuilderProps) {
   const template = control.descriptor.ui.builderEndpoints?.state;
   if (!template || !context.scopeId || !context.runtimeBindingId) return null;
-  const endpoint = withQueryParams(template.replace(':scopeId', encodeURIComponent(String(context.scopeId))),
-    { runtimeBindingId: String(context.runtimeBindingId) });
-  return <ScopePersonality key={endpoint} endpoint={endpoint} replyStyle={config.replyStyle} title={control.descriptor.label} modes={control.descriptor.schema.enum ?? []} />;
+  const profile = template.replace(':scopeId', encodeURIComponent(String(context.scopeId)));
+  const binding = String(context.runtimeBindingId);
+  return <UnitPicker key={profile + binding} list={withQueryParams(profile + '/units', { runtimeBindingId: binding })}
+    render={unit => <ScopePersonality key={unit} endpoint={withQueryParams(template.replace(':scopeId', encodeURIComponent(unit)),
+      { runtimeBindingId: binding })} replyStyle={config.replyStyle} title={control.descriptor.label} modes={control.descriptor.schema.enum ?? []} />} />;
+}
+
+function UnitPicker({ list, render }: { list: string; render: (unit: string) => React.ReactNode }) {
+  const [units, setUnits] = useState<Array<{ id: string; name: string }>>();
+  const [choice, setChoice] = useState<string>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<Array<{ id: string; name: string }>>(list, { signal: controller.signal }).then(setUnits)
+      .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)); });
+    return () => controller.abort();
+  }, [list]);
+  if (error) return <Alert type="error" message={error} />;
+  if (!units) return <Skeleton active />;
+  if (!units.length) return <Alert type="info" message="This bot has no units using this profile." />;
+  const selected = choice ?? units[0]!.id;
+  return <><SettingRow label="Management unit"><Select className="full-width" aria-label="Management unit" showSearch
+    optionFilterProp="label" value={selected} onChange={setChoice} options={units.map(u => ({ value: u.id, label: u.name }))} /></SettingRow>
+    {render(selected)}</>;
 }
 
 function ScopePersonality({ endpoint, title, modes, replyStyle }: {
@@ -83,25 +104,19 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
     {error && <Alert type="error" showIcon message={error} />}
     {loading && !state && <Skeleton active paragraph={{ rows: 3 }} />}
     {state && (!state.bot.identityId ? <Alert type="info" message="Connect this bot to WhatsApp to establish its identity." /> : <>
-      {state.library && <Section title="Named personality">
-        <SettingRow label="Use for this bot and profile">
-          <Select aria-label="Assigned personality" className="full-width" loading={saving} disabled={disabled}
-            value={state.library.selectedId ?? ''} showSearch optionFilterProp="label" onChange={value => void change('ASSIGN_VOICE', { voiceId: value || null })}
-            options={[{ value: '', label: 'No named personality' }, ...state.library.voices.map(voice => ({ value: voice.id,
-              label: voice.name + (voice.uses > 1 ? ' · ' + voice.uses + ' assignments' : '') }))]} />
-        </SettingRow>
+      {state.voice && <Section title={state.voice.name ?? 'Voice for this bot and unit'}>
         <Space.Compact className="full-width personality-actions"><Input placeholder="Personality name" aria-label="Personality name" value={voiceName} maxLength={100}
           onChange={event => setVoiceName(event.target.value)} />
-          <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('CREATE_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Create and assign</Button>
-          {state.library.selectedId && <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('RENAME_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Rename selected</Button>}
+          {!state.expected && <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('CREATE_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Create voice</Button>}
+          {state.expected && <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('RENAME_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Rename voice</Button>}
         </Space.Compact>
-        {state.library.selectedId && state.library.fields.map(field => {
-          const current = state.library!.style && typeof state.library!.style === 'object' ? state.library!.style as Record<string, string> : {};
+        {state.expected && state.voice.fields.map(field => {
+          const current = state.voice!.style && typeof state.voice!.style === 'object' ? state.voice!.style as Record<string, string> : {};
           return <SettingRow key={field.key} label={field.label}><Select className="full-width" aria-label={field.label} disabled={disabled}
             value={current[field.key] ?? 'default'} options={field.options} onChange={value => void change('VOICE_STYLE', { style: { ...current, [field.key]: value } })} /></SettingRow>;
         })}
       </Section>}
-      <PersonalityHabits state={state} replyStyle={state.library ? state.library.style : replyStyle} endpoint={endpoint} version={refresh + historyVersion} />
+      <PersonalityHabits state={state} replyStyle={state.voice ? state.voice.style : replyStyle} endpoint={endpoint} version={refresh + historyVersion} />
       {state.conversationLearning && <p className="personality-scan">
         {state.conversationLearning.scanned.toLocaleString()} archive records checked · {state.historyGroupIds.length.toLocaleString()} {state.historyGroupIds.length === 1 ? 'group selected' : 'groups selected'}
       </p>}
@@ -145,13 +160,13 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
           key: 'reset', label: <span><RotateCcw size={15} />Reset learning</span>,
           children: <Space wrap>
             <Popconfirm title={`Start fresh in ${state.scope.name}?`}
-              description="Clear learned habits and history imports, then learn again from new group activity. Your reply style settings are kept."
+              description="Clear learned habits and history imports, then learn again from new eligible activity. Your reply style settings are kept."
               okText="Start fresh" okButtonProps={{ danger: true }} disabled={disabled}
               onConfirm={() => change('START_FRESH', { confirm: true })}>
               <Button icon={<RotateCcw size={14} />} disabled={disabled}>Start fresh</Button>
             </Popconfirm>
             <Popconfirm title={`Forget learning in ${state.scope.name}?`}
-              description="Clear all habits and evidence learned under this Bot Profile and turn learning off."
+              description="Clear habits and evidence for this bot and unit and turn learning off."
               okText="Forget learning" okButtonProps={{ danger: true }} disabled={!state.expected || disabled}
               onConfirm={() => change('FORGET', { confirm: true })}>
               <Button danger icon={<Trash2 size={14} />} disabled={!state.expected || disabled}>Forget learning</Button>

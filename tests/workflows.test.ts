@@ -35,7 +35,10 @@ function harness(outcomes: Record<string, WorkflowActionResult> = {}) {
   const authorize = vi.fn(async () => undefined);
   const calls: PluginServiceCallInput[] = [];
   const catalog = new WorkflowActionCatalog({
-    manifests: () => [manifest], enabled, authorize,
+    manifests: () => [manifest, {
+      ...manifest, pluginId: 'fixture.caller', workflowActions: [], services: [],
+      hostContracts: [{ contract: 'host.workflow-caller.poll-outcome.v1' }]
+    }], enabled, authorize,
     services: { forPlugin: () => ({ async call<Output>(call: PluginServiceCallInput): Promise<Output> {
       calls.push(call);
       const envelope = call.input as { input: Record<string, unknown>; operationId: string; predecessors: Record<string, unknown> };

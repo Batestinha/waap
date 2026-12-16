@@ -359,7 +359,8 @@ export interface PluginGroupDismantleResult {
 
 import type { PluginAuthorization } from '../../../packages/plugin-sdk/src/access-types';
 
-export interface BotPlugin extends PluginAuthorization {
+import type { BotHandler } from '../../../packages/plugin-sdk/src/execution';
+export interface BotPlugin extends PluginAuthorization, BotHandler {
   registerConsoleOperations?: import('../../../packages/plugin-sdk/src/console-operations').ConsolePlugin['registerConsoleOperations'];
   manifest: PluginManifest;
   /** Read the explicit resource clock for this group, using only this plugin's account database. */

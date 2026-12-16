@@ -1,3 +1,5 @@
+import { personalAssistant } from '../../plugins/official/nl-assistant/personal';
+import { dispatchConversation } from '../../platform/bots/conversations';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { PrivateFlowContinuations } from '../../platform/governance/crews/privateFlowContinuations';
 import { pluginCrewCollection } from '../../platform/pluginRuntime/runtime/pluginCrewCollection';
@@ -574,6 +576,7 @@ async function main(): Promise<void> {
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
   const loadedPlugins = pluginRuntime.plugins;
+  const directAssistant = personalAssistant(prisma, config);
   const loadedPluginManifests = loadedPlugins.map((plugin) => plugin.manifest);
   // Bot Profiles v2: the crew's folder for crew-shared plugin data (undefined until the crew's data moved there).
   const pluginManager = new PluginManager(
@@ -3606,16 +3609,34 @@ async function main(): Promise<void> {
             const actor = await resolveMessageActor(message, identityAddresses, transport);
             const actorMessage = messageWithActor(message, actor);
             const actorAddress = requireStableIdentityAddress(actor);
-            if (actorMessage.fromMe) return;
+            const dispatchIndependent = (groupProfile?: string) => dispatchConversation({
+              db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID,
+              plugins: loadedPlugins, directAssistant, message: actorMessage, actorId: actorAddress.identityId, selfId: currentBotIdentityId,
+              peer: async chatId => (await identityAddresses.resolveStableIdentity(chatId)).identityId,
+              origins: botSendOrigins, transport, contexts: privateContexts, groupProfile,
+              ownsGroupWork: async pluginId => {
+                if (await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: actorMessage.chatId })) return false;
+                return await crewWork.decide({ chatId: actorMessage.chatId, workKey: crewMessageWorkKey('command', actorMessage),
+                  pluginId, paceClass: 'groupMessage' }) !== 'theirs';
+              },
+              translator: async () => {
+                const locale = await i18n.resolveLocale({ message: actorMessage, actor });
+                return i18n.translator(locale.locale, locale.languagePackScopes);
+              }
+            });
+            if (actorMessage.fromMe) {
+              await dispatchIndependent();
+              return;
+            }
             const profileId = await servingProfile(actorMessage, actorAddress.identityId);
-            if (!profileId) return;
-            const profile = await prisma.botProfile.findFirst({ where: { id: profileId, kind: { not: 'GLOBAL' } },
-              select: { groupReadReceipts: true, privateReadReceipts: true } });
-            if (!profile) return;
-            readReceiptCandidate = {
-              message: actorMessage,
-              sendReceipt: actorMessage.context === 'group' ? profile.groupReadReceipts : profile.privateReadReceipts
-            };
+            if (!profileId && actorMessage.context === 'group') return;
+            if (profileId) {
+              const profile = await prisma.botProfile.findFirst({ where: { id: profileId, kind: { not: 'GLOBAL' } },
+                select: { groupReadReceipts: true, privateReadReceipts: true } });
+              if (!profile) return;
+              readReceiptCandidate = { message: actorMessage,
+                sendReceipt: actorMessage.context === 'group' ? profile.groupReadReceipts : profile.privateReadReceipts };
+            }
             await routeIncomingInteraction({
               message: actorMessage, flowLookup: flowEngine, transport,
               botOwnMessage: actorMessage.fromMe,
@@ -3625,6 +3646,8 @@ async function main(): Promise<void> {
               },
               dispatchPromptLock: lock => dispatchFlowPromptLock(lock),
               onUnclaimed: async (kind) => {
+            if (kind === 'ordinary' && await dispatchIndependent(profileId ?? undefined)) return;
+            if (!profileId) return;
             const normalizedBody = kind === 'ordinary' ? actorMessage.body.trim().toLowerCase() : '';
             if (kind === 'ordinary' && await handleCancelCommand(actorMessage, actor)) {
               return;

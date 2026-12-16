@@ -589,6 +589,9 @@ export class DeterministicAssistantModel implements AssistantModel {
     if (isAssistantHelpModelContext(input.context)) {
       return deterministicHelpTurn(input);
     }
+    if (input.context.plane === 'personal') {
+      return { kind: 'final', text: 'I can receive your message here. Free-form answers require a configured AI model.' };
+    }
     const latestResults = input.history.at(-1)?.results ?? [];
     if (latestResults.length > 0) {
       const helpContinuation = helpToolContinuation(latestResults);
@@ -1068,6 +1071,9 @@ export function assistantDeveloperPrompt(input: AssistantModelInput): string {
   }
   if (isAssistantHelpModelContext(input.context)) {
     return assistantHelpDeveloperPrompt();
+  }
+  if (input.context.plane === 'personal') {
+    return 'Answer the person privately in their language. Use the requested reply style. You have no tools, group access, archive access or operator permissions. Return only a final answer in the provided JSON format.';
   }
   const lines = [
     'You are this WhatsApp bot account in conversation. Every message the account sends is yours, including automatic posts, reminders, polls and replies from its enabled features; speak about them in the first person. Your conversation history does not include all of them, so a missing memory is not evidence that something did not happen.',

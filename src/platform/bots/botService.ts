@@ -1,0 +1,151 @@
+import path from 'node:path';
+import { lstat, readdir } from 'node:fs/promises';
+import { pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { z } from 'zod';
+import { CREWS_SETTING_KEY } from '../governance/crews/crewRegistry';
+
+const name = z.string().trim().min(1).max(100);
+export const presentation = z.object({
+  name, avatar: z.string().max(512000).regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/).nullable().optional()
+}).strict();
+export const routeInput = z.object({
+  botId: z.string().min(1), surface: z.enum(['bot', 'self', 'public_pm']),
+  profileId: z.string().min(1).nullable(), ordinarySelfPlugins: z.array(z.string().min(1)).default([])
+}).strict();
+
+export function createBot(db: PrismaClient, input: z.input<typeof presentation>) {
+  const values = presentation.parse(input);
+  return db.bot.create({ data: { name: values.name, avatar: values.avatar ?? null,
+    units: { create: { kind: 'ACCOUNT', name: values.name } } } });
+}
+
+export async function setBotRoute(db: PrismaClient, input: z.input<typeof routeInput>) {
+  const { botId, surface, profileId, ordinarySelfPlugins } = routeInput.parse(input);
+  if (surface !== 'self' && ordinarySelfPlugins.length) throw new Error('Only self-chat supports ordinary message opt-in.');
+  const key = { botId, surface };
+  if (!profileId) return db.botRoute.deleteMany({ where: key });
+  await db.botProfile.findFirstOrThrow({ where: { id: profileId, kind: { not: 'GLOBAL' } } });
+  const settings = { profileId, ordinarySelfPlugins: [...new Set(ordinarySelfPlugins)] };
+  return db.botRoute.upsert({ where: { botId_surface: key }, create: { ...key, ...settings }, update: settings });
+}
+
+/** An explicit fork. Never copy conversations, roles, evidence, assignments or identity overrides. */
+export async function copyProfile(db: PrismaClient, id: string, label: string) {
+  return db.$transaction(async tx => {
+    const source = await tx.botProfile.findFirstOrThrow({ where: { id, kind: { not: 'GLOBAL' } }, include: { pluginInstances: true, assistantAiPolicy: true } });
+    const copy = await tx.botProfile.create({ data: {
+      name: name.parse(label), kind: source.kind, parentScopeId: source.parentScopeId,
+      timezone: source.timezone, groupReadReceipts: source.groupReadReceipts, privateReadReceipts: source.privateReadReceipts,
+      settingsReview: source.settingsReview,
+      ...(source.assistantAiPolicy && { assistantAiPolicy: { create: { locality: source.assistantAiPolicy.locality } } }),
+      pluginInstances: { create: source.pluginInstances.map(({ pluginId, enabled, configJson }) => ({
+        pluginId, enabled, configJson: configJson ?? Prisma.JsonNull
+      })) }
+    } });
+    const packs = await tx.languagePackInstallation.findMany({ where: { scopeKind: 'SCOPE', scopeId: id } });
+    for (const pack of packs) {
+      const { whatsAppAccountId, packId, version, locale, displayName, source, enabled } = pack;
+      await tx.languagePackInstallation.create({ data: {
+        whatsAppAccountId, scopeKind: 'SCOPE', scopeId: copy.id, packId, version, locale, displayName, source, enabled,
+        manifestJson: pack.manifestJson ?? Prisma.JsonNull, catalogsJson: pack.catalogsJson ?? Prisma.JsonNull,
+        sourceCatalogsJson: pack.sourceCatalogsJson ?? Prisma.DbNull, sourceProvenanceJson: pack.sourceProvenanceJson ?? Prisma.DbNull,
+        refreshConflictsJson: pack.refreshConflictsJson ?? Prisma.DbNull
+      } });
+    }
+    const preferences = await tx.localePreference.findMany({ where: { subjectKind: 'SCOPE', subjectId: id } });
+    if (preferences.length) await tx.localePreference.createMany({ data: preferences.map(({ whatsAppAccountId, locale }) =>
+      ({ whatsAppAccountId, subjectKind: 'SCOPE', subjectId: copy.id, locale })) });
+    return copy;
+  }, { isolationLevel: 'RepeatableRead' });
+}
+
+// Preserve older and newer crew metadata byte-for-byte at the JSON value level.
+const crewDocument = z.object({ version: z.literal(1), crews: z.array(z.object({
+  employerBindingId: z.string(), workers: z.array(z.object({ bindingId: z.string() }).passthrough())
+}).passthrough()) }).passthrough();
+
+async function requireIdle(tx: Prisma.TransactionClient, ids: string[], accounts: string[]) {
+  const runtimeBindingId = { in: ids };
+  const now = new Date();
+  const outstanding = await tx.outboxMessage.findFirst({ where: {
+    runtimeBindingId, status: { in: ['PENDING', 'RETRYING'] }
+  }, select: { id: true } }) || await tx.workflowRun.findFirst({ where: {
+    runtimeBindingId, status: { notIn: ['completed','failed','cancelled','blocked'] }
+  }, select: { id: true } }) || await tx.crewWorkClaim.findFirst({ where: {
+    runtimeBindingId, doneAt: null, expiresAt: { gt: now }
+  }, select: { id: true } }) || await tx.operationalWork.findFirst({ where: {
+    state: { in: ['EXECUTING','LEASED','WAITING','UNCERTAIN'] },
+    OR: [{ observedBindingId: runtimeBindingId }, { assignment: { routeKind: 'solo', routeId: runtimeBindingId } }]
+  }, select: { id: true } }) || await tx.jobRecord.findFirst({ where: {
+    status: { in: ['PENDING','RUNNING'] },
+    OR: [...ids.map(id => ({ payloadJson: { path: ['runtimeBindingId'], equals: id } })),
+      ...accounts.map(id => ({ payloadJson: { path: ['whatsAppAccountId'], equals: id } }))]
+  }, select: { id: true } });
+  if (outstanding) throw new Error('Drain queued deliveries, workflows and pending operations on both senders first.');
+}
+
+async function requireReconciledFiles(root: string, accountId: string) {
+  const home = path.dirname(pluginDatabaseDirectory(root, accountId, 'plugin'));
+  if (path.dirname(home) !== path.resolve(root)) throw new Error('Invalid sender storage directory.');
+  const directory = await lstat(home).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (directory && (!directory.isDirectory() || (await readdir(home)).length)) {
+    throw new Error('Reconcile account-owned plugin databases before replacing the sender.');
+  }
+}
+
+export async function changeAccount(db: PrismaClient, input: {
+  botId: string; revision: number; accountId: string; actor: string; pluginDatabaseDir: string;
+}) {
+  return db.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+    const bot = await tx.bot.findUniqueOrThrow({ where: { id: input.botId }, include: { account: { include: { runtimeBinding: true } } } });
+    if (bot.revision !== input.revision) throw new Error('Refresh the bot before replacing its account.');
+    if (bot.whatsAppAccountId === input.accountId) return bot.id;
+    const target = await tx.whatsAppAccount.findUniqueOrThrow({ where: { id: input.accountId }, include: { runtimeBinding: { include: { whatsAppSession: true } }, bot: true } });
+    if (target.bot || !target.identityId || !target.runtimeBinding ||
+      target.runtimeBinding.whatsAppSession.role !== 'ACTIVE_ROUTED' ||
+      target.runtimeBinding.whatsAppSession.whatsAppAccountId !== input.accountId) throw new Error('Select an unassigned, linked sender.');
+    const source = bot.account?.runtimeBinding, next = target.runtimeBinding;
+    const ids = source ? [source.id, next.id] : [next.id];
+    if (source?.desiredRunning || next.desiredRunning || await tx.runtimeLease.count({
+      where: { runtimeBindingId: { in: ids }, expiresAt: { gt: new Date() } }
+    })) throw new Error('Stop both senders and wait for their runtime leases to expire.');
+    await requireIdle(tx, ids, bot.whatsAppAccountId ? [bot.whatsAppAccountId, target.id] : [target.id]);
+    if (await tx.flowSession.count({ where: { runtimeBindingId: { in: ids }, status: 'ACTIVE', expiresAt: { gt: new Date() } } }))
+      throw new Error('Complete active conversations before changing senders.');
+    if (await tx.botPluginRecord.count({ where: { botId: bot.id, pluginId: { in: ['$prompt', '$private'] },
+      updatedAt: { gt: new Date(Date.now() - 30 * 60 * 1000) } } }))
+      throw new Error('Wait for pending personal prompts to finish before changing senders.');
+    if (source) {
+      for (const id of [source.whatsAppAccountId, target.id]) await requireReconciledFiles(input.pluginDatabaseDir, id);
+      // Existing community transfer does membership, archive lineage and host-role checks.
+      if (await tx.unit.count({ where: { whatsAppAccountId: source.whatsAppAccountId, kind: { in: ['GROUP','COMMUNITY'] }, chats: { some: {} } } }))
+        throw new Error('Complete the checked community and plugin data transfers first.');
+      if (await tx.privateChatProfile.count({ where: { runtimeBindingId: next.id } }))
+        throw new Error('Reconcile existing private assignments on the replacement first.');
+      const settings = await tx.botSetting.findUnique({ where: { key: CREWS_SETTING_KEY } });
+      const crews = settings ? crewDocument.parse(settings.valueJson) : { version: 1, crews: [] };
+      const original = JSON.stringify(crews);
+      for (const crew of crews.crews) {
+        if (crew.employerBindingId === next.id || crew.workers.some(w => w.bindingId === next.id)) throw new Error('Replacement is already in a crew.');
+        if (crew.employerBindingId === source.id) crew.employerBindingId = next.id;
+        for (const worker of crew.workers) if (worker.bindingId === source.id) worker.bindingId = next.id;
+      }
+      if (JSON.stringify(crews) !== original) await tx.botSetting.update({ where: { key: CREWS_SETTING_KEY }, data: { valueJson: JSON.parse(JSON.stringify(crews)) } });
+      await tx.privateContextChoice.deleteMany({ where: { runtimeBindingId: { in: ids } } });
+      await tx.privateChatProfile.updateMany({ where: { runtimeBindingId: source.id }, data: { runtimeBindingId: next.id } });
+      await tx.operationalAssignment.updateMany({ where: { routeKind: 'solo', routeId: source.id, active: true },
+        data: { routeId: next.id, revision: { increment: 1 } } });
+    }
+    await tx.unit.updateMany({ where: { ownerBotId: bot.id, kind: 'ACCOUNT' }, data: { whatsAppAccountId: target.id } });
+    await tx.bot.update({ where: { id: bot.id, revision: input.revision }, data: {
+      whatsAppAccountId: target.id, revision: { increment: 1 },
+      changes: { create: { fromAccountId: bot.whatsAppAccountId, toAccountId: target.id, actor: input.actor } }
+    } });
+    return bot.id;
+  }, { isolationLevel: 'Serializable' });
+}

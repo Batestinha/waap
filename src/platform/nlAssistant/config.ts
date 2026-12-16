@@ -70,6 +70,7 @@ export const assistantQuotaConfigSchema = z.object({
 
 export const assistantConfigSchema = z.object({
   enabled: z.boolean().default(false),
+  personalMessages: z.boolean().default(false),
   respondToMentions: z.boolean().default(true),
   requireConfirmation: z.boolean().default(true),
   allowCommandExecution: z.boolean().default(true),

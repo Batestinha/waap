@@ -5,7 +5,7 @@ import { PluginScopeSettings } from '../src/platform/governance/units/pluginScop
 import { PluginScopeResolver } from '../src/platform/pluginRuntime/runtime/pluginScopeResolver';
 import { withScopeClockContext } from '../src/platform/governance/scopes/scopeClockContext';
 
-interface Group { runtimeBindingId: string; chatId: string; enrollmentStatus: EnrollmentStatus; standsAside?: boolean;
+interface Group { runtimeBindingId: string; chatId: string; enrollmentStatus: EnrollmentStatus; standsAside?: boolean; managementMode?: 'MANAGE' | 'OBSERVE';
   chatProfiles: Array<{ id: string; botProfileId: string; directlyAttached: boolean }> }
 
 function fakeDb(input: { v2?: boolean; groups: Group[]; units?: Array<{ id: string; rootChatId: string | null; chats: string[] }> }) {
@@ -20,7 +20,7 @@ function fakeDb(input: { v2?: boolean; groups: Group[]; units?: Array<{ id: stri
         const key = where.runtimeBindingId_chatId;
         const group = input.groups.find((candidate) => candidate.runtimeBindingId === key.runtimeBindingId && candidate.chatId === key.chatId);
         return group ? { id: `${group.runtimeBindingId}:${group.chatId}`, chatId: group.chatId, displayName: `Group ${group.chatId}`,
-          enrollmentStatus: group.enrollmentStatus, standsAside: group.standsAside ?? false,
+          enrollmentStatus: group.enrollmentStatus, managementMode: group.managementMode ?? 'OBSERVE', standsAside: group.standsAside ?? false,
           chatProfiles: [...group.chatProfiles].sort((a, b) => a.id.localeCompare(b.id)) } : null;
       }),
       findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string } }) => input.groups
@@ -94,6 +94,12 @@ describe('unit resolver', () => {
     const db = fakeDb({ groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled,
       chatProfiles: [link('a', 'derived', false), link('b', 'chosen', true)] }] });
     expect(await new UnitResolver(db as never, 'mag').profileForChat('g1@g.us')).toBe('chosen');
+  });
+
+  it.each([true, false])('fails closed on conflicting profile links (direct %s)', async directlyAttached => {
+    const db = fakeDb({ groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled,
+      chatProfiles: [link('a', 'one', directlyAttached), link('b', 'two', directlyAttached)] }] });
+    expect(await new UnitResolver(db as never, 'mag').profileForChat('g1@g.us')).toBeNull();
   });
 
   it('gives no profile in a group the bot left or stands aside in', async () => {
@@ -207,7 +213,7 @@ describe('plugin scope resolver with Bot Profiles v2', () => {
     v2: true,
     groups: [
       { runtimeBindingId: 'mag', chatId: 'root@g.us', enrollmentStatus: enrolled, chatProfiles: [link('a', 'walking')] },
-      { runtimeBindingId: 'mag', chatId: 'g5@g.us', enrollmentStatus: enrolled, chatProfiles: [link('b', 'group5')] },
+      { runtimeBindingId: 'mag', chatId: 'g5@g.us', enrollmentStatus: enrolled, managementMode: 'MANAGE', chatProfiles: [link('b', 'group5')] },
       { runtimeBindingId: 'mag', chatId: 'old@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED, chatProfiles: [link('e', 'walking')] },
       { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, chatProfiles: [link('c', 'giz-profile')] },
       { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, standsAside: true, chatProfiles: [link('d', 'walking')] }

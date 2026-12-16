@@ -92,16 +92,16 @@ type messageIngestResult struct {
 	revision      string
 }
 
-// A decrypted live group envelope identifies the sender device. The outbox and
+// A decrypted live group or self-chat envelope identifies the sender device. The outbox and
 // history projections normalize the same account address and cannot prove manual origin.
 func primaryPhoneObservation(event *events.Message, origin messageObservationOrigin, decoded messageDecodeClass, ownAliases func() []types.JID) bool {
 	if origin != messageObservationLive || decoded != messageDecodeComplete || !event.Info.IsFromMe ||
-		event.Info.Chat.Server != types.GroupServer || event.Info.Sender.IsEmpty() || event.Info.Sender.Device != 0 {
+		event.Info.Sender.IsEmpty() || event.Info.Sender.Device != 0 {
 		return false
 	}
 	for _, own := range ownAliases() {
 		if event.Info.Sender == own.ToNonAD() {
-			return true
+			return event.Info.Chat.Server == types.GroupServer || event.Info.Chat == own.ToNonAD()
 		}
 	}
 	return false

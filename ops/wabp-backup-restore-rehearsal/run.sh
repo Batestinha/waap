@@ -199,6 +199,19 @@ if [[ ${WABP_REHEARSAL_MODE} == production-archive ]]; then
     "${PRODUCTION_ARCHIVE}" "${PRODUCTION_EXPECTATIONS}" "${PRODUCTION_EXPECTATIONS_SHA256}" "${ARTIFACT_DIR}")
 fi
 
+if [[ ${WABP_REHEARSAL_MODE} == fixture ]]; then
+  # The Gallery ships independently. Stage only the exact pinned SQL, never
+  # the checkout's working files, and never include it in the runtime image.
+  gallery=${REPO_ROOT}/.cache/official-plugin-tests/piwigo-gallery
+  pin=$(node -p "require(process.argv[1]).plugins.find(p => p.pluginId === 'official.piwigo-gallery').commit" \
+    "${REPO_ROOT}/tests/fixtures/official-plugins.lock.json")
+  if [[ ! ${pin} =~ ^[a-f0-9]{40}$ ]] || ! git -C "${gallery}" cat-file -e "${pin}^{commit}" 2>/dev/null; then
+    echo "Missing pinned Gallery fixture. Run npm run test:fixtures first." >&2
+    exit 1
+  fi
+  git -C "${gallery}" archive --prefix=gallery/ "${pin}" migrations/gallery | tar -C "${ARTIFACT_DIR}" -xf -
+fi
+
 assert_project_resources_absent
 if docker image inspect "${WABP_REHEARSAL_APP_IMAGE}" >/dev/null 2>&1; then
   echo "Refusing to reuse an existing rehearsal application image." >&2

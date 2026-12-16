@@ -26,6 +26,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'ai-routing': { workspace: 'platform', label: 'AI Routing', order: 31.5 },
   'platform-language': { workspace: 'accounts', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'accounts', label: 'Bot defaults', order: 32 },
+  'bot-directory': { workspace: 'bots', label: 'Bot settings', order: 2 },
   scopes: { workspace: 'bots', label: 'Bot Profiles', order: 24 },
   crews: { workspace: 'bots', label: 'Roster', order: 1 },
   'operator-statistics': { workspace: 'operations', label: 'Statistics', order: 43 },

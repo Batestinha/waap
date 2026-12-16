@@ -3048,6 +3048,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     author: identity.author,
     description: manifest.defaultMessages[manifest.descriptionKey] ?? manifest.descriptionKey,
     kind: manifest.kind,
+    ...(manifest.execution && { execution: manifest.execution }),
     version: manifest.version,
     coreApiRange: manifest.coreApiRange,
     entrypoint: manifest.package?.entrypoint ?? 'bundled',
@@ -3114,6 +3115,7 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
   return {
     pluginId: manifest.pluginId,
     kind: manifest.kind,
+    ...(manifest.execution && { execution: manifest.execution }),
     version: manifest.version,
     coreApiRange: manifest.coreApiRange,
     messageNamespace: manifest.messageNamespace,

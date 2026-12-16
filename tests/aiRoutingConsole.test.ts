@@ -9,9 +9,9 @@ import { workspacePresentation } from '../src/platform/operatorConsole/workspace
 const legacy = '/api/v1/plugins/official.nl-assistant/accounts';
 
 describe('installation AI routing console', () => {
-  it('declares a Settings page that opens before a runtime exists and protects its APIs from the machine reader', () => {
+  it('declares an Installation page that opens before a runtime exists and protects its APIs from the machine reader', () => {
     const page = workspacePresentation(aiRoutingModule().manifest).pages[0];
-    expect(page).toMatchObject({ path: '/settings/ai-routing', workspace: { id: 'settings' }, runtimeContext: 'hidden', renderer: 'aiRouting' });
+    expect(page).toMatchObject({ path: '/settings/ai-routing', workspace: { id: 'installation' }, runtimeContext: 'hidden', renderer: 'aiRouting' });
     for (const path of [AI_ACCOUNTS_API, legacy, AI_ROUTING_API + '/preview']) {
       expect(machineReadApiAllowed('GET', path)).toBe(false);
       expect(machineReadApiAllowed('POST', path)).toBe(false);

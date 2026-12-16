@@ -1,5 +1,8 @@
 # WABP documentation
 
+See [running a bot without groups](independent-plugins.md) for private messages, self-chat, scheduled tasks and sender replacement.
+
+See the [domain model](domain-model.md) and [migration register](domain-audit.md) for concepts and compatibility.
 Start with the [README](../README.md): what WABP is, the quick start, reaching
 the console, signing in, backups, updating and how the parts fit together.
 

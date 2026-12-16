@@ -25,7 +25,7 @@ export function machineReadManifest(manifest: OperatorConsoleManifest, readableP
       .map((page) => readableSettings(page)
         ? { ...page, apiPath: '/api/v1/plugin-store', routeAliases: [], mutation: 'none' as const,
           rendererOptions: { machineRead: true, pluginId: page.rendererOptions!.pluginId } }
-        : { ...page, ...(page.path === '/bot/access' ? { renderer: 'permissions' as const, navLabel: 'Access', title: 'Access' } : {}),
+        : { ...page, ...(page.path === '/bot/access' ? { renderer: 'permissions' as const, apiPath: '/api/v1/permissions', navLabel: 'Access', title: 'Access' } : {}),
           rendererOptions: { machineRead: true } });
     return pages.length ? [{ ...module, pages, actions: [],
       permissions: module.permissions.filter((permission) =>

@@ -1,5 +1,7 @@
 # WABP operations reference
 
+See [running a bot without groups](independent-plugins.md) for private messages, self-chat, scheduled tasks and sender replacement.
+
 > This reference grew with the maintainers' production deployment (Topomare)
 > and covers it in detail. To install WABP yourself, start with the
 > [README](../README.md); settings named `TOPOMARE_*`, and the release

@@ -19,10 +19,7 @@ export class UnitResolver {
       }
     });
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED || group.standsAside) return null;
-    // A direct choice wins over a profile Community Governor derived for the chat.
-    const direct = group.chatProfiles.filter(link => link.directlyAttached);
-    const applicable = direct.length ? direct : group.chatProfiles;
-    return applicable.length === 1 ? applicable[0]!.botProfileId : null;
+    return selectedChatProfile(group.chatProfiles);
   }
 
   /** The unit a chat belongs to (whichever bot asks), or null when it belongs to none. */
@@ -109,4 +106,11 @@ export class UnitResolver {
 export function runtimeProfileForScope(db: ResolverDb, runtimeBindingId: string = resolveRuntimeBindingId()) {
   const units = new UnitResolver(db, runtimeBindingId);
   return (scopeId: string, chatId?: string | undefined) => chatId ? units.profileForUnit(scopeId, chatId) : units.profileInContext(scopeId);
+}
+
+/** A single direct choice overrides inherited links. Ambiguous choices grant no access. */
+export function selectedChatProfile(links: readonly { directlyAttached: boolean; botProfileId: string }[]): string | null {
+  const direct = links.filter(link => link.directlyAttached);
+  const applicable = direct.length ? direct : links;
+  return applicable.length === 1 ? applicable[0]!.botProfileId : null;
 }
