@@ -85,6 +85,8 @@ export async function preparePluginAdoption(input: {
   previousSourceCommit: string; sourceCommit: string;
   coordinatedReleaseSha256: string; recoveryReceiptSha256: string;
   preservedUnavailablePluginIds?: string[];
+  /** A release can adopt one bundled plugin while preserving all unrelated installations. */
+  targetPluginIds?: readonly string[];
 }): Promise<PluginAdoptionPlan> {
   const snapshot = input.snapshot;
   if (snapshot.inventorySha256 !== installationInventoryDigest(snapshot.installations)) throw new Error('Adoption snapshot inventory changed');
@@ -99,15 +101,18 @@ export async function preparePluginAdoption(input: {
   const activeIds = new Set(active.map(row => row.pluginId));
   if (activeIds.size !== active.length) throw new Error('Resolve duplicate active installations before adoption');
   if (snapshot.installations.some(row => row.status === 'REMOVING')) throw new Error('Plugin removal must finish before adoption');
-  if (active.length !== preparedById.size || active.some(row => !preparedById.has(row.pluginId))) {
-    throw new Error('Adoption packages must exactly cover the currently installed optional plugins');
+  const targetIds = new Set(input.targetPluginIds ?? activeIds);
+  const targets = active.filter(row => targetIds.has(row.pluginId));
+  if (targets.length !== targetIds.size || targets.length !== preparedById.size ||
+      targets.some(row => !preparedById.has(row.pluginId))) {
+    throw new Error('Adoption packages must exactly cover the selected installed optional plugins');
   }
   for (const pluginId of snapshot.enabledPluginIds) {
     if (!bundled.has(pluginId) && !activeIds.has(pluginId)) throw new Error(`Enabled plugin ${pluginId} has no installation to adopt`);
   }
   const versions = new Map([
     ...BUNDLED_PLUGIN_SOURCES.map(source => [source.plugin.manifest.pluginId, source.plugin.manifest.version] as const),
-    ...input.packages.map(prepared => [prepared.packageManifest.pluginId, prepared.packageManifest.version] as const)
+    ...active.map(row => [row.pluginId, preparedById.get(row.pluginId)?.packageManifest.version ?? row.version] as const)
   ]);
   for (const prepared of input.packages) for (const declared of prepared.packageManifest.dependencies) {
     const dependency = workspaceDependency(declared, versions.has(managerId));
@@ -118,7 +123,7 @@ export async function preparePluginAdoption(input: {
   }
   const loader = new PluginRuntimeLoader({ policy: input.policy });
   const changes: PluginAdoptionPlan['changes'] = [];
-  for (const installation of active) {
+  for (const installation of targets) {
     const prepared = preparedById.get(installation.pluginId)!;
     if (prepared.sourceKind !== 'ARCHIVE' || !/^[a-f0-9]{64}$/.test(prepared.checksumSha256) ||
       !isPackageCompatibleWithCore(prepared.packageManifest)) {
