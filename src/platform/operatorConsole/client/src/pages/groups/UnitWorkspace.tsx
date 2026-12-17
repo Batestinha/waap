@@ -1,3 +1,4 @@
+import { StringListInput } from '../../components/SchemaForm';
 import { useState } from 'react';
 import { Alert, App, Button, Checkbox, Empty, Input, Popconfirm, Select, Space, Spin, Switch, Tabs } from '@m3/ui';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -113,8 +114,8 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
         <Select className="full-width" aria-label="Responsible party" placeholder="Choose a crew or solo bot" showSearch optionFilterProp="label"
           value={selection || undefined} options={parties(data)} onChange={select} disabled={working} />
         {!chatId && <Space direction="vertical" className="full-width">
-          <Select mode="multiple" className="full-width" aria-label="Units to assign" placeholder="Select one or more units"
-            showSearch optionFilterProp="label" disabled={working} value={batch} onChange={choose}
+          <StringListInput mode="multiple" ariaLabel="Units to assign" placeholder="Select one or more units"
+            disabled={working} value={batch} onChange={choose}
             options={unassigned.filter(c => !c.parent && c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED'))
               .map(c => ({ value: c.chatId, label: c.name }))} />
           <Popconfirm title={'Assign ' + batch.length + ' units to ' + parties(data).find(p => p.value === selection)?.label + '?'}

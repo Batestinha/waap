@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ConversationAvatar } from '@topomare/archive-ui';
+import { ConversationAvatar } from '../pages/whatsapp/conversationDirectory';
 import { z } from 'zod';
 import { api } from '../api/client';
 

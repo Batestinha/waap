@@ -1,3 +1,6 @@
+import { scopedRegistry, crewPluginDataHome } from '../src/platform/governance/crews/crewPluginData';
+import { withScopeClockContext } from '../src/platform/governance/scopes/scopeClockContext';
+import type { PluginDatabaseRegistry } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { pluginCrewCollection } from '../src/platform/pluginRuntime/runtime/pluginCrewCollection';
 import { changeAccount } from '../src/platform/bots/botService';
 import { describe, it, expect } from 'vitest';
@@ -32,8 +35,9 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
         await db.runtimeBinding.create({ data: { id, whatsAppSessionId: id, whatsAppAccountId: id, desiredRunning: true } });
         await db.bot.create({ data: { id, name: id, whatsAppAccountId: id } });
       }
-      const crews = [{ id: 'first', employerBindingId: 'a', workers: [{ bindingId: 'b', duties: ['standby'] }] },
-        { id: 'second', employerBindingId: 'c', workers: [] }];
+      const sharedData = { since: '2026-01-01', by: 'fixture' };
+      const crews = [{ id: 'first', sharedData, employerBindingId: 'a', workers: [{ bindingId: 'b', duties: ['standby'] }] },
+        { id: 'second', sharedData, employerBindingId: 'c', workers: [] }];
       await db.botSetting.create({ data: { key: CREWS_SETTING_KEY, valueJson: { version: 1, crews } } });
       for (const id of ['main','old']) await db.botProfile.create({ data: { id, name: id, kind: 'GROUP_BUNDLE',
         pluginInstances: { create: { pluginId: 'schedule', enabled: true, configJson: { title: id } } } } });
@@ -49,16 +53,29 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
             ...(serves && { chatProfiles: { create: { botProfileId: chatId === rootChatId ? 'main' : 'old' } } }) } });
         }
       }
+      const chatIds = Array.from({ length: 6 }, (_, index) => 'reviewed-' + index + '@g.us');
+      await db.unit.create({ data: { id: 'reviewed', name: 'Six chats', kind: 'COMMUNITY', rootChatId: chatIds[0]!,
+        chats: { create: chatIds.map((chatId, i) => ({ chatId, origin: i === 0 ? 'ROOT' : 'GOVERNOR_ADOPTED' })) } } });
+      for (const chatId of chatIds) await db.groupRegistry.create({ data: { chatId, displayName: chatId, runtimeBindingId: 'b', enrollmentStatus: 'ENROLLED' } });
+      await db.groupRegistry.create({ data: { chatId: chatIds[1]!, displayName: 'Subgroup', runtimeBindingId: 'a', enrollmentStatus: 'ENROLLED',
+        chatProfiles: { create: { botProfileId: 'old' } } } });
+      const review = { unassigned: ['review'], roots: { reviewed: 'old' }, crews: { reviewed: 'first' }, backupReceipt: 'fixture' };
       await db.unit.create({ data: { id: 'review', name: 'Missing root', kind: 'COMMUNITY' } });
-      expect((await migrateUnits(db)).plans).toHaveLength(3);
+      expect((await migrateUnits(db)).plans).toHaveLength(4);
       await expect(migrateUnits(db, true)).rejects.toThrow('Review unresolved');
       await expect(migrateUnits(db, true, { roots: { review: 'unknown' } })).rejects.toThrow('existing subgroup');
       expect(await db.unitAuthority.count()).toBe(0);
-      await migrateUnits(db, true, { defer: ['review'], backupReceipt: 'fixture' });
-      await migrateUnits(db, true, { defer: ['review'], backupReceipt: 'fixture' });
+      await migrateUnits(db, true, review);
+      await migrateUnits(db, true, review);
       expect(await db.botSetting.count({ where: { key: { startsWith: 'unit-authority.recovery.' } } })).toBe(1);
       const directory = await unitDirectory(db);
-      expect(directory.managed).toHaveLength(5);
+      expect(directory.managed).toHaveLength(6);
+      expect(directory.managed.some(u => u.id === 'review')).toBe(false);
+      const reviewed = directory.managed.find(u => u.id === 'reviewed')!;
+      expect(reviewed.owner.crewId).toBe('first');
+      expect(reviewed.profiles).toMatchObject([{ importedFrom: 'old', retired: false }]);
+      for (const chatId of chatIds)
+        expect(await new UnitResolver(db,'b').profileForChat(chatId)).toBe(reviewed.owner.defaultProfileId);
       const one = directory.managed.find(u => u.id === 'one')!;
       const two = directory.managed.find(u => u.id === 'two')!;
       expect(one.owner.defaultProfileId).not.toBe(two.owner.defaultProfileId);
@@ -90,6 +107,13 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       await registry.addWorker({ crewId: 'second', workerBindingId: 'b', actor: 'test', expected: preview.revision });
       expect(await resolver.profileForChat('two@g.us')).toBe(two.owner.defaultProfileId);
       expect(await resolver.profileForChat('one@g.us')).toBe(specialist.id);
+      const homes = await crewPluginDataHome(db, { runtimeBindingId: 'b', pluginDatabaseDir: '/test' });
+      const handle = scopedRegistry(homes!, { rootDir: '/test', owner: 'solo' }, home => ({
+        open: () => ({ prepare: () => ({ get: () => ({ owner: home.owner }) }) })
+      } as unknown as PluginDatabaseRegistry)).open('plugin').prepare('SELECT owner');
+      expect(() => handle.get()).toThrow('assigned unit');
+      expect(withScopeClockContext({ scopeId: 'one' }, () => handle.get())).toEqual({ owner: 'first' });
+      expect(withScopeClockContext({ scopeId: 'two' }, () => handle.get())).toEqual({ owner: 'second' });
       const collection = (binding: string) => pluginCrewCollection(db, binding, 'schedule', async () => true);
       expect(await collection('b').put('one', 'same', 'first', 0)).toBe(true);
       expect(await collection('b').put('two', 'same', 'second', 0)).toBe(true);

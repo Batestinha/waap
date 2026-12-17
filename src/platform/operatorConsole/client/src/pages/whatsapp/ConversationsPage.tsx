@@ -8,8 +8,7 @@ import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilter
 import { resolveChatSender } from './chatSender';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
-import { ConversationAvatar, ConversationSplitPane, useChatAvatarRefresh, useConversationSplit, type ChatAvatarUpdate } from "@topomare/archive-ui";
-import { archiveCopy } from '@topomare/archive-ui/copy';
+import { archiveCopy, ConversationAvatar, ConversationSplitPane, useChatAvatarRefresh, useConversationSplit, type ChatAvatarUpdate } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, SkinLabel, Space, Typography } from '@m3/ui';

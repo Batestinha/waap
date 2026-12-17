@@ -6,13 +6,15 @@ import { projectUnit, syncMemberships } from './authority';
 
 type Link = { botId: string; profileId: string; root: boolean };
 type Party = { crewId: string } | { soloBotId: string };
-export function reviewUnit(links: Link[], crews: { id: string; bots: string[] }[], leader?: string) {
+export function reviewUnit(links: Link[], crews: { id: string; bots: string[] }[], leader?: string, reviewedCrew?: string) {
   const roots = links.filter(l => l.root);
   if (!roots.length) return { issue: 'Missing root profile' } as const;
   const bots = [...new Set(links.map(l => l.botId))];
   const possible = crews.filter(c => bots.every(id => c.bots.includes(id)));
   let party: Party;
-  if (bots.length === 1 && !possible.length) party = { soloBotId: bots[0]! };
+  if (reviewedCrew && possible.some(crew => crew.id === reviewedCrew)) party = { crewId: reviewedCrew };
+  else if (reviewedCrew) return { issue: 'Review crew membership' } as const;
+  else if (bots.length === 1 && !possible.length) party = { soloBotId: bots[0]! };
   else if (possible.length === 1 && possible[0]!.bots.length === bots.length) party = { crewId: possible[0]!.id };
   else return { issue: 'Ambiguous responsibility' } as const;
   const defaults = new Set(roots.map(l => l.profileId));
@@ -53,12 +55,17 @@ export async function activate(tx: Prisma.TransactionClient, unitId: string, par
 export interface MigrationReview {
   defer?: string[];
   roots?: Record<string, string>;
+  crews?: Record<string, string>;
+  unassigned?: string[];
   backupReceipt?: string;
 }
 export async function migrateUnits(db: PrismaClient, apply = false, review: MigrationReview = {}) {
   return db.$transaction(async tx => {
     if (apply) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
     else await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
+    const [schema] = await tx.$queryRaw<{ ready: boolean }[]>`SELECT to_regclass('"UnitAuthority"') IS NOT NULL AS ready`;
+    const ready = !!schema?.ready;
+    if (apply && !ready) throw new Error('Apply the additive unit schema first.');
     const document = await readCrews(tx);
     const bots = await tx.bot.findMany({ include: { routes: true, units: { where: { kind: 'ACCOUNT' } },
       account: { select: { runtimeBinding: { select: { id: true } } } } } });
@@ -69,7 +76,7 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
         if (!bot) throw new Error('Review missing crew member.');
         return bot;
       }) }));
-    const pending = await tx.unit.findMany({ where: { authority: null, kind: { in: ['GROUP','COMMUNITY'] } }, include: { chats: true } });
+    const pending = await tx.unit.findMany({ where: { ...(ready && { authority: null }), kind: { in: ['GROUP','COMMUNITY'] } }, include: { chats: true } });
     const groups = await tx.groupRegistry.findMany({ where: { enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
       chatId: { in: pending.flatMap(u => u.chats.map(c => c.chatId)) } }, include: { chatProfiles: true } });
     const personal = await tx.privateChatProfile.findMany({ where: { botProfileId: { not: null } } });
@@ -83,15 +90,23 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
     });
     for (const identityId of new Set(personal.map(p => p.identityId))) {
       const id = 'direct:person:' + identityId;
-      if (await tx.unitAuthority.findUnique({ where: { unitId: id } })) continue;
+      if (ready && await tx.unitAuthority.findUnique({ where: { unitId: id } })) continue;
       rows.push({ id, kind: 'PERSONAL', leader: undefined, links: personal.filter(p => p.identityId === identityId).map(p => ({
         botId: byBinding.get(p.runtimeBindingId) ?? '', profileId: p.botProfileId!, root: true
       })) });
     }
     const deferred = new Set(review.defer ?? []);
+    const unassigned = new Set(review.unassigned ?? []);
     const roots = new Map(Object.entries(review.roots ?? {}));
-    for (const id of [...deferred, ...roots.keys()]) {
-      if (!rows.some(row => row.kind === 'COMMUNITY' && row.id === id) || (deferred.has(id) && roots.has(id)))
+    const owners = new Map(Object.entries(review.crews ?? {}));
+    const active = ready ? await tx.unitAuthority.findMany({ include: { specialists: true, defaultProfile: true } }) : [];
+    for (const id of new Set([...deferred, ...roots.keys(), ...owners.keys(), ...unassigned])) {
+      const completed = active.find(o => o.unitId === id);
+      if (completed && roots.has(id) && roots.get(id) === completed.defaultProfile.importedFrom &&
+          (!owners.has(id) || owners.get(id) === completed.crewId) && !unassigned.has(id) && !deferred.has(id)) continue;
+      const row = rows.find(row => row.kind === 'COMMUNITY' && row.id === id);
+      if (!row || Number(deferred.has(id)) + Number(unassigned.has(id)) + Number(roots.has(id)) !== 1 ||
+          (owners.has(id) && !roots.has(id)) || (unassigned.has(id) && row.links.length))
         throw new Error('Review must identify one pending community and a single decision.');
     }
     const plans = rows.map(({ links, id, kind, leader }) => {
@@ -99,8 +114,8 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
       if (root && (links.some(l => l.root) || !links.some(l => l.profileId === root)))
         throw new Error('Select an existing subgroup profile for a community missing its root.');
       const reviewed = root ? links.map(l => ({ ...l, root: l.profileId === root })) : links;
-      return { id, kind, links, deferred: deferred.has(id),
-        decision: links.some(l => !l.botId) ? { issue: 'Unknown sender' } : reviewUnit(reviewed, crews, leader) };
+      return { id, kind, links, deferred: deferred.has(id), unassigned: unassigned.has(id),
+        decision: links.some(l => !l.botId) ? { issue: 'Unknown sender' } : reviewUnit(reviewed, crews, leader, owners.get(id)) };
     });
     const accounts = bots.map(bot => ({ botId: bot.id, units: bot.units.map(u => u.id), routes: bot.routes,
       profiles: [...new Set(bot.routes.filter(r => r.surface !== 'public_pm').map(r => r.profileId))] }));
@@ -108,14 +123,16 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
       assignments: await tx.operationalAssignment.findMany({ where: { active: true } }),
       chatLinks: groups.flatMap(g => g.chatProfiles.map(p => ({ id: p.id, groupId: g.id, profileId: p.botProfileId, chatId: g.chatId }))),
       personal, overrides: await tx.botAssignmentOverride.findMany(),
-      active: await tx.unitAuthority.findMany({ include: { specialists: true } }),
-      legacy: await tx.botProfile.findMany({ where: { ownership: null }, select: { id: true, kind: true } }),
+      active,
+      legacy: await tx.botProfile.findMany({ where: ready ? { ownership: null } : {}, select: { id: true, kind: true } }),
       crewRules: await tx.crewProfileRule.findMany(), sharedItems: await tx.pluginCrewItem.groupBy({ by: ['crewId','pluginId','sourceScopeId'], _count: true }) };
     if (!apply) return report;
-    if (plans.some(p => !p.deferred && 'issue' in p.decision && (p.kind === 'COMMUNITY' || p.links.length)) ||
+    if (plans.some(p => !p.deferred && !p.unassigned && 'issue' in p.decision && (p.kind === 'COMMUNITY' || p.links.length)) ||
         accounts.some(a => a.units.length > 1 || a.profiles.length > 1) || report.crewRules.length)
       throw new Error('Review unresolved roots, responsibilities, routes or crew rules before activation.');
-    if (plans.some(p => !p.deferred && !('issue' in p.decision)) ||
+    const inactiveChats = pending.filter(u => unassigned.has(u.id)).flatMap(u => u.chats.map(c => c.chatId));
+    const inactiveAssignments = report.assignments.filter(row => inactiveChats.includes(row.targetId) && ['community','group'].includes(row.targetKind));
+    if (inactiveAssignments.length || plans.some(p => !p.deferred && !('issue' in p.decision)) ||
       accounts.some(a => !report.active.some(o => a.units.includes(o.unitId)))) {
       await tx.botSetting.create({ data: {
         key: 'unit-authority.recovery.' + randomUUID(),
@@ -123,6 +140,9 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
         valueJson: JSON.parse(JSON.stringify({ backupReceipt: review.backupReceipt, ...report }))
       } });
     }
+    if (inactiveAssignments.length) await tx.operationalAssignment.updateMany({
+      where: { id: { in: inactiveAssignments.map(r => r.id) } }, data: { active: false, revision: { increment: 1 } }
+    });
     await syncMemberships(tx, document);
     for (const { id, kind, decision, deferred } of plans) {
       if (deferred || 'issue' in decision) continue;
