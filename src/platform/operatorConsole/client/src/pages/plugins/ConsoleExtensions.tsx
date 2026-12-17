@@ -106,14 +106,16 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
     else setParams(next, { replace: true });
   }
   const ready = option && (!person || selectedContext);
+  // A profile-first settings panel is already scoped by the workspace's Bot Profile.
+  const profileHome = props.inlinePanel && kinds[0] === 'profile';
   return <Space direction="vertical" className="full-width">
     {props.inlinePanel ? (!ready && <Typography.Title level={5}>{props.inlinePanel.panel.descriptor.label}</Typography.Title>) : props.pages.length === 1 ? <span>Extension · <strong>{page.title}</strong></span> :
     <Select showSearch optionFilterProp="label" aria-label="Console extension" value={page.id} options={props.pages.map(tool => ({ value: tool.id, label: tool.title }))}
       onChange={id => change('extension', id)} />}
-    {kinds.length === 1 ? <span>Target type · {targetLabels[target]}</span> :
+    {profileHome ? null : kinds.length === 1 ? <span>Target type · {targetLabels[target]}</span> :
     <Select aria-label="Target type" value={target} options={kinds.map(kind => ({ value: kind, label: targetLabels[kind] }))}
       onChange={kind => change('target', kind)} />}
-    {single && option ? <strong>{targetName(option.label)}</strong> : <Select<string> aria-label={targetLabels[target]} placeholder={`Choose a ${targetLabels[target].toLowerCase()}`}
+    {profileHome ? null : single && option ? <strong>{targetName(option.label)}</strong> : <Select<string> aria-label={targetLabels[target]} placeholder={`Choose a ${targetLabels[target].toLowerCase()}`}
       showSearch={!single} filterOption={false} onSearch={setSearch} loading={choices.loading} value={option?.id ?? null}
       options={choices.data?.map(row => ({ value: row.id, label: targetName(row.label) })) ?? []}
       onChange={id => change('targetId', id)} />}

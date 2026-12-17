@@ -130,3 +130,10 @@
   .conversation-rail .chat-list-preview:has(.chat-list-preview-meta time) .chat-list-preview-excerpt { grid-column: 1 / -1; }
 }
 .scope-hierarchy-row-meta { padding-left: 36px; }
+
+.view-item-line[data-directory] { padding-block: 12px; border-bottom: 1px solid var(--m-divider); }
+.view-item-line[data-directory] .view-item-copy { gap: 6px; }
+.view-item-line .view-directory-title { align-self: flex-start; padding: 0; min-height: 0; height: auto; max-width: 100%; font-weight: 600; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.view-directory-units { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.view-directory-unit { display: inline-flex; gap: 6px; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.view-directory-kind { color: var(--m-text-soft); font-size: .85em; }

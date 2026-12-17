@@ -20,7 +20,8 @@ import { StructuredListBody, capabilityMap } from './structuredList/StructuredLi
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { useOptionalPageData } from '../app/hooks';
 import { AsyncBoundary } from '../components/AsyncState';
-import { stringValue } from '../components/value';
+import { directorySchema, DirectoryUnits, useDirectoryPhotos, type Directory } from './ConsoleDirectory';
+import { asArray, asRecord, stringValue } from '../components/value';
 import { useIsPhone } from '../components/modern';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 import { WorkflowProgramBuilder, type WorkflowBuilderAction } from './WorkflowProgramBuilder';
@@ -62,7 +63,12 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
       const parsed = parseConsoleView(raw, Object.keys(endpoints));
       if (!parsed.ok) return <Alert type="error" showIcon message="This panel sent a view the console cannot show" description={parsed.reason} />;
       const rowId = stringValue(props.context.focusRow);
-      const blocks = parsed.view.blocks.flatMap((block): ConsoleViewBlock[] => {
+      const originals = asArray(asRecord(raw).blocks);
+      const blocks = parsed.view.blocks.flatMap((block, index): PresentedBlock[] => {
+        if (block.type === 'table') {
+          const directory = directorySchema.safeParse(asRecord(originals[index]).directory);
+          if (directory.success) block = { ...block, directory: directory.data } as PresentedTable;
+        }
         if (props.context.formOnly) return block.type === 'form' || block.type === 'structured-list' ? [block] : [];
         if (props.context.listOnly && (block.type === 'form' || block.type === 'structured-list')) return [];
         if (!rowId) return [block];
@@ -72,6 +78,9 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
     }}</AsyncBoundary>
   </section></ReadPanel.Provider>;
 }
+
+type PresentedTable = Extract<ConsoleViewBlock, { type: 'table' }> & { directory?: Directory };
+type PresentedBlock = Exclude<ConsoleViewBlock, { type: 'table' }> | PresentedTable;
 
 function ConsoleViewBody(props: { builder: OperatorControlBuilderProps; view: ConsoleView; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
   const { title, blocks } = props.view;
@@ -145,26 +154,29 @@ const CARD_PAGE = 20;
  * facts that say what it is, and its main action; the other columns and actions are under "Details". A table is an
  * explicit comparison view on wide screens, for when the operator compares rows.
  */
-function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
+function ViewTable(props: { block: PresentedTable; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
   const [search, setSearch] = useState('');
   const [compare, setCompare] = useState(false);
+  const directory = props.block.directory;
+  const assignments = new Map(directory?.rows.map(row => [row.id, row.units]));
+  const photos = useDirectoryPhotos(directory, props.context.runtimeBindingId ?? '');
   const needle = search.trim().toLocaleLowerCase();
   const block = !needle ? props.block : { ...props.block, rows: props.block.rows.filter(row =>
-    [row.id, ...Object.values(row.cells)].some(value => String(value ?? '').toLocaleLowerCase().includes(needle))) };
+    [row.id, ...Object.values(row.cells), ...(assignments.get(row.id) ?? []).flatMap(unit => [unit.id, unit.name])].some(value => String(value ?? '').toLocaleLowerCase().includes(needle))) };
   const phone = useIsPhone();
   const withActions = block.rows.some((row) => row.actions?.length);
   const buttons = (actions: ConsoleViewAction[]) => actions.map((action, index) =>
     <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />);
   const empty = <Empty description={block.emptyText ?? 'Nothing here yet.'} />;
-  const canCompare = !phone && props.block.columns.length >= 3 && props.block.rows.length >= 2;
+  const canCompare = !directory && !phone && props.block.columns.length >= 3 && props.block.rows.length >= 2;
   const [titleColumn, ...rest] = block.columns;
   const summary = rest.slice(0, 2);
   const more = rest.slice(2);
   const fact = (column: { key: string; label: string }, value: ConsoleViewCell | undefined) =>
     typeof value === 'string' && value.trim() && value.length > 3 ? value : `${column.label} ${cellText(value)}`;
   return <div className="view-items-holder">
-    {props.block.rows.length > 8 || search || canCompare ? <div className="view-items-tools">
-      {props.block.rows.length > 8 || search ? <Input.Search allowClear aria-label="Search results" placeholder="Search"
+    {directory || props.block.rows.length > 8 || search || canCompare ? <div className="view-items-tools">
+      {directory || props.block.rows.length > 8 || search ? <Input.Search allowClear aria-label={directory?.search ?? 'Search results'} placeholder={directory?.search ?? 'Search'}
         value={search} onChange={event => setSearch(event.target.value)} /> : null}
       {canCompare ? <Segmented size="small" aria-label="Show as" value={compare ? 'compare' : 'list'} onChange={value => setCompare(value === 'compare')}
         options={[{ value: 'list', label: 'List' }, { value: 'compare', label: 'Compare' }]} /> : null}
@@ -182,10 +194,14 @@ function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>;
         const [main, ...others] = row.actions ?? [];
         const hidden = more.filter(column => row.cells[column.key] !== null && row.cells[column.key] !== undefined && row.cells[column.key] !== '');
         const title = titleColumn ? cellText(row.cells[titleColumn.key]) : row.id;
-        const line = <div className="view-item-line">
+        const units = assignments.get(row.id);
+        const titleAction = directory && main && !main.fields?.length && main.tone !== 'danger' ? main : undefined;
+        const line = <div className="view-item-line" data-directory={directory ? true : undefined}>
             <div className="view-item-copy">
-              <span className="view-item-title">{title}</span>
-              {summary.length ? <span className="view-item-facts">{summary.filter(column => row.cells[column.key] !== null && row.cells[column.key] !== undefined && row.cells[column.key] !== '')
+              {titleAction ? <ViewActionButton {...props} action={titleAction} titleText={title} />
+                : <span className="view-item-title">{title}</span>}
+              {units?.length ? <DirectoryUnits units={units} photos={photos} /> : null}
+              {summary.length ? <span className="view-item-facts">{summary.filter(column => (!units?.length || column !== summary[0]) && row.cells[column.key] !== null && row.cells[column.key] !== undefined && row.cells[column.key] !== '')
                 .map(column => fact(column, row.cells[column.key])).join(' · ')}</span> : null}
             </div>
             {main ? <div className="view-item-action">{buttons([main])}</div> : null}
@@ -314,13 +330,13 @@ function WorkflowFieldInput(props: { catalog: string | undefined; routing?: Cons
   </Space>;
 }
 
-function ViewActionButton(props: { action: ConsoleViewAction; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined; disabled?: boolean | undefined }): ReactElement {
+function ViewActionButton(props: { titleText?: string | undefined; action: ConsoleViewAction; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined; disabled?: boolean | undefined }): ReactElement {
   const run = useViewAction(props);
   const [busy, setBusy] = useState(false);
   const go = async () => { setBusy(true); try { await run(props.action); } finally { setBusy(false); } };
   if (props.action.fields?.length) return <ViewActionDialog {...props} fields={props.action.fields} />;
-  const button = <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} loading={busy} type={props.action.tone === 'primary' ? 'primary' : 'default'} danger={props.action.tone === 'danger'}
-    onClick={props.action.confirm ? undefined : () => void go()}>{props.action.label}</Button>;
+  const button = <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} loading={busy} className={props.titleText ? 'view-directory-title' : undefined} type={props.titleText ? 'text' : props.action.tone === 'primary' ? 'primary' : 'default'} danger={props.action.tone === 'danger'}
+    onClick={props.action.confirm ? undefined : () => void go()}>{props.titleText ?? props.action.label}</Button>;
   return props.action.confirm
     ? <Popconfirm title={props.action.confirm.title} {...(props.action.confirm.text ? { description: props.action.confirm.text } : {})} onConfirm={() => go()}>{button}</Popconfirm>
     : button;
@@ -359,6 +375,14 @@ function postViewAction(props: Pick<ViewOperations, 'endpoints' | 'context'>, ac
   return api<unknown>(url, { method: 'POST', bodyJson: { ...(action.body ?? {}), ...values, runtimeBindingId: props.context.runtimeBindingId } });
 }
 
+function panelParams(values: Record<string, unknown>) {
+  const params: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (key !== 'scopeId' && key !== 'runtimeBindingId' && (typeof value === 'string' || typeof value === 'number')) params[key] = String(value);
+  }
+  return params;
+}
+
 function useViewAction(props: { endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }) {
   const { message } = App.useApp();
   const readPanel = useContext(ReadPanel);
@@ -366,14 +390,15 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
   return async (action: ConsoleViewAction, values: Record<string, unknown> = {}): Promise<boolean> => {
     try {
       if (action.endpoint === 'state') {
-        const params: Record<string, string> = {};
-        for (const [key, value] of Object.entries({ ...action.body, ...values })) {
-          if (key !== 'scopeId' && key !== 'runtimeBindingId' && (typeof value === 'string' || typeof value === 'number')) params[key] = String(value);
-        }
-        readPanel(params);
+        readPanel(panelParams({ ...action.body, ...values }));
         return true;
       }
       const response = await postViewAction(props, action, values);
+      const next = asRecord(response).panelState;
+      if (next && typeof next === 'object' && !Array.isArray(next)) {
+        readPanel(panelParams(asRecord(next)));
+        return true;
+      }
       const notice = consoleViewActionNotice(response);
       if (notice) message.open({ type: notice.tone, content: notice.text, duration: 8 });
       else message.success(`${action.label}: done.`);
