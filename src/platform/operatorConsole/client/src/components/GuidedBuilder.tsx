@@ -1,7 +1,7 @@
 import { ConfiguredTextContext, ConfiguredTextPathContext, ConfiguredTextPreview, type TextPath } from './ConfiguredTextContext';
 import { ValueTemplateBuilder } from './ValueTemplateBuilder';
 import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength, type WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
-import { TemplateBuilderCapabilitiesContext } from './TemplateMentionEditor';
+import { TemplateBuilderCapabilitiesContext, TemplateMentionEditor, type TemplateEditorHandle } from './TemplateMentionEditor';
 import type { TemplateConditionVariable, TemplateMentionCapabilities } from '../../../../templates/conditionalTemplate';
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -72,6 +72,7 @@ export interface BuilderTokenTemplateInputProps {
   mentionSupport?: boolean | undefined;
   templateDialect?: 'token-substitution-v1' | 'conditional-presence-v1' | 'conditional-values-v2' | undefined;
   mentions?: TemplateMentionCapabilities | undefined;
+  tokenChips?: boolean | undefined;
   allowDefault?: boolean | undefined;
   defaultSource?: string | undefined;
   label: string;
@@ -117,9 +118,44 @@ export function BuilderTokenTemplateInput(props: BuilderTokenTemplateInputProps)
   return <div ref={element} data-configured-text={target}><Space direction="vertical" className="full-width">
     {(props.templateDialect ?? capabilities.dialect) === 'conditional-values-v2'
       ? <ValueTemplateBuilder {...props} mentions={props.mentions ?? (props.mentionSupport ? capabilities.mentions : undefined)} />
-      : <LegacyTokenTemplateInput {...props} />}
+      : props.tokenChips && props.templateDialect === 'token-substitution-v1'
+        ? <TokenSubstitutionTemplateInput {...props} />
+        : <LegacyTokenTemplateInput {...props} />}
     <ConfiguredTextPreview path={props.textPath} sourceText={props.value} />
   </Space></div>;
+}
+
+function TokenSubstitutionTemplateInput(props: BuilderTokenTemplateInputProps): ReactElement {
+  const editor = useRef<TemplateEditorHandle | null>(null);
+  const [picker, setPicker] = useState(false);
+  const [query, setQuery] = useState('');
+  const labels = new Map(props.variables.map(variable => [variable.token, variable.label]));
+  const chips = { key: JSON.stringify([...labels]), label: (token: string) => labels.get(token), substitutionOnly: true };
+  const labelsMatching = props.variables.filter(variable => variable.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const tooLong = props.maxLength !== undefined && props.value.length > props.maxLength;
+  const preview = props.value.replace(/\{(\w+)\}/gu,
+    (_match, token: string) => props.variables.find(variable => variable.token === token)?.sampleValue ?? '');
+  return <div className="guided-template-builder" data-template-builder data-operator-editor>
+    <Typography.Text strong>{props.label}</Typography.Text>
+    <TemplateMentionEditor label={props.label} value={props.value} onChange={props.onChange} onCommit={props.onCommit}
+      handleRef={editor} chips={chips} multiline={props.multiline} placeholder={props.placeholder} disabled={props.disabled} />
+    <div className="template-local-tools">
+      <Button size="small" aria-expanded={picker} disabled={props.disabled} onMouseDown={event => event.preventDefault()}
+        onClick={() => setPicker(!picker)}>{picker ? 'Hide fields' : 'Insert a field'}</Button>
+    </div>
+    {picker && <div className="guided-token-drawer">
+      <Input size="small" placeholder="Find a field" aria-label="Find a field" value={query} onChange={event => setQuery(event.target.value)} />
+      <div className="guided-token-palette">{labelsMatching.map(variable => <Button key={variable.token} size="small"
+        className="guided-token-button" disabled={props.disabled} onMouseDown={event => event.preventDefault()}
+        onClick={() => { editor.current?.insert(`{${variable.token}}`); setPicker(false); setQuery(''); }}>{variable.label}</Button>)}</div>
+    </div>}
+    {tooLong && <Alert type="error" message={`Template must be ${props.maxLength} characters or fewer.`} />}
+    <div className="guided-template-preview">
+      <Typography.Text strong>Preview</Typography.Text>
+      <div className="template-preview-output" aria-live="polite">{preview}</div>
+      <TextSurfaceCounter surface={props.surface} text={preview} />
+    </div>
+  </div>;
 }
 
 function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactElement {

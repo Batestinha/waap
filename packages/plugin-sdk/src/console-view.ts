@@ -34,6 +34,14 @@ export interface ConsoleViewLookup {
   dependsOn?: string[] | undefined;
 }
 
+export const CONSOLE_WORKFLOW_ROUTE = 'host.workflow.route';
+
+export interface ConsoleWorkflowRouting {
+  /** Exact answer values that can take a different route. The empty value is reserved for the default. */
+  choices: string[];
+  destinations: Array<{ value: string; label: string }>;
+}
+
 export interface ConsoleViewField {
   key: string;
   label: string;
@@ -52,6 +60,8 @@ export interface ConsoleViewField {
   lookup?: ConsoleViewLookup | undefined;
   /** `workflow` only: a key of the panel's builderEndpoints that returns `{ actions }` (Core API 0.3.49). */
   catalog?: string | undefined;
+  /** Core API 0.3.98: edit a local choice-based routing program in place of a workflow action catalog. */
+  routing?: ConsoleWorkflowRouting | undefined;
   /** Shows the field only while another field of the same form holds one of these values (Core API 0.3.49). */
   visibleWhen?: { field: string; values: string[] } | undefined;
 }
@@ -70,7 +80,21 @@ export type ConsoleViewBlock =
       truncated?: boolean | undefined;
     }
   | { type: 'form'; id: string; fields: ConsoleViewField[]; submit: ConsoleViewAction }
-  | { type: 'actions'; items: ConsoleViewAction[] };
+  | { type: 'actions'; items: ConsoleViewAction[] }
+  | {
+      /** Core API 0.3.98: a single item in the shared structured editor, saved to a plugin operation. */
+      type: 'structured-list';
+      id: string;
+      item: Record<string, unknown>;
+      /** A structured-list.v2 layout. The item is mounted at the data path "item", index 0. */
+      layout: Record<string, unknown>;
+      capabilities?: Record<string, unknown> | undefined;
+      draftCapabilities?: string | undefined;
+      /** Receives { item }. Returns this block with the current item and action guards. */
+      submit: ConsoleViewAction;
+      /** Buttons are available once the editor has saved. */
+      actions: ConsoleViewAction[];
+    };
 
 export interface ConsoleView {
   kind: typeof CONSOLE_VIEW_KIND;
@@ -174,7 +198,20 @@ function formFields(raw: unknown, where: string, endpoints: ReadonlySet<string>)
     if (kind === 'time' && typeof v === 'string' && !TIME.test(v)) throw new ViewError(`${where}.fields[${index}].value must be HH:MM`);
     if (kind === 'date' && typeof v === 'string' && v !== '' && !DATE.test(v)) throw new ViewError(`${where}.fields[${index}].value must be YYYY-MM-DD`);
     const catalog = f.catalog === undefined ? undefined : key(f.catalog, `${where}.fields[${index}].catalog`);
-    if (kind === 'workflow' && (!catalog || !endpoints.has(catalog))) throw new ViewError(`${where}.fields[${index}].catalog must be one of the panel's endpoints`);
+    const routing = f.routing === undefined ? undefined : (() => {
+      const field = `${where}.fields[${index}].routing`;
+      if (kind !== 'workflow' || catalog !== undefined) throw new ViewError(field + ' requires a workflow field without a catalog');
+      const source = record(f.routing, field);
+      const choices = list(source.choices, field + '.choices', 200).map(value => text(value, field + '.choices')!);
+      const destinations = list(source.destinations, field + '.destinations', 200).map(raw => {
+        const option = record(raw, field + '.destinations');
+        return { value: text(option.value, field + '.destinations.value')!, label: text(option.label, field + '.destinations.label')! };
+      });
+      if (!destinations.length || new Set(choices).size !== choices.length ||
+        new Set(destinations.map(option => option.value)).size !== destinations.length) throw new ViewError(field + ' needs distinct choices and destinations');
+      return { choices, destinations };
+    })();
+    if (kind === 'workflow' && !routing && (!catalog || !endpoints.has(catalog))) throw new ViewError(`${where}.fields[${index}].catalog must be one of the panel's endpoints`);
     if (kind !== 'workflow' && catalog !== undefined) throw new ViewError(`${where}.fields[${index}].catalog is only for workflow fields`);
     const visibleWhen = f.visibleWhen === undefined ? undefined : (() => {
       const w = record(f.visibleWhen, `${where}.fields[${index}].visibleWhen`);
@@ -184,7 +221,7 @@ function formFields(raw: unknown, where: string, endpoints: ReadonlySet<string>)
     return { key: key(f.key, `${where}.fields[${index}].key`), label: text(f.label, `${where}.fields[${index}].label`)!, kind: kind as ConsoleViewField['kind'],
       ...(v !== undefined ? { value: v as ConsoleViewField['value'] } : {}), ...(options ? { options } : {}),
       ...(f.help !== undefined ? { help: text(f.help, `${where}.fields[${index}].help`)! } : {}), ...(f.required === true ? { required: true } : {}),
-      ...(catalog ? { catalog } : {}), ...(lookup ? { lookup } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
+      ...(catalog ? { catalog } : {}), ...(routing ? { routing } : {}), ...(lookup ? { lookup } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
   });
   const fieldKeys = new Set(fields.map((field) => field.key));
   const earlier = new Set<string>();
@@ -250,6 +287,19 @@ function block(raw: unknown, where: string, endpoints: ReadonlySet<string>): Con
     case 'form': {
       const fields = formFields(value.fields, where, endpoints);
       return { type: 'form', id: key(value.id, `${where}.id`), fields, submit: action(value.submit, `${where}.submit`, endpoints, false) };
+    }
+    case 'structured-list': {
+      const submit = action(value.submit, where + '.submit', endpoints, false);
+      if (submit.endpoint === 'state' || submit.confirm) throw new ViewError(where + '.submit must save directly to a panel operation');
+      const draftCapabilities = value.draftCapabilities === undefined ? undefined : key(value.draftCapabilities, where + '.draftCapabilities');
+      if (draftCapabilities && (draftCapabilities === 'state' || !endpoints.has(draftCapabilities))) {
+        throw new ViewError(where + '.draftCapabilities must be a declared panel operation');
+      }
+      return { type: 'structured-list', id: key(value.id, where + '.id'), item: record(value.item, where + '.item'),
+        layout: record(value.layout, where + '.layout'),
+        ...(value.capabilities === undefined ? {} : { capabilities: record(value.capabilities, where + '.capabilities') }),
+        ...(draftCapabilities ? { draftCapabilities } : {}), submit,
+        actions: list(value.actions ?? [], where + '.actions', CONSOLE_VIEW_LIMITS.actions).map((a, i) => action(a, where + '.actions[' + i + ']', endpoints)) };
     }
     case 'actions': return { type: 'actions', items: list(value.items, `${where}.items`, CONSOLE_VIEW_LIMITS.actions).map((a, i) => action(a, `${where}.items[${i}]`, endpoints)) };
     default: throw new ViewError(`${where}.type is not a known block`);

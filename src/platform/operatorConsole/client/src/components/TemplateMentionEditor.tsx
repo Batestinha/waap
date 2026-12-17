@@ -94,7 +94,12 @@ export class TemplateConditionNode extends TextNode {
 }
 
 /** How chips read: a variable's label, and a condition block's summary. `key` changes when either would read differently. */
-export interface TemplateChipOptions { key: string; label(token: string): string | undefined; describe(block: string): string }
+export interface TemplateChipOptions {
+  key: string;
+  label(token: string): string | undefined;
+  describe?(block: string): string;
+  substitutionOnly?: boolean;
+}
 
 const isChip = (node: LexicalNode) => node instanceof TemplateMentionNode || node instanceof TemplateVariableNode || node instanceof TemplateConditionNode;
 
@@ -122,10 +127,21 @@ export function templateEditorNodes(source: string, chips?: TemplateChipOptions)
   const text = (value: string) => value.split('\n').forEach((line, index) => {
     if (index) nodes.push($createLineBreakNode()); if (line) nodes.push($createTextNode(line));
   });
+  if (chips?.substitutionOnly) {
+    let cursor = 0;
+    for (const match of source.matchAll(/\{(\w+)\}/gu)) {
+      text(source.slice(cursor, match.index));
+      const token = match[1]!;
+      nodes.push(new TemplateVariableNode(token, chips.label(token)));
+      cursor = match.index + match[0].length;
+    }
+    text(source.slice(cursor));
+    return nodes;
+  }
   if (chips) {
     for (const segment of templateChipSegments(source)) {
       if (segment.kind === 'variable') nodes.push(new TemplateVariableNode(segment.token, chips.label(segment.token)));
-      else if (segment.kind === 'condition') nodes.push(new TemplateConditionNode(segment.source, chips.describe(segment.source)));
+      else if (segment.kind === 'condition') nodes.push(new TemplateConditionNode(segment.source, chips.describe?.(segment.source)));
       else if (segment.kind === 'mention') nodes.push(...templateEditorNodes(segment.source));
       else text(segment.source);
     }
@@ -187,7 +203,7 @@ export function refreshTemplateChips(chips: TemplateChipOptions | undefined, swi
   if (!switchMode) {
     for (const node of $getRoot().getAllTextNodes()) {
       const label = node instanceof TemplateVariableNode ? (chips?.label(node.__token) || node.__token)
-        : node instanceof TemplateConditionNode ? (chips?.describe(node.__source) || node.__source) : undefined;
+        : node instanceof TemplateConditionNode ? (chips?.describe?.(node.__source) || node.__source) : undefined;
       if (label === undefined || node.getTextContent() === label) continue;
       const previousLength = node.getTextContentSize();
       node.setTextContent(label);

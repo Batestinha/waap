@@ -362,6 +362,9 @@ async function run(browser,width,lang){
     await page.waitForSelector('[data-ui=select-option]', { visible: true, timeout: 3000 });
     await page.click('[data-ui=select-option]');
     await page.waitForFunction(() => document.body.innerText.includes('Enable delivery'), { timeout: 4000 });
+    const editor = await page.$('.plugin-config-editor .view-panel');
+    await wait(350);
+    assert(await editor.evaluate(panel => panel.isConnected), 'The selected editor stays mounted after the target search updates');
     await button('Enable delivery');
     await page.waitForFunction(() => document.body.innerText.includes('Delivery enabled'), { timeout: 4000 });
     assert.equal(await page.$$eval('.view-panel', rows => rows.length), 2);

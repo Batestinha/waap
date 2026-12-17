@@ -17,6 +17,7 @@ import { flushTextTranslation } from '../components/TextTranslationNotice';
 
 export interface TextEditorCapabilities {
   placeholder?: string;
+  tokenChips?: boolean;
   choicePreview?: { labels: string[]; more: boolean; scope?: string };
   /** A catalog with no available parent can still show its scoped preview. */
   hideEmptyPicker?: boolean;
@@ -174,7 +175,7 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { automatic: boole
   useEffect(() => { if (!dirty || error) return; const timer = window.setTimeout(() => void save(), 700); return () => window.clearTimeout(timer); }, [draft, dirty, error, saving]);
   return <Space direction="vertical" className="full-width" size="middle">
     <BuilderTokenTemplateInput label={entry.label} value={draft} variables={props.capabilities.variables} conditionVariables={props.capabilities.variables}
-      templateDialect={props.capabilities.dialect ?? entry.dialect} mentions={props.capabilities.mentions}
+      templateDialect={props.capabilities.dialect ?? entry.dialect} tokenChips={props.capabilities.tokenChips} mentions={props.capabilities.mentions}
       templateActivation={props.capabilities.activation} maxLength={props.capabilities.maxLength} surface={props.capabilities.surface} integrationSets={props.capabilities.integrationSets} mentionSupport={Boolean(props.capabilities.mentions)} multiline onCommit={() => void save()} onChange={value => { props.drafts.set(`${entry.id}:${locale}`, value); setDraft(value); }}
       preview={draft.replace(/\{([A-Za-z0-9_]+)\}/gu, (match, token: string) => props.capabilities.variables.find(variable => variable.token === token)?.sampleValue ?? match)} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error} action={<Button onClick={() => { setError(''); void save(true, true); }}>Retry</Button>} />

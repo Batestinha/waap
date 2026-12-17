@@ -12,8 +12,11 @@ import {
   type ConsoleViewBlock,
   type ConsoleViewCell,
   type ConsoleViewField,
+  type ConsoleWorkflowRouting,
   type ConsoleViewTone
 } from '../../../../../../packages/plugin-sdk/src/console-view';
+import { parseStructuredListLayout } from '../../../../../../packages/plugin-sdk/src/structured-list';
+import { StructuredListBody, capabilityMap } from './structuredList/StructuredListEditor';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { useOptionalPageData } from '../app/hooks';
 import { AsyncBoundary } from '../components/AsyncState';
@@ -60,28 +63,28 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
       if (!parsed.ok) return <Alert type="error" showIcon message="This panel sent a view the console cannot show" description={parsed.reason} />;
       const rowId = stringValue(props.context.focusRow);
       const blocks = parsed.view.blocks.flatMap((block): ConsoleViewBlock[] => {
-        if (props.context.formOnly) return block.type === 'form' ? [block] : [];
-        if (props.context.listOnly && block.type === 'form') return [];
+        if (props.context.formOnly) return block.type === 'form' || block.type === 'structured-list' ? [block] : [];
+        if (props.context.listOnly && (block.type === 'form' || block.type === 'structured-list')) return [];
         if (!rowId) return [block];
         return block.type === 'table' ? [{ ...block, rows: block.rows.filter(row => row.id === rowId), emptyText: 'This item is no longer available here.' }] : [];
       });
-      return <ConsoleViewBody label={props.control.descriptor.label} view={{ ...parsed.view, blocks }} endpoints={endpoints} context={context} onDone={() => { state.reload(); props.onChanged(); }} />;
+      return <ConsoleViewBody view={{ ...parsed.view, blocks }} builder={props} endpoints={endpoints} context={context} onDone={() => { state.reload(); props.onChanged(); }} />;
     }}</AsyncBoundary>
   </section></ReadPanel.Provider>;
 }
 
-function ConsoleViewBody(props: { label: string; view: ConsoleView; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
+function ConsoleViewBody(props: { builder: OperatorControlBuilderProps; view: ConsoleView; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
   const { title, blocks } = props.view;
   const [actions, list] = blocks;
   const emptyList = blocks.length === 2 && actions?.type === 'actions' && list?.type === 'table' && !list.rows.length;
   return <Space direction="vertical" size="middle" className="full-width">
-    {title && title.trim().toLowerCase() !== props.label.trim().toLowerCase() && <Typography.Title level={5}>{title}</Typography.Title>}
+    {title && title.trim().toLowerCase() !== props.builder.control.descriptor.label.trim().toLowerCase() && <Typography.Title level={5}>{title}</Typography.Title>}
     {emptyList ? <Empty description={list.emptyText ?? 'Nothing here yet.'}><ViewBlock {...props} block={actions} /></Empty>
-      : blocks.map((block, index) => <ViewBlock key={block.type === 'form' ? 'form-' + block.id : index} block={block} {...props} />)}
+      : blocks.map((block, index) => <ViewBlock key={block.type === 'form' || block.type === 'structured-list' ? block.type + '-' + block.id : index} block={block} {...props} />)}
   </Space>;
 }
 
-function ViewBlock(props: { block: ConsoleViewBlock; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement | null {
+function ViewBlock(props: { block: ConsoleViewBlock; builder: OperatorControlBuilderProps; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement | null {
   const { block } = props;
   switch (block.type) {
     case 'link': return <Typography.Link href={block.href} target="_blank" rel="noopener noreferrer">{block.text}</Typography.Link>;
@@ -95,9 +98,39 @@ function ViewBlock(props: { block: ConsoleViewBlock; endpoints: Record<string, s
       </div>)}</div>;
     case 'table': return <ViewTable block={block} endpoints={props.endpoints} context={props.context} onDone={props.onDone} />;
     case 'form': return <ViewForm endpoints={props.endpoints} context={props.context} onDone={props.onDone} block={block} />;
+    case 'structured-list': return <ViewStructuredList {...props} block={block} />;
     case 'actions': return <Space wrap>{block.items.map((action, index) => <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} />)}</Space>;
     default: return null;
   }
+}
+
+type StructuredBlock = Extract<ConsoleViewBlock, { type: 'structured-list' }>;
+type ViewOperations = { endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void };
+
+function ViewStructuredList(props: ViewOperations & { block: StructuredBlock; builder: OperatorControlBuilderProps }): ReactElement {
+  const [block, setBlock] = useState(props.block);
+  const external = JSON.stringify(props.block);
+  useEffect(() => setBlock(JSON.parse(external) as StructuredBlock), [external]);
+  const layout = useMemo(() => parseStructuredListLayout(block.layout, Object.keys(props.endpoints)), [block.layout, props.endpoints]);
+  const config = useMemo(() => ({ item: [block.item] }), [block.item]);
+  const savedCapabilities = useMemo(() => capabilityMap(block.capabilities), [block.capabilities]);
+  const endpoints = { ...props.endpoints };
+  delete endpoints.draftCapabilities;
+  if (block.draftCapabilities) endpoints.draftCapabilities = props.endpoints[block.draftCapabilities]!;
+  if (!layout.ok) return <Alert type="error" showIcon message="This editor sent a layout the console cannot show" description={layout.reason} />;
+  return <StructuredListBody {...props.builder} context={props.context} controls={[]} config={config}
+    layout={layout.layout} savedCapabilities={savedCapabilities}
+    endpoints={endpoints}
+    onConfigSaved={async (next) => {
+      const response = await postViewAction(props, block.submit, { item: (next.item as unknown[])[0] });
+      const parsed = parseConsoleView({ kind: 'console-view.v1', blocks: [response] }, Object.keys(props.endpoints));
+      const saved = parsed.ok ? parsed.view.blocks[0] : undefined;
+      if (saved?.type !== 'structured-list' || saved.id !== block.id) throw new Error('The saved editor item could not be read. Refresh the panel.');
+      setBlock(saved);
+    }}
+    singleItem={{ dataPath: 'item', footer: (blocked) => <Space wrap>
+      {block.actions.map((action, index) => <ViewActionButton {...props} key={index} action={action} disabled={blocked} />)}
+    </Space> }} />;
 }
 
 /** Whether a table keeps readable columns (and its buttons in view) in this width. */
@@ -199,7 +232,7 @@ function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string
       ...(field.kind === 'date' ? [{ pattern: /^\d{4}-\d{2}-\d{2}$/, message: `${field.label}: use a date like 2026-12-01.` }] : [])
     ]}>
     {field.kind === 'workflow'
-      ? <WorkflowFieldInput catalog={field.catalog ? props.endpoints[field.catalog] : undefined} context={props.context} />
+      ? <WorkflowFieldInput catalog={field.catalog ? props.endpoints[field.catalog] : undefined} routing={field.routing} context={props.context} />
       : field.lookup ? <ViewLookupSelect field={field} endpoints={props.endpoints} context={props.context} /> : fieldInput(field)}
   </Form.Item>;
 }
@@ -269,24 +302,24 @@ function ViewLookupSelect({ field, endpoints, context, value, onChange }: { fiel
 }
 
 /** A `workflow` field: the host's workflow editor over the actions its catalog endpoint lists (Core API 0.3.49). */
-function WorkflowFieldInput(props: { catalog: string | undefined; context: Record<string, string>;
+function WorkflowFieldInput(props: { catalog: string | undefined; routing?: ConsoleWorkflowRouting | undefined; context: Record<string, string>;
   value?: WorkflowProgram | null; onChange?: (value: WorkflowProgram | null) => void }): ReactElement {
   const path = props.catalog ? withQueryParams(consoleViewActionUrl(props.catalog, props.context),
     { runtimeBindingId: props.context.runtimeBindingId, scopeId: props.context.scopeId }) : null;
   const catalog = useOptionalPageData<{ actions: WorkflowBuilderAction[] }>(path, 0, () => undefined);
   return <Space direction="vertical" className="full-width">
     {catalog.error ? <Alert type="warning" message={catalog.error} /> : null}
-    <WorkflowProgramBuilder actions={catalog.data?.actions ?? []} value={props.value ?? undefined}
+    <WorkflowProgramBuilder routing={props.routing} actions={catalog.data?.actions ?? []} value={props.value ?? undefined}
       onChange={(program) => props.onChange?.(program ?? null)} />
   </Space>;
 }
 
-function ViewActionButton(props: { action: ConsoleViewAction; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined }): ReactElement {
+function ViewActionButton(props: { action: ConsoleViewAction; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined; disabled?: boolean | undefined }): ReactElement {
   const run = useViewAction(props);
   const [busy, setBusy] = useState(false);
   const go = async () => { setBusy(true); try { await run(props.action); } finally { setBusy(false); } };
   if (props.action.fields?.length) return <ViewActionDialog {...props} fields={props.action.fields} />;
-  const button = <Button {...(props.size ? { size: props.size } : {})} loading={busy} type={props.action.tone === 'primary' ? 'primary' : 'default'} danger={props.action.tone === 'danger'}
+  const button = <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} loading={busy} type={props.action.tone === 'primary' ? 'primary' : 'default'} danger={props.action.tone === 'danger'}
     onClick={props.action.confirm ? undefined : () => void go()}>{props.action.label}</Button>;
   return props.action.confirm
     ? <Popconfirm title={props.action.confirm.title} {...(props.action.confirm.text ? { description: props.action.confirm.text } : {})} onConfirm={() => go()}>{button}</Popconfirm>
@@ -294,7 +327,7 @@ function ViewActionButton(props: { action: ConsoleViewAction; endpoints: Record<
 }
 
 /** A button whose action needs choices: they are made in a dialog that names what they apply to (Core API 0.3.55). */
-function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleViewField[]; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined }): ReactElement {
+function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleViewField[]; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined; disabled?: boolean | undefined }): ReactElement {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form] = Form.useForm();
@@ -307,7 +340,7 @@ function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleVie
     try { if (await run(action, values)) setOpen(false); } finally { setBusy(false); }
   };
   return <>
-    <Button {...(props.size ? { size: props.size } : {})} type={action.tone === 'primary' ? 'primary' : 'default'} danger={danger} onClick={() => setOpen(true)}>{action.label}</Button>
+    <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} type={action.tone === 'primary' ? 'primary' : 'default'} danger={danger} onClick={() => setOpen(true)}>{action.label}</Button>
     <Modal open={open} title={action.confirm?.title ?? action.label} okText={action.label} okButtonProps={{ danger, loading: busy }} cancelButtonProps={{ disabled: busy }}
       destroyOnHidden onCancel={() => setOpen(false)} onOk={() => form.submit()}>
       {action.confirm?.text ? <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{action.confirm.text}</Typography.Paragraph> : null}
@@ -316,6 +349,14 @@ function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleVie
       </Form>
     </Modal>
   </>;
+}
+
+function postViewAction(props: Pick<ViewOperations, 'endpoints' | 'context'>, action: ConsoleViewAction, values: Record<string, unknown>) {
+  const template = props.endpoints[action.endpoint];
+  if (!template) throw new Error('This action is not one of the panel\'s endpoints.');
+  const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId, ...(template.startsWith('/api/v1/plugins/') ? extensionQuery(props.context) : {}) });
+  // The runtime binding travels in the body too: host actions (Core API 0.3.50) read it there.
+  return api<unknown>(url, { method: 'POST', bodyJson: { ...(action.body ?? {}), ...values, runtimeBindingId: props.context.runtimeBindingId } });
 }
 
 function useViewAction(props: { endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }) {
@@ -332,11 +373,7 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
         readPanel(params);
         return true;
       }
-      const template = props.endpoints[action.endpoint];
-      if (!template) throw new Error('This action is not one of the panel\'s endpoints.');
-      const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId, ...(template.startsWith('/api/v1/plugins/') ? extensionQuery(props.context) : {}) });
-      // The runtime binding travels in the body too: host actions (Core API 0.3.50) read it there.
-      const response = await api<unknown>(url, { method: 'POST', bodyJson: { ...(action.body ?? {}), ...values, runtimeBindingId: props.context.runtimeBindingId } });
+      const response = await postViewAction(props, action, values);
       const notice = consoleViewActionNotice(response);
       if (notice) message.open({ type: notice.tone, content: notice.text, duration: 8 });
       else message.success(`${action.label}: done.`);

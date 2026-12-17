@@ -53,6 +53,10 @@ export function previewSource(owner: Item, base: Path, capabilities: Capabilitie
       const value = structuredGet(owner, path);
       if (typeof value !== 'string') return undefined;
       const own = textDefinition(capabilities, { dataPath: [...base, ...path.split('.')] });
+      if (own?.caps.dialect === 'token-substitution-v1') {
+        return { text: value.replace(/\{(\w+)\}/gu, (_match, token: string) =>
+          own.variables.some(variable => variable.token === token) ? context.displayValues[token] ?? '' : '') };
+      }
       const definition = own ? withVariableSets(own, variableSets) : undefined;
       // Another plugin's variables the console does not offer here: shown as written, not as a mistake.
       if (own && !definition) return { text: value };

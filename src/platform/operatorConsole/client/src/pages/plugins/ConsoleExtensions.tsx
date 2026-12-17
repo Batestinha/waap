@@ -74,9 +74,15 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
   const choices = useOptionalPageData<Array<{ id: string; label: string }>>(withQueryParams(
     `/api/v1/operator-console/plugins/${encodeURIComponent(props.pluginId)}/extensions/${encodeURIComponent(extensionId)}/targets`,
     { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, target, search: query }), props.refreshKey, props.onAuthLost);
+  const targetContext = JSON.stringify([props.pluginId, props.runtimeBindingId, props.scopeId, extensionId, target]);
+  const [pickedTarget, setPickedTarget] = useState<{ context: string; option: { id: string; label: string } }>();
   const [pickedContext, setPickedContext] = useState<{ person: string; id: string }>();
   const single = ['account','installation','profile'].includes(target);
-  const option = choices.data?.find(row => row.id === current.get('targetId')) ?? (single ? choices.data?.[0] : undefined);
+  const targetId = current.get('targetId');
+  // The searchable select can refresh its options after a pick. Keep the editor mounted for that verified target.
+  const selectedTarget = !choices.error && pickedTarget?.context === targetContext && pickedTarget.option.id === targetId
+    ? pickedTarget.option : undefined;
+  const option = choices.data?.find(row => row.id === targetId) ?? (single ? choices.data?.[0] : selectedTarget);
   const person = target === 'person' ? option?.id : undefined;
   const personContexts = useOptionalPageData<Array<{ id: string; label: string }>>(person ? withQueryParams(
     `/api/v1/operator-console/plugins/${encodeURIComponent(props.pluginId)}/extensions/${encodeURIComponent(extensionId)}/targets`,
@@ -88,6 +94,8 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
     ? bot?.whatsAppAccountDisplayName || bot?.label || label : target === 'installation' ? 'Installation' : label;
   function change(key: string, value: string) {
     const next = new URLSearchParams(current);
+    const picked = key === 'targetId' ? choices.data?.find(row => row.id === value) : undefined;
+    setPickedTarget(picked ? { context: targetContext, option: picked } : undefined);
     setPickedContext(undefined);
     if (key === 'extension') { next.delete('tool'); next.delete('target'); }
     next.delete('targetId');

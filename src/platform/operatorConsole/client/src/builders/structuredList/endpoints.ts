@@ -7,7 +7,14 @@ export const endpointUrl = (template: string | undefined, context: JsonRecord, e
   if (!template) return null;
   const values: Record<string, string> = { scopeId: stringValue(context.scopeId), ...extra };
   const url = template.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, (match, name: string) => Object.hasOwn(values, name) ? encodeURIComponent(values[name]!) : match);
-  return /:[A-Za-z]/.test(url.replace(/^[a-z]+:\/\//i, '')) ? null : withQueryParams(url, { runtimeBindingId: stringValue(context.runtimeBindingId) });
+  const extension = stringValue(context.consoleExtension ?? context.consoleTool);
+  return /:[A-Za-z]/.test(url.replace(/^[a-z]+:\/\//i, '')) ? null : withQueryParams(url, {
+    runtimeBindingId: stringValue(context.runtimeBindingId),
+    ...(url.startsWith('/api/v1/plugins/') && extension ? {
+      target: stringValue(context.target), targetId: stringValue(context.targetId), consoleExtension: extension,
+      contextKey: stringValue(context.contextKey), memberWid: stringValue(context.memberWid)
+    } : {})
+  });
 };
 
 export function controlConfigPath(props: OperatorControlBuilderProps): string {

@@ -51,6 +51,17 @@ describe('template chips (12-09)', () => {
     });
   });
 
+  it('shows substitution chips while leaving directives literal', () => {
+    const source = '{place}\n{{mention all}} {{#if weekday}}{weekday}{{/if}}';
+    editorFor(source, { ...chips, substitutionOnly: true }).getEditorState().read(() => {
+      const nodes = $getRoot().getFirstChildOrThrow<ElementNode>().getChildren();
+      expect(templateEditorSource()).toBe(source);
+      expect(nodes.filter(node => node instanceof TemplateVariableNode).map(node => node.getTextContent()))
+        .toEqual(['Onde?', 'Dia da semana']);
+      expect(nodes.some(node => node instanceof TemplateMentionNode || node instanceof TemplateConditionNode)).toBe(false);
+    });
+  });
+
   it('keeps the text as written without chips', () => {
     editorFor(sources[0]!).getEditorState().read(() => {
       expect($getRoot().getTextContent()).toBe(sources[0]);

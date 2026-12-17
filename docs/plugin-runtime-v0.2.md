@@ -248,3 +248,17 @@ conversations, approvals and workflows keep their owner. The host records routin
 (`plugin.crew_request.routed`, no message text) and flags `plugin.crew_request.unhandled` when the
 plugin that took one returned nothing, so an opted-in plugin should always return an action (an
 `audit.record` outcome will do). The installed AI Assistant opts in.
+
+### Core API 0.3.102 and SDK 0.3.112
+
+A `console-view.v1` panel can embed a single item in the shared structured editor using a
+`structured-list` block. Its declared save operation receives `{ item }` and returns the
+updated block, including any revision guards for its buttons. A plugin can describe template
+chips at the path `['item', 0, field, '$text']` and refresh them through a declared
+`draftCapabilities` operation. Set `tokenChips: true` on a `token-substitution-v1` text capability
+to show its tokens as chips in the editor. The item, its validation and its storage belong to the plugin.
+
+A `workflow` field can declare `routing` with exact answer choices and labeled destinations.
+The workflow builder returns a program with `host.workflow.route` nodes. A node has an optional
+`answer` equality condition and a `destination` input. The plugin validates the program and
+applies its own routing rules.

@@ -5,6 +5,7 @@ import { SchemaValueInput, StringListInput } from '../components/SchemaForm';
 import { asRecord, type JsonRecord } from '../components/value';
 import type { ControlSchemaMetadata } from '../types';
 import type { WorkflowProgram, WorkflowNode, WorkflowActionDeclaration, WorkflowBinding } from '../../../../workflows/contracts';
+import { CONSOLE_WORKFLOW_ROUTE, type ConsoleWorkflowRouting } from '../../../../../../packages/plugin-sdk/src/console-view';
 import { workflowFormFields, setWorkflowFormValue, type WorkflowFormField } from '../../../../workflows/form';
 
 export interface WorkflowBuilderAction extends WorkflowActionDeclaration { label: string; description: string }
@@ -24,12 +25,15 @@ const schemaFor = (field: WorkflowFormField): ControlSchemaMetadata => field.val
   : { type: field.type === 'integer' ? 'number' : field.type };
 
 export function WorkflowProgramBuilder(props: {
-  actions: WorkflowBuilderAction[]; value?: WorkflowProgram | undefined; onChange(program: WorkflowProgram | undefined, commit: boolean): void;
+  actions: WorkflowBuilderAction[]; routing?: ConsoleWorkflowRouting | undefined; value?: WorkflowProgram | undefined; onChange(program: WorkflowProgram | undefined, commit: boolean): void;
 }): ReactElement {
   const [actionId, setActionId] = useState<string>();
   const nodes = props.value?.nodes ?? [];
   const update = (id: string, change: (node: WorkflowNode) => WorkflowNode, commit = true) => props.onChange({ version: 1,
     nodes: nodes.map((node) => node.id === id ? change(node) : node) }, commit);
+  const setNodes = (next: WorkflowNode[]) => props.onChange(next.length ? { version: 1, nodes: next } : undefined, true);
+  const remove = (id: string) => setNodes(nodes.filter(node => node.id !== id));
+  if (props.routing) return <RoutingRules routing={props.routing} nodes={nodes} onUpdate={update} onRemove={remove} onChange={setNodes} />;
   return <Card size="small" title="Actions after the result">
     <Space direction="vertical" className="full-width">
       <Typography.Text type="secondary">Actions are validated for the requester when the poll is created. The requester chooses automatic application or confirmation in chat. Option references use option:1, option:2, etc., or an exact option label.</Typography.Text>
@@ -37,10 +41,7 @@ export function WorkflowProgramBuilder(props: {
       {nodes.map((node) => {
         const action = props.actions.find((action) => action.actionId === node.actionId && action.version === node.version);
         return <Card size="small" key={node.id} title={`${node.id} · ${action?.label ?? node.actionId}`} extra={<Button type="text" danger
-          aria-label={`Delete ${node.id}`} icon={<Trash2 size={14} />} onClick={() => {
-            const remaining = nodes.filter((entry) => entry.id !== node.id);
-            props.onChange(remaining.length ? { version: 1, nodes: remaining } : undefined, true);
-          }} />}>
+          aria-label={`Delete ${node.id}`} icon={<Trash2 size={14} />} onClick={() => remove(node.id)} />}>
           <Space direction="vertical" className="full-width">
             {!action ? <Alert type="warning" message="This action provider is unavailable. Its saved configuration is retained." /> : <>
               <Typography.Text type="secondary">{action.description}</Typography.Text>
@@ -89,6 +90,40 @@ export function WorkflowProgramBuilder(props: {
           props.onChange({ version: 1, nodes: [...nodes, { id: `action-${index}`, actionId: action.actionId, version: action.version,
             input: {}, conditions: [], bindings: [], dependsOn: [] }] }, true);
         }}>Add action</Button></Space>
+    </Space>
+  </Card>;
+}
+
+function RoutingRules(props: {
+  routing: ConsoleWorkflowRouting; nodes: WorkflowNode[];
+  onUpdate(id: string, change: (node: WorkflowNode) => WorkflowNode): void;
+  onRemove(id: string): void; onChange(nodes: WorkflowNode[]): void;
+}): ReactElement {
+  const match = (node: WorkflowNode) => node.conditions.length ? String(node.conditions[0]?.value ?? '') : '';
+  const choices = [
+    { value: '', label: props.routing.choices.length ? 'For other answers' : 'After answering' },
+    ...props.routing.choices.map(value => ({ value, label: value }))
+  ];
+  const available = (current?: WorkflowNode) => choices.filter(choice => !props.nodes.some(node => node !== current && match(node) === choice.value));
+  const condition = (value: string): WorkflowNode['conditions'] => value ? [{ path: ['answer'], operator: 'eq', value }] : [];
+  const unused = available();
+  return <Card size="small" title="Conversation routing">
+    <Space direction="vertical" className="full-width">
+      <Typography.Text type="secondary">Answers without a matching route continue to the next question or to review at the end.</Typography.Text>
+      {props.nodes.map(node => <Space key={node.id} wrap>
+        <Select aria-label="When the answer is" value={match(node)} options={available(node)} style={{ minWidth: 180 }}
+          onChange={value => props.onUpdate(node.id, current => ({ ...current, conditions: condition(value) }))} />
+        <Select aria-label="Continue to" placeholder="Choose a destination" value={node.input.destination as string | undefined || undefined}
+          options={props.routing.destinations} style={{ minWidth: 200 }}
+          onChange={destination => props.onUpdate(node.id, current => ({ ...current, input: { destination } }))} />
+        <Button type="text" danger aria-label="Remove route" icon={<Trash2 size={14} />} onClick={() => props.onRemove(node.id)} />
+      </Space>)}
+      <Button icon={<Plus size={14} />} disabled={!unused.length || props.nodes.length >= 64} onClick={() => {
+        let index = 1;
+        while (props.nodes.some(node => node.id === 'route-' + index)) index++;
+        props.onChange([...props.nodes, { id: 'route-' + index, actionId: CONSOLE_WORKFLOW_ROUTE, version: 1,
+          input: {}, conditions: condition(unused[0]!.value), bindings: [], dependsOn: [] }]);
+      }}>Add route</Button>
     </Space>
   </Card>;
 }

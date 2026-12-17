@@ -243,7 +243,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     return wrap(<Space direction="vertical" size={4} className="full-width">
       {sharedTag}
       <BuilderTokenTemplateInput label={field.label} value={stringValue(current)} variables={caps?.variables ?? []} multiline disabled={fixed || held}
-        templateDialect={caps?.dialect ?? 'conditional-values-v2'} {...(caps?.mentions ? { mentions: caps.mentions } : {})}
+        templateDialect={caps?.dialect ?? 'conditional-values-v2'} tokenChips={caps?.tokenChips} {...(caps?.mentions ? { mentions: caps.mentions } : {})}
         {...(caps?.activation ? { templateActivation: caps.activation } : {})} {...(caps?.maxLength ? { maxLength: caps.maxLength } : {})}
         {...(caps?.surface ? { surface: caps.surface } : {})} {...(caps?.integrationSets ? { integrationSets: caps.integrationSets } : {})}
         onChange={(text: string) => set(text)} onCommit={text => { if (text !== stringValue(current)) set(text); }} />
@@ -302,9 +302,10 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     case 'switch': input = <Switch aria-label={field.label} checked={current === true} disabled={fixed} onChange={(next) => set(next)} />; break;
     case 'select': input = <Select aria-label={field.label} style={{ minWidth: 240 }} {...(current === undefined || current === null || current === '' ? {} : { value: String(current) })}
       allowClear showSearch optionFilterProp="label" placeholder={field.placeholder ?? 'Select'} disabled={fixed} options={optionsFor(field, props.root)} onChange={(next?: string) => set(next ?? '')} />; break;
-    case 'multiselect': input = <StringListInput mode="multiple" value={asArray(current).map(String)} disabled={fixed} options={optionsFor(field, props.root)}
+    case 'multiselect': input = <StringListInput ariaLabel={field.label} mode="multiple" value={asArray(current).map(String)} disabled={fixed} options={optionsFor(field, props.root)}
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
-    case 'string-list': input = <StringListInput value={asArray(current).map(String)} disabled={fixed} placeholder={field.placeholder}
+    case 'string-list': input = <StringListInput ariaLabel={field.label} value={asArray(current).map(String)} disabled={fixed} placeholder={field.placeholder}
+      tokenSeparators={field.tokenSeparators}
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
     case 'time': input = <Input aria-label={field.label} type="time" step={60} style={{ maxWidth: 140 }} value={stringValue(current)}
       disabled={fixed} onChange={(event) => set(event.target.value)} />; break;

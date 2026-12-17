@@ -35,6 +35,7 @@ export function parseTextCapabilities(raw: unknown): PluginTextCapabilitiesRespo
     const preview = asRecord(row.choicePreview);
     return [{
       path, variables,
+      ...(row.tokenChips === true ? { tokenChips: true } : {}),
       ...(typeof row.placeholder === 'string' ? { placeholder: row.placeholder } : {}),
       ...(row.hideEmptyPicker === true ? { hideEmptyPicker: true } : {}),
       ...(Array.isArray(preview.labels) ? { choicePreview: {

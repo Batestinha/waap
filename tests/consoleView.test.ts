@@ -63,6 +63,27 @@ describe('console-view.v1', () => {
     expect(parseConsoleView(form([{ key: 'opens', label: 'Opens', kind: 'time', value: '25:00' }]), endpoints).ok).toBe(false);
   });
 
+  it('limits a structured editor to declared panel operations', () => {
+    const block = { type: 'structured-list', id: 'editor', item: { id: 'p' }, layout: {},
+      submit: { label: 'Save draft', endpoint: 'save' }, draftCapabilities: 'preview' };
+    const parse = (patch: Partial<typeof block>, keys = [...endpoints, 'preview']) =>
+      parseConsoleView({ ...view, blocks: [{ ...block, ...patch }] }, keys);
+    expect(parse({}).ok).toBe(true);
+    expect(parse({}, endpoints).ok).toBe(false);
+    expect(parse({ submit: { label: 'Save draft', endpoint: 'state' } }).ok).toBe(false);
+  });
+
+  it('accepts visual conversation routing with distinct answer and destination values', () => {
+    const routing = { choices: ['Indoors', 'Outdoors'], destinations: [{ value: 'review', label: 'Review' }] };
+    const parse = (patch: object) => parseConsoleView({ ...view, blocks: [{ type: 'form', id: 'routes',
+      fields: [{ kind: 'workflow', key: 'program', label: 'Routes', routing, ...patch }],
+      submit: { endpoint: 'save', label: 'Save routes' } }] }, endpoints);
+    expect(parse({}).ok).toBe(true);
+    expect(parse({ catalog: 'state' }).ok).toBe(false);
+    expect(parse({ routing: { ...routing, choices: ['Indoors', 'Indoors'] } }).ok).toBe(false);
+    expect(parse({ routing: { ...routing, destinations: [] } }).ok).toBe(false);
+  });
+
   it('lets a button ask for choices in a dialog, checked like form fields, but not a form submit', () => {
     const button = (extra: object) => ({ kind: 'console-view.v1', blocks: [{ type: 'table', columns: [{ key: 'a', label: 'A' }],
       rows: [{ id: 'r', cells: { a: 'x' }, actions: [{ label: 'End', endpoint: 'terminate', params: { eventId: 'r' }, ...extra }] }] }] });

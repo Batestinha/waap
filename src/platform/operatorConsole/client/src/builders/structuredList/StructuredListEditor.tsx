@@ -49,7 +49,7 @@ export function useStructuredListLayout(props: OperatorControlBuilderProps): Str
   return parsed?.ok ? parsed.layout : undefined;
 }
 
-const capabilityMap = (raw: unknown): Capabilities =>
+export const capabilityMap = (raw: unknown): Capabilities =>
   new Map(parseTextCapabilities(raw).texts.map((text) => [capabilityKey(text.path), text]));
 
 export function StructuredListEditor(props: OperatorControlBuilderProps): ReactElement {
@@ -140,13 +140,17 @@ function requestStructure(layout: StructuredListLayout, item: Item, index: numbe
   return { scope: JSON.stringify([shape, rules]), labels: JSON.stringify(labels) };
 }
 
-function StructuredListBody(props: OperatorControlBuilderProps & { layout: StructuredListLayout; endpoints: Record<string, string>; savedCapabilities: Capabilities }): ReactElement {
+export function StructuredListBody(props: OperatorControlBuilderProps & {
+  layout: StructuredListLayout; endpoints: Record<string, string>; savedCapabilities: Capabilities;
+  singleItem?: { dataPath: string; footer(blocked: boolean): ReactNode };
+}): ReactElement {
   const { message } = App.useApp();
   const { layout } = props;
-  const configPath = controlConfigPath(props);
+  const configPath = props.singleItem?.dataPath ?? controlConfigPath(props);
   const idPath = layout.item.idPath;
   const noun = layout.item.noun.toLowerCase();
-  const draftKey = `${stringValue(props.context.runtimeBindingId)}:${stringValue(props.context.scopeId)}:${props.control.descriptor.id}`;
+  const draftKey = `${stringValue(props.context.runtimeBindingId)}:${stringValue(props.context.scopeId)}:${props.control.descriptor.id}${
+    props.singleItem ? ':' + stringValue(props.context.targetId) + ':' + String(structuredGet(asRecord(asArray(props.config[configPath])[0]), idPath) ?? '') : ''}`;
   const source = useMemo(() => asArray(asRecord(resolveSourceTextTree(props.config))[configPath]).map(asRecord) as Item[], [props.config, configPath]);
   const stored = useMemo(() => asArray(props.config[configPath]).map(asRecord) as Item[], [props.config, configPath]);
   const [draft, setDraft] = useState<Item[]>(() => keptListDraft(draftKey, source, idPath));
@@ -197,7 +201,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     setDraft(adopted); setSelected((current) => Math.min(current, Math.max(0, adopted.length - 1)));
   }, [source]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(source) || JSON.stringify(sharedDraft) !== JSON.stringify(sharedSource);
-  const newEntries = unsavedEntries(draft, source, { idPath, fields: allFields });
+  const newEntries = props.singleItem ? 0 : unsavedEntries(draft, source, { idPath, fields: allFields });
   const item = draft[selected];
   const itemId = item ? String(structuredGet(item, idPath) ?? '') : '';
   const sampleOwner = JSON.stringify([draftKey, selected, itemId]);
@@ -497,7 +501,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const showFeedback = () => feedback.current?.focus();
   return <StructuredEditorContext.Provider value={context}><div className="structured-list-frame">
     <Space direction="vertical" size="middle" className="full-width structured-list-editor">
-      <Space wrap className="structured-list-items">
+      {!props.singleItem ? <Space wrap className="structured-list-items">
         <Select aria-label={layout.item.noun} style={{ minWidth: 280 }} showSearch optionFilterProp="label" {...(draft.length ? { value: selected } : {})}
           placeholder={`No ${noun}`} onChange={(value: number) => setSelected(value)}
           options={draft.map((row, index) => {
@@ -515,7 +519,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
         {item ? <Button icon={<Copy size={15} />} onClick={duplicate}>Duplicate</Button> : null}
         {item ? <Popconfirm title={`Remove this ${noun}?`} description="Its settings are removed with it." onConfirm={remove}>
           <Button danger icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
-      </Space>
+      </Space> : null}
       <StructuredListSaveStrip dirty={dirty} saving={saving} failed={Boolean(error)} blocked={blocking.length > 0}
         onSave={() => void save(true)} onDiscard={() => {
           edit(() => source); setSharedDraft(sharedSource);
@@ -525,6 +529,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
       {effectsToReview.length ? <Alert type="warning" showIcon message="Review changes to automatic actions before saving"
         description={<ul>{effectsToReview.map(({ label, action, impact }, index) => <li key={index}><strong>{label} · {action}.</strong> {impact}</li>)}</ul>} /> : null}
       {body}
+      {props.singleItem?.footer(dirty || saving)}
       {error || blocking.length > 0 || newEntries > 0 ? <div ref={feedback} tabIndex={-1} aria-label="Save details">
         {error ? <Alert type="error" showIcon message="Not saved. Your changes are kept."
           description={statusIssues.length ? <IssueList issues={statusIssues} layout={layout} draft={draft} onGoTo={goTo} /> : error} /> : null}

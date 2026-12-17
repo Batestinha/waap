@@ -71,6 +71,8 @@ export interface StructuredField {
   min?: number | undefined;
   max?: number | undefined;
   unit?: string | undefined;
+  /** Core API 0.3.98: separators for pasted string-list values. The default splits on commas and newlines. */
+  tokenSeparators?: string[] | undefined;
   /** select/multiselect: fixed options. */
   options?: StructuredOption[] | undefined;
   /**
@@ -338,6 +340,13 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
   const min = num(f.min, `${where}.min`); if (min !== undefined) out.min = min;
   const max = num(f.max, `${where}.max`); if (max !== undefined) out.max = max;
   const unit = optText(f.unit, `${where}.unit`); if (unit) out.unit = unit;
+  if (f.tokenSeparators !== undefined) {
+    if (kind !== 'string-list') throw new LayoutError(`${where}.tokenSeparators is only for a string list`);
+    out.tokenSeparators = list(f.tokenSeparators, `${where}.tokenSeparators`, 10).map((token) => {
+      if (typeof token !== 'string' || token.length !== 1) throw new LayoutError(`${where}.tokenSeparators needs single characters`);
+      return token;
+    });
+  }
   if (f.options !== undefined) out.options = options(f.options, `${where}.options`);
   if (f.optionsFrom !== undefined) {
     const from = record(f.optionsFrom, `${where}.optionsFrom`);
