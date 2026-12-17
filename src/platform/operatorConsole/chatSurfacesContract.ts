@@ -75,6 +75,13 @@ export interface ChatPlacement extends ChatSurfacePlugin {
   preferredKey?: string;
 }
 
+/** Older workspace panels joined Technical details before the task registry existed.
+ * Preserve their original placement for links and prefer explicit tasks on newer packages. */
+export function panelTask(slot: { id: string; placement: string; task?: ChatTask | undefined }): { task?: ChatTask } {
+  if (slot.task) return { task: slot.task };
+  return slot.placement === 'technical' && slot.id === 'workspace' ? { task: 'workspace' } : {};
+}
+
 export interface ChatSurfaces {
   panels?: ChatPlacement[];
   chatId: string;

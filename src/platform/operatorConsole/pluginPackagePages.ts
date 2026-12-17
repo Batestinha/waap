@@ -1,3 +1,4 @@
+import { panelTask } from './chatSurfacesContract';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import { pluginSettingsPath, pluginSettingsSections } from './pluginSettingsLayout';
@@ -86,7 +87,7 @@ export function pluginPackageModuleManifest(input: {
         ...(configurationControlIds.length ? { configurationControlIds } : {}),
         ...(metadata.chatPanels ? { chatLocations: metadata.chatPanels.filter(slot => consoleExtensionId(slot) === tool.id &&
           !slot.availableOperation && !slot.inherit && !['member','poll','chat-menu'].includes(slot.placement))
-          .map(slot => ({placement: slot.placement, ...(slot.task && { task: slot.task }), title: slot.title, targets: slot.targets,
+          .map(slot => ({placement: slot.placement, ...panelTask(slot), title: slot.title, targets: slot.targets,
             controlIds: slot.panelIds.map(id => `plugin.${input.pluginId}.${id}`)})) } : {}),
         queues: metadata.workQueues?.filter(queue => consoleExtensionId(queue) === tool.id) ?? [] },
       runtimeContext: installationExtension ? 'hidden' : 'single-required', mutation: 'durable'

@@ -53,7 +53,10 @@ export function WhatsAppInfoPane(props: {
   for (const key of ['as', 'runtimeBindingId', 'account']) landmark.delete(key);
   landmark.sort();
   const returnKey = 'chat-settings-return:' + location.pathname + '?' + landmark.toString();
-  const requested = params.get('info');
+  const info = params.get('info');
+  const legacyPlugin = info === 'technical' && params.has('pluginSection') && params.has('linkedPlugin');
+  const requested = legacyPlugin && props.pages.some(page => page.id === 'workspace') &&
+    !props.pages.some(page => page.joins === 'technical') ? 'workspace' : info;
   const technical: WhatsAppInfoPage = {
     id: 'technical', title: 'Technical details', icon: Info, content: props.technical
   };

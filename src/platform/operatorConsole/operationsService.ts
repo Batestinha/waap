@@ -1,3 +1,4 @@
+import { panelTask } from './chatSurfacesContract';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import { BotDirectory } from './botDirectory';
@@ -3623,7 +3624,7 @@ export class OperatorConsoleOperationsService {
           if (!choices.length) continue;
         }
         const stateOperation = metadata.panels.find(panel => panel.id === slot.panelIds[0])?.stateOperation;
-        panels.push({ pluginId, pluginName, id: slot.id, title: slot.title, order: slot.order, placement: slot.placement, ...(slot.task && { task: slot.task }),
+        panels.push({ pluginId, pluginName, id: slot.id, title: slot.title, order: slot.order, placement: slot.placement, ...panelTask(slot),
           ...(slot.inherit ? { inherit: true } : {}),
           ...(slot.visibleWhen ? { visibleWhen: slot.visibleWhen } : {}),
           controlIds: slot.paths.map(path => metadata.controls.find(control => control.path === path)?.id ?? `plugin.${pluginId}.${path}`),
