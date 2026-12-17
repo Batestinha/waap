@@ -1,3 +1,5 @@
+import type { RoutedPageProps } from '../../app/routes';
+import { UnitWorkspace } from '../groups/UnitWorkspace';
 import { useState, type ReactElement } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Alert, Empty, Select, Button, Space, Spin, Tag, Tooltip, Typography } from '@m3/ui';
@@ -75,35 +77,16 @@ export function ServingView(props: { serving: ChatServing; paths: ServingPaths }
   </div>;
 }
 
-/**
- * waap's pages in a chat's Settings (USER 12-11): read only, after WhatsApp's own. `serving` is the `chat.serving` read.
- */
 export function wabpSettingsPages(props: {
-  chatId: string; person: boolean;
+  chatId: string; person: boolean; page: RoutedPageProps;
   serving: { data: ChatServing | null; error: string | null }; paths: ServingPaths;
 }): WhatsAppInfoPage[] {
-  const serving = props.serving.data;
-  const { person } = props;
-  const loading = !serving && !props.serving.error;
-  const wrap = (content: (data: ChatServing) => ReactElement) => props.serving.error ? <Alert type="error" showIcon message={props.serving.error} />
-    : serving ? content(serving) : <Spin />;
-  const acting = serving?.crews.flatMap(crew => crew.members).filter(member => member.present && member.acts) ?? [];
-  const profileCount = new Set(serving?.crews.flatMap(crew => crew.members.flatMap(member => member.profiles.map(profile => profile.id))) ?? []).size;
-  const pages: WhatsAppInfoPage[] = [{
-    id: 'bots', title: 'Bots & profiles', icon: Bot, origin: 'wabp',
-    detail: loading ? undefined : `${acting.length} ${acting.length === 1 ? 'bot' : 'bots'} · ${profileCount} ${profileCount === 1 ? 'profile' : 'profiles'}`,
-    content: wrap(data => <ServingView serving={data} paths={props.paths} />)
-  }];
-  pages.push({
-    id: 'language', title: 'Language', icon: Languages, origin: 'wabp',
-    content: wrap(data => <Space direction="vertical" className="full-width">
-      {data.crews.flatMap(crew => crew.members.filter(member => member.present).map(member => <Typography.Text key={member.bindingId}>
-        <strong>{member.name}</strong>: {member.language ? `${member.language.code} (${LANGUAGE_SOURCE[member.language.source]})` : 'unknown'}
-      </Typography.Text>))}
-      {data.crews[0] ? rosterLink(props.paths, data.crews[0], props.chatId, person) : null}
-    </Space>)
-  });
-  return pages;
+  return [
+    { id: 'management', title: 'Management unit', icon: KeyRound, initial: 'overview' },
+    { id: 'bots', title: 'Bots & profiles', icon: Bot, initial: 'profiles' },
+    { id: 'language', title: 'Language', icon: Languages, initial: 'language' }
+  ].map(({ initial, ...item }) => ({ ...item, origin: 'wabp', content:
+    <UnitWorkspace key={props.chatId + item.id} chatId={props.chatId} initial={initial} page={props.page} identityId={props.serving.data?.identityId} /> }));
 }
 
 /** Plugin settings sections (R2): read-only rows the plugin reports, in the Plugins block or inside a native page. */

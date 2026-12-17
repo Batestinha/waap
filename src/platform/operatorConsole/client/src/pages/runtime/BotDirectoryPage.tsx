@@ -97,18 +97,13 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
           </Popconfirm>}
         </SettingRow>
     </Section>
-      {Object.entries(surfaceNames).map(([surface, label]) => {
+      {Object.entries(surfaceNames).filter(([surface]) => surface !== 'public_pm').map(([surface, label]) => {
         const route = bot.routes.find(r => r.surface === surface);
         const use = data.profiles.find(p => p.id === route?.profileId);
         const assign = (profileId: string | null, ordinarySelfPlugins: string[] = []) =>
           change({ action: 'route', botId: bot.id, profileId, surface, ordinarySelfPlugins });
-        return <Section key={surface} title={label} description={surface === 'public_pm'
-          ? 'Enabling this lets anyone who writes first reach the selected profile unless excluded.' : undefined}>
-          <SettingRow label="Profile" help={route?.inheritedCrewId ? 'Inherited from crew' : route ? 'Individual choice' : bot.assignmentOverrides?.some(o => o.surface === surface) ? 'Individual override · Off' : 'Off'}>
-            <Select className="full-width" aria-label={label} value={route?.profileId ?? ''} disabled={busy} showSearch optionFilterProp="label"
-              onChange={id => assign(id || null)} options={[{ value: '', label: 'Off' }, ...data.profiles.map(option)]} />
-          </SettingRow>
-          {use && <Link to={withQueryParams(profilesPath, { scopeId: use.id })}>Edit shared profile</Link>}
+        return <Section key={surface} title={label}>
+          {use && <Link to={withQueryParams(profilesPath, { scopeId: use.id })}>Open bot unit · {use.name}</Link>}
           {use && route && data.plugins.filter(p => p.environments.some(env => surface === 'bot' ? ['console','integration','background'].includes(env)
             : env === (surface === 'self' ? 'self' : 'private'))).map(({ name, pluginId, environments }) => {
             if (!use.pluginInstances.some(p => p.pluginId === pluginId)) return null;

@@ -314,7 +314,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} /> : null;
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filterChips = asArray(options.conversationFilters).map(asRecord).map(item => ({ id: stringValue(item.id), label: stringValue(item.label) }));
-  const extraPages = selected ? [...wabpSettingsPages({ chatId, person: selected.kind === 'personal', serving, paths }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [], {
+  const extraPages = selected ? [...wabpSettingsPages({ page: props, chatId, person: selected.kind === 'personal', serving, paths }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [], {
       runtimeBindingId: surfaceBot, chatId, returnTo: location.pathname + location.search,
       refreshKey: props.refreshKey, onAuthLost: props.onAuthLost
     }), ...integratedPages(panelHost, selected.kind === 'community')] : [];

@@ -27,7 +27,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'ai-routing': { workspace: 'platform', label: 'AI Routing', order: 31.5 },
   'platform-language': { workspace: 'accounts', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'accounts', label: 'Bot defaults', order: 32 },
-  scopes: { workspace: 'bots', label: 'Profiles', order: 24 },
+  scopes: { workspace: 'bots', label: 'Units', order: 24 },
   crews: { workspace: 'bots', label: 'Roster', order: 1 },
   'operator-statistics': { workspace: 'operations', label: 'Statistics', order: 43 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
@@ -65,7 +65,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'whatsapp-web' ? { path: '/native-ui', routeAliases: [...(page.routeAliases ?? []), { path: page.path }], navHidden: false,
         contextPicker: 'account' as const, title: 'Native UI',
         description: 'The account\'s own WhatsApp screens: Primary, the primary device\'s screen, and Linked device, WhatsApp Web. Messages sent here skip the bot.' } : {}),
-      ...(page.id === 'scopes' ? { title: 'Profiles', runtimeContext: 'hidden' as const, path: '/settings/bot-profiles', routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'The settings a bot uses in its chats: plugins, language, replies, read receipts, timezone and AI.' } : {}),
+      ...(page.id === 'scopes' ? { title: 'Units', navLabel: 'Units', runtimeContext: 'hidden' as const, path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, ...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'Manage responsibility, profiles, coverage and contact policies.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & Devices', navLabel: 'Accounts',
         description: 'WhatsApp numbers, their primary devices and linked devices.', navHidden: false, runtimeContext: 'hidden',
         accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account details', icon: 'qr-code', tabs: [
