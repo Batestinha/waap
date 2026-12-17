@@ -367,6 +367,7 @@ async function run(browser,width,lang){
     assert(await editor.evaluate(panel => panel.isConnected), 'The selected editor stays mounted after the target search updates');
     await button('Enable delivery');
     await page.waitForFunction(() => document.body.innerText.includes('Delivery enabled'), { timeout: 4000 });
+    assert(await editor.evaluate(panel => panel.isConnected), 'Saving settings keeps the selected extension mounted');
     assert.equal(await page.$$eval('.view-panel', rows => rows.length), 2);
     assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /Send now|Run audit/);
     await shot('workspace-delivery');
