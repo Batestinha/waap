@@ -24,7 +24,7 @@ it('counts what a native history share could carry only for a group the scope co
     groups: new PluginConsoleGroupDirectory(db as never, { runtimeBindingId: 'runtime-fixture', whatsAppAccountId: 'account-fixture' }),
     exporter: { exportChatSet: vi.fn() },
     archive: { listChats: vi.fn(), summarizeMessageTypes: vi.fn(), groupHistoryShareCandidates } as never,
-    status: async () => ({ ok: true }), readPolicy: vi.fn(), setPolicy: vi.fn(),
+    status: async () => ({ ok: true }),
     assertOperator: () => undefined, assertMutation: () => undefined, actorWid: () => 'operator@system'
   });
 
