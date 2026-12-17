@@ -236,11 +236,13 @@ if (out)
                 const tools = await page.$eval('.whatsapp-web-floating-tools', n => {
                     const row=n.getBoundingClientRect();
                     const items=[...n.querySelectorAll('button')].filter(b => b.getBoundingClientRect().width > 0);
-                    return { count: items.length, names: items.map(b => b.getAttribute('aria-label') || b.textContent), outside: items.filter(b => { const r=b.getBoundingClientRect(); return r.left < row.left - 0.5 || r.right > row.right + 0.5; })
+                    return { names: items.map(b => b.getAttribute('aria-label') || b.textContent), outside: items.filter(b => { const r=b.getBoundingClientRect(); return r.left < row.left - 0.5 || r.right > row.right + 0.5; })
                         .map(b => b.getAttribute('aria-label') || b.textContent), place: n.querySelector('.native-ui-place-button')?.getAttribute('aria-label') };
                 });
-                assert.ok(tools.count >= 5, 'the full tool row is shown: ' + tools.names.join(', '));
                 assert.equal(tools.place, 'WhatsApp Remote place: Web');
+                for (const name of [tools.place, 'WhatsApp interaction mode: View only', 'Viewer media', 'Viewer tools']) {
+                    assert.ok(tools.names.includes(name), 'missing viewer control: ' + name);
+                }
                 assert.deepEqual(tools.outside, [], 'every tool fits the window at ' + width + ' × ' + height + ' (' + preset + ')');
                 await windowOption('Restore size');
                 const grip=await page.$('.corner-se'), rect=await grip.boundingBox();
