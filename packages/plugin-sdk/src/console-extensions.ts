@@ -1,3 +1,5 @@
+import { chatTaskSchema, compatibleTask } from './chat-tasks';
+export * from './chat-tasks';
 import { z } from 'zod';
 import { compareSemver, isSemverRange } from './semver';
 
@@ -86,10 +88,11 @@ export const chatSettingsPlacementSchema = z.enum(['profile', 'members', 'permis
 export const chatComposerIconSchema = z.enum(['calendar', 'cloud-sun', 'newspaper', 'list-checks', 'map-pin', 'sparkles', 'file-text', 'bell', 'puzzle']);
 
 export const chatSettingsSectionSchema = z.object({
+  task: chatTaskSchema.optional(),
   id: contributionId, title: label, targets: z.array(chatTarget).min(1).refine(unique),
   placement: chatSettingsPlacementSchema, order: z.number().int().default(100),
   stateOperation: readOperation, ...extensionReference, profileLink: z.boolean().optional()
-}).strict().refine(singleExtensionReference, 'Declare one console extension reference.');
+}).strict().refine(compatibleTask, 'Incompatible chat task and targets.').refine(singleExtensionReference, 'Declare one console extension reference.');
 
 const draftFieldSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('string'), label, required: z.boolean().optional(), max: z.number().int().positive().max(8000).optional() }).strict(),
@@ -139,6 +142,7 @@ export type ChatComposerDraftResult = z.infer<typeof chatComposerDraftResultSche
 /** A placement reuses a subset of a package's registered controls and tools.
  * The host owns the layout, context, access checks and execution. */
 export const chatPanelSchema = z.object({
+  task: chatTaskSchema.optional(),
   id: contributionId, title: label, targets: z.array(chatTarget).min(1).refine(unique),
   inherit: z.boolean().optional(),
   placement: z.enum(['profile', 'members', 'permissions', 'groups', 'media', 'technical', 'contact',
@@ -153,5 +157,5 @@ export const chatPanelSchema = z.object({
   availableOperation: readOperation.optional(),
   /** Returns an exact object reference for a selected provider message. */
   messageOperation: readOperation.optional()
-}).strict().refine(singleExtensionReference, 'Declare one console extension reference.');
+}).strict().refine(compatibleTask, 'Incompatible chat task and targets.').refine(singleExtensionReference, 'Declare one console extension reference.');
 export type ChatPanel = z.output<typeof chatPanelSchema>;

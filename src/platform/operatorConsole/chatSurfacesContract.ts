@@ -5,6 +5,8 @@
  * - composerTools: a host-drawn form whose result is a draft for the message box. The host never sends by itself.
  * - settingsSections: summary rows in Settings, inside a native page or in the Plugins block.
  */
+export { taskTitle, taskDestination } from '../../../packages/plugin-sdk/src/chat-tasks';
+import type { ChatTask } from '../../../packages/plugin-sdk/src/chat-tasks';
 import type { ControlSchemaMetadata } from '../../../packages/plugin-sdk/src/controls-types';
 
 export const COMPOSER_TOOL_ICONS = ['calendar', 'cloud-sun', 'newspaper', 'list-checks', 'map-pin', 'sparkles', 'file-text', 'bell', 'puzzle'] as const;
@@ -39,6 +41,7 @@ export const SETTINGS_PLACEMENTS = ['profile', 'members', 'permissions', 'invite
 export type SettingsPlacement = typeof SETTINGS_PLACEMENTS[number];
 
 export interface ChatSurfaceSettingsSection extends ChatSurfacePlugin {
+  task?: ChatTask;
   id: string;
   title: string;
   description?: string;
@@ -55,6 +58,7 @@ export interface ChatSurfaceSettingsSection extends ChatSurfacePlugin {
 
 /** GET /api/v1/operator-console/chat-surfaces?runtimeBindingId&chatId: what the Send-as bot's profile turns on here. */
 export interface ChatPlacement extends ChatSurfacePlugin {
+  task?: ChatTask;
   id: string;
   title: string;
   placement: import('../../../packages/plugin-sdk/src/operator-console-tools').ChatPanel['placement'];

@@ -1,3 +1,4 @@
+import { taskTitle, taskDestination } from '../../../../chatSurfacesContract';
 import { useLinkedPanel } from './useLinkedPanel';
 import { createContext, useContext, useState } from 'react';
 import { Alert, Button, Collapse, Select, Space, Typography } from '@m3/ui';
@@ -52,7 +53,8 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
     return <Space direction="vertical" className="full-width">
       {slot.controlIds.length ? <>
         <Typography.Paragraph type="secondary">
-          These settings come from <strong>{owner.name}</strong>. Changing them applies to every chat that uses this Bot Profile.
+          Bot profile · <strong>{owner.name}</strong>. Changes apply to the whole management unit.{' '}
+          <Link to={withQueryParams('/bots/units', { scopeId })}>Manage unit</Link>
         </Typography.Paragraph>
         <Collapse ghost items={[{ key: 'usage', label: 'See affected chats', children: <ProfileUsagePanel botProfileId={scopeId} /> }]} />
         <PluginConfigEditor {...common} pluginName={pluginName} inlineIds={slot.controlIds} visibleWhen={slot.visibleWhen} memberIdentity={member?.identityId}
@@ -95,7 +97,7 @@ export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots:
       <Collapse key={title === open ? linkKey : 'local'} ghost className="chat-panel-disclosure"
       defaultActiveKey={open === title ? [title] : []} items={[{
         key: title, label: title,
-        extra: <span className="chat-panel-source">From {[...new Set(list.map(slot => slot.pluginName))].join(', ')}</span>,
+        extra: <span className="chat-panel-source"><Puzzle size={12} aria-hidden /> {[...new Set(list.map(slot => slot.pluginName))].join(', ')}</span>,
         children: list.length === 1 ? <InlinePanel host={host} slot={list[0]!} member={member} insideCollapse />
           : <Collapse ghost defaultActiveKey={title === open && nested ? [nested] : []} items={list.map(slot => ({
             key: slot.pluginId + '/' + slot.id, label: slot.pluginName,
@@ -119,17 +121,18 @@ export function integratedPages(host: PanelHost, community: boolean): WhatsAppIn
   const byPage = new Map<string, ChatPlacement[]>();
   for (const slot of host.panels) {
     if (['member', 'poll', 'chat-menu', 'requests'].includes(slot.placement)) continue;
-    const dest = slot.placement === 'media' && !community ? 'chat-settings' : slot.placement;
+    const dest = taskDestination(slot.task, slot.placement, community);
     const group = byPage.get(dest) ?? [];
     group.push(slot); byPage.set(dest, group);
   }
   const standalone = new Map([['events', CalendarDays], ['polls', ChartColumn], ['news', Newspaper], ['media', Images]]);
   for (const [dest, slots] of byPage) {
-    const icon = standalone.get(dest);
+    const icon = standalone.get(dest) ?? (['weather', 'workspace'].includes(dest) || dest.startsWith('custom-') ? Puzzle : undefined);
+    const contributors = slots.map(s => s.pluginName);
     const first = slots[0]!;
-    if (icon) pages.push({ id: dest, title: dest === 'media' ? 'Media' : first.title, icon, origin: 'contextual', pluginName: slots.length === 1 ? first.pluginName : undefined,
-      content: slots.length === 1 && dest !== 'media' ? <InlinePanel host={host} slot={first} insideCollapse /> : <ChatPanelList host={host} slots={slots} /> });
-    else pages.push({ id: 'embedded-' + dest, title: 'Extensions', icon: Puzzle, joins: dest, embedded: true,
+    if (icon) pages.push({ id: dest, title: taskTitle(dest, first.title), icon, origin: 'plugin', contributors,
+      content: <ChatPanelList host={host} slots={slots} /> });
+    else pages.push({ id: 'embedded-' + dest, title: taskTitle(dest, first.title), icon: Puzzle, joins: dest, embedded: true, contributors, origin: 'plugin',
       content: <ChatPanelList host={host} slots={slots} /> });
   }
   return pages;

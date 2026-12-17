@@ -3617,7 +3617,7 @@ export class OperatorConsoleOperationsService {
           if (!choices.length) continue;
         }
         const stateOperation = metadata.panels.find(panel => panel.id === slot.panelIds[0])?.stateOperation;
-        panels.push({ pluginId, pluginName, id: slot.id, title: slot.title, order: slot.order, placement: slot.placement,
+        panels.push({ pluginId, pluginName, id: slot.id, title: slot.title, order: slot.order, placement: slot.placement, ...(slot.task && { task: slot.task }),
           ...(slot.inherit ? { inherit: true } : {}),
           ...(slot.visibleWhen ? { visibleWhen: slot.visibleWhen } : {}),
           controlIds: slot.paths.map(path => metadata.controls.find(control => control.path === path)?.id ?? `plugin.${pluginId}.${path}`),
@@ -3644,7 +3644,7 @@ export class OperatorConsoleOperationsService {
           return { key: context.key, label: context.label, links };
         };
         settingsSections.push({ pluginId, pluginName, id: section.id, title: section.title, order: section.order,
-          placement: section.placement, rows: [], detail: { pluginId, sectionId: section.id, contextKey: chosen?.key ?? '' },
+          placement: section.placement, ...(section.task && { task: section.task }), rows: [], detail: { pluginId, sectionId: section.id, contextKey: chosen?.key ?? '' },
           contextChoices: choices.map(makeChoice) });
       }
       for (const tool of consoleExtensions(metadata)) {

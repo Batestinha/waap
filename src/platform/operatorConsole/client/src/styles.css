@@ -3850,26 +3850,30 @@ button.m-row-main { cursor:pointer; }
 }
 
 /* waap owns the frame and attribution for declarative plugin contributions. */
-.plugin-frame {
-  --plugin-border:color-mix(in srgb, var(--m-warning) 60%, transparent);
-  border:1px dashed var(--plugin-border);
+.plugin-frame, .plugin-frame[data-ui=collapse-item] {
+  border:1px solid color-mix(in srgb, var(--m-accent) 18%, transparent);
+  background:color-mix(in srgb, var(--m-accent) 6%, var(--m-surface));
   border-radius:var(--m-r-12);
-  background:transparent;
   min-width:0;
 }
+.plugin-attribution, .chat-panel-source {
+  display:inline-flex; gap:5px; align-items:center; max-width:100%;
+  color:var(--m-text); background:color-mix(in srgb, var(--m-accent) 11%, var(--m-surface));
+  border-radius:var(--m-r-8); padding:2px 6px; white-space:normal; overflow-wrap:anywhere;
+}
 .plugin-contribution { padding:clamp(8px, 2vw, 14px); margin-block:12px; }
-.plugin-contribution-header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; color:var(--m-warning); }
+.plugin-contribution-header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; color:var(--m-accent); }
 .plugin-contribution-header > strong { flex:1 1 auto; overflow-wrap:anywhere; }
 .plugin-attributions, .plugin-menu-label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
 .console-extension-link { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 8px; height:auto; white-space:normal; }
 .composer-tools-group { display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:600; letter-spacing:.02em; }
 .composer-tools-group.is-native { color:var(--m-accent); }
-.composer-tools-icon { display:inline-grid; place-items:center; width:26px; height:26px; border-radius:var(--m-r-8); color:var(--m-warning); background:color-mix(in srgb, var(--m-warning) 15%, transparent); border:1px dashed color-mix(in srgb, var(--m-warning) 60%, transparent); }
+.composer-tools-icon { display:inline-grid; place-items:center; width:26px; height:26px; border-radius:var(--m-r-8); color:var(--m-accent); background:color-mix(in srgb, var(--m-accent) 15%, transparent); border:1px solid color-mix(in srgb, var(--m-accent) 60%, transparent); }
 .composer-tools-item { display:flex; flex-direction:column; line-height:1.25; }
 .composer-tools-item small { color:var(--m-text-muted); font-size:11px; }
 .plugin-tool-panel { padding:clamp(8px, 2vw, 14px); }
 .plugin-tool-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding-inline-end:32px; }
-.plugin-tool-icon { display:grid; place-items:center; width:34px; height:34px; border-radius:var(--m-r-10); color:var(--m-warning); background:color-mix(in srgb, var(--m-warning) 20%, transparent); flex:none; }
+.plugin-tool-icon { display:grid; place-items:center; width:34px; height:34px; border-radius:var(--m-r-10); color:var(--m-accent); background:color-mix(in srgb, var(--m-accent) 20%, transparent); flex:none; }
 .plugin-tool-title { display:flex; flex-direction:column; flex:1; min-width:0; line-height:1.25; }
 .plugin-tool-title span { font-size:12px; color:var(--m-text-muted); }
 .plugin-tool-form { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap:10px 14px; align-items:end; }
@@ -4112,12 +4116,11 @@ button.conversation-preview-message {
 .context-standing.is-employer { color:var(--m-accent); border-color:var(--m-accent); }
 .crew-pill.is-acts { color:var(--m-accent); border-color:var(--m-accent); background:transparent; }
 .crew-bar-all { flex:none; margin-left:auto; display:inline-flex; align-items:center; gap:6px; }
-.plugin-frame, .plugin-frame[data-ui=collapse-item] { --plugin-border:color-mix(in srgb, var(--m-warning) 60%, transparent); border:1px dashed var(--plugin-border); border-radius:var(--m-r-12); background:transparent; min-width:0; }
 .plugin-attribution svg { flex:none; }
 .console-extension-link, .plugin-tool-button { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 8px; height:auto; white-space:normal; }
 .plugin-collapse > [data-ui=collapse-item] { border-block-end:0; }
 .plugin-collapse > [data-ui=collapse-item] > [data-ui=collapse-panel] { background:transparent; }
-.plugin-collapse > [data-ui=collapse-item] > [data-ui=collapse-header] { color:var(--m-warning); }
+.plugin-collapse > [data-ui=collapse-item] > [data-ui=collapse-header] { color:var(--m-accent); }
 .crew-bar-all { position:sticky; right:0; box-shadow:-14px 0 12px -4px var(--m-surface); }
 .history-toggle { display:none; }
 @media (max-width: 991px) {

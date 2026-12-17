@@ -1,3 +1,4 @@
+import { taskDestination, taskTitle } from '../../../../chatSurfacesContract';
 import type { RoutedPageProps } from '../../app/routes';
 import { UnitWorkspace } from '../groups/UnitWorkspace';
 import { useState, type ReactElement } from 'react';
@@ -90,12 +91,13 @@ export function wabpSettingsPages(props: {
 }
 
 /** Plugin settings sections (R2): read-only rows the plugin reports, in the Plugins block or inside a native page. */
-type SurfaceSettingsContext = { runtimeBindingId: string; chatId: string; returnTo: string; refreshKey: number; onAuthLost: () => void };
+type SurfaceSettingsContext = { community?: boolean; runtimeBindingId: string; chatId: string; returnTo: string; refreshKey: number; onAuthLost: () => void };
 
 export function pluginSettingsPages(sections: ChatSurfaceSettingsSection[], context: SurfaceSettingsContext): WhatsAppInfoPage[] {
   return [...sections].sort((a, b) => a.order - b.order || a.pluginName.localeCompare(b.pluginName)).map(section => ({
     id: `plugin-${section.pluginId}-${section.id}`, title: section.title, icon: Puzzle, origin: 'plugin' as const, pluginName: section.pluginName,
-    ...(section.placement === 'own' ? {} : { joins: section.placement }),
+    ...(section.placement === 'own' && !section.task ? {} : { joins: taskDestination(section.task, section.placement, !!context.community) }),
+    ...(section.task && { taskLabel: taskTitle(section.task, section.title) }),
     detail: section.summary ?? section.rows[0]?.value,
     ...(section.href ? { href: withQueryParams(section.href, { returnTo: context.returnTo }) } : {}),
     content: <PluginSettingsContent key={`${context.runtimeBindingId}:${context.chatId}:${section.pluginId}:${section.id}:${section.detail?.contextKey}`}

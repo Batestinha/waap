@@ -1,3 +1,4 @@
+import { taskDestination } from '../../../../chatSurfacesContract';
 import { PageChrome } from '../../components/PageSearch';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { pluginPageOwner } from '../../app/pluginPageOwner';
@@ -191,7 +192,7 @@ function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
     && (!params.get('panel') || asArray(slot.controlIds).includes(params.get('panel'))));
   if (active && location && chats && target !== 'person' && !(location.placement === 'requests' && target === 'community')) {
     const placement = stringValue(location.placement);
-    const info = placement === 'requests' ? 'members' : placement === 'media' && target === 'group' ? 'chat-settings' : placement;
+    const info = taskDestination(stringValue(location.task) || undefined, placement, target === 'community');
     return <Navigate replace to={withQueryParams(chats.path, { as: runtimeBindingId, runtimeBindingId, chatId: targetId,
       panel: 'settings', info, pluginSection: stringValue(location.title),
       linkedPlugin: pluginId, linkedTool: stringValue(options?.toolId), linkedPlacement: placement })} />;
