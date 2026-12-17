@@ -2,13 +2,14 @@ import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, ConfigProvider, Dropdown, Tooltip } from '@m3/ui';
-import { ChevronUp, ExternalLink, Expand, Maximize2, MessageCircle, Minimize2, Minus, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
+import { ChevronUp, ExternalLink, Expand, Maximize2, Minimize2, Minus, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
 import type { OperatorConsolePageDescriptor, RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { pageIdForPath } from '../../app/paths';
 import { WhatsAppRemoteViewer } from './WhatsAppRemoteViewer';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
+import { WhatsAppIcon } from '../../components/WaapMark';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 import { useDismissHeaderMenu, useHeaderSlot } from '../../layout/HeaderSlots';
 
@@ -175,7 +176,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   const launcherButton = <Tooltip title={`Open WhatsApp Remote in a floating window (${status ? STATUS_COPY[status.state]?.label ?? 'Stopped' : 'Stopped'})`} placement="bottom">
     <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'} aria-label="Open WhatsApp Remote overlay"
       onClick={() => { dismissHeaderMenu?.(); setOpen(true); }}>
-      <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><MessageCircle size={18} /></span>
+      <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><WhatsAppIcon size={18} /></span>
       <span className="whatsapp-web-overlay-button-label">WhatsApp Remote</span>
       <span className={`whatsapp-web-status-dot ${tone}`} aria-hidden="true" />
     </button>
