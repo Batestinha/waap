@@ -1,3 +1,4 @@
+import { chatPool, type AuthorityReader } from '../units/authority';
 import type { PrismaClient } from '@prisma/client';
 import { mentionWids, type NormalizedMessage } from '../../transport/transportTypes';
 import { crewRoleOf, readCrews, type CrewDocument } from './crewRegistry';
@@ -35,7 +36,7 @@ export interface CrewBotIdentity {
   identityIds: string[];
 }
 
-type Db = Pick<PrismaClient, 'botSetting' | 'groupRegistry'>;
+type Db = AuthorityReader & Pick<PrismaClient, 'botSetting' | 'groupRegistry'>;
 const CACHE_MS = 30_000;
 
 export class CrewAddressingResolver {
@@ -81,7 +82,8 @@ export class CrewAddressingResolver {
 
   private async loadCrewBots(chatId: string): Promise<CrewBotIdentity[]> {
     const crew = crewRoleOf(await this.crewDocument(), this.runtimeBindingId)?.crew;
-    const members = crew ? crewMembers(crew) : [this.runtimeBindingId];
+    const pool = await chatPool(this.db, chatId);
+    const members = pool ? pool.members.flatMap(m => m.bindingId ?? []) : crew ? crewMembers(crew) : [this.runtimeBindingId];
     const rows = await this.db.groupRegistry.findMany({
       where: { chatId, runtimeBindingId: { in: members }, enrollmentStatus: 'ENROLLED', whatsAppDeparture: null },
       select: { runtimeBindingId: true, binding: { select: { account: { select: { identityId: true, wid: true } } } } }

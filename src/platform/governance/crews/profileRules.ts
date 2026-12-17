@@ -135,7 +135,12 @@ export async function joinPreview(tx: Tx, crewId: string, bindingId: string) {
   const people = await tx.waIdentity.findMany({ where: { id: { in: rules.filter(r => r.surface === 'person').map(r => r.targetId) } },
     select: { id: true, displayName: true } });
   const labels = new Map([...groups.map(g => [g.chatId, g.displayName] as const), ...people.map(p => [p.id, p.displayName] as const)]);
-  return { revision: fingerprint({ rules, impact }), impact: impact.map(row => ({ ...row, label: labels.get(row.targetId) })), rules };
+  const units = await tx.unitAuthority?.findMany({ where: { crewId }, orderBy: { unitId: 'asc' },
+    select: { revision: true, unitId: true, defaultProfileId: true, unit: { select: { name: true, profiles: {
+      where: { retired: false }, orderBy: { profileId: 'asc' }, select: { profileId: true, profile: { select: { name: true } } }
+    } } } }
+  }) ?? [];
+  return { units, revision: fingerprint({ rules, impact, units, bindingId }), impact: impact.map(row => ({ ...row, label: labels.get(row.targetId) })), rules };
 }
 
 export async function reconcileDepartures(tx: Tx, before: CrewDocument, after: CrewDocument, actor: string) {
@@ -156,7 +161,7 @@ export async function reconcileJoins(tx: Tx, before: CrewDocument, after: CrewDo
     for (const id of crewMembers(current).filter(id => !members.includes(id))) {
       await tx.bot.findFirstOrThrow({ where: { account: { retiredAt: null, runtimeBinding: { id } } }, select: { id: true } });
       const preview = await joinPreview(tx, current.id, id);
-      if (preview.rules.length && preview.revision !== expected) throw new Error('Review the inherited assignments before adding this member.');
+      if ((preview.rules.length || preview.units.length) && preview.revision !== expected) throw new Error('Review the inherited assignments before adding this member.');
       for (const rule of preview.rules) await project(tx, rule, id, actor, true);
     }
   }
@@ -165,9 +170,7 @@ export async function reconcileJoins(tx: Tx, before: CrewDocument, after: CrewDo
 // Called on the respective sides of the binding change, under the same crew lock.
 // Only inherited chat choices move. Direct choices still require the checked transfer.
 export async function reconcileSenderChats(tx: Tx, bindingId: string, actor: string, retiring: boolean) {
-  const crew = (await readCrews(tx)).crews.find(c => crewMembers(c).includes(bindingId));
-  if (!crew) return;
-  for (const rule of await crewRules(tx, crew.id)) {
+  for (const crew of (await readCrews(tx)).crews.filter(c => crewMembers(c).includes(bindingId))) for (const rule of await crewRules(tx, crew.id)) {
     if (rule.surface !== 'chat') continue;
     await project(tx, retiring ? { ...rule, profileIds: [] } : rule, bindingId, actor, true);
   }

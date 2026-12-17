@@ -233,9 +233,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     const body = request.body as Record<string, unknown> | null;
     await deps.operations.auditOperatorConsoleSystemAction('operator_console.bot_directory.requested', {
       operatorPrincipalId: principal.operatorId,
-      ...Object.fromEntries(['action','botId','profileId','surface','pluginId','accountId'].flatMap(field =>
+      ...Object.fromEntries(['action','botId','profileId','surface','pluginId','accountId','operation','unitId','via'].flatMap(field =>
         typeof body?.[field] === 'string' ? [[field, body[field].slice(0, 120)]] : []))
     });
+    if (body?.action === 'repair') return deps.operations.botDirectory.repair(body, deps.operations);
     return deps.operations.botDirectory.change(request.body, principal.operatorId);
   });
   const personalityEndpoint = '/api/v1/plugins/official.nl-assistant/:scopeId/personality';

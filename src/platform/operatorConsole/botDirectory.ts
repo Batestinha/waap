@@ -1,3 +1,5 @@
+import { repairCoverage } from './unitDirectory';
+import { unitDirectory, unitChange, changeUnit } from './unitDirectory';
 import { ruleInput, crewRules, changeCrewRule, joinPreview } from '../governance/crews/profileRules';
 import { conversationContract } from '../../../packages/plugin-sdk/src/conversation';
 import { z } from 'zod';
@@ -70,7 +72,7 @@ export class BotDirectory {
       select: { whatsAppAccountId: true, valueJson: true }
     }) : [];
     const presentationByAccount = new Map(presentationRows.map(row => [row.whatsAppAccountId, presentationState(row.valueJson)]));
-    return { bots: bots.map(bot => {
+    return { units: await unitDirectory(this.db), bots: bots.map(bot => {
       const state = presentationByAccount.get(bot.whatsAppAccountId);
       const syncStatus = state?.botId !== bot.id ? 'pending' : state.failed ? 'failed' :
         state.namePending || state.picturePending ? 'pending' : 'applied';
@@ -83,10 +85,18 @@ export class BotDirectory {
       ready: !a.retiredAt && !a.bot && linkedSender(a) && !a.runtimeBinding?._count.runtimeLeases && !a.runtimeBinding?.desiredRunning })), profiles: visible, plugins, pendingVoices };
   }
 
+  repair(raw: unknown, operations: Parameters<typeof repairCoverage>[2]) { return repairCoverage(this.db, raw, operations); }
+
   async change(raw: unknown, actor: string) {
+    const unit = unitChange.safeParse(raw);
+    if (unit.success) return changeUnit(this.db, unit.data, actor);
     const input = mutation.parse(raw);
+    if (input.action === 'rule' || input.action === 'profile') throw new Error('Configure profiles in the owning unit.');
+    if (input.action === 'route' && (input.surface !== 'self' || !input.profileId || !await this.db.unitProfile.count({
+      where: { profileId: input.profileId, retired: false, unit: { ownerBotId: input.botId, kind: 'ACCOUNT', authority: { defaultProfileId: input.profileId } } }
+    }))) throw new Error('Configure the bot unit first.');
     switch (input.action) {
-      case 'rule': return changeCrewRule(this.db, input, actor);
+
       case 'joinPreview': return this.db.$transaction(tx => joinPreview(tx, input.crewId, input.bindingId));
       case 'create': {
         const picture = input.avatar === undefined
@@ -101,8 +111,6 @@ export class BotDirectory {
       case 'route': return setBotRoute(this.db, { botId: input.botId, surface: input.surface, profileId: input.profileId,
         ordinarySelfPlugins: input.ordinarySelfPlugins });
       case 'account': return changeAccount(this.db, { ...input, actor, pluginDatabaseDir: this.config.PLUGIN_DATABASE_DIR });
-      case 'profile': return input.copyFrom ? copyProfile(this.db, input.copyFrom, input.name)
-        : this.db.botProfile.create({ data: { name: input.name, kind: 'GROUP_BUNDLE' } });
       case 'enable':
       case 'run': {
         const record = await loadConsolePluginSource(this.db, this.config, input.pluginId);

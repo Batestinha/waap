@@ -1,4 +1,4 @@
-import { syncMemberships } from '../units/authority';
+import { projectUnit, syncMemberships } from '../units/authority';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { reconcileDepartures, reconcileJoins } from './profileRules';
@@ -164,13 +164,15 @@ export function parseCrewDocument(value: unknown): CrewDocument {
   };
 }
 
-/** Which crew a binding belongs to and as what; a binding is in at most one crew. */
-export function crewRoleOf(document: CrewDocument, bindingId: string): { crew: Crew; role: 'employer' | 'worker' } | undefined {
-  for (const crew of document.crews) {
-    if (crew.employerBindingId === bindingId) return { crew, role: 'employer' };
-    if (crew.workers.some((worker) => worker.bindingId === bindingId)) return { crew, role: 'worker' };
-  }
-  return undefined;
+export function crewRolesOf(document: CrewDocument, bindingId: string) {
+  return document.crews.filter(c => c.employerBindingId === bindingId || c.workers.some(w => w.bindingId === bindingId))
+    .map(crew => ({ crew, role: crew.employerBindingId === bindingId ? 'employer' as const : 'worker' as const }));
+}
+
+/** Legacy callers without a unit cannot infer a crew when membership is ambiguous. */
+export function crewRoleOf(document: CrewDocument, bindingId: string, crewId?: string) {
+  const roles = crewRolesOf(document, bindingId);
+  return crewId ? roles.find(r => r.crew.id === crewId) : roles.length === 1 ? roles[0] : undefined;
 }
 
 /** A worker bot as plugins see it (operator capability `crewWorkers`, Core API 0.3.45). */
@@ -259,7 +261,7 @@ export class CrewRegistry {
     }));
     return {
       crews,
-      available: bindings.filter((binding) => !crewRoleOf(document, binding.id)),
+      available: bindings.filter((binding) => !crewRolesOf(document, binding.id).length),
       duties: CREW_DUTIES
     };
   }
@@ -294,7 +296,7 @@ export class CrewRegistry {
     });
   }
 
-  async addWorker(input: { expected?: string | undefined; crewId: string; workerBindingId: string; duties?: readonly CrewDuty[] | undefined; actor: string }) {
+  async addWorker(input: { specialties?: Record<string, string> | undefined; expected?: string | undefined; crewId: string; workerBindingId: string; duties?: readonly CrewDuty[] | undefined; actor: string }) {
     await this.requireBinding(input.workerBindingId);
     const added = await this.change('runtime.crew.worker_added', input.actor, (document) => {
       const crew = this.requireCrew(document, input.crewId);
@@ -302,7 +304,7 @@ export class CrewRegistry {
       crew.workers.push({ bindingId: input.workerBindingId, duties: normalizeDuties(input.duties ?? ['standby']),
         addedAt: this.now().toISOString(), addedBy: input.actor });
       return { crewId: crew.id, workerBindingId: input.workerBindingId };
-    }, input.expected);
+    }, input.expected, input);
     return added;
   }
 
@@ -463,7 +465,7 @@ export class CrewRegistry {
     };
   }
 
-  private async change<T>(action: string, actor: string, mutate: (document: CrewDocument) => T, expected?: string): Promise<T> {
+  private async change<T>(action: string, actor: string, mutate: (document: CrewDocument) => T, expected?: string, join?: { crewId: string; workerBindingId: string; specialties?: Record<string, string> | undefined }): Promise<T> {
     const result = await this.db.$transaction(async (tx) => {
       // Serialises crew changes: the setting row is locked for the transaction.
       await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
@@ -479,6 +481,15 @@ export class CrewRegistry {
       // A new member can be the first eligible bot in a chat. Its first route must belong to this crew.
       if (tx.crewProfileRule) await reconcileJoins(tx, before, document, actor, expected);
       if (tx.crewMembership) await syncMemberships(tx, document);
+      if (join?.specialties && Object.keys(join.specialties).length) {
+        const bot = await tx.bot.findFirstOrThrow({ where: { account: { runtimeBinding: { id: join.workerBindingId } } } });
+        for (const [unitId, profileId] of Object.entries(join.specialties)) {
+          await tx.unitProfile.findFirstOrThrow({ where: { unitId, profileId, retired: false,
+            unit: { authority: { crewId: join.crewId, defaultProfileId: { not: profileId } } } } });
+          await tx.unitSpecialist.create({ data: { unitId, botId: bot.id, profileId } });
+          await projectUnit(tx, unitId);
+        }
+      }
       return outcome;
     }, { timeout: 30000 });
     await this.audit.record({ action, targetJson: result, metadataJson: { actor } }).catch(() => undefined);

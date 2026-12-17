@@ -1,3 +1,4 @@
+import { publicContacts } from '../governance/units/publicContacts';
 import { automationHold } from '../transport/accountRestrictions';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -47,7 +48,8 @@ export async function dispatchConversation(input: {
   const flow = pending ? continuation.parse(pending.value) : undefined;
   // A stale or misdirected answer cannot fall through to a different profile or the assistant.
   if (token && (!flow || flow.actorId !== actorId || flow.command !== token[1])) return true;
-  const resolve = async () => {
+  let answered = false;
+  const resolve = async (initial = false) => {
     const active = await db.bot.findUnique({ where: { id: botId, revision: bot.revision, whatsAppAccountId: accountId } });
     if (!active) return;
     if (message.context === 'group') {
@@ -57,7 +59,7 @@ export async function dispatchConversation(input: {
       return { unitId: row.unitId, profileId: input.groupProfile, ordinary: [] as string[],
         environment: row.unit.kind === 'COMMUNITY' ? 'community' as const : 'group' as const };
     }
-    const route = await db.botRoute.findUnique({ where: { botId_surface: { botId, surface: self ? 'self' : 'public_pm' } } });
+    const route = self ? await db.botRoute.findUnique({ where: { botId_surface: { botId, surface: 'self' } } }) : null;
     if (self) {
       if (!route) return;
       const units = await db.unit.findMany({ where: { ownerBotId: botId, kind: 'ACCOUNT' }, take: 2 });
@@ -75,14 +77,32 @@ export async function dispatchConversation(input: {
         await units.unitForChat(flow.conversationId) !== pending.unitId) return;
       return { profileId: flow.profileId, unitId: pending.unitId, ordinary: [] as string[], environment: 'private' as const };
     }
-    const context = contexts.length === 1 ? contexts[0] : contexts.length ? await input.contexts.rememberedChoice(actorId, undefined, contexts) : undefined;
-    if (contexts.length && !context) return;
-    const profileId = context?.botProfileId ?? route?.profileId;
-    if (!profileId) return;
-    return { profileId, unitId: context?.unitId ?? 'direct:person:' + actorId, ordinary: [] as string[], environment: 'private' as const };
+    const request = /^\/services?(?:\s+(.+))?$/i.exec(message.body.trim());
+    const publicly = !!request || !contexts.length;
+    const choices = publicly ? await publicContacts(db, botId) : contexts;
+    if (!choices.length) return;
+    const domain = publicly ? '$contact' : undefined;
+    const answer = request?.[1]?.trim().toLowerCase();
+    const matches = choices.filter(c => c.label.toLowerCase() === answer);
+    if (initial && request && matches.length === 1) {
+      await input.contexts.remember({ identityId: actorId, pluginId: domain, context: matches[0]! });
+      await input.transport.sendText(message.chatId, matches[0]!.label);
+      answered = true;
+      return;
+    }
+    const contact = !request && await input.contexts.rememberedChoice(actorId, '$contact', publicly ? choices : await publicContacts(db, botId));
+    const context = contact || (choices.length === 1 ? choices[0] : await input.contexts.rememberedChoice(actorId, domain, choices));
+    if (publicly && initial && (!context || request)) {
+      const t = await input.translator();
+      await input.transport.sendText(message.chatId, [t('core.privateContext.question'), ...choices.map(c => '/service ' + c.label)].join('\n'));
+      answered = true;
+      return;
+    }
+    if (!context) return;
+    return { profileId: context.botProfileId, unitId: context.unitId, ordinary: [] as string[], environment: 'private' as const };
   };
-  const target = await resolve();
-  if (!target) return !!token;
+  const target = await resolve(true);
+  if (!target) return answered || !!token;
   const personal = target.environment === 'self' || target.unitId === 'direct:person:' + actorId;
   const handlers = input.directAssistant && personal ? [...plugins, input.directAssistant] : plugins;
   const prompt = self && message.replyTo ? await db.botPluginRecord.findUnique({

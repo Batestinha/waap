@@ -1,8 +1,9 @@
+import { chatPool, serving, type AuthorityReader } from './authority';
 import { resolveRuntimeBindingId } from '../../tenancy/accountTenant';
 import { currentScopeClockContext } from '../scopes/scopeClockContext';
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 
-type ResolverDb = Pick<PrismaClient, 'groupRegistry' | 'unitChat' | 'unit' | 'chatProfile'>;
+type ResolverDb = AuthorityReader & Pick<PrismaClient, 'groupRegistry' | 'unitChat' | 'unit' | 'chatProfile'>;
 
 /** A unit owns chat data. Each serving bot selects its settings through its own chat profile. */
 export class UnitResolver {
@@ -13,12 +14,14 @@ export class UnitResolver {
     const group = await this.db.groupRegistry.findUnique({
       where: { runtimeBindingId_chatId: { runtimeBindingId: this.runtimeBindingId, chatId } },
       select: {
-        enrollmentStatus: true,
+        enrollmentStatus: true, whatsAppDeparture: true,
         standsAside: true,
         chatProfiles: { select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } }
       }
     });
-    if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED || group.standsAside) return null;
+    if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED || group.standsAside || group.whatsAppDeparture) return null;
+    const pool = await chatPool(this.db, chatId);
+    if (pool) return pool.members.find(m => m.bindingId === this.runtimeBindingId)?.profileId ?? null;
     return selectedChatProfile(group.chatProfiles);
   }
 
@@ -35,6 +38,15 @@ export class UnitResolver {
    */
   async profileForUnit(unitId: string, chatId?: string): Promise<string | null> {
 
+    if (this.db.unitAuthority && this.db.bot) {
+      const pool = await serving({ unitAuthority: this.db.unitAuthority, bot: this.db.bot }, unitId);
+      if (pool) {
+        const member = pool.members.find(m => m.bindingId === this.runtimeBindingId);
+        if (!member) return null;
+        if (chatId && await this.unitForChat(chatId) === unitId) return this.profileForChat(chatId);
+        return member.profileId;
+      }
+    }
     const unit = await this.db.unit.findUnique({
       where: { id: unitId },
       select: { rootChatId: true, chats: { select: { chatId: true }, orderBy: { createdAt: 'asc' } } }
@@ -59,10 +71,24 @@ export class UnitResolver {
    */
   async actingChats(runtimeBindingId: string = this.runtimeBindingId): Promise<Array<{ chatId: string; botProfileId: string; unitId: string | null; unitName: string | null; isUnitRoot: boolean }>> {
     const groups = await this.db.groupRegistry.findMany({
-      where: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false },
+      where: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false, whatsAppDeparture: null },
       select: { chatId: true, chatProfiles: { select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } },
       orderBy: { chatId: 'asc' }
     });
+    if (this.db.unitAuthority && this.db.bot) {
+      const bot = await this.db.bot.findFirst({ where: { account: { runtimeBinding: { id: runtimeBindingId } } },
+        select: { id: true, memberships: true } });
+      if (!bot) return [];
+      const links = await this.db.unitChat.findMany({ where: { chatId: { in: groups.map(g => g.chatId) } },
+        select: { chatId: true, unit: { select: { authority: { include: { specialists: { where: { botId: bot.id } } } } } } } });
+      for (const link of links) {
+        const owner = link.unit.authority;
+        if (!owner) continue;
+        const group = groups.find(g => g.chatId === link.chatId)!;
+        group.chatProfiles = owner.soloBotId === bot.id || bot.memberships.some(m => m.crewId === owner.crewId)
+          ? [{ botProfileId: owner.specialists[0]?.profileId ?? owner.defaultProfileId, directlyAttached: true }] : [];
+      }
+    }
     const chats = groups.flatMap((group) => {
       const profile = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0];
       return profile ? [{ chatId: group.chatId, botProfileId: profile.botProfileId }] : [];

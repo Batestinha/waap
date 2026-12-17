@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type FlowContinuation, type FlowSession, type PrismaClient } from '@prisma/client';
 import type { PaceOutlook, PaceOutlookReader } from '../../transport/paceOutlook';
-import { CREWS_SETTING_KEY, crewRoleOf, readCrews } from './crewRegistry';
+import { CREWS_SETTING_KEY, crewRolesOf, crewRoleOf, readCrews } from './crewRegistry';
 import { crewMembers } from './crewWork';
 
 const MINUTE = 60_000;
@@ -51,7 +51,9 @@ export class PrivateFlowContinuations {
   /** An active, plugin-enabled duty must cover the same group and profile for both sender accounts. */
   private async audience(db: Tx, session: Session) {
     if (!session.scopeId || !session.ownerPluginId) return;
-    const role = crewRoleOf(await readCrews(db), session.runtimeBindingId);
+    const authority = await db.unitAuthority?.findUnique({ where: { unitId: session.scopeId } });
+    if (authority && !authority.crewId) return;
+    const role = crewRoleOf(await readCrews(db), session.runtimeBindingId, authority?.crewId ?? undefined);
     if (!role) return;
     const members = crewMembers(role.crew);
     const origin = session.originContext === 'GROUP' ? session.originChatId : null;
@@ -124,14 +126,14 @@ export class PrivateFlowContinuations {
     this.scanning = true;
     try {
 
-      const crew = crewRoleOf(await readCrews(this.db), this.binding);
-      if (!crew) return;
+      const crews = crewRolesOf(await readCrews(this.db), this.binding);
+      if (!crews.length) return;
       const now = new Date();
       const pending = await this.db.flowSession.findMany({ where: { runtimeBindingId: this.binding, status: 'ACTIVE',
         expiresAt: { gt: now }, resumedContinuation: { is: { status: 'ACCEPTED', targetBindingId: this.binding } },
         OR: ['pending', 'dispatching'].map(status => ({ stateJson: { path: ['promptDelivery', 'status'], equals: status } })) },
         orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }], select: { id: true }, take: 100 });
-      const sessions = await this.db.flowSession.findMany({ where: { runtimeBindingId: { in: crewMembers(crew.crew) }, continuationMinutes: { not: null },
+      const sessions = await this.db.flowSession.findMany({ where: { runtimeBindingId: { in: crews.flatMap(c => crewMembers(c.crew)) }, continuationMinutes: { not: null },
         expiresAt: { gt: now }, conversationContext: 'PRIVATE', status: 'ACTIVE', continuation: null,
         stateJson: { path: ['promptDelivery', 'status'], equals: 'pending' } }, orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }], take: 40 });
 
@@ -167,7 +169,7 @@ export class PrivateFlowContinuations {
     const inserted = await this.db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
       const live = await tx.flowSession.findUniqueOrThrow({ where: { id: session.id } });
-      if (live.runtimeBindingId !== source.id || owedPrompt(live, Date.now()) !== key || crewRoleOf(await readCrews(tx), best.id)?.crew.id !== audience.crewId) return false;
+      if (live.runtimeBindingId !== source.id || owedPrompt(live, Date.now()) !== key || crewRoleOf(await readCrews(tx), best.id, audience.crewId)?.crew.id !== audience.crewId) return false;
       const result = await tx.flowContinuation.createMany({ data: [{ id, flowSessionId: session.id, deliveryKey: key, sourceBindingId: source.id,
         targetBindingId: best.id, inviteBindingId: invite.id, crewId: audience.crewId, identityId: session.identityId,
         chatId: invite.chatId, targetChatId: best.chatId, expiresAt: session.expiresAt }], skipDuplicates: true });

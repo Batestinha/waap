@@ -1,3 +1,5 @@
+import { chatPool, type AuthorityReader } from '../units/authority';
+import { blockingRestriction } from '../../transport/accountRestrictions';
 import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { parseSerializedWhatsAppMessageId } from '../../../../packages/plugin-sdk/src/message-ids';
@@ -61,7 +63,7 @@ export function rankCrewBots(input: {
     || rendezvous(input.workKey, left).localeCompare(rendezvous(input.workKey, right)));
 }
 
-type CrewWorkDb = Pick<PrismaClient, 'botSetting' | 'groupRegistry' | 'crewWorkClaim'>;
+type CrewWorkDb = AuthorityReader & Pick<PrismaClient, 'botSetting' | 'groupRegistry' | 'crewWorkClaim'>;
 
 export interface CrewWorkInput {
   chatId: string;
@@ -122,25 +124,36 @@ export class CrewWorkArbiter {
   }): Promise<CrewWorkDecision[]> {
     const solo = input.items.map((): CrewWorkDecision => 'solo');
     if (!input.items.length) return solo;
-    const role = crewRoleOf(await this.crewDocument(), this.runtimeBindingId);
-    if (!role) return solo;
-    const members = crewMembers(role.crew);
-    const acting = await this.db.groupRegistry.findMany({
+    const pool = await chatPool(this.db, input.chatId);
+    const role = pool ? undefined : crewRoleOf(await this.crewDocument(), this.runtimeBindingId);
+    if (!role && !pool) return solo;
+    const claimId = pool ? 'unit:' + pool.owner.unitId : role!.crew.id;
+    const members = pool ? pool.members.flatMap(m => m.bindingId ?? []) : crewMembers(role!.crew);
+    const preferred = new Set(pool?.members.flatMap(m => m.specialist && m.bindingId ? [m.bindingId] : []));
+    const observed = await this.db.groupRegistry.findMany({
       where: {
         chatId: input.chatId,
         runtimeBindingId: { in: members },
         enrollmentStatus: 'ENROLLED',
-        standsAside: false,
+        standsAside: false, whatsAppDeparture: null,
         binding: { desiredRunning: true, whatsAppSession: { state: 'READY' } },
         chatProfiles: { some: {} }
       },
       select: {
         runtimeBindingId: true,
-        binding: { select: { whatsAppAccountId: true } },
-        chatProfiles: { select: { botProfile: { select: { pluginInstances: { where: { enabled: true }, select: { pluginId: true } } } } } }
+        binding: { select: { whatsAppAccountId: true, account: { select: { restrictions: true, retiredAt: true } } } },
+        capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsMember: true, canSend: true } },
+        chatProfiles: { select: { botProfileId: true, botProfile: { select: { pluginInstances: { where: { enabled: true }, select: { pluginId: true } } } } } }
       }
     });
-    if (acting.length < 2 || !acting.some((row) => row.runtimeBindingId === this.runtimeBindingId)) {
+    const acting = !pool ? observed : observed.filter(row => {
+      const cap = row.capabilitySnapshots[0];
+      const account = row.binding.account;
+      const member = pool.members.find(m => m.bindingId === row.runtimeBindingId);
+      row.chatProfiles = row.chatProfiles.filter(p => p.botProfileId === member?.profileId);
+      return row.chatProfiles.length && cap?.botIsMember && cap.canSend && !account.retiredAt && !blockingRestriction(account.restrictions, this.now());
+    });
+    if (!pool && (acting.length < 2 || !acting.some((row) => row.runtimeBindingId === this.runtimeBindingId))) {
       // Alone here (do it as before), or not acting here while another crew bot is.
       const theirs = acting.length > 0 && !acting.some((row) => row.runtimeBindingId === this.runtimeBindingId);
       return input.items.map((item) => theirs && acting.some((row) => enables(row, item.pluginId)) ? 'theirs' : 'solo');
@@ -154,15 +167,15 @@ export class CrewWorkArbiter {
           .then((answer) => answer.startAt, () => Number.POSITIVE_INFINITY)] as const)));
     }
     return Promise.all(input.items.map(async (item): Promise<CrewWorkDecision> => {
-      const eligible = new Set(acting.filter((row) => enables(row, item.pluginId)).map((row) => row.runtimeBindingId));
-      if (!eligible.has(this.runtimeBindingId)) return eligible.size ? 'theirs' : 'solo';
-      if (eligible.size === 1) return 'solo';
+      const eligible = new Set(acting.filter((row) => enables(row, item.pluginId) && (!pool || Number.isFinite(startAt?.get(row.runtimeBindingId) ?? now))).map((row) => row.runtimeBindingId));
+      if (!eligible.has(this.runtimeBindingId)) return pool || eligible.size ? 'theirs' : 'solo';
+      if (!pool && eligible.size === 1) return 'solo';
       // A conversation a crew bot owns (a quoted reply of its own) stays with it while it can take it.
       if (item.ownerBindingId && eligible.has(item.ownerBindingId)) {
-        return item.ownerBindingId === this.runtimeBindingId && await this.claim(role.crew.id, item.workKey, 0) ? 'mine' : 'theirs';
+        return item.ownerBindingId === this.runtimeBindingId && await this.claim(claimId, item.workKey, 0) ? 'mine' : 'theirs';
       }
-      const ranked = rankCrewBots({ members, eligible, workKey: item.workKey, startAt, now });
-      return await this.claim(role.crew.id, item.workKey, ranked.indexOf(this.runtimeBindingId)) ? 'mine' : 'theirs';
+      const ranked = rankCrewBots({ members, eligible, workKey: item.workKey, preferred, startAt, now });
+      return await this.claim(claimId, item.workKey, ranked.indexOf(this.runtimeBindingId)) ? 'mine' : 'theirs';
     }));
   }
 

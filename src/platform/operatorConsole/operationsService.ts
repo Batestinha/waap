@@ -376,7 +376,7 @@ const actionSchemas = {
   groupChat: z.object({ chatId: groupChatIdSchema }),
   crewCreate: z.object({ employerBindingId: z.string().trim().min(1), name: crewNameSchema.optional() }),
   crewRename: z.object({ crewId: z.string().trim().min(1), name: crewNameSchema }),
-  crewWorker: z.object({ expected: z.string().optional(), crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
+  crewWorker: z.object({ specialties: z.record(z.string(), z.string().min(1)).optional(), expected: z.string().optional(), crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
     duties: z.array(z.enum(CREW_DUTIES as unknown as [CrewDuty, ...CrewDuty[]])).max(10).optional() }),
   crewWorkerDuties: z.object({ crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
     duties: z.array(z.enum(CREW_DUTIES as unknown as [CrewDuty, ...CrewDuty[]])).max(10) }),
@@ -2176,7 +2176,7 @@ export class OperatorConsoleOperationsService {
         return this.crews.rename({ ...actionSchemas.crewRename.parse(body), actor: this.crewActor });
       case 'crew.worker.add': {
         const input = actionSchemas.crewWorker.parse(body);
-        return this.crews.addWorker({ expected: input.expected, crewId: input.crewId, workerBindingId: input.workerBindingId, ...(input.duties ? { duties: input.duties } : {}), actor: this.crewActor });
+        return this.crews.addWorker({ specialties: input.specialties, expected: input.expected, crewId: input.crewId, workerBindingId: input.workerBindingId, ...(input.duties ? { duties: input.duties } : {}), actor: this.crewActor });
       }
       case 'crew.worker.duties':
         return this.crews.setDuties({ ...actionSchemas.crewWorkerDuties.parse(body), actor: this.crewActor });

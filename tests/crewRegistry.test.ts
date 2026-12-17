@@ -102,12 +102,12 @@ describe('CrewRegistry', () => {
     expect(audit.record.mock.calls.map(([call]) => (call as { action: string }).action)).toEqual(['runtime.crew.created', 'runtime.crew.worker_added']);
   });
 
-  it('keeps a bot in at most one crew', async () => {
+  it('allows multiple crews but rejects duplicate membership', async () => {
     const { db } = fakeDb();
     const crews = new CrewRegistry(db as never, { record: vi.fn(async (_input: { action: string }) => undefined) });
     const { crewId } = await crews.create({ employerBindingId: MAG, actor });
     await crews.addWorker({ crewId, workerBindingId: GIZ, actor });
-    await expect(crews.create({ employerBindingId: GIZ, actor })).rejects.toThrow('already the worker of a crew');
+    await expect(crews.create({ employerBindingId: GIZ, actor })).resolves.toHaveProperty('crewId');
     await expect(crews.addWorker({ crewId, workerBindingId: MAG, actor })).rejects.toThrow('already the employer of a crew');
     await expect(crews.addWorker({ crewId, workerBindingId: 'bot-unknown', actor })).rejects.toThrow('Unknown bot account');
     await expect(crews.remove({ crewId, reason: 'x', actor })).rejects.toThrow('Remove the crew\'s workers first');

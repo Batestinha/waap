@@ -6,7 +6,7 @@ export const partyFilter = (botId: string, crewIds: string[]) => ({
   OR: [{ soloBotId: botId }, { crewId: { in: crewIds } }]
 });
 
-export async function serving(tx: Tx, unitId: string) {
+export async function serving(tx: Pick<Tx, 'bot' | 'unitAuthority'>, unitId: string) {
   const owner = await tx.unitAuthority.findUnique({ where: { unitId }, include: { specialists: true } });
   if (!owner) return null;
   const bots = await tx.bot.findMany({
@@ -101,4 +101,11 @@ export async function syncMemberships(tx: Tx, document: CrewDocument) {
     await tx.unitAuthority.update({ where: { unitId }, data: { revision: { increment: 1 } } });
     await projectUnit(tx, unitId);
   }
+}
+
+export type AuthorityReader = Partial<Pick<Tx, 'unitAuthority' | 'bot' | 'unitChat'>>;
+export async function chatPool(db: AuthorityReader, chatId: string) {
+  if (!db.unitAuthority || !db.bot || !db.unitChat) return null;
+  const chat = await db.unitChat.findUnique({ where: { chatId }, select: { unitId: true } });
+  return chat ? serving({ bot: db.bot, unitAuthority: db.unitAuthority }, chat.unitId) : null;
 }

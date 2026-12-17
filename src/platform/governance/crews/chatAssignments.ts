@@ -12,6 +12,8 @@ export interface ChatSelection {
 export async function assignChatProfile(tx: Prisma.TransactionClient, input: ChatSelection, profileId: string | null, actor: string, inherited = false) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'profile-choice:' + input.chatId}))`;
+  if (tx.unitAuthority && await tx.unitAuthority.findFirst({ where: { unit: { chats: { some: { chatId: input.chatId } } } } }))
+    throw new Error('Change serving roles in the owning management unit.');
   const group = await tx.groupRegistry.findUniqueOrThrow({
     where: { runtimeBindingId_chatId: { runtimeBindingId: input.bindingId, chatId: input.chatId } },
     select: { id: true, binding: { select: { whatsAppAccountId: true } }, communityMetadata: { select: { isCommunity: true } },
