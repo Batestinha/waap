@@ -161,6 +161,23 @@ async function stickers(page: Page): Promise<void> {
   });
 }
 
+export async function discardAttachmentPreview(page: Page, editor: string, locale: FixtureLocale): Promise<void> {
+  const dialog = ':is([role="dialog"], [data-testid="confirm-popup"], [data-animate-modal-popup])';
+  const confirm = dialog + ' ::-p-aria([name="' + locale.discard + '"][role="button"])';
+  await page.keyboard.press('Escape');
+  const pending = new AbortController();
+  const options = { signal: pending.signal };
+  try {
+    const confirmationShown = await Promise.race([
+      page.waitForSelector(editor, { ...options, hidden: true }).then(() => false),
+      page.waitForSelector(confirm, { ...options, visible: true }).then(() => true)
+    ]);
+    if (confirmationShown) await page.locator(confirm).click();
+  } finally { pending.abort(); }
+  await waitForDismissal(page, editor);
+  await page.waitForSelector(confirm, { hidden: true });
+}
+
 /** The preview decodes a 32×24 PNG; under host load the remote viewer can need longer than the page's 15 s default. */
 const ATTACHMENT_DECODE_TIMEOUT_MS = 30_000;
 
@@ -213,11 +230,7 @@ async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name
       await checkControl(page, editor + ' button,' + editor + ' [role=button]', false, 'ic-send-filled');
     });
     stage('attachment discard');
-    await page.keyboard.press('Escape');
-    // WhatsApp can replace the confirmation button during its opening animation.
-    // Resolve its exact accessible name at click time, scoped to the discard sheet.
-    await page.locator('[role="dialog"] ::-p-aria([name="' + locale.discard + '"][role="button"])').click();
-    await waitForDismissal(page, editor);
+    await discardAttachmentPreview(page, editor, locale);
   } finally {
     watch.stop();
     await rm(dir, { recursive: true, force: true });
