@@ -167,7 +167,7 @@ export async function discardAttachmentPreview(page: Page, editor: string, local
     if (!document.querySelector(selector)?.getClientRects().length) return true;
     const buttonSelector = 'button, [role="button"]';
     const labels = Array.from(document.querySelectorAll<HTMLElement>(buttonSelector + ', span, div'))
-      .filter(node => node.innerText.trim() === discard && node.getClientRects().length > 0);
+      .filter(node => (node.innerText ?? node.textContent ?? '').trim() === discard && node.getClientRects().length > 0);
     // The confirmation may be a custom popup without dialog semantics. Match its visible action
     // exactly, including when a span supplies the caption for a custom button.
     const controls = new Set(labels.flatMap(node => {

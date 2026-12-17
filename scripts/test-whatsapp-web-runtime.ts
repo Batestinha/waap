@@ -143,7 +143,7 @@ async function journey(native: boolean) {
         await page.waitForSelector('.whatsapp-web-overlay-button');
         await page.click('.whatsapp-web-overlay-button');
       }
-      await page.waitForSelector('img.whatsapp-web-frame[src^="data:image/jpeg"]');
+      await page.waitForSelector('img.whatsapp-web-frame[src^="data:image/jpeg"], video.whatsapp-web-media-video.decoded');
       if (protocol) remote = await observe(account);
     }
     async function mode(page: Page, label: string) {

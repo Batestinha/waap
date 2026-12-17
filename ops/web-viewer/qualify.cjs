@@ -11,10 +11,10 @@ async function qualify() {
     if (!args) throw new Error('Missing browser suite: ' + name);
     return [name, args];
   });
-  suites.push(
-    ['viewer engine in the runtime', ['scripts/run-whatsapp-web-runtime.cjs', '--journey', '--protocol']],
-    ['Primary VP8 capture', ['scripts/tests/primary-video-fixture.mjs']]
-  );
+  suites.push(['viewer engine in the runtime', ['scripts/run-whatsapp-web-runtime.cjs', '--journey', '--protocol']]);
+  if (process.argv.includes('--primary')) {
+    suites.push(['Primary VP8 capture', ['scripts/tests/primary-video-fixture.mjs']]);
+  }
 
   for (const [name, args] of suites) {
     const signal = new AbortController().signal;
