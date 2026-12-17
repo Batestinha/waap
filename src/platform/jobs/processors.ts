@@ -3,7 +3,7 @@ import { OperationalAssignments } from '../governance/crews/operationalAssignmen
 import { ChatArchiveExportService } from '../chatArchive/chatArchiveExportService';
 import { createPrivateDeliveryStatus } from '../outbox/privateDeliveryStatus';
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
-import { crewPluginDataHome } from '../governance/crews/crewPluginData';
+import { crewPluginDataHome, scopedRegistry } from '../governance/crews/crewPluginData';
 import { PluginScopeSettings } from '../governance/units/pluginScopeSettings';
 import { UnitResolver, runtimeProfileForScope } from '../governance/units/unitResolver';
 import { createRedisActionIntents } from '../pluginRuntime/runtime/actionIntents';
@@ -272,14 +272,15 @@ async function main(): Promise<void> {
       return undefined;
     }
     // Crew-shared plugins keep their databases in the crew's folder once the crew's data moved there.
-    const home = plugin.crewSharedData && crewDataHome ? crewDataHome : { rootDir: config.PLUGIN_DATABASE_DIR, owner: config.WHATSAPP_ACCOUNT_ID };
-    const registry = createPluginDatabaseRegistry({
+    const account = { rootDir: config.PLUGIN_DATABASE_DIR, owner: config.WHATSAPP_ACCOUNT_ID };
+    const create = (home: typeof account) => createPluginDatabaseRegistry({
         rootDir: home.rootDir,
         whatsAppAccountId: home.owner,
         pluginId: plugin.manifest.pluginId,
         declarations: plugin.manifest.databases ?? [],
         logger
       });
+    const registry = plugin.crewSharedData && crewDataHome ? scopedRegistry(crewDataHome, account, create) : create(account);
     pluginDatabaseRegistries.add(registry);
     return registry;
   };
@@ -418,12 +419,12 @@ async function main(): Promise<void> {
     config.RUNTIME_BINDING_ID, config.WHATSAPP_ACCOUNT_ID, () => verifiedBotIdentityId);
   let deliveryEvents: PluginEventDispatcher | undefined;
   const queuedArchive = new ChatArchiveExportService(chatArchive, chatArchiveAccess);
-  const admissionAuthority = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, undefined, crewDataHome?.admissionReceipt);
+  const admissionAuthority = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, undefined, scope => crewDataHome?.resolve(scope)?.admissionReceipt);
   const pluginEvents = new PluginEventDispatcher({
     admissionAuthority,
     exportChatArchiveSet: async input => queuedArchive.exportChatSet(input),
     privateDeliveryStatusFor: pluginId => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID,
-      sharedBindingIds: pluginRuntime.plugins.find(p => p.manifest.pluginId === pluginId)?.crewSharedData ? crewDataHome?.bindingIds : undefined,
+      sharedBindingIds: pluginRuntime.plugins.find(p => p.manifest.pluginId === pluginId)?.crewSharedData ? scope => crewDataHome?.resolve(scope)?.bindingIds : undefined,
       pluginId, enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId) }),
     scopeSettings,
     assistantPersonality,

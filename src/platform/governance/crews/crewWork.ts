@@ -121,10 +121,11 @@ export class CrewWorkArbiter {
     chatId: string;
     paceClass?: CrewWorkInput['paceClass'];
     items: ReadonlyArray<{ workKey: string; pluginId?: string | undefined; ownerBindingId?: string | undefined }>;
-  }): Promise<CrewWorkDecision[]> {
+  }, afterWait?: { unitId: string; rank: number }): Promise<CrewWorkDecision[]> {
     const solo = input.items.map((): CrewWorkDecision => 'solo');
     if (!input.items.length) return solo;
     const pool = await chatPool(this.db, input.chatId);
+    if (afterWait && pool?.owner.unitId !== afterWait.unitId) return input.items.map(() => 'theirs');
     const role = pool ? undefined : crewRoleOf(await this.crewDocument(), this.runtimeBindingId);
     if (!role && !pool) return solo;
     const claimId = pool ? 'unit:' + pool.owner.unitId : role!.crew.id;
@@ -175,13 +176,20 @@ export class CrewWorkArbiter {
         return item.ownerBindingId === this.runtimeBindingId && await this.claim(claimId, item.workKey, 0) ? 'mine' : 'theirs';
       }
       const ranked = rankCrewBots({ members, eligible, workKey: item.workKey, preferred, startAt, now });
-      return await this.claim(claimId, item.workKey, ranked.indexOf(this.runtimeBindingId)) ? 'mine' : 'theirs';
+      const rank = ranked.indexOf(this.runtimeBindingId);
+      if (pool && rank > 0 && !afterWait) {
+        await (this.deps.sleep ?? defaultSleep)(rank * (this.deps.stepMs ?? CREW_CLAIM_STEP_MS));
+        // Re-read membership, profile, plugin, restrictions and capabilities after waiting.
+        const [decision] = await this.decideMany({ ...input, items: [item] }, { unitId: pool.owner.unitId, rank });
+        return decision ?? 'theirs';
+      }
+      return await this.claim(claimId, item.workKey, afterWait?.rank ?? rank, !!afterWait) ? 'mine' : 'theirs';
     }));
   }
 
   /** Waits for the bots ranked before this one, then claims the work unless one of them already did. */
-  private async claim(crewId: string, workKey: string, rank: number): Promise<boolean> {
-    if (rank > 0) await (this.deps.sleep ?? defaultSleep)(rank * (this.deps.stepMs ?? CREW_CLAIM_STEP_MS));
+  private async claim(crewId: string, workKey: string, rank: number, waited = false): Promise<boolean> {
+    if (!waited && rank > 0) await (this.deps.sleep ?? defaultSleep)(rank * (this.deps.stepMs ?? CREW_CLAIM_STEP_MS));
     const now = this.now();
     const created = await this.db.crewWorkClaim.createMany({
       data: [{ crewId, workKey, runtimeBindingId: this.runtimeBindingId, rank, claimedAt: new Date(now), expiresAt: new Date(now + CLAIM_RETENTION_MS) }],

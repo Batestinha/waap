@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { crewRoleOf, readCrews } from './crewRegistry';
+import { crewRolesOf, readCrews } from './crewRegistry';
 import { CREW_ROLE_SERVING_KEY_PREFIX, type CrewRoleServing } from './crewRoleServing';
 import { crewRoleDrainKey, parseCrewRoleDrain } from './crewRoleState';
 
@@ -13,6 +13,7 @@ export { CREW_ROLE_SERVING_KEY_PREFIX, readCrewRoleServing, type CrewRoleServing
  */
 export type CrewStanding =
   | { kind: 'solo' }
+  | { kind: 'ambiguous' }
   | { kind: 'employer'; crewId: string }
   | { kind: 'standby'; crewId: string; employerBindingId: string }
   | { kind: 'worker'; crewId: string; employerBindingId: string };
@@ -26,9 +27,12 @@ export const CREW_RETRY_UNCLAIMED = 'unclaimed';
 
 type CrewDb = Pick<PrismaClient, 'botSetting'>;
 
-export async function crewStanding(db: CrewDb, bindingId: string): Promise<CrewStanding> {
-  const found = crewRoleOf(await readCrews(db), bindingId);
-  if (!found) return { kind: 'solo' };
+export async function crewStanding(db: CrewDb, bindingId: string, crewId?: string): Promise<CrewStanding> {
+  const roles = crewRolesOf(await readCrews(db), bindingId);
+  if (!roles.length && !crewId) return { kind: 'solo' };
+  const serving = roles.filter(r => r.role === 'employer' || r.crew.workers.some(w => w.bindingId === bindingId && w.duties.includes('standby')));
+  const found = crewId ? roles.find(r => r.crew.id === crewId) : roles.length === 1 ? roles[0] : serving.length === 1 ? serving[0] : undefined;
+  if (!found) return { kind: 'ambiguous' };
   if (found.role === 'employer') return { kind: 'employer', crewId: found.crew.id };
   const worker = found.crew.workers.find((candidate) => candidate.bindingId === bindingId);
   return worker?.duties.includes('standby')

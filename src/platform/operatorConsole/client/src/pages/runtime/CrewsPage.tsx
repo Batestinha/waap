@@ -1,11 +1,11 @@
 import { UnitLinks, coverageLabel } from '../groups/UnitWorkspace';
 import { BotDetails, availability } from './BotDirectoryPage';
-import { CrewRuleEditor, option, postBot, surfaceNames, useBotLibrary, type JoinPreview } from './CrewRuleEditor';
+import { option, postBot, surfaceNames, useBotLibrary, type JoinPreview } from './CrewRuleEditor';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageSearch } from '../../components/PageSearch';
 import { departureImpact, rosterIds } from '../../components/reviewState';
 import { useRef, useState } from 'react';
-import { Alert, App, Button, Empty, Form, Input, Modal, Popconfirm, Select, Space, Spin } from '@m3/ui';
+import { Alert, App, Button, Checkbox, Empty, Form, Input, Modal, Popconfirm, Select, Space, Spin } from '@m3/ui';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Pencil, Plus, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -21,7 +21,7 @@ import { pagePath, runAction } from '../crew/crewModel';
 type Binding = { id: string; displayName: string | null; desiredRunning?: boolean; linked?: boolean;
   account?: { bot?: { id: string; name: string } | null; displayName: string | null; phoneNumber: string | null } | null };
 type Crew = { id: string; name?: string; employerBindingId: string; employer: Binding | null;
-  workers: Array<{ bindingId: string; binding: Binding | null; readiness: { groups: { gaps: CoverageGap[] } } }> };
+  workers: Array<{ bindingId: string; duties: string[]; binding: Binding | null; readiness: { groups: { gaps: CoverageGap[] } } }> };
 type Overview = { crews: Crew[]; available: Binding[] };
 
 const nameOf = (binding: Binding) => binding.account?.bot?.name ?? binding.account?.displayName ?? binding.displayName ?? binding.id;
@@ -107,7 +107,8 @@ function CrewRoster(props: RoutedPageProps) {
           subtitle={memberships.includes(c) ? (c.employerBindingId === bindingId ? 'Employer · manage membership' : 'Worker · manage membership') : 'Review joining'}
           onClick={() => { setAdding(memberships.includes(c) ? '' : bindingId ?? ''); setJoin(undefined); setSpecialties({}); setParams({ crewId: c.id, tab: 'members' }); }} />)}
       </Section> : tab === 'units' || tab === 'coverage'
-        ? <UnitLinks data={data} path={profilesPath} botId={bot.id} coverage={tab === 'coverage'} />
+        ? <UnitLinks data={data} path={profilesPath} botId={bot.id} coverage={tab === 'coverage'}
+            joinCrew={id => { setAdding(bindingId ?? ''); setJoin(undefined); setSpecialties({}); setParams({ crewId: id, tab: 'members' }); }} />
         : <BotDetails key={bot.id} bot={bot} data={data} profilesPath={profilesPath} accountPath={accountsPath} onChanged={reload} />}
     </Space>;
   }
@@ -145,6 +146,13 @@ function CrewRoster(props: RoutedPageProps) {
               </div>)}
               <Button loading={busy} onClick={() => void change('crew.worker.add', { crewId, workerBindingId: adding, expected: join.revision, specialties })}>Add member</Button>
             </Section>}
+            {crew && crew.workers.map(w => w.binding && <div key={'duties-' + w.bindingId}>
+              <strong>{nameOf(w.binding)} · coordination duties</strong>
+              {['standby', 'privateMessages'].map(duty => <Checkbox key={duty} checked={w.duties.includes(duty)} disabled={busy}
+                onChange={event => change('crew.worker.duties', { crewId, workerBindingId: w.bindingId,
+                  duties: event.target.checked ? [...w.duties, duty] : w.duties.filter(d => d !== duty) })}>
+                {duty === 'standby' ? 'Standby' : 'Private delivery'}</Checkbox>)}
+            </div>)}
             {crew && crew.workers.map(w => w.binding && <Popconfirm key={w.bindingId}
               title={'Make ' + nameOf(w.binding) + ' the employer?'}
               onConfirm={() => change('crew.employer.swap', { crewId, workerBindingId: w.bindingId, reason: 'Operator handover from roster', confirm: true })}>

@@ -12,12 +12,22 @@ type Preview = Awaited<ReturnType<typeof changeCrewRule>>;
 export const surfaceNames = { bot: 'Bot-wide tasks', self: 'Message yourself', public_pm: 'Public private messages' };
 export const directoryPath = '/api/v1/bots';
 export const option = (item: { id: string; name: string }) => ({ label: item.name, value: item.id });
-export const postBot = <T,>(bodyJson: Record<string, unknown>) => api<T>(directoryPath, { method: 'POST', bodyJson });
+const directoryChanged = 'waap:directory-changed';
+export async function postBot<T>(bodyJson: Record<string, unknown>) {
+  const result = await api<T>(directoryPath, { method: 'POST', bodyJson });
+  if (bodyJson.action !== 'joinPreview') window.dispatchEvent(new Event(directoryChanged));
+  return result;
+}
 
 export function useBotLibrary(refresh: number) {
   const [data, setData] = useState<Directory>();
   const [error, fail] = useState('');
   const [tick, reload] = useState(0);
+  useEffect(() => {
+    const refresh = () => reload(n => n + 1);
+    window.addEventListener(directoryChanged, refresh);
+    return () => window.removeEventListener(directoryChanged, refresh);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     void api<Directory>(directoryPath, { signal: controller.signal }).then(value => { setData(value); fail(''); })

@@ -112,6 +112,9 @@ export async function changePersonProfiles(db: Db, input: { bindingId: string; c
   if (!identityId) throw new Error('This chat is not with a known person yet.');
   if (db.$transaction && db.botAssignmentOverride) return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+    const unitId = 'direct:person:' + identityId;
+    if ((input.change.kind === 'add' || input.change.kind === 'remove') && await tx.unitAuthority?.findUnique({ where: { unitId } }))
+      throw new Error('Edit this person’s serving profiles in the owning unit.');
     if (input.change.kind !== 'forget-choices') {
       await markOverride(tx, input.bindingId, 'person', identityId);
       await tx.privateChatProfile.updateMany({ where: { runtimeBindingId: input.bindingId, identityId, origin: 'CREW' }, data: { origin: 'DIRECT' } });
@@ -126,8 +129,8 @@ async function writePersonChange(db: Pick<Db, 'privateChatProfile' | 'botProfile
   const where = { runtimeBindingId: input.bindingId, identityId };
   const change = input.change;
   if (change.kind === 'add') {
-    const profile = await db.botProfile.findUnique({ where: { id: change.botProfileId }, select: { id: true, kind: true } });
-    if (!profile || String(profile.kind) === 'GLOBAL') throw new Error('Choose a Bot Profile from the library.');
+    const profile = await db.botProfile.findUnique({ where: { id: change.botProfileId }, select: { id: true, kind: true, ownership: true } });
+    if (!profile || profile.ownership || String(profile.kind) === 'GLOBAL') throw new Error('Choose a Bot Profile from the library.');
     await db.privateChatProfile.createMany({ data: [{ ...where, botProfileId: change.botProfileId, origin: 'DIRECT' }], skipDuplicates: true });
   } else if (change.kind === 'remove') {
     await db.privateChatProfile.deleteMany({ where: { ...where, botProfileId: change.botProfileId } });

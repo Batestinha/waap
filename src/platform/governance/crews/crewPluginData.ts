@@ -2,31 +2,79 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
-import type { PluginDataHome } from '../../pluginRuntime/runtime/pluginDatabase';
-import { crewRoleOf, readCrews } from './crewRegistry';
+import { currentInvocationScopeId } from '../scopes/scopeClockContext';
+import type { PluginDatabaseRegistry, PluginDataHome } from '../../pluginRuntime/runtime/pluginDatabase';
+import { crewRolesOf, readCrews } from './crewRegistry';
 
 /** Crews' shared plugin data lives under `<plugin database dir>/crews/<crew id>/<plugin>/`. */
 export const CREW_PLUGIN_DATA_DIR = 'crews';
 
-/**
- * Bot Profiles v2: the folder crew-shared plugins of this bot use, once its crew's plugin data moved there (the crew's
- * `sharedData` mark, set by the cut-over while the crew's bots are stopped). Undefined: each bot keeps its own set.
- * Read once at startup: joining or leaving a crew, and the cut-over, restart the bot.
- */
-export async function crewPluginDataHome(
-  db: Pick<PrismaClient, 'botSetting'>,
-  input: { runtimeBindingId: string; pluginDatabaseDir: string }
-): Promise<(PluginDataHome & { bindingIds: string[]; admissionReceipt?: string | undefined }) | undefined> {
+type SharedHome = PluginDataHome & { bindingIds: string[]; admissionReceipt?: string | undefined };
+export type CrewDataHome = SharedHome & {
+  stores: SharedHome[];
+  resolve: (scopeId?: string) => SharedHome | undefined;
+};
 
-  const role = crewRoleOf(await readCrews(db), input.runtimeBindingId);
-  if (!role?.crew.sharedData) return undefined;
+/** A reviewed SQLite home belongs to a crew. Resolve the unit each time a plugin uses a handle. */
+export async function crewPluginDataHome(
+  db: Pick<PrismaClient, 'botSetting' | 'unitAuthority'>,
+  input: { runtimeBindingId: string; pluginDatabaseDir: string }
+): Promise<CrewDataHome | undefined> {
+  const roles = crewRolesOf(await readCrews(db), input.runtimeBindingId);
+  const stores: SharedHome[] = [];
   const rootDir = path.join(input.pluginDatabaseDir, CREW_PLUGIN_DATA_DIR);
-  const { admissions, admissionReceipt } = role.crew.sharedData;
-  if (admissions && Object.keys(admissions).length) {
-    await verifyAdmissionHome(path.join(rootDir, role.crew.id), admissionReceipt, Object.keys(admissions));
+  for (const { crew } of roles) {
+    if (!crew.sharedData) continue;
+    const { admissions, admissionReceipt } = crew.sharedData;
+    if (admissions && Object.keys(admissions).length)
+      await verifyAdmissionHome(path.join(rootDir, crew.id), admissionReceipt, Object.keys(admissions));
+    stores.push({ rootDir, owner: crew.id, admissionReceipt,
+      bindingIds: [crew.employerBindingId, ...crew.workers.map(w => w.bindingId)] });
   }
-  return { rootDir, owner: role.crew.id, admissionReceipt,
-    bindingIds: [role.crew.employerBindingId, ...role.crew.workers.map(worker => worker.bindingId)] };
+  if (!stores.length) return;
+  const units = await db.unitAuthority.findMany({ where: { OR: [
+    { crewId: { in: roles.map(r => r.crew.id) } },
+    { solo: { account: { runtimeBinding: { id: input.runtimeBindingId } } } }
+  ] }, select: { crewId: true, unitId: true, unit: { select: { profiles: { select: { profileId: true } } } } } });
+  const owners = new Map<string,string | null>();
+  for (const row of units) {
+    owners.set(row.unitId, row.crewId);
+    for (const p of row.unit.profiles) owners.set(p.profileId, row.crewId);
+  }
+  return { ...stores[0]!, stores, resolve(scope = currentInvocationScopeId()) {
+    if (scope && owners.has(scope)) return stores.find(home => home.owner === owners.get(scope));
+    if (roles.length === 1 && (!scope || !units.length)) return stores[0];
+    throw new Error('Refresh the runtime and select an assigned unit before using a shared plugin database.');
+  } };
+}
+
+/** Handles and prepared statements can be cached across invocations. Resolve again on execution. */
+export function scopedRegistry(home: CrewDataHome, fallback: PluginDataHome,
+  create: (selected: PluginDataHome) => PluginDatabaseRegistry): PluginDatabaseRegistry {
+  const registries = new Map<PluginDataHome, PluginDatabaseRegistry>();
+  const current = (name: string) => {
+    const selected = home.resolve() ?? fallback;
+    let registry = registries.get(selected);
+    if (!registry) { registry = create(selected); registries.set(selected, registry); }
+    return registry.open(name);
+  };
+  return {
+    open: name => ({
+      name, get filePath() { return current(name).filePath; },
+      exec: sql => current(name).exec(sql),
+      all: (sql, ...args) => current(name).all(sql, ...args),
+      get: (sql, ...args) => current(name).get(sql, ...args),
+      run: (sql, ...args) => current(name).run(sql, ...args),
+      transaction: fn => current(name).transaction(fn),
+      prepare: sql => ({
+        all: (...args) => current(name).prepare(sql).all(...args),
+        get: (...args) => current(name).prepare(sql).get(...args),
+        run: (...args) => current(name).prepare(sql).run(...args)
+      }),
+      close: () => current(name).close()
+    }),
+    closeAll() { for (const registry of registries.values()) registry.closeAll(); registries.clear(); }
+  };
 }
 
 /** The receipt identifies the reviewed cutover. Database hashes change after serving the first event. */

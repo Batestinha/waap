@@ -60,7 +60,12 @@ export class OperationalAssignments {
   private recovering = false;
   private recoveryAfterId: string | undefined;
   constructor(private readonly db: Db, private readonly actorId: string, private readonly outlook?: PaceOutlookReader,
-    private readonly admissionReceipt?: string) {
+    private readonly admissionReceipt?: string | ((scope: string) => string | undefined)) {
+  }
+
+  private receipt(scope?: string) {
+    if (typeof this.admissionReceipt === 'function') return scope ? this.admissionReceipt(scope) : undefined;
+    return this.admissionReceipt;
   }
 
   /** Materialize new chat choices once. Changing the serving pool never changes the identity of the assignment. */
@@ -110,7 +115,7 @@ export class OperationalAssignments {
         if (pool && !verified || cap?.botIsMember === false || cap?.canSend === false || (!preferred || assignment.routeKind === 'crew') && !verified) return [];
         return [{ ...(member && { profileId: member.profileId }), bindingId: group.runtimeBindingId, accountId: group.binding.whatsAppAccountId, preferred, verified,
           approver: Boolean((preferred || pool) && verified && cap?.botIsAdmin && cap.canApproveMembers &&
-            (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, group.runtimeBindingId, this.admissionReceipt))) }];
+            (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, group.runtimeBindingId, this.receipt(unit?.unitId)))) }];
       });
       return [{ assignment, managed: !!pool, observedAt, candidates, scopeId: unit?.unitId ?? assignment.profileId, botProfileId: own?.profileId ?? assignment.profileId,
         groupId: self.id, groupWid: chatId, managementMode: self.managementMode }];
@@ -140,7 +145,7 @@ export class OperationalAssignments {
     if (!ready) return caps?.botIsMember !== false;
     const preferred = group.chatProfiles[0]?.botProfileId === assignment.profileId;
     if (route.admission) return Boolean((preferred || route.managed) &&
-      (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, this.actorId, this.admissionReceipt)) && caps?.botIsMember &&
+      (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, this.actorId, this.receipt(unit?.unitId))) && caps?.botIsMember &&
       caps.botIsAdmin && caps.canSend && caps.canApproveMembers);
     if (requireVerified || !preferred || assignment.routeKind === 'crew') return Boolean(caps?.botIsMember && caps.canSend && (group.managementMode !== 'MANAGE' || caps.botIsAdmin));
     return caps?.botIsMember !== false && caps?.canSend !== false;

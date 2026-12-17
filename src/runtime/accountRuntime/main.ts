@@ -9,7 +9,7 @@ import { reserveCompanion } from '../../platform/whatsapp/companion';
 import { OperationalAssignments } from '../../platform/governance/crews/operationalAssignments';
 import { operationalArchiveReference, readOperationalArchive } from '../../platform/governance/crews/operationalWorkRecovery';
 import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
-import { crewPluginDataHome } from '../../platform/governance/crews/crewPluginData';
+import { crewPluginDataHome, scopedRegistry } from '../../platform/governance/crews/crewPluginData';
 import { PluginScopeSettings } from '../../platform/governance/units/pluginScopeSettings';
 import { UnitResolver, runtimeProfileForScope } from '../../platform/governance/units/unitResolver';
 import { createRedisActionIntents } from '../../platform/pluginRuntime/runtime/actionIntents';
@@ -499,7 +499,7 @@ async function main(): Promise<void> {
   const interactiveOutlook = createPaceOutlook({ ...paceDeps, queued: queuedMessageCounts(prisma, true), requirePrivateSafetyState: true });
   // Bot Profiles v2: which crew bot does the work of a chat several of them act in (crew order or synergetic).
   const crewDataHome = await crewPluginDataHome(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, pluginDatabaseDir: config.PLUGIN_DATABASE_DIR });
-  const assignments = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook, crewDataHome?.admissionReceipt);
+  const assignments = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook, scope => crewDataHome?.resolve(scope)?.admissionReceipt);
   const crewWork = new CrewWorkArbiter(prisma, config.RUNTIME_BINDING_ID, { paceOutlook });
   const crewWorkQueues = createPaceEnqueue(config);
   const crewPrivateDelivery = new CrewPrivateDelivery({
@@ -1072,14 +1072,15 @@ async function main(): Promise<void> {
     const existing = pluginDatabaseRegistryById.get(plugin.manifest.pluginId);
     if (existing) return existing;
     // Crew-shared plugins keep their databases in the crew's folder once the crew's data moved there.
-    const home = plugin.crewSharedData && crewDataHome ? crewDataHome : { rootDir: config.PLUGIN_DATABASE_DIR, owner: config.WHATSAPP_ACCOUNT_ID };
-    const registry = createPluginDatabaseRegistry({
+    const account = { rootDir: config.PLUGIN_DATABASE_DIR, owner: config.WHATSAPP_ACCOUNT_ID };
+    const create = (home: typeof account) => createPluginDatabaseRegistry({
         rootDir: home.rootDir,
         whatsAppAccountId: home.owner,
         pluginId: plugin.manifest.pluginId,
         declarations: plugin.manifest.databases ?? [],
         logger
       });
+    const registry = plugin.crewSharedData && crewDataHome ? scopedRegistry(crewDataHome, account, create) : create(account);
     pluginDatabaseRegistries.add(registry);
     pluginDatabaseRegistryById.set(plugin.manifest.pluginId, registry);
     return registry;
@@ -1220,7 +1221,7 @@ async function main(): Promise<void> {
     if (!externalArchiveConfig || !archiveOwnerId || !config.WORKSPACE_CONNECTOR_INSTALLATION_ID
       || (await crewRoleDrain()).includes(CHAT_ARCHIVE_CREW_ROLE)) return undefined;
     const standing = await crewStanding();
-    if (standing.kind === 'worker') return undefined;
+    if (standing.kind === 'worker' || standing.kind === 'ambiguous') return undefined;
     if (standing.kind !== 'standby') {
       return memberArchive ? routedArchive(externalArchiveConfig, { accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID }) : undefined;
     }
@@ -1598,7 +1599,7 @@ async function main(): Promise<void> {
     },
     arrivalRequests,
     privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID,
-      sharedBindingIds: pluginRuntime.plugins.find(p => p.manifest.pluginId === pluginId)?.crewSharedData ? crewDataHome?.bindingIds : undefined, pluginId,
+      sharedBindingIds: pluginRuntime.plugins.find(p => p.manifest.pluginId === pluginId)?.crewSharedData ? scope => crewDataHome?.resolve(scope)?.bindingIds : undefined, pluginId,
       enabledFor: (scopeId) => scopeSettings.isEnabled(pluginId, scopeId) }),
     privateDeliveryEstimateFor: (pluginId) => createPrivateDeliveryEstimate({ db: prisma, store: privateMessageSafetyStore,
       runtimeBindingId: config.RUNTIME_BINDING_ID, members: () => crewPrivateDelivery.membersForEstimate(),

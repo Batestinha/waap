@@ -20,8 +20,8 @@ const parties = (data: Directory) => [
 const party = (key: string) => key.startsWith('crew:') ? { crewId: key.slice(5) } : { soloBotId: key.slice(5) };
 export const coverageLabel = (n: number) => n ? n + (n === 1 ? ' gap' : ' gaps') : 'Complete';
 
-export function UnitLinks({ data, path, botId, crewId, coverage }: {
-  data: Directory; path: string; botId?: string; crewId?: string; coverage?: boolean
+export function UnitLinks({ data, path, botId, crewId, coverage, joinCrew }: {
+  data: Directory; path: string; botId?: string; crewId?: string; coverage?: boolean; joinCrew?: (id: string) => void
 }) {
   const relevant = data.units.managed.filter(u => crewId ? u.owner.crewId === crewId : u.members.some(m => m.botId === botId));
   return <Section title={coverage ? 'Coverage' : 'Units'}>
@@ -33,7 +33,15 @@ export function UnitLinks({ data, path, botId, crewId, coverage }: {
       </details>)}
     </div>)}
     {!relevant.length && <Empty description="No assigned units" />}
-    <Link to={path}>Manage assignments</Link>
+    {!coverage && <Space direction="vertical" className="full-width">
+      <Link to={withQueryParams(path, { view: 'unassigned', party: crewId ? 'crew:' + crewId : 'solo:' + botId })}>
+        {crewId ? 'Assign units to this crew' : 'Assign solo responsibility'}
+      </Link>
+      {joinCrew && <Select className="full-width" aria-label="Join a unit’s crew" placeholder="Review joining a unit’s crew"
+        showSearch optionFilterProp="label" options={data.units.managed.filter(u => u.owner.crewId && !relevant.includes(u))
+          .map(u => ({ label: u.name + ' · ' + u.responsible, value: u.id }))}
+        onChange={id => { const crew = data.units.managed.find(u => u.id === id)?.owner.crewId; if (crew) joinCrew(crew); }} />}
+    </Space>}
   </Section>;
 }
 
@@ -47,19 +55,23 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const [owner, setOwner] = useState('');
   const [bot, setBot] = useState('');
   const [gap, setGap] = useState(false);
-  const [selection, select] = useState('');
-  const [person, setPerson] = useState(identityId ?? '');
+  const [selection, select] = useState(params.get('party') ?? '');
+  const [batch, choose] = useState<string[]>([]);
+  const [draft, setPerson] = useState('');
+  const person = identityId ?? draft;
+  const [working, setWorking] = useState(false);
   const [failure, fail] = useState('');
   if (!data) return error ? <Alert type="error" message={error} /> : <Spin />;
   const { managed, unassigned } = data.units;
   const legacy = params.get('scopeId');
-  const matches = legacy ? managed.filter(u => u.profiles.some(p => p.id === legacy || p.importedFrom === legacy)) : [];
+  const exact = managed.find(u => u.profiles.some(p => p.id === legacy));
+  const matches = exact ? [exact] : legacy ? managed.filter(u => u.profiles.some(p => p.importedFrom === legacy)) : [];
   const selected = chatId ? managed.find(u => u.chats.some(c => c.chatId === chatId) || identityId && u.id === 'direct:person:' + identityId)
     : managed.find(u => u.id === params.get('unitId')) ?? (matches.length === 1 ? matches[0] : undefined);
   const open = (unitId: string) => setParams({ unitId, ...(legacy && { scopeId: legacy }) });
   if (selected) return <Space direction="vertical" className="full-width">
     {!chatId && <Button onClick={() => setParams({})}>All units</Button>}
-    <UnitEditor key={selected.id} unit={selected} page={page} data={data} reload={reload} initial={initial}
+    <UnitEditor key={[selected.id, params.get('tab'), legacy, initial].join('/')} unit={selected} page={page} data={data} reload={reload} initial={initial}
       requested={legacy} embedded={!!chatId} />
   </Space>;
   const create = async (target?: string) => {
@@ -68,6 +80,18 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
         ? { action: 'manage', chatId: target } : { action: 'personal', identityId: person.trim() }) });
       fail(''); reload(); if (!chatId) open(result.unitId);
     } catch (e) { fail(errorMessage(e)); }
+  };
+  const assignBatch = async () => {
+    setWorking(true); fail('');
+    const completed = new Set<string>();
+    try {
+      for (const chatId of batch) {
+        await postBot({ action: 'manage', chatId, party: party(selection) });
+        completed.add(chatId);
+      }
+      setParams({});
+    } catch (e) { fail(completed.size + ' assigned. ' + errorMessage(e)); }
+    finally { setWorking(false); choose(batch.filter(id => !completed.has(id))); reload(); }
   };
   const awaiting = !!chatId || params.get('view') === 'unassigned';
   const query = search.trim().toLowerCase();
@@ -87,7 +111,17 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
     {awaiting ? <>
       <Section title="Assign responsibility">
         <Select className="full-width" aria-label="Responsible party" placeholder="Choose a crew or solo bot" showSearch optionFilterProp="label"
-          value={selection || undefined} options={parties(data)} onChange={select} />
+          value={selection || undefined} options={parties(data)} onChange={select} disabled={working} />
+        {!chatId && <Space direction="vertical" className="full-width">
+          <Select mode="multiple" className="full-width" aria-label="Units to assign" placeholder="Select one or more units"
+            showSearch optionFilterProp="label" disabled={working} value={batch} onChange={choose}
+            options={unassigned.filter(c => !c.parent && c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED'))
+              .map(c => ({ value: c.chatId, label: c.name }))} />
+          <Popconfirm title={'Assign ' + batch.length + ' units to ' + parties(data).find(p => p.value === selection)?.label + '?'}
+            description="Each unit gets a separate default profile. All serving members start as generalists." onConfirm={assignBatch}>
+            <Button disabled={!batch.length || !selection} loading={working}>Assign selected units</Button>
+          </Popconfirm>
+        </Space>}
         {(!chatId || identityId) && <Space wrap>
           <Input aria-label="Personal identity ID" placeholder="Verified identity ID" value={person} disabled={!!identityId} onChange={e => setPerson(e.target.value)} />
           <Popconfirm title="Create a separately managed Personal unit?" onConfirm={() => create()}>
@@ -100,7 +134,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
           {candidates.filter(c => (c.parent ?? (c.community ? c.chatId : '')) === parent).map(c =>
             <SettingRow key={c.chatId} label={c.name} help={c.statuses.join(' · ')}>
               <Popconfirm title={'Manage ' + c.name + ' with the selected party?'} onConfirm={() => create(c.chatId)}>
-                <Button disabled={!selection || !c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED')}>Assign</Button>
+                <Button disabled={working || !selection || !c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED')}>Assign</Button>
               </Popconfirm>
             </SettingRow>)}
         </Section>)}
@@ -125,7 +159,8 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
   const { message } = App.useApp();
   const [params, setParams] = useSearchParams();
   const [tab, go] = useState(initial === 'language' ? 'profiles' : initial ?? (requested ? 'profiles' : params.get('tab') || 'overview'));
-  const [selected, pick] = useState(u.profiles.find(p => p.id === requested || p.importedFrom === requested)?.id || u.owner.defaultProfileId);
+  const [language, showLanguage] = useState(initial === 'language' || params.get('scopeTab') === 'language');
+  const [selected, pick] = useState(u.profiles.find(p => p.id === requested)?.id ?? u.profiles.find(p => p.importedFrom === requested)?.id ?? u.owner.defaultProfileId);
   const [name, rename] = useState('');
   const [source, copy] = useState('');
   const [target, handover] = useState('');
@@ -147,10 +182,11 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     finally { setBusy(false); }
   };
   const settings = (updates: Record<string,unknown>) => change('settings', { name: u.name, publicName: owner.publicName, acceptStrangers: owner.acceptStrangers, ...updates });
-  const navigate = (next: string, id?: string) => {
+  const navigate = (next: string, id?: string, editLanguage = false) => {
+    showLanguage(editLanguage);
     if (id) pick(id);
     go(next);
-    if (!embedded) setParams({ unitId: u.id, tab: next, ...(next === 'profiles' && { scopeId: id ?? selected }) }, { preventScrollReset: true });
+    if (!embedded) setParams({ unitId: u.id, tab: next, ...(editLanguage && { scopeTab: 'language' }), ...(next === 'profiles' && { scopeId: id ?? selected }) }, { preventScrollReset: true });
   };
   const overview = <>
     <Section title="Responsibility" description={u.responsible}>
@@ -195,7 +231,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
       <Button disabled={busy || !name.trim()} onClick={() => change('newProfile', { name, ...(source && { source }) })}>
         {source ? u.profiles.some(p => p.id === source) ? 'Duplicate' : 'Import independent copy' : 'Create'}</Button>
     </details>
-    {!profile.retired && bindingId && <ProfileEditor key={profile.id} page={page} scopeId={profile.id} runtimeBindingId={bindingId} language={initial === 'language'} />}
+    {!profile.retired && bindingId && <ProfileEditor key={profile.id} page={page} scopeId={profile.id} runtimeBindingId={bindingId} language={language} />}
   </Section>;
   const coverage = <Section title="Chat coverage">
     <Select aria-label="Filter coverage" value={unchecked} onChange={filter} options={['all','gaps','unchecked'].map(value => ({ value, label: value }))} />
@@ -224,7 +260,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
         <Switch aria-label="Accept strangers" disabled={busy || !owner.publicName} checked={owner.acceptStrangers} onChange={checked => settings({ acceptStrangers: checked })} />
       </SettingRow>
     </>}
-    <Button onClick={() => navigate('profiles', owner.defaultProfileId)}>Edit default language and replies</Button>
+    <Button onClick={() => navigate('profiles', owner.defaultProfileId, true)}>Edit default language and replies</Button>
   </Section>;
   return <div className="m-page">
     <h2>{u.name}</h2><p>{types[u.kind]} · {u.responsible} · {coverageLabel(u.gaps)}</p>

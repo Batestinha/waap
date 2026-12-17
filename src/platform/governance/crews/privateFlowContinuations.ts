@@ -81,17 +81,20 @@ export class PrivateFlowContinuations {
       db.dismantledChat.findMany({ where: { chatId: { in: targetIds } }, select: { chatId: true } })
     ]);
     const enabled = await db.pluginInstance.findMany({ where: { enabled: true, pluginId: session.ownerPluginId,
-      botProfileId: { in: duties.map(row => row.profileId) } }, select: { botProfileId: true } });
+      botProfileId: { in: authority ? groups.flatMap(row => row.chatProfiles.map(p => p.botProfileId)) : duties.map(row => row.profileId) } }, select: { botProfileId: true } });
     const targets = duties.filter(duty => !dismantled.some(row => row.chatId === duty.targetId)
-      && enabled.some(row => row.botProfileId === duty.profileId)
-      && sources.some(source => source.chatId === duty.targetId && source.chatProfiles[0]!.botProfileId === duty.profileId
+      && (!authority || duty.profileId === authority.defaultProfileId)
+      && sources.some(source => source.chatId === duty.targetId
+        && (authority || source.chatProfiles[0]!.botProfileId === duty.profileId)
+        && enabled.some(row => row.botProfileId === source.chatProfiles[0]!.botProfileId)
         && duty.targetKind === (groups.some(group => group.chatId === source.chatId && group.communityMetadata?.isCommunity) ? 'community' : 'group')));
     if (!targets.length) return;
     const eligible = new Set(groups.filter(group => {
       const cap = group.capabilitySnapshots[0];
       return group.accessRecords.some(access => access.runtimeBindingId === group.runtimeBindingId) && cap?.botIsMember && cap.canSend
         && (group.managementMode !== 'MANAGE' || cap.botIsAdmin)
-        && targets.some(duty => duty.targetId === group.chatId && duty.profileId === group.chatProfiles[0]?.botProfileId);
+        && enabled.some(row => row.botProfileId === group.chatProfiles[0]?.botProfileId)
+        && targets.some(duty => duty.targetId === group.chatId && (authority || duty.profileId === group.chatProfiles[0]?.botProfileId));
     }).map(group => group.runtimeBindingId));
 
     const identity = await db.waIdentity.findUnique({ where: { id: session.identityId }, select: { wid: true, aliases: { select: { wid: true } } } });

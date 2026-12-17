@@ -10,8 +10,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
-import { CrewChatBots } from '../groups/CrewChatBots';
-import { CrewPersonProfiles } from '../whatsapp/CrewPersonProfiles';
+import { UnitWorkspace } from '../groups/UnitWorkspace';
 import { DepartureTag, FixtureTag, ORIGIN_LABEL, ProfileCell, pagePath, profilesDiffer, runAction, useCrew,
   type CrewBot, type CrewChat, type CrewChats, type CrewPerson, type CrewUnit } from './crewModel';
 import { ChatFixtureControl } from './ChatFixtureControl';
@@ -179,15 +178,15 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
       <div><dt>Wrote privately to</dt><dd>{data.bots.filter(bot => selectedPerson.privateInboundTo.includes(bot.bindingId)).map(bot => bot.name).join(', ') || 'No recorded inbound message'}</dd></div>
     </dl> : null}
     <Tabs activeKey={params.get('detailTab') ?? 'profiles'} onChange={tab => updateQuery('detailTab', tab)} items={[
-      { key: 'profiles', label: selectedChat ? 'Who answers' : 'Bot Profiles', children: selectedChat
+      { key: 'profiles', label: 'Management unit', children: selectedChat
         ? <Space direction="vertical" className="full-width">
             {selectedChat.chat.former ? <Alert type="info" showIcon message={formerLine(selectedChat.chat, data.bots)} /> : null}
             <ChatFixtureControl key={`fixture-${selectedId}`} chatId={selectedId} status={selectedChat.chat.fixture}
               inCommunity={selectedChat.unit?.kind === 'COMMUNITY' && selectedChat.unit.rootChatId !== selectedId}
               communityRoot={selectedChat.unit?.kind === 'COMMUNITY' && selectedChat.unit.rootChatId === selectedId} onChanged={() => void load()} />
-            <CrewChatBots key={selectedId} chatId={selectedId} displayName={selectedChat.chat.displayName} runtimeBindingId={crew.bindingId} profiles={profiles} onChanged={() => void load()} />
+            <UnitWorkspace key={selectedId} chatId={selectedId} page={props} />
           </Space>
-        : <CrewPersonProfiles key={selectedId} chatId={selectedId} runtimeBindingId={crew.bindingId} profiles={profiles} /> },
+        : <UnitWorkspace key={selectedId} chatId={selectedId} identityId={selectedPerson?.identityId} page={props} /> },
       { key: 'language', label: 'Language', children: <Space className="full-width crew-language" direction="vertical">{accountChoice}
         {forAccount && <ConversationLanguage key={forAccount.bindingId + selectedId} runtimeBindingId={forAccount.bindingId}
           subjectKind={selectedPerson ? 'IDENTITY' : 'GROUP'} subjectId={selectedPerson?.identityId ?? selectedId}

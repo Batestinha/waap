@@ -1,6 +1,5 @@
 import { ChatPanelsContext, MemberPanels } from '../whatsapp/ChatPanels';
 import { failedOperationSteps, nativeControlOperationProgress, OperationResultSummary } from './NativeOperationResult';
-import { CrewChatBots } from './CrewChatBots';
 import { NativeOperationStatus } from './NativeOperationStatus';
 import { useLocation } from 'react-router-dom';
 import { GroupMembershipActivity } from './GroupMembershipActivity';
@@ -768,91 +767,6 @@ function MembersTab(props: {
         modal={props.modal}
         run={props.run}
       />
-    </Space>
-  );
-}
-
-export function ScopesTab(props: {
-  group: GroupSummary;
-  scopes: ScopeOption[];
-  runtimeBindingId?: string | undefined;
-  onChanged: () => void;
-}): ReactElement {
-  const { message } = App.useApp();
-  const [form] = Form.useForm<{ scopeId: string }>();
-  const [saving, setSaving] = useState(false);
-  async function run(work: () => Promise<unknown>, success: string) {
-    setSaving(true);
-    try {
-      await work();
-      void message.success(success);
-      props.onChanged();
-    } catch (error) {
-      void message.error(errorMessage(error));
-    } finally {
-      setSaving(false);
-    }
-  }
-  const attached = props.group.scopes ?? [];
-  const directlyAttachedIds = new Set(attached.filter((scope) => scope.directlyAttached).map((scope) => scope.id));
-  const available = props.scopes.filter((scope) => !directlyAttachedIds.has(scope.value));
-  const target = groupManagementBody(props.runtimeBindingId);
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      {props.runtimeBindingId ? <CrewChatBots chatId={props.group.chatId} displayName={props.group.displayName || props.group.chatId}
-        runtimeBindingId={props.runtimeBindingId} profiles={props.scopes} onChanged={props.onChanged} /> : null}
-      <Form
-        form={form}
-        layout="vertical"
-        onFinish={(values) => void run(async () => {
-          await api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(values.scopeId)}`, {
-            method: 'POST',
-            bodyJson: {
-              ...target,
-              displayName: props.group.displayName || props.group.chatId
-            }
-          });
-          form.resetFields();
-        }, 'Bot Profile attached.')}
-      >
-        <Form.Item name="scopeId" label="Add to a Bot Profile" rules={[{ required: true, message: 'Choose a Bot Profile.' }]}>
-          <Select
-            showSearch
-            options={available}
-            optionFilterProp="label"
-            placeholder={available.length ? 'Choose a Bot Profile' : 'No other Bot Profiles'}
-          />
-        </Form.Item>
-        <Button type="primary" htmlType="submit" disabled={!available.length} loading={saving}>Add to a Bot Profile</Button>
-      </Form>
-      {attached.length ? (
-        <div className="m-list">
-          {attached.map((scope) => (
-            <EntityRow key={scope.id} title={scope.name} subtitle={[
-              scope.directlyAttached ? 'Added to this group' : null,
-              scope.inheritedFromCommunityChatId ? `Follows ${scope.inheritedFromCommunityName || 'the community'}` : null,
-              scope.kind === 'GLOBAL' ? 'Global profile' : null
-            ].filter(Boolean).join(' · ')} trailing={scope.directlyAttached ? (
-                <Popconfirm
-                  title="Remove this Bot Profile link?"
-                  description={scope.inheritedFromCommunityChatId
-                    ? 'The direct attachment will be removed, but the group will remain covered through community inheritance.'
-                    : attached.length === 1
-                      ? 'This removes the last link and stops regular plugin dispatch for the group.'
-                      : 'This Bot Profile will stop covering the group.'}
-                  okText="Detach"
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => run(
-                    () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }),
-                    scope.inheritedFromCommunityChatId ? 'Direct attachment removed; inherited coverage remains.' : 'Bot Profile link removed.'
-                  )}
-                >
-                  <Button size="small" danger disabled={saving} icon={<Trash2 size={14} />}>Detach</Button>
-                </Popconfirm>
-              ) : null} />
-          ))}
-        </div>
-      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Bot Profile linked" />}
     </Space>
   );
 }

@@ -15,7 +15,7 @@ export function createPrivateDeliveryStatus(input: {
   db: Pick<PrismaClient, 'outboxMessage'>;
   runtimeBindingId: string;
   pluginId: string;
-  sharedBindingIds?: string[] | undefined;
+  sharedBindingIds?: string[] | ((scope: string) => string[] | undefined) | undefined;
   enabledFor: (scopeId: string) => Promise<boolean>;
 }): PluginPrivateDeliveryStatus {
   return async (scopeId, idempotencyKeys) => {
@@ -25,8 +25,9 @@ export function createPrivateDeliveryStatus(input: {
     const prefix = `plugin:${input.pluginId}:${scopeId}:`;
     const dedupeKeys = keys.flatMap((key) => [prefix + key, prefix + key + FALLBACK_SUFFIX]);
     const crewKeys = keys.flatMap((key) => [prefix + key + CREW_SUFFIX, prefix + key + CREW_SUFFIX + FALLBACK_SUFFIX]);
+    const members = typeof input.sharedBindingIds === 'function' ? input.sharedBindingIds(scopeId) : input.sharedBindingIds;
     const rows = await input.db.outboxMessage.findMany({
-      where: { OR: [{ runtimeBindingId: input.sharedBindingIds ? { in: input.sharedBindingIds } : input.runtimeBindingId, dedupeKey: { in: dedupeKeys } }, { dedupeKey: { in: crewKeys } }] },
+      where: { OR: [{ runtimeBindingId: members ? { in: members } : input.runtimeBindingId, dedupeKey: { in: dedupeKeys } }, { ...(members && { runtimeBindingId: { in: members } }), dedupeKey: { in: crewKeys } }] },
       select: { dedupeKey: true, status: true, nextAttemptAt: true, sentAt: true, lastError: true }
     });
     const byKey = new Map(rows.map((row) => [row.dedupeKey, row]));

@@ -86,8 +86,14 @@ export function wabpSettingsPages(props: {
     { id: 'management', title: 'Management unit', icon: KeyRound, initial: 'overview' },
     { id: 'bots', title: 'Bots & profiles', icon: Bot, initial: 'profiles' },
     { id: 'language', title: 'Language', icon: Languages, initial: 'language' }
-  ].map(({ initial, ...item }) => ({ ...item, origin: 'wabp', content:
-    <UnitWorkspace key={props.chatId + item.id} chatId={props.chatId} initial={initial} page={props.page} identityId={props.serving.data?.identityId} /> }));
+  ].map(({ initial, ...item }) => ({ ...item, origin: 'wabp', content: <>
+    {initial === 'language' && props.serving.data?.crews.map(crew => <dl key={crew.key} className="plugin-settings-rows">
+      {crew.members.filter(m => m.acts).map(m => <div key={m.bindingId}><dt>{m.name}</dt>
+        <dd>{m.language ? m.language.code + ' · ' + LANGUAGE_SOURCE[m.language.source] : 'Account default'}</dd>
+      </div>)}
+    </dl>)}
+    <UnitWorkspace key={props.chatId + item.id} chatId={props.chatId} initial={initial} page={props.page} identityId={props.serving.data?.identityId} />
+  </> }));
 }
 
 /** Plugin settings sections (R2): read-only rows the plugin reports, in the Plugins block or inside a native page. */
