@@ -67,7 +67,7 @@ async function main() {
     client.on('request', request => { void request.respond({ status: 200, ...(assets[new URL(request.url()).pathname] ?? { contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/fixture.js"></script><script src="/client.js"></script>' }) }); });
     await client.goto('http://127.0.0.1:18765/platform/whatsapp-web?runtimeBindingId=fixture', { waitUntil: 'networkidle0' });
     await client.waitForSelector('button');
-    await client.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open native UI')!.click());
+    await client.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Remote')!.click());
     await client.waitForSelector('.whatsapp-web-frame');
     await client.click('.whatsapp-web-mode-button');
     await client.locator('.whatsapp-web-mode-menu-item ::-p-text(Interact)').click();

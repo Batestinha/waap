@@ -143,8 +143,8 @@ if (out)
                 await page.click(info);
             }
             assert.equal(await page.$('[aria-label="Open WhatsApp Remote overlay"]'), null, 'no duplicate launcher on the dedicated tab');
-            await page.waitForFunction(() => [...document.querySelectorAll('.whatsapp-web-section button')].some(n => n.textContent.toLowerCase() === 'open native ui'));
-            await page.evaluate(() => [...document.querySelectorAll('.whatsapp-web-section button')].find(n => n.textContent.toLowerCase() === 'open native ui').click());
+            await page.waitForFunction(() => [...document.querySelectorAll('.whatsapp-web-section button')].some(n => n.textContent.toLowerCase() === 'open whatsapp remote'));
+            await page.evaluate(() => [...document.querySelectorAll('.whatsapp-web-section button')].find(n => n.textContent.toLowerCase() === 'open whatsapp remote').click());
             await page.waitForSelector('.whatsapp-web-frame');
             const m = await page.evaluate(() => {
                 const rect = selector => document.querySelector(selector)?.getBoundingClientRect();
@@ -198,7 +198,7 @@ if (out)
         await page.waitForSelector('[aria-label="Open WhatsApp Remote overlay"]');
         await page.click('[aria-label="Open WhatsApp Remote overlay"]');
         await page.waitForSelector('.whatsapp-web-floating');
-        // The production row of tools: the place picker on Web, then media, tools and connected events.
+        // The production row of tools: the place picker on Web, then the media and viewer controls.
         await page.evaluate(() => {
             Object.assign(fixture.status, { display: 'web', mediaAvailable: true, choices: {
                 primary: { open: false, view: true, interact: true, recommended: false, notice: null },

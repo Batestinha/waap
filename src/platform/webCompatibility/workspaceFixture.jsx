@@ -50,7 +50,7 @@ createRoot(document.getElementById('root')).render(<SkinProvider app="workspace-
           <Route path="/fixture/messages" element={<MessagesFixture />} />
           <Route path={accountPath} element={<WhatsAppAccountsProvidersPage {...props} runtimeContext={selectedRuntime}/>}/>
           <Route path={nativeUiPath} element={<WhatsAppWebPage {...props} runtimeContext={selectedRuntime}/>}/>
-          <Route path="*" element={<div className="m-page"><Link to={nativeUiPath + '?runtimeBindingId=fixture'}>Open Native UI</Link><p>Other workspace</p></div>}/>
+          <Route path="*" element={<div className="m-page"><Link to={nativeUiPath + '?runtimeBindingId=fixture'}>Open WhatsApp Remote</Link><p>Other workspace</p></div>}/>
         </Routes>
       </WhatsAppWebOverlayProvider>
     </OperatorLayout>}
