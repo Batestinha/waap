@@ -1,5 +1,6 @@
+import { useFeedback, Alert, Button, Checkbox, Collapse, Input, Space, BodyText } from "#ui";
 import { useState } from 'react';
-import { Alert, App, Button, Checkbox, Collapse, Input, Space, Typography } from '@m3/ui';
+
 import { api, errorMessage } from '../../api/client';
 
 interface ChatList {
@@ -9,7 +10,7 @@ interface ChatList {
 }
 
 export function ChatOrganization(props: { runtimeBindingId: string; chatId: string }) {
-  const { modal } = App.useApp();
+  const { modal } = useFeedback();
   const [favorite, setFavorite] = useState<boolean>();
   const [lists, setLists] = useState<ChatList[]>();
   const [error, setError] = useState('');
@@ -53,15 +54,15 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
 
   return <Space direction="vertical" className="full-width">
     <Space wrap>
-      <Button loading={busy} onClick={() => void run(loadFavorite)}>{favorite === undefined ? 'Load favorite status' : 'Refresh favorite status'}</Button>
-      {favorite !== undefined ? <Button loading={busy} onClick={() => void run(async () => {
+      <Button busy={busy} onClick={() => void run(loadFavorite)}>{favorite === undefined ? 'Load favorite status' : 'Refresh favorite status'}</Button>
+      {favorite !== undefined ? <Button busy={busy} onClick={() => void run(async () => {
             setFavorite((await operate<{ favorite: boolean }>({ kind: 'set-chat-favorite', enabled: !favorite })).favorite);
           })}>{favorite ? 'Remove from Favorites' : 'Add to Favorites'}</Button> : null}
-      <Button loading={busy} onClick={() => void run(loadLists)}>{lists ? 'Refresh lists' : 'Load chat lists'}</Button>
+      <Button busy={busy} onClick={() => void run(loadLists)}>{lists ? 'Refresh lists' : 'Load chat lists'}</Button>
       <Button disabled={busy} onClick={() => edit()}>New list</Button>
     </Space>
     {error ? <Alert type="info" showIcon message={error} /> : null}
-    {lists?.length === 0 ? <Typography.Text type="secondary">No personal chat lists</Typography.Text> : null}
+    {lists?.length === 0 ? <BodyText type="secondary">No personal chat lists</BodyText> : null}
     {lists?.map(list => <div key={list.id} className="m-row">
       <Checkbox checked={list.member} disabled={busy} onChange={event => {
         const enabled = event.target.checked;
@@ -72,9 +73,9 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
       }}>{list.name}</Checkbox>
       <Space wrap>
         <Button size="small" disabled={busy} onClick={() => edit(list)}>Rename</Button>
-        <Button size="small" danger disabled={busy} onClick={() => modal.confirm({
+        <Button size="small" destructive disabled={busy} onClick={() => modal.confirm({
           title: 'Delete ' + list.name + '?', content: 'This removes the list from WhatsApp.',
-          okButtonProps: { danger: true },
+          okButtonProps: { destructive: true },
           onOk: async () => { await operate({ kind: 'delete-chat-list', listId: list.id }, true); await loadLists(); }
         })}>Delete list</Button>
       </Space>

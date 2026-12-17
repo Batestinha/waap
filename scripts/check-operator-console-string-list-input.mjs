@@ -55,7 +55,7 @@ for (const file of walk(clientRoot)) {
 }
 
 if (findings.length > 0) {
-  console.error('Direct operator-console Ant Design multi-value Select usage is not allowed by default.');
+  console.error('Direct operator-console Adwaita multi-value Select usage is not allowed by default.');
   console.error('Use StringListInput / SchemaValueInput for string[] selectors, or add a nearby "StringListInput exception:" comment with the specific UX reason.');
   for (const finding of findings) {
     console.error(`- ${finding.file}:${finding.line} uses <Select mode="${finding.mode}">`);

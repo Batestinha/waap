@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Alert, Button, Popover, Space } from '@m3/ui';
-import { Settings, Maximize, Camera } from 'lucide-react';
+import { Alert, Button, Popover, Space } from '#ui';
+import { Maximize, Camera } from "lucide-react";
+import { Settings } from "#ui/icons";
 import { viewerApi, viewerHeaders } from './viewerConnection';
 import { applyCsrfHeader, withQueryParams } from '../../api/client';
 
@@ -61,7 +62,7 @@ export function WhatsAppWebTools({ viewerId, controller, imageClipboard, surface
       else await surface?.requestFullscreen();
     })}>Fullscreen</Button>}
     {error && <Alert type="warning" message={error} />}
-  </Space>}><Button type="text" size="small" aria-label="Viewer tools" icon={<Settings size={16} />} /></Popover>;
+  </Space>}><Button variant="text" size="small" aria-label="Viewer tools" icon={<Settings size={16} />} /></Popover>;
 }
 
 async function fetchImage(viewerId: string): Promise<Blob> {

@@ -1,5 +1,5 @@
-import { Button, Input, InputNumber, Select, Space, Typography } from '@m3/ui';
-import { Plus, Trash2 } from 'lucide-react';
+import { Button, Input, InputNumber, Select, Space, BodyText } from '#ui';
+import { Plus, Trash2 } from "#ui/icons";
 import { useSyncExternalStore, type ReactElement } from 'react';
 import { StringListInput } from './SchemaForm';
 import { validateTemplatePredicateIssues, templateComparisonOperators, TEMPLATE_OPERATOR_LABELS, type TemplateConditionVariable,
@@ -26,11 +26,11 @@ export function TemplatePredicateInput(props: PredicateProps): ReactElement {
   return <>
     <PredicateFields {...props} />
     {!props.depth && <Space size={4}>
-      <Button type="link" size="small" onClick={() => {
+      <Button variant="link" size="small" onClick={() => {
         copiedRule = structuredClone(props.value);
         listeners.forEach(listener => listener());
       }}>Copy rule</Button>
-      {saved && <Button type="link" size="small" disabled={validateTemplatePredicateIssues(saved, props.fields).length > 0}
+      {saved && <Button variant="link" size="small" disabled={validateTemplatePredicateIssues(saved, props.fields).length > 0}
         onClick={() => props.onChange(structuredClone(saved))}>Paste rule</Button>}
     </Space>}
   </>;
@@ -41,14 +41,14 @@ function PredicateFields(props: {
 }): ReactElement {
   const { value, fields } = props;
   const first = fields[0];
-  if (!first) return <Typography.Text>No condition fields are available.</Typography.Text>;
+  if (!first) return <BodyText>No condition fields are available.</BodyText>;
   if (value.kind === 'all' || value.kind === 'any' || value.kind === 'none') return <div className="template-rule-group">
     <Select aria-label="Match rules" value={value.kind} options={[{ value: 'all', label: 'All rules (AND)' }, { value: 'any', label: 'Any rule (OR)' }, { value: 'none', label: 'None of the rules' }]}
       onChange={(kind: 'all' | 'any' | 'none') => props.onChange({ ...value, kind })} />
     {value.rules.map((rule, index) => <div className="template-rule" key={index}>
       <TemplatePredicateInput value={rule} fields={fields} depth={(props.depth ?? 0) + 1}
         onChange={next => props.onChange({ ...value, rules: value.rules.map((item, position) => position === index ? next : item) })} />
-      <Button type="text" danger icon={<Trash2 size={14} />} aria-label="Remove rule" disabled={value.rules.length === 1}
+      <Button variant="text" destructive icon={<Trash2 size={14} />} aria-label="Remove rule" disabled={value.rules.length === 1}
         onClick={() => props.onChange({ ...value, rules: value.rules.filter((_, position) => position !== index) })} />
     </div>)}
     <Space wrap>
@@ -75,7 +75,7 @@ function PredicateFields(props: {
     }} />
     {value.kind === 'compare' ? <TemplateComparisonValue field={field} value={value.value} onChange={next => props.onChange({ ...value, value: next })} /> : null}
     <Button size="small" onClick={() => props.onChange({ kind: 'all', rules: [value, defaultTemplatePredicate(first)] })}>Combine rules</Button>
-    {field.description ? <Typography.Text type="secondary">{field.description}</Typography.Text> : null}
+    {field.description ? <BodyText type="secondary">{field.description}</BodyText> : null}
   </div>;
 }
 export function TemplateComparisonValue(props: { field: TemplateConditionVariable; disabled?: boolean | undefined; value: TemplateScalar | TemplateScalar[]; onChange(value: TemplateScalar | TemplateScalar[]): void }): ReactElement {

@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { AutoComplete, Checkbox, Input, Select, Typography } from '@m3/ui';
+import { AutoComplete, Checkbox, Input, Select, BodyText } from '#ui';
 import { TemplateComparisonValue } from '../../components/TemplatePredicateInput';
 import { defaultSampleValue, type CapabilityVariable, type SampleEvent, type SampleValue } from './model';
 
@@ -55,7 +55,7 @@ export function SampleEventBar(props: SampleProps & {
       value: token, label: group ? `${group} · ${label}` : label, search: [group, label, token].filter(Boolean).join(' ')
     }));
     content = <div className="structured-sample-body">
-      <Typography.Text type="secondary">Try answers to see which questions and messages appear.</Typography.Text>
+      <BodyText type="secondary">Try answers to see which questions and messages appear.</BodyText>
       <div className="structured-sample-values">{[...questions].map(token => {
         const variable = byToken.get(token);
         return variable ? <SampleField key={token} {...props} variable={variable} question /> : null;

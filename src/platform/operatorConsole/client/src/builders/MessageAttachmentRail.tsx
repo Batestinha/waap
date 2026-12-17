@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Collapse, Dropdown, Input, InputNumber, Select, Space, Typography } from '@m3/ui';
+import {
+  Alert, Button, Checkbox, Collapse, Dropdown, Input, InputNumber, Select, Space, BodyText,
+  TextArea,
+} from '#ui';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { FavoriteStickerPicker } from '../pages/whatsapp/FavoriteStickerPicker';
 import {
@@ -147,8 +150,8 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
   const patch = (id: string, next: Partial<MessageSlotAttachment>) => setRows(current => current.map(row => row.id === id ? { ...row, ...next } : row));
 
   return <Space direction="vertical" className="full-width" size="small">
-    <Typography.Text strong>WhatsApp attachments</Typography.Text>
-    <Typography.Text type="secondary">Coupled files use this text as their caption. Stickers, voice notes, and video notes are sent before or after the text.</Typography.Text>
+    <BodyText strong>WhatsApp attachments</BodyText>
+    <BodyText type="secondary">Coupled files use this text as their caption. Stickers, voice notes, and video notes are sent before or after the text.</BodyText>
     <input ref={fileRef} type="file" hidden onChange={event => void addFiles([...(event.target.files ?? [])])} />
     {rows.map((row, index) => {
       const placements = messageSlotPlacements(row);
@@ -156,15 +159,15 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
       return <Space key={row.id} direction="vertical" className="full-width" size="small">
         {previews.length ? <div className="attachment-previews">{previews.map(item => <AttachmentPreview key={item.id} item={item} />)}</div> : null}
         <Space wrap>
-          <Typography.Text>{KINDS.find(item => item.kind === row.kind)?.label ?? row.kind}{row.filename ? `: ${row.filename}` : ''}</Typography.Text>
+          <BodyText>{KINDS.find(item => item.kind === row.kind)?.label ?? row.kind}{row.filename ? `: ${row.filename}` : ''}</BodyText>
           <Select<MessageSlotPlacement> aria-label="Placement" value={placements.includes(row.placement) ? row.placement : (placements[0] ?? 'after')}
             options={placements.map(value => ({ value, label: PLACEMENT_LABEL[value] }))}
             onChange={value => patch(row.id, { placement: value })} />
           <Button size="small" disabled={index === 0} onClick={() => setRows(current => move(current, index, -1))}>Up</Button>
           <Button size="small" disabled={index === rows.length - 1} onClick={() => setRows(current => move(current, index, 1))}>Down</Button>
-          <Button size="small" danger onClick={() => setRows(current => current.filter(item => item.id !== row.id))}>Remove</Button>
+          <Button size="small" destructive onClick={() => setRows(current => current.filter(item => item.id !== row.id))}>Remove</Button>
         </Space>
-        {row.kind === 'video-note' ? <Typography.Text type="secondary">Sent as a video message.</Typography.Text> : null}
+        {row.kind === 'video-note' ? <BodyText type="secondary">Sent as a video message.</BodyText> : null}
         {(row.kind === 'image' || row.kind === 'video' || row.kind === 'voice') ? <Checkbox checked={Boolean(row.viewOnce)} onChange={event => patch(row.id, { viewOnce: event.target.checked, placement: event.target.checked && row.kind === 'voice' ? 'after' : row.placement })}>View once</Checkbox> : null}
         {row.kind === 'sticker-pack' ? <Input aria-label="Sticker pack name" value={row.packName ?? ''} maxLength={128} onChange={event => patch(row.id, { packName: event.target.value })} /> : null}
         {row.kind === 'location' ? <Space wrap>
@@ -181,7 +184,7 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
         </Space> : null}
         {row.kind === 'poll' ? <Space direction="vertical" className="full-width">
           <Input aria-label="Poll question" placeholder="Question" value={row.pollQuestion ?? ''} onChange={event => patch(row.id, { pollQuestion: event.target.value })} />
-          <Input.TextArea aria-label="Poll options" placeholder="One option per line" value={(row.pollOptions ?? []).join('\n')} onChange={event => patch(row.id, { pollOptions: event.target.value.split('\n') })} />
+          <TextArea aria-label="Poll options" placeholder="One option per line" value={(row.pollOptions ?? []).join('\n')} onChange={event => patch(row.id, { pollOptions: event.target.value.split('\n') })} />
           <Checkbox checked={Boolean(row.pollMultiple)} onChange={event => patch(row.id, { pollMultiple: event.target.checked })}>Allow multiple answers</Checkbox>
         </Space> : null}
         {row.kind === 'event' ? <Space direction="vertical" className="full-width">
@@ -207,13 +210,13 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
       } finally { setBusy(false); }
     }} /> }]} /> : null}
     {error ? <Alert type="error" message={error} /> : null}
-    <Button type="primary" disabled={!dirty || busy} loading={busy} onClick={() => void save()}>{dirty ? 'Save attachments' : 'Attachments saved'}</Button>
+    <Button variant="primary" disabled={!dirty || busy} busy={busy} onClick={() => void save()}>{dirty ? 'Save attachments' : 'Attachments saved'}</Button>
   </Space>;
 }
 
 function AttachmentPreview(props: { item: AttachmentPreviewItem }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <Typography.Text type="secondary">Preview unavailable</Typography.Text>;
+  if (failed) return <BodyText type="secondary">Preview unavailable</BodyText>;
   if (props.item.kind === 'audio') return <audio className="attachment-audio" controls src={props.item.url} aria-label={props.item.label} onError={() => setFailed(true)} />;
   if (props.item.kind === 'video') return <video className="attachment-preview" muted playsInline preload="metadata" src={props.item.url} aria-label={props.item.label} onError={() => setFailed(true)} />;
   return <img className="attachment-preview" src={props.item.url} alt={props.item.label} onError={() => setFailed(true)} />;

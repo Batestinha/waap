@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { BookOpen, ChevronDown, MessageCircle, MessagesSquare, Smile, Sprout, Sticker } from 'lucide-react';
-import { Button } from '@m3/ui';
+import { BookOpen, MessageCircle, MessagesSquare, Smile, Sprout, Sticker } from "lucide-react";
+import { ChevronDown } from "#ui/icons";
+import { Button } from '#ui';
 import { assistantReplyStyleFields, configuredReplyStyle } from '../../../../nlAssistant/replyStyle';
 import { groupExpression, type GroupExpression } from '../../../../nlAssistant/personalityExpressions';
 import type { ConsolePersonalityPractice, ConsolePersonalityState } from '../../../types';

@@ -1,7 +1,7 @@
 import { ActionIcon } from '../components/ActionIcon';
 import type { WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Input, List, Select, Space, Tag, Typography } from '@m3/ui';
+import { Alert, Button, List, Select, Space, Tag, BodyText, ListRow, SearchField } from '#ui';
 import { ArrowLeft, ListFilter } from 'lucide-react';
 import type { TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
 import { isLocalizedText, savedText } from '../../../../../../packages/plugin-sdk/src/configuration';
@@ -82,10 +82,10 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
       rail={<div ref={pickerRef} tabIndex={-1} className="configured-messages-picker"><EntityRail title={profileReplies ? "Replies and notices" : `${visible.length} messages`}>
         <div className="message-directory">
           <div className="message-search-row">
-            <Input.Search aria-label={profileReplies ? "Search replies" : "Search messages"}
+            <SearchField aria-label={profileReplies ? "Search replies" : "Search messages"}
               placeholder={profileReplies ? "Search replies" : `Search ${entries.length} messages`} value={query} onChange={event => { revealResults(); setQuery(event.target.value); }} />
             <Button icon={<ListFilter size={18} />} title={filterLabel} aria-label={filterCount ? `${filterLabel} (${filterCount} active)` : filterLabel}
-              aria-expanded={filtersOpen} aria-controls={filterId} type={filterCount ? 'primary' : 'default'}
+              aria-expanded={filtersOpen} aria-controls={filterId} variant={filterCount ? 'primary' : 'default'}
               onClick={() => { revealResults(); setFiltersOpen(open => !open); }}>{filterCount || null}</Button>
           </div>
           <div id={filterId} hidden={!filtersOpen}>
@@ -96,18 +96,18 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
               {filterCount > 0 && <Button onClick={clearFilters}>Clear filters</Button>}
             </Space>
           </div>
-          {visible.length > 0 && (query || filterCount > 0) && <Typography.Text type="secondary" role="status">{visible.length} of {entries.length}</Typography.Text>}
-          {!visible.length && <div role="status">No matches. <Button type="link" onClick={() => { setQuery(''); clearFilters(); }}>Reset search and filters</Button></div>}
+          {visible.length > 0 && (query || filterCount > 0) && <BodyText type="secondary" role="status">{visible.length} of {entries.length}</BodyText>}
+          {!visible.length && <div role="status">No matches. <Button variant="link" onClick={() => { setQuery(''); clearFilters(); }}>Reset search and filters</Button></div>}
           <div className="configured-messages-list" role="region" aria-label="Available messages" tabIndex={0}>
-            {visible.length > 0 && <List dataSource={visible} renderItem={entry => <List.Item key={entry.id}>
-              <Button block type={selected?.id === entry.id ? 'primary' : 'text'} aria-pressed={selected?.id === entry.id}
+            {visible.length > 0 && <List dataSource={visible} renderItem={entry => <ListRow key={entry.id}>
+              <Button fullWidth variant={selected?.id === entry.id ? 'primary' : 'text'} aria-pressed={selected?.id === entry.id}
                 onClick={() => { setSelectedId(entry.id); setShowEditor(true); revealOnSmallScreen(editorRef.current); }}>
                 {profileReplies ? <span className="profile-reply-preview">
                   <strong>{entry.label}</strong>
                   <span>{entry.values[entry.defaultLocale] || 'Uses the default wording'}</span>
                 </span> : entry.label}
               </Button>
-            </List.Item>} />}
+            </ListRow>} />}
           </div>
         </div>
       </EntityRail></div>}
@@ -116,9 +116,9 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
           onClick={() => { setShowEditor(false); revealOnSmallScreen(pickerRef.current?.querySelector<HTMLButtonElement>('.configured-messages-list [aria-pressed="true"]') ?? pickerRef.current); }}>{profileReplies ? 'Back to replies' : 'Back to messages'}</Button></div>
         <EntityWorkspace title={selected?.label ?? (profileReplies ? 'Choose a reply' : 'Messages')}>
           <Space direction="vertical" className="full-width" size="middle">
-            {selected ? <Space wrap><Typography.Text strong>{languageName(selected.defaultLocale)} source</Typography.Text>
+            {selected ? <Space wrap><BodyText strong>{languageName(selected.defaultLocale)} source</BodyText>
               {automatic && !profileReplies ? <Tag color="blue">Automatic translation</Tag> : null}</Space>
-              : profileReplies ? <Typography.Text type="secondary">Open a reply to edit its wording and see its translations.</Typography.Text> : null}
+              : profileReplies ? <BodyText type="secondary">Open a reply to edit its wording and see its translations.</BodyText> : null}
             {selected ? <SavedTextEditor key={`${selected.id}:${selected.defaultLocale}`} {...props}
               automatic={automatic} entry={selected} locale={selected.defaultLocale} capabilities={capabilities} drafts={drafts.current} /> : null}
           </Space>
@@ -179,14 +179,14 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { automatic: boole
       templateActivation={props.capabilities.activation} maxLength={props.capabilities.maxLength} surface={props.capabilities.surface} integrationSets={props.capabilities.integrationSets} mentionSupport={Boolean(props.capabilities.mentions)} multiline onCommit={() => void save()} onChange={value => { props.drafts.set(`${entry.id}:${locale}`, value); setDraft(value); }}
       preview={draft.replace(/\{([A-Za-z0-9_]+)\}/gu, (match, token: string) => props.capabilities.variables.find(variable => variable.token === token)?.sampleValue ?? match)} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error} action={<Button onClick={() => { setError(''); void save(true, true); }}>Retry</Button>} />
-      : <Typography.Text type="secondary" role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
-    <Typography.Text type="secondary">{props.automatic
+      : <BodyText type="secondary" role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}</BodyText>}
+    <BodyText type="secondary">{props.automatic
       ? 'Translations update automatically about 30 seconds after editing.'
-      : 'Built-in messages use the recipient’s language. Your edits appear as written in every language.'}</Typography.Text>
+      : 'Built-in messages use the recipient’s language. Your edits appear as written in every language.'}</BodyText>
     <details className="message-metadata">
       <summary>Message details</summary>
       <Space wrap><Tag>{entry.topic}</Tag><Tag>{entry.destination}</Tag>
-        <Typography.Text type="secondary" copyable>{entry.id}</Typography.Text>
+        <BodyText type="secondary" copyable>{entry.id}</BodyText>
       </Space>
     </details>
     {(entry.catalogKey || entry.destination === 'Message') && stringValue(props.context.runtimeBindingId)
@@ -195,7 +195,7 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { automatic: boole
     {!entry.catalogKey ? <OriginalLanguageControl path={entry.path.slice(0, -1)} disabled={saving || dirty} /> : null}
     <TranslationPreview values={entry.values} source={entry.defaultLocale} communityLocale={props.communityLocale} />
     {props.automatic ? <Button icon={<ActionIcon name="refresh" />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button> : null}
-    {props.automatic && (saving || dirty) ? <Typography.Text type="secondary">These are the last translations. New ones follow about 30 seconds after you stop editing.</Typography.Text> : null}
+    {props.automatic && (saving || dirty) ? <BodyText type="secondary">These are the last translations. New ones follow about 30 seconds after you stop editing.</BodyText> : null}
   </Space>;
 }
 

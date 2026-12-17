@@ -1,8 +1,14 @@
+import {
+  useWatch, useForm, useFormInstance, Field, useFeedback, Alert, Button, Empty, Form, Input, InputNumber,
+  Modal, Popconfirm, Segmented, Select, Space, Switch, Table, BodyText, Heading, BodyParagraph, TextLink,
+  TextArea, SearchField, CheckboxGroup,
+} from "#ui";
+
 import { ActionIcon } from '../components/ActionIcon';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ItemDetails } from '../components/ItemDetails';
 import { CollectionPreview } from '../components/CollectionPreview';
-import { Alert, App, Button, Checkbox, Empty, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, SkinLabel, Space, Switch, Table, Typography } from '@m3/ui';
+
 import {
   consoleViewActionNotice,
   consoleViewActionUrl,
@@ -57,8 +63,8 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
     : null;
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
   return <ReadPanel.Provider value={setQuery}><section className="m-section view-panel" aria-label={props.control.descriptor.label}>
-    <div className="m-section-header"><div className="m-section-heading"><h3 className="m-section-title"><SkinLabel>{props.control.descriptor.label}</SkinLabel></h3></div>
-      <div className="m-section-actions"><Button size="small" type="text" aria-label="Refresh" title="Refresh" icon={<ActionIcon name="refresh" />} onClick={state.reload} /></div></div>
+    <div className="m-section-header"><div className="m-section-heading"><h3 className="m-section-title"><>{props.control.descriptor.label}</></h3></div>
+      <div className="m-section-actions"><Button size="small" variant="text" aria-label="Refresh" title="Refresh" icon={<ActionIcon name="refresh" />} onClick={state.reload} /></div></div>
     <AsyncBoundary state={state}>{(raw) => {
       const parsed = parseConsoleView(raw, Object.keys(endpoints));
       if (!parsed.ok) return <Alert type="error" showIcon message="This panel sent a view the console cannot show" description={parsed.reason} />;
@@ -87,7 +93,7 @@ function ConsoleViewBody(props: { builder: OperatorControlBuilderProps; view: Co
   const [actions, list] = blocks;
   const emptyList = blocks.length === 2 && actions?.type === 'actions' && list?.type === 'table' && !list.rows.length;
   return <Space direction="vertical" size="middle" className="full-width">
-    {title && title.trim().toLowerCase() !== props.builder.control.descriptor.label.trim().toLowerCase() && <Typography.Title level={5}>{title}</Typography.Title>}
+    {title && title.trim().toLowerCase() !== props.builder.control.descriptor.label.trim().toLowerCase() && <Heading level={5}>{title}</Heading>}
     {emptyList ? <Empty description={list.emptyText ?? 'Nothing here yet.'}><ViewBlock {...props} block={actions} /></Empty>
       : blocks.map((block, index) => <ViewBlock key={block.type === 'form' || block.type === 'structured-list' ? block.type + '-' + block.id : index} block={block} {...props} />)}
   </Space>;
@@ -96,9 +102,9 @@ function ConsoleViewBody(props: { builder: OperatorControlBuilderProps; view: Co
 function ViewBlock(props: { block: ConsoleViewBlock; builder: OperatorControlBuilderProps; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement | null {
   const { block } = props;
   switch (block.type) {
-    case 'link': return <Typography.Link href={block.href} target="_blank" rel="noopener noreferrer">{block.text}</Typography.Link>;
-    case 'heading': return <Typography.Title level={5} style={{ margin: 0 }}>{block.text}</Typography.Title>;
-    case 'text': { const type = textType(block.tone); return <Typography.Paragraph {...(type ? { type } : {})} style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{block.text}</Typography.Paragraph>; }
+    case 'link': return <TextLink href={block.href} target="_blank" rel="noopener noreferrer">{block.text}</TextLink>;
+    case 'heading': return <Heading level={5} style={{ margin: 0 }}>{block.text}</Heading>;
+    case 'text': { const type = textType(block.tone); return <BodyParagraph {...(type ? { type } : {})} style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{block.text}</BodyParagraph>; }
     case 'alert': return <Alert type={block.tone} showIcon message={block.title} {...(block.text ? { description: block.text } : {})} />;
     case 'stats': return <div className="view-stats">{block.items.map((item, index) =>
       <div key={index} className="view-stat" data-tone={item.tone ?? 'default'}>
@@ -177,7 +183,7 @@ function ViewTable(props: { block: PresentedTable; endpoints: Record<string, str
     typeof value === 'string' && value.trim() && value.length > 3 ? value : `${column.label} ${cellText(value)}`;
   return <div className="view-items-holder">
     {showSearch || canCompare ? <div className="view-items-tools">
-      {showSearch ? <Input.Search allowClear aria-label={directory?.search ?? 'Search results'} placeholder={directory?.search ?? 'Search'}
+      {showSearch ? <SearchField allowClear aria-label={directory?.search ?? 'Search results'} placeholder={directory?.search ?? 'Search'}
         value={search} onChange={event => setSearch(event.target.value)} /> : null}
       {canCompare ? <Segmented size="small" aria-label="Show as" value={compare ? 'compare' : 'list'} onChange={value => setCompare(value === 'compare')}
         options={[{ value: 'list', label: 'List' }, { value: 'compare', label: 'Compare' }]} /> : null}
@@ -217,12 +223,12 @@ function ViewTable(props: { block: PresentedTable; endpoints: Record<string, str
         </li>;
       })}</ul>}
     </CollectionPreview>}
-    {block.truncated ? <Typography.Text type="secondary">Only the first {block.rows.length} rows are shown.</Typography.Text> : null}
+    {block.truncated ? <BodyText type="secondary">Only the first {block.rows.length} rows are shown.</BodyText> : null}
   </div>;
 }
 
 function ViewForm(props: { block: Extract<ConsoleViewBlock, { type: 'form' }>; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
-  const [form] = Form.useForm();
+  const [form] = useForm();
   const initial = useMemo(() => Object.fromEntries(props.block.fields.map((field) => [field.key, field.value ?? (field.kind === 'switch' ? false : undefined)])), [props.block]);
   // Reloads after an unrelated action can return the same saved draft while the operator is typing.
   const source = JSON.stringify(initial);
@@ -231,18 +237,18 @@ function ViewForm(props: { block: Extract<ConsoleViewBlock, { type: 'form' }>; e
   return <Form form={form} layout="vertical" initialValues={initial}
     onFinish={(values: Record<string, unknown>) => void run(props.block.submit, values)}>
     {props.block.fields.map((field) => <ViewFormItem key={field.key} field={field} endpoints={props.endpoints} context={props.context} />)}
-    <Button htmlType="submit" type={props.block.submit.tone === 'primary' ? 'primary' : 'default'} danger={props.block.submit.tone === 'danger'}>{props.block.submit.label}</Button>
+    <Button type="submit" variant={props.block.submit.tone === 'primary' ? 'primary' : 'default'} destructive={props.block.submit.tone === 'danger'}>{props.block.submit.label}</Button>
   </Form>;
 }
 
 /** One form field; with `visibleWhen` it shows (and submits) only while the named field holds one of the values. */
 function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string, string>; context: Record<string, string> }): ReactElement | null {
   const { field } = props;
-  const form = Form.useFormInstance();
-  const watched: unknown = Form.useWatch(field.visibleWhen ? field.visibleWhen.field : '__unwatched__', form);
+  const form = useFormInstance();
+  const watched: unknown = useWatch(field.visibleWhen ? field.visibleWhen.field : '__unwatched__', form);
   if (field.visibleWhen && !field.visibleWhen.values.includes(String(watched ?? ''))) return null;
   // Keep schema-provided labels in flow so long instructions can wrap.
-  return <Form.Item className="view-form-field" layout="horizontal" name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
+  return <Field className="view-form-field" layout="horizontal" name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
     valuePropName={field.kind === 'switch' ? 'checked' : 'value'} rules={[
       ...(field.required ? [{ required: true, message: `${field.label} is required.` }] : []),
       ...(field.kind === 'time' ? [{ pattern: TIME_24H, message: `${field.label}: use 24-hour HH:MM, for example 09:30 or 21:00.` }] : []),
@@ -251,7 +257,7 @@ function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string
     {field.kind === 'workflow'
       ? <WorkflowFieldInput catalog={field.catalog ? props.endpoints[field.catalog] : undefined} routing={field.routing} context={props.context} />
       : field.lookup ? <ViewLookupSelect field={field} endpoints={props.endpoints} context={props.context} /> : fieldInput(field)}
-  </Form.Item>;
+  </Field>;
 }
 
 type LookupPage = { options: Array<{ value: string; label: string }>; next?: string | undefined };
@@ -259,8 +265,8 @@ type LookupPage = { options: Array<{ value: string; label: string }>; next?: str
 function ViewLookupSelect({ field, endpoints, context, value, onChange }: { field: ConsoleViewField; endpoints: Record<string, string>;
   context: Record<string, string>; value?: string; onChange?: (value: string | undefined) => void }): ReactElement {
   const lookup = field.lookup!;
-  const form = Form.useFormInstance();
-  const answers = Form.useWatch((values: Record<string, unknown>) => Object.fromEntries(
+  const form = useFormInstance();
+  const answers = useWatch((values: Record<string, unknown>) => Object.fromEntries(
     (lookup.dependsOn ?? []).flatMap(key => typeof values[key] === 'string' ? [[key, values[key]]] : [])), form);
   const dependency = JSON.stringify(answers ?? {});
   const previous = useRef(dependency);
@@ -314,7 +320,7 @@ function ViewLookupSelect({ field, endpoints, context, value, onChange }: { fiel
     disabled={waitingForParent} loading={busy} options={options} onChange={next => onChange?.(next ?? undefined)}
     onOpenChange={setOpen} onSearch={next => { setSearch(next); setCursor(undefined); }}
     notFoundContent={error || (busy ? 'Loading…' : 'No choices')}
-    popupRender={menu => <>{menu}{more && !error ? <Button type="link" loading={busy}
+    popupRender={menu => <>{menu}{more && !error ? <Button variant="link" busy={busy}
       onMouseDown={event => event.preventDefault()} onClick={() => setCursor(more)}>Load more</Button> : null}</>} />;
 }
 
@@ -336,10 +342,10 @@ function ViewActionButton(props: { titleText?: string | undefined; action: Conso
   const [busy, setBusy] = useState(false);
   const go = async () => { setBusy(true); try { await run(props.action); } finally { setBusy(false); } };
   if (props.action.fields?.length) return <ViewActionDialog {...props} fields={props.action.fields} />;
-  const button = <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} loading={busy}
+  const button = <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} busy={busy}
     className={props.titleText ? 'view-directory-title' : undefined}
-    type={props.titleText ? 'text' : props.action.tone === 'primary' ? 'primary' : 'default'}
-    danger={props.action.tone === 'danger'} onClick={props.action.confirm ? undefined : () => void go()}>
+    variant={props.titleText ? 'text' : props.action.tone === 'primary' ? 'primary' : 'default'}
+    destructive={props.action.tone === 'danger'} onClick={props.action.confirm ? undefined : () => void go()}>
     {props.titleText ?? props.action.label}
   </Button>;
   return props.action.confirm
@@ -351,7 +357,7 @@ function ViewActionButton(props: { titleText?: string | undefined; action: Conso
 function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleViewField[]; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined; disabled?: boolean | undefined }): ReactElement {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [form] = Form.useForm();
+  const [form] = useForm();
   const run = useViewAction(props);
   const { action } = props;
   const danger = action.tone === 'danger';
@@ -361,10 +367,10 @@ function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleVie
     try { if (await run(action, values)) setOpen(false); } finally { setBusy(false); }
   };
   return <>
-    <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} type={action.tone === 'primary' ? 'primary' : 'default'} danger={danger} onClick={() => setOpen(true)}>{action.label}</Button>
-    <Modal open={open} title={action.confirm?.title ?? action.label} okText={action.label} okButtonProps={{ danger, loading: busy }} cancelButtonProps={{ disabled: busy }}
+    <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} variant={action.tone === 'primary' ? 'primary' : 'default'} destructive={danger} onClick={() => setOpen(true)}>{action.label}</Button>
+    <Modal open={open} title={action.confirm?.title ?? action.label} okText={action.label} okButtonProps={{ destructive: danger, busy }} cancelButtonProps={{ disabled: busy }}
       destroyOnHidden onCancel={() => setOpen(false)} onOk={() => form.submit()}>
-      {action.confirm?.text ? <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{action.confirm.text}</Typography.Paragraph> : null}
+      {action.confirm?.text ? <BodyParagraph style={{ whiteSpace: 'pre-wrap' }}>{action.confirm.text}</BodyParagraph> : null}
       <Form form={form} layout="vertical" preserve={false} initialValues={initial} onFinish={(values: Record<string, unknown>) => void submit(values)}>
         {props.fields.map((field) => <ViewFormItem key={field.key} field={field} endpoints={props.endpoints} context={props.context} />)}
       </Form>
@@ -389,7 +395,7 @@ function panelParams(values: Record<string, unknown>) {
 }
 
 function useViewAction(props: { endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }) {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const readPanel = useContext(ReadPanel);
   /** True when the action ran; failures are shown, not thrown. */
   return async (action: ConsoleViewAction, values: Record<string, unknown> = {}): Promise<boolean> => {
@@ -418,12 +424,12 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
 
 function fieldInput(field: ConsoleViewField): ReactElement {
   switch (field.kind) {
-    case 'textarea': return <Input.TextArea autoSize={{ minRows: 3, maxRows: 12 }} aria-label={field.label} />;
+    case 'textarea': return <TextArea autoSize={{ minRows: 3, maxRows: 12 }} aria-label={field.label} />;
     case 'number': return <InputNumber aria-label={field.label} className="full-width" />;
     case 'switch': return <Switch aria-label={field.label} />;
     case 'select': return <Select aria-label={field.label} options={field.options ?? []} />;
     // A short fixed list (weekdays, for example) reads best as checkboxes.
-    case 'multiselect': return <Checkbox.Group aria-label={field.label} options={field.options ?? []} />;
+    case 'multiselect': return <CheckboxGroup aria-label={field.label} options={field.options ?? []} />;
     case 'time': return <Input type="time" step={60} aria-label={field.label} style={{ maxWidth: 140 }} />;
     // A plain calendar date as text (YYYY-MM-DD), as the plugin stores it; the browser offers its date picker.
     case 'date': return <Input type="date" aria-label={field.label} style={{ maxWidth: 200 }} />;
@@ -446,5 +452,4 @@ function textType(tone: ConsoleViewTone | undefined): 'secondary' | 'success' | 
   if (tone === 'error') return 'danger';
   return undefined;
 }
-
 

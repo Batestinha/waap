@@ -1,6 +1,8 @@
+import { useFeedback } from "#ui";
 import { useState } from 'react';
-import { App, Button, SkinLabel } from '@m3/ui';
-import { Check, GripVertical, ListOrdered } from 'lucide-react';
+import { Button } from '#ui';
+import { GripVertical, ListOrdered } from "lucide-react";
+import { Check } from "#ui/icons";
 import { Link } from 'react-router-dom';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
@@ -39,7 +41,7 @@ export function WorkspaceMenu(props: {
   onNavigate: () => void;
   onOrderChange?: ((order: readonly string[]) => void) | undefined;
 }) {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [saved, setSaved] = useState(() => readWorkspaceOrder(props.storageKey));
   // USER 12-14 review: reordering is an occasional task, so the drag handles show only in an explicit edit mode.
   const [editing, setEditing] = useState(false);
@@ -68,7 +70,7 @@ export function WorkspaceMenu(props: {
         </ul>
       </SortableContext>
     </DndContext>
-    {props.collapsed ? null : <Button type="text" size="small" className="workspace-edit-order" aria-pressed={editing}
+    {props.collapsed ? null : <Button variant="text" size="small" className="workspace-edit-order" aria-pressed={editing}
       icon={editing ? <Check size={16} /> : <ListOrdered size={16} />} onClick={() => setEditing(value => !value)}>
       {editing ? 'Done' : 'Edit order'}</Button>}
   </nav>;
@@ -91,9 +93,9 @@ function WorkspaceRow({ group, collapsed, editing, selected, href, onNavigate }:
         if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onNavigate();
       }}>
       <span className="workspace-nav-icon" aria-hidden="true">{navIcon(group.icon)}</span>
-      {!collapsed && <span><SkinLabel>{group.label}</SkinLabel></span>}
+      {!collapsed && <span><>{group.label}</></span>}
     </Link>
-    {editing ? <Button ref={setActivatorNodeRef} type="text" className="workspace-drag-handle" icon={<GripVertical size={17} />}
+    {editing ? <Button ref={setActivatorNodeRef} variant="text" className="workspace-drag-handle" icon={<GripVertical size={17} />}
       {...attributes} {...listeners}
       onKeyDown={event => {
         // The modal drawer consumes arrow keys before the document-level keyboard drag sensor gets them.

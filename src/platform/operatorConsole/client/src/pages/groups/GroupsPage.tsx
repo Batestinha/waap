@@ -1,3 +1,8 @@
+import {
+  useForm, Field, useFeedback, Alert, Avatar, Badge, Button, Collapse, Drawer, Empty, Form, Input, Popconfirm,
+  Segmented, Select, Space, Switch, QRCode, Tooltip, BodyText, Heading, TextArea, SearchField,
+} from "#ui";
+
 import { ChatPanelsContext, MemberPanels } from '../whatsapp/ChatPanels';
 import { failedOperationSteps, nativeControlOperationProgress, OperationResultSummary } from './NativeOperationResult';
 import { NativeOperationStatus } from './NativeOperationStatus';
@@ -8,9 +13,10 @@ import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsA
 import { CollectionPreview } from '../../components/CollectionPreview';
 import type { ReactElement, ReactNode } from 'react';
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Avatar, Badge, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tooltip, Typography } from '@m3/ui';
+
 import { DangerRow, EntityRow, sentenceCase } from '../../components/modern';
-import { Bell, GitBranch, Link2, MessageSquare, Pencil, Play, Plus, Settings, Shield, ShieldAlert, Trash2, Users } from 'lucide-react';
+import { Bell, GitBranch, Link2, MessageSquare, Play, Shield, ShieldAlert, Users } from "lucide-react";
+import { Pencil, Plus, Settings, Trash2 } from "#ui/icons";
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceView } from '../../components/ResourceView';
@@ -171,7 +177,7 @@ function NativeControlsPanel(props: {
   onRetry?: (() => void) | undefined;
   onOperationStarted?: ((result: unknown) => void) | undefined;
   defaults?: Record<string, unknown> | undefined;
-  modal: ReturnType<typeof App.useApp>['modal'];
+  modal: ReturnType<typeof useFeedback>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const included = new Set(props.sections ?? []);
@@ -231,7 +237,7 @@ function NativeControlField(props: {
   onRetry?: (() => void) | undefined;
   onOperationStarted?: ((result: unknown) => void) | undefined;
   live?: LiveDetail | LiveDetail[] | null | undefined;
-  modal: ReturnType<typeof App.useApp>['modal'];
+  modal: ReturnType<typeof useFeedback>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const { descriptor, availability } = props.control;
@@ -284,7 +290,7 @@ function NativeControlField(props: {
         title: `${descriptor.label}?`,
         content: descriptor.description,
         okText: actionLike ? descriptor.label : 'Confirm',
-        okButtonProps: { danger: true },
+        okButtonProps: { destructive: true },
         onOk: runAndRemember
       });
       return;
@@ -295,10 +301,10 @@ function NativeControlField(props: {
   return (
     <div className="whatsapp-info-editor">
       <Space direction="vertical" size="small" className="full-width">
-        <Typography.Text type="secondary">{descriptor.description}</Typography.Text>
-        {displayOnly ? <Typography.Text>{draft === 'hidden' ? 'Hidden' : draft === 'visible' ? 'Visible' : 'Unknown'}</Typography.Text> : null}
+        <BodyText type="secondary">{descriptor.description}</BodyText>
+        {displayOnly ? <BodyText>{draft === 'hidden' ? 'Hidden' : draft === 'visible' ? 'Visible' : 'Unknown'}</BodyText> : null}
         {!availability.enabled && !displayOnly ? <Space wrap>
-          <Typography.Text type="secondary">{availability.reason ?? 'Unavailable for this target.'}</Typography.Text>
+          <BodyText type="secondary">{availability.reason ?? 'Unavailable for this target.'}</BodyText>
           {props.onRetry && parentRoleUnavailable
             ? <Button size="small" onClick={props.onRetry}>Retry</Button> : null}
         </Space> : null}
@@ -335,15 +341,15 @@ function NativeControlField(props: {
             (descriptor.currentValuePaths?.length ? draft === undefined : false) ||
             (selectMessage && !recordValue(draft)?.messageId) || (selectGroup && !recordValue(draft)?.childChatId) ||
             (descriptor.mutationKind === 'image' && !(recordValue(draft)?.photo || recordValue(draft)?.remove))}
-          loading={submitting}
-          danger={descriptor.dangerous}
+          busy={submitting}
+          destructive={descriptor.dangerous}
           icon={descriptor.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />}
           onClick={() => void commit()}
         >
           {actionLike || selectGroup ? descriptor.label : 'Save'}
         </Button> : null}
         {inviteUrl ? <Space direction="vertical">
-          <Typography.Text copyable>{inviteUrl}</Typography.Text>
+          <BodyText copyable>{inviteUrl}</BodyText>
           <QRCode value={inviteUrl} size={160} bgColor="#ffffff" color="#182928" />
           <Space wrap>
             <Button href={inviteUrl} target="_blank" rel="noopener noreferrer">Open invite</Button>
@@ -471,10 +477,10 @@ export function GroupDetailWorkspace(props: {
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
-  modal: ReturnType<typeof App.useApp>['modal'];
+  modal: ReturnType<typeof useFeedback>['modal'];
   onChanged: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [live, setLive] = useState<LiveDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const group = props.selected?.group;
@@ -611,7 +617,7 @@ function EmbeddedGroupSettings(props: {
   extraPages?: WhatsAppInfoPage[] | undefined;
   runtimeBindingId?: string | undefined;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
-  modal: ReturnType<typeof App.useApp>['modal'];
+  modal: ReturnType<typeof useFeedback>['modal'];
 }): ReactElement {
   const { group, live } = props;
   const [submittedOperation, setSubmittedOperation] = useState<unknown>();
@@ -645,7 +651,7 @@ function EmbeddedGroupSettings(props: {
       content: <NativeControlsPanel {...controlProps} sections={IDENTITY_SECTIONS} /> },
     { id: 'members', title: 'Members', icon: Users,
       detail: count ? `${count}${admins ? ` · ${admins} ${admins === 1 ? 'admin' : 'admins'}` : ''}` : undefined,
-      toolbar: participants?.length ? <Input.Search allowClear aria-label="Search members" placeholder="Search members"
+      toolbar: participants?.length ? <SearchField allowClear aria-label="Search members" placeholder="Search members"
         value={memberQuery} onChange={event => {
           setMemberQuery(event.target.value);
           event.currentTarget.closest('.conversation-settings')?.scrollTo({ top: 0 });
@@ -655,7 +661,7 @@ function EmbeddedGroupSettings(props: {
       detail: live?.linkedGroups?.length,
       content: <Space direction="vertical" className="full-width">
         {props.groupDirectory?.(live?.linkedGroups)}
-        {props.createChild && canCreate ? <Button type="primary" icon={<Plus size={16} />} onClick={props.createChild}>Create group</Button> : null}
+        {props.createChild && canCreate ? <Button variant="primary" icon={<Plus size={16} />} onClick={props.createChild}>Create group</Button> : null}
         <Collapse ghost items={[{ key: 'add', label: 'Attach an existing group', children: <>
           <NativeControlsPanel {...controlProps} ids={['community.groups.attachExisting']} />
         </> }]} />
@@ -663,8 +669,8 @@ function EmbeddedGroupSettings(props: {
     { id: 'permissions', title: 'Permissions', icon: Shield,
       detail: parentRoleMissing ? 'Community permissions unavailable' : undefined,
       content: <Space direction="vertical" className="full-width">
-        {parentRoleMissing ? <Space wrap><Typography.Text type="secondary">Could not read your role in the community.</Typography.Text>
-          <Button size="small" loading={props.loading} onClick={retry}>Retry</Button></Space> : null}
+        {parentRoleMissing ? <Space wrap><BodyText type="secondary">Could not read your role in the community.</BodyText>
+          <Button size="small" busy={props.loading} onClick={retry}>Retry</Button></Space> : null}
         <NativeControlsPanel {...controlProps} sections={PERMISSION_SECTIONS} />
       </Space> },
     { id: 'invite', title: 'Invite link', icon: Link2,
@@ -689,11 +695,11 @@ function EmbeddedGroupSettings(props: {
         : failedReads > 1 ? `Retry ${failedReads - 1} failed` : 'Could not load WhatsApp settings'}
       description={<>{!props.loading && groupReadFailure(live.liveError)}
         {participants && ' Showing the last verified details.'}</>}
-      action={<Button loading={props.loading} onClick={retry}>{props.loading ? 'Retrying…' : 'Retry'}</Button>} /> : null}
+      action={<Button busy={props.loading} onClick={retry}>{props.loading ? 'Retrying…' : 'Retry'}</Button>} /> : null}
     technical={<Space direction="vertical" className="full-width">
-      <Typography.Text copyable>{group.chatId}</Typography.Text>
-      {live?.liveError ? <Typography.Text>{live.liveError}</Typography.Text> : null}
-      {live?.liveWarnings?.map(warning => <Typography.Text key={warning}>{warning}</Typography.Text>)}
+      <BodyText copyable>{group.chatId}</BodyText>
+      {live?.liveError ? <BodyText>{live.liveError}</BodyText> : null}
+      {live?.liveWarnings?.map(warning => <BodyText key={warning}>{warning}</BodyText>)}
       <ResourceView value={live?.metadata ?? {}} />
     </Space>}
     footer={<Space direction="vertical" className="full-width">
@@ -714,7 +720,7 @@ function MembersTab(props: {
   live: LiveDetail | null;
   loading: boolean;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
-  modal: ReturnType<typeof App.useApp>['modal'];
+  modal: ReturnType<typeof useFeedback>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const host = useContext(ChatPanelsContext);
@@ -750,7 +756,7 @@ function MembersTab(props: {
             );
           })}</div>}
         </CollectionPreview>
-      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.loading ? 'Loading members…' : needle ? 'No matching members' : 'WhatsApp did not send the member list'} />}
+      ) : <Empty compact description={props.loading ? 'Loading members…' : needle ? 'No matching members' : 'WhatsApp did not send the member list'} />}
       {props.runtimeBindingId && props.live?.capabilities?.botIsMember === true && !props.group.communityMetadata?.isCommunity ? (
         <GroupMembershipActivity requestsLinked={requestsLinked} runtimeBindingId={props.runtimeBindingId} chatId={props.group.chatId}
           canApprove={props.live.capabilities.canApproveMembers === true}
@@ -779,7 +785,7 @@ function DangerTab(props: {
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
-  modal: ReturnType<typeof App.useApp>['modal'];
+  modal: ReturnType<typeof useFeedback>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const confirm = (title: string, content: string, work: () => Promise<unknown>, success: string) => {
@@ -787,7 +793,7 @@ function DangerTab(props: {
       title,
       content,
       okText: title,
-      okButtonProps: { danger: true },
+      okButtonProps: { destructive: true },
       onOk: () => props.run(work, success)
     });
   };
@@ -798,8 +804,8 @@ function DangerTab(props: {
   if (!canLeave && !hasLifecycleAction) return <></>;
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Typography.Title level={5}>Danger Zone</Typography.Title>
-      {canLeave ? <DangerRow title="Exit group" description="The bot's WhatsApp account leaves the group." action={<Button danger disabled={Boolean(props.operationPending)} icon={<Trash2 size={15} />} onClick={() => confirm(
+      <Heading level={5}>Danger Zone</Heading>
+      {canLeave ? <DangerRow title="Exit group" description="The bot's WhatsApp account leaves the group." action={<Button destructive disabled={Boolean(props.operationPending)} icon={<Trash2 size={15} />} onClick={() => confirm(
         'Exit group',
         'The bot\'s WhatsApp account leaves this group. You can add it back from WhatsApp.',
         () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/leave`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),
@@ -832,8 +838,8 @@ export function CreateGroupDrawer(props: {
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
-  const [form] = Form.useForm();
+  const { message } = useFeedback();
+  const [form] = useForm();
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (props.open) {
@@ -858,13 +864,13 @@ export function CreateGroupDrawer(props: {
           }
         }}
       >
-        <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
-        <Form.Item name="participantWids" label="Initial members"><StringListInput tokenSeparators={[',', ' ']} placeholder="Known contact, number, or WID" /></Form.Item>
-        <Form.Item name="scopeId" label="Bot Profile (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
-        <Form.Item name="autoSendInviteV4" label="Send private invite when direct add is blocked" valuePropName="checked" initialValue><Switch /></Form.Item>
-        <Form.Item name="fixture" label="Test group (fixture)" valuePropName="checked" initialValue={false}
-          extra="Marks it as a test group for every bot: the crew's Chats page lists it under Fixtures."><Switch /></Form.Item>
-        <Button type="primary" htmlType="submit" loading={saving}>Create group</Button>
+        <Field name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Field>
+        <Field name="participantWids" label="Initial members"><StringListInput tokenSeparators={[',', ' ']} placeholder="Known contact, number, or WID" /></Field>
+        <Field name="scopeId" label="Bot Profile (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Field>
+        <Field name="autoSendInviteV4" label="Send private invite when direct add is blocked" valuePropName="checked" initialValue><Switch /></Field>
+        <Field name="fixture" label="Test group (fixture)" valuePropName="checked" initialValue={false}
+          extra="Marks it as a test group for every bot: the crew's Chats page lists it under Fixtures."><Switch /></Field>
+        <Button variant="primary" type="submit" busy={saving}>Create group</Button>
       </Form>
     </Drawer>
   );
@@ -878,8 +884,8 @@ export function CreateCommunityChildGroupDrawer(props: {
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
-  const [form] = Form.useForm();
+  const { message } = useFeedback();
+  const [form] = useForm();
   const [saving, setSaving] = useState(false);
   const [loadingMembers, setLoadingMembers] = useState(false);
   const [parentLive, setParentLive] = useState<LiveDetail | null>(null);
@@ -935,13 +941,13 @@ export function CreateCommunityChildGroupDrawer(props: {
         }}
       >
         <p className="operator-form-context">In <strong>{props.parentCommunity?.displayName || props.parentCommunity?.chatId || 'an unavailable community'}</strong>
-          {props.parentCommunity?.displayName ? <Typography.Text type="secondary" copyable={{ text: props.parentCommunity.chatId }}> · {props.parentCommunity.chatId}</Typography.Text> : null}</p>
+          {props.parentCommunity?.displayName ? <BodyText type="secondary" copyable={{ text: props.parentCommunity.chatId }}> · {props.parentCommunity.chatId}</BodyText> : null}</p>
         {memberLoadError ? <Alert type="error" showIcon message="Could not load community members" description={memberLoadError} /> : null}
-        <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
-        <Form.Item name="visibility" label="Who can find this group" initialValue="visible">
+        <Field name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Field>
+        <Field name="visibility" label="Who can find this group" initialValue="visible">
           <Select options={[{ value: 'visible', label: 'Community members' }, { value: 'hidden', label: 'Group members only' }]} />
-        </Form.Item>
-        <Form.Item
+        </Field>
+        <Field
           name="creatorParticipantIdentityId"
           label="Creator"
           extra="This is the sole requested human during standalone creation. Provisioning pauses until WhatsApp confirms that they are actually present."
@@ -955,8 +961,8 @@ export function CreateCommunityChildGroupDrawer(props: {
             placeholder="Choose a community member"
             options={creatorOptions}
           />
-        </Form.Item>
-        <Form.Item
+        </Field>
+        <Field
           name="participantWids"
           label="Post-link attendees"
           extra="These members are added or privately invited after the child group is linked. Individual failures do not fail child-group creation."
@@ -967,9 +973,9 @@ export function CreateCommunityChildGroupDrawer(props: {
             options={attendeeOptions}
             loading={loadingMembers}
           />
-        </Form.Item>
-        <Form.Item name="scopeId" label="Bot Profile (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
-        <Button type="primary" htmlType="submit" loading={saving} disabled={!creatorOptions.length || Boolean(memberLoadError)}>Create child group</Button>
+        </Field>
+        <Field name="scopeId" label="Bot Profile (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Field>
+        <Button variant="primary" type="submit" busy={saving} disabled={!creatorOptions.length || Boolean(memberLoadError)}>Create child group</Button>
       </Form>
     </Drawer>
   );
@@ -1022,8 +1028,8 @@ export function CreateCommunityDrawer(props: {
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
-  const [form] = Form.useForm();
+  const { message } = useFeedback();
+  const [form] = useForm();
   const [saving, setSaving] = useState(false);
   return (
     <Drawer title="Create Community" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
@@ -1045,11 +1051,11 @@ export function CreateCommunityDrawer(props: {
           }
         }}
       >
-        <Form.Item name="title" label="Community name" rules={[{ required: true, message: 'Community name is required.' }]}><Input /></Form.Item>
-        <Form.Item name="description" label="Description"><Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} /></Form.Item>
-        <Form.Item name="fixture" label="Test community (fixture)" valuePropName="checked" initialValue={false}
-          extra="Marks it as a test community for every bot; its groups follow it."><Switch /></Form.Item>
-        <Button type="primary" htmlType="submit" loading={saving}>Create community</Button>
+        <Field name="title" label="Community name" rules={[{ required: true, message: 'Community name is required.' }]}><Input /></Field>
+        <Field name="description" label="Description"><TextArea autoSize={{ minRows: 3, maxRows: 6 }} /></Field>
+        <Field name="fixture" label="Test community (fixture)" valuePropName="checked" initialValue={false}
+          extra="Marks it as a test community for every bot; its groups follow it."><Switch /></Field>
+        <Button variant="primary" type="submit" busy={saving}>Create community</Button>
       </Form>
     </Drawer>
   );

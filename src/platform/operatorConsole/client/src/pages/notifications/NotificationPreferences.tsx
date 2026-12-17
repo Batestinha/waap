@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, List, Space, Spin, Switch, Typography } from '@m3/ui';
+import { Alert, List, Space, Spin, Switch, BodyParagraph, ListRowContent, ListRow } from '#ui';
 import { api, errorMessage } from '../../api/client';
 import { notificationsChanged } from '../../api/notificationEvents';
 import type { NotificationPreferencesResponse } from '../../types';
@@ -24,11 +24,11 @@ export function NotificationPreferences(props: { apiPath: string }): ReactElemen
     finally { setSaving(''); }
   };
   return <Space direction="vertical" size="middle" className="full-width">
-    <Typography.Paragraph type="secondary">Choose which activity needs your attention. Changes apply across this console. Enabling a category does not replay old activity.</Typography.Paragraph>
+    <BodyParagraph type="secondary">Choose which activity needs your attention. Changes apply across this console. Enabling a category does not replay old activity.</BodyParagraph>
     {error ? <Alert type="error" showIcon message={error} /> : null}
     {!data && !error ? <Spin /> : null}
-    {data ? <List dataSource={data.categories} renderItem={(category) => <List.Item extra={
+    {data ? <List dataSource={data.categories} renderItem={(category) => <ListRow extra={
       <Switch aria-label={category.label} checked={category.enabled} disabled={Boolean(saving)} loading={saving === category.id} onChange={(checked) => void save(category.id, checked)} />
-    }><List.Item.Meta title={category.label} description={category.description} /></List.Item>} /> : null}
+    }><ListRowContent title={category.label} description={category.description} /></ListRow>} /> : null}
   </Space>;
 }

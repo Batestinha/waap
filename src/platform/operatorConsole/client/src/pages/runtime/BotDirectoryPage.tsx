@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Input, Popconfirm, Select, Space, Switch } from '@m3/ui';
+import { Alert, Button, Input, Popconfirm, Select, Space, Switch } from '#ui';
 import { Link } from 'react-router-dom';
 import { Play, Square } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';

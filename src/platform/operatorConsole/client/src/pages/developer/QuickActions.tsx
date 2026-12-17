@@ -1,12 +1,13 @@
+import { useFeedback } from "#ui";
 import type { ReactElement } from 'react';
-import { App, Button, Popconfirm } from '@m3/ui';
+import { Button, Popconfirm } from '#ui';
 import { PageActions } from '../../components/PageActions';
 import { Play } from 'lucide-react';
 import type { OperatorConsoleActionDescriptor } from '../../types';
 import { errorMessage, runOperatorAction } from '../../api/client';
 
 export function QuickActions(props: { actions: OperatorConsoleActionDescriptor[] }): ReactElement | null {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const quickActions = props.actions.filter((action) => action.status === 'implemented' && !action.dangerous && action.mutation !== 'durable').slice(0, 4);
   if (!quickActions.length) {
     return null;
@@ -29,13 +30,13 @@ export function DangerousActionButton(props: {
   body?: Record<string, unknown>;
   onDone?: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   return (
     <Popconfirm
       title={props.action.title}
       description={props.action.confirmation?.phrase ? `Confirm ${props.action.confirmation.phrase}.` : props.action.description}
       okText="Run"
-      okButtonProps={{ danger: Boolean(props.action.dangerous) }}
+      okButtonProps={{ destructive: Boolean(props.action.dangerous) }}
       onConfirm={async () => {
         try {
           await runOperatorAction(props.action.id, props.action.dangerous ? { ...(props.body ?? {}), confirm: true } : props.body);
@@ -46,7 +47,7 @@ export function DangerousActionButton(props: {
         }
       }}
     >
-      <Button danger={Boolean(props.action.dangerous)} icon={<Play size={15} />}>{props.action.title}</Button>
+      <Button destructive={Boolean(props.action.dangerous)} icon={<Play size={15} />}>{props.action.title}</Button>
     </Popconfirm>
   );
 }

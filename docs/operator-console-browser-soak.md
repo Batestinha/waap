@@ -77,7 +77,7 @@ The runner verifies:
 - desktop sidebar and mobile drawer shell behavior
 - every declared page renders non-empty content without error/404 markers
 - bounded viewport scrolling for the desktop navigation sidebar, mobile navigation drawer, workbench rails, log/output blocks, and long picker lists when those regions are rendered
-- visible tabs, drawers, modals, text inputs, textareas, numeric fields, Ant Design selectors, native selectors, checkboxes, switches, radios, form submit buttons, action-runner selections, and in-page buttons
+- visible tabs, drawers, modals, text inputs, textareas, numeric fields, Adwaita selectors, native selectors, checkboxes, switches, radios, form submit buttons, action-runner selections, and in-page buttons
 - deeper visible-option coverage with `OPERATOR_CONSOLE_SOAK_UI_DEPTH=deep`, including multiple select options and a residual pass for buttons initially skipped by open transient surfaces
 - upload inputs when the rendered frontend exposes them; pages without upload inputs are recorded as skipped upload coverage
 - frontend mutation paths without changing backend state, by responding to browser `POST`, `PUT`, `PATCH`, and `DELETE` requests under `/api/` with a soak stub response

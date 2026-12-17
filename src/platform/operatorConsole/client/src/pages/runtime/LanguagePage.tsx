@@ -1,6 +1,10 @@
+import { useWatch } from "#ui";
+import { useForm } from "#ui";
+import { Field } from "#ui";
 import { useState, type ReactElement } from 'react';
-import { Alert, Button, Checkbox, Drawer, Form, Input, Modal, Select, SkinLabel, Space, Switch, WorkspaceCollection } from '@m3/ui';
-import { FileCog, PackageCheck, Plus, Trash2 } from 'lucide-react';
+import { Alert, Button, Checkbox, Drawer, Form, Input, Modal, Select, Space, Switch, WorkspaceCollection } from '#ui';
+import { FileCog, PackageCheck } from "lucide-react";
+import { Plus, Trash2 } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -72,7 +76,7 @@ function LanguageResult(props: { result: unknown; onClose: () => void }): ReactE
       {missing || stale ? <Alert type="warning" showIcon message="Translations need attention"
         description={[missing ? `${missing} missing` : null, stale ? `${stale} outdated` : null].filter(Boolean).join(' · ')} />
         : <Alert type="success" showIcon message="No missing or outdated translations found" />}
-      <details className="language-pack-options"><summary><SkinLabel>Check details</SkinLabel></summary>
+      <details className="language-pack-options"><summary><>Check details</></summary>
         <ResourceView value={props.result} />
       </details>
     </> : <ResourceView value={props.result} />}
@@ -161,7 +165,7 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
                 { label: 'Version', value: stringValue(pack.version) },
                 { label: 'Applies to', value: stringValue(pack.scopeKind, 'GLOBAL') === 'GLOBAL' ? 'Whole account' : 'Bot Profile ' + stringValue(pack.scopeId) }
               ]} />
-              <Button size="small" danger icon={<Trash2 size={14} />} onClick={() => void run('language.uninstall', pack, 'Language pack deleted.')}><SkinLabel>Delete pack</SkinLabel></Button>
+              <Button size="small" destructive icon={<Trash2 size={14} />} onClick={() => void run('language.uninstall', pack, 'Language pack deleted.')}><>Delete pack</></Button>
             {revisions.length > 0 && <section><h3>Translation revisions</h3>
               {revisions.map(revision => <div key={stringValue(revision.id)}>
                 <strong>{stringValue(revision.state)}</strong> · {asArray(revision.changedKeysJson).length} changed keys
@@ -210,11 +214,11 @@ function SourcePacksSection(props: { installed?: boolean; data: JsonRecord; runA
           return <ItemDetails key={stringValue(pack.sourcePath, stringValue(pack.packId))} title={title} label="Pack options"
             details={<div className="language-pack-options">
               <Space wrap>
-                {valid && installed ? <Button size="small" onClick={() => void install()}><SkinLabel>Install again</SkinLabel></Button> : null}
+                {valid && installed ? <Button size="small" onClick={() => void install()}><>Install again</></Button> : null}
                 {valid && locale ? <Button size="small" onClick={() => void props.runAction({
                   actionId: 'language.generate', body: { locale, outDir: stringValue(pack.relativePath), check: true, translate: false, install: false, scope: GLOBAL_SCOPE },
                   refreshOnSuccess: false, successMessage: 'Coverage checked.'
-                })}><SkinLabel>Check coverage</SkinLabel></Button> : null}
+                })}><>Check coverage</></Button> : null}
               </Space>
               <TechnicalDetails items={[
                 { label: 'Locale', value: locale },
@@ -227,7 +231,7 @@ function SourcePacksSection(props: { installed?: boolean; data: JsonRecord; runA
               title={title}
               subtitle={!valid ? stringValue(pack.error, 'This pack could not be read.') : installed ? 'Already installed' : undefined}
               tone={valid ? undefined : 'critical'}
-              trailing={valid && !installed ? <Button size="small" onClick={() => void install()}><SkinLabel>Install</SkinLabel></Button> : undefined} />
+              trailing={valid && !installed ? <Button size="small" onClick={() => void install()}><>Install</></Button> : undefined} />
           </ItemDetails>;
         })}
       </WorkspaceCollection> : <EmptyState compact icon={<FileCog size={22} />} title="No packs in the folder" description="Generated packs appear here before they are installed." />}
@@ -236,8 +240,8 @@ function SourcePacksSection(props: { installed?: boolean; data: JsonRecord; runA
 }
 
 function GeneratePackSection(props: { account: string; runAction: RunAction }): ReactElement {
-  const [form] = Form.useForm();
-  const install = Form.useWatch('install', form);
+  const [form] = useForm();
+  const install = useWatch('install', form);
   const submit = async (check: boolean) => {
     const values = await form.validateFields();
     await props.runAction({
@@ -251,20 +255,20 @@ function GeneratePackSection(props: { account: string; runAction: RunAction }): 
     <>
       <Form layout="vertical" form={form} className="language-generate-form" initialValues={{ locale: 'pt-BR', displayName: 'Portuguese (Brazil)', packId: 'community.pt-br', version: '0.1.0', fallbackLocale: 'pt', placeholderMode: 'todo', obsoleteKeyStrategy: 'keep', install: true, translate: false }}>
         <div className="language-generate-grid">
-          <Form.Item name="locale" label="Language code" rules={[{ required: true }]} extra="For example pt-BR"><Input /></Form.Item>
-          <Form.Item name="displayName" label="Name"><Input /></Form.Item>
-          <Form.Item name="fallbackLocale" label="Fall back to"><Input /></Form.Item>
-          <Form.Item name="placeholderMode" label="Texts not translated yet"><Select options={[{ value: 'todo', label: 'Mark them to translate' }, { value: 'source', label: 'Copy the original text' }, { value: 'empty', label: 'Leave empty' }]} /></Form.Item>
-          <Form.Item name="obsoleteKeyStrategy" label="Texts the bot no longer uses"><Select options={[{ value: 'keep', label: 'Keep' }, { value: 'file', label: 'Move to a separate file' }, { value: 'prune', label: 'Remove' }]} /></Form.Item>
-          <Form.Item name="version" label="Version"><Input /></Form.Item>
-          <Form.Item name="packId" label="Pack ID"><Input /></Form.Item>
-          <Form.Item name="outDir" label="Folder"><Input placeholder="language-packs/pt-BR" /></Form.Item>
+          <Field name="locale" label="Language code" rules={[{ required: true }]} extra="For example pt-BR"><Input /></Field>
+          <Field name="displayName" label="Name"><Input /></Field>
+          <Field name="fallbackLocale" label="Fall back to"><Input /></Field>
+          <Field name="placeholderMode" label="Texts not translated yet"><Select options={[{ value: 'todo', label: 'Mark them to translate' }, { value: 'source', label: 'Copy the original text' }, { value: 'empty', label: 'Leave empty' }]} /></Field>
+          <Field name="obsoleteKeyStrategy" label="Texts the bot no longer uses"><Select options={[{ value: 'keep', label: 'Keep' }, { value: 'file', label: 'Move to a separate file' }, { value: 'prune', label: 'Remove' }]} /></Field>
+          <Field name="version" label="Version"><Input /></Field>
+          <Field name="packId" label="Pack ID"><Input /></Field>
+          <Field name="outDir" label="Folder"><Input placeholder="language-packs/pt-BR" /></Field>
         </div>
         <Space wrap className="language-generate-options">
-          <Form.Item name="install" valuePropName="checked" noStyle><Checkbox>Install when done</Checkbox></Form.Item>
-          <Form.Item name="translate" valuePropName="checked" noStyle><Checkbox>Translate automatically</Checkbox></Form.Item>
+          <Field name="install" valuePropName="checked" noStyle><Checkbox>Install when done</Checkbox></Field>
+          <Field name="translate" valuePropName="checked" noStyle><Checkbox>Translate automatically</Checkbox></Field>
         </Space>
-        <Space wrap><Button type="primary" onClick={() => void submit(false)}>{install ? 'Generate and install' : 'Generate'} · {props.account}</Button><Button onClick={() => void submit(true)}>Check only</Button></Space>
+        <Space wrap><Button variant="primary" onClick={() => void submit(false)}>{install ? 'Generate and install' : 'Generate'} · {props.account}</Button><Button onClick={() => void submit(true)}>Check only</Button></Space>
       </Form>
     </>
   );

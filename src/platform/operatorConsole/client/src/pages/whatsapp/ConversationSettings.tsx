@@ -1,5 +1,6 @@
+import { useFeedback, Alert, Button, Select, Space, BodyText } from "#ui";
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Select, Space, Typography } from '@m3/ui';
+
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { ChatOrganizationSection } from './ChatOrganization';
 import { StringListInput } from '../../components/SchemaForm';
@@ -32,7 +33,7 @@ export function ConversationSettings(props: {
   chatId: string;
   isDirect: boolean;
 }) {
-  const { message, modal } = App.useApp();
+  const { message, modal } = useFeedback();
   const [pinnedMessages, setPinnedMessages] = useState<{ id: string; body: string }[]>();
   const [detail, setDetail] = useState<ConversationDetails>();
   const [revision, setRevision] = useState(0);
@@ -125,7 +126,7 @@ export function ConversationSettings(props: {
           <Button disabled={busy} onClick={() => void apply({ kind: 'read' })}>Mark read</Button>
           <Button disabled={busy} onClick={() => void apply({ kind: 'unread' })}>Mark unread</Button>
           {detail?.archived === undefined || detail?.pinned === undefined
-            ? <Typography.Text type="secondary">Some chat settings are unknown</Typography.Text> : null}
+            ? <BodyText type="secondary">Some chat settings are unknown</BodyText> : null}
         </Space>
       </SettingRow>
     </div>
@@ -137,7 +138,7 @@ export function ConversationSettings(props: {
           method: 'POST', bodyJson: { runtimeBindingId, chatId, operation: { kind: 'pinned-messages' } }
         }).then(setPinnedMessages).catch(error => setError(errorMessage(error))).finally(() => setBusy(false));
       }}>View pinned messages</Button>
-      {pinnedMessages?.length === 0 ? <Typography.Text type="secondary">No pinned messages</Typography.Text> : null}
+      {pinnedMessages?.length === 0 ? <BodyText type="secondary">No pinned messages</BodyText> : null}
       {pinnedMessages?.map(item => <div key={item.id} className="m-row">{item.body || 'Pinned media'}</div>)}
     </Space>
     <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} />
@@ -147,10 +148,10 @@ export function ConversationSettings(props: {
         okText: 'Save labels', onOk: () => apply({ kind: 'labels', labelIds }) });
     }}>Business labels</Button> : null}
     <Space wrap>
-      {(['clear', 'delete'] as const).map(kind => <Button danger key={kind} disabled={busy} onClick={() => modal.confirm({
+      {(['clear', 'delete'] as const).map(kind => <Button destructive key={kind} disabled={busy} onClick={() => modal.confirm({
         title: kind === 'clear' ? 'Clear WhatsApp messages?' : 'Delete WhatsApp chat?',
         content: 'This changes the chat on this WhatsApp account. WAAP keeps its saved history.',
-        okButtonProps: { danger: true },
+        okButtonProps: { destructive: true },
         onOk: () => apply({ kind }, undefined, true)
       })}>{kind === 'clear' ? 'Clear chat' : 'Delete chat'}</Button>)}
     </Space>

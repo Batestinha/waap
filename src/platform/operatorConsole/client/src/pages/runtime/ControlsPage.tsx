@@ -1,7 +1,9 @@
+import { useFeedback } from "#ui";
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Form, Modal, SkinLabel } from '@m3/ui';
-import { Check, ChevronDown, ChevronRight, Gauge } from 'lucide-react';
+import { Alert, Button, Form, Modal } from '#ui';
+import { Gauge } from "lucide-react";
+import { Check, ChevronDown, ChevronRight } from "#ui/icons";
 import { PageChrome } from '../../components/PageSearch';
 import { Section } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
@@ -37,7 +39,7 @@ export function ControlsPage(props: RoutedPageProps): ReactElement {
 }
 
 function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: ControlLayout | undefined; runtimeBindingId?: string | undefined }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [controls, setControls] = useState(props.controls);
   const [saving, setSaving] = useState(false);
   const [presetOpen, setPresetOpen] = useState(false);
@@ -72,8 +74,8 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
   };
   const groups = props.layout?.groups;
   const content = <>
-    {presets.length > 0 && <PageChrome actions={<Button type="text" icon={<Gauge size={17} />}
-      aria-label={`Speed preset: ${selected?.label ?? 'Custom'}`} onClick={() => setPresetOpen(true)}><SkinLabel>Speed</SkinLabel></Button>} />}
+    {presets.length > 0 && <PageChrome actions={<Button variant="text" icon={<Gauge size={17} />}
+      aria-label={`Speed preset: ${selected?.label ?? 'Custom'}`} onClick={() => setPresetOpen(true)}><>Speed</></Button>} />}
     {presetOpen && <Modal title="Speed preset" open footer={null} onCancel={() => setPresetOpen(false)}>
       <p>{selected?.description ?? 'Choose a preset to replace your custom pacing values.'}</p>
       <div className="pacing-preset-list" role="group" aria-label="Speed presets">
@@ -81,7 +83,7 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
           const active = preset.id === selected?.id;
           return <button key={preset.id} type="button" aria-pressed={active} disabled={saving}
             onClick={() => { if (!active) void selectPreset(preset.id); }}>
-            <span><strong><SkinLabel>{preset.label}</SkinLabel></strong><span>{preset.description}</span></span>
+            <span><strong><>{preset.label}</></strong><span>{preset.description}</span></span>
             {active ? <Check size={17} aria-hidden /> : null}
           </button>;
         })}

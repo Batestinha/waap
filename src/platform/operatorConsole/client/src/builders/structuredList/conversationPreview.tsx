@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Input, Space, Typography } from '@m3/ui';
+import { Alert, Button, Input, Space, BodyText, Heading, ButtonGroup } from '#ui';
 import { api, errorMessage } from '../../api/client';
 import type { Item } from './model';
 import type { RowSelection } from './rowPage';
@@ -59,7 +59,7 @@ export function ConversationPreview(props: {
   };
   return <section className="conversation-preview" aria-label="Member preview">
     <Space wrap>
-      <Typography.Text strong>Member preview</Typography.Text>
+      <BodyText strong>Member preview</BodyText>
       <Button size="small" disabled={!inputs.length} onClick={() => setInputs(current => current.slice(0, -1))}>Back</Button>
       <Button size="small" disabled={!inputs.length} onClick={() => { setInputs([]); setReply(''); }}>Restart</Button>
       {loading ? <span role="status">Updating preview…</span> : null}
@@ -80,16 +80,16 @@ export function ConversationPreview(props: {
           onClick={() => answer(option.value)}>{option.label}</Button>)}
         {result?.current?.canSkip ? <Button disabled={!canAnswer} onClick={() => answer('/skip')}>Skip</Button> : null}
       </Space>
-      <Space.Compact className="full-width">
+      <ButtonGroup className="full-width">
         <Input aria-label="Member reply" maxLength={1000} value={reply} placeholder="Reply as a member"
           onChange={event => setReply(event.target.value)} />
-        <Button htmlType="submit" disabled={!canAnswer || !reply.trim()}>Send in preview</Button>
-      </Space.Compact>
+        <Button type="submit" disabled={!canAnswer || !reply.trim()}>Send in preview</Button>
+      </ButtonGroup>
     </form> : null}
     {result?.outcomes?.length ? <div aria-label="Predicted outcomes">
-      <Typography.Text strong>Predicted outcomes</Typography.Text>
+      <BodyText strong>Predicted outcomes</BodyText>
       {result.outcomes.map(outcome => <section key={outcome.title}>
-        <Typography.Title level={5}>{outcome.title}</Typography.Title>
+        <Heading level={5}>{outcome.title}</Heading>
         <ul>{outcome.details.map((detail, index) => <li key={index}>{detail}</li>)}</ul>
       </section>)}
     </div> : null}

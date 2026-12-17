@@ -1,5 +1,5 @@
 import { useId, useState, type ReactElement, type ReactNode } from 'react';
-import { Button, Pagination, Typography } from '@m3/ui';
+import { Button, Pagination, BodyText } from '#ui';
 
 export function CollectionPreview<Row>(props: {
   rows: Row[];
@@ -20,10 +20,10 @@ export function CollectionPreview<Row>(props: {
 
   return <>
     {expandable ? <div className="collection-preview-controls">
-      <Typography.Text type="secondary" role="status">
+      <BodyText type="secondary" role="status">
         Showing {start + 1}–{start + visibleRows.length} of {rows.length}
-      </Typography.Text>
-      <Button size="small" type="link" aria-controls={listId} aria-expanded={showPages}
+      </BodyText>
+      <Button size="small" variant="link" aria-controls={listId} aria-expanded={showPages}
         aria-label={showPages ? `Collapse ${label}` : `Browse all ${rows.length} ${label}`}
         onClick={() => { setExpanded(!showPages); setPage(1); }}>
         {showPages ? 'Collapse' : 'Browse all'}

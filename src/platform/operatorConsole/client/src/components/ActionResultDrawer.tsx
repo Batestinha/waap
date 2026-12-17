@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Drawer } from '@m3/ui';
+import { Drawer } from '#ui';
 import { ResourceView } from './ResourceView';
 
 export function ActionResultDrawer(props: {

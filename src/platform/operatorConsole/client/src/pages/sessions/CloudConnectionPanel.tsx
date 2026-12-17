@@ -1,6 +1,11 @@
+import {
+  useForm, Field, useFeedback, Alert, Button, Checkbox, Form, Input, Modal, Space, BodyText, Heading,
+  BodyParagraph, PasswordField,
+} from "#ui";
+
 import { z } from 'zod';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Checkbox, Form, Input, Modal, Space, Typography } from '@m3/ui';
+
 import { api, errorMessage } from '../../api/client';
 import { StringListInput } from '../../components/SchemaForm';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
@@ -29,8 +34,8 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [hookToken, setHookToken] = useState('');
-  const [form] = Form.useForm();
-  const { modal, message } = App.useApp();
+  const [form] = useForm();
+  const { modal, message } = useFeedback();
   const mounted = useRef(false);
   const reload = async () => {
     const result = bindingState.safeParse(await api<unknown>(base));
@@ -94,12 +99,12 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
   const callback = state ? new URL(state.callbackPath, window.location.origin).href : '';
   return (
     <section aria-label="Meta Cloud">
-      <Typography.Title level={4}>Meta Cloud</Typography.Title>
+      <Heading level={4}>Meta Cloud</Heading>
       <Space direction="vertical" className="full-width">
         <Space wrap>
-          <Typography.Text>{appTypeLabel(state?.account.appType)}</Typography.Text>
+          <BodyText>{appTypeLabel(state?.account.appType)}</BodyText>
           <Button
-            loading={busy}
+            busy={busy}
             onClick={() =>
               void act(async () => {
                 await api(base + '/refresh', { method: 'POST', bodyJson: {} });
@@ -110,35 +115,35 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
           </Button>
         </Space>
         {state && !business && (
-          <Typography.Text type="secondary">
+          <BodyText type="secondary">
             {t(
               'Meta Cloud requires a verified WhatsApp Business number. Linked accounts can use inline forms.',
               'A Meta Cloud requer um número WhatsApp Business verificado. As contas associadas podem usar formulários na conversa.'
             )}
-          </Typography.Text>
+          </BodyText>
         )}
         {connected && (
           <>
-            <Typography.Text>
+            <BodyText>
               {state.source === 'server'
                 ? t('Server-managed connection', 'Ligação gerida pelo servidor')
                 : t('Connected', 'Ligado')}{' '}
               · {state.phoneNumberId}
-            </Typography.Text>
-            <Typography.Text>
+            </BodyText>
+            <BodyText>
               {t('Credentials', 'Credenciais')} ·{' '}
               {state.credentialsCheckedAt
                 ? t('Verified', 'Verificadas')
                 : t('Verification pending', 'Verificação pendente')}
-            </Typography.Text>
-            <Typography.Text>
+            </BodyText>
+            <BodyText>
               {t('Webhook', 'Webhook')} ·{' '}
               {state.webhookVerifiedAt
                 ? t('Callback verified', 'Endereço verificado')
                 : t('Waiting for Meta verification', 'A aguardar verificação da Meta')}
               {state.signedEventAt ? ' · ' + t('Signed event received', 'Evento assinado recebido') : ''}
-            </Typography.Text>
-            <Typography.Text copyable={{ text: callback }}>{callback}</Typography.Text>
+            </BodyText>
+            <BodyText copyable={{ text: callback }}>{callback}</BodyText>
           </>
         )}
         {hookToken && (
@@ -149,9 +154,9 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
               'Copia o token de verificação para as definições do webhook na Meta.'
             )}
             description={
-              <Typography.Text code copyable>
+              <BodyText code copyable>
                 {hookToken}
-              </Typography.Text>
+              </BodyText>
             }
             closable
             onClose={() => setHookToken('')}
@@ -167,7 +172,7 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
           )}
           {business && connected && (
             <Button
-              loading={busy}
+              busy={busy}
               onClick={() =>
                 void act(async () => {
                   await api(base + '/verify', { method: 'POST', bodyJson: {} });
@@ -182,12 +187,12 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
           )}
           {state?.source === 'console' && (
             <Button
-              danger
+              destructive
               disabled={busy}
               onClick={() =>
                 modal.confirm({
                   title: t('Disconnect Meta Cloud?', 'Desligar a Meta Cloud?'),
-                  okButtonProps: { danger: true },
+                  okButtonProps: { destructive: true },
                   onOk: () =>
                     act(async () => {
                       await api(base, { method: 'DELETE', bodyJson: { revision: state.revision } });
@@ -218,41 +223,41 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
           }
         }}
       >
-        <Typography.Paragraph>
+        <BodyParagraph>
           {t(
             'In your Meta developer app, open WhatsApp → API Setup for the two IDs and an access token with WhatsApp management and messaging permissions. Find the app secret in App settings → Basic.',
             'Na tua aplicação Meta, abre WhatsApp → Configuração da API para obteres os dois IDs e um token com permissões de gestão e mensagens do WhatsApp. O segredo da aplicação fica em Definições da aplicação → Básico.'
           )}
-        </Typography.Paragraph>
+        </BodyParagraph>
         <Form layout="vertical" form={form} autoComplete="off">
-          <Form.Item
+          <Field
             name="wabaId"
             label={t('WhatsApp Business Account ID', 'ID da conta WhatsApp Business')}
             rules={required}
           >
             <Input inputMode="numeric" />
-          </Form.Item>
-          <Form.Item
+          </Field>
+          <Field
             name="phoneNumberId"
             label={t('Number ID', 'ID do número')}
             rules={required}
           >
             <Input inputMode="numeric" />
-          </Form.Item>
-          <Form.Item
+          </Field>
+          <Field
             name="graphVersion"
             label={t('Graph API version', 'Versão da Graph API')}
             rules={required}
           >
             <Input />
-          </Form.Item>
-          <Form.Item name="accessToken" label={t('Access token', 'Token de acesso')} rules={required}>
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-          <Form.Item name="appSecret" label={t('App secret', 'Segredo da aplicação')} rules={required}>
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
-          <Form.Item
+          </Field>
+          <Field name="accessToken" label={t('Access token', 'Token de acesso')} rules={required}>
+            <PasswordField autoComplete="new-password" />
+          </Field>
+          <Field name="appSecret" label={t('App secret', 'Segredo da aplicação')} rules={required}>
+            <PasswordField autoComplete="new-password" />
+          </Field>
+          <Field
             name="recipients"
             label={t(
               'Allowed recipient numbers, including country code',
@@ -261,13 +266,13 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
             rules={required}
           >
             <StringListInput placeholder={t('Add a number', 'Adicionar um número')} />
-          </Form.Item>
+          </Field>
           {connected && (
-            <Form.Item name="rotateWebhook" valuePropName="checked">
+            <Field name="rotateWebhook" valuePropName="checked">
               <Checkbox>
                 {t('Replace the webhook verification token', 'Substituir o token de verificação do webhook')}
               </Checkbox>
-            </Form.Item>
+            </Field>
           )}
         </Form>
         {error && <Alert type="error" message={error} />}

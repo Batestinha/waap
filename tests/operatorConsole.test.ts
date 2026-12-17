@@ -3671,7 +3671,7 @@ describe('operator console', () => {
     expect(guidedBuilder).not.toContain('draggable');
     expect(guidedBuilder).not.toContain('onDragStart');
     expect(guidedBuilder).not.toContain('contentEditable');
-    expect(guidedBuilder).toContain('Input.TextArea');
+    expect(guidedBuilder).toContain('TextArea');
     expect(guidedBuilder).toContain('HelpCircle');
     expect(guidedBuilder).toContain('description?: ReactNode');
     expect(guidedBuilder).toContain('section help');
@@ -3841,7 +3841,7 @@ describe('operator console', () => {
     // Live-detail feedback lives in the WhatsApp info pane: a retry on failure, the error and warnings under Technical details.
     expect(app).toContain('Showing the last verified details.');
     expect(app).toContain('action={<Button loading={props.loading} onClick={retry}>');
-    expect(app).toContain('{live?.liveError ? <Typography.Text>{live.liveError}</Typography.Text> : null}');
+    expect(app).toContain('{live?.liveError ? <BodyText>{live.liveError}</BodyText> : null}');
     expect(app).toContain('live?.liveWarnings?.map(warning =>');
     expect(app).toContain('loading={props.loading} refresh={retry}');
     expect(app).toContain("label: 'Refresh from WhatsApp'");

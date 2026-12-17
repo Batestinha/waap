@@ -1,4 +1,4 @@
-import { Avatar } from '@m3/ui';
+import { Avatar } from '#ui';
 
 /** Ant Avatar falls back to the name when the private photo is missing or unreadable. */
 export function AccountAvatar(props: { name: string; src?: string | null | undefined; size?: number }) {

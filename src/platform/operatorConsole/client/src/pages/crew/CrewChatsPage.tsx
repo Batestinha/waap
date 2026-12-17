@@ -3,9 +3,13 @@ import { PeopleFilters, namedProfiles, clearPeopleFilters } from '../../componen
 import { ConversationLanguage } from '../runtime/LanguagePage';
 import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Collapse, Empty, Grid, Modal, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from '@m3/ui';
+import {
+  Alert, Button, Card, Collapse, Empty, Modal, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip,
+  BodyText, Heading, useBreakpoint,
+} from '#ui';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { SlidersHorizontal, X } from 'lucide-react';
+import { SlidersHorizontal } from "lucide-react";
+import { X } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { withQueryParams } from '../../api/client';
@@ -27,7 +31,7 @@ type When = 'current' | 'former' | 'both';
  */
 export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string; peopleOnly?: boolean }): ReactElement {
   const crew = useCrew(props, props.crewBindingId);
-  const screens = Grid.useBreakpoint();
+  const screens = useBreakpoint();
   const navigate = useNavigate();
   const [directoryFiltersOpen, setDirectoryFiltersOpen] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -99,9 +103,9 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
 
   const answers = (chat: CrewChat): ReactElement => {
     const acting = data.bots.filter(bot => chat.cells[bot.bindingId]?.acts);
-    if (acting.length === 1) return <Typography.Text type="secondary">{acting[0]!.name}</Typography.Text>;
-    if (!acting.length) return <Typography.Text type="secondary">None assigned</Typography.Text>;
-    return <Typography.Text type="secondary">{acting.map(bot => bot.name).join(' · ')}</Typography.Text>;
+    if (acting.length === 1) return <BodyText type="secondary">{acting[0]!.name}</BodyText>;
+    if (!acting.length) return <BodyText type="secondary">None assigned</BodyText>;
+    return <BodyText type="secondary">{acting.map(bot => bot.name).join(' · ')}</BodyText>;
   };
   const compact = Boolean(selectedChat || selectedPerson) || !screens.lg;
   const botColumns = (unitName?: string) => data.bots.map(bot => ({
@@ -115,16 +119,16 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
     onRow={chat => ({ onClick: () => select(chat.chatId), style: { cursor: 'pointer' } })}
     columns={[
       { title: 'Chat', key: 'chat', className: 'crew-chat-identity', width: 184, render: (_, chat) => <div className="crew-chat-name">
-        <Space size={4} wrap><Typography.Text strong>{chat.displayName}</Typography.Text>
+        <Space size={4} wrap><BodyText strong>{chat.displayName}</BodyText>
           {kind === 'both' && (!unit || !unit.fixture || chat.fixture.reason === 'marked') ? <FixtureTag status={chat.fixture} /> : null}
           {chat.former && chat.dismantled ? <DepartureTag departure="dismantled" /> : null}</Space>
-        <Typography.Text type="secondary">{chat.former ? formerLine(chat, data.bots)
-          : unit ? ORIGIN_LABEL[chat.origin ?? ''] ?? 'Group' : `${chat.members} ${chat.members === 1 ? 'member' : 'members'}`}</Typography.Text>
-        {compact && data.bots.length > 1 && !chat.former ? <span className="crew-chat-answers"><Typography.Text type="secondary">Assigned accounts · </Typography.Text>{answers(chat)}</span> : null}
+        <BodyText type="secondary">{chat.former ? formerLine(chat, data.bots)
+          : unit ? ORIGIN_LABEL[chat.origin ?? ''] ?? 'Group' : `${chat.members} ${chat.members === 1 ? 'member' : 'members'}`}</BodyText>
+        {compact && data.bots.length > 1 && !chat.former ? <span className="crew-chat-answers"><BodyText type="secondary">Assigned accounts · </BodyText>{answers(chat)}</span> : null}
       </div> },
       ...botColumns(unit?.name),
       ...(data.bots.length > 1 && !compact ? [{ title: 'Assigned accounts', key: 'answers', render: (_: unknown, chat: CrewChat) =>
-        chat.former ? <Typography.Text type="secondary">—</Typography.Text> : answers(chat) }] : [])
+        chat.former ? <BodyText type="secondary">—</BodyText> : answers(chat) }] : [])
     ]} />;
   /** Current chats, then the crew's former ones (left, removed or dismantled) folded below, unless only those are shown. */
   const chatList = (chats: CrewChat[], unit: CrewUnit | null) => {
@@ -135,7 +139,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
     return <>
       {chatTable(current, unit)}
       <Collapse ghost size="small" className="crew-former" defaultActiveKey={former.some(chat => chat.chatId === selectedId) ? ['former'] : []} items={[{
-        key: 'former', label: <Typography.Text type="secondary">{`Former chats · ${former.length}${dismantled ? ` (${dismantled} dismantled)` : ''}`}</Typography.Text>,
+        key: 'former', label: <BodyText type="secondary">{`Former chats · ${former.length}${dismantled ? ` (${dismantled} dismantled)` : ''}`}</BodyText>,
         children: chatTable(former, unit)
       }]} />
     </>;
@@ -158,7 +162,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
       <span>{personPage} / {pageCount}</span>
       <Button disabled={personPage === pageCount} onClick={() => updateQuery('page', String(personPage + 1))}>Next</Button>
     </Space></nav>}
-  </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No people match these filters." />;
+  </div> : <Empty compact description="No people match these filters." />;
 
   const forAccount = data.bots.find(bot => bot.bindingId === (params.get('forAccount') ?? crew.bindingId));
   const accountChoice = <Select<string> className="full-width" aria-label="Account for this conversation" value={forAccount?.bindingId ?? null}
@@ -167,10 +171,10 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
   const panel = selectedChat || selectedPerson ? <aside className="crew-chat-panel" aria-label="Selected chat">
     <div className="crew-chat-panel-head">
       <div>
-        <Typography.Text type="secondary">{selectedChat ? selectedChat.unit ? `${selectedChat.unit.name} · ${ORIGIN_LABEL[selectedChat.chat.origin ?? ''] ?? 'group'}` : 'Group' : 'Private chat'}</Typography.Text>
-        <Typography.Title level={4}>{selectedChat?.chat.displayName ?? selectedPerson?.name}</Typography.Title>
+        <BodyText type="secondary">{selectedChat ? selectedChat.unit ? `${selectedChat.unit.name} · ${ORIGIN_LABEL[selectedChat.chat.origin ?? ''] ?? 'group'}` : 'Group' : 'Private chat'}</BodyText>
+        <Heading level={4}>{selectedChat?.chat.displayName ?? selectedPerson?.name}</Heading>
       </div>
-      <Button type="text" icon={<X size={18} />} aria-label="Close" onClick={close} />
+      <Button variant="text" icon={<X size={18} />} aria-label="Close" onClick={close} />
     </div>
     {selectedPerson ? <dl className="person-contact-evidence">
       <div><dt>Saved in WhatsApp by</dt><dd>{data.bots.filter(bot => selectedPerson.savedBy.includes(bot.bindingId)).map(bot => bot.name).join(', ') || 'No observed save'}</dd></div>
@@ -210,14 +214,14 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
         label={`Tools · ${row.bot.name} · ${row.name}`} targetId={selectedId} runtimeBindingId={row.bot.bindingId} scopeId={row.profile!} />);
 
     })()}
-    {selectedChat?.unit?.id && selectedChat.unit.kind === 'COMMUNITY' ? <Button type="link" onClick={() => navigate(communityLink(selectedChat.unit!.id!))}>
+    {selectedChat?.unit?.id && selectedChat.unit.kind === 'COMMUNITY' ? <Button variant="link" onClick={() => navigate(communityLink(selectedChat.unit!.id!))}>
       Open the community in Chats</Button> : null}
   </aside> : null;
 
   return <div className="crew-page">
 
     <PageSearch query={query} onQuery={setQuery} label={peopleOnly ? 'Find a person' : 'Find a chat or person'} actions={
-      <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label="Crew directory filters" onClick={() => {
+      <Button variant="text" icon={<SlidersHorizontal size={17} />} aria-label="Crew directory filters" onClick={() => {
         if (peopleOnly) updateQuery('filters', 'open'); else setDirectoryFiltersOpen(true);
       }} />
     } />
@@ -246,16 +250,16 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
       <div className="crew-chats-list">
         {show('communities') ? communities.map(unit => <Card key={unit.id ?? unit.name} size="small" className="crew-section"
           title={<Space wrap><Tag color="blue">Community</Tag><span>{unit.name}</span>{kind === 'both' ? <FixtureTag status={unit.fixture} /> : null}
-            <Typography.Text type="secondary">{unit.chats.length} chats · {unit.members} members · {profilesSummary(unit, data.bots)}</Typography.Text></Space>}
-          extra={unit.id ? <Button type="link" onClick={() => navigate(communityLink(unit.id!))}>Open community</Button> : null}>
+            <BodyText type="secondary">{unit.chats.length} chats · {unit.members} members · {profilesSummary(unit, data.bots)}</BodyText></Space>}
+          extra={unit.id ? <Button variant="link" onClick={() => navigate(communityLink(unit.id!))}>Open community</Button> : null}>
           {chatList(unit.chats, unit)}
         </Card>) : null}
-        {show('groups') && groups.length ? <Card size="small" className="crew-section" title={<Space><span>Groups</span><Typography.Text type="secondary">not in a community</Typography.Text></Space>}>
+        {show('groups') && groups.length ? <Card size="small" className="crew-section" title={<Space><span>Groups</span><BodyText type="secondary">not in a community</BodyText></Space>}>
           {chatList(groups, null)}
         </Card> : null}
         {show('people') && filter !== 'differ' ? <Card size="small" className="crew-section"
           title={peopleOnly ? undefined : 'People'}
-          extra={data.people.total > data.people.rows.length ? <Typography.Text type="secondary">{data.people.rows.length} of {data.people.total}: search to find others</Typography.Text> : null}>
+          extra={data.people.total > data.people.rows.length ? <BodyText type="secondary">{data.people.rows.length} of {data.people.total}: search to find others</BodyText> : null}>
           {peopleTable}
         </Card> : null}
         {!communities.length && !groups.length && !(show('people') && data.people.rows.length)
@@ -286,9 +290,9 @@ function OpenAs(props: { bots: CrewBot[]; chat: CrewChat | undefined; onOpen: (b
   const bots = props.chat ? props.bots.filter(bot => props.chat!.cells[bot.bindingId]?.present || props.chat!.cells[bot.bindingId]?.departure) : props.bots;
   if (!bots.length) return <Empty description="No bot of this crew is in this chat." />;
   return <Space direction="vertical" className="full-width">
-    <Typography.Text type="secondary">{props.chat?.former ? 'No crew bot is in this chat any more: its archive is read as one bot.' : 'Messages are read and sent as one bot.'}</Typography.Text>
+    <BodyText type="secondary">{props.chat?.former ? 'No crew bot is in this chat any more: its archive is read as one bot.' : 'Messages are read and sent as one bot.'}</BodyText>
     {bots.map(bot => <Space key={bot.bindingId} wrap>
-      <Button type="primary" onClick={() => props.onOpen(bot.bindingId)}>Open in Chats as {bot.name}</Button>
+      <Button variant="primary" onClick={() => props.onOpen(bot.bindingId)}>Open in Chats as {bot.name}</Button>
       <Button onClick={() => props.onOpen(bot.bindingId, 'settings')}>Settings</Button>
     </Space>)}
   </Space>;

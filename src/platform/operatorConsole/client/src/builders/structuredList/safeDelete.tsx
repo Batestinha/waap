@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, List, Modal, Radio, Space, Tag, Typography } from '@m3/ui';
+import { Alert, Button, List, Modal, Space, Tag, BodyText, ListRowContent, ListRow, RadioGroup } from '#ui';
 import { structuredBranches, structuredGet, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { parseTemplatePredicate, templatePredicateUsesValue } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import {
@@ -94,31 +94,31 @@ export function SafeDeleteDialog(props: {
   const fixable = plan.uses.filter((use) => use.kind !== 'select').length;
   const ownerNoun = (use: Use) => use.site.rows.at(-1)?.item.noun.toLowerCase() ?? 'item';
   const describe = (use: Use): ReactElement => {
-    if (use.kind === 'select') return <Typography.Text type="danger">{use.site.branch ? 'This branch uses the answer. Update its rule before removing it.' : `Points at this ${noun}. Choose another one first.`}</Typography.Text>;
+    if (use.kind === 'select') return <BodyText type="danger">{use.site.branch ? 'This branch uses the answer. Update its rule before removing it.' : `Points at this ${noun}. Choose another one first.`}</BodyText>;
     if (use.kind === 'condition' && use.alwaysFalse) return <Space direction="vertical" size={4}>
-      <Typography.Text type="warning">This condition can only hold for “{name}”, so it could never hold again.</Typography.Text>
-      <Radio.Group value={decisions.get(capabilityKey(use.site.dataPath))} onChange={(event) => setDecisions(new Map(decisions).set(capabilityKey(use.site.dataPath), event.target.value as ConditionDecision))}
+      <BodyText type="warning">This condition can only hold for “{name}”, so it could never hold again.</BodyText>
+      <RadioGroup value={decisions.get(capabilityKey(use.site.dataPath))} onChange={(event) => setDecisions(new Map(decisions).set(capabilityKey(use.site.dataPath), event.target.value as ConditionDecision))}
         options={[{ value: 'always', label: `Keep the ${ownerNoun(use)}, always ask it` }, { value: 'remove-row', label: `Remove that ${ownerNoun(use)} too` }]} />
     </Space>;
-    if (use.kind === 'condition') return <Typography.Text type="secondary">The condition stops mentioning “{name}”.</Typography.Text>;
+    if (use.kind === 'condition') return <BodyText type="secondary">The condition stops mentioning “{name}”.</BodyText>;
     return <Space wrap size={4}>
       {use.locales.map((locale) => <Tag key={locale} {...(locale === props.sourceLocale ? { color: 'blue' } : {})}>{language(locale)}</Tag>)}
-      <Typography.Text type="secondary">{plan.target?.kind === 'variable' ? `“${name}” is taken out; conditions on it read as unanswered.` : 'Reads the same for every answer still possible.'}</Typography.Text>
+      <BodyText type="secondary">{plan.target?.kind === 'variable' ? `“${name}” is taken out; conditions on it read as unanswered.` : 'Reads the same for every answer still possible.'}</BodyText>
     </Space>;
   };
   return <Modal open title={`Remove “${name}”?`} onCancel={props.onCancel} width={640}
     footer={<Space>
       <Button onClick={props.onCancel}>Cancel</Button>
-      <Button type="primary" danger disabled={blocking.length > 0 || undecided.length > 0} onClick={() => props.onConfirm(decisions)}>
+      <Button variant="primary" destructive disabled={blocking.length > 0 || undecided.length > 0} onClick={() => props.onConfirm(decisions)}>
         {fixable ? `Update ${fixable === 1 ? 'it' : `these ${fixable}`} and remove` : `Remove ${noun}`}</Button>
     </Space>}>
     <Space direction="vertical" size="middle" className="full-width">
-      {plan.uses.length ? <Typography.Text>“{name}” is used in {plan.uses.length === 1 ? 'one place' : `${plan.uses.length} places`}:</Typography.Text>
-        : <Typography.Text>Nothing else uses this {noun}.</Typography.Text>}
-      {plan.uses.length ? <List size="small" dataSource={plan.uses} renderItem={(use) => <List.Item
-        actions={[<Button key="go" size="small" type="link" onClick={() => props.onGoTo(use.site)}>Go to</Button>]}>
-        <List.Item.Meta title={siteLabel(use.site, props.layout)} description={describe(use)} />
-      </List.Item>} /> : null}
+      {plan.uses.length ? <BodyText>“{name}” is used in {plan.uses.length === 1 ? 'one place' : `${plan.uses.length} places`}:</BodyText>
+        : <BodyText>Nothing else uses this {noun}.</BodyText>}
+      {plan.uses.length ? <List size="small" dataSource={plan.uses} renderItem={(use) => <ListRow
+        actions={[<Button key="go" size="small" variant="link" onClick={() => props.onGoTo(use.site)}>Go to</Button>]}>
+        <ListRowContent title={siteLabel(use.site, props.layout)} description={describe(use)} />
+      </ListRow>} /> : null}
       {otherLanguages.length ? <Alert type="info" showIcon
         message={`Your edits will also appear as written in ${otherLanguages.map(language).join(', ')}.`} /> : null}
       {blocking.length ? <Alert type="warning" showIcon message={`Choose another ${noun} where this one is selected, then remove it.`} /> : null}

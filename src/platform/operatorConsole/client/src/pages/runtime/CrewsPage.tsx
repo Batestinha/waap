@@ -1,3 +1,8 @@
+import {
+  useForm, Field, useFeedback, Alert, Button, Checkbox, Empty, Form, Input, Modal, Popconfirm, Select, Space,
+  Spin, TextArea,
+} from "#ui";
+
 import { UnitLinks, coverageLabel } from '../groups/UnitWorkspace';
 import { BotDetails, availability } from './BotDirectoryPage';
 import { option, postBot, surfaceNames, useBotLibrary, type JoinPreview } from './CrewRuleEditor';
@@ -5,9 +10,10 @@ import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageSearch } from '../../components/PageSearch';
 import { departureImpact, rosterIds } from '../../components/reviewState';
 import { useRef, useState } from 'react';
-import { Alert, App, Button, Checkbox, Empty, Form, Input, Modal, Popconfirm, Select, Space, Spin } from '@m3/ui';
+
 import { Link, useSearchParams } from 'react-router-dom';
-import { Pencil, Plus, Users } from 'lucide-react';
+import { Users } from "lucide-react";
+import { Pencil, Plus } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead } from '../../app/hooks';
 import { ApiError, errorMessage, withQueryParams } from '../../api/client';
@@ -35,7 +41,7 @@ export function CrewsPage(props: RoutedPageProps) {
 }
 
 function CrewRoster(props: RoutedPageProps) {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [params, setParams] = useSearchParams();
   const { data: overview, error, reload: load } = useDirectoryRead<Overview>('crew.overview', {}, props.refreshKey, props.onAuthLost);
   const [removal, setRemoval] = useState<{ crew: Crew; binding: Binding } | null>(null);
@@ -132,8 +138,8 @@ function CrewRoster(props: RoutedPageProps) {
               ].filter(Boolean).join(' · ')}
               tone={needsAttention(binding) ? 'warning' : undefined}
               onClick={() => { const selected = botFor(binding); if (selected) setParams({ botId: selected.id }); }}
-              trailing={crew ? <Button danger type="text" aria-label={`Remove ${nameOf(binding)}`} onClick={() => remove(binding)}>Remove</Button> : undefined} />)}</div>
-            {crew && options.length ? <Space wrap>{picker}<Button loading={busy} disabled={!adding}
+              trailing={crew ? <Button destructive variant="text" aria-label={`Remove ${nameOf(binding)}`} onClick={() => remove(binding)}>Remove</Button> : undefined} />)}</div>
+            {crew && options.length ? <Space wrap>{picker}<Button busy={busy} disabled={!adding}
               onClick={previewJoin}>Review membership</Button></Space> : null}
             {crew && join && <Section title="Joining this crew" description="Individual choices and exclusions stay in place.">
               {join.units.map(u => <div key={u.unitId}>{u.unit.name}
@@ -144,7 +150,7 @@ function CrewRoster(props: RoutedPageProps) {
               {join.impact.map((row, i) => <div key={i}>
                 {row.label || row.targetId || surfaceNames[row.surface as keyof typeof surfaceNames]} · {row.status} · {join.rules[i]?.profileIds.map(id => data.profiles.find(p => p.id === id)?.name).join(', ')}
               </div>)}
-              <Button loading={busy} onClick={() => void change('crew.worker.add', { crewId, workerBindingId: adding, expected: join.revision, specialties })}>Add member</Button>
+              <Button busy={busy} onClick={() => void change('crew.worker.add', { crewId, workerBindingId: adding, expected: join.revision, specialties })}>Add member</Button>
             </Section>}
             {crew && crew.workers.map(w => w.binding && <div key={'duties-' + w.bindingId}>
               <strong>{nameOf(w.binding)} · coordination duties</strong>
@@ -158,7 +164,7 @@ function CrewRoster(props: RoutedPageProps) {
               onConfirm={() => change('crew.employer.swap', { crewId, workerBindingId: w.bindingId, reason: 'Operator handover from roster', confirm: true })}>
               <Button disabled={busy}>Hand over to {nameOf(w.binding)}</Button>
             </Popconfirm>)}
-            {solo ? <Button loading={busy} onClick={() => void change('crew.create', { employerBindingId: solo.id }).then(() => select())}>Create crew with this bot</Button> : null}
+            {solo ? <Button busy={busy} onClick={() => void change('crew.create', { employerBindingId: solo.id }).then(() => select())}>Create crew with this bot</Button> : null}
           </Section> },
           ...(crew ? [
             { value: 'units', label: 'Units', children: <UnitLinks data={data} path={profilesPath} crewId={crew.id} /> },
@@ -199,7 +205,7 @@ function CrewRoster(props: RoutedPageProps) {
   const matchesCrew = (crew: Crew) => Boolean(crew.name?.toLocaleLowerCase().includes(needle));
   return <div className="m-page">
     <Space wrap>
-      <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreate('bot')}>Create bot</Button>
+      <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreate('bot')}>Create bot</Button>
       <Button icon={<Plus size={16} />} disabled={!options.length} onClick={() => { setAdding(''); setCrewName(''); setCreate('crew'); }}>Create crew</Button>
       <Link to={profilesPath}>Units</Link>
     </Space>
@@ -242,8 +248,8 @@ function CrewRoster(props: RoutedPageProps) {
 
 function RemoveMember(props: { hasRules: boolean; crew: Crew; binding: Binding; onCancel: () => void; onRemoved: () => void }) {
   const [crew, setCrew] = useState(props.crew);
-  const [form] = Form.useForm<{ reason: string }>();
-  const input = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
+  const [form] = useForm<{ reason: string }>();
+  const input = useRef<React.ComponentRef<typeof TextArea>>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const { id } = props.binding;
@@ -274,15 +280,15 @@ function RemoveMember(props: { hasRules: boolean; crew: Crew; binding: Binding; 
     } finally { setBusy(false); }
   }
   return <Modal open title={`Remove ${nameOf(props.binding)} from this crew?`}
-    okText={impact?.action ?? 'Remove'} okButtonProps={{ danger: true, disabled: !impact }}
+    okText={impact?.action ?? 'Remove'} okButtonProps={{ destructive: true, disabled: !impact }}
     confirmLoading={busy} onOk={form.submit} onCancel={() => { if (!busy) props.onCancel(); }}>
     {props.hasRules && <p>This bot will lose any assignments it inherits from this crew. Individual choices and exclusions stay in place.</p>}
     <p>{impact?.detail ?? 'This bot has already left the crew.'}</p>
     {error && <Alert type="warning" message={error} showIcon />}
     <Form form={form} layout="vertical" disabled={busy} onFinish={submit} onFinishFailed={() => input.current?.focus()}>
-      <Form.Item name="reason" label="Reason" rules={[{ required: true, whitespace: true, message: 'Enter a reason.' }]}>
-        <Input.TextArea ref={input} autoSize={{ minRows: 2, maxRows: 6 }} />
-      </Form.Item>
+      <Field name="reason" label="Reason" rules={[{ required: true, whitespace: true, message: 'Enter a reason.' }]}>
+        <TextArea ref={input} autoSize={{ minRows: 2, maxRows: 6 }} />
+      </Field>
     </Form>
   </Modal>;
 }

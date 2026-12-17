@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
-import { Button, DirectorySearch, DirectorySearchButton, Empty, Space, Typography } from '@m3/ui';
+import { Button, DirectorySearch, DirectorySearchButton, Empty, Space, BodyText } from '#ui';
 import { Eye } from 'lucide-react';
 import { ItemDetails } from './ItemDetails';
 import { CollectionPreview } from './CollectionPreview';
@@ -27,7 +27,7 @@ export function ResourceList(props: {
     return props.rows.filter((row) => searchableText(row).toLowerCase().includes(normalized));
   }, [props.rows, query]);
   if (!props.rows.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No rows" />;
+    return <Empty compact description="No rows" />;
   }
   const scalarRows = props.rows.every(isScalarRow);
   const fields = buildFields(filteredRows.length ? filteredRows : props.rows, props.preferredColumns, props.hiddenColumns);
@@ -45,11 +45,11 @@ export function ResourceList(props: {
             <div className="resource-scalar-list">
               {rows.map((row, index) => (
                 <article className="resource-scalar-item" key={scalarRowKey(row, offset + index)}>
-                  <Typography.Text className="resource-scalar-value">{formatCell(row)}</Typography.Text>
+                  <BodyText className="resource-scalar-value">{formatCell(row)}</BodyText>
                   {props.actions || props.onInspect ? (
                     <Space size={4} wrap>
                       {props.onInspect ? (
-                        <Button type="text" size="small" icon={<Eye size={16} />} aria-label="Inspect row" onClick={() => props.onInspect?.(row)} />
+                        <Button variant="text" size="small" icon={<Eye size={16} />} aria-label="Inspect row" onClick={() => props.onInspect?.(row)} />
                       ) : null}
                       {props.actions?.(row)}
                     </Space>
@@ -66,8 +66,8 @@ export function ResourceList(props: {
                 const key = rowKey(row, offset + index);
                 const entry = <div className="resource-list-entry">
                   <div>
-                    <Typography.Text strong>{title}</Typography.Text>
-                    <Typography.Text type="secondary">{resourceSubtitle(row)}</Typography.Text>
+                    <BodyText strong>{title}</BodyText>
+                    <BodyText type="secondary">{resourceSubtitle(row)}</BodyText>
                   </div>
                   {props.actions?.(row)}
                 </div>;
@@ -87,7 +87,7 @@ export function ResourceList(props: {
           )}
         </CollectionPreview>
       ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching rows" />
+        <Empty compact description="No matching rows" />
       )}
     </Space>
   );

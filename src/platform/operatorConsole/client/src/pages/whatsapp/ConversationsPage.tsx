@@ -1,3 +1,7 @@
+import {
+  useFeedback, AdwaitaHeaderBar, AdwaitaStatusPage, Alert, Button, Dropdown, Input, List, Select, Space,
+  BodyText, Heading, ListRow,
+} from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import './conversation-adwaita.css';
 import { inboxListSearch } from '../../app/paths';
@@ -11,8 +15,9 @@ import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { archiveCopy, ConversationAvatar, ConversationSplitPane, useChatAvatarRefresh, useConversationSplit, type ChatAvatarUpdate } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, SkinLabel, Space, Typography } from '@m3/ui';
-import { Download, ArrowLeft, Check, ChevronDown, ChevronRight, MessageCircle, MessageSquare, Plus, Settings, UserRound, Users } from 'lucide-react';
+
+import { ArrowLeft, MessageCircle, MessageSquare, UserRound, Users } from "lucide-react";
+import { Download, Check, ChevronDown, ChevronRight, Plus, Settings } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { api, withQueryParams } from '../../api/client';
@@ -60,7 +65,7 @@ function entryOf(chat: InboxChat): ConversationEntry {
  * the chat, read only) and the plugins'.
  */
 export function ConversationsPage(props: RoutedPageProps) {
-  const { message, modal } = App.useApp();
+  const { message, modal } = useFeedback();
   const split = useConversationSplit();
   const crew = useCrew(props);
   const crewId = crew?.crewId ?? '';
@@ -289,7 +294,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const renderChild = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean; isGeneralSubgroup?: boolean }, linked = false) => {
     const registered = registeredChildren.find(child => child.chatId === group.chatId);
     const showJoin = linked && !group.isCommunityAnnounce && (!registered || groupDeparture(registered) || registered.latestCapability?.botIsMember === false);
-    return <List.Item actions={showJoin ? [
+    return <ListRow actions={showJoin ? [
       <Button key="join" size="small" onClick={() => modal.confirm({
         title: `Join ${group.displayName} as ${senderName}?`,
         onOk: async () => {
@@ -300,9 +305,9 @@ export function ConversationsPage(props: RoutedPageProps) {
         }
       })}>Join</Button>
     ] : []}>
-      <Button type="text" block className="community-chat-link" onClick={() => select(group.chatId)}>
+      <Button variant="text" fullWidth className="community-chat-link" onClick={() => select(group.chatId)}>
         <Users size={18}/>{group.displayName}{group.isCommunityAnnounce ? ' · Announcements' : group.isGeneralSubgroup ? ' · General' : ''}<ChevronRight size={16}/></Button>
-    </List.Item>;
+    </ListRow>;
   };
   const renderGroupDirectory = (linked: typeof liveChildren) => {
     const current = (linked ?? children).filter(row => !loaded.find(entry => entry.chat.id === row.chatId)?.chat.dismantled);
@@ -329,12 +334,12 @@ export function ConversationsPage(props: RoutedPageProps) {
     value={sendAs} onChange={setSendAs} popupMatchSelectWidth={false}
     options={senderOptions} /> : <strong>{senderName}</strong>;
   const composerSender = senders.length <= 1
-    ? <span className="composer-sender-name"><SkinLabel>Send as</SkinLabel> <strong>{senderName}</strong></span>
+    ? <span className="composer-sender-name"><>Send as</> <strong>{senderName}</strong></span>
     : <Dropdown trigger={['click']} placement="topLeft" menu={{
         items: senderOptions.map(({ value, label }) => ({ key: value, label, icon: value === sendAs ? <Check size={16}/> : undefined })),
         onClick: ({ key }) => setSendAs(key)
       }}>
-        <Button className="composer-sender-menu" type="text" size="small"
+        <Button className="composer-sender-menu" variant="text" size="small"
           icon={<UserRound size={16}/>} aria-label={`Send as ${senderName}`}
           title={`Send as ${senderName}`}>
 
@@ -345,33 +350,33 @@ export function ConversationsPage(props: RoutedPageProps) {
   const communityName = selected?.parentName ?? found?.community?.root.title ?? 'Community';
   const titleContext = selected && <Space className="conversation-title-context" size={4} wrap>
     {communityParent
-      ? <Button type="link" size="small" onClick={() => select(communityParent)}>
+      ? <Button variant="link" size="small" onClick={() => select(communityParent)}>
         {communityName} <ChevronRight size={12} /></Button>
-      : <Typography.Text type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
+      : <BodyText type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</BodyText>}
   </Space>;
   const chatToolItems = chatMenu.map((slot, i) => ({
     key: 'chat-tool-' + i, label: <span className="plugin-menu-label">{slot.title}<PluginAttribution name={slot.pluginName} /></span>,
     onClick: () => modal.info({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }),
   }));
   const chatTools = chatToolItems.length > 0 && <Dropdown trigger={['click']} menu={{ items: chatToolItems }}>
-    <Button type="text" aria-label="Chat tools" icon={<ActionIcon name="overflow" />} />
+    <Button variant="text" aria-label="Chat tools" icon={<ActionIcon name="overflow" />} />
   </Dropdown>;
   const paneActions = tabs.filter(item => item.id !== panel).map(item => {
     const id = stringValue(item.id);
     if (id === 'chat' && selected?.kind !== 'community') {
       const language = navigator.language.startsWith('pt') ? 'pt' : 'en';
       const label = archiveCopy[language].messagesTab;
-      return <Button key={id} type="text" size="small" aria-label={label} title={label}
+      return <Button key={id} variant="text" size="small" aria-label={label} title={label}
         icon={<MessageSquare size={16} aria-hidden="true" />} onClick={() => selectPanel(id)}>
         <span className="conversation-messages-label">{label}</span>
       </Button>;
     }
     const label = stringValue(item.label);
-    return <Button key={id} type="text" aria-label={label} title={label}
+    return <Button key={id} variant="text" aria-label={label} title={label}
       icon={id === 'chat' ? <MessageCircle size={16} /> : <Settings size={16} />}
       onClick={() => selectPanel(id)} />;
   });
-  const back = <Button className="conversation-back" type="text" aria-label="Back to chats"
+  const back = <Button className="conversation-back" variant="text" aria-label="Back to chats"
     icon={<ArrowLeft size={20} />} onClick={showList} />;
   return <>
     <PageActions
@@ -409,12 +414,12 @@ export function ConversationsPage(props: RoutedPageProps) {
             aria-label="Messages"
             className="conversation-chat" hidden={panel !== 'chat'}>
             {selected.kind === 'community' ? (panel === 'chat' ? <div className="conversation-settings">
-              <Typography.Title level={4}>Community conversations</Typography.Title>
+              <Heading level={4}>Community conversations</Heading>
               <Space wrap>
                 <Button icon={<Plus size={16}/>} onClick={() => update({ panel: 'settings', info: 'groups' })}>Manage groups</Button>
-                {reader && <Button icon={<ActionIcon name="refresh" />} loading={communityDirectory.loading} onClick={communityDirectory.reload}>Refresh groups</Button>}
+                {reader && <Button icon={<ActionIcon name="refresh" />} busy={communityDirectory.loading} onClick={communityDirectory.reload}>Refresh groups</Button>}
               </Space>
-              {!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}
+              {!liveChildren && !communityDirectory.loading ? <BodyText type="secondary">Showing groups from the last sync</BodyText> : null}
               {renderGroupDirectory(liveChildren)}
             </div> : null) : <>
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
@@ -424,7 +429,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
-                ? <Typography.Text type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</Typography.Text>
+                ? <BodyText type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</BodyText>
                 : <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact reply={reply} onReplyConsumed={() => setReply(null)}
                     senderControl={composerSender} senderReason={reason}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
@@ -437,7 +442,7 @@ export function ConversationsPage(props: RoutedPageProps) {
             className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
             {surfaces.error ? <Alert showIcon type="warning" message="Chat extensions are unavailable"
               action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
-            {senders.length > 1 ? <Typography.Text type="secondary" className="conversation-settings-as">WhatsApp settings as {senderSwitch}</Typography.Text> : null}
+            {senders.length > 1 ? <BodyText type="secondary" className="conversation-settings-as">WhatsApp settings as {senderSwitch}</BodyText> : null}
             <ChatPanelsContext.Provider value={panelHost}>
             {selected.kind === 'personal'
               ? <ContactSettingsPanel runtimeBindingId={reader} chatId={chatId} label={title}

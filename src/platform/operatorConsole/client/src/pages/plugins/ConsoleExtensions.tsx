@@ -4,7 +4,7 @@ import { PluginAttribution } from '../../components/PluginContribution';
 import { pluginPageOwner } from '../../app/pluginPageOwner';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, Empty, Modal, Select, SkinLabel, Space, Tabs, Typography } from '@m3/ui';
+import { Alert, Button, Empty, Modal, Select, Space, Tabs, BodyText, Heading } from '#ui';
 import { Navigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
@@ -34,7 +34,7 @@ export function ContextualExtensions(props: Pick<RoutedPageProps, 'manifest' | '
     props.refreshKey, props.onAuthLost);
   const links = candidates.filter(page => enabledExtension(scope.data, stringValue(page.rendererOptions?.pluginId)));
   if (!links.length) return null;
-  return <section aria-label={props.label ?? 'Extensions'}><Typography.Title level={5}>{props.label ?? 'Extensions'}</Typography.Title>
+  return <section aria-label={props.label ?? 'Extensions'}><Heading level={5}>{props.label ?? 'Extensions'}</Heading>
     <Space wrap>{links.map(page => {
       const owner = pluginPageOwner(props.manifest, page);
       return <Link key={page.id} className="plugin-frame console-extension-link" to={withQueryParams(page.path, {
@@ -111,7 +111,7 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
   const profileHome = props.inlinePanel && kinds[0] === 'profile' && target === 'profile'
     && kinds.every(kind => kind === 'profile' || kind === 'group' || kind === 'community');
   return <Space direction="vertical" className="full-width">
-    {props.inlinePanel ? (!ready && <Typography.Title level={5}>{props.inlinePanel.panel.descriptor.label}</Typography.Title>) : props.pages.length === 1 ? <span>Extension · <strong>{page.title}</strong></span> :
+    {props.inlinePanel ? (!ready && <Heading level={5}>{props.inlinePanel.panel.descriptor.label}</Heading>) : props.pages.length === 1 ? <span>Extension · <strong>{page.title}</strong></span> :
     <Select showSearch optionFilterProp="label" aria-label="Console extension" value={page.id} options={props.pages.map(tool => ({ value: tool.id, label: tool.title }))}
       onChange={id => change('extension', id)} />}
     {profileHome ? null : kinds.length === 1 ? <span>Target type · {targetLabels[target]}</span> :
@@ -123,9 +123,9 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
       onChange={id => change('targetId', id)} />}
     {choices.error && <Alert showIcon type="error" message={choices.error} />}
     {!choices.loading && choices.data?.length === 0 && !query &&
-      <Typography.Text type="secondary">No matching targets are available in this Bot Profile.</Typography.Text>}
+      <BodyText type="secondary">No matching targets are available in this Bot Profile.</BodyText>}
     {personContexts.error ? <Alert showIcon type="error" message={personContexts.error} /> : null}
-    {personContexts.data?.length === 0 && person ? <Typography.Text type="secondary">This person has no context in this Bot Profile.</Typography.Text> : null}
+    {personContexts.data?.length === 0 && person ? <BodyText type="secondary">This person has no context in this Bot Profile.</BodyText> : null}
     {person && (personContexts.data?.length ?? 0) > 1 ? <Select aria-label="Community context" placeholder="Choose a community context"
       value={selectedContext?.id ?? null} showSearch optionFilterProp="label" options={personContexts.data?.map(row => ({ value: row.id, label: row.label })) ?? []}
       onChange={id => setPickedContext({ person, id })} /> : null}
@@ -238,7 +238,7 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   return <div className="m-page m-page-narrow work-queues">
     {requestedScope && scopeId && requestedScope !== scopeId && <Alert showIcon type="warning"
       message={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
-    <PageChrome actions={<Button type="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
+    <PageChrome actions={<Button variant="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
       <span className="queue-profile-name">{stringValue(choices.find(row => row.id === scopeId)?.name, 'Bot Profile')}</span></Button>} />
     {profilePickerOpen && <Modal title="Choose a Bot Profile" open footer={null} onCancel={() => setProfilePickerOpen(false)}>
       <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile"
@@ -269,8 +269,8 @@ function WorkQueue(props: RoutedPageProps & { extension: OperatorConsolePageDesc
     const items = asArray(data.items).map(asRecord).filter(item => typeof item.id === 'string' && typeof item.label === 'string' && typeof item.targetId === 'string'
       && asArray(props.extension.rendererOptions?.targets).includes(item.target));
     if (!items.length) return <details className="work-queue-quiet">
-      <summary><SkinLabel>{props.label}</SkinLabel> · No pending work</summary>
-      {owner ? <Typography.Text type="secondary">From {owner}</Typography.Text> : null}
+      <summary><>{props.label}</> · No pending work</summary>
+      {owner ? <BodyText type="secondary">From {owner}</BodyText> : null}
     </details>;
     const itemRow = (item: ReturnType<typeof asRecord>) => <EntityRow key={stringValue(item.id)} title={stringValue(item.label)}
       to={withQueryParams(props.extension.path, {
@@ -280,7 +280,7 @@ function WorkQueue(props: RoutedPageProps & { extension: OperatorConsolePageDesc
     return <Section title={props.label} description={`${items.length} waiting${owner ? ` · From ${owner}` : ''}`} flush>
       <div className="m-list work-queue-items">{itemRow(items[0]!)}</div>
       {items.length > 1 ? <details>
-        <summary><SkinLabel>More pending work</SkinLabel> ({items.length - 1})</summary>
+        <summary><>More pending work</> ({items.length - 1})</summary>
         <div className="m-list work-queue-items">{items.slice(1).map(itemRow)}</div>
       </details> : null}
     </Section>;

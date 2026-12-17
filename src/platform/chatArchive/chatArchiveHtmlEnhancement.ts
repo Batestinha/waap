@@ -265,9 +265,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
   }
 
-  const requestedSkin = root.dataset.skin;
-  const skin = embedded && ['m3', 'breeze', 'adwaita'].includes(requestedSkin) ? requestedSkin : '';
-  if (skin) {
+  if (embedded) {
     let tooltipTarget;
     let tooltip;
     let tooltipTimer;
@@ -328,7 +326,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       : (day.slice(0, 4) === today.slice(0, 4) ? dateLabels : datedLabels).format(date);
   };
   const groupConversation = container => {
-    if (!skin || !container) return;
+    if (!embedded || !container) return;
     const children = [...container.children];
     let day = '';
     children.forEach((entry, index) => {
@@ -346,7 +344,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     });
   };
   const arrangeConversationRow = (entry, bubble) => {
-    if (!skin) return;
+    if (!embedded) return;
     const row = bubble.parentElement;
     const header = bubble.querySelector(':scope > .message-head');
     const time = header?.querySelector('time');
@@ -363,26 +361,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     bubble.before(stack);
     stack.append(header, bubble, tail);
     row.classList.add('archive-message-row');
-    if (skin === 'breeze') {
-      const speakerColors = ['primary', 'info', 'warning', 'error'];
-      const colorIndex = parseInt(entry.dataset.archiveSpeaker || '0', 16) % speakerColors.length;
-      header.style.setProperty('--archive-speaker-color', 'var(--archive-speaker-' + speakerColors[colorIndex] + ', var(--text))');
-    }
     const toolbar = document.createElement('div');
     toolbar.className = 'archive-message-tools';
-    if (skin === 'breeze') {
-      row.append(toolbar);
-      const quote = bubble.querySelector('.quote-link[data-archive-host-action="show-message"]');
-      if (quote instanceof HTMLButtonElement) {
-        const jump = document.createElement('button');
-        jump.type = 'button';
-        jump.className = 'archive-quote-action';
-        jump.textContent = '↪';
-        jump.setAttribute('aria-label', locale === 'pt-PT' ? 'Ir para a mensagem citada' : 'Go to quoted message');
-        jump.addEventListener('click', () => quote.click());
-        toolbar.append(jump);
-      }
-    } else bubble.append(toolbar);
+    bubble.append(toolbar);
     return toolbar;
   };
 
@@ -680,8 +661,8 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [name, value] of Object.entries({ viewBox:'0 0 24 24', width:'16', height:'16', 'aria-hidden':'true' })) icon.setAttribute(name, value);
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    const glyph = skin
-      ? { d: skin === 'm3' ? 'M12 6h.01 M12 12h.01 M12 18h.01' : 'M6 12h.01 M12 12h.01 M18 12h.01',
+    const glyph = embedded
+      ? { d: 'M6 12h.01 M12 12h.01 M18 12h.01',
           'stroke-linecap':'round', 'stroke-width':'3' }
       : { d:'m6 9 6 6 6-6', 'stroke-width':'2' };
     for (const [name, value] of Object.entries({ ...glyph, fill:'none', stroke:'currentColor' })) path.setAttribute(name, value);

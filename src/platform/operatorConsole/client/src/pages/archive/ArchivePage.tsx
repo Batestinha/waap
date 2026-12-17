@@ -1,3 +1,4 @@
+import { Field } from "#ui";
 import { MessageComposer } from '../whatsapp/MessageComposer';
 import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import { createArrivalSignal, type ArrivalSignal } from '../whatsapp/arrivalSignal';
@@ -7,8 +8,8 @@ import './archive-adwaita.css';
 import { z } from 'zod';
 import type { ReactElement } from 'react';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Card, Form, InputNumber, Modal, Select, Space, useSkin } from '@m3/ui';
-import { Download } from 'lucide-react';
+import { Alert, Card, Form, InputNumber, Modal, Select, Space, useAppearance } from '#ui';
+import { Download } from "#ui/icons";
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { asRecord, stringValue } from '../../components/value';
@@ -36,7 +37,7 @@ const archiveUpdatePageSchema = z.object({
 export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; viewerBindingId?: string | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
-  const { resolvedTheme, skin } = useSkin();
+  const { resolvedTheme } = useAppearance();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const conversation = useRef(props.conversation);
   conversation.current = props.conversation;
@@ -120,7 +121,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
   if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse the archive." />;
   const conversationId = new URLSearchParams(location.search).get('chatId') ?? '';
   return <>
-    <ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} skin={skin} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+    <ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
     />
     {!props.conversation && conversationId ? <Space direction="vertical" size="large" className="full-width" style={{marginTop:20}}>
       <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} label={chatLabels[`${runtimeBindingId}:${conversationId}`] ?? conversationId} onQueued={arrivals.notify} />
@@ -163,7 +164,7 @@ export function ArchiveExportDialog(props: {
         }}
       >
         <Form layout="vertical">
-          <Form.Item label="Format">
+          <Field label="Format">
             <Select<ChatArchiveDownloadFormat>
               value={format}
               options={[
@@ -174,8 +175,8 @@ export function ArchiveExportDialog(props: {
               ]}
               onChange={setFormat}
             />
-          </Form.Item>
-          <Form.Item label="Archive coverage">
+          </Field>
+          <Field label="Archive coverage">
             <Select<ChatArchiveDownloadMode>
               value={mode}
               options={[
@@ -185,7 +186,7 @@ export function ArchiveExportDialog(props: {
               ]}
               onChange={setMode}
             />
-          </Form.Item>
+          </Field>
           {mode === 'complete' ? (
             <Alert
               type="info"
@@ -194,7 +195,7 @@ export function ArchiveExportDialog(props: {
               description="If this archive exceeds the synchronous safety limit, the export is refused instead of silently dropping messages."
             />
           ) : (
-            <Form.Item
+            <Field
               label="Maximum messages"
               extra={`The document and filename will identify the export as partial and disclose omitted coverage. Maximum ${MAX_ARCHIVE_EXPORT_MESSAGES.toLocaleString()}.`}
             >
@@ -205,7 +206,7 @@ export function ArchiveExportDialog(props: {
                 value={maxMessages}
                 onChange={(value) => setMaxMessages(typeof value === 'number' ? value : 5_000)}
               />
-            </Form.Item>
+            </Field>
           )}
         </Form>
       </Modal>

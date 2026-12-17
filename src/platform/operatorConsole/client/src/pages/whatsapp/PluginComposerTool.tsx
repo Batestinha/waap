@@ -1,6 +1,6 @@
 import { PluginAttribution } from '../../components/PluginContribution';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Modal, Select, Typography } from '@m3/ui';
+import { Alert, Button, Modal, Select, BodyText } from '#ui';
 import { Bell, Calendar, CloudSun, FileText, ListChecks, MapPin, Newspaper, Puzzle, Sparkles } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
@@ -88,10 +88,10 @@ export function PluginComposerTool(props: {
     width={720} styles={{ body: { padding: '4px' } }}
     footer={result ? [
       <Button key="answers" onClick={() => setResult(null)}>Change answers</Button>,
-      <Button key="use" type="primary" onClick={() => props.onUse(result.draft)}>Put in message box</Button>
+      <Button key="use" variant="primary" onClick={() => props.onUse(result.draft)}>Put in message box</Button>
     ] : [
       <Button key="cancel" onClick={props.onClose}>Cancel</Button>,
-      <Button key="prepare" type="primary" loading={busy || optionState.loading}
+      <Button key="prepare" variant="primary" busy={busy || optionState.loading}
         disabled={!contextKey || Boolean(optionState.error) || !hasChoices || missingRequired}
         onClick={() => void prepare()}>Prepare message</Button>
     ]}>
@@ -101,7 +101,7 @@ export function PluginComposerTool(props: {
         options={tool.contextChoices.map(({ key, label }) => ({ value: key, label }))} /> : null}
       {result ? <div className="plugin-tool-result">
         <DraftPreview draft={result.draft} />
-        {result.note ? <Typography.Text type="secondary" className="plugin-tool-note">{result.note}</Typography.Text> : null}
+        {result.note ? <BodyText type="secondary" className="plugin-tool-note">{result.note}</BodyText> : null}
       </div> : <div className="plugin-tool-form">
         {optionState.error ? <Alert showIcon type="error" message="Draft choices are unavailable" description={optionState.error}
           action={<Button onClick={optionState.reload}>Retry</Button>} /> : null}

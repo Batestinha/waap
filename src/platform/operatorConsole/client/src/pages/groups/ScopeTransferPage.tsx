@@ -1,6 +1,10 @@
+import {
+  useFeedback, Alert, Button, Card, Collapse, Descriptions, Empty, List, Select, Space, Steps, Tag, BodyText,
+  BodyParagraph, ListRow, TextArea, CheckboxGroup,
+} from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import { useMemo, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Checkbox, Collapse, Descriptions, Empty, Input, List, Select, Space, Steps, Tag, Typography } from '@m3/ui';
+
 import { ArrowRightLeft, Eye, Undo2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage, withQueryParams } from '../../api/client';
@@ -47,7 +51,7 @@ async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
 }
 
 export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
-  const { modal, message } = App.useApp();
+  const { modal, message } = useFeedback();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const scopes = useOptionalPageData<Array<{ id: string; name: string }>>(
     runtimeBindingId ? withQueryParams('/api/v1/operator-console/transfer-units', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
@@ -69,7 +73,7 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
       } catch (failure) { message.error(errorMessage(failure)); } finally { setBusy(null); }
     };
     if (!confirm) return go();
-    modal.confirm({ title: confirm.title, content: confirm.content, okButtonProps: { danger: true }, onOk: go });
+    modal.confirm({ title: confirm.title, content: confirm.content, okButtonProps: { destructive: true }, onOk: go });
   };
 
   const scopeOptions = useMemo(() => (scopes.data ?? []).map(scope => ({ value: scope.id, label: scope.name })), [scopes]);
@@ -81,9 +85,9 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
     <Space direction="vertical" size="large" className="full-width">
       <Card title="Transfer a community or group">
         <Space direction="vertical" className="full-width">
-          <Typography.Paragraph type="secondary">
+          <BodyParagraph type="secondary">
             Choose the account that will serve these chats. Review group assignments and any queued jobs before applying.
-          </Typography.Paragraph>
+          </BodyParagraph>
           <Space wrap>
             <Select style={{ width: '100%', maxWidth: 340 }} aria-label="Community or group" placeholder="Community or group" options={scopeOptions} {...(scopeId ? { value: scopeId } : {})}
               onChange={value => { setScopeId(value); setToBindingId(undefined); }} showSearch optionFilterProp="label" />
@@ -93,7 +97,7 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
             <Button icon={<ActionIcon name="refresh" />} onClick={() => void load()} disabled={!scopeId}>Refresh</Button>
           </Space>
           {error ? <Alert type="error" showIcon message={error} /> : null}
-          {overview ? <Typography.Text>Now on: {overview.ownerBindings.map(label).join(', ') || '—'}</Typography.Text> : null}
+          {overview ? <BodyText>Now on: {overview.ownerBindings.map(label).join(', ') || '—'}</BodyText> : null}
         </Space>
       </Card>
 
@@ -101,7 +105,7 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
         <Card title={<Space><Eye size={16} />Plan</Space>}>
           <Space direction="vertical" className="full-width">
             {plan.blockers.length
-              ? <Alert type="error" showIcon message="Blocked" description={<List size="small" dataSource={plan.blockers} renderItem={item => <List.Item>{item}</List.Item>} />} />
+              ? <Alert type="error" showIcon message="Blocked" description={<List size="small" dataSource={plan.blockers} renderItem={item => <ListRow>{item}</ListRow>} />} />
               : <Alert type="success" showIcon message="Ready to move" />}
             <Descriptions size="small" column={{ xs: 1, md: 2 }} items={[
               { key: 'groups', label: 'Groups', children: `${plan.groups.length} (${plan.groups.filter(group => !group.targetGroupId).length} new on the target bot)` },
@@ -110,9 +114,9 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
               { key: 'left', label: 'Stays on the old bot', children: Object.entries(plan.leftOnSource).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(' · ') || '—' },
               { key: 'jobs', label: 'Queued jobs on the old bot', children: overview?.queuedJobs ? `${overview.queuedJobs.movable} (${overview.queuedJobs.active} running)` : '—' }
             ]} />
-            {plan.notes.length ? <Alert type="info" showIcon message="Before you move" description={<List size="small" dataSource={plan.notes} renderItem={item => <List.Item>{item}</List.Item>} />} /> : null}
-            <Input.TextArea rows={2} placeholder="Reason (kept in the move receipt and audit log)" value={reason} onChange={event => setReason(event.target.value)} />
-            <Button type="primary" danger icon={<ArrowRightLeft size={16} />} loading={busy === 'scope.transfer.apply'}
+            {plan.notes.length ? <Alert type="info" showIcon message="Before you move" description={<List size="small" dataSource={plan.notes} renderItem={item => <ListRow>{item}</ListRow>} />} /> : null}
+            <TextArea rows={2} placeholder="Reason (kept in the move receipt and audit log)" value={reason} onChange={event => setReason(event.target.value)} />
+            <Button variant="primary" destructive icon={<ArrowRightLeft size={16} />} busy={busy === 'scope.transfer.apply'}
               disabled={Boolean(plan.blockers.length) || !reason.trim()}
               onClick={() => void step('scope.transfer.apply', { scopeId, toBindingId, fingerprint: plan.fingerprint, reason: reason.trim() },
                 { title: `Move ${overview?.scope.name} to ${label(bindingById(toBindingId ?? ''))}?`, content: 'The selected account takes responsibility for these chats. You can review queued jobs after the transfer.' })}>
@@ -145,15 +149,15 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
               : (
                 <Space direction="vertical">
                   {overview?.queuedJobs && Object.keys(overview.queuedJobs.byType).length ? (
-                    <Checkbox.Group value={drop} onChange={values => setDrop(values as string[])}
+                    <CheckboxGroup value={drop} onChange={values => setDrop(values as string[])}
                       options={Object.entries(overview.queuedJobs.byType).map(([type, count]) => ({ value: type, label: `Drop: ${jobLabel(type)} (${count})` }))} />
-                  ) : <Typography.Text type="secondary">No queued jobs on the old bot.</Typography.Text>}
-                  <Button loading={busy === 'scope.transfer.jobs.move'} onClick={() => void step('scope.transfer.jobs.move', { transferId: latest.id, drop },
+                  ) : <BodyText type="secondary">No queued jobs on the old bot.</BodyText>}
+                  <Button busy={busy === 'scope.transfer.jobs.move'} onClick={() => void step('scope.transfer.jobs.move', { transferId: latest.id, drop },
                     { title: 'Move the queued jobs?', content: drop.length ? `Dropped instead: ${drop.map(jobLabel).join(', ')}` : 'All of them move, keeping their timing.' })}>Move queued jobs</Button>
                 </Space>
               ) },
           ]} />
-          <Button icon={<Undo2 size={16} />} danger style={{ marginTop: 16 }} loading={busy === 'scope.transfer.rollback'}
+          <Button icon={<Undo2 size={16} />} destructive style={{ marginTop: 16 }} busy={busy === 'scope.transfer.rollback'}
             onClick={() => void step('scope.transfer.rollback', { transferId: latest.id, reason: reason.trim() || 'operator undo' },
               { title: 'Undo this move?', content: 'The community moves back to its previous bot from the receipt.' })}>Undo move</Button>
     </>;

@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { installedPluginsPath as PLUGINS_PATH } from '../../../../pluginNavigation';
 import { PluginRuntimeActivationPanel } from '../plugins/PluginsPage';
 import type { PluginStoreResponse } from '../../types';
-import { Button, Collapse, SkinLabel, Space, Typography } from '@m3/ui';
+import { Button, Collapse, Space, BodyText } from '#ui';
 import { useNavigate } from 'react-router-dom';
 import { Activity, AlertTriangle, Bell, Database, Puzzle, Server, Smartphone, Unplug } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -67,7 +67,7 @@ function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost
         ]} />
       <Space wrap>
         <StatusLabel tone={overallTone(data.overallStatus)}>{overallLabel(data.overallStatus)}</StatusLabel>
-        <Typography.Text type="secondary">Checked {formatWhen(data.generatedAt)}</Typography.Text>
+        <BodyText type="secondary">Checked {formatWhen(data.generatedAt)}</BodyText>
       </Space>
       {data.incidents.some(incident => incident.severity !== 'info') ? <Section title="Needs attention" flush>
         <div className="m-list diagnostics-list">
@@ -113,7 +113,7 @@ function OverviewRuntimes(props: { runtimes: OperatorConsoleOverviewRuntime[]; r
   return <Section title="Bots" flush>
     {attention.length ? rows(attention) : null}
     {running.length ? <details className="diagnostics-disclosure">
-      <summary><SkinLabel>Healthy bots</SkinLabel> ({running.length})</summary>
+      <summary><>Healthy bots</> ({running.length})</summary>
       {rows(running)}
     </details> : null}
     {!props.runtimes.length ? <EmptyState compact icon={<Server size={22} />} title="No bots yet"

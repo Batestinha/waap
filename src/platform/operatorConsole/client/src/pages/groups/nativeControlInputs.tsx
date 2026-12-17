@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Avatar, Button, Select, Slider, Space, Typography } from '@m3/ui';
+import { Avatar, Button, Select, Slider, Space, BodyText } from '#ui';
 import { useOptionalPageData } from '../../app/hooks';
 import { errorMessage, withQueryParams } from '../../api/client';
 import type { JsonRecord } from '../../components/value';
@@ -91,7 +91,7 @@ export function GroupPhotoInput(props: { disabled: boolean; onChange: (value: un
         onChange={setVertical} onChangeComplete={value => crop(zoom, horizontal, value)} /></label>
     </> : null}
     <Space>
-      <Button disabled={props.disabled} loading={loading} onClick={() => fileInput.current?.click()}>Choose photo</Button>
+      <Button disabled={props.disabled} busy={loading} onClick={() => fileInput.current?.click()}>Choose photo</Button>
       <Button disabled={props.disabled || loading} onClick={() => {
         source.current?.close();
         source.current = undefined;
@@ -99,7 +99,7 @@ export function GroupPhotoInput(props: { disabled: boolean; onChange: (value: un
         props.onChange({ remove: true });
       }}>Remove photo</Button>
     </Space>
-    {error ? <Typography.Text type="danger">{error}</Typography.Text> : null}
+    {error ? <BodyText type="danger">{error}</BodyText> : null}
   </Space>;
 }
 
@@ -132,6 +132,6 @@ export function NativeTargetPicker(props: {
     <Select disabled={props.disabled} aria-label={label} placeholder={'Choose a ' + label.toLowerCase()}
       showSearch allowClear optionFilterProp="label" options={options} loading={result.loading}
       onFocus={() => setLoad(true)} onChange={props.onChange} />
-    {result.error ? <Typography.Text type="danger">{result.error}</Typography.Text> : null}
+    {result.error ? <BodyText type="danger">{result.error}</BodyText> : null}
   </>;
 }

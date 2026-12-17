@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Typography } from '@m3/ui';
+import { Alert, Button, BodyText } from '#ui';
 import { api } from '../api/client';
 
 /** What the console reports about one plugin's (or one message catalog's) queued translations. */
@@ -77,5 +77,5 @@ export function TextTranslationNotice(props: { controlId: string; runtimeBinding
       description={`${status.lastError ?? 'The translation failed.'} Your saved text is already in use; other languages keep the previous translation.${next ? ` Next try at ${next}.` : ''}`}
       action={<Button size="small" onClick={() => void flushTextTranslation({ controlId, runtimeBindingId, scopeId }, true).then(show).catch(() => undefined)}>Try now</Button>} />;
   }
-  return <Typography.Text type="secondary" role="status">{textTranslationNoticeText(status)}</Typography.Text>;
+  return <BodyText type="secondary" role="status">{textTranslationNoticeText(status)}</BodyText>;
 }

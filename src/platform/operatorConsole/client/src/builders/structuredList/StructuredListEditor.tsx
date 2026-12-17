@@ -1,6 +1,7 @@
+import { useFeedback, Alert, Button, Collapse, Empty, List, Modal, Popconfirm, Select, Space, Tag, BodyText, ListRow } from "#ui";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Alert, App, Button, Collapse, Empty, Input, List, Modal, Popconfirm, Select, Space, Tag, Typography } from '@m3/ui';
-import { Copy, Plus, Trash2 } from 'lucide-react';
+
+import { Copy, Plus, Trash2 } from "#ui/icons";
 import {
   parseStructuredListLayout, structuredGet, structuredLayoutFields, structuredPrune, structuredSet, structuredSlug, structuredTemplate,
   type StructuredListLayout, type StructuredSection, type StructuredStage
@@ -9,6 +10,7 @@ import { describeTemplatePredicate, parseTemplatePredicate } from '../../../../.
 import { api, ApiError, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorDraftActivity } from '../../app/editActivity';
+import { useRowKeys } from '../../components/rowKeys';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { BuilderTokenTemplateInput } from '../../components/GuidedBuilder';
 import { ConfiguredTextContext, resolveSourceTextTree } from '../../components/ConfiguredTextContext';
@@ -144,7 +146,7 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   layout: StructuredListLayout; endpoints: Record<string, string>; savedCapabilities: Capabilities;
   singleItem?: { dataPath: string; footer(blocked: boolean): ReactNode };
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const { layout } = props;
   const configPath = props.singleItem?.dataPath ?? controlConfigPath(props);
   const idPath = layout.item.idPath;
@@ -204,7 +206,8 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   const newEntries = props.singleItem ? 0 : unsavedEntries(draft, source, { idPath, fields: allFields });
   const item = draft[selected];
   const itemId = item ? String(structuredGet(item, idPath) ?? '') : '';
-  const sampleOwner = JSON.stringify([draftKey, selected, itemId]);
+  const itemKeys = useRowKeys(draft.map(entry => String(structuredGet(entry, idPath) ?? '')));
+  const sampleOwner = JSON.stringify([draftKey, itemKeys[selected]]);
   const sample = samples.owner === sampleOwner ? samples.values : emptySample;
   const setSample = (values: SampleEvent) => setSamples({ owner: sampleOwner, values,
     lastEdited: Object.keys(values).find(key => sample[key] !== values[key]) });
@@ -473,14 +476,14 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   const issueCount = (index: number) => located.filter((issue) => issue.itemIndex === index).length + (index === selected ? blocking.length : 0);
   const panel = (definition: StructuredSection['panel'] | StructuredStage['panel']): ReactNode => !definition || !item ? null : savedIds.has(itemId)
     ? <SectionPanel {...props} panel={definition} item={item} />
-    : <Typography.Text type="secondary">Save this {noun} first.</Typography.Text>;
+    : <BodyText type="secondary">Save this {noun} first.</BodyText>;
   const fieldProps = item ? { value: item, root: item, saved: savedIds.has(itemId), onChange: update, textPath: [configPath, selected],
     parentIds: [itemId], savedItem, onBeforeApply: () => dirty ? save() : Promise.resolve(true) } : undefined;
 
   let body: ReactNode;
   if (!item || !fieldProps) body = <Empty description={`No ${noun} yet.`} />;
   else if (layout.view.kind === 'timeline') {
-    body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
+    body = <TimelineView key={sampleOwner} layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
       configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={display.capabilities} displayCapabilities={display.timelineCapabilities} variables={display.variables} sampleVariables={display.sampleVariables} refreshingSample={Boolean(layout.draftSamples && draftEndpoint && !trusted)}
       pendingSample={capabilities === emptyCapabilities && sameSampleStructure && samples.owner === sampleOwner ? samples.lastEdited : undefined}
       sample={sample} onSample={setSample}
@@ -491,7 +494,7 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
     body = <Collapse className="structured-list-sections" activeKey={openSections} onChange={(keys) => setOpenSections(keys as string[])}
       items={layout.view.sections.map((section, sectionIndex) => ({ key: `section-${sectionIndex}`, label: section.title, children:
         <Space direction="vertical" size="middle" className="full-width">
-          {section.help ? <Typography.Text type="secondary">{section.help}</Typography.Text> : null}
+          {section.help ? <BodyText type="secondary">{section.help}</BodyText> : null}
           <FieldGroup {...fieldProps} fields={section.fields} />
           {panel(section.panel)}
         </Space> }))} />;
@@ -518,7 +521,7 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
         <Button icon={<Plus size={15} />} onClick={add}>Add {noun}</Button>
         {item ? <Button icon={<Copy size={15} />} onClick={duplicate}>Duplicate</Button> : null}
         {item ? <Popconfirm title={`Remove this ${noun}?`} description="Its settings are removed with it." onConfirm={remove}>
-          <Button danger icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
+          <Button destructive icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
       </Space> : null}
       <StructuredListSaveStrip dirty={dirty} saving={saving} failed={Boolean(error)} blocked={blocking.length > 0}
         onSave={() => void save(true)} onDiscard={() => {
@@ -560,11 +563,11 @@ export function StructuredListSaveStrip(props: {
   const { dirty, saving, failed, blocked, onSave, onDiscard } = props;
   const status = saving ? 'Saving…' : failed ? 'Save failed' : blocked ? 'Needs attention' : props.newEntries ? 'Check new ID' : dirty ? 'Unsaved changes' : 'All changes saved';
   return <div className="structured-list-savebar">
-    <Typography.Text type="secondary" role="status" className="structured-list-savebar-status">
+    <BodyText type="secondary" role="status" className="structured-list-savebar-status">
       {props.onReview && (failed || blocked || props.newEntries)
-        ? <Button type="link" size="small" onClick={props.onReview}>{status}</Button> : status}</Typography.Text>
+        ? <Button variant="link" size="small" onClick={props.onReview}>{status}</Button> : status}</BodyText>
     <div className="structured-list-savebar-actions">
-      <Button type="primary" disabled={saving || blocked || (!dirty && !failed)} onClick={onSave}>{failed ? 'Try again' : 'Save'}</Button>
+      <Button variant="primary" disabled={saving || blocked || (!dirty && !failed)} onClick={onSave}>{failed ? 'Try again' : 'Save'}</Button>
       <Button disabled={saving || !dirty} onClick={onDiscard}>Discard changes</Button>
     </div>
   </div>;
@@ -578,13 +581,13 @@ function IssueList(props: { issues: readonly DraftIssue[]; layout: StructuredLis
       ? String(structuredGet(props.draft[issue.itemIndex]!, props.layout.item.labelPath) || structuredGet(props.draft[issue.itemIndex]!, props.layout.item.idPath) || '') : '';
     return [props.draft.length > 1 ? itemLabel : '', issue.site ? siteLabel(issue.site, props.layout) : ''].filter(Boolean).join(' · ');
   };
-  return <List size="small" className="structured-issue-list" dataSource={props.issues.slice(0, 20) as DraftIssue[]} renderItem={(issue) => <List.Item
-    actions={issue.site || issue.itemIndex !== undefined ? [<Button key="go" size="small" type="link" onClick={() => props.onGoTo(issue.site, issue.itemIndex)}>Go to</Button>] : []}>
+  return <List size="small" className="structured-issue-list" dataSource={props.issues.slice(0, 20) as DraftIssue[]} renderItem={(issue) => <ListRow
+    actions={issue.site || issue.itemIndex !== undefined ? [<Button key="go" size="small" variant="link" onClick={() => props.onGoTo(issue.site, issue.itemIndex)}>Go to</Button>] : []}>
     <Space direction="vertical" size={0}>
-      {where(issue) ? <Typography.Text strong>{where(issue)}</Typography.Text> : null}
-      <Typography.Text>{issue.locale ? <Tag color="orange">{language(issue.locale)}</Tag> : null}{issue.message}</Typography.Text>
+      {where(issue) ? <BodyText strong>{where(issue)}</BodyText> : null}
+      <BodyText>{issue.locale ? <Tag color="orange">{language(issue.locale)}</Tag> : null}{issue.message}</BodyText>
     </Space>
-  </List.Item>} />;
+  </ListRow>} />;
 }
 
 function SectionPanel(props: OperatorControlBuilderProps & { panel: NonNullable<StructuredSection['panel']>; endpoints: Record<string, string>; item: Item }): ReactElement {

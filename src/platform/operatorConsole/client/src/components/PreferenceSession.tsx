@@ -1,4 +1,4 @@
-import { PreferencesFooter } from '@m3/ui';
+import { PreferencesFooter } from '#ui';
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 interface DraftState {

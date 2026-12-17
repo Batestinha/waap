@@ -1,9 +1,11 @@
+import { useFeedback, Alert, Button, DirectoryItem, Drawer, Dropdown, Modal, Select, Space, BodyText } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, DirectoryItem, Drawer, Dropdown, Modal, Select, SkinLabel, Space, Typography } from '@m3/ui';
-import { AlertTriangle, BellOff, Archive, Check, Database, KeyRound, Puzzle, RotateCw, Server, Settings, Smartphone } from 'lucide-react';
+
+import { AlertTriangle, BellOff, Archive, Database, KeyRound, Puzzle, RotateCw, Server, Smartphone } from "lucide-react";
+import { Check, Settings } from "#ui/icons";
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { NOTIFICATIONS_CHANGED, notificationsChanged } from '../../api/notificationEvents';
@@ -104,7 +106,7 @@ function NotificationCenterContent(props: {
   setQuery: (query: string) => void;
   reload: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const phone = useIsPhone();
   const [params, setParams] = useSearchParams();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -122,7 +124,7 @@ function NotificationCenterContent(props: {
   const quietHistory = (render: (item: OperatorConsoleNotification) => ReactElement) =>
     <details className="attention-history"
       open={(props.status !== 'active' || quiet.some(item => item.id === requested)) || undefined}>
-      <summary><SkinLabel>Quiet and past notifications</SkinLabel>{quiet.length ? ` (${quiet.length})` : ''}</summary>
+      <summary><>Quiet and past notifications</>{quiet.length ? ` (${quiet.length})` : ''}</summary>
       {quiet.length ? <div className="attention-tasks">{quiet.map(render)}</div> : null}
     </details>;
   const markAllRead = async () => {
@@ -158,8 +160,8 @@ function NotificationCenterContent(props: {
       {summary.collection?.stale ? <Alert type="warning" showIcon message="Some sources are delayed" description={summary.collection.message} /> : null}
       <PageSearch query={props.query} onQuery={props.setQuery} label="Search alerts"
         actions={<>
-          <Button type="text" icon={<ActionIcon name="refresh" />} onClick={props.reload} aria-label="Refresh" />
-          <Dropdown trigger={['click']} menu={{ items: [...filterActions, readAction, ...settings] }}><Button type="text" icon={<ActionIcon name="overflow" />} aria-label="Attention options" /></Dropdown>
+          <Button variant="text" icon={<ActionIcon name="refresh" />} onClick={props.reload} aria-label="Refresh" />
+          <Dropdown trigger={['click']} menu={{ items: [...filterActions, readAction, ...settings] }}><Button variant="text" icon={<ActionIcon name="overflow" />} aria-label="Attention options" /></Dropdown>
         </>} />
       {filtersOpen && <Modal title="Filter notifications" open footer={null} onCancel={() => setFiltersOpen(false)}>
         <Space direction="vertical">
@@ -172,7 +174,7 @@ function NotificationCenterContent(props: {
         <StatusLabel tone={summary.critical ? 'critical' : props.fresh ? 'ok' : 'neutral'}>{!summary.critical && !props.fresh ? 'Checking critical alerts' : summary.critical ? `${summary.critical} critical` : 'Nothing critical'}</StatusLabel>
         <StatusLabel tone={summary.warning ? 'warning' : 'neutral'}>{summary.warning} {summary.warning === 1 ? 'warning' : 'warnings'}</StatusLabel>
         <StatusLabel tone={summary.unread ? 'info' : 'neutral'}>{summary.unread} unread</StatusLabel>
-        <Typography.Text type="secondary">Updated {formatWhen(props.data.generatedAt)}</Typography.Text>
+        <BodyText type="secondary">Updated {formatWhen(props.data.generatedAt)}</BodyText>
       </Space>
       <>
         {todo.length > 0 && <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section>}
@@ -211,7 +213,7 @@ function stateLabel(notification: OperatorConsoleNotification): string {
 function NotificationTask(props: {
   notification: OperatorConsoleNotification; expanded: boolean; onToggle: () => void; reload: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const item = props.notification;
   const [busy, setBusy] = useState(false);
   const closed = Boolean(item.dismissedAt || item.resolvedAt || item.archivedAt);

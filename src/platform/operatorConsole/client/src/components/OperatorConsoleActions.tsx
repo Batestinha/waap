@@ -1,7 +1,9 @@
+import { useFeedback } from "#ui";
 import { ActionIcon } from './ActionIcon';
 import type { ReactElement } from 'react';
-import { App, Button, Popconfirm, Space, Tooltip } from '@m3/ui';
-import { ExternalLink, Eye, Play, RotateCw, Settings, Square } from 'lucide-react';
+import { Button, Popconfirm, Space, Tooltip } from '#ui';
+import { ExternalLink, Eye, Play, RotateCw, Square } from "lucide-react";
+import { Settings } from "#ui/icons";
 import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';
 import type { OperatorConsoleOverviewAction, OperatorConsoleOverviewActionIcon } from '../types';
@@ -14,7 +16,7 @@ export function OperatorConsoleActions(props: {
   confirmationDescription?: string | undefined;
 }): ReactElement | null {
   const navigate = useNavigate();
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   if (!props.actions.length) {
     return null;
   }

@@ -1,6 +1,6 @@
 import { ActionIcon } from './ActionIcon';
 import type { ReactElement, ReactNode } from 'react';
-import { Alert, Button, Skeleton } from '@m3/ui';
+import { Alert, Button, Skeleton } from '#ui';
 import { asyncStateView } from './asyncStateModel';
 
 export interface AsyncState<T> {

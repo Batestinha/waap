@@ -1,8 +1,8 @@
 import { ActionIcon } from '../../components/ActionIcon';
 import { MetricGrid, MetricTile, Section } from '../../components/modern';
 import { useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Col, Empty, List, Modal, Row, Select, Typography, WorkspaceFilterChips } from '@m3/ui';
-import { ChevronDown } from 'lucide-react';
+import { Alert, Button, Card, Col, Empty, List, Modal, Row, Select, WorkspaceFilterChips, BodyText, ListRow } from '#ui';
+import { ChevronDown } from "#ui/icons";
 import { useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
@@ -66,8 +66,8 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
         <WorkspaceFilterChips label="Traffic" value={traffic} options={classes} onChange={value => filter({ traffic: value })} />
         <WorkspaceFilterChips label="Time range" value={range} options={ranges.map(value => ({ value, label: value }))} onChange={value => filter({ range: value })} />
       </>} actions={<>
-      <Button type="text" aria-label="Statistics scope" icon={<ChevronDown size={16} />} onClick={() => setScopeOpen(true)} />
-      <Button type="text" aria-label="Refresh statistics" icon={<ActionIcon name="refresh" />} onClick={state.reload} disabled={!path} />
+      <Button variant="text" aria-label="Statistics scope" icon={<ChevronDown size={16} />} onClick={() => setScopeOpen(true)} />
+      <Button variant="text" aria-label="Refresh statistics" icon={<ActionIcon name="refresh" />} onClick={state.reload} disabled={!path} />
     </>} />
     {scopeOpen && <Modal title="Statistics scope" open footer={null} onCancel={() => setScopeOpen(false)}>
       <Select showSearch optionFilterProp="label" aria-label="Statistics scope" value={view === 'crew' ? 'crew/' + crew : view === 'account' ? 'account/' + binding : view}
@@ -95,16 +95,16 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
       return <>
         {report.dedicated && traffic==='production' && !Object.keys(t).length && <Alert type="info" message="This is a dedicated test account."
           action={<Button onClick={()=>filter({traffic:'fixture'})}>View test traffic</Button>}/>}
-        {view==='crew' && selectedCrew && <Typography.Text>{selectedCrew.members.join(' · ')}</Typography.Text>}
-        <Typography.Text type="secondary">Message and send history begins at {date(report.historicalFrom)} where records are available. Live outcomes from {date(report.started)}.
-          {report.importing && ' Importing retained history.'}</Typography.Text>
+        {view==='crew' && selectedCrew && <BodyText>{selectedCrew.members.join(' · ')}</BodyText>}
+        <BodyText type="secondary">Message and send history begins at {date(report.historicalFrom)} where records are available. Live outcomes from {date(report.started)}.
+          {report.importing && ' Importing retained history.'}</BodyText>
         <Section title="Traffic and reliability"><MetricGrid label="Traffic and reliability">
           {operations.map(([label,value]) => <MetricTile key={label} label={label}
             value={typeof value === 'number' ? number.format(value) : value} />)}</MetricGrid></Section>
         <Card title="Activity over time"><Row gutter={18}>{(['messages','sent','failed'] as const).map((metric,i)=>
           <Col key={metric} xs={24} md={8}><Trend report={report} metric={metric} label={['Recorded messages','Outbox sends','Failed sends'][i]!} hourly={range==='24h'}/></Col>)}</Row></Card>
         <Card title="Command outcomes"><List dataSource={report.commands} locale={{emptyText:'No commands in this period'}}
-            renderItem={c=><List.Item><span>{c.name} · {c.outcome}</span><strong>{number.format(c.count)}</strong></List.Item>}/></Card>
+            renderItem={c=><ListRow><span>{c.name} · {c.outcome}</span><strong>{number.format(c.count)}</strong></ListRow>}/></Card>
       </>;
     }}</AsyncBoundary>}
   </div>;

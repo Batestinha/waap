@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Modal, Space, Switch, Typography } from '@m3/ui';
+import { Alert, Button, Card, Modal, Space, Switch, BodyText } from '#ui';
 import type { PluginUpdatePolicy, PluginUpdateResult, ReviewedPluginUpdate } from '../../../../types';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, ApiError, errorMessage } from '../../api/client';
@@ -69,8 +69,8 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
     <Space wrap>
       <Switch aria-label="Automatic plugin updates" checked={data.enabled} disabled={pending !== null}
         onChange={enabled => void change({ enabled })} />
-      <Typography.Text strong>Automatic updates</Typography.Text>
-      <Typography.Text type="secondary">Check hourly for compatible releases across all bot accounts.</Typography.Text>
+      <BodyText strong>Automatic updates</BodyText>
+      <BodyText type="secondary">Check hourly for compatible releases across all bot accounts.</BodyText>
     </Space>
     <div>
       <label htmlFor="plugin-update-exemptions">Exclude from automatic updates</label>
@@ -82,12 +82,12 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
           ...data.exemptPluginIds.filter(id => !next.includes(id)).map(pluginId => ({ pluginId, exempt: false }))
         )} />
     </div>
-    <Space wrap><Button type="primary" loading={pending === 'update' || running} disabled={!count || pending !== null || running}
+    <Space wrap><Button variant="primary" busy={pending === 'update' || running} disabled={!count || pending !== null || running}
       onClick={() => void preview()}>Review updates{count ? ` (${count})` : ''}</Button>
-      <Typography.Text type="secondary">Manual updates include exempt plugins.</Typography.Text>
+      <BodyText type="secondary">Manual updates include exempt plugins.</BodyText>
     </Space>
     <Modal open={Boolean(review)} title="Update plugins across all accounts?" okText={`Update all (${review?.length ?? 0})`}
-      confirmLoading={pending === 'update'} okButtonProps={{ disabled: !review?.length || running, danger: true }}
+      confirmLoading={pending === 'update'} okButtonProps={{ disabled: !review?.length || running, destructive: true }}
       onCancel={() => { if (!pending) { setReview(undefined); setError(''); } }} onOk={updateAll}>
       <p>Updates may restart bots and interrupt delivery. This includes plugins excluded from automatic updates.</p>
       {!review?.length && <p>No compatible updates are currently available.</p>}

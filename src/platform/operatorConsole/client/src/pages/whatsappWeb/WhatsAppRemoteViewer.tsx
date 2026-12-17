@@ -1,8 +1,13 @@
+import {
+  useFeedback, Alert, Button, Dropdown, Modal, Segmented, Spin, Tooltip, BodyText, BodyParagraph,
+  TextArea,
+} from "#ui";
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, App, Button, Dropdown, Input, Modal, Segmented, Spin, Tooltip, Typography } from '@m3/ui';
-import { ArrowLeft, ChevronDown, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
+
+import { ArrowLeft, Keyboard, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from "lucide-react";
+import { ChevronDown, Menu } from "#ui/icons";
 import { setViewerCredential, viewerApi } from './viewerConnection';
 import { errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
@@ -54,7 +59,7 @@ export function WhatsAppRemoteViewer(props: {
   display?: 'auto' | NativeUiPlace | undefined;
   layout?: 'auto' | 'phone' | 'desktop' | undefined;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [handoffBusy, setHandoffBusy] = useState(false);
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
   // Only the first place is asked for when connecting; later moves go through the place picker.
@@ -380,10 +385,10 @@ export function WhatsAppRemoteViewer(props: {
   const modeSwitch = (
     <div className="whatsapp-web-mode-group">
       <NativeUiPlacePicker status={status} busy={switching} onPick={switchDisplay} />
-      {onDevice ? <Tooltip title="Back on the primary device"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back on the primary device" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
+      {onDevice ? <Tooltip title="Back on the primary device"><Button variant="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back on the primary device" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
       {status?.compactLayout === 'active' ? <>
-        {status.navAvailable ? <Tooltip title="WhatsApp navigation"><Button type="text" size="small" icon={<Menu size={16} />} aria-label="WhatsApp navigation" disabled={!canSendInput} onClick={() => void sendInput({kind:'compactNav'})} /></Tooltip> : null}
-        {backAvailable ? <Tooltip title="Back in WhatsApp"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back in WhatsApp" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
+        {status.navAvailable ? <Tooltip title="WhatsApp navigation"><Button variant="text" size="small" icon={<Menu size={16} />} aria-label="WhatsApp navigation" disabled={!canSendInput} onClick={() => void sendInput({kind:'compactNav'})} /></Tooltip> : null}
+        {backAvailable ? <Tooltip title="Back in WhatsApp"><Button variant="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back in WhatsApp" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
       </> : null}
       {props.compact ? <Dropdown trigger={['click']} menu={{
         selectable: true, selectedKeys: [mode],
@@ -391,13 +396,13 @@ export function WhatsAppRemoteViewer(props: {
         items: modeOptions.map(option => ({ key: option.key, icon: option.icon, disabled: option.disabled,
           label: <span className="whatsapp-web-mode-menu-item"><strong>{option.label}</strong><small>{option.description}</small></span> }))
       }}>
-        <Button className="whatsapp-web-mode-button" type="text" size="small" icon={currentMode.icon} aria-label={`WhatsApp interaction mode: ${currentMode.label}`}>
+        <Button className="whatsapp-web-mode-button" variant="text" size="small" icon={currentMode.icon} aria-label={`WhatsApp interaction mode: ${currentMode.label}`}>
           <span className="whatsapp-web-tool-label">{currentMode.label}</span><ChevronDown size={12} />
         </Button>
       </Dropdown> : <Segmented className="whatsapp-web-mode-switch" size="small" value={mode}
         onChange={value => setMode(value as WhatsAppWebControlMode)}
         options={modeOptions.map(option => ({ value: option.key, icon: option.icon, label: option.label, disabled: option.disabled }))} />}
-      {canSendInput ? <Tooltip title="Show keyboard"><Button type="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
+      {canSendInput ? <Tooltip title="Show keyboard"><Button variant="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
       {((capabilities.display && previewReady) || capabilities.sound || capabilities.microphone) && connection && !props.paused
         ? <WhatsAppWebMedia key={'media:' + viewerId + connection + status?.display} viewerId={viewerId} controller={canSendInput}
             capabilities={{ ...capabilities, display: capabilities.display && previewReady }} target={frameBoxRef.current} events={workspaceEvents} /> : null}
@@ -410,7 +415,7 @@ export function WhatsAppRemoteViewer(props: {
         : controlledElsewhere ? (
         props.compact
           ? <Tooltip title={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><span className="whatsapp-web-control-elsewhere" role="status" aria-label={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><TriangleAlert size={14} /></span></Tooltip>
-          : <Typography.Text type="secondary">Controlled by {status?.interactiveSurface ?? 'another surface'}</Typography.Text>
+          : <BodyText type="secondary">Controlled by {status?.interactiveSurface ?? 'another surface'}</BodyText>
       ) : null}
     </div>
   );
@@ -419,8 +424,8 @@ export function WhatsAppRemoteViewer(props: {
   return (
     <div className={`whatsapp-web-remote layout-${props.layout ?? 'auto'} ${props.compact ? 'compact' : ''}`}>
       <Modal title="Copy from WhatsApp" open={Boolean(copyText)} onCancel={() => setCopyText('')} footer={null}>
-        <Typography.Paragraph>Select and copy this text, or use the Copy button.</Typography.Paragraph>
-        <Input.TextArea aria-label="Text copied from WhatsApp" readOnly value={copyText} autoSize={{ minRows: 2, maxRows: 8 }} />
+        <BodyParagraph>Select and copy this text, or use the Copy button.</BodyParagraph>
+        <TextArea aria-label="Text copied from WhatsApp" readOnly value={copyText} autoSize={{ minRows: 2, maxRows: 8 }} />
         <Button onClick={() => { void navigator.clipboard?.writeText(copyText).then(() => setCopyText('')).catch(error => message.error(errorMessage(error))); }}>Copy</Button>
       </Modal>
       {blockedLink && <Alert type="info" message="Your browser blocked a new tab."
@@ -438,9 +443,9 @@ export function WhatsAppRemoteViewer(props: {
       {props.handoff ? <div className="whatsapp-web-native-handoff">
         {onDevice && (!capabilities.openPhoneChat || props.handoff.panel !== 'chat' ||
             !/^[1-9]\d{6,14}@(s\.whatsapp\.net|c\.us)$/.test(props.handoff.chatId))
-          ? <Typography.Text type="secondary">This shortcut is unavailable on the Primary device. Choose Web to open it.</Typography.Text>
+          ? <BodyText type="secondary">This shortcut is unavailable on the Primary device. Choose Web to open it.</BodyText>
           : <>
-        <Button size="small" type="primary" loading={handoffBusy} disabled={!canSendInput || status?.identityStatus !== 'matched'}
+        <Button size="small" variant="primary" busy={handoffBusy} disabled={!canSendInput || status?.identityStatus !== 'matched'}
           onClick={() => {
             if (!props.handoff) return;
             setHandoffBusy(true);
@@ -452,7 +457,7 @@ export function WhatsAppRemoteViewer(props: {
               }
             }).catch(error => message.error(errorMessage(error))).finally(() => setHandoffBusy(false));
           }}>Open requested WhatsApp panel</Button>
-        {!canSendInput ? <Typography.Text type="secondary">Take control of this window to open the panel.</Typography.Text> : null}
+        {!canSendInput ? <BodyText type="secondary">Take control of this window to open the panel.</BodyText> : null}
           </>}
       </div> : null}
       {deviceNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={deviceNotice} /> : null}

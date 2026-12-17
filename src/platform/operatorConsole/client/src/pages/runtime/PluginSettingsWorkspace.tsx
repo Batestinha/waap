@@ -3,8 +3,9 @@ import { PageViewSelector } from '../../components/PageViewSelector';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { ConsoleExtensionPicker, InstallationExtensionPage } from '../plugins/ConsoleExtensions';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
-import { Alert, Button, Modal, SkinLabel, Select, Space, Typography } from '@m3/ui';
-import { ChevronLeft, Package, Settings2 } from 'lucide-react';
+import { Alert, Button, Modal, Select, Space, BodyText, Heading } from '#ui';
+import { Package, Settings2 } from "lucide-react";
+import { ChevronLeft } from "#ui/icons";
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
@@ -37,14 +38,14 @@ function ReadPluginSettings(props: RoutedPageProps) {
   if (!scopeId) return <EmptyState title="Choose a Bot Profile to view plugin settings." />;
   return <AsyncBoundary state={read}>{data => {
     const settings = data.settings ?? [];
-    return <Space className="full-width" direction="vertical"><Typography.Title level={2}>{data.settingsPluginName ?? 'Plugin settings'}</Typography.Title>
+    return <Space className="full-width" direction="vertical"><Heading level={2}>{data.settingsPluginName ?? 'Plugin settings'}</Heading>
       {[...new Set(settings.map(s => s.section))].map(section => <section key={section} className="m-section">
         <h3 className="m-section-title">{section}</h3>
         <div className="m-setting-rows">{settings.filter(s => s.section === section).map(s => <SettingRow key={s.label} label={s.label}>
-          <Typography.Text>{s.value === undefined ? 'Inherited' : typeof s.value === 'boolean' ? (s.value ? 'On' : 'Off') : String(s.value)}</Typography.Text>
+          <BodyText>{s.value === undefined ? 'Inherited' : typeof s.value === 'boolean' ? (s.value ? 'On' : 'Off') : String(s.value)}</BodyText>
         </SettingRow>)}</div>
       </section>)}
-      {!settings.length ? <Typography.Text>No readable plugin settings for this entry.</Typography.Text> : null}
+      {!settings.length ? <BodyText>No readable plugin settings for this entry.</BodyText> : null}
     </Space>;
   }}</AsyncBoundary>;
 }
@@ -165,9 +166,9 @@ function EditablePluginSettings(props: RoutedPageProps) {
   </div>;
   return <div className="m-page plugin-config-page">
     {(isPlugin || options.accountSetting !== true && runtimeBindingId) && <PageChrome actions={
-      <Button type="text" title={activeProfile} icon={<Settings2 size={16} />} onClick={() => setContextOpen(true)}
+      <Button variant="text" title={activeProfile} icon={<Settings2 size={16} />} onClick={() => setContextOpen(true)}
         aria-label={isPlugin ? 'Choose plugin or Bot Profile' : 'Choose a Bot Profile'}>
-        {!phone && <span className="plugin-scope-name">{activeProfile ?? <SkinLabel>{isPlugin ? 'Choose scope' : 'Bot Profile'}</SkinLabel>}</span>}
+        {!phone && <span className="plugin-scope-name">{activeProfile ?? <>{isPlugin ? 'Choose scope' : 'Bot Profile'}</>}</span>}
       </Button>
     } />}
     {contextOpen && <Modal title={isPlugin ? 'Plugin and Bot Profile' : 'Choose a Bot Profile'}

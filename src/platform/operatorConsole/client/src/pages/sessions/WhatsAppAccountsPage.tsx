@@ -1,3 +1,7 @@
+import {
+  useFeedback, Alert, Button, Collapse, Drawer, Empty, Input, ListDetail, Segmented, Space, useMediaQuery,
+  BodyParagraph,
+} from "#ui";
 import { AccountEvidence } from '../runtime/AccountEvidence';
 import { ActionIcon } from '../../components/ActionIcon';
 import { ProfilePicker } from '../../components/ProfilePicker';
@@ -16,8 +20,9 @@ import { navIcon } from '../../components/NavigationIcon';
 import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdentity, accountReadiness, linkedConnectionDescription, type WhatsAppAccountGroup } from './accountModel';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Button, Collapse, Drawer, Empty, Input, ListDetail, Segmented, Space, Typography, useMediaQuery } from '@m3/ui';
-import { Play, RotateCw, ShieldAlert, Square, Trash2 } from 'lucide-react';
+
+import { Play, RotateCw, ShieldAlert, Square } from "lucide-react";
+import { Trash2 } from "#ui/icons";
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -193,20 +198,20 @@ function ManualLinkForm(props: {
   initialNumber?: string;
   onStarted: (sessionId: string) => void;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [phoneNumber, setPhoneNumber] = useState(props.initialNumber ?? '');
   const [starting, setStarting] = useState(false);
   return (
     <div className="link-account-form">
-      <Typography.Paragraph type="secondary">Give the bot its own WhatsApp account by linking its primary device, the same way you link WhatsApp Web. After you start, a QR code and a pairing code appear under Linked devices.</Typography.Paragraph>
+      <BodyParagraph type="secondary">Give the bot its own WhatsApp account by linking its primary device, the same way you link WhatsApp Web. After you start, a QR code and a pairing code appear under Linked devices.</BodyParagraph>
       <SettingRow label="WhatsApp number" help="With country code. Needed for a pairing code; leave empty to scan a QR code instead." stacked>
         <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="WhatsApp number" />
       </SettingRow>
       <Button
-        type="primary"
-        block
+        variant="primary"
+        fullWidth
         icon={<Play size={15} />}
-        loading={starting}
+        busy={starting}
         onClick={async () => {
           setStarting(true);
           try {
@@ -230,7 +235,7 @@ function ManualLinkForm(props: {
 }
 
 function DeleteAccountButton(props: { account: WhatsAppAccountGroup; onDeleted: () => void }): ReactElement {
-  const { message, modal } = App.useApp();
+  const { message, modal } = useFeedback();
   const deleteAccount = () => {
     if (!props.account.whatsAppAccountId) {
       return;
@@ -257,7 +262,7 @@ function DeleteAccountButton(props: { account: WhatsAppAccountGroup; onDeleted: 
       }
     });
   };
-  return <Button danger icon={<Trash2 size={14} />} onClick={deleteAccount}>Delete account</Button>;
+  return <Button destructive icon={<Trash2 size={14} />} onClick={deleteAccount}>Delete account</Button>;
 }
 
 function SessionWorkspace(props: {
@@ -299,7 +304,7 @@ function SessionLinkingPanel(props: {
   onAuthLost: () => void;
   onChanged: () => void;
 }): ReactElement {
-  const { message, modal } = App.useApp();
+  const { message, modal } = useFeedback();
   const device = isDeviceAccountView(props.deviceState.data) ? props.deviceState.data : null;
   const [deviceJob, setDeviceJob] = useState<OnboardingView | null>(null);
   const [deviceLinkStarting, setDeviceLinkStarting] = useState(false);
@@ -357,7 +362,7 @@ function SessionLinkingPanel(props: {
       title: `Stop ${botText} for ${action}?`,
       content: `${reason} The ${botText} for this account will be stopped first.`,
       okText: `Stop and ${action}`,
-      okButtonProps: { danger: true },
+      okButtonProps: { destructive: true },
       onOk: () => resolve(true),
       onCancel: () => resolve(false)
     });
@@ -460,7 +465,7 @@ function SessionLinkingPanel(props: {
       title: 'Unlink the WhatsApp connection?',
       content: `This logs the bot's linked device out of WhatsApp and clears the account WID. The bot cannot reach WhatsApp until it is linked again.${externalStopText}`,
       okText: 'Unlink',
-      okButtonProps: { danger: true },
+      okButtonProps: { destructive: true },
       async onOk() {
         try {
           await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${CONNECTION_PROVIDER_ID}`, {
@@ -659,9 +664,9 @@ export function WhatsAppConnectionPanel(props: {
           <Space wrap>
             {recoveryAction ? (
               <Button
-                type="primary"
+                variant="primary"
                 icon={recoveryAction === 'start' ? <Play size={15} /> : <RotateCw size={15} />}
-                loading={props.runtimeRecoveryAction === recoveryAction}
+                busy={props.runtimeRecoveryAction === recoveryAction}
                 disabled={props.runtimeRecoveryAction !== null}
                 onClick={() => void props.onRuntimeRecovery(recoveryAction)}
               >
@@ -670,7 +675,7 @@ export function WhatsAppConnectionPanel(props: {
             ) : null}
             <Button icon={<ActionIcon name="refresh" />} onClick={props.onRefresh}>Refresh</Button>
             {props.provider.canUnlink ? (
-              <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlink}>Unlink</Button>
+              <Button destructive icon={<ShieldAlert size={15} />} onClick={props.onUnlink}>Unlink</Button>
             ) : null}
           </Space>
         </>
@@ -682,7 +687,7 @@ export function WhatsAppConnectionPanel(props: {
             <Button icon={<ActionIcon name="refresh" />} onClick={props.onRefresh}>Refresh</Button>
           </Space>
           {canStartLink ? <LinkByHand>
-            <Typography.Paragraph type="secondary">Shows a QR code and a pairing code here for the device that holds the account, when the primary device cannot link it.</Typography.Paragraph>
+            <BodyParagraph type="secondary">Shows a QR code and a pairing code here for the device that holds the account, when the primary device cannot link it.</BodyParagraph>
             <Button icon={<Play size={15} />} disabled={deviceLink.busy} onClick={() => void props.onStartLink()}>Start linking by hand</Button>
           </LinkByHand> : null}
         </>
@@ -690,7 +695,7 @@ export function WhatsAppConnectionPanel(props: {
       {!linked && !providerActive && !deviceLink ? (
         <Space wrap>
           {canStartLink ? (
-            <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>{hasPriorLink ? 'Link the primary device again' : 'Start linking'}</Button>
+            <Button variant="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>{hasPriorLink ? 'Link the primary device again' : 'Start linking'}</Button>
           ) : null}
           <Button icon={<ActionIcon name="refresh" />} onClick={props.onRefresh}>Refresh</Button>
         </Space>
@@ -753,7 +758,7 @@ function ActiveLinkingPanel(props: {
         <div className="provider-link-qr">
           {props.qrCode?.matrix?.length && !props.stale
             ? <QrMatrixCanvas matrix={props.qrCode.matrix} />
-            : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.qrEmptyDescription} />}
+            : <Empty compact description={props.qrEmptyDescription} />}
         </div>
       </div>
       <div className="active-linking-steps">
@@ -840,7 +845,7 @@ function PairingCodeRequestForm(props: {
   successMessage: string;
   onRequestPairingCode: (phoneNumber: string) => Promise<PairingCodeRequestResult | void>;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [phoneNumber, setPhoneNumber] = useState(props.phoneNumber ?? '');
   const [requestedCode, setRequestedCode] = useState('');
   const [requesting, setRequesting] = useState(false);
@@ -884,7 +889,7 @@ function PairingCodeRequestForm(props: {
         <Button
           icon={<ActionIcon name="refresh" />}
           onClick={() => void requestPairingCode()}
-          loading={requesting || Boolean(props.pending)}
+          busy={requesting || Boolean(props.pending)}
           disabled={requesting || props.pending || props.disabled || !phoneNumber.trim()}
         >
           Get pairing code

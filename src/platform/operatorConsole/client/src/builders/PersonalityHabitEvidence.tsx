@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Drawer, Select, Space, Spin } from '@m3/ui';
+import { Alert, Button, Drawer, Select, Space, Spin } from '#ui';
 import { Eye } from 'lucide-react';
 import type { ConsolePersonalityPractice, ConsolePersonalityState, PersonalityEvidenceEntry, PersonalityEvidencePage } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';

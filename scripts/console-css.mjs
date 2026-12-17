@@ -1,4 +1,4 @@
-// The operator console's stylesheet as the browser gets it (Tailwind + the @m3/ui kit + styles.css), for fixtures
+// The operator console's stylesheet as the browser gets it (Tailwind + the @topomare/ui kit + styles.css), for fixtures
 // that bundle console code with esbuild instead of Vite. Prints the CSS, or writes it to the file given.
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

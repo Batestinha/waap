@@ -1,8 +1,9 @@
 import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageSearch } from '../../components/PageSearch';
 import { PageActions } from '../../components/PageActions';
-import { Alert, Button, Space, Typography, WorkspaceCollection } from '@m3/ui';
-import { Cable, ChevronRight, Monitor, Phone, Plus, Smartphone } from 'lucide-react';
+import { Alert, Button, Space, WorkspaceCollection, BodyText } from '#ui';
+import { Cable, Monitor, Phone, Smartphone } from "lucide-react";
+import { ChevronRight, Plus } from "#ui/icons";
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { accountNavigationParams } from '../../app/accountSelection';
@@ -166,7 +167,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
     </div></Section>}
     {!props.named && available.length > 0 && <Section title="Available Dovecote numbers">
       {available.map(number => <div key={number.id} className="account-number-choice">
-        <Typography.Text>{[number.label, number.number].filter(Boolean).join(' · ')}</Typography.Text>
+        <BodyText>{[number.label, number.number].filter(Boolean).join(' · ')}</BodyText>
         <Link to={withQueryParams(page.path, { connect: number.id })}>Connect this number</Link>
       </div>)}
     </Section>}

@@ -1,7 +1,8 @@
+import { useFeedback, Button, Input, Modal, Select, Space, Switch, Tag, BodyText, TextLink } from "#ui";
 import { ConversationRule } from '../runtime/CrewRuleEditor';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { App, Button, Input, Modal, Select, Space, Switch, Tag, Typography } from '@m3/ui';
+
 import { api, errorMessage } from '../../api/client';
 
 /**
@@ -20,7 +21,6 @@ async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
   return (await api<{ result: T }>(ACTION(id), { method: 'POST', bodyJson: body })).result;
 }
 
-
 export function CrewChatBots(props: {
   chatId: string;
   displayName: string;
@@ -28,7 +28,7 @@ export function CrewChatBots(props: {
   profiles: Array<{ value: string; label: string }>;
   onChanged: () => void;
 }): ReactElement | null {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [copyBot, setCopyBot] = useState<Bot | null>(null);
@@ -61,42 +61,42 @@ export function CrewChatBots(props: {
 
   return <Space direction="vertical" size="small" className="full-width crew-chat-bots">
     {overview.crewId && <ConversationRule crewId={overview.crewId} surface="chat" targetId={props.chatId} onChange={() => { void load(); props.onChanged(); }} />}
-    <Typography.Text strong>{overview.crewId ? 'Crew bots in this group' : 'This bot in this group'}</Typography.Text>
+    <BodyText strong>{overview.crewId ? 'Crew bots in this group' : 'This bot in this group'}</BodyText>
 
-    {overview.unit ? <Typography.Text type="secondary">
+    {overview.unit ? <BodyText type="secondary">
       {overview.unit.kind === 'COMMUNITY'
         ? `Part of the community ${overview.unit.name}${overview.unit.origin === 'ROOT' ? ' (its main group)' : ''}: its data, members and roles are the community's.`
         : `A group of its own: its data, members and roles are this group's.`}
-    </Typography.Text> : null}
+    </BodyText> : null}
     <div className="crew-chat-bot-list">
       {overview.bots.map(bot => <div key={bot.bindingId} className="crew-chat-bot">
         <div className="crew-chat-bot-head">
-          <Typography.Text strong>{bot.name}</Typography.Text>
+          <BodyText strong>{bot.name}</BodyText>
           {bot.enrollmentStatus === null ? null : <Space size={6}>
             <Switch size="small" checked={!bot.standsAside} loading={busy === `aside:${bot.bindingId}`} aria-label={`${bot.name} acts here`}
               onChange={on => void standAside(bot, !on)} />
-            <Typography.Text>Acts here</Typography.Text>
+            <BodyText>Acts here</BodyText>
           </Space>}
         </div>
-        {bot.enrollmentStatus === null ? <Typography.Text type="secondary">Not in this group</Typography.Text>
-          : bot.standsAside ? <Typography.Text type="secondary">{bot.name} does nothing in this group.</Typography.Text>
+        {bot.enrollmentStatus === null ? <BodyText type="secondary">Not in this group</BodyText>
+          : bot.standsAside ? <BodyText type="secondary">{bot.name} does nothing in this group.</BodyText>
           : <>
             <ProfilePicker size="small" className="full-width" placeholder="Choose a profile" options={props.profiles}
               {...(bot.profile ? { value: bot.profile.id } : {})} loading={busy === `profile:${bot.bindingId}`} aria-label={`Profile ${bot.name} uses here`}
               onChange={(value: string) => void choose(bot, value)} />
             <Space wrap size={4}>
-              {bot.profile && <Button size="small" type="link" onClick={() => { setCopyBot(bot); setCopyName(''); }}>Copy and assign</Button>}
+              {bot.profile && <Button size="small" variant="link" onClick={() => { setCopyBot(bot); setCopyName(''); }}>Copy and assign</Button>}
               {bot.profile?.derived && !bot.profile.direct ? <Tag color="purple">Follows the community</Tag> : null}
               {bot.inheritedCrewId ? <Tag>Inherited from crew</Tag> : bot.profile?.direct ? <Tag>Individual override</Tag> : null}
-              {bot.profile?.direct ? <Typography.Link onClick={() => void choose(bot, null)}>Clear direct choice</Typography.Link> : null}
-              {bot.enrollmentStatus !== 'ENROLLED' ? <Typography.Text type="secondary">Not managed yet</Typography.Text>
-                : !bot.profile ? <Typography.Text type="secondary">No profile: no plugins run here</Typography.Text> : null}
+              {bot.profile?.direct ? <TextLink onClick={() => void choose(bot, null)}>Clear direct choice</TextLink> : null}
+              {bot.enrollmentStatus !== 'ENROLLED' ? <BodyText type="secondary">Not managed yet</BodyText>
+                : !bot.profile ? <BodyText type="secondary">No profile: no plugins run here</BodyText> : null}
             </Space>
           </>}
       </div>)}
     </div>
     {overview.assignments.map(assignment => <div key={assignment.id}>
-      <Typography.Text strong>{assignment.name}</Typography.Text>
+      <BodyText strong>{assignment.name}</BodyText>
       <Select className="full-width" aria-label={`Serving crew or bot for ${assignment.name}`}
         value={assignment.routeKind + '/' + assignment.routeId} loading={busy === assignment.id}
         options={overview.routeOptions.map(option => ({ value: option.kind + '/' + option.id, label: option.name }))}

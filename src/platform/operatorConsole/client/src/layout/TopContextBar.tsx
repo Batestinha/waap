@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { AdwaitaWindowTitle } from '@m3/ui';
+import { AdwaitaWindowTitle } from '#ui';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor } from '../types';
 
 export function TopContextBar(props: {

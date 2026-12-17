@@ -1,7 +1,7 @@
 import { StringListInput } from '../../components/SchemaForm';
 import { useState } from 'react';
-import { Trash2 } from 'lucide-react';
-import { Button, Checkbox, Input, Radio, Select, Space } from '@m3/ui';
+import { Trash2 } from "#ui/icons";
+import { Button, Checkbox, Input, Select, Space, TextArea, ButtonGroup, RadioGroup, CheckboxGroup } from '#ui';
 import type { InlineForm } from '../../../../../whatsappControls/nativeContent';
 
 export const formLabel = (en: string, pt: string) =>
@@ -79,7 +79,7 @@ export function InlineFormEditor({
       </label>
       <label>
         {t('Instructions', 'Instruções')}
-        <Input.TextArea
+        <TextArea
           required
           maxLength={1024}
           value={form.body}
@@ -110,7 +110,7 @@ export function InlineFormEditor({
             {t('Allow a written answer', 'Permitir uma resposta escrita')}
           </Checkbox>
           {field.choices.map((c, j) => (
-            <Space.Compact block key={c.id}>
+            <ButtonGroup block key={c.id}>
               <Input
                 aria-label={t('Option', 'Opção') + ' ' + (j + 1)}
                 placeholder={t('Option', 'Opção') + ' ' + (j + 1)}
@@ -128,7 +128,7 @@ export function InlineFormEditor({
                 disabled={field.choices.length <= 1}
                 onClick={() => update(i, { choices: field.choices.filter((_, k) => k !== j) })}
               />
-            </Space.Compact>
+            </ButtonGroup>
           ))}
           <Space wrap>
             <Button
@@ -191,10 +191,10 @@ export function FormAnswerFields({
         const short = !f.customAnswer && options.length > 0 && options.length <= 4;
         return <fieldset key={f.id} className="inline-answer"><legend>{f.label}</legend>
           {short ? f.multiple
-            ? <Checkbox.Group aria-label={f.label} className="stacked-choices" value={values} options={options} onChange={v => change(f.id, v)} />
-            : <><Radio.Group aria-label={f.label} className="stacked-choices" value={current} options={options}
+            ? <CheckboxGroup aria-label={f.label} className="stacked-choices" value={values} options={options} onChange={v => change(f.id, v)} />
+            : <><RadioGroup aria-label={f.label} className="stacked-choices" value={current} options={options}
                 onChange={event => change(f.id, event.target.value)} />
-              {current && <Button type="link" size="small" onClick={() => change(f.id, undefined)}>{t('Clear answer', 'Limpar resposta')}</Button>}</>
+              {current && <Button variant="link" size="small" onClick={() => change(f.id, undefined)}>{t('Clear answer', 'Limpar resposta')}</Button>}</>
           : f.customAnswer || f.multiple
             ? <StringListInput ariaLabel={f.label} mode={f.customAnswer ? 'tags' : 'multiple'} value={values} allowClear
                 maxCount={f.multiple ? 10 : 1} options={options} onChange={v => change(f.id, f.multiple ? v : v[0])} />

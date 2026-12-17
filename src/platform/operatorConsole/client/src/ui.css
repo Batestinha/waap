@@ -1,5 +1,5 @@
-/* UI kit (@m3/ui, synced into vendor/m3-ui) with the console palette. Imported before styles.css. */
+/* UI kit (@topomare/ui, synced into vendor/topomare-ui) with the console palette. Imported before styles.css. */
 @import "tailwindcss";
-@import "@m3/ui/styles.css";
-@import "@m3/ui/palettes/wabp-console.css";
-@source "../../../../../vendor/m3-ui/src";
+@import "@topomare/ui/styles.css";
+@import "@topomare/ui/palettes/wabp-console.css";
+@source "../../../../../vendor/topomare-ui/src";

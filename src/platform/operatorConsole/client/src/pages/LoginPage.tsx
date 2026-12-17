@@ -1,6 +1,7 @@
+import { Field, Alert, Button, Form, Input, Spin, PasswordField } from "#ui";
 import { platformName, platformExpansion } from '../../../brand';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, Form, Input, Spin } from '@m3/ui';
+
 import { KeyRound, LogIn } from 'lucide-react';
 import { authCopy, autoSignIn, authenticationLocale, loginUrl, resetLoginAttempt, setAuthProductLabel } from '../api/browser-auth';
 import { WaapMark } from '../components/WaapMark';
@@ -60,7 +61,7 @@ function CentralSignIn({ signedOut }: { signedOut: boolean }): ReactElement {
       <p>{text.checking}</p>
     </> : <>
       <p>{refused ? '' : stopped ? text.signedOut : text.loop}</p>
-      <Button type="primary" size="large" block icon={<LogIn size={17} />} href={loginUrl('/api')} onClick={resetLoginAttempt}>{text.login}</Button>
+      <Button variant="primary" size="large" fullWidth icon={<LogIn size={17} />} href={loginUrl('/api')} onClick={resetLoginAttempt}>{text.login}</Button>
     </>}
   </LoginShell>;
 }
@@ -102,25 +103,25 @@ function LocalSignIn({ descriptor, signedOut }: { descriptor: OperatorConsoleAut
     <p>{setup ? text.setupIntro : stopped ? text.signedOut : text.intro}</p>
     {error ? <Alert type="error" showIcon message={error} className="login-local-alert" /> : <></>}
     <Form<LocalSignInValues> layout="vertical" className="login-local-form" requiredMark={false} onFinish={(values) => void submit(values)} disabled={busy}>
-      {setup ? <Form.Item name="setupCode" label={text.setupCode} extra={text.setupCodeHelp} rules={[{ required: true, message: text.required }]}>
+      {setup ? <Field name="setupCode" label={text.setupCode} extra={text.setupCodeHelp} rules={[{ required: true, message: text.required }]}>
         <Input autoComplete="one-time-code" autoFocus />
-      </Form.Item> : <></>}
-      <Form.Item name="username" label={text.username} rules={[{ required: true, message: text.required }]}>
+      </Field> : <></>}
+      <Field name="username" label={text.username} rules={[{ required: true, message: text.required }]}>
         <Input autoComplete="username" autoFocus={!setup} />
-      </Form.Item>
-      <Form.Item name="password" label={text.password} extra={setup ? text.passwordHelp : undefined}
+      </Field>
+      <Field name="password" label={text.password} extra={setup ? text.passwordHelp : undefined}
         rules={[{ required: true, message: text.required }, ...(setup ? [{ min: 12, message: text.passwordHelp }] : [])]}>
-        <Input.Password autoComplete={setup ? 'new-password' : 'current-password'} />
-      </Form.Item>
-      {setup ? <Form.Item name="confirm" label={text.confirm} dependencies={['password']} rules={[
+        <PasswordField autoComplete={setup ? 'new-password' : 'current-password'} />
+      </Field>
+      {setup ? <Field name="confirm" label={text.confirm} dependencies={['password']} rules={[
         { required: true, message: text.required },
         ({ getFieldValue }) => ({ validator: async (_rule, value) => {
           if (value && value !== getFieldValue('password')) throw new Error(text.mismatch);
         } })
       ]}>
-        <Input.Password autoComplete="new-password" />
-      </Form.Item> : <></>}
-      <Button type="primary" size="large" block htmlType="submit" loading={busy} icon={setup ? <KeyRound size={17} /> : <LogIn size={17} />}>
+        <PasswordField autoComplete="new-password" />
+      </Field> : <></>}
+      <Button variant="primary" size="large" fullWidth type="submit" busy={busy} icon={setup ? <KeyRound size={17} /> : <LogIn size={17} />}>
         {setup ? text.createOwner : text.signIn}
       </Button>
     </Form>

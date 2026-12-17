@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Space } from '@m3/ui';
+import { Alert, Button, Space } from '#ui';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { nativeControlOperationProgress, OperationResultSummary } from './NativeOperationResult';
 

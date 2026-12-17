@@ -67,8 +67,8 @@ describe('operator-console central authorization boundary', () => {
       expect(headers.get('x-topomare-appearance-proxy')).toBe(appearanceToken);
       expect(headers.get('cookie')).toContain(`__Host-topomare-session=${sessionToken}`);
       expect(headers.has('x-topomare-user-id')).toBe(false);
-      expect(init?.body).toBe(JSON.stringify({ skin: 'breeze' }));
-      return Response.json({ skin: 'breeze', theme: 'dark', density: 'compact' });
+      expect(init?.body).toBe(JSON.stringify({ theme: "light" }));
+      return Response.json({ theme: 'light', density: 'compact', extraPresentationField: true });
     });
     const appearance = new OperatorAppearanceService({} as never, {
       centralSessionUrl: OPERATOR_CONSOLE_SESSION_URL, proxyToken: appearanceToken, fetch: handler
@@ -77,15 +77,15 @@ describe('operator-console central authorization boundary', () => {
     const path = '/api/v1/operator-console/appearance';
     const headers = { ...authenticatedHeaders(canonicalOrigin), 'content-type': 'application/json' };
     try {
-      expect((await server.inject({ method: 'PATCH', url: `${path}/desktop`, headers: { host: headers.host, origin: canonicalOrigin }, payload: { skin: 'breeze' } })).statusCode).toBe(401);
+      expect((await server.inject({ method: 'PATCH', url: `${path}/desktop`, headers: { host: headers.host, origin: canonicalOrigin }, payload: { theme: "light" } })).statusCode).toBe(401);
       expect((await server.inject({ method: 'PATCH', url: `${path}/phone`, headers, payload: { density: 'compact' } })).statusCode).toBe(400);
-      expect((await server.inject({ method: 'PATCH', url: `${path}/desktop`, headers, payload: { userId: 'other', skin: 'breeze' } })).statusCode).toBe(400);
-      expect((await server.inject({ method: 'PATCH', url: `${path}/desktop`, headers, payload: { skin: 'a'.repeat(600) } })).statusCode).toBe(413);
+      expect((await server.inject({ method: 'PATCH', url: `${path}/desktop`, headers, payload: { userId: 'other', theme: "light" } })).statusCode).toBe(400);
+      expect((await server.inject({ method: 'PATCH', url: `${path}/desktop`, headers, payload: { theme: 'a'.repeat(600) } })).statusCode).toBe(413);
       expect(handler).not.toHaveBeenCalled();
       const saved = await server.inject({ method: 'PATCH', url: `${path}/desktop`,
-        headers: { ...headers, 'x-topomare-appearance-proxy': 'browser-value', 'x-topomare-user-id': 'other' }, payload: { skin: 'breeze' } });
+        headers: { ...headers, 'x-topomare-appearance-proxy': 'browser-value', 'x-topomare-user-id': 'other' }, payload: { theme: "light" } });
       expect(saved.statusCode).toBe(200);
-      expect(saved.json()).toMatchObject({ skin: 'breeze' });
+      expect(saved.json()).toEqual({ theme: 'light', density: 'compact' });
       expect(handler).toHaveBeenCalledOnce();
       expect(new URL(String(handler.mock.calls[0]?.[0])).pathname).toBe('/v1/auth/appearance/desktop');
       await expect(createOperatorConsoleCentralFetch()(OPERATOR_CONSOLE_SESSION_URL, { headers: {

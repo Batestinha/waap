@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Empty, Space, Typography } from '@m3/ui';
+import { Empty, Space, BodyText, Heading } from '#ui';
 
 export function WorkbenchLayout(props: {
   rail: ReactNode;
@@ -22,7 +22,7 @@ export function EntityRail(props: {
   return (
     <section className="entity-rail">
       <div className="entity-workspace-header">
-        <Typography.Title level={4}>{props.title}</Typography.Title>
+        <Heading level={4}>{props.title}</Heading>
         {props.extra ? <div className="entity-workspace-actions">{props.extra}</div> : null}
       </div>
       {props.children}
@@ -41,14 +41,14 @@ export function EntityWorkspace(props: {
     <section className="entity-workspace">
       <div className="entity-workspace-header">
         <div className="entity-workspace-title">
-          {typeof props.title === 'string' ? <Typography.Title level={4}>{props.title}</Typography.Title> : props.title}
-          {props.description ? <Typography.Text type="secondary">{props.description}</Typography.Text> : null}
+          {typeof props.title === 'string' ? <Heading level={4}>{props.title}</Heading> : props.title}
+          {props.description ? <BodyText type="secondary">{props.description}</BodyText> : null}
         </div>
         {props.extra ? <div className="entity-workspace-actions">{props.extra}</div> : null}
       </div>
       {props.children ?? (
         <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          compact
           description={props.emptyDescription ?? 'Select an item to manage it.'}
         />
       )}

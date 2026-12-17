@@ -1,4 +1,5 @@
-import { CheckCheck, Ellipsis, RefreshCw } from 'lucide-react';
+import { CheckCheck, Ellipsis } from "lucide-react";
+import { RefreshCw } from "#ui/icons";
 
 const icons = {
   'mark-all-read': CheckCheck,

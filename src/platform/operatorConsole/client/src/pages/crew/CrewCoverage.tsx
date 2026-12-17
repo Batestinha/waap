@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Card, Checkbox, Space, Spin, Table, Tag, Typography } from '@m3/ui';
+import { Alert, Card, Checkbox, Space, Spin, Table, Tag, BodyText } from '#ui';
 import { errorMessage } from '../../api/client';
 import { ORIGIN_LABEL, ProfileCell, runAction, type CrewChat, type CrewChats } from './crewModel';
 
@@ -31,7 +31,7 @@ export function CrewCoverage(props: { crewId: string; gaps: Record<string, Cover
   const visible = gapsOnly ? incomplete : rows;
   const unchecked = rows.some(row => data.bots.some(bot => gapFor(bot.bindingId, row.chat.chatId)?.state === 'unknown'));
   return <Card size="small" className="crew-section" title={<Space wrap><span>Coverage</span>
-    <Typography.Text type="secondary">can each bot stand in for the other in every chat?</Typography.Text></Space>}
+    <BodyText type="secondary">can each bot stand in for the other in every chat?</BodyText></Space>}
     extra={!rows.length || !data.bots.length ? <Tag>Coverage not checked</Tag> : data.bots.length > 1 ? unchecked ? <Tag color="gold">Checks incomplete</Tag> : missing ? <Tag color="gold">{missing} {missing === 1 ? 'gap' : 'gaps'}</Tag> : <Tag color="green">No gaps</Tag> : null}>
     <Checkbox checked={gapsOnly} onChange={event => setGapsOnly(event.target.checked)}>Gaps and unchecked only</Checkbox>
     <Table<{ chat: CrewChat; context: string }> size="small" rowKey={row => row.chat.chatId} dataSource={visible} locale={{ emptyText: rows.length ? "No matching gaps" : "No chats checked" }} scroll={{ x: 'max-content' }}
@@ -39,7 +39,7 @@ export function CrewCoverage(props: { crewId: string; gaps: Record<string, Cover
       pagination={visible.length > 20 ? { pageSize: 20, size: 'small' } : false}
       columns={[
         { title: 'Chat', key: 'chat', fixed: 'left', width: 168, render: (_, row) => <div className="crew-chat-name"><button type="button" className="crew-chat-open" onClick={event => { event.stopPropagation(); props.onOpen?.(row.chat.chatId); }}>{row.chat.displayName}</button>
-          <Typography.Text type="secondary">{row.context}</Typography.Text></div> },
+          <BodyText type="secondary">{row.context}</BodyText></div> },
         ...data.bots.map(bot => ({ title: bot.name, key: bot.bindingId, render: (_: unknown, row: { chat: CrewChat }) => {
           const gap = gapFor(bot.bindingId, row.chat.chatId);
           const cell = row.chat.cells[bot.bindingId];

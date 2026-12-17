@@ -1,7 +1,7 @@
 // The console overlay updates this browser entry point together with workspaceBrowser.cjs.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { App, ConfigProvider, SkinProvider, Tabs, theme } from '@m3/ui';
+import { Application, ControlScope, AppearanceProvider, Tabs } from '@topomare/ui';
 import { BrowserRouter, Routes, Route, Link, useNavigate } from 'react-router-dom';
 import { AccountContextProvider } from '../operatorConsole/client/src/app/AccountContext';
 import { OperatorLayout } from '../operatorConsole/client/src/layout/OperatorLayout';
@@ -41,7 +41,7 @@ const pages = workspacePresentation({ id: 'accounts', pages: [{ id: 'whatsapp-ac
 const manifest = { product: { name: 'WAAP', version: 'fixture' }, modules: [{ pages }], navigation: {} };
 const runtimeContext = { state: { bots: [{ runtimeBindingId: 'fixture', label: 'Example account', whatsAppSessionId: 'fixture', whatsAppAccountDisplayName: 'Example account', running: true, crew: { role: 'employer' } }, { runtimeBindingId: 'fixture-worker', label: 'Example worker', whatsAppSessionId: 'fixture-worker', whatsAppAccountDisplayName: 'Example worker', running: true, crew: { role: 'worker', employerBindingId: 'fixture' } }] }, selectedRuntimeBindingId: 'fixture', setSelectedRuntimeBindingId: () => { }, reload: async () => { }, loading: false };
 const props = { manifest, refreshKey: 0, onAuthLost: () => { }, runtimeContext };
-createRoot(document.getElementById('root')).render(<SkinProvider app="workspace-fixture" fixedSkin="adwaita"><ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}><App>
+createRoot(document.getElementById('root')).render(<AppearanceProvider app="workspace-fixture"><ControlScope><Application>
   <BrowserRouter><NavigationProbe />
   <AccountContextProvider pages={pages} runtimeContext={runtimeContext} refreshKey={0} onAuthLost={() => { }}>
     {selectedRuntime => <OperatorLayout manifest={manifest} pages={pages} runtimeContext={selectedRuntime} refresh={() => { }} logout={() => { }}>
@@ -56,4 +56,4 @@ createRoot(document.getElementById('root')).render(<SkinProvider app="workspace-
     </OperatorLayout>}
   </AccountContextProvider>
   </BrowserRouter>
-</App></ConfigProvider></SkinProvider>);
+</Application></ControlScope></AppearanceProvider>);

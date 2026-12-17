@@ -5,9 +5,11 @@ FROM ${WABP_ARCHIVE_BASE_IMAGE} AS compiler
 ARG WABP_SOURCE_COMMIT
 USER 0:0
 WORKDIR /app
+COPY vendor/topomare-ui vendor/topomare-ui
+RUN ln -sfn ../../vendor/topomare-ui node_modules/@topomare/ui
 ENV NODE_OPTIONS=--max-old-space-size=1280
-COPY vendor/topomare/topomare-archive-ui-0.1.0.ec235abf4f4f.tgz /tmp/archive-ui.tgz
-RUN echo "ec235abf4f4f0be6f43556298999e9b46398296662f10789d90411ad9cd50ca1  /tmp/archive-ui.tgz" | sha256sum --check \
+COPY vendor/topomare/topomare-archive-ui-0.2.0.ecbab5e11f31.tgz /tmp/archive-ui.tgz
+RUN echo "ecbab5e11f31a8ed3e188b4e00d86dc60ad4a5764ab0b64436fa3e7d6f53fa89  /tmp/archive-ui.tgz" | sha256sum --check \
     && rm -rf node_modules/@topomare/archive-ui \
     && mkdir -p node_modules/@topomare/archive-ui \
     && tar -xzf /tmp/archive-ui.tgz --strip-components=1 -C node_modules/@topomare/archive-ui
@@ -26,5 +28,6 @@ USER 0:0
 COPY src src
 RUN chmod -R a+rX /app/src
 COPY --from=compiler /app/dist /app/dist
+COPY vendor/topomare-ui vendor/topomare-ui
 COPY --from=compiler /app/node_modules/@topomare/archive-ui /app/node_modules/@topomare/archive-ui
 USER topomare-wabp

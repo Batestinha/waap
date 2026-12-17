@@ -159,7 +159,7 @@ const start = async () => {
       try {
         await go(accountPath);
         await wait(directoryLink, 'Bot · Online');
-        assert.equal(await page.$eval('html', el => el.dataset.skin), 'adwaita');
+        assert.equal(await page.$eval('[data-workspace-shell]', el => el.dataset.workspaceShell), 'adwaita');
         assert.equal(await page.$(connectionLink), null);
         const navLabels = ['Accounts', 'Device pool', 'Number inventory'];
         assert.deepEqual(await page.$$eval(sectionLink, links => links.map(link => link.textContent)), navLabels);

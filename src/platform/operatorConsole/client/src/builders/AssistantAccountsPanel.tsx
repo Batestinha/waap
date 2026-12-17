@@ -1,3 +1,8 @@
+import {
+  useWatch, useForm, Field, useFeedback, Alert, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm,
+  Select, Space, Switch, Table, Tag, type TableColumnsType, BodyText, TextLink, PasswordField, ButtonGroup,
+} from "#ui";
+
 import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useState } from 'react';
@@ -5,8 +10,9 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Alert, App, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, SkinLabel, Space, Switch, Table, Tag, Typography, type TableColumnsType } from '@m3/ui';
-import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Settings2, Trash2 } from 'lucide-react';
+
+import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Settings2 } from "lucide-react";
+import { Plus, Trash2 } from "#ui/icons";
 import { api, errorMessage } from '../api/client';
 import { AI_ACCOUNTS_API as BASE } from '../../../aiRoutingContract';
 import { useIsPhone } from '../components/modern';
@@ -161,7 +167,7 @@ function EffortSelect(props: { account: AssistantAccount; disabled: boolean; onS
   const known = modelEfforts && modelEfforts.length > 0 ? modelEfforts : account.reasoningEfforts;
   const levels = account.reasoningEffort && !known.includes(account.reasoningEffort) ? [account.reasoningEffort, ...known] : known;
   if (modelEfforts && modelEfforts.length === 0) {
-    return <Typography.Text type="secondary">No effort setting on this model</Typography.Text>;
+    return <BodyText type="secondary">No effort setting on this model</BodyText>;
   }
   return (
     <Select
@@ -216,7 +222,7 @@ function UsageSummary({ budget, onShowUsage }: { budget: AssistantBudget; onShow
   const tone = failureTone(usage);
   return <section className="ai-summary" aria-label="This month">
     <div className="ai-summary-head">
-      <h3 className="ai-summary-title"><SkinLabel>This month</SkinLabel></h3>
+      <h3 className="ai-summary-title"><>This month</></h3>
       <span className="ai-summary-note">Counts restart on {new Date(budget.resetsAt).toLocaleDateString()}</span>
     </div>
     <div className="ai-stats">
@@ -225,7 +231,7 @@ function UsageSummary({ budget, onShowUsage }: { budget: AssistantBudget; onShow
         <span className="ai-stat-label">Failed</span>
         <span className="ai-stat-value">{count(usage.failedCalls)}</span>
         <span className="ai-stat-note">{percent(usage.failedCalls, usage.calls)} of calls
-          {usage.failedCalls && onShowUsage ? <> · <Button type="link" size="small" onClick={onShowUsage}>See where</Button></> : null}</span>
+          {usage.failedCalls && onShowUsage ? <> · <Button variant="link" size="small" onClick={onShowUsage}>See where</Button></> : null}</span>
       </div>
       <div className="ai-stat"><span className="ai-stat-label">Tokens</span><span className="ai-stat-value">{count(tokensOf(usage))}</span></div>
     </div>
@@ -249,10 +255,10 @@ function RemoveButton(props: { account: AssistantAccount; busy: boolean; onRemov
     title={`Remove ${props.account.label}?`}
     description="This deletes its stored credential. It cannot be undone."
     okText="Remove"
-    okButtonProps={{ danger: true }}
+    okButtonProps={{ destructive: true }}
     onConfirm={props.onRemove}
   >
-    <Button size="small" danger icon={<Trash2 size={14} />} disabled={props.busy}>{props.label ?? 'Remove'}</Button>
+    <Button size="small" destructive icon={<Trash2 size={14} />} disabled={props.busy}>{props.label ?? 'Remove'}</Button>
   </Popconfirm>;
 }
 
@@ -290,13 +296,13 @@ function ServiceItem(props: { account: AssistantAccount; index: number; busy: bo
   const main = !account.enabled
     ? <Button size="small" disabled={props.busy} onClick={() => handlers.onToggle(true)}>Turn on</Button>
     : account.health === 'needs_sign_in' && account.accessType === 'subscription'
-      ? <Button size="small" type="primary" icon={<LogIn size={14} />} disabled={props.busy} onClick={handlers.onSignIn}>Sign in</Button>
+      ? <Button size="small" variant="primary" icon={<LogIn size={14} />} disabled={props.busy} onClick={handlers.onSignIn}>Sign in</Button>
       : attention?.tone === 'error' || account.health === 'untested'
         ? <Button size="small" icon={<Play size={14} />} disabled={props.busy} onClick={handlers.onTest}>Test</Button>
         : null;
   return <li ref={sortable.setNodeRef} className="ai-service" data-off={!account.enabled || undefined} data-attention={attention?.tone}
     style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}>
-    {props.draggable ? <Button type="text" size="small" className="ai-service-grip" aria-label={`Drag ${account.label} to change its preference`}
+    {props.draggable ? <Button variant="text" size="small" className="ai-service-grip" aria-label={`Drag ${account.label} to change its preference`}
       icon={<GripVertical size={16} />} {...sortable.attributes} {...sortable.listeners} /> : null}
     <span className="ai-service-avatar" aria-hidden="true">{provider.charAt(0)}</span>
     <button type="button" className="ai-service-body" onClick={props.onConfigure} aria-label={`${account.label}: settings`}>
@@ -307,7 +313,7 @@ function ServiceItem(props: { account: AssistantAccount; index: number; busy: bo
     </button>
     <span className="ai-service-state" data-tone={availability.tone}><span className="ai-service-dot" aria-hidden="true" />{availability.label}</span>
     <span className="ai-service-actions">{main}
-      <Button size="small" type="text" icon={<Settings2 size={16} />} aria-label={`Settings for ${account.label}`} title="Settings" onClick={props.onConfigure} />
+      <Button size="small" variant="text" icon={<Settings2 size={16} />} aria-label={`Settings for ${account.label}`} title="Settings" onClick={props.onConfigure} />
     </span>
   </li>;
 }
@@ -328,7 +334,7 @@ function ServiceSettings(props: { account: AssistantAccount; index: number; tota
     {...(phone ? { height: '85dvh' } : {})} className="ai-service-settings" destroyOnClose>
     <div className="ai-settings">
       <section className="ai-settings-group">
-        <h4 className="ai-settings-heading"><SkinLabel>Use</SkinLabel></h4>
+        <h4 className="ai-settings-heading"><>Use</></h4>
         <label className="ai-settings-row"><span>Active</span>
           <Switch checked={account.enabled} disabled={props.busy} aria-label={`${account.label} active`} onChange={handlers.onToggle} /></label>
         <div className="ai-settings-row"><span>Preference</span><span className="ai-settings-inline">
@@ -343,7 +349,7 @@ function ServiceSettings(props: { account: AssistantAccount; index: number; tota
         </div>
       </section>
       <section className="ai-settings-group">
-        <h4 className="ai-settings-heading"><SkinLabel>Models</SkinLabel></h4>
+        <h4 className="ai-settings-heading"><>Models</></h4>
         <p className="ai-settings-help">Which model answers each kind of task. Automatic picks from the account's models.</p>
         {modelTiers.map(tier => <label key={tier} className="ai-settings-row ai-settings-field"><span>{TIER_LABEL[tier]}</span>
           <ModelSelect account={account} tier={tier} disabled={props.busy} onSelect={model => handlers.onModel(tier, model)} /></label>)}
@@ -352,7 +358,7 @@ function ServiceSettings(props: { account: AssistantAccount; index: number; tota
         <div className="ai-settings-buttons"><Button onClick={handlers.onInventory}>Model inventory</Button></div>
       </section>
       <details className="ai-settings-group ai-settings-details">
-        <summary className="ai-settings-heading"><SkinLabel>Technical details</SkinLabel></summary>
+        <summary className="ai-settings-heading"><>Technical details</></summary>
         <dl className="ai-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       </details>
       <section className="ai-settings-group ai-settings-danger">
@@ -375,7 +381,7 @@ interface LoginState {
 
 /** Runs one sign-in: shows the provider's link and code, and polls until it ends. */
 function SignInModal(props: { account: AssistantAccount; onClose: () => void }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const path = `${BASE}/${encodeURIComponent(props.account.id)}/login`;
   const [login, setLogin] = useState<LoginState | null>(null);
   const [code, setCode] = useState('');
@@ -418,16 +424,16 @@ function SignInModal(props: { account: AssistantAccount; onClose: () => void }):
       <Space direction="vertical" className="full-width">
         {error ? <Alert type="error" showIcon message={error} /> : null}
         {login?.status === 'failed' ? <Alert type="error" showIcon message={`Sign-in failed: ${login.errorCode ?? 'unknown error'}`} /> : null}
-        {!error && !finished && !login?.verificationUri ? <Typography.Text type="secondary">Waiting for the provider&apos;s link…</Typography.Text> : null}
+        {!error && !finished && !login?.verificationUri ? <BodyText type="secondary">Waiting for the provider&apos;s link…</BodyText> : null}
         {login?.verificationUri ? (
-          <Typography.Link href={login.verificationUri} target="_blank" rel="noreferrer">Open the sign-in page</Typography.Link>
+          <TextLink href={login.verificationUri} target="_blank" rel="noreferrer">Open the sign-in page</TextLink>
         ) : null}
-        {login?.userCode ? <Typography.Text>Enter this code there: <Typography.Text strong copyable>{login.userCode}</Typography.Text></Typography.Text> : null}
+        {login?.userCode ? <BodyText>Enter this code there: <BodyText strong copyable>{login.userCode}</BodyText></BodyText> : null}
         {login?.needsCode ? (
-          <Space.Compact className="full-width">
+          <ButtonGroup className="full-width">
             <Input aria-label="Code from the sign-in page" placeholder="Paste the code from the sign-in page" value={code} onChange={(event) => setCode(event.target.value)} />
-            <Button type="primary" disabled={!code.trim()} onClick={submitCode}>Submit</Button>
-          </Space.Compact>
+            <Button variant="primary" disabled={!code.trim()} onClick={submitCode}>Submit</Button>
+          </ButtonGroup>
         ) : null}
       </Space>
     </Modal>
@@ -462,28 +468,28 @@ function InventoryDialog({ account, onClose, reload }: { account: AssistantAccou
   }
   return <Modal title={'Model inventory · ' + account.label} open onCancel={onClose} footer={null}>
     <Space direction="vertical" className="full-width">
-      <Space wrap><Button icon={<ActionIcon name="refresh" />} loading={busy} onClick={() => void act('refresh')}>{account.provider === 'ollama' && selected ? 'Refresh model controls' : 'Refresh catalog'}</Button>
-        <Typography.Text type="secondary">{account.inventorySource === 'suggested' ? 'Suggested by provider' :
-          account.inventoryCheckedAt ? 'Checked ' + new Date(account.inventoryCheckedAt).toLocaleString() : 'Awaiting discovery'}</Typography.Text></Space>
+      <Space wrap><Button icon={<ActionIcon name="refresh" />} busy={busy} onClick={() => void act('refresh')}>{account.provider === 'ollama' && selected ? 'Refresh model controls' : 'Refresh catalog'}</Button>
+        <BodyText type="secondary">{account.inventorySource === 'suggested' ? 'Suggested by provider' :
+          account.inventoryCheckedAt ? 'Checked ' + new Date(account.inventoryCheckedAt).toLocaleString() : 'Awaiting discovery'}</BodyText></Space>
       <Form layout="vertical">
-        <Form.Item label="Model"><Select showSearch optionFilterProp="label" placeholder="Choose a model" {...(model && { value: model })}
+        <Field label="Model"><Select showSearch optionFilterProp="label" placeholder="Choose a model" {...(model && { value: model })}
           options={(account.inventory ?? []).map(m => ({ value: m.id, label: m.label === m.id ? m.id : m.label + ' (' + m.id + ')' }))}
-          onChange={value => { setModel(value); setEffort(account.inventory?.find(m => m.id === value)?.efforts?.[0] ?? (account.accessType === 'subscription' ? 'low' : 'default')); setStatus(''); }} /></Form.Item>
+          onChange={value => { setModel(value); setEffort(account.inventory?.find(m => m.id === value)?.efforts?.[0] ?? (account.accessType === 'subscription' ? 'low' : 'default')); setStatus(''); }} /></Field>
         {selected && <><Space wrap>{selected.profiles.length ? selected.profiles.map(p => <Tag key={p.effort}>{p.effort} · {p.tier ?? 'Unqualified'} · {p.source}</Tag>) : <Tag>Unclassified</Tag>}</Space>
-          <Form.Item label="Reasoning effort"><Select value={effort} onChange={setEffort} options={levels.map(value => ({
-            value, label: verified.includes(value) ? value : value + ' (benchmark required)' }))} /></Form.Item>
-          <Form.Item label="Tier to assign or evaluate"><Select value={tier} onChange={setTier} options={modelTiers.map(value => ({ value, label: value }))} /></Form.Item>
+          <Field label="Reasoning effort"><Select value={effort} onChange={setEffort} options={levels.map(value => ({
+            value, label: verified.includes(value) ? value : value + ' (benchmark required)' }))} /></Field>
+          <Field label="Tier to assign or evaluate"><Select value={tier} onChange={setTier} options={modelTiers.map(value => ({ value, label: value }))} /></Field>
           <Space wrap><Button disabled={busy || !verified.includes(effort)} onClick={() => void act('assign')}>Assign tier</Button>
             <Popconfirm title="Run three synthetic model calls?" description={account.accessType === 'subscription' ? 'Uses up to three requests from this subscription and its AI budget.' : 'Uses this account and its AI budget. Each response is capped at 1,024 output tokens.'}
               onConfirm={() => act('benchmark')}><Button disabled={busy || !levels.includes(effort)} icon={<Play size={14} />}>Benchmark</Button></Popconfirm></Space></>}
       </Form>
-      {status && <Typography.Text role="status">{status}</Typography.Text>}
+      {status && <BodyText role="status">{status}</BodyText>}
     </Space>
   </Modal>;
 }
 
 export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accounts' | 'usage'; onShowUsage?: () => void }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [accounts, setAccounts] = useState<AssistantAccount[]>([]);
   const [budget, setBudget] = useState<AssistantBudget | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -495,8 +501,8 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
   const [inventoryId, setInventoryId] = useState<string>();
   const inventoryAccount = accounts.find(account => account.id === inventoryId);
   const [signingIn, setSigningIn] = useState<AssistantAccount | null>(null);
-  const [form] = Form.useForm();
-  const accessType = Form.useWatch('accessType', form) as string | undefined;
+  const [form] = useForm();
+  const accessType = useWatch('accessType', form) as string | undefined;
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
   const load = useCallback(async () => {
@@ -628,7 +634,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
     {budget ? <UsageSummary budget={budget} onShowUsage={props.onShowUsage} /> : null}
     <section className="m-section ai-limits" aria-labelledby="ai-limits-title">
       <div className="m-section-header"><div className="m-section-heading">
-        <h3 className="m-section-title" id="ai-limits-title"><SkinLabel>Shared monthly limits</SkinLabel></h3>
+        <h3 className="m-section-title" id="ai-limits-title"><>Shared monthly limits</></h3>
         <p className="m-section-description">For all accounts together. When one is reached, new model calls are blocked until the counts restart or the limit is raised.</p>
       </div></div>
       <div className="ai-limit-fields">
@@ -640,10 +646,10 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
     <section className="m-section ai-accounts" aria-labelledby="ai-accounts-title">
       <div className="m-section-header">
         <div className="m-section-heading">
-          <h3 className="m-section-title" id="ai-accounts-title"><SkinLabel>Accounts</SkinLabel></h3>
+          <h3 className="m-section-title" id="ai-accounts-title"><>Accounts</></h3>
           <p className="m-section-description">In order of preference. Each feature uses the accounts allowed by its task and Bot Profile.</p>
         </div>
-        <div className="m-section-actions"><Button type="primary" icon={<Plus size={16} />} onClick={() => openEditor('new')}>Add account</Button></div>
+        <div className="m-section-actions"><Button variant="primary" icon={<Plus size={16} />} onClick={() => openEditor('new')}>Add account</Button></div>
       </div>
       {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
       {!loadError && budget && accounts.length === 0 ? <Alert type="warning" showIcon message="Add an account to make models available to AI features." /> : null}
@@ -688,7 +694,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
     {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
     <section className="m-section ai-usage" aria-labelledby="ai-usage-features">
       <div className="m-section-header"><div className="m-section-heading">
-        <h3 className="m-section-title" id="ai-usage-features"><SkinLabel>By feature</SkinLabel></h3>
+        <h3 className="m-section-title" id="ai-usage-features"><>By feature</></h3>
         <p className="m-section-description">Every feature that called a model this month.</p>
       </div></div>
       <Table<FeatureRow> size="small" rowKey="key" pagination={false} dataSource={featureRows}
@@ -698,7 +704,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
     </section>
     <section className="m-section ai-usage" aria-labelledby="ai-usage-tasks">
       <div className="m-section-header"><div className="m-section-heading">
-        <h3 className="m-section-title" id="ai-usage-tasks"><SkinLabel>By task and model</SkinLabel></h3>
+        <h3 className="m-section-title" id="ai-usage-tasks"><>By task and model</></h3>
         <p className="m-section-description">Which account and model served each task, at which tier. An arrow means a different tier served than the task asked for.</p>
       </div></div>
       <Table<TaskRow> size="small" rowKey="key" pagination={false} dataSource={taskRows} scroll={{ x: 900 }}
@@ -733,54 +739,54 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
         <Form form={form} layout="vertical">
           {newAccount ? (
             <>
-              <Form.Item name="accessType" label="Access" rules={[{ required: true }]}>
+              <Field name="accessType" label="Access" rules={[{ required: true }]}>
                 <Select
                   options={[{ value: 'api', label: 'API key' }, { value: 'subscription', label: 'Subscription sign-in' }]}
                   onChange={(value: string) => {
                     if (value === 'subscription' && !SUBSCRIPTION_PROVIDERS.includes(String(form.getFieldValue('provider')))) form.setFieldValue('provider', 'openai');
                   }}
                 />
-              </Form.Item>
-              <Form.Item name="provider" label="Provider" rules={[{ required: true }]}>
+              </Field>
+              <Field name="provider" label="Provider" rules={[{ required: true }]}>
                 <Select options={Object.entries(PROVIDER_LABELS)
                   .filter(([value]) => accessType !== 'subscription' || SUBSCRIPTION_PROVIDERS.includes(value))
                   .map(([value, label]) => ({ value, label }))} />
-              </Form.Item>
+              </Field>
             </>
           ) : null}
-          <Form.Item
+          <Field
             name="label"
             label="Name"
             rules={[{ max: 120 }]}
             extra={newAccount ? 'Optional. Subscription accounts take the signed-in email; others are named after the provider.' : undefined}
-          ><Input autoComplete="off" /></Form.Item>
-          <Form.Item name="conversationEnabled" label="Use for conversational replies" valuePropName="checked">
+          ><Input autoComplete="off" /></Field>
+          <Field name="conversationEnabled" label="Use for conversational replies" valuePropName="checked">
             <Switch />
-          </Form.Item>
-          <Form.Item name="model" label="Balanced model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}
+          </Field>
+          <Field name="model" label="Balanced model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}
             rules={[{ pattern: /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/, message: 'That is not a model name.' }]}
-          ><Input autoComplete="off" /></Form.Item>
+          ><Input autoComplete="off" /></Field>
           {!editingSubscription ? (
             <>
-              <Form.Item
+              <Field
                 name="apiKey"
                 label={newAccount ? 'API key' : 'Replace API key'}
                 rules={newAccount ? [{ required: true }] : []}
                 extra={newAccount ? undefined : 'Leave empty to keep the current key.'}
-              ><Input.Password autoComplete="new-password" /></Form.Item>
-              <Form.Item name="endpoint" label="Endpoint" extra="Optional. Leave empty for the provider default."><Input /></Form.Item>
+              ><PasswordField autoComplete="new-password" /></Field>
+              <Field name="endpoint" label="Endpoint" extra="Optional. Leave empty for the provider default."><Input /></Field>
             </>
           ) : null}
-          <Form.Item name="monthlyCallLimit" label="Monthly call limit" extra="Optional. When reached, routed AI requests skip this account until next month.">
+          <Field name="monthlyCallLimit" label="Monthly call limit" extra="Optional. When reached, routed AI requests skip this account until next month.">
             <InputNumber {...LIMIT_INPUT} placeholder="No limit" />
-          </Form.Item>
-          <Form.Item name="monthlyTokenLimit" label="Monthly token limit" extra="Optional. Input and output tokens together, as the provider reports them.">
+          </Field>
+          <Field name="monthlyTokenLimit" label="Monthly token limit" extra="Optional. Input and output tokens together, as the provider reports them.">
             <InputNumber {...LIMIT_INPUT} placeholder="No limit" />
-          </Form.Item>
-          <Form.Item name="contextTokens" label="Context size (tokens)"
+          </Field>
+          <Field name="contextTokens" label="Context size (tokens)"
             extra="Optional. The largest prompt this model takes. Leave empty for 2,048 on a local model or 128,000 on a cloud one; requests that do not fit skip the account.">
             <InputNumber min={256} max={10_000_000} precision={0} style={{ width: 180 }} placeholder="Default" />
-          </Form.Item>
+          </Field>
         </Form>
       </Modal>
       {signingIn ? <SignInModal account={signingIn} onClose={() => { setSigningIn(null); void load(); }} /> : null}

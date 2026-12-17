@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Descriptions, Empty, Space } from '@m3/ui';
+import { Descriptions, Empty, Space, DescriptionItem } from '#ui';
 import { ResourceList } from './ResourceList';
 import { asArray, asRecord, formatCell, titleCase } from './value';
 
@@ -10,7 +10,7 @@ export function ResourceView(props: { value: unknown; title?: string }): ReactEl
   const record = asRecord(props.value);
   const entries = Object.entries(record);
   if (!entries.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No data" />;
+    return <Empty compact description="No data" />;
   }
   const arrays = entries.filter(([, value]) => Array.isArray(value));
   const scalars = entries.filter(([, value]) => !Array.isArray(value) && (typeof value !== 'object' || value === null));
@@ -21,9 +21,9 @@ export function ResourceView(props: { value: unknown; title?: string }): ReactEl
       {scalars.length ? (
         <Descriptions bordered size="small" column={{ xs: 1, sm: 1, md: 2, xl: 3 }}>
           {scalars.map(([key, value]) => (
-            <Descriptions.Item key={key} label={titleCase(key)}>
+            <DescriptionItem key={key} label={titleCase(key)}>
               {formatCell(value)}
-            </Descriptions.Item>
+            </DescriptionItem>
           ))}
         </Descriptions>
       ) : null}

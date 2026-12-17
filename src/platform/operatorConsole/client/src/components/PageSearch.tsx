@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { AdwaitaSearchBar, DirectorySearch, DirectorySearchButton } from '@m3/ui';
+import { AdwaitaSearchBar, DirectorySearch, DirectorySearchButton } from '#ui';
 import { createPortal } from 'react-dom';
 import { useHeaderSlot } from '../layout/HeaderSlots';
 

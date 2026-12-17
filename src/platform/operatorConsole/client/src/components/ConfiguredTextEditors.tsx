@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Collapse, Space, Typography } from '@m3/ui';
+import { Alert, Button, Collapse, Space, BodyText } from '#ui';
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import type { PluginTextDefinition } from '../../../../../../packages/plugin-sdk/src/controls-types';
 import type { ControlValueResponse } from '../types';
@@ -45,7 +45,7 @@ export function ConfiguredTextSlot(props: { owners: ControlValueResponse[]; sect
   return <Collapse activeKey={open} onChange={keys => setOpen(Array.isArray(keys) ? keys : [keys])} items={groups.map(groupId => {
     const rows = definitions.filter(row => row.definition.placement!.groupId === groupId);
     return { key: groupId, label: `${rows[0]!.definition.placement!.groupLabel} (${rows.length})`, children: <Space direction="vertical" className="full-width">
-      <Typography.Text type="secondary">Applies to all profiles in this community/group.</Typography.Text>
+      <BodyText type="secondary">Applies to all profiles in this community/group.</BodyText>
       <Collapse activeKey={entries} onChange={keys => setEntries(Array.isArray(keys) ? keys : [keys])} items={rows.map(({ control, definition }) => ({
         key: definition.key, label: definition.label,
         children: <div id={`text-${definition.key}`}><CatalogTextEditor control={control} definition={definition} /></div>
@@ -117,7 +117,7 @@ function SavedTextEditor(props: { id: string; label: string; control: ControlVal
       onCommit={() => void save()} onChange={value => { context.drafts.set(key, { value, baseline: baseline.current, error }); setDraft(value); }} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error}
       action={<Button onClick={() => void save(true)}>Retry</Button>} />
-      : <Typography.Text role="status" type="secondary">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
+      : <BodyText role="status" type="secondary">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}</BodyText>}
     {props.path.at(-2) === '$text' ? <OriginalLanguageControl path={props.path.slice(0, -2)} disabled={dirty || saving} /> : null}
     <TranslationPreview values={props.values} source={props.locale} communityLocale={context.communityLocale} />
   </Space>;

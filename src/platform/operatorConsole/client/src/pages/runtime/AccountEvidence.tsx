@@ -1,11 +1,12 @@
-import { Alert, App, Button, Popconfirm, Space } from '@m3/ui';
+import { useFeedback } from "#ui";
+import { Alert, Button, Popconfirm, Space } from '#ui';
 import { errorMessage } from '../../api/client';
 import { Section, SettingRow } from '../../components/modern';
 import { postBot, useBotLibrary } from './CrewRuleEditor';
 import { activeNotices, noticeText } from './BotDirectoryPage';
 
 export function AccountEvidence(props: { accountId?: string; refreshKey: number; onChanged: () => void }) {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const { data, reload } = useBotLibrary(props.refreshKey);
   if (!data) return null;
   if (!props.accountId) {

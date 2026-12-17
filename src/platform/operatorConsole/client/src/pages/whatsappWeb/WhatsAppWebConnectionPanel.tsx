@@ -1,8 +1,9 @@
+import { useFeedback, Alert, Button, Dropdown, Space, Switch, BodyText } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Alert, App, Button, Dropdown, Space, Switch, Typography } from '@m3/ui';
+
 import { ExternalLink, RotateCw, ShieldAlert, Square } from 'lucide-react';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
@@ -27,7 +28,7 @@ const STATE: Record<WhatsAppWebStatus['state'], { label: string; tone: Tone }> =
 export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string;
   refreshKey: number; onAuthLost: () => void }): ReactElement {
   const navigate = useNavigate();
-  const { message, modal } = App.useApp();
+  const { message, modal } = useFeedback();
   const [busy, setBusy] = useState<'reload' | 'stop' | 'clear' | 'overlay' | null>(null);
   const path = withQueryParams('/api/v1/whatsapp-web/status', { whatsAppSessionId: props.whatsAppSessionId, display: 'web' });
   const state = useOptionalPageData<WhatsAppWebStatus>(props.whatsAppSessionId ? path : null, props.refreshKey, props.onAuthLost);
@@ -54,7 +55,7 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
     const choice = status.choices?.linkedDevice;
     return <div className="m-sections whatsapp-web-connection">
       <Section title="WhatsApp Web" actions={<>
-        <Button type="primary" icon={<ExternalLink size={15} />} disabled={!props.runtimeBindingId || choice?.view === false} onClick={openInNativeUi}>Open WhatsApp Remote</Button>
+        <Button variant="primary" icon={<ExternalLink size={15} />} disabled={!props.runtimeBindingId || choice?.view === false} onClick={openInNativeUi}>Open WhatsApp Remote</Button>
         <Dropdown trigger={['click']} menu={{ items: [
           { key: 'reload', label: 'Reload', icon: <RotateCw size={16} />, disabled: !open || busy !== null,
             onClick: () => void run('reload', () => api('/api/v1/whatsapp-web/reload', { method: 'POST', bodyJson: body }), 'WhatsApp Web reloaded.') },
@@ -62,7 +63,7 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
             onClick: () => void run('stop', () => api('/api/v1/whatsapp-web/stop', { method: 'POST', bodyJson: body }), 'WhatsApp Web closed.') },
           { key: 'refresh', label: 'Refresh status', icon: <ActionIcon name="refresh" />, onClick: state.reload },
         ] }}>
-          <Button type="text" icon={<ActionIcon name="overflow" />} aria-label="WhatsApp Web actions" />
+          <Button variant="text" icon={<ActionIcon name="overflow" />} aria-label="WhatsApp Web actions" />
         </Dropdown>
       </>}>
         <Space wrap>
@@ -70,7 +71,7 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
           {mismatched ? <StatusLabel tone="critical">Signed in as another number</StatusLabel>
             : signedIn ? <StatusLabel tone="ok">Signed in as this account</StatusLabel>
             : <StatusLabel tone="neutral">Sign-in not checked yet</StatusLabel>}
-          {open && status.lastFrameAt ? <Typography.Text type="secondary">Last picture {formatWhen(status.lastFrameAt)}</Typography.Text> : null}
+          {open && status.lastFrameAt ? <BodyText type="secondary">Last picture {formatWhen(status.lastFrameAt)}</BodyText> : null}
         </Space>
         <FactList facts={[
           { label: 'Account', value: props.label },
@@ -102,11 +103,11 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
       <Section title="Link with the primary device" description="The primary device enters WhatsApp's link code for WhatsApp Web: nothing to scan.">
         <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />
         <Space wrap>
-          <Button danger icon={<ShieldAlert size={15} />} loading={busy === 'clear'} disabled={busy !== null}
+          <Button destructive icon={<ShieldAlert size={15} />} busy={busy === 'clear'} disabled={busy !== null}
             onClick={() => modal.confirm({
               title: 'Clear WhatsApp Web\'s sign-in?',
               content: 'This closes WhatsApp Web and deletes its browser profile on the server. It must be linked again before Web can open in WhatsApp Remote.',
-              okText: 'Clear sign-in', okButtonProps: { danger: true },
+              okText: 'Clear sign-in', okButtonProps: { destructive: true },
               onOk: () => run('clear', () => api('/api/v1/whatsapp-web/profile', { method: 'DELETE', bodyJson: { whatsAppSessionId: props.whatsAppSessionId, confirm: true } }),
                 'WhatsApp Web\'s sign-in was cleared.')
             })}>Clear sign-in</Button>

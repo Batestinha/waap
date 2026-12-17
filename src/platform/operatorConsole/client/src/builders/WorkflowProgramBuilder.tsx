@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Input, Select, Space, Typography } from '@m3/ui';
-import { Plus, Trash2 } from 'lucide-react';
+import { Alert, Button, Card, Input, Select, Space, BodyText } from '#ui';
+import { Plus, Trash2 } from "#ui/icons";
 import { SchemaValueInput, StringListInput } from '../components/SchemaForm';
 import { asRecord, type JsonRecord } from '../components/value';
 import type { ControlSchemaMetadata } from '../types';
@@ -36,18 +36,18 @@ export function WorkflowProgramBuilder(props: {
   if (props.routing) return <RoutingRules routing={props.routing} nodes={nodes} onUpdate={update} onRemove={remove} onChange={setNodes} />;
   return <Card size="small" title="Actions after the result">
     <Space direction="vertical" className="full-width">
-      <Typography.Text type="secondary">Actions are validated for the requester when the poll is created. The requester chooses automatic application or confirmation in chat. Option references use option:1, option:2, etc., or an exact option label.</Typography.Text>
+      <BodyText type="secondary">Actions are validated for the requester when the poll is created. The requester chooses automatic application or confirmation in chat. Option references use option:1, option:2, etc., or an exact option label.</BodyText>
       {!props.actions.length ? <Alert type="info" message="No plugins enabled in this Bot Profile provide poll outcome actions." /> : null}
       {nodes.map((node) => {
         const action = props.actions.find((action) => action.actionId === node.actionId && action.version === node.version);
-        return <Card size="small" key={node.id} title={`${node.id} · ${action?.label ?? node.actionId}`} extra={<Button type="text" danger
+        return <Card size="small" key={node.id} title={`${node.id} · ${action?.label ?? node.actionId}`} extra={<Button variant="text" destructive
           aria-label={`Delete ${node.id}`} icon={<Trash2 size={14} />} onClick={() => remove(node.id)} />}>
           <Space direction="vertical" className="full-width">
             {!action ? <Alert type="warning" message="This action provider is unavailable. Its saved configuration is retained." /> : <>
-              <Typography.Text type="secondary">{action.description}</Typography.Text>
+              <BodyText type="secondary">{action.description}</BodyText>
               <ActionInputFields schema={action.inputSchema} input={node.input} onChange={(input, commit) => update(node.id, (current) => ({ ...current, input }), commit)} />
             </>}
-            <Typography.Text strong>Run when all conditions match</Typography.Text>
+            <BodyText strong>Run when all conditions match</BodyText>
             {node.conditions.map((condition, index) => {
               const field = resultFields.find((field) => samePath(field.path, condition.path)) ?? resultFields[0]!;
               const change = (patch: Partial<typeof condition>, commit = true) => update(node.id, (current) => ({ ...current,
@@ -59,11 +59,11 @@ export function WorkflowProgramBuilder(props: {
                 <Select aria-label="Condition comparison" value={condition.operator} options={(condition.path[0] === 'selectedOptionIds' ? ['includes'] : field.type === 'number' ? ['eq', 'gt', 'gte', 'lt', 'lte'] : ['eq']).map((value) => ({ value, label: ({ eq: 'equals', includes: 'includes', gt: '>', gte: '≥', lt: '<', lte: '≤' } as Record<string, string>)[value] }))}
                   onChange={(operator) => change({ operator })} />
                 <SchemaValueInput schema={schemaFor(field)} value={condition.value} onChange={(value) => change({ value }, false)} onCommit={(value) => change({ value })} />
-                <Button type="text" danger aria-label="Delete condition" icon={<Trash2 size={14} />} onClick={() => update(node.id, (current) => ({ ...current, conditions: current.conditions.filter((_entry, i) => i !== index) }))} />
+                <Button variant="text" destructive aria-label="Delete condition" icon={<Trash2 size={14} />} onClick={() => update(node.id, (current) => ({ ...current, conditions: current.conditions.filter((_entry, i) => i !== index) }))} />
               </Space>;
             })}
             <Button icon={<Plus size={14} />} onClick={() => update(node.id, (current) => ({ ...current, conditions: [...current.conditions, { path: ['status'], operator: 'eq', value: 'selected' }] }))}>Add condition</Button>
-            <Typography.Text strong>Set fields from results or earlier actions</Typography.Text>
+            <BodyText strong>Set fields from results or earlier actions</BodyText>
             {node.bindings.map((binding, index) => <BindingEditor key={index} binding={binding} fields={action ? fieldsIncludingRecords(action.inputSchema, node.input) : []}
               predecessors={nodes.filter((entry) => entry.id !== node.id).flatMap((entry) => {
                 const provider = props.actions.find((action) => action.actionId === entry.actionId);
@@ -74,7 +74,7 @@ export function WorkflowProgramBuilder(props: {
             <Button icon={<Plus size={14} />} onClick={() => update(node.id, (current) => ({ ...current, bindings: [...current.bindings, {
               inputPath: fieldsIncludingRecords(action?.inputSchema ?? {}, node.input)[0]?.path ?? ['value'], source: { kind: 'result', path: ['winnerOptionId'] }, mapping: []
             }] }))}>Add result mapping</Button>
-            <Typography.Text strong>Actions that must finish first</Typography.Text>
+            <BodyText strong>Actions that must finish first</BodyText>
             <StringListInput value={node.dependsOn} options={nodes.filter((entry) => entry.id !== node.id).map((entry) => ({ value: entry.id,
               label: `${entry.id} · ${props.actions.find((action) => action.actionId === entry.actionId)?.label ?? entry.actionId}` }))}
               onChange={(dependsOn) => update(node.id, (current) => ({ ...current, dependsOn }), false)} onCommit={(dependsOn) => update(node.id, (current) => ({ ...current, dependsOn }))} />
@@ -109,14 +109,14 @@ function RoutingRules(props: {
   const unused = available();
   return <Card size="small" title="Conversation routing">
     <Space direction="vertical" className="full-width">
-      <Typography.Text type="secondary">Answers without a matching route continue to the next question or to review at the end.</Typography.Text>
+      <BodyText type="secondary">Answers without a matching route continue to the next question or to review at the end.</BodyText>
       {props.nodes.map(node => <Space key={node.id} wrap>
         <Select aria-label="When the answer is" value={match(node)} options={available(node)} style={{ minWidth: 180 }}
           onChange={value => props.onUpdate(node.id, current => ({ ...current, conditions: condition(value) }))} />
         <Select aria-label="Continue to" placeholder="Choose a destination" value={node.input.destination as string | undefined || undefined}
           options={props.routing.destinations} style={{ minWidth: 200 }}
           onChange={destination => props.onUpdate(node.id, current => ({ ...current, input: { destination } }))} />
-        <Button type="text" danger aria-label="Remove route" icon={<Trash2 size={14} />} onClick={() => props.onRemove(node.id)} />
+        <Button variant="text" destructive aria-label="Remove route" icon={<Trash2 size={14} />} onClick={() => props.onRemove(node.id)} />
       </Space>)}
       <Button icon={<Plus size={14} />} disabled={!unused.length || props.nodes.length >= 64} onClick={() => {
         let index = 1;
@@ -171,7 +171,7 @@ function BindingEditor(props: { binding: WorkflowBinding; fields: WorkflowFormFi
   const sources = [...resultFields.map((field) => ({ field, key: `result:${field.path.join('.')}`, source: { kind: 'result' as const, path: field.path } })),
     ...props.predecessors.map(({ field, nodeId }) => ({ field, key: `${nodeId}:${field.path.join('.')}`, source: { kind: 'node' as const, nodeId, path: field.path } }))];
   const source = sources.find((entry) => entry.key === sourceKey);
-  return <Card size="small" extra={<Button type="text" danger aria-label="Delete mapping" icon={<Trash2 size={14} />} onClick={props.onDelete} />}>
+  return <Card size="small" extra={<Button variant="text" destructive aria-label="Delete mapping" icon={<Trash2 size={14} />} onClick={props.onDelete} />}>
     <Space direction="vertical" className="full-width"><Space wrap>
       <Select showSearch optionFilterProp="label" aria-label="Target field" value={binding.inputPath.join('.')} options={props.fields.map((field) => ({ value: field.path.join('.'), label: field.label }))}
         onChange={(value) => props.onChange({ ...binding, inputPath: value.split('.') }, true)} />
@@ -183,8 +183,8 @@ function BindingEditor(props: { binding: WorkflowBinding; fields: WorkflowFormFi
     {(binding.mapping ?? []).map((entry, index) => {
       const change = (patch: Partial<typeof entry>, commit: boolean) => props.onChange({ ...binding, mapping: binding.mapping!.map((value, i) => i === index ? { ...value, ...patch } : value) }, commit);
       return <Space key={index} wrap><SchemaValueInput schema={source ? schemaFor(source.field) : { type: 'string' }} value={entry.from} onChange={(from) => change({ from }, false)} onCommit={(from) => change({ from }, true)} />
-        <Typography.Text>→</Typography.Text><SchemaValueInput schema={target ? schemaFor(target) : { type: 'string' }} value={entry.to} onChange={(to) => change({ to }, false)} onCommit={(to) => change({ to }, true)} />
-        <Button type="text" danger aria-label="Delete mapped value" icon={<Trash2 size={14} />} onClick={() => props.onChange({ ...binding, mapping: binding.mapping!.filter((_entry, i) => i !== index) }, true)} /></Space>;
+        <BodyText>→</BodyText><SchemaValueInput schema={target ? schemaFor(target) : { type: 'string' }} value={entry.to} onChange={(to) => change({ to }, false)} onCommit={(to) => change({ to }, true)} />
+        <Button variant="text" destructive aria-label="Delete mapped value" icon={<Trash2 size={14} />} onClick={() => props.onChange({ ...binding, mapping: binding.mapping!.filter((_entry, i) => i !== index) }, true)} /></Space>;
     })}
     {binding.mapping ? <Button icon={<Plus size={14} />} onClick={() => props.onChange({ ...binding, mapping: [...binding.mapping!, { from: '', to: target?.type === 'number' ? 0 : '' }] }, true)}>Add mapped value</Button> : null}
     </Space>

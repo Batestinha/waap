@@ -1,6 +1,7 @@
 import { cloneElement, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Button, Empty, Input, Popover, Tag, Typography } from '@m3/ui';
-import { ChevronDown, Users } from 'lucide-react';
+import { Button, Empty, Popover, Tag, BodyText, SearchField } from '#ui';
+import { Users } from "lucide-react";
+import { ChevronDown } from "#ui/icons";
 import { AccountAvatar } from '../components/AccountAvatar';
 import { contextCrews, type ContextCrew, type ContextMember } from '../app/accountSelection';
 import type { WhatsAppAccountGroup } from '../pages/sessions/accountModel';
@@ -59,11 +60,11 @@ export function ContextPicker(props: {
     const next = event.key === 'ArrowDown' ? currentIndex + 1 : currentIndex <= 0 ? buttons.length - 1 : currentIndex - 1;
     buttons[next % buttons.length]?.focus();
   }}>
-    <Input.Search autoFocus allowClear size="small" placeholder="Find a crew or bot" aria-label="Find a crew or bot"
+    <SearchField autoFocus allowClear size="small" placeholder="Find a crew or bot" aria-label="Find a crew or bot"
       value={query} onChange={event => setQuery(event.target.value)} />
-    <Typography.Text type="secondary" className="context-picker-hint">
+    <BodyText type="secondary" className="context-picker-hint">
       {props.mode === 'crew' ? 'This page works with a whole crew. Members can override crew assignments. Check Send as in each chat.' : 'This page works with one bot.'}
-    </Typography.Text>
+    </BodyText>
     <div className="context-picker-list">
       {visible.map(({ crew, members }) => {
         const selectedCrew = props.mode === 'crew' && crew.key === current?.key;
@@ -79,14 +80,14 @@ export function ContextPicker(props: {
         </div>;
       })}
       {idle.length ? <div className="context-crew is-idle">
-        <Typography.Text type="secondary" className="context-crew-caption">Not running</Typography.Text>
+        <BodyText type="secondary" className="context-crew-caption">Not running</BodyText>
         {idle.map(account => <button key={account.id} type="button" aria-pressed={false} className="context-member"
           onClick={() => { props.onSelectAccount(account); close(); }}>
           <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={28} />
           <span className="context-member-name">{account.displayLabel}</span>
         </button>)}
       </div> : null}
-      {!visible.length && !idle.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Nothing matches." /> : null}
+      {!visible.length && !idle.length ? <Empty compact description="Nothing matches." /> : null}
     </div>
   </div>;
   const label = props.mode === 'crew' ? current?.name : currentMember?.name;
@@ -96,7 +97,7 @@ export function ContextPicker(props: {
       {props.mode === 'account' && currentMember ? <AccountAvatar name={currentMember.name} src={currentMember.account.profilePictureUrl} size={22} />
         : <span className="context-crew-glyph is-small"><Users size={14} /></span>}
       <span className="context-picker-label">{label ?? crewLabel}</span>
-      {props.mode === 'account' && current && !current.solo ? <Typography.Text type="secondary" className="context-picker-crew">{current.name}</Typography.Text> : null}
+      {props.mode === 'account' && current && !current.solo ? <BodyText type="secondary" className="context-picker-crew">{current.name}</BodyText> : null}
       <ChevronDown size={14} />
     </Button>}
   </Popover>;

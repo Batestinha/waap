@@ -1,4 +1,4 @@
-import { Switch } from '@m3/ui';
+import { Switch } from '#ui';
 import type { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 
 export function ProfilePluginToggle(props: {

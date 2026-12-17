@@ -1,5 +1,5 @@
 import { installedPluginsPath, waapsPath } from '../../../../pluginNavigation';
-import { Space, Tag, Typography } from '@m3/ui';
+import { Space, Tag, BodyText, Heading } from '#ui';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { asArray, asRecord, stringValue } from '../../components/value';
@@ -53,7 +53,7 @@ export function PluginRelationshipSummary(props: RelationshipProps): ReactElemen
         <dt>{group.label}</dt>
         <dd><ul>{group.rows.filter((row, index, rows) => rows.findIndex(other => other.pluginId === row.pluginId) === index).map(row => <li key={row.pluginId}>
           <span>{props.names.get(row.pluginId) ?? row.pluginId}</span>
-          {group.required && row.versionRange !== '*' && <Typography.Text code>{row.versionRange}</Typography.Text>}
+          {group.required && row.versionRange !== '*' && <BodyText code>{row.versionRange}</BodyText>}
         </li>)}</ul></dd>
       </div>)}
     </dl>
@@ -63,9 +63,9 @@ export function PluginRelationshipSummary(props: RelationshipProps): ReactElemen
 export function PluginRelationshipList(props: RelationshipProps): ReactElement {
   const [search] = useSearchParams();
   const groups = relationshipGroups(props);
-  if (!groups.length) return <Typography.Text type="secondary">No plugin requirements or integrations.</Typography.Text>;
+  if (!groups.length) return <BodyText type="secondary">No plugin requirements or integrations.</BodyText>;
   return <div className="plugin-relationship-details">{groups.map(group => <section key={group.label} aria-label={group.label}>
-    <Typography.Title level={5}>{group.label}</Typography.Title>
+    <Heading level={5}>{group.label}</Heading>
     <ul>{group.rows.map(row => {
       const name = props.names.get(row.pluginId);
       const next = new URLSearchParams(search);
@@ -78,10 +78,10 @@ export function PluginRelationshipList(props: RelationshipProps): ReactElement {
       return <li key={row.pluginId}>
         <Space wrap size={[8, 4]}>
           {name ? <Link to={{ pathname: row.installedVersion ? installedPluginsPath : waapsPath, search: next.toString() }}>{name}</Link> : <strong>{row.pluginId}</strong>}
-          <Typography.Text code>{row.versionRange === '*' ? 'Any version' : row.versionRange}</Typography.Text>
+          <BodyText code>{row.versionRange === '*' ? 'Any version' : row.versionRange}</BodyText>
           <Tag color={showWarning ? 'warning' : 'default'}>{status}</Tag>
         </Space>
-        {row.description && <Typography.Text type="secondary">{row.description}</Typography.Text>}
+        {row.description && <BodyText type="secondary">{row.description}</BodyText>}
       </li>;
     })}</ul>
   </section>)}</div>;

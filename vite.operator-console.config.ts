@@ -1,18 +1,21 @@
+import { resolve } from "node:path";
+import { uiNotices } from "./vendor/topomare-ui/src/asset-notices";
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { appearanceProfilesBootScript } from './vendor/m3-ui/src/appearance-profiles';
+import { appearanceProfilesBootScript } from './vendor/topomare-ui/src/appearance-profiles';
 
 const operatorConsoleBuildId = process.env.OPERATOR_CONSOLE_BUILD_ID?.trim() || new Date().toISOString();
 const operatorConsoleDevProxyTarget = process.env.OPERATOR_CONSOLE_DEV_PROXY_TARGET?.trim() || 'http://127.0.0.1:3100';
 
 export default defineConfig({
   plugins: [
+    uiNotices(resolve(__dirname, "./vendor/topomare-ui/src")),
     react(),
     tailwindcss(),
     {
       name: 'operator-console-appearance-first-paint',
-      transformIndexHtml: () => [{ tag: 'script', children: appearanceProfilesBootScript('wabp-console', 'adwaita'), injectTo: 'head-prepend' }],
+      transformIndexHtml: () => [{ tag: 'script', children: appearanceProfilesBootScript('wabp-console'), injectTo: 'head-prepend' }],
     },
     {
       name: 'operator-console-build-metadata',

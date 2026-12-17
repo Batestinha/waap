@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, Select, Space, Spin } from '@m3/ui';
+import { Alert, Button, Checkbox, Select, Space, Spin } from '#ui';
 import { api, errorMessage } from '../../api/client';
 import { Section, SettingRow } from '../../components/modern';
 import type { BotDirectory } from '../../../../botDirectory';
@@ -110,8 +110,8 @@ function RuleForm({ crewId, surface, targetId = '', data, onChange, initial, per
         }}>Follow crew</Checkbox>}
     </SettingRow>)}
     <Space wrap>
-      <Button loading={busy} disabled={!initial.length && !profileIds.length} onClick={() => void submit()}>Review changes</Button>
-      {preview && <Button type="primary" disabled={busy} onClick={() => void submit(preview.revision)}>Apply to crew</Button>}
+      <Button busy={busy} disabled={!initial.length && !profileIds.length} onClick={() => void submit()}>Review changes</Button>
+      {preview && <Button variant="primary" disabled={busy} onClick={() => void submit(preview.revision)}>Apply to crew</Button>}
     </Space>
   </Section>;
 }

@@ -5,8 +5,7 @@ import { sessionDrafts } from './sessionDrafts';
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt, setAuthProductLabel } from "../api/browser-auth";
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App as AntApp, Button, ConfigProvider, Result, SkinProvider, Spin, type AppearanceSync } from '@m3/ui';
-import { consoleTheme } from './consoleTheme';
+import { Application, useFeedback, Button, Result, AppearanceProvider, Spin, type AppearanceSync } from '#ui';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection, RuntimeContextState } from '../types';
 import { ApiError, api, errorMessage, onFrontendStale } from '../api/client';
@@ -38,17 +37,15 @@ export function App(): ReactElement {
   }, []);
   const [appearanceOwner, setAppearanceOwner] = useState<string | null>();
   return (
-    <SkinProvider app="wabp-console" fixedSkin="adwaita" sync={{ ...syncAppearance, owner: appearanceOwner }}>
-      <ConfigProvider theme={consoleTheme}>
-        <AntApp>
+    <AppearanceProvider app="wabp-console" sync={{ ...syncAppearance, owner: appearanceOwner }}>
+        <Application>
           <OperatorEditActivityProvider>
             <BrowserRouter>
               <OperatorConsoleApp onAppearanceOwner={setAppearanceOwner} />
             </BrowserRouter>
           </OperatorEditActivityProvider>
-        </AntApp>
-      </ConfigProvider>
-    </SkinProvider>
+        </Application>
+    </AppearanceProvider>
   );
 }
 
@@ -71,7 +68,7 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
   const [runtimeContextLoading, setRuntimeContextLoading] = useState(false);
   const [selectedRuntimeBindingId, setSelectedRuntimeBindingIdState] = useState<string>(() => readSelectedRuntimeBindingId());
   const location = useLocation();
-  const { notification } = AntApp.useApp();
+  const { notification } = useFeedback();
   const { isActive: isOperatorEditingActive } = useOperatorEditActivity();
 
   const applyRuntimeContext = useCallback((nextContext: RuntimeContextState) => {
@@ -169,7 +166,7 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
       message: 'Console update available',
       duration: 0,
       actions: (
-        <Button type="primary" icon={<ActionIcon name="refresh" />} onClick={() => window.location.replace(window.location.href)}>
+        <Button variant="primary" icon={<ActionIcon name="refresh" />} onClick={() => window.location.replace(window.location.href)}>
           Refresh
         </Button>
       )

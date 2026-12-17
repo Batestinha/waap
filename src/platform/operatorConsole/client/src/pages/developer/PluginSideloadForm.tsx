@@ -1,10 +1,12 @@
+import { Field } from "#ui";
+import { useFeedback } from "#ui";
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Alert, App, Button, Card, Form, Input, Select, Space } from '@m3/ui';
+import { Alert, Button, Card, Form, Input, Select, Space } from '#ui';
 import { api, errorMessage } from '../../api/client';
 
 export function PluginSideloadForm(props: { apiPath: string; onInstalled: () => void }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [submitting, setSubmitting] = useState(false);
   return (
     <Card title="Plugin Sideload">
@@ -26,25 +28,25 @@ export function PluginSideloadForm(props: { apiPath: string; onInstalled: () => 
             }
           }}
         >
-          <Form.Item name="sourceKind" label="Source kind" rules={[{ required: true }]}>
+          <Field name="sourceKind" label="Source kind" rules={[{ required: true }]}>
             <Select options={[
               { value: 'directory', label: 'Directory' },
               { value: 'archive', label: 'Archive' },
               { value: 'npm', label: 'npm' },
               { value: 'git', label: 'Git' }
             ]} />
-          </Form.Item>
-          <Form.Item name="sourceUri" label="Source URI" rules={[{ required: true }]}>
+          </Field>
+          <Field name="sourceUri" label="Source URI" rules={[{ required: true }]}>
             <Input />
-          </Form.Item>
-          <Form.Item name="trustLevel" label="Trust level" rules={[{ required: true }]}>
+          </Field>
+          <Field name="trustLevel" label="Trust level" rules={[{ required: true }]}>
             <Select options={[
               { value: 'VERIFIED', label: 'Verified' },
               { value: 'LOCAL_DEV', label: 'Local development' },
               { value: 'UNSAFE', label: 'Unsafe' }
             ]} />
-          </Form.Item>
-          <Button type="primary" danger htmlType="submit" loading={submitting}>Install source</Button>
+          </Field>
+          <Button variant="primary" destructive type="submit" busy={submitting}>Install source</Button>
         </Form>
       </Space>
     </Card>

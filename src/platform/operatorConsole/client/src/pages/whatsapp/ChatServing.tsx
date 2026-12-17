@@ -3,7 +3,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { UnitWorkspace } from '../groups/UnitWorkspace';
 import { useState, type ReactElement } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Alert, Empty, Select, Button, Space, Spin, Tag, Tooltip, Typography } from '@m3/ui';
+import { Alert, Empty, Select, Button, Space, Spin, Tag, Tooltip, BodyText, BodyParagraph } from '#ui';
 import { Bot, KeyRound, Languages, Puzzle } from 'lucide-react';
 import { withQueryParams } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
@@ -45,14 +45,14 @@ function memberState(member: ServingMember, person: boolean): ReactElement {
 /** Crews → members → profiles, read only, with shortcuts to where each is changed. */
 export function ServingView(props: { serving: ChatServing; paths: ServingPaths }): ReactElement {
   const person = props.serving.kind === 'person';
-  if (!props.serving.crews.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+  if (!props.serving.crews.length) return <Empty compact
     description={person ? 'No bot knows this person yet.' : 'No bot of any crew is in this chat.'} />;
   return <div className="serving">
     {props.serving.crews.map(crew => <section key={crew.key} className={`serving-crew${crew.solo ? ' is-solo' : ''}`}>
       <header className="serving-crew-head">
         <Space wrap size={6}>
           <Tag className="context-standing">{crew.solo ? 'Solo bot' : 'Crew'}</Tag>
-          <Typography.Text strong>{crew.name}</Typography.Text>
+          <BodyText strong>{crew.name}</BodyText>
         </Space>
         <Space size={12} wrap>
           <Link to={withQueryParams(props.paths.roster, { crewId: crew.key })}>Open in Roster</Link>
@@ -69,9 +69,9 @@ export function ServingView(props: { serving: ChatServing; paths: ServingPaths }
           {member.profiles.length ? <div className="serving-profiles">
             {member.profiles.map(profile => <ProfilePill key={profile.id + (profile.via ?? '')} profile={profile} bindingId={member.bindingId} paths={props.paths} />)}
           </div> : null}
-          {member.choices?.length ? <Typography.Text type="secondary" className="serving-choices">
+          {member.choices?.length ? <BodyText type="secondary" className="serving-choices">
             Remembered choices: {member.choices.map(choice => `${pluginName(choice.pluginId)} → ${choice.label}`).join(' · ')}
-          </Typography.Text> : null}
+          </BodyText> : null}
         </li>)}
       </ul>
     </section>)}
@@ -129,8 +129,8 @@ function PluginSettingsContent({ section, context }: { section: ChatSurfaceSetti
       {state.loading ? <Spin /> : null}
       {state.error ? <Alert showIcon type="error" message="Plugin details are unavailable" description={state.error}
         action={<Button onClick={state.reload}>Retry</Button>} /> : null}
-      {state.data?.summary ? <Typography.Paragraph>{state.data.summary}</Typography.Paragraph> : null}
-      {section.description ? <Typography.Paragraph type="secondary">{section.description}</Typography.Paragraph> : null}
+      {state.data?.summary ? <BodyParagraph>{state.data.summary}</BodyParagraph> : null}
+      {section.description ? <BodyParagraph type="secondary">{section.description}</BodyParagraph> : null}
       <dl className="plugin-settings-rows">{rows.map((row, index) => <div key={row.label + index}>
         <dt>{row.label}</dt><dd>{row.value}{row.hint ? <small>{row.hint}</small> : null}</dd>
       </div>)}</dl>

@@ -1,3 +1,7 @@
+import {
+  Field, AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, Select,
+  Space, Switch, Tooltip, modal, BodyText,
+} from "#ui";
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { TranslationPreview } from './ConfiguredTextContext';
@@ -6,9 +10,10 @@ import { useRowKeys } from './rowKeys';
 import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { SelectProps } from '@m3/ui';
-import { AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, Select, SkinLabel, Space, Switch, Tooltip, Typography, modal } from '@m3/ui';
-import { ArrowDown, ArrowUp, CircleHelp, Plus, Trash2 } from 'lucide-react';
+import type { SelectProps } from '#ui';
+
+import { ArrowDown, ArrowUp, CircleHelp } from "lucide-react";
+import { Plus, Trash2 } from "#ui/icons";
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
@@ -49,7 +54,7 @@ export function SchemaForm(props: {
   const form = (
     <Space direction="vertical" size="large" className="full-width" data-ui={boxed ? 'adwaita-preferences-page' : 'space'}>
       {[...sections.entries()].map(([section, controls]) => {
-        const title = props.showSectionTitles !== false ? <SkinLabel>{sentenceCase(section)}</SkinLabel> : null;
+        const title = props.showSectionTitles !== false ? <>{sentenceCase(section)}</> : null;
         const fields = controls.map((control) => (
           <Fragment key={control.descriptor.id}>
             {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <ControlField
@@ -209,21 +214,21 @@ function ControlField(props: {
     return <PreferenceField label={descriptor.label} help={[help, tooltip].filter(Boolean).join(' ')}
       inline={toggle} fullWidth={stackPreference} kind={kind}
       summary={preferenceSummary(props.control, draft)}
-      feedback={feedback ? <Typography.Text type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : 'status'}>{feedback}</Typography.Text> : null}>
+      feedback={feedback ? <BodyText type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : 'status'}>{feedback}</BodyText> : null}>
       {editor}
     </PreferenceField>;
   }
   return (
-    <Form.Item
+    <Field
       colon={false}
       label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
       className={`schema-form-item${inline ? ' schema-form-item-inline' : ''}`}
       validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
       help={feedback}
-      {...(help ? { extra: <Typography.Text type="secondary">{help}</Typography.Text> } : {})}
+      {...(help ? { extra: <BodyText type="secondary">{help}</BodyText> } : {})}
     >
       {editor}
-    </Form.Item>
+    </Field>
   );
 }
 
@@ -623,8 +628,8 @@ const defaultStringListOptionRender: NonNullable<SelectProps<string[]>['optionRe
   }
   return (
     <Space direction="vertical" size={0} className="string-list-option">
-      <Typography.Text>{label}</Typography.Text>
-      <Typography.Text type="secondary">{reference}</Typography.Text>
+      <BodyText>{label}</BodyText>
+      <BodyText type="secondary">{reference}</BodyText>
     </Space>
   );
 };
@@ -680,7 +685,7 @@ function ArrayInput(props: {
           onChange={(value) => update(index, value)}
           onCommit={(value) => update(index, value, true)}
         />;
-        const removeButton = <Button aria-label="Remove entry" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />;
+        const removeButton = <Button aria-label="Remove entry" disabled={Boolean(props.disabled)} destructive variant="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />;
         // One plain value is one line, with its remove button beside it.
         if (itemSchema.type !== 'object' && itemSchema.type !== 'array') return <div key={index} className="schema-array-line">{input}{removeButton}</div>;
         return <Card
@@ -689,8 +694,8 @@ function ArrayInput(props: {
           className="schema-array-item"
           extra={<Space size={0}>
             {itemSchema.type === 'object' && props.value.length > 1 && <>
-              <Button aria-label="Move entry up" disabled={props.disabled || index === 0} type="text" icon={<ArrowUp size={15} />} onClick={() => move(index, -1)} />
-              <Button aria-label="Move entry down" disabled={props.disabled || index === props.value.length - 1} type="text" icon={<ArrowDown size={15} />} onClick={() => move(index, 1)} />
+              <Button aria-label="Move entry up" disabled={props.disabled || index === 0} variant="text" icon={<ArrowUp size={15} />} onClick={() => move(index, -1)} />
+              <Button aria-label="Move entry down" disabled={props.disabled || index === props.value.length - 1} variant="text" icon={<ArrowDown size={15} />} onClick={() => move(index, 1)} />
             </>}
             {removeButton}
           </Space>}
@@ -698,7 +703,7 @@ function ArrayInput(props: {
           {input}
         </Card>;
       })}
-      {!props.value.length ? <Typography.Text type="secondary">No entries.</Typography.Text> : null}
+      {!props.value.length ? <BodyText type="secondary">No entries.</BodyText> : null}
       <Button disabled={Boolean(props.disabled) || (props.schema.max !== undefined && props.value.length >= props.schema.max)} icon={<Plus size={15} />} onClick={add}>Add entry</Button>
     </Space>
   );
@@ -717,7 +722,7 @@ function ObjectInput(props: {
   const properties = props.schema.properties ?? {};
   const propertyEntries = Object.entries(properties);
   if (!propertyEntries.length) {
-    if (props.schema.properties !== undefined) return <Typography.Text type="secondary">No fields.</Typography.Text>;
+    if (props.schema.properties !== undefined) return <BodyText type="secondary">No fields.</BodyText>;
     return <KeyValueObjectInput value={props.value} disabled={Boolean(props.disabled)} onChange={props.onChange} onCommit={props.onCommit} />;
   }
   const update = (key: string, value: unknown, commit = false) => {
@@ -791,10 +796,10 @@ function KeyValueObjectInput(props: {
             onChange={(event) => update(index, { value: event.target.value })}
             onBlur={() => update(index, {}, true)}
           />
-          <Button aria-label="Remove field" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />
+          <Button aria-label="Remove field" disabled={Boolean(props.disabled)} destructive variant="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />
         </div>
       ))}
-      {!rows.length ? <Typography.Text type="secondary">No fields.</Typography.Text> : null}
+      {!rows.length ? <BodyText type="secondary">No fields.</BodyText> : null}
       <Button disabled={Boolean(props.disabled)} icon={<Plus size={15} />} onClick={add}>Add field</Button>
     </Space>
   );

@@ -3,7 +3,7 @@ import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, Drawer, Modal, Segmented, Select, Space, Tooltip, Typography, useSkin } from '@m3/ui';
+import { Button, Drawer, Modal, Segmented, Select, Space, Tooltip, useAppearance, BodyText } from '#ui';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
@@ -99,19 +99,19 @@ export function ChatList(props: {
   };
 
   const filterPanel = <Space direction="vertical" className="chat-list-filter-panel">
-    <Typography.Text strong>Production or test</Typography.Text>
+    <BodyText strong>Production or test</BodyText>
     <Segmented aria-label="Production or test" value={filters.fixtures} onChange={value => props.onFilters({ fixtures: String(value) })}
       options={[{ value: 'both', label: 'Both' }, { value: 'production', label: 'Production' }, { value: 'fixture', label: 'Test' }]} />
-    <Typography.Text strong>Current or former</Typography.Text>
+    <BodyText strong>Current or former</BodyText>
     <Segmented aria-label="Current or former" value={filters.when} onChange={value => props.onFilters({ when: String(value) })}
       options={[{ value: 'both', label: 'Both' }, { value: 'current', label: 'Current' }, { value: 'former', label: 'Former' }]} />
-    <Typography.Text strong>State</Typography.Text>
+    <BodyText strong>State</BodyText>
     <Select aria-label="State" className="full-width" allowClear placeholder="Any state" value={filters.state || undefined}
       onChange={value => props.onFilters({ state: value ?? '' })}
       options={[{ value: 'left', label: 'Left' }, { value: 'removed', label: 'Kicked out' }, { value: 'dismantled', label: 'Dismantled' },
         { value: 'unknown', label: 'Unknown departure' }, { value: 'ignored', label: 'Ignored' }]} />
     {peopleFilters ? <>
-      <Typography.Text strong>People</Typography.Text>
+      <BodyText strong>People</BodyText>
       <PeopleFilters bots={bots} state={props.profileState} profiles={props.profiles} values={filters}
         onChange={(key, value) => props.onFilters({ [key]: value })} />
     </> : null}
@@ -119,9 +119,9 @@ export function ChatList(props: {
       Clear filters</Button> : null}
   </Space>;
 
-  const { resolvedTheme } = useSkin();
+  const { resolvedTheme } = useAppearance();
   const headerSearch = !phone || !props.selectedId;
-  const trigger = <Button size="small" type={extraFilters ? 'primary' : 'text'}
+  const trigger = <Button size="small" variant={extraFilters ? 'primary' : 'text'}
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={16} />}
     onClick={() => props.onFiltersOpen(true)}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
   const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
@@ -137,12 +137,12 @@ export function ChatList(props: {
       toolbar={trigger}
 
       rowAside={presence}
-      error={props.error ? <Typography.Text type="danger">{props.error}</Typography.Text> : undefined}
+      error={props.error ? <BodyText type="danger">{props.error}</BodyText> : undefined}
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.loading}
       listClassName="conversation-list" aria-label="Chats and people" />
     {count && <div className="conversation-adwaita-count">{count}</div>}
     {!phone && props.filtersOpen && <Modal title="Filters" open footer={null} onCancel={() => props.onFiltersOpen(false)}>{filterPanel}</Modal>}
     {phone && <Drawer title="Filters" placement="bottom" height="auto" open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
-      extra={<Button type="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</Drawer>}
+      extra={<Button variant="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</Drawer>}
   </aside>;
 }

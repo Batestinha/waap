@@ -6,15 +6,17 @@ const baseline = process.env.BASELINE === '1';
 const [dir, shots] = process.argv.slice(2);
 require('tsx/cjs');
 const { workspacePresentation: present } = require('../src/platform/operatorConsole/workspacePresentation.ts');
+const { installedPluginsPath } = require('../src/platform/operatorConsole/pluginNavigation.ts');
 const pages = [
   ['chat-archive','Chats','conversations'],['crews','Roster','crews'],['scopes','Bot Profiles','scopes'],
   ['whatsapp-web','WhatsApp Remote','whatsAppWeb'],['whatsapp-accounts-providers','Accounts','whatsAppAccountsProviders'],
-  ['plugin-catalog','Plugins','pluginCatalog'],['operator-notifications','Attention','notifications'],
+  ['plugin-catalog','Store','pluginCatalog'],['installed-plugins','Plugins','pluginCatalog'],['operator-notifications','Attention','notifications'],
   ['operator-overview','Diagnostics','overview'],['operator-statistics','Statistics','statistics'],['ai-routing','AI Routing','aiRouting'],
   ['platform-language','Language','language'],['primary-device','Device pool','primaryDevice']
 ].map(([id,title,renderer],order)=>({id,title,navLabel:title,renderer,order,apiPath:'/api/'+id,path:'/'+id,
   ...(id==='chat-archive'?{runtimeContext:'single-required'}:{}),
-  rendererOptions: id==='plugin-catalog'? {sideload:{queryKey:'sideload'},updates:{policyPath:'/api/update-policy',updateAllPath:'/api/update-all'}}:
+  ...(id==='installed-plugins'?{path:installedPluginsPath,apiPath:'/api/plugin-store'}:{}),
+  rendererOptions: id==='installed-plugins'? {installed:true,sideload:{queryKey:'sideload'},updates:{policyPath:'/api/update-policy',updateAllPath:'/api/update-all'}}:
     id==='operator-notifications'?{preferencesApiPath:'/api/prefs'}:{}}));
 const manifest={product:{name:'WAAP'},modules:[present({id:'demo',pages,permissions:[],actions:[],controls:[]})]};
 manifest.modules.push(present({id:'plugin:sample0',title:'Club Calendar',pages:[
@@ -24,16 +26,21 @@ manifest.modules.push(present({id:'plugin:sample0',title:'Club Calendar',pages:[
 const bots=['Alba','Birch'].map((label,i)=>({label,whatsAppAccountDisplayName:label,runtimeBindingId:'b'+i,whatsAppAccountId:'a'+i,whatsAppSessionId:'s'+i,running:true,bot:{running:true},crew:{role:i?'worker':'employer',crewId:'demo',employerBindingId:'b0'}}));
 const [employer,member]=bots.map(b=>({id:b.runtimeBindingId,displayName:b.label,linked:true,desiredRunning:true}));
 const summary={critical:1,active:1,warning:0,unread:1,collection:{stale:false}},now=new Date().toISOString(),from=new Date(Date.now()-6*86400000).toISOString();
-const policy={archiveAllManagedGroups:true,communityMemberAccess:true,scopePolicies:{}};
-const fixtures={manifest,session:{displayName:'Operator',provider:'oidc',authorizationKind:'owner',permissions:{full:true}},'runtime-context':{bots,counts:{total:2,running:2}},summary,
-  'crew.overview':{result:{crews:[{id:'demo',employer,employerBindingId:'b0',workers:[{bindingId:'b1',binding:member,readiness:{groups:{gaps:[]}}}]}],available:[]}},
+const fixtures={manifest,appearance:{phone:{theme:'light'},desktop:{theme:'light',density:'comfortable'}},session:{displayName:'Operator',provider:'oidc',authorizationKind:'owner',permissions:{full:true}},'runtime-context':{bots,counts:{total:2,running:2}},summary,
+  bots: {bots:bots.map(b=>({id:b.runtimeBindingId,name:b.label,whatsAppAccountId:b.whatsAppAccountId})),
+    accounts:bots.map(b=>({id:b.whatsAppAccountId,bindingId:b.runtimeBindingId,restrictions:[]})),
+    units:{unassigned:[],crews:[{id:'demo',name:'Alba + Birch'}],managed:[{
+      id:'riverside',kind:'GROUP',name:'Riverside club',responsible:'Alba + Birch',owner:{crewId:'demo',defaultProfileId:'club'},
+      profiles:[{id:'club',name:'Club profile'}],members:[{botId:'b0',name:'Alba',profileId:'club'}],chats:[],gaps:0
+    }]},rules:[],pendingVoices:0},
+  'crew.overview':{result:{crews:[{id:'demo',employer,employerBindingId:'b0',workers:[{bindingId:'b1',binding:member,duties:[],readiness:{groups:{gaps:[]}}}]}],available:[]}},
   'crew.inbox':{result:{bots:bots.map(b=>({bindingId:b.runtimeBindingId,name:b.label,standing:b.crew.role})),items:['Riverside club','Alex'].map((title,i)=>({type:'chat',chat:{id:i?'alex@s.whatsapp.net':'club@g.us',defaultSender:'b1',kind:i?'personal':'group',title,messageCount:4,lastMessage:{text:'Hello',sentAt:now,authorName:'Alex',type:'text'},lastMessageAt:now,bots:[{bindingId:'b0',present:false,acts:false},{bindingId:'b1',present:true,acts:true}]}})),total:2}},
   'whatsapp-accounts-providers':{runtimes:bots,sessions:[],accounts:bots.map(b=>({whatsAppAccountId:b.whatsAppAccountId,displayName:b.label,providerLinks:[],sessionIds:[]}))},
   'operator-statistics':{crews:[],commands:[],series:[],from,historicalFrom:from,started:from,totals:{messages:23},averageSendMs:null},
   'operator-notifications':{generatedAt:now,summary,notifications:[{id:'power',title:'Service unavailable',primaryLabel:'Alba',severity:'critical',domain:'runtime',detail:'Service did not respond.',occurredAt:now,actions:[]}]},
   inventory:{available:false,numbers:[],slots:[]},list:[{name:'Club profile',kind:'GROUP',id:'club',pluginCount:1}],
   'plugin-store':{plugins:['Club Calendar','Photo Library','Weather'].map((name,i)=>({name,pluginId:'sample'+i,installed:true,installedVersion:'1.2.0',latestCompatibleVersion:'1.3.0',category:'Tools',description:'Example plugin for club members.',updateAvailable:i===2}))},
-  'update-policy':{enabled:true,exemptPluginIds:['sample2']},archive:{policy},'archive-policy':{policy},
+  'update-policy':{enabled:true,exemptPluginIds:['sample2']},
   'chat-surfaces':{},view:{schemaVersion:1,html:'<html><body></body></html>',total:0,pageInfo:{nextCursor:null,hasNextPage:false}},messages:{items:[]},delivery:[],capabilities:{canSend:true,refreshIntervalMs:0,mentionOptions:[],messageKinds:['text']},'native-capabilities':{controls:[]},preview:{routes:[]}
 };
 fixtures.tree={orphanChildGroups:[],standaloneGroups:[],communities:[],groups:[],roots:fixtures.list};
@@ -191,8 +198,8 @@ async function run(browser,width,lang){
     if(url.hostname!=='test.invalid')return req.abort();
     const f=req.resourceType()==='document'?'index.html':url.pathname.slice(1);
     const key=f.split('/').pop();
-    if(/^(index.html|(?:assets\/index-[\w-]+|main)\.(js|css)|manifest.json|icons\/[\w.-]+)$/.test(f)&&fs.existsSync(dir+'/'+f))
-      return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
+    if(/^(index.html|(?:assets\/index-[\w-]+|main)\.(js|css)|assets\/[\w-]+\.ttf|manifest.json|icons\/[\w.-]+)$/.test(f)&&fs.existsSync(dir+'/'+f))
+      return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml','ttf':'font/ttf'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
     let status=200;
     if (process.env.MESSAGE_MENU && key === 'message-menu') {
@@ -521,18 +528,18 @@ async function run(browser,width,lang){
   }
   if (process.env.ADWAITA_APPEARANCE) {
     // Existing profiles also serve other applications. A console theme change must
-    // send only the edited preference, even if an old skin is cached or returned.
+    // send only the edited preference, preserving the other profile.
     const device = width < 840 ? 'phone' : 'desktop';
     fixtures.session.operatorId = 'example';
-    fixtures.appearance = {phone:{skin:'m3',theme:'light'},desktop:{skin:'breeze',theme:'light',density:'comfortable'}};
+    fixtures.appearance = {phone:{theme:'light'},desktop:{theme:'light',density:'comfortable'}};
     fixtures[device] = {...fixtures.appearance[device],theme:'dark'};
     await page.evaluateOnNewDocument(profiles=>{
       document.cookie='wabp-csrf=fixture; path=/';
       localStorage.setItem('wabp-console-appearance-profiles-v1',JSON.stringify({owner:'oidc:example',profiles}));
-      window.skinsSeen = [];
+      window.themesSeen = [];
       new MutationObserver(records => {
-        for(const record of records) if(record.attributeName==='data-skin') window.skinsSeen.push(record.target.dataset.skin);
-      }).observe(document,{attributes:true,subtree:true,attributeFilter:['data-skin']});
+        for(const record of records) if(record.attributeName==='data-theme') window.themesSeen.push(record.target.dataset.theme);
+      }).observe(document,{attributes:true,subtree:true,attributeFilter:['data-theme']});
     },fixtures.appearance);
     await page.goto('http://test.invalid/chats?inbox=list');
     await page.waitForSelector('.account-menu-trigger',{visible:true});
@@ -542,11 +549,12 @@ async function run(browser,width,lang){
     assert.equal(await page.$eval('html',el=>el.dataset.theme),'light');
     assert.equal(!!await page.$('.appearance-menu [aria-label="Density"]'), device==='desktop');
     if(device==='desktop') assert.equal(await page.$eval('html',el=>el.dataset.appearanceDensity),'comfortable');
+    assert.deepEqual(await page.evaluate(()=>[...new Set(window.themesSeen)]),['light']);
     await page.click('.appearance-menu [aria-label="Theme"] button:nth-child(2)');
     await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
     await wait();
     assert.deepEqual(writes.filter(w=>['phone','desktop'].includes(w.key)).map(w=>[w.key,JSON.parse(w.data)]),[[device,{theme:'dark'}]]);
-    assert.deepEqual(await page.evaluate(()=>[...new Set(window.skinsSeen)]),['adwaita']);
+    assert.deepEqual(await page.evaluate(()=>[...new Set(window.themesSeen)]),['light','dark']);
     assert.equal(await page.$eval('[data-workspace-shell]',el=>el.dataset.workspaceShell),'adwaita');
     await shot('adwaita-appearance');
     await browserContext.close();
@@ -620,10 +628,10 @@ async function run(browser,width,lang){
       if (mobile) await page.tap(selector);
       else await page.click(selector,{delay:55});
     };
-    fixtures.appearance = { phone:{skin:'adwaita',theme:'dark'}, desktop:{skin:'adwaita',theme:'dark',density:'compact'} };
+    fixtures.appearance = { phone:{theme:'dark'}, desktop:{theme:'dark',density:'compact'} };
     fixtures.notifications = fixtures['operator-notifications'];
     await page.goto('http://test.invalid/chats?inbox=list');
-    await page.waitForFunction(() => document.documentElement.dataset.skin === 'adwaita');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     if (mobile) await press('.account-menu-trigger');
     await press(bell);
     await page.waitForSelector(item,{visible:true,timeout:4000});
@@ -658,10 +666,10 @@ async function run(browser,width,lang){
     if (touch) await page.setViewport({width, height:800, isMobile:true, hasTouch:true});
     const option = '[data-ui=select-option]';
     const trigger = name => '[data-ui=select] button[aria-label="' + name + '"]';
-    fixtures.appearance = { phone:{skin:'adwaita',theme:'dark'}, desktop:{skin:'adwaita',theme:'dark',density:'compact'} };
+    fixtures.appearance = { phone:{theme:'dark'}, desktop:{theme:'dark',density:'compact'} };
     await page.goto('http://test.invalid/sample-tool?scopeId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us');
     await page.waitForSelector(trigger('Location'), {visible:true});
-    await page.waitForFunction(() => document.documentElement.dataset.skin === 'adwaita');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     // A synthesized click skips the mouseup that used to dismiss wide fields.
     for (const [label, part, expected] of [
       ['Location','text','optional'], ['End time','arrow','optional'],
@@ -729,7 +737,7 @@ async function run(browser,width,lang){
       else await page.click(selector,{delay:55});
       await wait(240);
     };
-    fixtures.appearance = { phone:{skin:'adwaita',theme:'light'}, desktop:{skin:'adwaita',theme:'light',density:'compact'} };
+    fixtures.appearance = { phone:{theme:'light'}, desktop:{theme:'light',density:'compact'} };
     await page.goto('http://test.invalid/settings/bot-profiles?scopeId=club&runtimeBindingId=b0');
     await page.waitForSelector('.scope-plugin-list [role="switch"]',{visible:true,timeout:5500});
     const audit = async name => {
@@ -874,9 +882,9 @@ async function run(browser,width,lang){
     return;
   }
   if (process.env.CHAT_LAYOUT) {
-    fixtures.appearance = { phone: { skin:'adwaita', theme: 'light' }, desktop: { skin:'adwaita', theme: 'light', density: 'compact' } };
+    fixtures.appearance = { phone: { theme: 'light' }, desktop: { theme: 'light', density: 'compact' } };
     await page.goto('http://test.invalid/chats?inbox=list');
-    await page.waitForFunction(() => document.documentElement.dataset.skin === 'adwaita' &&
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light' &&
       document.querySelectorAll('.chat-list-chips button').length === 4);
     const fits = async selector => {
       await page.waitForSelector(selector, { visible: true, timeout: 3500 });
@@ -1142,12 +1150,14 @@ async function run(browser,width,lang){
     await page.click('input[aria-label="Bot Profile"]');
     await wait();
     assert.match(await page.evaluate(()=>document.body.innerText),/Club profile/);
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');await wait();
+    await page.waitForFunction(() => new URL(location.href).searchParams.has('profileId'));
     await button('Clear filters');
     assert(!page.url().includes('profileId'));
   }
   await cancel();
-  await go('/crews?crewId=demo');await shot('roster');
+  await go('/crews?crewId=demo&tab=members');await shot('roster');
   if(!baseline){
     await button('Remove');
     assert.match(await shot('remove'),/Birch will become/);
@@ -1155,7 +1165,7 @@ async function run(browser,width,lang){
     await page.waitForSelector('[data-ui=form-item-message][data-status=error]',{timeout:2000});
     await page.type('[data-ui=modal] textarea','Membership review');
     const workers=fixtures['crew.overview'].result.crews[0].workers;
-    workers.push({bindingId:'b2',binding:{...member,id:'b2',displayName:'Cedar'}});
+    workers.push({bindingId:'b2',binding:{...member,id:'b2',displayName:'Cedar'},duties:[],readiness:{groups:{gaps:[]}}});
     await button('Remove and promote');
     assert.match(await shot('changed'),/roster changed/);
     assert.equal(await page.$eval('[data-ui=modal] textarea',x=>x.value),'Membership review');
@@ -1164,7 +1174,7 @@ async function run(browser,width,lang){
     workers.pop();
     await cancel();
   }
-  await go('/plugin-catalog?view=updates');
+  await go(installedPluginsPath+'?view=updates');
   if(!baseline)await button('Review updates');
   const updates=await shot('updates');
   if(!baseline){
@@ -1176,24 +1186,24 @@ async function run(browser,width,lang){
     plugin.latestCompatibleVersion='1.3.0';
     await cancel();
   }
-  await go('/settings/archive?account=a0');await shot('archive');
+  // Archive permissions now belong to plugins. The inline permissions flow covers changes.
+  await go('/bots/units');
+  const units=await shot('units');
   if(!baseline){
-    await page.click('.archive-policy-form input[type=checkbox]');
-    await button('Review changes');
-    assert.match(await shot('archive-review'),/On → Off/);
-    fixtures['archive-policy'].policy={...policy,communityMemberAccess:false};
-    await button('Apply changes');
-    assert.match(await page.evaluate(()=>document.body.innerText),/Archive settings changed/);
-    fixtures['archive-policy'].policy=policy;
-    await cancel();
+    assert.match(units,/Riverside club/);
+    await page.click('input[type=checkbox]');
+    await wait();
+    assert.match(await shot('coverage-gaps'),/No matching managed units/);
   }
   await go('/operator-notifications');await shot('alerts');
-  await page.type('.m-filter-search input','unknown');await wait(550);
+  await page.click('[data-ui=directory-search-trigger]');
+  await page.waitForSelector('input[aria-label="Search alerts"]',{visible:true});
+  await page.type('input[aria-label="Search alerts"]','unknown');await wait(550);
   const empty=await shot('filtered');
   if(!baseline){
     assert.match(empty,/No matching alerts/);
     await button('Clear filters');
-    assert.equal(await page.$eval('.m-filter-search input',el=>el.value),'');
+    assert.equal(await page.$eval('input[aria-label="Search alerts"]',el=>el.value),'');
     assert(!writes.some(x=>['crew.worker.remove','archive-policy','update-all'].includes(x.key)&&x.status===200));
   }
   }

@@ -6,7 +6,7 @@
     "src/platform/webCompatibility/**",
     "vite.operator-console.config.ts",
     "tsconfig.operator-console.json",
-    "vendor/m3-ui/**"
+    "vendor/topomare-ui/**"
   ],
   "shared": [
     "src/platform/operatorConsole/controlCatalog/define.ts",

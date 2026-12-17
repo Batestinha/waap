@@ -1,7 +1,12 @@
+import {
+  useFeedback, Button, Card, Drawer, Collapse, ControlScope, Input, InputNumber, Popconfirm, Select, Space,
+  Switch, Tag, BodyText, TextArea, CheckboxGroup,
+} from "#ui";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { App, Button, Card, Checkbox, Drawer, Collapse, ConfigProvider, Input, InputNumber, Popconfirm, Select, Space, Switch, Tag, Typography } from '@m3/ui';
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+
+import { ArrowDown, ArrowUp } from "lucide-react";
+import { Plus, Trash2 } from "#ui/icons";
 import {
   structuredGet, structuredSet, structuredTemplate, type StructuredField, type StructuredFieldGroup, type StructuredItem
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
@@ -151,8 +156,8 @@ function FieldIssues({ issues }: { issues: DraftIssue[] | undefined }): ReactEle
   if (!issues?.length) return null;
   const language = (locale: string) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(locale) ?? locale; } catch { return locale; } };
   return <Space direction="vertical" size={2} className="structured-field-issues" role="alert">
-    {issues.map((issue, index) => <Typography.Text key={index} type="danger">
-      {issue.locale ? <Tag color="orange">{language(issue.locale)}</Tag> : null}{issue.message}</Typography.Text>)}
+    {issues.map((issue, index) => <BodyText key={index} type="danger">
+      {issue.locale ? <Tag color="orange">{language(issue.locale)}</Tag> : null}{issue.message}</BodyText>)}
   </Space>;
 }
 
@@ -230,8 +235,8 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     else props.onChange(structuredSet(value, field.path, next));
   };
   const sharedTag = field.shared ? <Tag className="structured-shared-tag">Shared by all {(editor.shared?.noun ?? 'item').toLowerCase()}s</Tag> : null;
-  const label = <Typography.Text strong>{field.label}{sharedTag ? <> {sharedTag}</> : null}</Typography.Text>;
-  const help = field.help ? <Typography.Text type="secondary">{field.help}</Typography.Text> : null;
+  const label = <BodyText strong>{field.label}{sharedTag ? <> {sharedTag}</> : null}</BodyText>;
+  const help = field.help ? <BodyText type="secondary">{field.help}</BodyText> : null;
   const fixed = Boolean(field.fixedOnceSaved && props.saved) || Boolean(field.shared && !editor.shared?.owner(field.path));
   const wrap = (children: ReactElement) => <div ref={element} className={`structured-field${issues?.length ? ' has-issue' : ''}${held ? ' is-held' : ''}`}
     data-field-path={key} {...(held ? { 'aria-busy': true } : {})} {...focusKeeper}>
@@ -282,9 +287,9 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
         {help}</> : null}
       {preview ? <details className="structured-choice-preview">
         <summary>Preview choices{preview.scope ? ` · ${preview.scope}` : ''}</summary>
-        {pending ? <Typography.Text type="secondary">Updating choices…</Typography.Text> : preview.labels.length ? <ul>{preview.labels.slice(0, 10).map((text, index) => <li key={index}>{text}</li>)}</ul>
+        {pending ? <BodyText type="secondary">Updating choices…</BodyText> : preview.labels.length ? <ul>{preview.labels.slice(0, 10).map((text, index) => <li key={index}>{text}</li>)}</ul>
           : <p>No choices for this sample.</p>}
-        {preview.more || preview.labels.length > 10 ? <Typography.Text type="secondary">Showing the first {Math.min(10, preview.labels.length)} choices.</Typography.Text> : null}
+        {preview.more || preview.labels.length > 10 ? <BodyText type="secondary">Showing the first {Math.min(10, preview.labels.length)} choices.</BodyText> : null}
       </details> : null}
     </div>);
   }
@@ -294,7 +299,7 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
   if (field.kind === 'permission') return null;
   let input: ReactElement;
   switch (field.kind) {
-    case 'textarea': input = <Input.TextArea aria-label={field.label} autoSize={{ minRows: 2, maxRows: 10 }} value={stringValue(current)} disabled={fixed}
+    case 'textarea': input = <TextArea aria-label={field.label} autoSize={{ minRows: 2, maxRows: 10 }} value={stringValue(current)} disabled={fixed}
       {...(field.placeholder ? { placeholder: field.placeholder } : {})} onChange={(event) => set(event.target.value)} />; break;
     case 'number': input = <InputNumber aria-label={field.label} value={typeof current === 'number' ? current : null} disabled={fixed}
       {...(field.min !== undefined ? { min: field.min } : {})} {...(field.max !== undefined ? { max: field.max } : {})} {...(field.unit ? { addonAfter: field.unit } : {})}
@@ -340,29 +345,29 @@ export function ConditionField(props: { label: string; help?: string | undefined
   }, [props.value]);
   const textMode = raw || parsed === null || (!pending && !variables.length);
   return <Space direction="vertical" size={4} className="full-width structured-condition">
-    <Typography.Text strong>{props.label}</Typography.Text>
+    <BodyText strong>{props.label}</BodyText>
     {!props.value.trim() && !raw ? <Space wrap>
-      <Typography.Text>{props.alwaysLabel ?? 'Always'}</Typography.Text>
+      <BodyText>{props.alwaysLabel ?? 'Always'}</BodyText>
       <Button size="small" icon={<Plus size={14} />} disabled={pending || !variables.length} onClick={() => props.onChange(conditionSource(defaultTemplatePredicate(variables[0]!)))}>Add a condition</Button>
-      {!variables.length ? <Typography.Text type="secondary">{pending ? 'Loading rule fields…' : 'Nothing earlier to depend on.'}</Typography.Text> : null}
+      {!variables.length ? <BodyText type="secondary">{pending ? 'Loading rule fields…' : 'Nothing earlier to depend on.'}</BodyText> : null}
     </Space> : textMode
-      ? <Input.TextArea aria-label={props.label} autoSize={{ minRows: 1, maxRows: 4 }} value={props.value} placeholder='style == "Hike"'
+      ? <TextArea aria-label={props.label} autoSize={{ minRows: 1, maxRows: 4 }} value={props.value} placeholder='style == "Hike"'
         onChange={(event) => props.onChange(event.target.value)} />
       : pending && (!parsed || !templatePredicateTokens(parsed).every(token => variables.some(v => v.token === token)))
-        ? <Typography.Text type="secondary" role="status">Loading rule fields…</Typography.Text>
-        : <ConfigProvider componentDisabled={pending}><TemplatePredicateInput fields={variables} value={parsed!}
-            onChange={(next) => { if (!pending) props.onChange(conditionSource(next)); }} /></ConfigProvider>}
+        ? <BodyText type="secondary" role="status">Loading rule fields…</BodyText>
+        : <ControlScope disabled={pending}><TemplatePredicateInput fields={variables} value={parsed!}
+            onChange={(next) => { if (!pending) props.onChange(conditionSource(next)); }} /></ControlScope>}
     {props.value.trim() || raw ? <Space wrap>
       <Button size="small" onClick={() => { props.onChange(''); setRaw(false); }}>{props.alwaysLabel ?? 'Always'}</Button>
-      {variables.length && parsed !== null ? <Button size="small" type="link" onClick={() => setRaw(!raw)}>{raw ? 'Edit with rules' : 'Edit as text'}</Button> : null}
+      {variables.length && parsed !== null ? <Button size="small" variant="link" onClick={() => setRaw(!raw)}>{raw ? 'Edit with rules' : 'Edit as text'}</Button> : null}
     </Space> : null}
-    {props.help ? <Typography.Text type="secondary">{props.help}</Typography.Text> : null}
+    {props.help ? <BodyText type="secondary">{props.help}</BodyText> : null}
   </Space>;
 }
 
 function RenameValue(props: FieldProps & { from: string }): ReactElement {
   const editor = useEditor();
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [to, setTo] = useState('');
   const [busy, setBusy] = useState(false);
   const url = endpointUrl(editor.endpoints[props.field.rename!], editor.builder.context);
@@ -389,7 +394,7 @@ function RenameValue(props: FieldProps & { from: string }): ReactElement {
   };
   return <Space wrap><Input aria-label={`New ${props.field.label}`} placeholder={`Rename ${props.from} to…`} value={to} onChange={(event) => setTo(event.target.value)} style={{ maxWidth: 240 }} />
     <Popconfirm title={`Rename ${props.from} to ${to.trim()}?`} description="Saved events and templates that use it are updated." onConfirm={() => void run()} disabled={!to.trim()}>
-      <Button loading={busy} disabled={!to.trim() || to.trim() === props.from}>Rename</Button></Popconfirm></Space>;
+      <Button busy={busy} disabled={!to.trim() || to.trim() === props.from}>Rename</Button></Popconfirm></Space>;
 }
 
 /**
@@ -416,8 +421,8 @@ function OptionValuesEditor(props: FieldProps & { dataPath: Path; label: ReactEl
   const keys = useRowKeys(answers.map((answer) => answer.value));
   return <Space direction="vertical" size="small" className="full-width structured-option-values">
     {props.label}{props.help}
-    {!token ? <Typography.Text type="secondary">Choose the variable first.</Typography.Text>
-      : !answers.length ? <Typography.Text type="secondary">{variable ? `{${token}} has no fixed answers.` : `{${token}} is not a variable here.`}</Typography.Text>
+    {!token ? <BodyText type="secondary">Choose the variable first.</BodyText>
+      : !answers.length ? <BodyText type="secondary">{variable ? `{${token}} has no fixed answers.` : `{${token}} is not a variable here.`}</BodyText>
       : answers.map((answer, index) => {
         const at = textOf(answer.value);
         const caps = lookup(capabilityKey([...props.dataPath, at >= 0 ? at : rows.length, 'template', '$text']))
@@ -430,8 +435,8 @@ function OptionValuesEditor(props: FieldProps & { dataPath: Path; label: ReactEl
         </div>;
       })}
     {stale.map(({ row, index }) => <Space key={`stale-${index}`} wrap className="structured-option-value is-stale">
-      <Typography.Text type="warning">"{stringValue(row.template)}" was for {stringValue(row.option)}, no longer an answer.</Typography.Text>
-      <Button size="small" danger icon={<Trash2 size={14} />} disabled={props.held} onClick={() => set(rows.filter((_row, candidate) => candidate !== index))}>Remove</Button>
+      <BodyText type="warning">"{stringValue(row.template)}" was for {stringValue(row.option)}, no longer an answer.</BodyText>
+      <Button size="small" destructive icon={<Trash2 size={14} />} disabled={props.held} onClick={() => set(rows.filter((_row, candidate) => candidate !== index))}>Remove</Button>
     </Space>)}
   </Space>;
 }
@@ -457,9 +462,9 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
   };
   const minimum = rows.length <= (props.item.minItems ?? 0);
   const removeButton = (index: number) => props.item.provides
-    ? <Button size="small" danger aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={minimum} onClick={() => remove(index)} />
+    ? <Button size="small" destructive aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={minimum} onClick={() => remove(index)} />
     : <Popconfirm title={`Remove this ${props.item.noun.toLowerCase()}?`} disabled={minimum} onConfirm={() => remove(index)}>
-      <Button size="small" danger aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={minimum} /></Popconfirm>;
+      <Button size="small" destructive aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={minimum} /></Popconfirm>;
   const rowChange = (index: number) => (next: Item) => {
     const before = rows[index]!;
     const followed = followIdFrom(before, next, props.item, rows.filter((_row, candidate) => candidate !== index),
@@ -482,8 +487,8 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
     onClick={() => set([...rows, newRow(props.item, rows, props.item.noun.toLowerCase().replace(/[^a-z0-9]+/g, ''))])}>Add {props.item.noun.toLowerCase()}</Button>;
   if (props.item.display === 'inline') {
     return <Space direction="vertical" size="small" className="full-width structured-inline-list">
-      <Typography.Text strong>{props.field.label}</Typography.Text>
-      {props.field.help ? <Typography.Text type="secondary">{props.field.help}</Typography.Text> : null}
+      <BodyText strong>{props.field.label}</BodyText>
+      {props.field.help ? <BodyText type="secondary">{props.field.help}</BodyText> : null}
       {rows.map((row, index) => <div key={keys[index]} className="structured-inline-row">
         <div className="structured-inline-fields">{rowFields(row, index)}</div>
         <Space size={4}>{moveButtons(index)}{removeButton(index)}</Space>
@@ -492,8 +497,8 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
     </Space>;
   }
   return <Space direction="vertical" size="small" className="full-width">
-    <Typography.Text strong>{props.field.label}</Typography.Text>
-    {props.field.help ? <Typography.Text type="secondary">{props.field.help}</Typography.Text> : null}
+    <BodyText strong>{props.field.label}</BodyText>
+    {props.field.help ? <BodyText type="secondary">{props.field.help}</BodyText> : null}
     {rows.map((row, index) => {
       const rowId = String(structuredGet(row, props.item.idPath) ?? '');
       const conditionKey = capabilityKey([...props.textPath, ...props.field.path.split('.'), index, ...(props.item.fields.find((f) => f.kind === 'condition')?.path.split('.') ?? [])]);
@@ -526,8 +531,8 @@ export function RowRoleSwitches(props: { fields: readonly StructuredField[]; ite
       const on = String(structuredGet(props.item, field.path) ?? '') === value;
       const condition = field.rowRole!.condition;
       return <Space key={field.path} wrap><Switch size="small" aria-label={field.rowRole!.label} checked={on}
-        onChange={(next) => props.onChange(setRowRole(props.item, field, props.row, next))} /><Typography.Text>{field.rowRole!.label}</Typography.Text>
-        {condition ? <Typography.Text type="secondary">{`(then asked only when ${describe(condition) ?? condition})`}</Typography.Text> : null}</Space>;
+        onChange={(next) => props.onChange(setRowRole(props.item, field, props.row, next))} /><BodyText>{field.rowRole!.label}</BodyText>
+        {condition ? <BodyText type="secondary">{`(then asked only when ${describe(condition) ?? condition})`}</BodyText> : null}</Space>;
     })}
   </Space>;
 }
@@ -555,10 +560,10 @@ function ActionRules(props: { field: StructuredField; current: unknown; variable
       footer={<Space wrap><Button onClick={close}>Cancel</Button>
         <Popconfirm title="Apply these rules to the draft?" description="Once saved, these limits also affect pending work and existing events. They cannot grant permissions or enable a disabled feature."
           okText="Apply rules" onConfirm={() => { props.onChange(rules); close(); }}>
-          <Button type="primary" disabled={invalid || Boolean(props.held)}>Review changes</Button>
+          <Button variant="primary" disabled={invalid || Boolean(props.held)}>Review changes</Button>
         </Popconfirm>{invalid && 'Choose a condition and at least one action for each group.'}</Space>}>
       <Space direction="vertical" className="full-width">
-        <Typography.Text>These limits apply wherever the action is enabled in settings.</Typography.Text>
+        <BodyText>These limits apply wherever the action is enabled in settings.</BodyText>
         {options.map(({ value, label }) => <Card key={value} size="small" title={label}
           extra={<Switch aria-label={label} checked={!rules.disabled.includes(value)} checkedChildren="Allowed" unCheckedChildren="Off"
             onChange={enabled => change({ disabled: enabled ? rules.disabled.filter(key => key !== value) : [...rules.disabled, value] })} />}>
@@ -569,11 +574,11 @@ function ActionRules(props: { field: StructuredField; current: unknown; variable
         <Button icon={<Plus size={14}/>} disabled={!props.variables?.length || options.every(o => groupOf(o.value) >= 0)}
           onClick={() => change({ groups: [...rules.groups, { when: conditionSource(defaultTemplatePredicate(props.variables![0]!)), then: [], otherwise: [] }] })}>Add If / Else group</Button>
         {rules.groups.map((group, index) => <Card size="small" key={index} title={'Group ' + (index + 1)}
-          extra={<Button size="small" danger onClick={() => change({ groups: rules.groups.filter((_, i) => i !== index) })}>Remove group</Button>}>
+          extra={<Button size="small" destructive onClick={() => change({ groups: rules.groups.filter((_, i) => i !== index) })}>Remove group</Button>}>
           <ConditionField label="If" variables={props.variables} value={group.when} onChange={when => groupChange(index, { when })} />
           {(['then', 'otherwise'] as const).map(path => <div key={path}>
             <h4>{path === 'then' ? 'Then' : 'Else'}</h4>
-            <Checkbox.Group value={group[path]} options={options.map(option => ({ ...option,
+            <CheckboxGroup value={group[path]} options={options.map(option => ({ ...option,
               disabled: groupOf(option.value) >= 0 && !group[path].includes(option.value) }))}
               onChange={selected => groupChange(index, { [path]: selected.map(String) })} />
           </div>)}

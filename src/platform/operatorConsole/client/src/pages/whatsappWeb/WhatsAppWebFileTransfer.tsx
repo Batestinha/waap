@@ -1,6 +1,8 @@
+import { useFeedback, Button, Modal, Popover, Space, Spin, BodyText, BodyParagraph } from "#ui";
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { App, Button, Modal, Popover, Space, Spin, Typography } from '@m3/ui';
-import { Download, Upload } from 'lucide-react';
+
+import { Upload } from "lucide-react";
+import { Download } from "#ui/icons";
 import { viewerApi, viewerHeaders } from './viewerConnection';
 import { dropViewerFiles } from './WhatsAppWebTools';
 import { errorMessage, withQueryParams } from '../../api/client';
@@ -9,7 +11,7 @@ import type { WhatsAppWebStatus } from '../../types';
 export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = false }: {
   files: WhatsAppWebStatus['files']; viewerId: string; enabled: boolean; android?: boolean;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [busy, setBusy] = useState(false);
   const chooser = enabled && files?.chooser?.viewerId === viewerId ? files.chooser : null;
   const androidInput = useRef<HTMLInputElement | null>(null);
@@ -87,26 +89,25 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = fa
         .then(() => message.info('Attach the files from WhatsApp Remote in the Android document picker.'))
         .catch(error => message.error(errorMessage(error))).finally(() => setBusy(false));
     }} />
-      <Button type="text" size="small" loading={busy} icon={<Upload size={15} />} aria-label="Upload files to Primary"
+      <Button variant="text" size="small" busy={busy} icon={<Upload size={15} />} aria-label="Upload files to Primary"
         onClick={() => androidInput.current?.click()} /></>}
     <Modal title="Choose files for WhatsApp" open={Boolean(chooser)} footer={null} onCancel={() => chooser && void complete(chooser.id, true).catch(error => message.error(errorMessage(error)))}>
       <Space direction="vertical" style={{ width: '100%' }}>
-        <Typography.Paragraph>Select files to open in WhatsApp. You can review them there before sending.</Typography.Paragraph>
+        <BodyParagraph>Select files to open in WhatsApp. You can review them there before sending.</BodyParagraph>
         <input key={chooser?.id} type="file" aria-label="Choose WhatsApp files" multiple={chooser?.multiple} accept={chooser?.accept || undefined} disabled={busy} onChange={event => void select(event.target.files)} style={{ maxWidth: '100%' }} />
-        {busy ? <Spin tip="Uploading files" /> : <Typography.Text type="secondary">Up to 10 files, 100 MB each.</Typography.Text>}
+        {busy ? <Spin tip="Uploading files" /> : <BodyText type="secondary">Up to 10 files, 100 MB each.</BodyText>}
       </Space>
     </Modal>
     {downloads.length || (android && enabled) ? <Popover title="WhatsApp downloads" trigger="click" content={<Space direction="vertical" style={{ maxWidth: 280 }}>
-      {downloads.map(d => d.ready ? <Button key={d.id} type="link" onClick={() => void download(d.id, d.name).catch(error => message.error(errorMessage(error)))}>{d.name}</Button> : <Typography.Text key={d.id}>Downloading {d.name}…</Typography.Text>)}
+      {downloads.map(d => d.ready ? <Button key={d.id} variant="link" onClick={() => void download(d.id, d.name).catch(error => message.error(errorMessage(error)))}>{d.name}</Button> : <BodyText key={d.id}>Downloading {d.name}…</BodyText>)}
       {android && downloads.filter(file => /\.(png|jpe?g|webp|gif)$/i.test(file.name)).map(file =>
-        <Button type="text" key={'copy:' + file.id} onClick={() => void download(file.id, file.name, true)
+        <Button variant="text" key={'copy:' + file.id} onClick={() => void download(file.id, file.name, true)
           .catch(error => message.error(errorMessage(error)))}>Copy {file.name}</Button>)}
-      <Typography.Text type="secondary">{android ? 'Share a file to WhatsApp Remote in Android to download it here.' :
-        'Available for 30 minutes while you control this viewer.'}</Typography.Text>
-    </Space>}><Button type="text" size="small" icon={<Download size={16} />} aria-label="WhatsApp downloads" /></Popover> : null}
+      <BodyText type="secondary">{android ? 'Share a file to WhatsApp Remote in Android to download it here.' :
+        'Available for 30 minutes while you control this viewer.'}</BodyText>
+    </Space>}><Button variant="text" size="small" icon={<Download size={16} />} aria-label="WhatsApp downloads" /></Popover> : null}
   </>;
 }
-
 
 async function toPng(blob: Blob): Promise<Blob> {
   const image = await createImageBitmap(blob);

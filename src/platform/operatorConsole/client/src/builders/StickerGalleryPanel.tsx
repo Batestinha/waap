@@ -1,7 +1,8 @@
+import { useFeedback, Alert, Button, Card, Empty, Modal, Segmented, Space, Spin, Switch, Tag, BodyText, BodyParagraph } from "#ui";
 import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, Empty, Modal, Segmented, Space, Spin, Switch, Tag, Typography, theme } from '@m3/ui';
+
 import { Clock, Smartphone } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import type { JsonRecord } from '../components/value';
@@ -78,8 +79,7 @@ export function StickerGalleryPanel(props: {
   refreshKey: number;
   onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
 }): ReactElement {
-  const { message } = App.useApp();
-  const { token } = theme.useToken();
+  const { message } = useFeedback();
   const [filter, setFilter] = useState<GalleryFilter>('all');
   const [page, setPage] = useState<GalleryResponse | null>(null);
   const [stickers, setStickers] = useState<GallerySticker[]>([]);
@@ -122,8 +122,8 @@ export function StickerGalleryPanel(props: {
   const hasMore = Boolean(page && page.offset + page.stickers.length < page.total && stickers.length < page.total);
   const tileStyle = useMemo(() => ({
     width: 96, height: 96, display: 'flex', alignItems: 'center', justifyContent: 'center',
-    borderRadius: token.borderRadiusLG, background: token.colorFillTertiary, position: 'relative' as const, cursor: 'pointer', overflow: 'hidden'
-  }), [token]);
+    borderRadius: 12, background: 'var(--adw-hover)', position: 'relative' as const, cursor: 'pointer', overflow: 'hidden'
+  }), []);
 
   if (!ready) {
     return <Alert type="info" showIcon message="Choose a bot and a Bot Profile to see the collected stickers." />;
@@ -132,15 +132,15 @@ export function StickerGalleryPanel(props: {
     <Card
       title="Bot favourites"
       extra={<Space>
-        <Typography.Text type="secondary">Add to bot favourites</Typography.Text>
+        <BodyText type="secondary">Add to bot favourites</BodyText>
         <Switch checked={favoritesOn} loading={savingToggle} onChange={(checked) => void toggleFavorites(checked)} aria-label="Add to bot favourites" />
       </Space>}
     >
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-        <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+        <BodyParagraph type="secondary" style={{ margin: 0 }}>
           Every collected sticker is added to the bot account's favourite stickers, the list WhatsApp syncs to the bot's primary device.
           The pictures below are the stickers as the bot stored them.
-        </Typography.Paragraph>
+        </BodyParagraph>
         {page ? <Space wrap>
           <Tag>{page.counts.collected} collected</Tag>
           <Tag color="green">{page.counts.favorited} favourited</Tag>
@@ -151,14 +151,14 @@ export function StickerGalleryPanel(props: {
           message={`Favourites are waiting on the primary device since ${formatWhen(page.favoriteState.failingSince)}`}
           description={<Space direction="vertical" size={4}>
             <span>Open the bot's account in WhatsApp on its primary device and keep it in the foreground for a minute so it can answer the repair request. The bot retries by itself{page.favoriteState.nextRetryAt ? `, next at ${formatWhen(page.favoriteState.nextRetryAt)}` : ''}.</span>
-            {page.favoriteState.lastError ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>Last attempt ({formatWhen(page.favoriteState.lastErrorAt)}): {page.favoriteState.lastError}</Typography.Text> : null}
+            {page.favoriteState.lastError ? <BodyText type="secondary" style={{ fontSize: 12 }}>Last attempt ({formatWhen(page.favoriteState.lastErrorAt)}): {page.favoriteState.lastError}</BodyText> : null}
           </Space>} /> : null}
         {page && !page.favoritesEnabled && page.counts.pending > 0 ? <Alert type="info" showIcon
           message="Favourites are off" description="Collected stickers are kept and delivered, but not added to the bot account until the switch above is on." /> : null}
         {error ? <Alert type="error" showIcon message={error} /> : null}
         <Space wrap style={{ justifyContent: 'space-between', width: '100%' }}>
           <Segmented options={FILTERS.map((option) => ({ ...option }))} value={filter} onChange={(value) => { setFilter(value as GalleryFilter); setStickers([]); }} />
-          <Button icon={<ActionIcon name="refresh" />} onClick={() => void load(0)} loading={loading}>Refresh</Button>
+          <Button icon={<ActionIcon name="refresh" />} onClick={() => void load(0)} busy={loading}>Refresh</Button>
         </Space>
         <Spin spinning={loading && !stickers.length}>
           {stickers.length ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }} data-testid="sticker-gallery">
@@ -168,20 +168,20 @@ export function StickerGalleryPanel(props: {
                 <img src={stickerImageUrl(sticker, props.runtimeBindingId)} alt={`Sticker ${sticker.id}`} loading="lazy"
                   style={{ maxWidth: 88, maxHeight: 88, objectFit: 'contain' }} />
                 {sticker.animated ? <Tag style={{ position: 'absolute', top: 4, left: 4, margin: 0, fontSize: 10, lineHeight: '16px', padding: '0 4px' }}>GIF</Tag> : null}
-                {!sticker.favoritedAt ? <span style={{ position: 'absolute', bottom: 4, right: 4, color: token.colorWarning, display: 'inline-flex' }} aria-label="Waiting to be favourited"><Clock size={14} /></span> : null}
+                {!sticker.favoritedAt ? <span style={{ position: 'absolute', bottom: 4, right: 4, color: 'var(--ui-warning)', display: 'inline-flex' }} aria-label="Waiting to be favourited"><Clock size={14} /></span> : null}
               </div>
             ))}
           </div> : !loading ? <Empty description={filter === 'pending' ? 'No stickers are waiting.' : 'No stickers collected yet.'} /> : null}
         </Spin>
-        {hasMore ? <Button onClick={() => void load(stickers.length)} loading={loading}>Show more ({page ? page.total - stickers.length : 0} left)</Button> : null}
+        {hasMore ? <Button onClick={() => void load(stickers.length)} busy={loading}>Show more ({page ? page.total - stickers.length : 0} left)</Button> : null}
       </Space>
       <Modal open={Boolean(selected)} onCancel={() => setSelected(null)} footer={null} title={selected ? `Sticker ${selected.id}` : undefined} destroyOnHidden>
         {selected ? <Space direction="vertical" size="middle" style={{ width: '100%', alignItems: 'center' }}>
           <img src={stickerImageUrl(selected, props.runtimeBindingId)} alt={`Sticker ${selected.id}`} style={{ maxWidth: '100%', maxHeight: 360 }} />
           <Space direction="vertical" size={2} style={{ alignSelf: 'stretch' }}>
-            <Typography.Text>{selected.favoritedAt ? `Favourited on the bot account ${formatWhen(selected.favoritedAt)}.` : 'Not yet favourited on the bot account.'}</Typography.Text>
-            <Typography.Text type="secondary">First seen {formatWhen(selected.firstSeenAt)}, seen {selected.seenCount} time{selected.seenCount === 1 ? '' : 's'}, last {formatWhen(selected.lastSeenAt)}.</Typography.Text>
-            <Typography.Text type="secondary">{selected.animated ? 'Animated' : 'Still'} {selected.mimeType}, {selected.width && selected.height ? `${selected.width}×${selected.height}, ` : ''}{formatBytes(selected.sizeBytes)}.</Typography.Text>
+            <BodyText>{selected.favoritedAt ? `Favourited on the bot account ${formatWhen(selected.favoritedAt)}.` : 'Not yet favourited on the bot account.'}</BodyText>
+            <BodyText type="secondary">First seen {formatWhen(selected.firstSeenAt)}, seen {selected.seenCount} time{selected.seenCount === 1 ? '' : 's'}, last {formatWhen(selected.lastSeenAt)}.</BodyText>
+            <BodyText type="secondary">{selected.animated ? 'Animated' : 'Still'} {selected.mimeType}, {selected.width && selected.height ? `${selected.width}×${selected.height}, ` : ''}{formatBytes(selected.sizeBytes)}.</BodyText>
           </Space>
         </Space> : null}
       </Modal>

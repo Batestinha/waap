@@ -1,7 +1,7 @@
 import { taskTitle, taskDestination } from '../../../../chatSurfacesContract';
 import { useLinkedPanel } from './useLinkedPanel';
 import { createContext, useContext, useState } from 'react';
-import { Alert, Button, Collapse, Select, Space, Typography } from '@m3/ui';
+import { Alert, Button, Collapse, Select, Space, BodyText, BodyParagraph } from '#ui';
 import { PluginContribution } from '../../components/PluginContribution';
 import { Link, useLocation } from 'react-router-dom';
 import { CalendarDays, ChartColumn, Images, Newspaper, Puzzle } from 'lucide-react';
@@ -52,18 +52,18 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
     const panels = slot.panelIds.flatMap(id => data.controls.filter(control => control.descriptor.id === id));
     return <Space direction="vertical" className="full-width">
       {slot.controlIds.length ? <>
-        <Typography.Paragraph type="secondary">
+        <BodyParagraph type="secondary">
           Bot profile · <strong>{owner.name}</strong>. Changes apply to the whole management unit.{' '}
           <Link to={withQueryParams('/bots/units', { scopeId })}>Manage unit</Link>
-        </Typography.Paragraph>
+        </BodyParagraph>
         <Collapse ghost items={[{ key: 'usage', label: 'See affected chats', children: <ProfileUsagePanel botProfileId={scopeId} /> }]} />
         <PluginConfigEditor {...common} pluginName={pluginName} inlineIds={slot.controlIds} visibleWhen={slot.visibleWhen} memberIdentity={member?.identityId}
           actions={[]} runAction={actions.runAction} controls={data.controls} communityLocale={data.locale ?? 'en'}
           onChanged={() => {}} reloadControls={controls.reload} />
-      </> : !inherited && slot.contexts.length === 1 ? <Typography.Text type="secondary">Uses the {owner.name} Bot Profile.</Typography.Text> : null}
-      {inherited && <Typography.Paragraph type="secondary">
+      </> : !inherited && slot.contexts.length === 1 ? <BodyText type="secondary">Uses the {owner.name} Bot Profile.</BodyText> : null}
+      {inherited && <BodyParagraph type="secondary">
         This group follows its community policy. <Link to={{ pathname: location.pathname, search: params.toString() }}>Manage in {selected.label}</Link>
-      </Typography.Paragraph>}
+      </BodyParagraph>}
       {slot.panelIds.length > 0 && !panels.length && <Alert type="warning" message="This extension is unavailable for your account." />}
       {panels.map(panel => <OperatorControlBuilderHost key={panel.descriptor.id}
         context={{ pluginId, runtimeBindingId, scopeId, target: selected.target, targetId: host.chatId, contextKey: selected.key,

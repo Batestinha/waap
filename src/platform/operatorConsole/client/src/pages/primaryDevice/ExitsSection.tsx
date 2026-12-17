@@ -1,7 +1,13 @@
+import {
+  useWatch, useForm, Field, useFeedback, Alert, Button, Form, Input, Modal, Popconfirm, Radio, Select, Space,
+  Upload, BodyText, BodyParagraph, TextArea, FileDrop, RadioGroup,
+} from "#ui";
+
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Popconfirm, Radio, Select, Space, Typography, Upload } from '@m3/ui';
-import { Globe, KeyRound, Pencil, Plus, Trash2, Upload as UploadIcon } from 'lucide-react';
+
+import { Globe, KeyRound, Upload as UploadIcon } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
 import { identityKeyText, PRIMARY_DEVICE_API, type ExitResult, type ExitsView, type ExitView } from './primaryDeviceModel';
@@ -38,7 +44,7 @@ function removeRefusal(exit: ExitView): string | null {
 
 /** Says what the host answered, and reloads the page. */
 function useResult(reload: () => void): (result: ExitResult, done: string) => boolean {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   return (result, done) => {
     reload();
     if (result.message === null) {
@@ -61,7 +67,7 @@ function useResult(reload: () => void): (result: ExitResult, done: string) => bo
  */
 export function ExitsSection(props: { exits: ExitsView; reload: () => void }): ReactElement {
   const { exits } = props;
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -87,7 +93,7 @@ export function ExitsSection(props: { exits: ExitsView; reload: () => void }): R
       description="An identity of its own leaves through an exit: a WireGuard connection from any provider or your own server. Add one with a provider's WireGuard config, or have the host make the key and register it with the provider first."
       actions={<Space>
         <Button icon={<Pencil size={15} />} onClick={() => setEditing(true)}>Edit</Button>
-        <Button type="primary" icon={<Plus size={15} />} onClick={() => setAdding(true)}>Add exit</Button>
+        <Button variant="primary" icon={<Plus size={15} />} onClick={() => setAdding(true)}>Add exit</Button>
       </Space>}>
       <FactList facts={[
         { label: 'Host allocation fallback', value: exits.whenFull ? WHEN_FULL[exits.whenFull] : 'Not reported' },
@@ -105,26 +111,26 @@ export function ExitsSection(props: { exits: ExitsView; reload: () => void }): R
             subtitle={exitText(exit)}
             meta={<StatusLabel tone={tone}>{exit.problem ? 'Problem' : exit.up ? 'Up' : 'Down'}</StatusLabel>}
             trailing={<Popconfirm title={`Remove ${exit.name}?`} description="Its WireGuard link goes down; the host keeps its config aside." okText="Remove"
-              okButtonProps={{ danger: true }} disabled={Boolean(refusal)} onConfirm={() => remove(exit.name)}>
-              <Button size="small" danger icon={<Trash2 size={14} />} disabled={Boolean(refusal)} title={refusal ?? undefined}
-                loading={removing === exit.name} aria-label={`Remove ${exit.name}`}>Remove</Button>
+              okButtonProps={{ destructive: true }} disabled={Boolean(refusal)} onConfirm={() => remove(exit.name)}>
+              <Button size="small" destructive icon={<Trash2 size={14} />} disabled={Boolean(refusal)} title={refusal ?? undefined}
+                busy={removing === exit.name} aria-label={`Remove ${exit.name}`}>Remove</Button>
             </Popconfirm>} />;
         })}
-        {!exits.exits.length ? <Typography.Text type="secondary">No exits yet.</Typography.Text> : null}
+        {!exits.exits.length ? <BodyText type="secondary">No exits yet.</BodyText> : null}
       </div>
       {exits.keys.length ? <div className="primary-device-exit-keys">
-        <Typography.Text strong>Keys the host made, not used yet</Typography.Text>
+        <BodyText strong>Keys the host made, not used yet</BodyText>
         {exits.keys.map((key) => <div key={key.name} className="primary-device-exit-key">
           <KeyRound size={14} />
           <span>{key.name}: register this public key with the provider, then add the exit with its config (without PrivateKey)</span>
-          <Typography.Text code copyable>{key.publicKey}</Typography.Text>
+          <BodyText code copyable>{key.publicKey}</BodyText>
         </div>)}
       </div> : null}
       {exits.recent.length ? <div className="primary-device-exit-recent">
-        <Typography.Text strong>Recent answers from the host</Typography.Text>
-        {exits.recent.map((result) => <Typography.Text key={result.id} {...(result.ok ? {} : { type: 'danger' as const })}>
+        <BodyText strong>Recent answers from the host</BodyText>
+        {exits.recent.map((result) => <BodyText key={result.id} {...(result.ok ? {} : { type: 'danger' as const })}>
           {formatWhen(result.at)}: {result.message}
-        </Typography.Text>)}
+        </BodyText>)}
       </div> : null}
     </Section>
     {adding ? <AddExitModal exits={exits} onClose={() => setAdding(false)} answered={answered} /> : null}
@@ -139,13 +145,13 @@ interface AddForm {
 }
 
 function AddExitModal(props: { exits: ExitsView; onClose: () => void; answered: (result: ExitResult, done: string) => boolean }): ReactElement {
-  const { message } = App.useApp();
-  const [form] = Form.useForm<AddForm>();
+  const { message } = useFeedback();
+  const [form] = useForm<AddForm>();
   const [saving, setSaving] = useState(false);
   const [making, setMaking] = useState(false);
   const [keys, setKeys] = useState(props.exits.keys);
-  const name = (Form.useWatch('name', form) ?? '').trim();
-  const keySource = Form.useWatch('key', form) ?? 'config';
+  const name = (useWatch('name', form) ?? '').trim();
+  const keySource = useWatch('key', form) ?? 'config';
   const madeKey = keys.find((key) => key.name === name);
   const makeKey = async () => {
     setMaking(true);
@@ -174,42 +180,42 @@ function AddExitModal(props: { exits: ExitsView; onClose: () => void; answered: 
   return <Modal open title="Add an exit" onCancel={props.onClose} destroyOnHidden width={640}
     footer={[
       <Button key="cancel" onClick={props.onClose}>Cancel</Button>,
-      <Button key="save" type="primary" loading={saving} disabled={!props.exits.canSeal || (keySource === 'host' && !madeKey)} onClick={() => form.submit()}>Add exit</Button>
+      <Button key="save" variant="primary" busy={saving} disabled={!props.exits.canSeal || (keySource === 'host' && !madeKey)} onClick={() => form.submit()}>Add exit</Button>
     ]}>
     {!props.exits.canSeal ? <Alert type="warning" showIcon className="primary-device-identity-alert" message="The host cannot open sealed configs"
       description="It needs python3-cryptography. No config is sent until it can." /> : null}
     <Form<AddForm> form={form} layout="vertical" initialValues={{ name: '', key: 'config', config: '' }} onFinish={(values) => void save(values)}>
-      <Form.Item name="name" label="Name" extra="Letters, digits, dots, dashes and underscores, such as the provider's server name."
+      <Field name="name" label="Name" extra="Letters, digits, dots, dashes and underscores, such as the provider's server name."
         rules={[{ required: true, message: 'Give the exit a name.' }, { pattern: NAME_PATTERN, message: 'Letters, digits, ".", "_" and "-", starting with a letter or digit, 64 at most.' },
           { validator: async (_rule, value: string) => { if (props.exits.exits.some((exit) => exit.name === (value ?? '').trim())) throw new Error('An exit has this name already.'); } }]}>
         <Input maxLength={64} autoComplete="off" />
-      </Form.Item>
-      <Form.Item name="key" label="Its private key">
-        <Radio.Group>
+      </Field>
+      <Field name="key" label="Its private key">
+        <RadioGroup>
           <Space direction="vertical">
             <Radio value="config">In the provider's config (it is sealed for the host before it is stored; only the host opens it)</Radio>
             <Radio value="host">The host makes it (no private key passes through the console): for providers and servers that take your own public key</Radio>
           </Space>
-        </Radio.Group>
-      </Form.Item>
+        </RadioGroup>
+      </Field>
       {keySource === 'host' ? <div className="primary-device-exit-make">
         {madeKey
           ? <Alert type="success" showIcon message="Register this public key with the provider, then paste the config it gives you (without PrivateKey)"
-            description={<Typography.Text code copyable>{madeKey.publicKey}</Typography.Text>} />
-          : <Button icon={<KeyRound size={15} />} loading={making} disabled={!NAME_PATTERN.test(name)} onClick={() => void makeKey()}>Make the key</Button>}
+            description={<BodyText code copyable>{madeKey.publicKey}</BodyText>} />
+          : <Button icon={<KeyRound size={15} />} busy={making} disabled={!NAME_PATTERN.test(name)} onClick={() => void makeKey()}>Make the key</Button>}
       </div> : null}
-      <Form.Item name="config" label="The WireGuard config" extra="A wg-quick config: [Interface] with Address and DNS, [Peer] with PublicKey, AllowedIPs = 0.0.0.0/0 and Endpoint. Drop the .conf file or paste it."
+      <Field name="config" label="The WireGuard config" extra="A wg-quick config: [Interface] with Address and DNS, [Peer] with PublicKey, AllowedIPs = 0.0.0.0/0 and Endpoint. Drop the .conf file or paste it."
         rules={[{ required: true, message: 'Add the config.' }, { max: 16384, message: 'A config is 16 KiB at most.' }]}>
-        <Input.TextArea rows={8} spellCheck={false} autoComplete="off" className="primary-device-exit-config" placeholder={'[Interface]\nAddress = …\nDNS = …\n\n[Peer]\nPublicKey = …\nAllowedIPs = 0.0.0.0/0\nEndpoint = …'} />
-      </Form.Item>
-      <Upload.Dragger accept=".conf,text/plain" maxCount={1} showUploadList={false}
+        <TextArea rows={8} spellCheck={false} autoComplete="off" className="primary-device-exit-config" placeholder={'[Interface]\nAddress = …\nDNS = …\n\n[Peer]\nPublicKey = …\nAllowedIPs = 0.0.0.0/0\nEndpoint = …'} />
+      </Field>
+      <FileDrop accept=".conf,text/plain" maxCount={1} showUploadList={false}
         beforeUpload={(file) => {
           void file.text().then((text) => form.setFieldsValue({ config: text, ...(form.getFieldValue('name') ? {} : { name: file.name.replace(/\.conf$/i, '').slice(0, 64) }) }));
           return false;
         }}>
         <p className="m-0 flex justify-center text-primary"><UploadIcon size={22} /></p>
         <p className="m-0 mt-2 text-body-md">Drop a .conf file here, or click to choose one</p>
-      </Upload.Dragger>
+      </FileDrop>
     </Form>
   </Modal>;
 }
@@ -220,8 +226,8 @@ interface SettingsForm {
 }
 
 function ExitSettingsModal(props: { exits: ExitsView; onClose: () => void; answered: (result: ExitResult, done: string) => boolean }): ReactElement {
-  const { message } = App.useApp();
-  const [form] = Form.useForm<SettingsForm>();
+  const { message } = useFeedback();
+  const [form] = useForm<SettingsForm>();
   const [saving, setSaving] = useState(false);
   const any = '';
   const save = async (values: SettingsForm) => {
@@ -240,25 +246,25 @@ function ExitSettingsModal(props: { exits: ExitsView; onClose: () => void; answe
   return <Modal open title="Exit settings" onCancel={props.onClose} destroyOnHidden
     footer={[
       <Button key="cancel" onClick={props.onClose}>Cancel</Button>,
-      <Button key="save" type="primary" loading={saving} onClick={() => form.submit()}>Save</Button>
+      <Button key="save" variant="primary" busy={saving} onClick={() => form.submit()}>Save</Button>
     ]}>
     <Form<SettingsForm> form={form} layout="vertical" onFinish={(values) => void save(values)}
       initialValues={{ whenFull: props.exits.whenFull ?? 'refuse', assign: Object.fromEntries(props.exits.apps.map((key) => [key, props.exits.assign[key] ?? any])) }}>
-      <Form.Item name="whenFull" label="Host allocation fallback"
+      <Field name="whenFull" label="Host allocation fallback"
         extra="The Separate identities setting governs account placement. New dedicated accounts use free exits from this pool.">
-        <Radio.Group>
+        <RadioGroup>
           <Space direction="vertical">
             <Radio value="refuse">Waits: its app does not start until an exit is free</Radio>
             <Radio value="share">Shares the exit with the fewest identities</Radio>
           </Space>
-        </Radio.Group>
-      </Form.Item>
-      <Typography.Text strong>Assigned exits</Typography.Text>
-      <Typography.Paragraph type="secondary">An app with an assigned exit leaves through it from its next start, and does not start while that exit is down. Apps on the host's address are set on the host.</Typography.Paragraph>
-      {props.exits.apps.map((key) => <Form.Item key={key} name={['assign', key]} label={identityKeyText(key)}>
+        </RadioGroup>
+      </Field>
+      <BodyText strong>Assigned exits</BodyText>
+      <BodyParagraph type="secondary">An app with an assigned exit leaves through it from its next start, and does not start while that exit is down. Apps on the host's address are set on the host.</BodyParagraph>
+      {props.exits.apps.map((key) => <Field key={key} name={['assign', key]} label={identityKeyText(key)}>
         <Select options={[{ value: any, label: 'Any free exit' }, ...names.map((name) => ({ value: name, label: name }))]} />
-      </Form.Item>)}
-      {!props.exits.apps.length ? <Typography.Text type="secondary">No app has an identity of its own yet.</Typography.Text> : null}
+      </Field>)}
+      {!props.exits.apps.length ? <BodyText type="secondary">No app has an identity of its own yet.</BodyText> : null}
     </Form>
   </Modal>;
 }

@@ -1,10 +1,12 @@
+import { useFeedback, Button, Select, Space, Tabs, BodyText, Heading } from "#ui";
 import { createPortal } from 'react-dom';
 import { useHeaderSlot } from '../../layout/HeaderSlots';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { App, Button, Select, Space, Tabs, Typography } from '@m3/ui';
-import { Play, Search, ShieldAlert } from 'lucide-react';
+
+import { Play, ShieldAlert } from "lucide-react";
+import { Search } from "#ui/icons";
 import { sentenceCase, useIsPhone } from '../../components/modern';
 import { pluginSettingsPages, pluginSettingsSections } from '../../../../pluginSettingsLayout';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -21,7 +23,7 @@ import { asArray, asRecord, stringValue, type JsonRecord } from '../../component
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
 export function PluginConfigEditor(props: { workspacePanel?: (control: ControlValueResponse) => ReactElement | undefined; desktopChrome?: boolean; profileReplies?: boolean; inlineIds?: string[]; visibleWhen?: Array<{ path: string; enabledBy: string }> | undefined; memberIdentity?: string | undefined; pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const searchSlot = useHeaderSlot('search');
   const searchAction = useHeaderSlot('searchAction');
   const [settingsParams, setSettingsParams] = useSearchParams();
@@ -68,7 +70,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
   }, [serverConfig]);
 
   if (!pluginControls.length && !integrations.length) {
-    return <Typography.Text type="secondary">This plugin has no settings here.</Typography.Text>;
+    return <BodyText type="secondary">This plugin has no settings here.</BodyText>;
   }
   const builderChanged = () => {
     props.reloadControls();
@@ -163,7 +165,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
     const isBuilder = control.descriptor.ui.widget === 'builder';
     return <div key={id} id={`control-${id}`} tabIndex={-1}>
       {control.descriptor.ui.widget === 'localized-text' ? <ConfiguredTextControl control={control} /> : <>
-        {!isBuilder ? <SchemaForm controls={[control]} showSectionTitles={false} sectionOrder="control"
+        {!isBuilder ? <SchemaForm preferenceRows controls={[control]} showSectionTitles={false} sectionOrder="control"
           runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId} onChanged={() => {}} onSaved={applySavedControl}
           onMessage={(type, content) => void message[type](content)} /> : null}
         {showBuilder && control.descriptor.ui.builderId ? <OperatorControlBuilderHost context={builderContext} config={config} controls={props.controls}
@@ -188,7 +190,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
     return <ConfiguredTextContext.Provider value={{ config, controls: props.controls, communityLocale: props.communityLocale,
       target: '', drafts: textDrafts.current, save: saveBuilderConfig, textVariableSets: props.textVariableSets }}>
       <Space direction="vertical" className="full-width plugin-config-editor plugin-config-rows">
-        {visible.length ? visible.map(control => renderControl(compact(control))) : <Typography.Text type="secondary">Settings unavailable for this account.</Typography.Text>}
+        {visible.length ? visible.map(control => renderControl(compact(control))) : <BodyText type="secondary">Settings unavailable for this account.</BodyText>}
       </Space>
     </ConfiguredTextContext.Provider>;
   }
@@ -221,9 +223,9 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
       disabled: 'turned off here', compatible: 'available' };
     const links: Array<{ value: string; label: string }> = [];
     return { key: section.id, links, label: integration ? section.title : sentenceCase(section.title), children: <Space direction="vertical" className="full-width plugin-config-rows" size="small">
-      {integration?.features.map(feature => <Typography.Text key={feature.id} type="secondary">
+      {integration?.features.map(feature => <BodyText key={feature.id} type="secondary">
         {feature.required ? 'Required' : 'Optional'} · {statusLabel[feature.status]}
-      </Typography.Text>)}
+      </BodyText>)}
       {section.controlIds.flatMap(id => {
         const control = props.controls.find(row => row.descriptor.id === id);
         if (!control) return [];
@@ -231,7 +233,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
         if (!pluginControls.includes(control)) {
           links.push(link);
           return [<div key={id} id={`control-${id}`} tabIndex={-1}>
-            <SchemaForm controls={[control]} showSectionTitles={false} sectionOrder="control"
+            <SchemaForm preferenceRows controls={[control]} showSectionTitles={false} sectionOrder="control"
               runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId} onChanged={() => {}}
               onMessage={(type, content) => void message[type](content)} />
           </div>];
@@ -269,7 +271,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
             field?.scrollIntoView({ block: 'start' });
           })} />
       </div>}
-      {items.map(item => <section key={item.key}>{heading(item) ? <Typography.Title level={5}>{item.label}</Typography.Title> : null}{item.children}</section>)}
+      {items.map(item => <section key={item.key}>{heading(item) ? <Heading level={5}>{item.label}</Heading> : null}{item.children}</section>)}
     </Space> }];
   });
   // A link may name a page, a section inside one, or a section's title.
@@ -292,7 +294,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
           setSettingsParams(next, { replace: true }); setSearch(''); setSearchOpen(false);
           window.setTimeout(() => document.getElementById(`${row.text ? 'text' : 'control'}-${row.value}`)?.scrollIntoView({ block: 'center', behavior: 'auto' }), 150);
         }} />;
-  const searchButton = !props.profileReplies && <Button type="text" icon={<Search size={18} />}
+  const searchButton = !props.profileReplies && <Button variant="text" icon={<Search size={18} />}
     aria-label="Search all settings" title="Search all settings" aria-expanded={searchOpen}
     onClick={() => { setSearchOpen(!searchOpen); setSearch(''); }} />;
   const headerSearch = phone && props.desktopChrome && searchAction;
@@ -327,7 +329,7 @@ function PluginRelatedActions(props: {
       {props.actions.map((action) => (
         <Button
           key={action.id}
-          danger={Boolean(action.dangerous)}
+          destructive={Boolean(action.dangerous)}
           icon={action.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />}
           onClick={() => void props.runAction({
             actionId: action.id,

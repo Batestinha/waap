@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Popover, Space } from '@m3/ui';
+import { Alert, Button, Popover, Space } from '#ui';
 import { AudioLines } from 'lucide-react';
 import { viewerApi } from './viewerConnection';
 import { gatherViewerOffer } from './viewerIce';
@@ -184,7 +184,7 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
         {channels.has(kind) ? 'Stop ' : 'Start '}{labels[kind]}</Button>)}
       {channels.has('sound') && <Button onClick={() => void audio.current?.play().then(() => setError('')).catch(() => setError('Playback is unavailable.'))}>Play sound</Button>}
       {error && <Alert type="warning" message={error} />}
-    </Space>}><Button size="small" type="text" icon={<AudioLines size={16}/>} aria-label="Viewer media">
+    </Space>}><Button size="small" variant="text" icon={<AudioLines size={16}/>} aria-label="Viewer media">
       <span className="whatsapp-web-tool-label">{active.length ? active.join(', ') : 'Media'}</span></Button></Popover>
     <audio ref={audio} autoPlay />
     {target && createPortal(<video ref={video} autoPlay muted playsInline aria-hidden="true"

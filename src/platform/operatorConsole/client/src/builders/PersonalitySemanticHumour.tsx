@@ -1,4 +1,5 @@
-import { App, InputNumber, Select, Typography } from '@m3/ui';
+import { useFeedback, InputNumber, Select, BodyParagraph } from "#ui";
+
 import { useId } from 'react';
 import type { ConsolePersonalityState } from '../../../types';
 import { SettingRow } from '../components/modern';
@@ -38,7 +39,7 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
   change: (mode: string, extra?: Record<string, unknown>) => Promise<boolean>;
 }) {
   const id = useId();
-  const { modal } = App.useApp();
+  const { modal } = useFeedback();
   const { config } = state;
   const local = accountOptions(state.accounts, 'ollama', config.localAccountId);
   const cloud = accountOptions(state.accounts, 'openai', config.cloudAccountId);
@@ -81,8 +82,8 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
         { value: 'hybrid', label: 'Automatic (local when available, cloud fallback)', disabled: !cloudReady }
       ]} onChange={mode => save({ mode })} />
     </SettingRow>
-    <Typography.Paragraph role="status">{statuses[state.status]}</Typography.Paragraph>
-    {state.metrics && <Typography.Paragraph>
+    <BodyParagraph role="status">{statuses[state.status]}</BodyParagraph>
+    {state.metrics && <BodyParagraph>
       {state.metrics.queueDepth} queued · {state.metrics.candidates} retained · {state.metrics.accepted} classified as humour
       {' · '}{state.metrics.ambiguous} ambiguous · {state.metrics.rejected} rejected · {state.metrics.errors} provider errors
       {' · '}{state.metrics.cacheHits} cache reuses
@@ -92,7 +93,7 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
       {config.mode === 'hybrid' && <> · {state.metrics.cloudDailyRemaining} cloud requests available today
         {' · '}{state.metrics.cloudMonthlyRemaining} available this month</>}
       <br />{state.metrics.inputTokens} reported input and {state.metrics.outputTokens} reported output tokens in retained results
-    </Typography.Paragraph>}
+    </BodyParagraph>}
     {limits.filter(([key]) => config.mode === 'hybrid' || (key !== 'dailyEscalations' && key !== 'monthlyEscalations')).map(([key, label, min, max]) =>
       <SettingRow key={key} label={label} htmlFor={id + '-' + key}>
         <InputNumber id={id + '-' + key} min={min} max={max} precision={0} defaultValue={config[key]} disabled={disabled}

@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode, Ref } from 'react';
 import { useEffect, useState } from 'react';
-import { AdwaitaStatusPage, Badge, Button, Input, ListDetail, SkinLabel, Tooltip, Typography } from '@m3/ui';
-import { ArrowLeft, ChevronDown, ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
+import { AdwaitaStatusPage, Badge, Button, Input, ListDetail, Tooltip, BodyText } from '#ui';
+import { ArrowLeft, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, Search } from "#ui/icons";
 
 /**
  * Shared building blocks for console pages, written down from the 11-06 redesign:
@@ -51,7 +52,7 @@ export function Section(props: {
   return <section id={props.id} className={['m-section', props.flush ? 'm-section-flush' : '', props.className].filter(Boolean).join(' ')}>
     {props.title || props.description || props.actions ? <header className="m-section-header">
       <div className="m-section-heading">
-        {props.title ? <h3 className="m-section-title"><SkinLabel>{props.title}</SkinLabel></h3> : null}
+        {props.title ? <h3 className="m-section-title"><>{props.title}</></h3> : null}
         {props.description ? <p className="m-section-description">{props.description}</p> : null}
       </div>
       {props.actions ? <div className="m-section-actions">{props.actions}</div> : null}
@@ -125,7 +126,7 @@ export function TechnicalDetails(props: { items: Fact[]; title?: string | undefi
     </button>
     {open ? <dl className="m-facts m-facts-technical">
       {props.items.map(item => <div className="m-fact" key={item.label}><dt>{item.label}</dt><dd>
-        {item.copy ? <Typography.Text code copyable={{ text: item.copy }}>{isBlank(item.value) ? item.copy : item.value}</Typography.Text> : item.value}
+        {item.copy ? <BodyText code copyable={{ text: item.copy }}>{isBlank(item.value) ? item.copy : item.value}</BodyText> : item.value}
       </dd></div>)}
     </dl> : null}
   </div>;
@@ -165,7 +166,7 @@ export function SplitWorkspace(props: {
   railWidth?: number | undefined;
 }): ReactElement {
   return <ListDetail className={['m-split', props.hasDetail ? 'has-detail' : '', props.className].filter(Boolean).join(' ')}
-    style={props.railWidth ? { ['--m-rail-width' as string]: `${props.railWidth}px` } : undefined}
+    style={props.railWidth ? { ['--console-rail-width' as string]: `${props.railWidth}px` } : undefined}
     selected={props.hasDetail} railClassName="m-split-rail" detailClassName="m-split-detail"
     list={props.rail} detail={props.detail} />;
 }
@@ -190,7 +191,7 @@ export function PanelTabs(props: { items: PanelTab[]; active: string; label: str
       const active = tab.id === props.active;
       return <Button key={tab.id} role="tab" id={`tab-${tab.id}`} aria-controls={`panel-${tab.id}`}
         aria-selected={active} tabIndex={active ? 0 : -1} aria-label={tab.label} title={tab.label}
-        type={active ? 'primary' : 'text'} icon={tab.icon} onClick={() => props.onChange(tab.id)}
+        variant={active ? 'primary' : 'text'} icon={tab.icon} onClick={() => props.onChange(tab.id)}
         onKeyDown={event => {
           const count = props.items.length;
           const target = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
@@ -218,15 +219,15 @@ export function DetailHeader(props: {
   actions?: ReactNode;
 }): ReactElement {
   return <header className="m-detail-header">
-    {props.onBack ? <Button className="m-detail-back" data-keyboard-back type="text" icon={<ArrowLeft size={18} />} aria-label={props.backLabel ?? 'Back to list'} onClick={props.onBack} /> : null}
+    {props.onBack ? <Button className="m-detail-back" data-keyboard-back variant="text" icon={<ArrowLeft size={18} />} aria-label={props.backLabel ?? 'Back to list'} onClick={props.onBack} /> : null}
     {props.leading ? <span className="m-detail-leading">{props.leading}</span> : null}
     <div className="m-detail-title">
-      <Typography.Text strong ellipsis>{props.title}</Typography.Text>
+      <BodyText strong ellipsis>{props.title}</BodyText>
       {props.subtitle ? <span className="m-detail-subtitle">{props.subtitle}</span> : null}
     </div>
     {props.tabs?.length ? <nav className="m-panel-tabs" data-visible-tabs={props.visibleTabs} aria-label="Panels">
       {props.tabs.map(tab => <Tooltip key={tab.id} title={tab.label} className="m-panel-tab-tip">
-        <Button type={tab.id === props.activeTab ? 'primary' : 'text'} icon={tab.icon} aria-label={tab.label} aria-pressed={tab.id === props.activeTab} onClick={() => props.onTab?.(tab.id)}>
+        <Button variant={tab.id === props.activeTab ? 'primary' : 'text'} icon={tab.icon} aria-label={tab.label} aria-pressed={tab.id === props.activeTab} onClick={() => props.onTab?.(tab.id)}>
           <span className="m-panel-tab-label">{tab.label}</span>{tab.badge ? <Badge count={tab.badge} size="small" className="m-panel-tab-badge" /> : null}
         </Button>
       </Tooltip>)}

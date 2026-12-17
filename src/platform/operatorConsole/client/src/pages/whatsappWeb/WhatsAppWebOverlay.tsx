@@ -1,8 +1,9 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, ConfigProvider, Dropdown, Tooltip } from '@m3/ui';
-import { ChevronUp, ExternalLink, Expand, Maximize2, Minimize2, Minus, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone, X } from 'lucide-react';
+import { Button, ControlScope, Dropdown, Tooltip } from '#ui';
+import { ExternalLink, Expand, Maximize2, Minimize2, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone } from "lucide-react";
+import { ChevronUp, Minus, X } from "#ui/icons";
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
 import type { OperatorConsolePageDescriptor, RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
@@ -285,14 +286,14 @@ function WhatsAppWebFloatingWindow(props: {
   };
   const control = (label: string, icon: ReactElement, onClick: () => void, className = '', hint = label) => (
     <Tooltip title={hint} placement="bottom">
-      <Button type="text" size="small" className={`whatsapp-web-window-control ${className}`} icon={icon} aria-label={label} onClick={(event) => { event.stopPropagation(); onClick(); }} />
+      <Button variant="text" size="small" className={`whatsapp-web-window-control ${className}`} icon={icon} aria-label={label} onClick={(event) => { event.stopPropagation(); onClick(); }} />
     </Tooltip>
   );
 
   // The floating root is at z-index 4000. Portalled menus, tooltips and dialogs
   // must stay above it so their visible controls receive pointer input.
   return (
-    <ConfigProvider theme={{ token: { zIndexPopupBase: 4100 } }}><section
+    <ControlScope popupLayer={4100}><section
       className={`whatsapp-web-floating layout-${overlay.layout ?? 'desktop'} ${overlay.minimized ? 'minimized' : ''} ${moving ? 'moving' : ''}`}
       style={style}
       role="dialog"
@@ -336,7 +337,7 @@ function WhatsAppWebFloatingWindow(props: {
             { key: 'fit', icon: restore ? <Minimize2 size={16} /> : <Maximize2 size={16} />, label: restore ? 'Restore size' : 'Fit to screen', onClick: toggleFit },
             { key: 'page', icon: <ExternalLink size={16} />, label: 'Open full page', onClick: () => props.onOpenInWorkspace(restore ?? overlay, props.status.display) }
           ] }}>
-            <Button type="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="WhatsApp Remote window options" />
+            <Button variant="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="WhatsApp Remote window options" />
           </Dropdown> : null}
           {!overlay.minimized ? control('Open full page', <Expand size={16} />, () => props.onOpenInWorkspace(restore ?? overlay, props.status.display), 'workspace',
             'Open in WhatsApp Remote workspace (a shortcut there brings you back here)') : null}
@@ -377,7 +378,7 @@ function WhatsAppWebFloatingWindow(props: {
           {corner === 'nw' || corner === 'se' ? <MoveDiagonal2 size={13} /> : <MoveDiagonal size={13} />}
         </button>
       )) : null}
-    </section></ConfigProvider>
+    </section></ControlScope>
   );
 }
 

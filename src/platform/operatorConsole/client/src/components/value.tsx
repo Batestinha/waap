@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Tag, Typography } from '@m3/ui';
+import { Tag, BodyText } from '#ui';
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -190,7 +190,7 @@ export function searchableText(value: unknown, depth = 0): string {
 
 export function formatCell(value: unknown): ReactNode {
   if (value === undefined || value === null || value === '') {
-    return <Typography.Text type="secondary">Unset</Typography.Text>;
+    return <BodyText type="secondary">Unset</BodyText>;
   }
   if (typeof value === 'boolean') {
     return <Tag color={value ? 'green' : 'default'}>{value ? 'Yes' : 'No'}</Tag>;
@@ -200,7 +200,7 @@ export function formatCell(value: unknown): ReactNode {
   }
   if (Array.isArray(value)) {
     if (!value.length) {
-      return <Typography.Text type="secondary">None</Typography.Text>;
+      return <BodyText type="secondary">None</BodyText>;
     }
     return (
       <span className="tag-list">
@@ -211,7 +211,7 @@ export function formatCell(value: unknown): ReactNode {
   }
   if (typeof value === 'object') {
     const keys = Object.keys(value as JsonRecord).length;
-    return <Typography.Text type="secondary" className="resource-cell-code">{keys ? `${keys} fields` : 'Structured value'}</Typography.Text>;
+    return <BodyText type="secondary" className="resource-cell-code">{keys ? `${keys} fields` : 'Structured value'}</BodyText>;
   }
   const text = String(value);
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;

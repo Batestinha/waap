@@ -1,7 +1,7 @@
 import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Badge, Button, Drawer, Empty, Popover, Space, Spin, Typography } from '@m3/ui';
+import { Alert, Badge, Button, Drawer, Empty, Popover, Space, Spin, BodyText } from '#ui';
 import { Bell } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { routeForPage } from '../app/paths';
@@ -85,7 +85,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   // Popover passes its trigger props and ref to its direct child.
   const unread = summary?.unread ?? 0;
   const bell = (
-    <Button type="text" aria-label="Notifications" title={props.menuItem ? undefined : 'Notifications'}
+    <Button variant="text" aria-label="Notifications" title={props.menuItem ? undefined : 'Notifications'}
       aria-description={summary ? `${unread} unread` : undefined} aria-expanded={open} aria-haspopup="dialog"
       onClick={props.isMobile ? () => changeOpen(true) : undefined} icon={<Bell size={18} />}>
       {props.menuItem || unread > 0 ? <>{props.menuItem && 'Notifications'}<Badge count={unread} size="small" overflowCount={99} /></> : null}
@@ -93,17 +93,17 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   );
   const heading = (
     <div className="notification-popover-header">
-      <Typography.Text strong>Notifications</Typography.Text>
-      <Typography.Text type="secondary">{summary ? `${summary.unread} unread` : 'Unavailable'}</Typography.Text>
+      <BodyText strong>Notifications</BodyText>
+      <BodyText type="secondary">{summary ? `${summary.unread} unread` : 'Unavailable'}</BodyText>
     </div>
   );
   const items = (
     <div className="notification-popover-list">
       {error || summary?.collection?.stale ? <Alert type="warning" showIcon message="Notifications are temporarily delayed" /> : null}
       {preview === null
-        ? (error ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Notifications unavailable" /> : <Spin aria-label="Loading notifications" />)
+        ? (error ? <Empty compact description="Notifications unavailable" /> : <Spin aria-label="Loading notifications" />)
         : preview.length === 0
-          ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No unread notifications" />
+          ? <Empty compact description="No unread notifications" />
           : preview.map(notification => (
             <button type="button" className="notification-popover-item" key={notification.id} onClick={() => {
               const action = notification.actions.find(action => action.kind === 'navigate');
@@ -111,8 +111,8 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
             }}>
               <span className={`notification-dot notification-dot-${notification.severity}`} />
               <span>
-                <Typography.Text strong>{notification.title}</Typography.Text>
-                <Typography.Text type="secondary">{notification.primaryLabel ?? notification.domain}</Typography.Text>
+                <BodyText strong>{notification.title}</BodyText>
+                <BodyText type="secondary">{notification.primaryLabel ?? notification.domain}</BodyText>
               </span>
             </button>
           ))}
@@ -120,8 +120,8 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   );
   const actions = (
     <Space wrap size="small" className="notification-popover-actions">
-      <Button size="small" icon={<ActionIcon name="mark-all-read" />} disabled={!summary?.unread} loading={markingRead} onClick={() => void markAllRead()}>Mark all read</Button>
-      <Button size="small" type="primary" onClick={() => goTo(summary?.unread ? unreadPath : centerPath)}>Open attention</Button>
+      <Button size="small" icon={<ActionIcon name="mark-all-read" />} disabled={!summary?.unread} busy={markingRead} onClick={() => void markAllRead()}>Mark all read</Button>
+      <Button size="small" variant="primary" onClick={() => goTo(summary?.unread ? unreadPath : centerPath)}>Open attention</Button>
     </Space>
   );
 

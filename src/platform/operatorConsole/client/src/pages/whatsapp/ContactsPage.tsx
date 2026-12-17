@@ -1,5 +1,6 @@
+import { useFeedback, Alert, Button, Input, Select, Space, BodyText, TextLink } from "#ui";
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Input, Select, Space, Typography } from '@m3/ui';
+
 import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { Bell, Building2, Contact, Shield, Users } from 'lucide-react';
@@ -9,7 +10,7 @@ import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsA
 
 /** Contact management stays with the selected conversation: one page of sections, like the group panel. */
 export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void; chatSettings: ReactNode; extraPages?: WhatsAppInfoPage[] | undefined }) {
-  const { modal, message } = App.useApp();
+  const { modal, message } = useFeedback();
   const [profile, setProfile] = useState<Record<string, unknown>>();
   const [profileError, setProfileError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -84,7 +85,7 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
       content: <Space wrap>
         <Button disabled={Boolean(profileError) || typeof profile?.saved !== 'boolean'} onClick={editContact}>{profile?.saved ? 'Edit contact' : 'Save contact'}</Button>
         {phone ? <Button onClick={() => props.onShareContact(profileName, phone)}>Share contact</Button> : null}
-        {profile?.saved === true && !profileError ? <Button danger onClick={() => modal.confirm({
+        {profile?.saved === true && !profileError ? <Button destructive onClick={() => modal.confirm({
           title: 'Remove saved contact?',
           onOk: () => changeContact({ kind: 'remove' })
         })}>Remove saved contact</Button> : null}
@@ -92,12 +93,12 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
     { id: 'groups', title: 'Groups in common', icon: Users,
       detail: Array.isArray(profile?.commonGroups) ? String(commonGroups.length) : undefined,
       content: commonGroups.length ? <Space direction="vertical" className="full-width">
-        {commonGroups.map(id => <Button key={id} type="text" onClick={() => props.onOpenChat(id, props.groups.get(id))}>
+        {commonGroups.map(id => <Button key={id} variant="text" onClick={() => props.onOpenChat(id, props.groups.get(id))}>
           {props.groups.get(id) ?? 'Unnamed group'}
         </Button>)}
-      </Space> : <Typography.Text type="secondary">
+      </Space> : <BodyText type="secondary">
         {Array.isArray(profile?.commonGroups) ? 'No groups in common' : 'Common groups unavailable'}
-      </Typography.Text> },
+      </BodyText> },
     { id: 'chat-settings', title: 'Notifications, privacy and media', icon: Bell, content: props.chatSettings }, ...(props.extraPages ?? [])
   ];
   if (Object.keys(business).length) pages.push({ id: 'business', title: 'Business profile', icon: Building2,
@@ -117,10 +118,10 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
     subtitle={phone ? (phone.startsWith('+') ? phone : `+${phone}`) : undefined}
     description={stringValue(profile?.about)} pages={pages} refresh={refresh} loading={loading}
     feedback={profileError ? <Alert type={profile ? 'warning' : 'error'} showIcon message="Could not read the contact from WhatsApp"
-      action={<Button loading={loading} onClick={refresh}>Retry</Button>} /> : null}
-    technical={<Space direction="vertical"><Typography.Text copyable>{chatId}</Typography.Text>
-      {profileError ? <Typography.Text>{profileError}</Typography.Text> : null}</Space>}
-    footer={typeof profile?.blocked === 'boolean' && !profileError ? <Button type="text" danger={blockAction === 'Block'} icon={<Shield size={16} />}
+      action={<Button busy={loading} onClick={refresh}>Retry</Button>} /> : null}
+    technical={<Space direction="vertical"><BodyText copyable>{chatId}</BodyText>
+      {profileError ? <BodyText>{profileError}</BodyText> : null}</Space>}
+    footer={typeof profile?.blocked === 'boolean' && !profileError ? <Button variant="text" destructive={blockAction === 'Block'} icon={<Shield size={16} />}
       onClick={() => modal.confirm({ title: `${blockAction} ${profileName}?`,
         onOk: () => changeContact({ kind: blockAction.toLowerCase() }) })}>{blockAction} contact</Button> : null} />;
 }
@@ -155,14 +156,14 @@ function ContactCatalog(props: { runtimeBindingId: string; chatId: string }) {
   }
 
   return <Space direction="vertical" className="full-width">
-    {!products || cursor ? <Button loading={busy} onClick={() => void load()}>{products ? 'More products' : 'View catalog'}</Button> : null}
+    {!products || cursor ? <Button busy={busy} onClick={() => void load()}>{products ? 'More products' : 'View catalog'}</Button> : null}
     {error ? <Alert type="info" showIcon message={error} /> : null}
-    {websites.filter(url => /^https?:\/\//i.test(url)).map(url => <Typography.Link key={url} href={url} target="_blank" rel="noopener noreferrer">{url}</Typography.Link>)}
-    {products?.length === 0 ? <Typography.Text type="secondary">No catalog products available</Typography.Text> : null}
+    {websites.filter(url => /^https?:\/\//i.test(url)).map(url => <TextLink key={url} href={url} target="_blank" rel="noopener noreferrer">{url}</TextLink>)}
+    {products?.length === 0 ? <BodyText type="secondary">No catalog products available</BodyText> : null}
     {products?.map(product => <div className="m-row" key={product.id}>
       <span className="m-row-copy">
         <strong>{product.name}</strong>
-        {product.description ? <Typography.Text type="secondary">{product.description}</Typography.Text> : null}
+        {product.description ? <BodyText type="secondary">{product.description}</BodyText> : null}
       </span>
       {product.url && /^https?:\/\//i.test(product.url) ? <Button href={product.url} target="_blank" rel="noopener noreferrer">Open</Button> : null}
     </div>)}

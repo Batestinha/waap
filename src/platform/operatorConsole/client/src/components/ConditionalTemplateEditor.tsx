@@ -1,12 +1,11 @@
 import { type ReactElement } from 'react';
-import { Button, Space, Typography } from '@m3/ui';
-import { ChevronRight, Plus } from 'lucide-react';
+import { Button, Space, BodyText } from '#ui';
+import { ChevronRight, Plus } from "#ui/icons";
 import {
   parseValueTemplate, templateDirectiveEnd, serializeTemplatePredicate, describeTemplatePredicate,
   type TemplateConditionVariable
 } from '../../../../templates/conditionalTemplate';
 import { defaultTemplatePredicate, TemplatePredicateInput } from './TemplatePredicateInput';
-
 
 type Range = { start: number; end: number };
 type Condition = {
@@ -93,7 +92,7 @@ export function ConditionalTemplateEditor(props: Props): ReactElement {
           <summary><ChevronRight size={14} aria-hidden /> If · {describeTemplatePredicate(block.predicate, props.fields)}
             <small> {props.status(block)}</small></summary>
           <div className="template-condition-body">
-            {props.disabled ? <Typography.Text>{describeTemplatePredicate(block.predicate, props.fields)}</Typography.Text>
+            {props.disabled ? <BodyText>{describeTemplatePredicate(block.predicate, props.fields)}</BodyText>
               : <TemplatePredicateInput fields={props.fields} value={block.predicate}
                 onChange={predicate => apply(block.start, block.openingEnd, `{{#if ${serializeTemplatePredicate(predicate)}}}`)} />}
             <div className="template-branch-actions">
@@ -113,15 +112,15 @@ export function ConditionalTemplateEditor(props: Props): ReactElement {
                 props.source.slice(block.openingEnd, block.otherwise?.start ?? block.closingStart))}>Remove condition and keep Then</Button>
               {block.otherwise ? <Button size="small" disabled={props.disabled} onClick={() => apply(block.start, block.end,
                 props.source.slice(block.otherwise!.end, block.closingStart))}>Remove condition and keep Else</Button> : null}
-              <Button size="small" danger disabled={props.disabled} onClick={() => apply(block.start, block.end, '')}>Remove block</Button>
+              <Button size="small" destructive disabled={props.disabled} onClick={() => apply(block.start, block.end, '')}>Remove block</Button>
             </Space>
             </div>
             {run(block.openingEnd, block.otherwise?.start ?? block.closingStart, 'Then')}
             {block.otherwise
-              ? <><Typography.Text strong>Else</Typography.Text>
+              ? <><BodyText strong>Else</BodyText>
                 {run(block.otherwise.end, block.closingStart, 'Else')}</>
               : null}
-            <Typography.Text type="secondary">End If</Typography.Text>
+            <BodyText type="secondary">End If</BodyText>
           </div>
         </details>
       </div>)}

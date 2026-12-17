@@ -3,17 +3,7 @@ import { WhatsAppIcon } from './WaapMark';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
-/** Google Material Symbols Outlined, Apache-2.0. Adapted to React/currentColor.
- * Sources: https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/{qr_code,sync_alt}/default/24px.svg
- * License: /licenses/material-symbols.txt
- */
-export function AccountQrIcon({ size = 20, ...props }: IconProps) {
-  return <svg width={size} height={size} viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true" {...props}><path d="M120-520v-320h320v320H120Zm80-80h160v-160H200v160Zm-80 480v-320h320v320H120Zm80-80h160v-160H200v160Zm320-320v-320h320v320H520Zm80-80h160v-160H600v160Zm160 480v-80h80v80h-80ZM520-360v-80h80v80h-80Zm80 80v-80h80v80h-80Zm-80 80v-80h80v80h-80Zm80 80v-80h80v80h-80Zm80-80v-80h80v80h-80Zm0-160v-80h80v80h-80Zm80 80v-80h80v80h-80Z" /></svg>;
-}
-
-export function TransportProvidersIcon({ size = 20, ...props }: IconProps) {
-  return <svg width={size} height={size} viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true" {...props}><path d="M280-120 80-320l200-200 57 56-104 104h607v80H233l104 104-57 56Zm400-320-57-56 104-104H120v-80h607L623-784l57-56 200 200-200 200Z" /></svg>;
-}
+export { QrCode as AccountQrIcon, ArrowLeftRight as TransportProvidersIcon } from 'lucide-react';
 
 /** Decorative QR mark with the WhatsApp symbol; contains no pairing data. */
 export function WhatsAppQrIcon({ size = 22, ...props }: IconProps) {

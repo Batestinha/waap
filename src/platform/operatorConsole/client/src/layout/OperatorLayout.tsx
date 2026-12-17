@@ -2,8 +2,13 @@ import { platformExpansion } from '../../../brand';
 import { useConversationSplit } from '../../../../integrations/archiveClient';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AdwaitaHeaderBar, AdwaitaNavigation, Button, Grid, KeyboardShortcuts, Layout, Menu, Typography, WorkspacePages, WorkspaceShell, useSkin, type WorkspaceDestination } from '@m3/ui';
-import { ArrowLeft, List, Menu as MenuIcon, PanelLeft, X } from 'lucide-react';
+import {
+  AdwaitaHeaderBar, AdwaitaNavigation, Button, KeyboardShortcuts, Menu, WorkspacePages, WorkspaceShell,
+  useAppearance, type WorkspaceDestination, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle,
+  LayoutContent as Content, BodyText, useBreakpoint,
+} from '#ui';
+import { ArrowLeft, List, PanelLeft } from "lucide-react";
+import { Menu as MenuIcon, X } from "#ui/icons";
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { WaapMark } from '../components/WaapMark';
@@ -14,14 +19,13 @@ import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '../components/MaterialPrimitives';
+
 import { MobileSections } from './MobileSections';
 import { WorkspaceMenu } from './WorkspaceMenu';
 import { navIcon } from '../components/NavigationIcon';
 import { AccountMenu } from './AccountMenu';
 import { HeaderSlotContext } from './HeaderSlots';
 
-const { Content } = Layout;
 const productTagline = platformExpansion.en;
 
 export function OperatorLayout(props: {
@@ -37,7 +41,7 @@ export function OperatorLayout(props: {
   const localSignIn = props.session?.provider === 'local';
   const [mobileNav, setMobileNav] = useState(false);
   const [mainMenuOpen, setMainMenuOpen] = useState(false);
-  const { density, resolvedTheme } = useSkin();
+  const { density, resolvedTheme } = useAppearance();
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = getComputedStyle(document.documentElement).backgroundColor;
@@ -50,7 +54,7 @@ export function OperatorLayout(props: {
   const [filtersSlot, setFiltersSlot] = useState<HTMLElement | null>(null);
   const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
   const [bannerSlot, setBannerSlot] = useState<HTMLElement | null>(null);
-  const screens = Grid.useBreakpoint();
+  const screens = useBreakpoint();
   const isMobile = screens.lg === false || (screens.lg === undefined && window.innerWidth < 992);
   const conversationSplit = useConversationSplit();
   const compactMenu = isMobile;
@@ -249,7 +253,7 @@ export function OperatorLayout(props: {
     window.addEventListener('resize', reveal);
     return () => window.removeEventListener('resize', reveal);
   }, [activePageId, isMobile, sidebarHidden]);
-  const sidebarToggle = !isMobile && <Button type="text" icon={<PanelLeft size={18} />}
+  const sidebarToggle = !isMobile && <Button variant="text" icon={<PanelLeft size={18} />}
     aria-label={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'} title={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
     aria-expanded={!sidebarHidden} aria-controls="operator-sidebar" onClick={() => {
       setSidebarHidden(!sidebarHidden);
@@ -309,7 +313,7 @@ export function OperatorLayout(props: {
   };
   const otherDestinations = !machineRead && groups.length ? visiblePages.filter(page => !page.workspace) : [];
   const drawer = isMobile && <Sheet open={mobileNav} onOpenChange={setMobileNav}>
-    <SheetContent side="left" data-ui="drawer" showCloseButton={false} finalFocus={workspaceTrigger} className="operator-mobile-nav">
+    <SheetContent data-ui="drawer" finalFocus={workspaceTrigger} className="operator-mobile-nav">
       <div className="operator-drawer-brand">
         <WaapMark size={28} />
         <div>
@@ -330,7 +334,7 @@ export function OperatorLayout(props: {
     onSelectMember={member => accounts.selectAccount(member.account)}
     onSelectAccount={account => accounts.selectAccount(account)} /> : null;
   const pageScope = !machineRead && activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' &&
-    <Typography.Text type="secondary" className="operator-header-scope">All accounts</Typography.Text>;
+    <BodyText type="secondary" className="operator-header-scope">All accounts</BodyText>;
   const accountMenu = <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)}
     mobileMenu={compactMenu ? {
       open: mainMenuOpen, setOpen: setMainMenuOpen,
@@ -349,9 +353,9 @@ export function OperatorLayout(props: {
   const workspaceName = activePage?.workspace?.label ?? activePage?.title ?? props.manifest.product.name;
   const sectionBar = <MobileSections key={workspaceId} sections={pageDestinations} label={pageMenuLabel} />;
   const phoneHeader = <header ref={headerRef} className="operator-phone-app-bar">
-    <Button ref={workspaceTrigger} type="text" aria-label="Open workspaces" title="Open workspaces" icon={<MenuIcon size={22} />}
+    <Button ref={workspaceTrigger} variant="text" aria-label="Open workspaces" title="Open workspaces" icon={<MenuIcon size={22} />}
       aria-haspopup="dialog" aria-expanded={mobileNav} onClick={() => setMobileNav(true)} />
-    {isDetail && detailBack && <Button type="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={22} />}
+    {isDetail && detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={22} />}
       onClick={() => {
         if (dismissDetail()) return;
         if (origin === detailBack) navigate(-1);
@@ -378,9 +382,7 @@ export function OperatorLayout(props: {
   return <HeaderSlotContext.Provider value={slots}>
     <KeyboardShortcuts canSend onDismiss={dismissDetail} />
     <div className="operator-frame">
-    <WorkspaceShell className={`operator-shell${density ? ` operator-density-${density}` : ''}${sidebarHidden && !isMobile ? ' sidebar-hidden' : ''}`} mobile={isMobile} detail={!isMobile && isDetail}
-      header={null}
-      adwaita={{
+    <WorkspaceShell className={`operator-shell${density ? ` operator-density-${density}` : ''}${sidebarHidden && !isMobile ? ' sidebar-hidden' : ''}`} mobile={isMobile} detail={!isMobile && isDetail} adwaita={{
         sidebar: <div id="operator-sidebar">
           <AdwaitaHeaderBar title={
             <div className="operator-sidebar-brand">
@@ -399,7 +401,7 @@ export function OperatorLayout(props: {
           title={adwaitaTitle}
           start={<>
             {sidebarToggle}
-            {detailBack && <Button type="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={18} />}
+            {detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={18} />}
               onClick={() => origin === detailBack ? navigate(-1) : navigate(detailBack, { replace: true })} />}
             {crewContext}
             <div className="operator-page-actions" ref={setActionsSlot} />

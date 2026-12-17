@@ -1,7 +1,8 @@
 import { ActionIcon } from '../components/ActionIcon';
 import { useEffect, useId, useState } from 'react';
-import { Alert, Button, Collapse, Input, Popconfirm, Select, Skeleton, Space, Switch, Typography } from '@m3/ui';
-import { History, RotateCcw, Settings, Trash2 } from 'lucide-react';
+import { Alert, Button, Collapse, Input, Popconfirm, Select, Skeleton, Space, Switch, BodyText, ButtonGroup } from '#ui';
+import { History, RotateCcw } from "lucide-react";
+import { Settings, Trash2 } from "#ui/icons";
 import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
@@ -99,18 +100,18 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
     description={state && <>{state.bot.label} · {state.scope.name}</>}
     actions={<Space wrap>
       {state?.bot.identityId && <StatusLabel tone={state.mode === 'ACTIVE' ? 'ok' : state.mode === 'REVIEW' ? 'info' : 'neutral'}>{modeLabel}</StatusLabel>}
-      <Button icon={<ActionIcon name="refresh" />} loading={loading && Boolean(state)} disabled={saving || loading}
+      <Button icon={<ActionIcon name="refresh" />} busy={loading && Boolean(state)} disabled={saving || loading}
         onClick={() => setRefresh(value => value + 1)}>Refresh</Button>
     </Space>}>
     {error && <Alert type="error" showIcon message={error} />}
     {loading && !state && <Skeleton active paragraph={{ rows: 3 }} />}
     {state && (!state.bot.identityId ? <Alert type="info" message="Connect this bot to WhatsApp to establish its identity." /> : <>
       {state.voice && <Section title={state.voice.name ?? 'Voice for this bot and unit'}>
-        <Space.Compact className="full-width personality-actions"><Input placeholder="Personality name" aria-label="Personality name" value={voiceName} maxLength={100}
+        <ButtonGroup className="full-width personality-actions"><Input placeholder="Personality name" aria-label="Personality name" value={voiceName} maxLength={100}
           onChange={event => setVoiceName(event.target.value)} />
           {!state.expected && <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('CREATE_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Create voice</Button>}
           {state.expected && <Button disabled={disabled || !voiceName.trim()} onClick={async () => { if (await change('RENAME_VOICE', { name: voiceName.trim() })) setVoiceName(''); }}>Rename voice</Button>}
-        </Space.Compact>
+        </ButtonGroup>
         {state.expected && state.voice.fields.map(field => {
           const current = state.voice!.style && typeof state.voice!.style === 'object' ? state.voice!.style as Record<string, string> : {};
           return <SettingRow key={field.key} label={field.label}><Select className="full-width" aria-label={field.label} disabled={disabled}
@@ -121,7 +122,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
       {state.conversationLearning && <p className="personality-scan">
         {state.conversationLearning.scanned.toLocaleString()} archive records checked · {state.historyGroupIds.length.toLocaleString()} {state.historyGroupIds.length === 1 ? 'group selected' : 'groups selected'}
       </p>}
-      {notice && <Typography.Text role="status">{notice}</Typography.Text>}
+      {notice && <BodyText role="status">{notice}</BodyText>}
       <Collapse ghost className="personality-settings" items={[
         ...(state.semanticHumour ? [{
           key: 'humour', label: 'Humour recognition',
@@ -162,15 +163,15 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
           children: <Space wrap>
             <Popconfirm title={`Start fresh in ${state.scope.name}?`}
               description="Clear learned habits and history imports, then learn again from new eligible activity. Your reply style settings are kept."
-              okText="Start fresh" okButtonProps={{ danger: true }} disabled={disabled}
+              okText="Start fresh" okButtonProps={{ destructive: true }} disabled={disabled}
               onConfirm={() => change('START_FRESH', { confirm: true })}>
               <Button icon={<RotateCcw size={14} />} disabled={disabled}>Start fresh</Button>
             </Popconfirm>
             <Popconfirm title={`Forget learning in ${state.scope.name}?`}
               description="Clear habits and evidence for this bot and unit and turn learning off."
-              okText="Forget learning" okButtonProps={{ danger: true }} disabled={!state.expected || disabled}
+              okText="Forget learning" okButtonProps={{ destructive: true }} disabled={!state.expected || disabled}
               onConfirm={() => change('FORGET', { confirm: true })}>
-              <Button danger icon={<Trash2 size={14} />} disabled={!state.expected || disabled}>Forget learning</Button>
+              <Button destructive icon={<Trash2 size={14} />} disabled={!state.expected || disabled}>Forget learning</Button>
             </Popconfirm>
           </Space>
         }

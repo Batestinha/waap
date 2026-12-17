@@ -1,5 +1,6 @@
 import { useMemo, type ReactElement } from 'react';
-import { ChevronDown, Users } from 'lucide-react';
+import { Users } from "lucide-react";
+import { ChevronDown } from "#ui/icons";
 import { AccountAvatar } from '../components/AccountAvatar';
 import { contextCrews, type ContextCrew, type ContextMember } from '../app/accountSelection';
 import type { WhatsAppAccountGroup } from '../pages/sessions/accountModel';

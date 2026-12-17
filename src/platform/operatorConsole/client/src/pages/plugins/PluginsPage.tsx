@@ -1,3 +1,9 @@
+import {
+  Field, useFeedback, Alert, Button, Card, Switch, Checkbox, DirectoryItem, Drawer, Dropdown, Empty, Form,
+  Input, List, ListDetail, ListSearch, Modal, Select, Space, Tag, WorkspaceCollection, BodyText, Heading,
+  BodyParagraph, TextLink, ListRowContent, ListRow, SearchField,
+} from "#ui";
+
 import { ActionIcon } from '../../components/ActionIcon';
 import { storeExpansion } from '../../../../brand';
 import { authenticationLocale } from '../../api/browser-auth';
@@ -15,8 +21,9 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
-import { Alert, App, Button, Card, Switch, Checkbox, DirectoryItem, Drawer, Dropdown, Empty, Form, Input, List, ListDetail, ListSearch, Modal, Select, SkinLabel, Space, Tag, Typography, WorkspaceCollection } from '@m3/ui';
-import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Download, Package, Plus, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Users } from 'lucide-react';
+
+import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Package, ShieldAlert, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Download, Plus, Settings, Trash2 } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -87,10 +94,10 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           const pluginId = stringValue(plugin.pluginId);
           const settingsPage = readableSettings.get(pluginId);
           return <Card className="plugin-store-card" key={pluginId}>
-            <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{pluginTitle(plugin)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
-            <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
+            <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Heading level={4} style={{margin:0}}>{pluginTitle(plugin)}</Heading><PluginAuthorLine plugin={plugin} /></div></div>
+            <BodyParagraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</BodyParagraph>
             <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
-            {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
+            {plugin.supersededBy ? <BodyParagraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</BodyParagraph> : null}
             <span className="plugin-store-status" data-tone={plugin.compatible === false ? 'error' : plugin.updateAvailable ? 'warning' : plugin.installed ? 'ok' : undefined}>
               {plugin.compatible === false ? 'Not compatible' : plugin.updateAvailable ? `Update to ${stringValue(plugin.latestCompatibleVersion, 'latest')} available`
                 : plugin.installed ? 'Installed' : `Version ${stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}`}</span>
@@ -112,10 +119,10 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       onClick: () => updateQuery({ [sideloadQuery]: '1' }),
     }] : [];
     const filterButton = <Dropdown trigger={['click']} menu={{ items: [...catalogFilters, ...sideloadAction] }}>
-      <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
+      <Button variant="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
     </Dropdown>;
     const directory = <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
-      {!management && <Typography.Text type="secondary">{storeExpansion[typeof document === 'undefined' ? 'en' : authenticationLocale()]}</Typography.Text>}
+      {!management && <BodyText type="secondary">{storeExpansion[typeof document === 'undefined' ? 'en' : authenticationLocale()]}</BodyText>}
       {management && <PageViewSelector label="Plugin directory view" value={view} onChange={key => updateQuery({ view: key })} options={[
         { value: 'installed', label: `Installed (${packages.length})` },
         { value: 'updates', label: `Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
@@ -272,7 +279,7 @@ function PluginInventory({plugins, skipped, search}: {
             { key: 'manage', label: 'Manage ' + name, onClick: () => navigate(path) },
             { key: 'health', label: 'Package health', onClick: () => navigate(path + '&tab=health') },
           ] }}>
-            <Button type="text" icon={<ActionIcon name="overflow" />} tabIndex={-1} data-plugin-row-menu aria-label={'Actions for ' + name} aria-keyshortcuts="Shift+F10" />
+            <Button variant="text" icon={<ActionIcon name="overflow" />} tabIndex={-1} data-plugin-row-menu aria-label={'Actions for ' + name} aria-keyshortcuts="Shift+F10" />
           </Dropdown>
         </div>
         {reasons.get(id) && <div className="inventory-issue">{reasons.get(id)}</div>}
@@ -331,40 +338,40 @@ export function PluginRuntimeActivationPanel(props: {
     <Card title="Plugin runtime activation" extra={<Tag>Revision {summary.desiredRevision}</Tag>}>
       <Space direction="vertical" size="middle" className="full-width">
         <Alert showIcon type={alert.type} message={alert.message} description={alert.description} />
-        <Typography.Text type="secondary">
+        <BodyText type="secondary">
           {summary.reason || 'Plugin inventory changed'}
           {summary.requestedAt ? ` · requested ${formatActivationTime(summary.requestedAt)}` : ''}
           {summary.activateAfter ? ` · eligible ${formatActivationTime(summary.activateAfter)}` : ''}
-        </Typography.Text>
+        </BodyText>
         <List
           dataSource={summary.consumers}
           locale={{ emptyText: 'No runtime consumers have reported.' }}
           renderItem={(consumer) => (
-            <List.Item extra={<StatusTag value={consumer.running ? consumer.state : 'NOT RUNNING'} />}>
-              <List.Item.Meta
+            <ListRow extra={<StatusTag value={consumer.running ? consumer.state : 'NOT RUNNING'} />}>
+              <ListRowContent
                 title={consumer.label}
                 description={(
                   <Space direction="vertical" size={2}>
-                    <Typography.Text type="secondary" copyable={{ text: consumer.consumerKey }}>
+                    <BodyText type="secondary" copyable={{ text: consumer.consumerKey }}>
                       {consumer.consumerKey}
-                    </Typography.Text>
-                    <Typography.Text type="secondary">
+                    </BodyText>
+                    <BodyText type="secondary">
                       Loaded revision {consumer.loadedRevision ?? 'none'} · target revision {consumer.targetRevision}
                       {consumer.pending ? ` · waiting for revision ${summary.desiredRevision}` : ''}
-                    </Typography.Text>
+                    </BodyText>
                     {consumer.running ? null : (
-                      <Typography.Text type="secondary">
+                      <BodyText type="secondary">
                         Not running · last seen {formatActivationTime(consumer.heartbeatAt)}
                         {consumer.loadedRevision !== summary.desiredRevision
                           ? ` · loads revision ${summary.desiredRevision} when it starts`
                           : ''}
-                      </Typography.Text>
+                      </BodyText>
                     )}
-                    {consumer.lastError ? <Typography.Text type="danger">{consumer.lastError}</Typography.Text> : null}
+                    {consumer.lastError ? <BodyText type="danger">{consumer.lastError}</BodyText> : null}
                   </Space>
                 )}
               />
-            </List.Item>
+            </ListRow>
           )}
         />
       </Space>
@@ -378,7 +385,7 @@ function formatActivationTime(value: string): string {
 }
 
 function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () => void }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [addOpen, setAddOpen] = useState(false);
   const registries = asArray(props.data.registries).map(asRecord);
   return (
@@ -398,22 +405,22 @@ function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () =
           }
         }}
       >
-        <Form.Item name="name" label="Name"><Input /></Form.Item>
-        <Form.Item name="url" label="Index URL" rules={[{ required: true }]}><Input /></Form.Item>
-        <Form.Item name="trustLabel" label="Trust label"><Input /></Form.Item>
-        <Button htmlType="submit" icon={<Plus size={15} />}>Add plugin source</Button>
+        <Field name="name" label="Name"><Input /></Field>
+        <Field name="url" label="Index URL" rules={[{ required: true }]}><Input /></Field>
+        <Field name="trustLabel" label="Trust label"><Input /></Field>
+        <Button type="submit" icon={<Plus size={15} />}>Add plugin source</Button>
       </Form>
       </Modal>}
       <WorkspaceCollection>
         {registries.map((registry, index) => <PluginRegistryCard key={stringValue(registry.id, String(index))} registry={registry} onChanged={props.onChanged} />)}
-        {!registries.length ? <Typography.Text type="secondary">No plugin sources configured.</Typography.Text> : null}
+        {!registries.length ? <BodyText type="secondary">No plugin sources configured.</BodyText> : null}
       </WorkspaceCollection>
     </Space>
   );
 }
 
 function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void }): ReactElement {
-  const { message, modal } = App.useApp();
+  const { message, modal } = useFeedback();
   const id = stringValue(props.registry.id);
   const mutable = props.registry.mutable !== false;
   const sourceName = !mutable && id === 'official' ? 'WAAPS' : stringValue(props.registry.name);
@@ -450,7 +457,7 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
   const remove = () => modal.confirm({
     title: 'Delete plugin source',
     content: `Delete ${name || url || id}?`,
-    okButtonProps: { danger: true },
+    okButtonProps: { destructive: true },
     onOk: async () => {
       await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, { method: 'DELETE' });
       props.onChanged();
@@ -462,13 +469,13 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
     ...(mutable ? [{ key: 'delete-source', label: 'Delete source…', danger: true, icon: <Trash2 size={16} />, onClick: remove }] : []),
   ]} details={<>
       <Form layout="vertical" className="compact-form-grid">
-        <Form.Item label="Name"><Input disabled={!mutable} value={name} onChange={(event) => setName(event.target.value)} onBlur={() => void patch({ name: name.trim() || null })} /></Form.Item>
-        <Form.Item label="URL"><Input disabled={!mutable} value={url} onChange={(event) => setUrl(event.target.value)} onBlur={() => url.trim() ? void patch({ url: url.trim() }) : undefined} /></Form.Item>
-        <Form.Item label="Trust label"><Input disabled={!mutable} value={trustLabel} onChange={(event) => setTrustLabel(event.target.value)} onBlur={() => void patch({ trustLabel: trustLabel.trim() || null })} /></Form.Item>
+        <Field label="Name"><Input disabled={!mutable} value={name} onChange={(event) => setName(event.target.value)} onBlur={() => void patch({ name: name.trim() || null })} /></Field>
+        <Field label="URL"><Input disabled={!mutable} value={url} onChange={(event) => setUrl(event.target.value)} onBlur={() => url.trim() ? void patch({ url: url.trim() }) : undefined} /></Field>
+        <Field label="Trust label"><Input disabled={!mutable} value={trustLabel} onChange={(event) => setTrustLabel(event.target.value)} onBlur={() => void patch({ trustLabel: trustLabel.trim() || null })} /></Field>
         <Switch aria-label={`Enable source ${name || id}`} disabled={!mutable} checked={enabled} onChange={next => { setEnabled(next); void patch({ enabled: next }); }} />
         <span>{enabled ? 'Enabled' : 'Disabled'}</span>
       </Form>
-      {props.registry.lastError ? <Typography.Text type="danger">{stringValue(props.registry.lastError)}</Typography.Text> : null}
+      {props.registry.lastError ? <BodyText type="danger">{stringValue(props.registry.lastError)}</BodyText> : null}
   </>}>
     <EntityRow title={title} subtitle={url || (enabled ? 'Enabled' : 'Disabled')}
       trailing={<StatusTag value={props.registry.ok ? 'OK' : props.registry.lastStatus ?? 'not checked'} />} />
@@ -479,10 +486,10 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
 function PluginAuthorLine(props: { plugin: Record<string, unknown>; linked?: boolean; bare?: boolean }): ReactElement {
   const author = asRecord(props.plugin.author);
   const name = stringValue(author.name);
-  if (!name) return <Typography.Text type="warning">Author not declared</Typography.Text>;
+  if (!name) return <BodyText type="warning">Author not declared</BodyText>;
   const url = stringValue(author.url);
-  const shown = props.linked && url.startsWith('https://') ? <Typography.Link href={url} target="_blank" rel="noopener noreferrer">{name}</Typography.Link> : name;
-  return props.bare ? <Typography.Text>{shown}</Typography.Text> : <Typography.Text type="secondary">by {shown}</Typography.Text>;
+  const shown = props.linked && url.startsWith('https://') ? <TextLink href={url} target="_blank" rel="noopener noreferrer">{name}</TextLink> : name;
+  return props.bare ? <BodyText>{shown}</BodyText> : <BodyText type="secondary">by {shown}</BodyText>;
 }
 
 function PluginDetailPage(props: {
@@ -497,10 +504,10 @@ function PluginDetailPage(props: {
   const title = stringValue(storePlugin.name ?? props.pluginId, 'Plugin');
   return (
     <section className="plugin-detail-page">
-      <div className="plugin-store-identity"><PluginIcon plugin={storePlugin} /><div><Typography.Title level={2} style={{marginBottom:0}}>{title}</Typography.Title><PluginAuthorLine plugin={storePlugin} linked /><Typography.Paragraph>{stringValue(storePlugin.description)}</Typography.Paragraph></div></div>
+      <div className="plugin-store-identity"><PluginIcon plugin={storePlugin} /><div><Heading level={2} style={{marginBottom:0}}>{title}</Heading><PluginAuthorLine plugin={storePlugin} linked /><BodyParagraph>{stringValue(storePlugin.description)}</BodyParagraph></div></div>
       {props.management && <Space wrap>{props.workspacePages.filter(page => page.renderer !== 'pluginSettings' && page.renderer !== 'pluginTool' &&
           (page.renderer !== 'pluginExtension' || page.rendererOptions?.installationExtension === true)).map(page => <Link key={page.id} to={page.rendererOptions?.installationExtension === true ? page.path : `${page.path}?${new URLSearchParams({runtimeBindingId:props.runtimeBindingId})}`}><Button>{page.title}</Button></Link>)}</Space>}
-      <Space wrap>{['homepageUrl','docsUrl','changelogUrl','supportUrl'].filter(key => storePlugin[key]).map(key => <Typography.Link key={key} href={stringValue(storePlugin[key])} target="_blank" rel="noopener noreferrer">{({homepageUrl:'Website',docsUrl:'Documentation',changelogUrl:'Changelog',supportUrl:'Support'} as Record<string,string>)[key]}</Typography.Link>)}</Space>
+      <Space wrap>{['homepageUrl','docsUrl','changelogUrl','supportUrl'].filter(key => storePlugin[key]).map(key => <TextLink key={key} href={stringValue(storePlugin[key])} target="_blank" rel="noopener noreferrer">{({homepageUrl:'Website',docsUrl:'Documentation',changelogUrl:'Changelog',supportUrl:'Support'} as Record<string,string>)[key]}</TextLink>)}</Space>
       <div className="plugin-store-screenshots">{asArray(storePlugin.screenshots).map(url => <img key={String(url)} src={String(url)} alt={`${title} preview`} referrerPolicy="no-referrer" />)}</div>
       <AsyncBoundary state={detail}>
         {(data) => {
@@ -514,7 +521,7 @@ function PluginDetailPage(props: {
           const profiles = asArray(data.enabledProfiles).map(asRecord);
           return <>
             <section className="plugin-about">
-              <h3 className="plugin-about-title"><SkinLabel>Used by</SkinLabel></h3>
+              <h3 className="plugin-about-title"><>Used by</></h3>
               {settings && <Link to={withQueryParams(settings.path, {
                 runtimeBindingId: props.runtimeBindingId, scopeId: params.get('scopeId'), returnTo
               })}>Configure in Bots</Link>}
@@ -523,9 +530,9 @@ function PluginDetailPage(props: {
                 renderItem={profile => {
                   const label = [stringValue(profile.name, 'Bot Profile'), stringValue(profile.botName)].filter(Boolean).join(' · ');
                   const runtimeBindingId = stringValue(profile.runtimeBindingId) || props.runtimeBindingId;
-                  return <List.Item>{settings && runtimeBindingId && profile.kind !== 'GLOBAL'
+                  return <ListRow>{settings && runtimeBindingId && profile.kind !== 'GLOBAL'
                     ? <Link to={withQueryParams(settings.path, { runtimeBindingId, scopeId: stringValue(profile.id), returnTo })}>{label}</Link>
-                    : label}</List.Item>;
+                    : label}</ListRow>;
                 }} />
             </section>
             {packagePanel}
@@ -537,7 +544,7 @@ function PluginDetailPage(props: {
 }
 
 function PluginPackagePanel(props: { management: boolean; names: Map<string, string>; plugin: JsonRecord; detail: JsonRecord; onChanged: () => void; openDetails?: boolean }): ReactElement {
-  const { message, modal } = App.useApp();
+  const { message, modal } = useFeedback();
   const pluginId = stringValue(props.plugin.pluginId);
   const [trustLevel, setTrustLevel] = useState(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE'));
   const [forceRemove, setForceRemove] = useState(false);
@@ -576,7 +583,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
     content: props.plugin.removalPending === true
       ? `Check whether ${pluginId} has drained and finalize its removal?`
       : `Remove ${pluginId}${forceRemove ? ' and disable it and its dependents in affected Bot Profiles' : ''}?`,
-    okButtonProps: { danger: true },
+    okButtonProps: { destructive: true },
     onOk: () => run('/api/v1/plugins/remove', {
       pluginId,
       force: forceRemove,
@@ -587,7 +594,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
     title: `Abandon ${consumers.length} runtime drain acknowledgement${consumers.length === 1 ? '' : 's'}?`,
     content: 'This audited recovery action is only safe after verifying that every exact process listed is no longer able to write plugin data.',
     okText: 'Abandon drain proof',
-    okButtonProps: { danger: true },
+    okButtonProps: { destructive: true },
     onOk: () => run('/api/v1/plugins/removal/abandon-batch', {
       pluginId,
       consumers: consumers.map((consumer) => ({
@@ -632,12 +639,12 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
         />
       </section>
       {commands.length ? <section className="plugin-about">
-        <h3 className="plugin-about-title"><SkinLabel>What it adds</SkinLabel></h3>
+        <h3 className="plugin-about-title"><>What it adds</></h3>
         <p className="plugin-about-text">{commands.length === 1 ? 'One command: ' : `${commands.length} commands: `}{commands.map((command, index) =>
           <span key={command}>{index ? ', ' : ''}<code>{command}</code></span>)}.</p>
       </section> : null}
       <section className="plugin-about">
-        <h3 className="plugin-about-title"><SkinLabel>What it may do</SkinLabel></h3>
+        <h3 className="plugin-about-title"><>What it may do</></h3>
         <p className="plugin-about-text">
           {trust ? <>Trust level <strong>{trustLabels[trust] ?? trust.toLowerCase()}</strong>. </> : null}
           {permissions.length ? <>It asks for {permissions.join(', ')}. </> : 'It asks for no special permissions. '}
@@ -645,7 +652,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
         </p>
       </section>
       <section className="plugin-about">
-        <h3 className="plugin-about-title"><SkinLabel>Works with</SkinLabel></h3>
+        <h3 className="plugin-about-title"><>Works with</></h3>
         {Array.isArray(props.detail.updateDependencyStatus)
           ? <>
               <p className="plugin-about-text">Now (version {stringValue(props.plugin.installedVersion)}):</p>
@@ -663,12 +670,12 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
           <div className="plugin-more-row plugin-more-remove">
             <Checkbox checked={forceRemove} onChange={(event) => setForceRemove(event.target.checked)}>Also disable this plugin and its dependents in Bot Profiles</Checkbox>
             <Checkbox checked={purgeData} onChange={(event) => setPurgeData(event.target.checked)}>Purge data</Checkbox>
-            <Button danger icon={<Trash2 size={15} />} onClick={remove}>Remove</Button>
+            <Button destructive icon={<Trash2 size={15} />} onClick={remove}>Remove</Button>
           </div>
         </div>
       </Modal> : null}
       <details className="plugin-more" open={props.openDetails || undefined}>
-        <summary><SkinLabel>Technical details</SkinLabel></summary>
+        <summary><>Technical details</></summary>
         <dl className="plugin-facts">
           <div><dt>Plugin ID</dt><dd><code>{pluginId}</code></dd></div>
           <div><dt>Author</dt><dd><PluginAuthorLine plugin={props.plugin} linked bare /></dd></div>
@@ -683,7 +690,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
         {props.plugin.installed ? <><ResourceList rows={skipped} /><ResourceList rows={asArray(props.detail.databases)} /></> : null}
       </details>
       {props.management && props.plugin.removalPending === true ? (
-        <section className="plugin-about plugin-removal"><h3 className="plugin-about-title"><SkinLabel>Removal is waiting</SkinLabel> · {pendingConsumers.length} pending</h3>
+        <section className="plugin-about plugin-removal"><h3 className="plugin-about-title"><>Removal is waiting</> · {pendingConsumers.length} pending</h3>
           <Space direction="vertical" size="middle" className="full-width">
             <Alert
               showIcon
@@ -697,14 +704,14 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
             />
             {pendingConsumers.length > 0 ? (
               <>
-                <Input.Search
+                <SearchField
                   allowClear
                   placeholder="Search consumer or process ID"
                   value={removalSearch}
                   onChange={(event) => setRemovalSearch(event.target.value)}
                 />
                 <Button
-                  danger
+                  destructive
                   icon={<ShieldAlert size={15} />}
                   disabled={visiblePendingConsumers.length === 0}
                   onClick={() => abandon(visiblePendingConsumers)}
@@ -716,11 +723,11 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
                   pagination={visiblePendingConsumers.length > 10 ? { pageSize: 10, showSizeChanger: false } : false}
                   locale={{ emptyText: 'No pending runtime drain proofs match this search.' }}
                   renderItem={(consumer) => (
-                    <List.Item
+                    <ListRow
                       actions={[
                         <Button
                           key="abandon"
-                          danger
+                          destructive
                           size="small"
                           icon={<ShieldAlert size={14} />}
                           onClick={() => abandon([consumer])}
@@ -729,23 +736,23 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
                         </Button>
                       ]}
                     >
-                      <List.Item.Meta
+                      <ListRowContent
                         title={stringValue(consumer.consumerKey, 'Unknown runtime consumer')}
                         description={(
                           <Space direction="vertical" size={2}>
-                            <Typography.Text copyable={{ text: stringValue(consumer.expectedProcessInstanceId) }}>
+                            <BodyText copyable={{ text: stringValue(consumer.expectedProcessInstanceId) }}>
                               Expected process {stringValue(consumer.expectedProcessInstanceId)}
-                            </Typography.Text>
+                            </BodyText>
                             {consumer.observedProcessInstanceId ? (
-                              <Typography.Text type="secondary">
+                              <BodyText type="secondary">
                                 Current process {stringValue(consumer.observedProcessInstanceId)} · {stringValue(consumer.observedState, 'unknown state')}
-                              </Typography.Text>
+                              </BodyText>
                             ) : null}
-                            <Typography.Text type="secondary">{stringValue(consumer.detail)}</Typography.Text>
+                            <BodyText type="secondary">{stringValue(consumer.detail)}</BodyText>
                           </Space>
                         )}
                       />
-                    </List.Item>
+                    </ListRow>
                   )}
                 />
               </>

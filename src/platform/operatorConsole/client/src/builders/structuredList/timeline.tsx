@@ -1,6 +1,11 @@
+import {
+  useFeedback, Alert, Badge, Button, Checkbox, Modal, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag,
+  BodyText, Heading,
+} from "#ui";
 import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { Alert, App, Badge, Button, Checkbox, Modal, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Typography } from '@m3/ui';
-import { ArrowDown, ArrowUp, Clock, Copy, CornerDownRight, GitBranch, ListChecks, Lock, Plus, SkipForward, Trash2, X } from 'lucide-react';
+
+import { ArrowDown, ArrowUp, Clock, CornerDownRight, GitBranch, ListChecks, Lock, SkipForward } from "lucide-react";
+import { Copy, Plus, Trash2, X } from "#ui/icons";
 import { describeTemplatePredicate, evaluateTemplatePredicate, parseTemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import { useInRouterContext } from 'react-router-dom';
 import {
@@ -446,8 +451,8 @@ export function removeRowsPlan(layout: StructuredListLayout, stage: StructuredSt
 function MoveArrows(props: { label: string; up: (() => void) | undefined; down: (() => void) | undefined }): ReactElement {
   const stop = (event: { stopPropagation(): void }) => event.stopPropagation();
   return <span className="structured-move" onClick={stop} onKeyDown={stop}>
-    <Button size="small" type="text" aria-label={`Move ${props.label} up`} title="Move up" icon={<ArrowUp size={16} />} disabled={!props.up} onClick={props.up} />
-    <Button size="small" type="text" aria-label={`Move ${props.label} down`} title="Move down" icon={<ArrowDown size={16} />} disabled={!props.down} onClick={props.down} />
+    <Button size="small" variant="text" aria-label={`Move ${props.label} up`} title="Move up" icon={<ArrowUp size={16} />} disabled={!props.up} onClick={props.up} />
+    <Button size="small" variant="text" aria-label={`Move ${props.label} down`} title="Move down" icon={<ArrowDown size={16} />} disabled={!props.down} onClick={props.down} />
   </span>;
 }
 
@@ -550,7 +555,7 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
     textPath: [props.configPath, props.itemIndex], parentIds: [String(structuredGet(props.item, props.layout.item.idPath) ?? '')],
     savedItem: props.savedItem, onBeforeApply: props.onBeforeApply };
   const preview = previewEndpoint ? <ConversationPreview
-    key={JSON.stringify([props.itemIndex, structuredGet(props.item, props.layout.item.idPath), previewEndpoint, activePage?.id])}
+    key={JSON.stringify([previewEndpoint, activePage?.id])}
     endpoint={previewEndpoint} mode={activePage!.id} item={props.item} active={showPreview}
     onSelect={target => {
       if (narrow) {
@@ -565,20 +570,20 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
         items={pages.map(page => ({ key: page.id, label: page.title }))} /> : null}
       {settings.length || formStages.length ? <section className="structured-settings" aria-label="Settings">
         {settings.map((section, index) => <div key={`${activePage?.id ?? 'settings'}-${index}`} className="structured-settings-section">
-          <Typography.Title level={5}>{section.title}</Typography.Title>
-          {section.help ? <Typography.Text type="secondary">{section.help}</Typography.Text> : null}
+          <Heading level={5}>{section.title}</Heading>
+          {section.help ? <BodyText type="secondary">{section.help}</BodyText> : null}
           <FieldGroup {...fieldProps} fields={section.fields} />
           {props.panel(section.panel)}
         </div>)}
         {formStages.map(stage => <div key={stage.id} className="structured-settings-section">
-          <Typography.Title level={5}>{stage.title}</Typography.Title>
-          {stage.help ? <Typography.Text type="secondary">{stage.help}</Typography.Text> : null}
+          <Heading level={5}>{stage.title}</Heading>
+          {stage.help ? <BodyText type="secondary">{stage.help}</BodyText> : null}
           <FieldGroup {...fieldProps} fields={stage.fields} />
           {props.panel(stage.panel)}
         </div>)}
       </section> : null}
       {activePage?.presentation === 'form' ? null : <>
-      {!showPreview ? <SampleEventBar key={JSON.stringify([props.itemIndex, structuredGet(props.item, props.layout.item.idPath)])}
+      {!showPreview ? <SampleEventBar
         variables={sampleVariables} questions={() => sampleQuestions(stages, props.item, sampleVariables, props.sample)} sample={props.sample} onChange={props.onSample}
         refreshing={props.refreshingSample} pendingSample={props.pendingSample} /> : null}
       <div className={`structured-timeline-split${narrow ? ' is-narrow' : ''}`}>
@@ -591,8 +596,8 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
           <div hidden={showPreview && !narrow}>
           {timelines.map((timeline) => <section key={timeline.id} className="structured-timeline-group" aria-label={timeline.title || undefined}>
             {timeline.title ? <header className="structured-timeline-group-head">
-              <Typography.Title level={5}>{timeline.title}</Typography.Title>
-              {timeline.help ? <Typography.Text type="secondary">{timeline.help}</Typography.Text> : null}
+              <Heading level={5}>{timeline.title}</Heading>
+              {timeline.help ? <BodyText type="secondary">{timeline.help}</BodyText> : null}
             </header> : null}
             <ol className="structured-timeline-list">
               {timeline.stages.filter((stage) => stageVisible(stage, props.item) && !placed.has(stage.id)).map((stage) => <li key={stage.id} className="structured-timeline-entry">
@@ -684,7 +689,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     props.onSelect({ stage: stage.id, step: duplicated.rowIndex });
   };
   // 12-11 (USER): several rows chosen at once, by id; moved, copied, put in a path or deleted together.
-  const { modal } = App.useApp();
+  const { modal } = useFeedback();
   const [folded, setFolded] = useState(new Set<string>());
   const [choosing, setChoosing] = useState(false);
   const [chosenIds, setChosenIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -710,8 +715,8 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     if (plan.blocked.length) {
       modal.info({ title: `Some ${list!.noun.toLowerCase()}s are used elsewhere`, okText: 'OK',
         content: <Space direction="vertical" size={8}>
-          <Typography.Text>{`Delete these one at a time, to choose what happens where they are used:`}</Typography.Text>
-          {plan.blocked.map((entry) => <div key={entry.row}><Typography.Text strong>{entry.row}</Typography.Text>
+          <BodyText>{`Delete these one at a time, to choose what happens where they are used:`}</BodyText>
+          {plan.blocked.map((entry, index) => <div key={index}><BodyText strong>{entry.row}</BodyText>
             <ul className="structured-selection-uses">{entry.uses.map((use) => <li key={use}>{use}</li>)}</ul></div>)}
         </Space> });
       return;
@@ -803,11 +808,11 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
                 {list.orderable ? <MoveArrows label={label}
                   up={arrow(position, -1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))}
                   down={arrow(position, 1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))} /> : null}
-                {branching ? <Button size="small" type="text" icon={<GitBranch size={16} />} aria-label={`Start a branch at ${label}`} title="Start a branch here"
+                {branching ? <Button size="small" variant="text" icon={<GitBranch size={16} />} aria-label={`Start a branch at ${label}`} title="Start a branch here"
                   onClick={() => { const started = startBranchAt(stage, props.item, state.index); if (started) { props.onChange(started.item); props.onSelect({ stage: stage.id, branch: started.branchId }); } }} /> : null}
-                <Button size="small" type="text" icon={<Copy size={16} />} aria-label={`Copy ${label}`} title="Copy"
+                <Button size="small" variant="text" icon={<Copy size={16} />} aria-label={`Copy ${label}`} title="Copy"
                   onClick={() => copy(position)} />
-                <Button size="small" type="text" danger icon={<Trash2 size={16} />} aria-label={`Delete ${label}`} title="Delete"
+                <Button size="small" variant="text" destructive icon={<Trash2 size={16} />} aria-label={`Delete ${label}`} title="Delete"
                   disabled={rows.length <= (list.minItems ?? 0)}
                   onClick={() => props.removeRow({ listPath: listPath.split('.'), listName: listPath, index: state.index, row, item: list, parentRow: props.item })} />
               </span>}
@@ -819,7 +824,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             {state.skipped ? <div className="structured-branch is-skipped"><SkipForward size={14} /><span>Skipped for this sample event</span></div> : null}
             <PreviewBlocks blocks={stage.steps!.preview} source={previewSource(row, rowBase, props.displayCapabilities ?? props.capabilities, props.variables, props.sample, token, variableSets)} />
             {/* 12-10 (USER): the answer's variable, as a built-in step shows what it gives. */}
-            {token ? <div className="structured-provides"><Typography.Text type="secondary">Gives</Typography.Text>
+            {token ? <div className="structured-provides"><BodyText type="secondary">Gives</BodyText>
               <Tag className="structured-variable-chip" title={`Later conditions and texts use the answer as {${token}}`}><small>{`{${token}}`}</small></Tag></div> : null}
           </div>
           {props.narrowEditor && selected && !(list.fieldGroups?.length && props.openRow) ? <div className="structured-timeline-inline-editor">{props.narrowEditor}</div> : null}
@@ -901,13 +906,13 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
       </div>
       : <button type="button" className="structured-stage-header" onClick={select} aria-pressed={props.active && props.selection.step === undefined}>{head}</button>}
     {/* A built-in step cannot be selected: its help is all it says, so it always shows. */}
-    {stage.help && (props.active || fixed) ? <Typography.Text type="secondary" className="structured-stage-help">{stage.help}</Typography.Text> : null}
+    {stage.help && (props.active || fixed) ? <BodyText type="secondary" className="structured-stage-help">{stage.help}</BodyText> : null}
     {placedState?.condition ? <div className="structured-branch is-built-in" title="A rule of the plugin's own"><Lock size={14} />
       <span>{placedState.invalid ? 'Only when … (the plugin\'s rule cannot be read)' : `Only when ${props.describeCondition(placedState.condition) ?? placedState.description ?? placedState.condition}`}</span></div> : null}
     {placedState?.skipped ? <div className="structured-branch is-skipped"><SkipForward size={14} /><span>Skipped for this sample event</span></div> : null}
     <div className="structured-stage-body" onClick={select}><PreviewBlocks blocks={stage.preview} source={stageSource} /></div>
     {/* Core API 0.3.80: what this step gives later texts (a built-in step's answer), by label with its {name}. */}
-    {stage.provides?.length ? <div className="structured-provides"><Typography.Text type="secondary">Gives</Typography.Text>
+    {stage.provides?.length ? <div className="structured-provides"><BodyText type="secondary">Gives</BodyText>
       {stage.provides.map((name) => {
         const variable = props.variables.find((candidate) => candidate.token === name);
         return <Tag key={name} className="structured-variable-chip" title={variable ? `${variable.label}: {${name}}` : `{${name}}`}>
@@ -915,7 +920,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
       })}</div> : null}
     {stage.steps && list ? <ol className="structured-steps">
       {rows.length > 1 && !choosing ? <li className="structured-step-entry structured-selection-start">
-        <Button size="small" type="text" icon={<ListChecks size={14} />} onClick={() => { setChoosing(true); props.onSelect({ stage: stage.id }); }}>
+        <Button size="small" variant="text" icon={<ListChecks size={14} />} onClick={() => { setChoosing(true); props.onSelect({ stage: stage.id }); }}>
           {`Select several ${list.noun.toLowerCase()}s`}</Button></li> : null}
       {tree?.issues.length ? <li className="structured-step-entry"><Alert type="warning" showIcon message="The branches need attention" description={tree.issues.join(' ')} /></li> : null}
       {tree ? renderNodes(tree.nodes, undefined) : sequence.entries.map((entry, position) => renderEntry(entry, position, undefined))}
@@ -923,7 +928,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
         : stage.steps!.insertable && slots.last === sequence.entries.length
           ? <li className="structured-step-entry"><InsertHere onClick={() => insert(sequence.entries.length)} noun={list.noun} /></li> : null}
       {choosing ? <li className="structured-selection-bar" role="toolbar" aria-label={`Selected ${list.noun.toLowerCase()}s`}>
-        <Typography.Text strong className="structured-selection-count" aria-live="polite">{chosen.size ? `${chosen.size} selected` : `Tap ${list.noun.toLowerCase()}s to select them`}</Typography.Text>
+        <BodyText strong className="structured-selection-count" aria-live="polite">{chosen.size ? `${chosen.size} selected` : `Tap ${list.noun.toLowerCase()}s to select them`}</BodyText>
         <span className="structured-selection-actions">
           {list.orderable ? <>
             <Button size="small" icon={<ArrowUp size={16} />} aria-label="Move the selected up" title="Move up" disabled={!chosenUp} onClick={() => chosenUp && props.onChange(chosenUp)} />
@@ -950,11 +955,11 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             }}>Wrap in If</Button> : null}
           <Button size="small" icon={<Copy size={16} />} disabled={!chosen.size}
             onClick={() => { const copied = copyRows(stage, props.item, chosen, reservedTokens(), props.savedItem); if (copied) { props.onChange(copied.item); setChosenIds(new Set(copied.ids)); } }}>Copy</Button>
-          <Popconfirm title={`Delete ${chosen.size} ${chosen.size === 1 ? list.noun.toLowerCase() : `${list.noun.toLowerCase()}s`}?`} okText="Delete" okButtonProps={{ danger: true }}
+          <Popconfirm title={`Delete ${chosen.size} ${chosen.size === 1 ? list.noun.toLowerCase() : `${list.noun.toLowerCase()}s`}?`} okText="Delete" okButtonProps={{ destructive: true }}
             disabled={!chosen.size || rows.length - chosen.size < (list.minItems ?? 0)} onConfirm={deleteChosen}>
-            <Button size="small" danger icon={<Trash2 size={16} />} disabled={!chosen.size || rows.length - chosen.size < (list.minItems ?? 0)}>Delete</Button>
+            <Button size="small" destructive icon={<Trash2 size={16} />} disabled={!chosen.size || rows.length - chosen.size < (list.minItems ?? 0)}>Delete</Button>
           </Popconfirm>
-          <Button size="small" type="text" icon={<X size={16} />} onClick={stopChoosing}>Done</Button>
+          <Button size="small" variant="text" icon={<X size={16} />} onClick={stopChoosing}>Done</Button>
         </span>
       </li> : null}
     </ol> : null}
@@ -970,7 +975,7 @@ export function describeArmValues(values: readonly (string | number | boolean)[]
 }
 
 function InsertHere(props: { onClick(): void; noun: string; last?: boolean; label?: string | undefined }): ReactElement {
-  return <Button className={`structured-insert${props.last ? ' is-last' : ''}`} size="small" type={props.last ? 'dashed' : 'text'} icon={<Plus size={14} />}
+  return <Button className={`structured-insert${props.last ? ' is-last' : ''}`} size="small" variant={props.last ? 'dashed' : 'text'} icon={<Plus size={14} />}
     onClick={(event) => { event.stopPropagation(); props.onClick(); }}>{props.label ?? (props.last ? `Add ${props.noun.toLowerCase()}` : `Add ${props.noun.toLowerCase()} here`)}</Button>;
 }
 
@@ -1006,10 +1011,10 @@ function RowInspector(props: { list: StructuredItem; row: Item; index: number; p
   return <section className="structured-row-inspector" aria-label={`${props.list.noun} editor`}>
     <header className="structured-inspector-head">
       <div>
-        <div className="structured-question-kicker"><Typography.Text type="secondary">{props.list.noun} {props.index + 1}</Typography.Text>
+        <div className="structured-question-kicker"><BodyText type="secondary">{props.list.noun} {props.index + 1}</BodyText>
           <span role="status">{editor?.loadingFields ? 'Loading choices…' : ''}</span></div>
-        <Typography.Title level={5}>{props.label}</Typography.Title>
-        {variable && (variableGroup || props.children) ? <Button type="link" size="small" className="structured-inspector-token"
+        <Heading level={5}>{props.label}</Heading>
+        {variable && (variableGroup || props.children) ? <Button variant="link" size="small" className="structured-inspector-token"
           aria-label={`Edit answer variable ${variable}`} onClick={() => {
             if (variableGroup) setSelected(variableGroup.key);
             if (variablePath) editor?.revealField?.(capabilityKey([...props.path, ...variablePath.split('.')]));
@@ -1017,7 +1022,7 @@ function RowInspector(props: { list: StructuredItem; row: Item; index: number; p
       </div>
       {props.remove}
     </header>
-    {editor?.retryFields ? <div role="status">Fields and choices could not be loaded. <Button type="link" onClick={editor.retryFields}>Retry</Button></div> : null}
+    {editor?.retryFields ? <div role="status">Fields and choices could not be loaded. <Button variant="link" onClick={editor.retryFields}>Retry</Button></div> : null}
     {props.children ?? <Tabs {...(active ? { activeKey: active } : {})} onChange={setSelected} size="small" className="structured-inspector-tabs"
       items={groups.map(group => ({ key: group.key, label: group.label, children:
         <div className="structured-inspector-fields">
@@ -1092,7 +1097,7 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
         setRows(rows.map((candidate, index) => index === step ? followed : candidate));
       } };
     const rowFields = (fields: StructuredField[]) => <FieldGroup {...rowProps} fields={fields} />;
-    const remove = <Button size="small" danger icon={<Trash2 size={14} />} aria-label={`Remove ${list.noun.toLowerCase()}`}
+    const remove = <Button size="small" destructive icon={<Trash2 size={14} />} aria-label={`Remove ${list.noun.toLowerCase()}`}
       disabled={rows.length <= (list.minItems ?? 0)}
       onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>;
     const condition = list.fields.find(field => field.kind === 'condition');
@@ -1113,7 +1118,7 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
     </RowInspector>;
     return <Space direction="vertical" size="middle" className="full-width">
       <div className="structured-editor-head">
-        <Typography.Title level={5}>{list.noun} {step + 1}: {label}</Typography.Title>{remove}
+        <Heading level={5}>{list.noun} {step + 1}: {label}</Heading>{remove}
       </div>
       {variableField ? <div className="structured-row-variable">{rowFields([{ ...variableField, advanced: false, label: 'Answer variable' }])}</div> : null}
       {roles}
@@ -1124,13 +1129,13 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
   const fields: StructuredField[] = stage.fields.filter((field) => !field.rowRole?.flagPath && field !== enabledField && !(stage.steps && field.path === stage.steps.list));
   return <Space direction="vertical" size="middle" className="full-width">
     <div className="structured-editor-head">
-      <Typography.Title level={5}>{stage.title}</Typography.Title>
+      <Heading level={5}>{stage.title}</Heading>
       {stage.enabledPath ? <Space><Switch aria-label={enabledField?.label ?? `${stage.title} on`} checked={structuredGet(props.item, stage.enabledPath) === true}
         onChange={(next) => props.onChange(structuredSet(props.item, stage.enabledPath!, next))} />
-        <Typography.Text>{enabledField?.label ?? 'On'}</Typography.Text></Space> : null}
+        <BodyText>{enabledField?.label ?? 'On'}</BodyText></Space> : null}
     </div>
-    {stage.help ? <Typography.Text type="secondary">{stage.help}</Typography.Text> : null}
-    {list ? <Typography.Text type="secondary">Select a step in the timeline to edit it, or add one where it belongs.</Typography.Text> : null}
+    {stage.help ? <BodyText type="secondary">{stage.help}</BodyText> : null}
+    {list ? <BodyText type="secondary">Select a step in the timeline to edit it, or add one where it belongs.</BodyText> : null}
     <FieldGroup {...fieldProps} fields={fields} />
     {props.panel(stage.panel)}
   </Space>;

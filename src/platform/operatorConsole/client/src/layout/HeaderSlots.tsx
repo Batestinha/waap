@@ -2,7 +2,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 
-/** Shell destinations for page controls. Actions follow the skin's regular action placement. */
+/** Shell destinations for page controls. Actions follow the header action layout. */
 export interface HeaderSlotElements {
   actions: HTMLElement | null;
   menuActions: HTMLElement | null;

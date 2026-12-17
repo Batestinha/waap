@@ -1,6 +1,6 @@
 import { ActionIcon } from './ActionIcon';
-import { Button, Dropdown, PageActionToolbar, type MenuItem, type PageActionSpec } from '@m3/ui';
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from './MaterialPrimitives';
+import { Button, Dropdown, PageActionToolbar, type MenuItem, type PageActionSpec } from '#ui';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '#ui';
 import { useContext } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,10 +16,10 @@ export function PageActions({ primary, secondary, menu, extra }: {
   const menuSlot = useHeaderSlot('menuActions');
   const dismissMenu = useDismissHeaderMenu();
   const { openOptions } = useContext(HeaderSlotContext);
-  const mainAction = primary && <Button type="primary" data-primary-action icon={primary.icon} aria-label={primary.label}
-    title={primary.label} onClick={primary.run} disabled={primary.disabled} danger={primary.danger} />;
+  const mainAction = primary && <Button variant="primary" data-primary-action icon={primary.icon} aria-label={primary.label}
+    title={primary.label} onClick={primary.run} disabled={primary.disabled} destructive={primary.danger} />;
   if (!toolbar) return <div className="m-section-actions">
-    {primary && <Button type="primary" icon={primary.icon} onClick={primary.run} disabled={primary.disabled} danger={primary.danger}>{primary.label}</Button>}
+    {primary && <Button variant="primary" icon={primary.icon} onClick={primary.run} disabled={primary.disabled} destructive={primary.danger}>{primary.label}</Button>}
     <PageActionToolbar secondary={secondary} menu={menu} />
     {extra}
   </div>;
@@ -37,7 +37,7 @@ export function PageActions({ primary, secondary, menu, extra }: {
     </>, toolbar)}
     {createPortal(<>
       {menu?.length ? <Dropdown trigger={['click']} menu={{ items: [...menu], onClick: dismissMenu }}>
-        <Button type="text" icon={<ActionIcon name="overflow" />}>More page actions</Button>
+        <Button variant="text" icon={<ActionIcon name="overflow" />}>More page actions</Button>
       </Dropdown> : null}
       {extra}
     </>, menuSlot)}

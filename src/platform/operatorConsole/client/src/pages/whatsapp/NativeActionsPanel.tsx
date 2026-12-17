@@ -1,6 +1,7 @@
+import { useFeedback, Alert, Button, Collapse, Dropdown, Input, Modal, Select, Space, BodyText, BodyParagraph } from "#ui";
 import { PluginAttribution } from '../../components/PluginContribution';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Collapse, Dropdown, Input, Modal, Select, Space, Typography } from '@m3/ui';
+
 import { api, errorMessage } from '../../api/client';
 import type { ControlSchemaMetadata } from '../../types';
 import { SchemaValueInput, defaultForSchema } from '../../components/SchemaForm';
@@ -34,7 +35,7 @@ export function NativeActionsPanel(props: {
   plugins?: {tools:ChatSurfaceComposerTool[];choose:(tool:ChatSurfaceComposerTool)=>void} | undefined;
   event?: {action:string;messageId:string};
 }) {
-  const { modal } = App.useApp();
+  const { modal } = useFeedback();
   const pt = navigator.language.toLowerCase().startsWith('pt');
   const label = (en: string, portuguese: string) => (pt ? portuguese : en);
   const [controls, setControls] = useState<Control[]>([]);
@@ -190,12 +191,12 @@ export function NativeActionsPanel(props: {
   }
   const submit = () => {
     if (control?.dangerous)
-      modal.confirm({ title: control.label, okButtonProps: { danger: true }, onOk: run });
+      modal.confirm({ title: control.label, okButtonProps: { destructive: true }, onOk: run });
     else void run();
   };
   const editor = <Space direction="vertical" className="full-width">
               {control && !control.enabled && (
-                <Typography.Text type="secondary">
+                <BodyText type="secondary">
                   {control.unavailableReason ?? (control.requirement === 'cloud-binding'
                     ? label(
                         'This account needs a Meta Cloud number binding.',
@@ -205,14 +206,14 @@ export function NativeActionsPanel(props: {
                         'Awaiting qualification or account setup.',
                         'A aguardar validação ou configuração da conta.'
                       ))}
-                </Typography.Text>
+                </BodyText>
               )}
               {control?.enabled && (
                 <>
-                  {control.id === 'published-form' && <Typography.Paragraph>
+                  {control.id === 'published-form' && <BodyParagraph>
                     {label('Enter the ID of a form you have already published. To write new questions in this chat, choose Form.',
                       'Introduz o ID de um formulário que já publicaste. Para escrever novas perguntas nesta conversa, escolhe Formulário.')}
-                  </Typography.Paragraph>}
+                  </BodyParagraph>}
                   {control.id === 'inline-form' ? <InlineFormEditor form={draft as unknown as InlineForm} onChange={change} disabled={busy}/> : Object.keys(control.schema.properties ?? {}).length > 0 && (
                     <SchemaValueInput
                       schema={props.event ? {...control.schema,properties:Object.fromEntries(Object.entries(control.schema.properties??{}).filter(([k])=>k!=='messageId'))} : control.schema}
@@ -248,7 +249,7 @@ export function NativeActionsPanel(props: {
                       }}
                     />
                   )}
-                  <Button onClick={submit} loading={busy} danger={control.dangerous}>
+                  <Button onClick={submit} busy={busy} destructive={control.dangerous}>
                     {control.label}
                   </Button>
                 </>
@@ -282,7 +283,7 @@ export function NativeActionsPanel(props: {
             label: <span className="composer-tools-item"><span>{tool.label}</span>{tool.description ? <small>{tool.description}</small> : null}</span> })) }))
       ] : native,
       onClick:({key:id})=>{const tool=pluginTools.find(item=>toolKey(item)===id); if(tool){props.plugins?.choose(tool);return;} const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}
-    }}><Button type="text" aria-label={label('Attachments and tools','Anexos e ferramentas')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></Dropdown>
+    }}><Button variant="text" aria-label={label('Attachments and tools','Anexos e ferramentas')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></Dropdown>
     <Modal open={Boolean(control)} title={control?.label} footer={null} onCancel={()=>{if(!busy)setSelected('');}}>{editor}</Modal></>;
   }
   return <Collapse items={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : props.cloudOnly ? label('Meta Cloud Flows and templates','Flows e modelos da Meta Cloud') : label('WhatsApp account and Channels','Conta WhatsApp e canais'),

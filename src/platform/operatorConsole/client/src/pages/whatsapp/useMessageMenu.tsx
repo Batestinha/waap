@@ -1,3 +1,4 @@
+import { useFeedback, Input, Select, Space, TextArea } from "#ui";
 import { InlinePanel, type PanelHost } from './ChatPanels';
 import { FormAnswerFields, formLabel } from './InlineFormEditor';
 import { NativeActionsPanel } from './NativeActionsPanel';
@@ -5,7 +6,7 @@ import { checkedFormAnswers } from '../../../../../whatsappControls/nativeConten
 import { NativeContentView } from './NativeContentView';
 import type { NativeContent } from '../../../../../whatsappControls/nativeContent';
 import { useCallback, useRef } from 'react';
-import { App, Input, Select, Space } from '@m3/ui';
+
 import type { MessageMenuLoader } from '@topomare/archive-ui';
 import { asArray, asRecord, formatCell } from '../../components/value';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
@@ -13,7 +14,7 @@ import type { ConversationEntry } from './conversationDirectory';
 export interface ReplySelection { messageId:string; sourceChatId:string; targetChatId:string; author:string; text:string }
 interface Menu { nativeContent?:NativeContent;text:string; actions:Array<{id:string;label:string;danger?:boolean}>; message:{providerMessageId:string;chatId:string;sender?:string;senderName:string;text:string} }
 export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:string;entries:ConversationEntry[];open:(chatId:string,label?:string)=>void;reply:(reply:ReplySelection)=>void;changed:()=>void}):MessageMenuLoader {
-  const {modal,message}=App.useApp();
+  const {modal,message}=useFeedback();
   const current=useRef(props);current.current=props;
   return useCallback(async(chatId,id,context)=>{
     const props=current.current;
@@ -93,7 +94,7 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
       if (action.id === 'edit') {
         let text = data.text;
         modal.confirm({ title: 'Edit message', okText: 'Save',
-          content: <Input.TextArea aria-label="Message" defaultValue={text} onChange={event => { text = event.target.value; }} />,
+          content: <TextArea aria-label="Message" defaultValue={text} onChange={event => { text = event.target.value; }} />,
           onOk: async () => {
             if (!text.trim()) throw new Error('Enter a message.');
             await run('edit', { text });
@@ -109,7 +110,7 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
         }).catch(() => undefined);
         return;
       }
-      if(action.danger){modal.confirm({title:action.label,content:'Remove this message from WhatsApp? Retained archive copies follow the archive policy.',okButtonProps:{danger:true},onOk:()=>run(action.id)});return;}
+      if(action.danger){modal.confirm({title:action.label,content:'Remove this message from WhatsApp? Retained archive copies follow the archive policy.',okButtonProps:{destructive:true},onOk:()=>run(action.id)});return;}
       return run(action.id).then(() => undefined);
     }}))};
   },[modal,message]);

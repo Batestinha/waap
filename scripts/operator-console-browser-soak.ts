@@ -1825,7 +1825,7 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
           placeholder: input?.placeholder ?? (element instanceof HTMLTextAreaElement ? element.placeholder : '') ?? '',
           name: input?.name ?? element.getAttribute('name') ?? '',
           value: input?.value ?? (element instanceof HTMLTextAreaElement ? element.value : '') ?? '',
-          // The @m3/ui kit marks its parts with data attributes; they join the class list as `ui…` tokens.
+          // The @topomare/ui kit marks its parts with data attributes; they join the class list as `ui…` tokens.
           classes: [element.className.toString(),
             element.getAttribute('data-ui') ? `ui:${element.getAttribute('data-ui')}` : '',
             element.getAttribute('data-type') ? `ui-type:${element.getAttribute('data-type')}` : '',

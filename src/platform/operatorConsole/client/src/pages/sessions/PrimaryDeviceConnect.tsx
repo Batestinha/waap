@@ -1,7 +1,12 @@
+import {
+  useFeedback, Alert, Button, Collapse, Input, Space, BodyText, BodyParagraph, PasswordField, ButtonGroup,
+  RadioGroup,
+} from "#ui";
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, App, Button, Collapse, Input, Radio, Space, Typography } from '@m3/ui';
-import { ExternalLink, Play, Plus, Square } from 'lucide-react';
+
+import { ExternalLink, Play, Square } from "lucide-react";
+import { Plus } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { FactList, SettingRow, StatusLabel, type Tone } from '../../components/modern';
 import {
@@ -51,7 +56,7 @@ function stateText(job: OnboardingView): { text: string; tone: Tone } {
  * a QR code, the manual form (`manualLink`) is the way.
  */
 export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined; manualLink: ReactNode; onOpenAccount: (sessionId: string, device?: 'bot' | 'web') => void }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [info, setInfo] = useState<OnboardingInfo | null>(null);
   const [job, setJob] = useState<OnboardingView | null>(null);
   const [phoneNumber, setPhoneNumber] = useState(props.initialNumber ?? '');
@@ -91,17 +96,17 @@ export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined
   if (lookupError) return <Space direction="vertical"><Alert type="warning" message="Primary device lookup failed" description={lookupError}
     action={<Button onClick={() => setLookupAttempt(value => value + 1)}>Retry</Button>} />
     <Collapse items={[{ key: 'manual', label: 'Link manually instead', children: props.manualLink }]} /></Space>;
-  if (!info) return <Typography.Paragraph type="secondary">Checking for a primary device…</Typography.Paragraph>;
+  if (!info) return <BodyParagraph type="secondary">Checking for a primary device…</BodyParagraph>;
   if (!info.available) return <>{props.manualLink}</>;
 
   const manual = <Collapse ghost size="small" items={[{ key: 'manual', label: 'Link by hand (QR code or pairing code)', children: props.manualLink }]} />;
 
   if (!job) {
     return <div className="link-account-form">
-      <Typography.Paragraph type="secondary">
+      <BodyParagraph type="secondary">
         Enter the account's number. The primary device registers it if it does not hold it yet, then links every connection method by itself.
         You only type the code WhatsApp sends when it registers a new number.
-      </Typography.Paragraph>
+      </BodyParagraph>
       <DeviceRoomNote app={app} />
       <SettingRow label="WhatsApp number" help="With country code." stacked>
         <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="WhatsApp number" />
@@ -110,13 +115,13 @@ export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined
         <Input value={displayName} maxLength={25} onChange={(event) => setDisplayName(event.target.value)} placeholder="Example bot" aria-label="Name" />
       </SettingRow>
       <SettingRow label="WhatsApp app" help="Where the primary device registers a number it does not hold yet." stacked>
-        <Radio.Group className="stacked-choices" value={app} onChange={event => setApp(event.target.value)} aria-label="WhatsApp app" options={[
+        <RadioGroup className="stacked-choices" value={app} onChange={event => setApp(event.target.value)} aria-label="WhatsApp app" options={[
           { value: 'policy', label: 'As the placement policy says' },
           { value: 'business', label: 'WhatsApp Business' },
           { value: 'whatsapp', label: 'WhatsApp' }
         ]} />
       </SettingRow>
-      <Button type="primary" block icon={<Play size={15} />} loading={busy} disabled={!phoneNumber.trim() || !displayName.trim()}
+      <Button variant="primary" fullWidth icon={<Play size={15} />} busy={busy} disabled={!phoneNumber.trim() || !displayName.trim()}
         onClick={() => void start()}>
         Connect
       </Button>
@@ -172,7 +177,7 @@ export function OnboardingJobPanel(props: {
   onOpenAccount?: ((sessionId: string, device?: 'bot' | 'web') => void) | undefined;
   reset?: { label: string; onReset: () => void } | undefined;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const { job, onJob } = props;
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
@@ -204,8 +209,8 @@ export function OnboardingJobPanel(props: {
         : 'to the number';
   return <Space direction="vertical" size="middle" className="full-width">
       <div>
-        <Typography.Text strong>{job.displayName}</Typography.Text>
-        <Typography.Text type="secondary"> · {job.phoneNumber}</Typography.Text>
+        <BodyText strong>{job.displayName}</BodyText>
+        <BodyText type="secondary"> · {job.phoneNumber}</BodyText>
         <div><StatusLabel tone={status.tone}>{status.text}</StatusLabel></div>
       </div>
       {job.state === 'code-required' || job.state === 'pin-required' ? <>
@@ -216,16 +221,16 @@ export function OnboardingJobPanel(props: {
               ? `WhatsApp sent it ${codeWhere}. The number's SIM is on this install's card, which enters the code by itself; type it here only if you have it sooner.`
               : `WhatsApp sent it ${codeWhere}.`
             : 'The PIN set for this account in WhatsApp.'} stacked>
-          <Space.Compact className="full-width">
+          <ButtonGroup className="full-width">
             {job.state === 'code-required'
               ? <Input value={secret} onChange={(event) => setSecret(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={7} aria-label="6-digit code" />
-              : <Input.Password value={secret} onChange={(event) => setSecret(event.target.value)} inputMode="numeric" maxLength={6} aria-label="Two-step verification PIN" />}
-            <Button type="primary" loading={busy} disabled={!secret.trim()}
+              : <PasswordField value={secret} onChange={(event) => setSecret(event.target.value)} inputMode="numeric" maxLength={6} aria-label="Two-step verification PIN" />}
+            <Button variant="primary" busy={busy} disabled={!secret.trim()}
               onClick={() => void send(`${BASE}/${encodeURIComponent(job.id)}/${job.state === 'code-required' ? 'code' : 'pin'}`,
                 job.state === 'code-required' ? { code: secret.trim() } : { pin: secret.trim() })}>
               Submit
             </Button>
-          </Space.Compact>
+          </ButtonGroup>
         </SettingRow>
       </> : null}
       {job.state === 'linking' || finished(job.state) ? <FactList facts={job.providers.map((provider) => ({
@@ -233,7 +238,7 @@ export function OnboardingJobPanel(props: {
         // Why a step waits or failed shows as text: a tooltip alone hid it (12-07, a compatibility check).
         value: <div className="primary-device-step">
           <StatusLabel tone={PROVIDER_TONE[provider.state]} title={provider.detail}>{provider.state}</StatusLabel>
-          {provider.detail && provider.state !== 'linked' ? <Typography.Text type="secondary">{provider.detail}</Typography.Text> : null}
+          {provider.detail && provider.state !== 'linked' ? <BodyText type="secondary">{provider.detail}</BodyText> : null}
         </div>
       }))} /> : null}
       {finished(job.state) && job.whatsAppSessionId && props.onOpenAccount && job.providers.filter(provider => provider.state !== 'linked').map(provider => {
@@ -245,10 +250,10 @@ export function OnboardingJobPanel(props: {
       {job.state === 'failed' && job.error ? <Alert type="error" showIcon message={job.error} /> : null}
       <Space wrap>
         {!finished(job.state)
-          ? <Button icon={<Square size={14} />} loading={busy} onClick={() => void send(`${BASE}/${encodeURIComponent(job.id)}/cancel`, {})}>Cancel</Button>
+          ? <Button icon={<Square size={14} />} busy={busy} onClick={() => void send(`${BASE}/${encodeURIComponent(job.id)}/cancel`, {})}>Cancel</Button>
           : null}
         {job.state === 'done' && job.providers.every(provider => provider.state === 'linked') && job.whatsAppSessionId && props.onOpenAccount
-          ? <Button type="primary" icon={<ExternalLink size={14} />} onClick={() => props.onOpenAccount?.(job.whatsAppSessionId!)}>Open account</Button>
+          ? <Button variant="primary" icon={<ExternalLink size={14} />} onClick={() => props.onOpenAccount?.(job.whatsAppSessionId!)}>Open account</Button>
           : null}
         {finished(job.state) && props.reset
           ? <Button icon={<Plus size={14} />} onClick={props.reset.onReset}>{props.reset.label}</Button>

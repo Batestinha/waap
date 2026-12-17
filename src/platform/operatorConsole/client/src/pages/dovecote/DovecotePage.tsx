@@ -1,9 +1,15 @@
+import {
+  Field, useFeedback, Alert, Button, Drawer, Form, Input, InputNumber, Popconfirm, Space, BodyText, Heading,
+  TextArea, SearchField,
+} from "#ui";
+
 import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, App, Button, Drawer, Form, Input, InputNumber, Popconfirm, Space, Typography } from '@m3/ui';
-import { Bell, ChevronRight, MessageSquare, Smartphone } from 'lucide-react';
+
+import { Bell, MessageSquare, Smartphone } from "lucide-react";
+import { ChevronRight } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
@@ -43,7 +49,7 @@ export function AccountTelephony(props: { accountId: string | null; number: stri
     return <Section title={props.number ?? 'Phone number'}>
       {!status || (status.available && (status.problem || status.reachable === false || !status.profiles)) ? <Alert type="warning" message="Dovecote inventory unavailable" description={status?.problem} />
         : profile && status ? <><ProfileDetails profile={profile} status={status} reload={state.reload} /><ProfileNotes profile={profile} /></>
-        : <Typography.Text type="secondary">This number is managed outside Dovecote.</Typography.Text>}
+        : <BodyText type="secondary">This number is managed outside Dovecote.</BodyText>}
     </Section>;
   }}</AsyncBoundary>;
 }
@@ -66,8 +72,8 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
     <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <ActionIcon name="refresh" />, run: props.reload }]} />
     <Space wrap>
         <StatusLabel tone={modemTone(hello)}>{hello?.modem.present ? signalText(hello) : 'Modem missing'}</StatusLabel>
-        {signal != null ? <Typography.Text type="secondary">Signal {signal}%</Typography.Text> : null}
-        {hello?.holder ? <Typography.Text>{HOLDER_NAMES[hello.holder]}</Typography.Text> : null}
+        {signal != null ? <BodyText type="secondary">Signal {signal}%</BodyText> : null}
+        {hello?.holder ? <BodyText>{HOLDER_NAMES[hello.holder]}</BodyText> : null}
     </Space>
     {status.problem ? <Alert type="error" showIcon message={status.problem} /> : null}
     {hello && !hello.card.present ? <Alert type="warning" showIcon message="The eSIM card does not answer" /> : null}
@@ -97,7 +103,7 @@ function ProfilesSection(props: { status: DovecoteStatusView; onEdit: (id: strin
   const attention = visible.filter(needsAttention);
   const routine = visible.filter(profile => !needsAttention(profile));
   return <div className="m-sections">
-    {profiles.length > 1 ? <Input.Search allowClear aria-label="Find a phone number"
+    {profiles.length > 1 ? <SearchField allowClear aria-label="Find a phone number"
       placeholder="Find a phone number or account" value={query} onChange={event => setQuery(event.target.value)} /> : null}
     {attention.length ? <Section title="Needs attention" flush>
       <NumberList profiles={attention} onEdit={props.onEdit} />
@@ -151,14 +157,14 @@ function ProfileDrawer(props: { profile: DovecoteProfileView | null; status: Dov
         ? <Link to={props.accountsPath + '?' + new URLSearchParams({ account: profile.account.whatsAppAccountId, tab: 'primary' })}>Open primary device</Link>
         : profile.number && profile.lifecycle === 'active' && profile.onCard && <Link to={props.accountsPath + '?' + new URLSearchParams({ connect: profile.id })}>Connect this number</Link>)}
       <ProfileDetails profile={profile} status={props.status} reload={props.reload} />
-      <Typography.Title level={5}>This console's notes</Typography.Title>
+      <Heading level={5}>This console's notes</Heading>
       <ProfileNotes profile={profile} />
     </> : null}
   </Drawer>;
 }
 
 function ProfileDetails(props: { profile: DovecoteProfileView; status: DovecoteStatusView; reload: () => void }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const { profile } = props;
   const [reporting, setReporting] = useState(false);
   const report = async () => {
@@ -193,7 +199,7 @@ function ProfileDetails(props: { profile: DovecoteProfileView; status: DovecoteS
       <Popconfirm title="Report that this number was used in its phone?"
         description="Only once the phone made the call or sent the SMS its carrier counts: Dovecote then treats it as the number's activity."
         okText="Report" onConfirm={() => void report()}>
-        <Button icon={<Smartphone size={15} />} loading={reporting}>Report activity in its phone</Button>
+        <Button icon={<Smartphone size={15} />} busy={reporting}>Report activity in its phone</Button>
       </Popconfirm>
     </div> : null}
     <FactList technicalTitle="Carrier and SIM details" facts={[
@@ -217,7 +223,7 @@ interface NotesState { label: string; note: string; collectEveryHours: number | 
 
 /** What the number is for, a note, and how often Dovecote collects its SMS: each saves when its field is left. */
 function ProfileNotes(props: { profile: DovecoteProfileView }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const { profile } = props;
   const initial: NotesState = { label: profile.label ?? '', note: profile.note ?? '', collectEveryHours: profile.collectEveryHours };
   const [values, setValues] = useState<NotesState>(initial);
@@ -234,17 +240,17 @@ function ProfileNotes(props: { profile: DovecoteProfileView }): ReactElement {
     }
   };
   return <Form layout="vertical">
-    <Form.Item label="What it is for" extra="Shown on this page and in notifications when no WhatsApp account uses the number.">
+    <Field label="What it is for" extra="Shown on this page and in notifications when no WhatsApp account uses the number.">
       <Input maxLength={80} value={values.label} onChange={(event) => setValues({ ...values, label: event.target.value })} onBlur={() => void save('label')} />
-    </Form.Item>
-    <Form.Item label="Note">
-      <Input.TextArea rows={3} maxLength={500} value={values.note} onChange={(event) => setValues({ ...values, note: event.target.value })} onBlur={() => void save('note')} />
-    </Form.Item>
-    <Form.Item label="Collect its SMS every (hours)"
+    </Field>
+    <Field label="Note">
+      <TextArea rows={3} maxLength={500} value={values.note} onChange={(event) => setValues({ ...values, note: event.target.value })} onBlur={() => void save('note')} />
+    </Field>
+    <Field label="Collect its SMS every (hours)"
       extra="Dovecote makes the number active this often to pick up SMS its network holds while another number is active. Blank: only at its visits.">
       <InputNumber min={1} max={168} value={values.collectEveryHours} onChange={(value) => setValues({ ...values, collectEveryHours: typeof value === 'number' ? value : null })}
         onBlur={() => void save('collectEveryHours')} />
-    </Form.Item>
+    </Field>
   </Form>;
 }
 

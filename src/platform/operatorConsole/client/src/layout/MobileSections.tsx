@@ -1,4 +1,4 @@
-import { Drawer, WorkspaceMobileBar, type WorkspaceDestination } from '@m3/ui';
+import { Drawer, WorkspaceMobileBar, type WorkspaceDestination } from '#ui';
 import { useState } from 'react';
 
 /** This bar never receives workspace links or page actions. */

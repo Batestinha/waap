@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
-import { Alert, Button, Card, List, Progress, Space, Tag, Timeline, Typography } from '@m3/ui';
-import { Download, ExternalLink, MapPin } from 'lucide-react';
+import { Alert, Button, Card, List, Progress, Space, Tag, Timeline, BodyText, ListRowContent, ListRow } from '#ui';
+import { ExternalLink, MapPin } from "lucide-react";
+import { Download } from "#ui/icons";
 import { asArray, asRecord, stringValue } from '../../components/value';
 
 export function ArchiveObjectView(props: { message: unknown }): ReactElement | null {
@@ -59,8 +60,8 @@ function ObjectStateTimeline(props: { message: Record<string, unknown>; hidePoll
     return {
       children: (
         <Space direction="vertical" size={1}>
-          <Typography.Text>{objectStateEventText(event, props.hidePollVoters, transition, pollTitle)}</Typography.Text>
-          <Typography.Text type="secondary">{stringValue(event.occurredAt)}</Typography.Text>
+          <BodyText>{objectStateEventText(event, props.hidePollVoters, transition, pollTitle)}</BodyText>
+          <BodyText type="secondary">{stringValue(event.occurredAt)}</BodyText>
         </Space>
       )
     };
@@ -151,30 +152,30 @@ function PollView(props: { view: Record<string, unknown> }): ReactElement {
   return (
     <Card title={stringValue(props.view.question, 'Poll')} extra={<Tag>{totalVoters} voter{totalVoters === 1 ? '' : 's'}</Tag>}>
       <Space direction="vertical" size="middle" className="full-width">
-        <Typography.Text type="secondary">
+        <BodyText type="secondary">
           {selectable === 1 ? 'Choose one option' : selectable > 1 ? `Choose up to ${selectable}` : 'Multiple selections allowed'}
           {props.view.endsAt ? ` · Ended ${stringValue(props.view.endsAt)}` : ''}
-        </Typography.Text>
+        </BodyText>
         <List
           dataSource={options}
           renderItem={(option) => {
             const votes = numberValue(option.voteCount);
             const voters = asArray(option.voters).map(asRecord);
             return (
-              <List.Item>
+              <ListRow>
                 <Space direction="vertical" size={2} className="full-width">
                   <Space className="full-width" style={{ justifyContent: 'space-between' }}>
-                    <Typography.Text>{numberValue(option.ordinal)}. {stringValue(option.name, stringValue(option.id))}</Typography.Text>
-                    <Typography.Text strong>{votes}</Typography.Text>
+                    <BodyText>{numberValue(option.ordinal)}. {stringValue(option.name, stringValue(option.id))}</BodyText>
+                    <BodyText strong>{votes}</BodyText>
                   </Space>
                   <Progress percent={totalVoters > 0 ? Math.round(votes / totalVoters * 100) : 0} showInfo={false} size="small" />
                   {voters.length > 0 ? (
-                    <Typography.Text type="secondary">
+                    <BodyText type="secondary">
                       {voters.map((voter) => stringValue(voter.displayName, stringValue(voter.wid))).join(', ')}
-                    </Typography.Text>
+                    </BodyText>
                   ) : null}
                 </Space>
-              </List.Item>
+              </ListRow>
             );
           }}
         />
@@ -204,7 +205,7 @@ function EventView(props: { view: Record<string, unknown> }): ReactElement {
       {props.view.description ? <p className="object-event-text">{stringValue(props.view.description)}</p> : null}
       {answers ? <p className="object-event-answers">{answers}</p> : null}
       <p className="object-event-meta">{props.view.extraGuestsAllowed === true ? 'Guests may bring others.' : 'No extra guests.'}
-        {props.view.joinLink ? <> <Button type="link" size="small" icon={<ExternalLink size={14} />} href={stringValue(props.view.joinLink)} target="_blank" rel="noreferrer">Join link</Button></> : null}</p>
+        {props.view.joinLink ? <> <Button variant="link" size="small" icon={<ExternalLink size={14} />} href={stringValue(props.view.joinLink)} target="_blank" rel="noreferrer">Join link</Button></> : null}</p>
     </article>
   );
 }
@@ -214,7 +215,7 @@ function LocationView(props: { view: Record<string, unknown> }): ReactElement {
     <Card title={props.view.live === true ? 'Live location' : 'Location'} extra={<MapPin size={17} />}>
       <Space direction="vertical" size="small">
         <LocationSummary location={asRecord(props.view.location)} />
-        {props.view.updatedAt ? <Typography.Text type="secondary">Updated {stringValue(props.view.updatedAt)}</Typography.Text> : null}
+        {props.view.updatedAt ? <BodyText type="secondary">Updated {stringValue(props.view.updatedAt)}</BodyText> : null}
       </Space>
     </Card>
   );
@@ -227,12 +228,12 @@ function LocationSummary(props: { location: Record<string, unknown> }): ReactEle
   const locationLink = props.location.mapUrl ?? props.location.url;
   return (
     <Space direction="vertical" size={2}>
-      {props.location.name ? <Typography.Text strong>{stringValue(props.location.name)}</Typography.Text> : null}
-      {props.location.address ? <Typography.Text>{stringValue(props.location.address)}</Typography.Text> : null}
-      {props.location.description ? <Typography.Text type="secondary">{stringValue(props.location.description)}</Typography.Text> : null}
-      {coordinates ? <Typography.Text code>{coordinates}</Typography.Text> : null}
+      {props.location.name ? <BodyText strong>{stringValue(props.location.name)}</BodyText> : null}
+      {props.location.address ? <BodyText>{stringValue(props.location.address)}</BodyText> : null}
+      {props.location.description ? <BodyText type="secondary">{stringValue(props.location.description)}</BodyText> : null}
+      {coordinates ? <BodyText code>{coordinates}</BodyText> : null}
       {locationLink ? (
-        <Button type="link" size="small" icon={<ExternalLink size={14} />} href={stringValue(locationLink)} target="_blank" rel="noreferrer">Open location</Button>
+        <Button variant="link" size="small" icon={<ExternalLink size={14} />} href={stringValue(locationLink)} target="_blank" rel="noreferrer">Open location</Button>
       ) : null}
     </Space>
   );
@@ -249,7 +250,7 @@ function ContactsView(props: { view: Record<string, unknown> }): ReactElement {
           const phones = asArray(contact.phones).map(String);
           const vcard = stringValue(contact.vcard);
           return (
-            <List.Item
+            <ListRow
               {...(vcard
                 ? {
                     actions: [
@@ -258,11 +259,11 @@ function ContactsView(props: { view: Record<string, unknown> }): ReactElement {
                   }
                 : {})}
             >
-              <List.Item.Meta
+              <ListRowContent
                 title={<Space>{displayName}{contact.selfContact === true ? <Tag>Self</Tag> : null}</Space>}
                 description={phones.length > 0 ? phones.join(', ') : 'No numbers retained'}
               />
-            </List.Item>
+            </ListRow>
           );
         }}
       />
@@ -274,9 +275,9 @@ function InteractiveResponseView(props: { view: Record<string, unknown> }): Reac
   const label = stringValue(props.view.selectedLabel);
   return (
     <article className="object-event">
-      <p className="object-event-text">{label ? <>Chose <strong>{label}</strong></> : 'Answered'} <Typography.Text type="secondary">· {stringValue(props.view.controlType, 'control')}</Typography.Text></p>
+      <p className="object-event-text">{label ? <>Chose <strong>{label}</strong></> : 'Answered'} <BodyText type="secondary">· {stringValue(props.view.controlType, 'control')}</BodyText></p>
       {props.view.selectedId || props.view.selectedIndex !== undefined ? <details className="object-more"><summary>Details</summary>
-        {props.view.selectedId ? <p>Stable ID <Typography.Text code copyable>{stringValue(props.view.selectedId)}</Typography.Text></p> : null}
+        {props.view.selectedId ? <p>Stable ID <BodyText code copyable>{stringValue(props.view.selectedId)}</BodyText></p> : null}
         {props.view.selectedIndex !== undefined ? <p>Option {numberValue(props.view.selectedIndex)}</p> : null}
       </details> : null}
     </article>

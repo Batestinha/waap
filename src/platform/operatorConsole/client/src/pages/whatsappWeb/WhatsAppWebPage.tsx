@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Input, Popover, Select, Switch, Typography } from '@m3/ui';
+import { Alert, Button, Input, Popover, Select, Switch, BodyText } from '#ui';
 import { ArrowLeft, Info, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -37,8 +37,8 @@ export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
   }
   const backBar = back && overlay && back.runtimeBindingId === selectedBot.runtimeBindingId
     ? <div className="native-ui-back"><Button icon={<ArrowLeft size={15} />} onClick={() => overlay.returnToBubble(back)}>Back to {back.label}</Button>
-        <Typography.Text type="secondary">Reopens the floating window where it was.</Typography.Text>
-        <Button type="text" size="small" onClick={() => { const next = new URLSearchParams(params); next.delete('from'); setParams(next, { replace: true }); }}>Stay here</Button></div>
+        <BodyText type="secondary">Reopens the floating window where it was.</BodyText>
+        <Button variant="text" size="small" onClick={() => { const next = new URLSearchParams(params); next.delete('from'); setParams(next, { replace: true }); }}>Stay here</Button></div>
     : null;
   const handoff = chatId && panel && params.get('runtimeBindingId') === selectedBot.runtimeBindingId &&
     /^[A-Za-z0-9_-]+@(g\.us|s\.whatsapp\.net|c\.us|lid)$/.test(chatId) &&
@@ -97,7 +97,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             <Button size="small" icon={<ActionIcon name="refresh" />} onClick={state.reload}>Refresh status</Button>
             {!props.linkedOnly && <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />}
           </div>}>
-            <Button type="text" size="small" icon={<Info size={16} />} aria-label="WhatsApp Remote information" />
+            <Button variant="text" size="small" icon={<Info size={16} />} aria-label="WhatsApp Remote information" />
           </Popover>
           {open ? <Button size="small" icon={<Square size={15} />} aria-label="Close WhatsApp Remote" title="Close WhatsApp Remote" onClick={() => { setOpenAt(null); setStreamStatus(null); }} /> : null}
         </div>;
@@ -142,10 +142,10 @@ function openElsewhere(status: WhatsAppWebStatus, whatsAppSessionId: string, run
  */
 function OpenNativeUi(props: { linkedOnly?: boolean; status: WhatsAppWebStatus; handoff: boolean; onOpen: (place: 'auto' | NativeUiPlace) => void }): ReactElement {
   if (!props.status.choices) {
-    return <Button type="primary" icon={<WhatsAppQrIcon size={20} />} onClick={() => props.onOpen(props.linkedOnly || props.handoff ? 'web' : 'auto')}>Open WhatsApp Remote</Button>;
+    return <Button variant="primary" icon={<WhatsAppQrIcon size={20} />} onClick={() => props.onOpen(props.linkedOnly || props.handoff ? 'web' : 'auto')}>Open WhatsApp Remote</Button>;
   }
   if (props.linkedOnly) {
-    return <Button type="primary" disabled={!nativeUiChoice(props.status, 'web')?.view} onClick={() => props.onOpen('web')}>
+    return <Button variant="primary" disabled={!nativeUiChoice(props.status, 'web')?.view} onClick={() => props.onOpen('web')}>
       {props.status.running ? 'View Chromium session' : 'Open Chromium viewer'}
     </Button>;
   }
@@ -163,15 +163,15 @@ function OpenNativeUi(props: { linkedOnly?: boolean; status: WhatsAppWebStatus; 
           {!choice?.view ? 'Unavailable' : choice.open ? 'Open' : watchOnly ? 'View only' : 'Available'}
         </StatusLabel>
         {choice?.notice && <p>{choice.notice}</p>}
-        <Button type={choice?.recommended ? 'primary' : 'default'} disabled={!choice?.view}
+        <Button variant={choice?.recommended ? 'primary' : 'default'} disabled={!choice?.view}
           onClick={() => props.onOpen(place)}>
           {watchOnly ? `Watch ${text.label}` : `Open ${text.label}`}{choice?.recommended ? ' (recommended)' : ''}
         </Button>
       </section>;
     })}
     {places.some(place => nativeUiChoice(props.status, place)?.recommended) &&
-      <Typography.Text type="secondary">Recommendations favor a screen you can control without interrupting other viewers.</Typography.Text>}
-    {props.handoff ? <Typography.Text type="secondary">Web supports all available WhatsApp panel shortcuts.</Typography.Text> : null}
+      <BodyText type="secondary">Recommendations favor a screen you can control without interrupting other viewers.</BodyText>}
+    {props.handoff ? <BodyText type="secondary">Web supports all available WhatsApp panel shortcuts.</BodyText> : null}
   </div>;
 }
 
@@ -200,9 +200,9 @@ export function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost
     <label><Switch size="small" aria-label="Use this account for live compatibility checks"
       checked={Boolean(selected)} loading={saving} disabled={!target.data || target.loading || saving}
       onChange={enabled => void save(enabled)} /> Use this account for live compatibility checks</label>
-    {installed?.revision && <p><Typography.Text type="secondary">
+    {installed?.revision && <p><BodyText type="secondary">
       Checks run on release {installed.revision.slice(0, 12)}{installed.consoleRevision ? `, console release ${installed.consoleRevision.slice(0, 12)}` : ''}.
-    </Typography.Text></p>}
+    </BodyText></p>}
     {selected && <p><label><Switch size="small" checked={Boolean(selected.designated)} loading={saving}
       aria-label="Dedicated fixture account" onChange={value => void save(true, undefined, value)} /> Dedicated fixture account</label></p>}
     {selected?.groupName && !selected.groupChatId && <Alert type="warning" message="Fixture group identity is unresolved."

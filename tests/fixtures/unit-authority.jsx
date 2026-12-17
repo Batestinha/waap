@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
-import { App } from '@m3/ui';
+import { Application } from '@topomare/ui';
 import { Puzzle } from 'lucide-react';
 import { UnitWorkspace } from '../../src/platform/operatorConsole/client/src/pages/groups/UnitWorkspace';
 import { CrewsPage } from '../../src/platform/operatorConsole/client/src/pages/runtime/CrewsPage';
@@ -16,8 +16,8 @@ const pages = [
   { id: 'forecast', title: 'Forecast', origin: 'plugin', icon: Puzzle, content: 'Forecast' }
 ];
 const path = location.pathname;
-createRoot(document.getElementById('root')).render(<BrowserRouter><App>
+createRoot(document.getElementById('root')).render(<BrowserRouter><Application>
   {path === '/bots' ? <CrewsPage {...page} /> : path === '/chat' ?
     <WhatsAppInfoPane pages={pages} title="Group" refresh={() => {}} technical="" /> :
     <UnitWorkspace page={page} {...(path === '/edit' && { chatId: 'chat', initial: 'settings' })} />}
-</App></BrowserRouter>);
+</Application></BrowserRouter>);

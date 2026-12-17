@@ -8,15 +8,15 @@ import type { OperatorConsolePrincipal } from './authProvider';
 export const APPEARANCE_BODY_LIMIT = 512;
 export const APPEARANCE_PATH = '/api/v1/operator-console/appearance';
 export const profileSchema = z.enum(['phone', 'desktop']);
-const phoneSchema = z.object({ skin: z.enum(['m3', 'breeze', 'adwaita']), theme: z.enum(['light', 'dark', 'system']) }).strict();
+const phoneSchema = z.object({ theme: z.enum(['light', 'dark', 'system']) });
 const desktopSchema = phoneSchema.extend({ density: z.enum(['comfortable', 'compact']) });
 const profilesSchema = z.object({ phone: phoneSchema, desktop: desktopSchema }).strict();
 type Profile = z.infer<typeof profileSchema>;
 type Patch = z.infer<ReturnType<typeof desktopSchema.partial>>;
-const defaults = profilesSchema.parse({ phone: { skin: 'm3', theme: 'dark' }, desktop: { skin: 'm3', theme: 'dark', density: 'compact' } });
+const defaults = profilesSchema.parse({ phone: { theme: 'dark' }, desktop: { theme: 'dark', density: 'compact' } });
 
 export function parseAppearancePatch(profile: Profile, body: unknown) {
-  return (profile === 'desktop' ? desktopSchema : phoneSchema).partial()
+  return (profile === 'desktop' ? desktopSchema : phoneSchema).partial().strict()
     .refine(fields => Object.keys(fields).length > 0).safeParse(body);
 }
 

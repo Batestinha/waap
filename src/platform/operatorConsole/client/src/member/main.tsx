@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Alert, Button, ConfigProvider, Result, Select, Spin, theme } from '@m3/ui';
+import { Alert, Button, Application, AppearanceProvider, Result, Select, Spin } from '#ui';
 import { LogIn, LogOut, Link2 } from 'lucide-react';
 import { ArchiveBrowser, type ArchiveAdapter } from '@topomare/archive-ui';
 import './ui.css';
@@ -130,7 +130,7 @@ function App(): ReactElement {
         <h1>{text.signInTitle}</h1>
         {reason && text.reasons[reason] ? <Alert type={reason === 'required' ? 'info' : 'warning'} showIcon message={text.reasons[reason]} /> : null}
         <p>{text.signInHelp}</p>
-        {session.oidc ? <Button type="primary" size="large" block icon={<LogIn size={17} />} href="/auth/oidc/start?mode=signin">
+        {session.oidc ? <Button variant="primary" size="large" fullWidth icon={<LogIn size={17} />} href="/auth/oidc/start?mode=signin">
           {text.signInWith(session.oidc.label)}</Button> : null}
         <div className="member-signin-language">{languagePicker}</div>
       </section>
@@ -152,5 +152,5 @@ function App(): ReactElement {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  <ConfigProvider theme={{ algorithm: theme.darkAlgorithm, token: { colorPrimary: '#4fae8a' } }}><App /></ConfigProvider>
+  <AppearanceProvider app="member-archive"><Application><App /></Application></AppearanceProvider>
 </StrictMode>);

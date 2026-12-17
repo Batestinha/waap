@@ -11,9 +11,9 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
-    // archive-ui's main entry imports the @m3/ui kit, which ships TypeScript source: let Vite transform both rather than
+    // archive-ui's main entry imports the @topomare/ui kit, which ships TypeScript source: let Vite transform both rather than
     // hand them to Node.
-    server: { deps: { inline: ['@topomare/archive-ui', '@m3/ui'] } },
+    server: { deps: { inline: ['@topomare/archive-ui', '@topomare/ui'] } },
     env: {
       WHATSAPP_ACCOUNT_ID: 'vitest-account',
       WHATSAPP_SESSION_ID: 'vitest-session',

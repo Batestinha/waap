@@ -1,6 +1,7 @@
+import { useFeedback, Alert, Button, Popconfirm, Select, Space, BodyText, BodyParagraph } from "#ui";
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Popconfirm, Select, Space, Typography } from '@m3/ui';
+
 import { ArrowRightLeft, Link2, List } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
@@ -36,8 +37,8 @@ export function DeviceLinkButton(props: {
       {' The runtime pauses while the bot links and resumes afterward.'}
     </div>}
     okText="Link" onConfirm={props.onLink} disabled={Boolean(props.disabled)}>
-    <Button type={props.primary ? 'primary' : 'default'} size={props.size ?? 'middle'} icon={<Link2 size={props.size ? 14 : 15} />}
-      loading={Boolean(props.loading)} disabled={Boolean(props.disabled)} aria-label={props.ariaLabel}>
+    <Button variant={props.primary ? 'primary' : 'default'} size={props.size ?? 'middle'} icon={<Link2 size={props.size ? 14 : 15} />}
+      busy={Boolean(props.loading)} disabled={Boolean(props.disabled)} aria-label={props.ariaLabel}>
       {props.label ?? 'Link with the primary device'}
     </Button>
   </Popconfirm>;
@@ -58,7 +59,7 @@ export function PrimaryDeviceAccountPanel(props: {
   linking: boolean;
   reload: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const { view, job } = props;
   const [moving, setMoving] = useState(false);
   const [listing, setListing] = useState(false);
@@ -129,10 +130,10 @@ export function PrimaryDeviceAccountPanel(props: {
       { label: 'On the device', value: state.text },
       { label: 'Last read from the device', value: slot.checkedAt ? formatWhen(slot.checkedAt) : 'Never' },
       { label: 'Place', value: slot.key, technical: true }
-    ]} /> : <Typography.Paragraph type="secondary">
+    ]} /> : <BodyParagraph type="secondary">
       The primary device does not hold this account, so it cannot link it. Connect account with the account's number moves it there:
       WhatsApp then logs it out of the device that holds it now. Or link a connection by hand below.
-    </Typography.Paragraph>}
+    </BodyParagraph>}
     {slot && !held ? <Alert type="warning" showIcon message={`The primary device shows this account as ${state.text.toLowerCase()}.`}
       description="WhatsApp no longer runs the account there. Connect account with its number registers it again; WhatsApp sends a code for it." /> : null}
     {job ? <OnboardingJobPanel job={job} onJob={(next) => { props.onJob(next); if (finished(next.state)) props.reload(); }}
@@ -148,12 +149,12 @@ export function PrimaryDeviceAccountPanel(props: {
           The chat history on the primary device stays in {view.app ? appName(view.app) : 'the app it leaves'}.
         </div>}
         okText="Move" onConfirm={() => void move(app)} disabled={blocked}>
-        <Button icon={<ArrowRightLeft size={15} />} loading={moving} disabled={blocked}>Move to {appName(app)}</Button>
+        <Button icon={<ArrowRightLeft size={15} />} busy={moving} disabled={blocked}>Move to {appName(app)}</Button>
       </Popconfirm>)}
       <Popconfirm title="List this account's linked devices?"
         description={<div className="primary-device-confirm">The primary device opens Linked devices in WhatsApp. This takes about a minute; anyone using Primary moves to Web meanwhile.</div>}
         okText="List" onConfirm={() => void listDevices()} disabled={blocked}>
-        <Button icon={<List size={15} />} loading={listing || checkingDevices} disabled={blocked}>
+        <Button icon={<List size={15} />} busy={listing || checkingDevices} disabled={blocked}>
           {checkingDevices ? 'Reading linked devices' : 'Show linked devices'}
         </Button>
       </Popconfirm>
@@ -168,23 +169,23 @@ function LinkedDevices(props: { view: DeviceAccountView }): ReactElement | null 
   const devices = props.view.linkedDevices;
   if (!devices || (devices.state === 'checking' && !devices.devices.length)) return null;
   return <div className="primary-device-linked-devices">
-    <Typography.Text strong>Linked devices</Typography.Text>
+    <BodyText strong>Linked devices</BodyText>
     {devices.state === 'failed' ? <Alert type="error" showIcon message="The linked devices could not be read" description={devices.error} /> : null}
-    {devices.finishedAt ? <Typography.Text type="secondary"> · read {formatWhen(devices.finishedAt)}</Typography.Text> : null}
+    {devices.finishedAt ? <BodyText type="secondary"> · read {formatWhen(devices.finishedAt)}</BodyText> : null}
     {devices.devices.length ? <div className="m-list">
       {devices.devices.map((device, index) => <EntityRow key={`${device.name}:${index}`} title={device.name} subtitle={device.status} />)}
-    </div> : devices.state === 'done' ? <Typography.Paragraph type="secondary">WhatsApp lists no linked device for this account.</Typography.Paragraph> : null}
+    </div> : devices.state === 'done' ? <BodyParagraph type="secondary">WhatsApp lists no linked device for this account.</BodyParagraph> : null}
   </div>;
 }
 
 function AutomaticRelinks(props: { view: DeviceAccountView }): ReactElement | null {
   if (!props.view.relinks.length) return null;
   return <div className="primary-device-relinks">
-    <Typography.Text strong>Automatic relinks</Typography.Text>
-    <Typography.Paragraph type="secondary">When WhatsApp logs a connection out, the console links it again through the primary device, at most {props.view.relinks[0]?.limit ?? 6} times a day each.</Typography.Paragraph>
+    <BodyText strong>Automatic relinks</BodyText>
+    <BodyParagraph type="secondary">When WhatsApp logs a connection out, the console links it again through the primary device, at most {props.view.relinks[0]?.limit ?? 6} times a day each.</BodyParagraph>
     {props.view.relinks.map((relink) => <div key={relink.providerId} className="primary-device-relink">
-      <Typography.Text>{providerName(relink.providerId)}</Typography.Text>
-      <Typography.Text type="secondary">{relinkText(relink)}</Typography.Text>
+      <BodyText>{providerName(relink.providerId)}</BodyText>
+      <BodyText type="secondary">{relinkText(relink)}</BodyText>
     </div>)}
   </div>;
 }

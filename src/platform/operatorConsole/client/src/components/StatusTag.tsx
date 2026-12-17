@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Badge, Tag } from '@m3/ui';
+import { Badge, Tag } from '#ui';
 
 export function StatusTag(props: { value: unknown; positive?: string[]; negative?: string[] }): ReactElement {
   const value = String(props.value ?? 'unknown');

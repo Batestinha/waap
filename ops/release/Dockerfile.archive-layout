@@ -3,6 +3,8 @@ ARG WABP_ARCHIVE_BASE_IMAGE
 FROM ${WABP_ARCHIVE_BASE_IMAGE} AS compiler
 USER 0:0
 WORKDIR /app
+COPY vendor/topomare-ui vendor/topomare-ui
+RUN ln -sfn ../../vendor/topomare-ui node_modules/@topomare/ui
 ENV NODE_OPTIONS=--max-old-space-size=1024
 COPY package.json package-lock.json ./
 COPY vendor/topomare vendor/topomare
@@ -17,5 +19,6 @@ ARG WABP_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${WABP_SOURCE_COMMIT} de.topomare.source.tree=${WABP_SOURCE_TREE}
 COPY package.json package-lock.json ./
 COPY vendor/topomare vendor/topomare
+COPY vendor/topomare-ui vendor/topomare-ui
 COPY --from=compiler /app/node_modules/@topomare/archive-ui /app/node_modules/@topomare/archive-ui
 COPY --from=compiler /app/dist/operator-console-client /app/dist/operator-console-client

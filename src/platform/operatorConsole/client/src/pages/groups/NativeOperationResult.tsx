@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Alert, Space, Tag, Typography } from '@m3/ui';
+import { Alert, Space, Tag, BodyText } from '#ui';
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -24,9 +24,9 @@ export function OperationResultSummary(props: { result: unknown }): ReactElement
         {steps.map((step, index) => (
           <Space key={`${step.name}-${index}`} wrap size="small">
             <Tag color={operationStepColor(step.status)}>{step.status}</Tag>
-            <Typography.Text>{step.label ?? operationStepLabel(step.name)}</Typography.Text>
-            {step.detail ? <Typography.Text type="secondary" copyable>{step.detail}</Typography.Text> : null}
-            {step.message ? <Typography.Text type="secondary">{step.message}</Typography.Text> : null}
+            <BodyText>{step.label ?? operationStepLabel(step.name)}</BodyText>
+            {step.detail ? <BodyText type="secondary" copyable>{step.detail}</BodyText> : null}
+            {step.message ? <BodyText type="secondary">{step.message}</BodyText> : null}
           </Space>
         ))}
       </Space>

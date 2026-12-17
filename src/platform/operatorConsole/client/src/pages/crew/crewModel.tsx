@@ -1,6 +1,6 @@
 import { crewDisplayName } from '../../app/accountSelection';
 import type { ReactElement } from 'react';
-import { Tag, Tooltip, Typography } from '@m3/ui';
+import { Tag, Tooltip, BodyText } from '#ui';
 import { api } from '../../api/client';
 import type { RoutedPageProps } from '../../app/routes';
 
@@ -52,7 +52,7 @@ export const ORIGIN_LABEL: Record<string, string> = {
 export function ProfileCell(props: { cell: ChatCell | undefined; unitName?: string | undefined }): ReactElement {
   const cell = props.cell;
   if (cell?.departure) return <DepartureTag departure={cell.departure} />;
-  if (!cell?.present) return <Typography.Text type="secondary">Not in this group</Typography.Text>;
+  if (!cell?.present) return <BodyText type="secondary">Not in this group</BodyText>;
   if (cell.standsAside) return <Tag className="crew-pill is-none">Doesn't act</Tag>;
   if (!cell.profile) return <Tooltip title="No profile here yet: plugins don't run."><Tag className="crew-pill is-none">No profile</Tag></Tooltip>;
   if (cell.profile.follows) return <Tooltip title={`Follows the community${props.unitName ? ` (${props.unitName})` : ''}: ${cell.profile.name}`}>

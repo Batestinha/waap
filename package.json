@@ -7,7 +7,12 @@
   "engines": {
     "node": ">=20.0.0"
   },
+  "imports": {
+    "#ui": "@topomare/ui",
+    "#ui/icons": "@topomare/ui/icons"
+  },
   "scripts": {
+    "check:ui": "node scripts/check-ui-boundary.mjs",
     "audit:export": "tsx scripts/audit-export.ts",
     "build": "npm run plugin-sdk:build && npm run operator-console:build && npm run member-archive:build && tsc -p tsconfig.build.json",
     "backup": "node scripts/backup.mjs",
@@ -82,9 +87,9 @@
     "@lexical/history": "0.50.0",
     "@lexical/plain-text": "0.50.0",
     "@lexical/react": "0.50.0",
-    "@m3/ui": "file:vendor/m3-ui",
+    "@topomare/ui": "file:vendor/topomare-ui",
     "@prisma/client": "^6.9.0",
-    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.31.379531e35a2f.tgz",
+    "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.2.0.ecbab5e11f31.tgz",
     "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
     "@waap/plugin-module-loader": "file:packages/plugin-module-loader",
     "@wppconnect/wa-js": "4.8.6",

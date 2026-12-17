@@ -1,8 +1,10 @@
+import { useFeedback, Alert, Button, Popconfirm, Space, BodyText, BodyParagraph } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Popconfirm, Space, Typography } from '@m3/ui';
-import { ChevronRight, ScanLine, Smartphone, Unplug } from 'lucide-react';
+
+import { ScanLine, Smartphone, Unplug } from "lucide-react";
+import { ChevronRight } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { useAccountContext } from '../../app/AccountContext';
 import { useOptionalPageData } from '../../app/hooks';
@@ -56,8 +58,8 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
         <StatusLabel tone={!device || !device.reachable ? 'critical' : device.booted ? activityTone(status.activity?.kind ?? 'idle') : 'warning'}>
           {deviceState}
         </StatusLabel>
-        {status.activity?.text && status.activity.kind !== 'idle' ? <Typography.Text>{status.activity.text}</Typography.Text> : null}
-        {device ? <Typography.Text type="secondary">{runningUsers} of {device.androidUsers.length} Android users running</Typography.Text> : null}
+        {status.activity?.text && status.activity.kind !== 'idle' ? <BodyText>{status.activity.text}</BodyText> : null}
+        {device ? <BodyText type="secondary">{runningUsers} of {device.androidUsers.length} Android users running</BodyText> : null}
     </Space>
     {status.problem ? <Alert type="error" showIcon message={status.problem} /> : null}
     <RunningJob status={status} reload={props.reload} />
@@ -92,7 +94,7 @@ function RunningJob(props: { status: DeviceStatusView; reload: () => void }): Re
 }
 
 function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; reload: () => void }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [starting, setStarting] = useState(false);
   const check = props.status.check;
   const checking = check?.state === 'checking';
@@ -115,12 +117,12 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
     actions={<Popconfirm title="Check the primary device?"
       description={<div className="primary-device-confirm">The device opens each WhatsApp app to read which account it holds. This takes a minute or two; anyone using Primary moves to Web meanwhile.</div>}
       okText="Check" onConfirm={() => void startCheck()} disabled={checking || Boolean(props.status.job)}>
-      <Button icon={<ScanLine size={15} />} loading={starting || checking} disabled={checking || Boolean(props.status.job)}>
+      <Button icon={<ScanLine size={15} />} busy={starting || checking} disabled={checking || Boolean(props.status.job)}>
         {checking ? 'Scanning accounts' : 'Scan device accounts'}
       </Button>
     </Popconfirm>}>
     {check?.state === 'failed' ? <Alert type="error" showIcon message="The device check did not finish" description={check.error} /> : null}
-    {check?.state === 'done' && check.finishedAt ? <Typography.Paragraph type="secondary">Checked {formatWhen(check.finishedAt)}.</Typography.Paragraph> : null}
+    {check?.state === 'done' && check.finishedAt ? <BodyParagraph type="secondary">Checked {formatWhen(check.finishedAt)}.</BodyParagraph> : null}
     {props.slots.length ? users.map((user) => <DeviceUser key={user} label={label(user)}
       slots={props.slots.filter(slot => slot.androidUser === user)}
       oneAccountPerApp={props.status.placement?.appSharing === 'never'} />)

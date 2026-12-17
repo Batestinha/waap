@@ -1,6 +1,6 @@
 import type { PluginTextVariableSetOffer } from '../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
-import { Alert, Collapse, Select, Space, Typography } from '@m3/ui';
+import { Alert, Collapse, Select, Space, BodyText, BodyParagraph } from '#ui';
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import type { OperatorControlBuilderSaveOptions } from '../builders/operatorControlBuilderRegistry';
 import type { ControlValueResponse } from '../types';
@@ -36,12 +36,12 @@ export function TranslationPreview(props: { values: Record<string, string>; sour
   const languages = [...new Set([props.communityLocale, ...Object.keys(props.values)])].filter(value => value !== props.source);
   const selected = languages.includes(locale) ? locale : languages[0] ?? props.source;
   return <Space direction="vertical" className="full-width">
-    {props.communityLocale === props.source ? <Typography.Text type="secondary">The community uses your original wording unchanged.</Typography.Text> : null}
+    {props.communityLocale === props.source ? <BodyText type="secondary">The community uses your original wording unchanged.</BodyText> : null}
     {languages.length ? <Collapse size="small" items={[{ key: 'translation', label: 'Wording by language', children: <Space direction="vertical" className="full-width">
       <Select aria-label="Translation preview language" value={selected} onChange={setLocale}
         options={languages.map(value => ({ value, label: `${languageName(value)}${value === props.communityLocale ? ' · Community language' : ''}` }))} />
-      <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{selected ? props.values[selected] ?? props.values[props.source] : ''}</Typography.Paragraph>
-      <Typography.Text type="secondary">Original language: {languageName(props.source)}.</Typography.Text>
+      <BodyParagraph style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{selected ? props.values[selected] ?? props.values[props.source] : ''}</BodyParagraph>
+      <BodyText type="secondary">Original language: {languageName(props.source)}.</BodyText>
     </Space> }]} /> : null}
   </Space>;
 }
@@ -88,12 +88,12 @@ export function OriginalLanguageControl(props: { path: TextPath; disabled?: bool
     finally { pending.current = false; setSaving(false); }
   };
   return <Space direction="vertical" className="full-width">
-    <Space wrap><Typography.Text>Original language</Typography.Text>
+    <Space wrap><BodyText>Original language</BodyText>
       <Select aria-label="Original language" showSearch optionFilterProp="label" onSearch={setSearch}
         value={value.defaultLocale} loading={saving} disabled={props.disabled || saving}
         options={[...locales].map(locale => ({ value: locale, label: languageName(locale) }))}
         onChange={locale => void change(locale)} style={{ minWidth: 220 }} /></Space>
-    <Typography.Text type="secondary">Choose the language you wrote in. Your edits appear as written in every language.</Typography.Text>
+    <BodyText type="secondary">Choose the language you wrote in. Your edits appear as written in every language.</BodyText>
     {error ? <Alert type="error" message="Original language was not saved" description={error} /> : null}
   </Space>;
 }

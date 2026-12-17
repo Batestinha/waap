@@ -6,8 +6,9 @@ import { redactAuditValue } from '../../../../../audit/redaction';
 import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, ListDetail, ListSection, Modal, Select, Skeleton, SkinLabel, WorkspaceFilterChips } from '@m3/ui';
-import { AlertTriangle, Bot, History, MessageSquare, Puzzle, Settings, SlidersHorizontal, Smartphone, X } from 'lucide-react';
+import { Alert, Button, ListDetail, ListSection, Modal, Select, Skeleton, WorkspaceFilterChips } from '#ui';
+import { AlertTriangle, Bot, History, MessageSquare, Puzzle, SlidersHorizontal, Smartphone } from "lucide-react";
+import { Settings, X } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';
 import { asRecord, stringValue } from '../../components/value';
@@ -255,8 +256,8 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
   return <div className={`m-page activity-page${selected ? ' activity-browser-page' : ' m-page-narrow'}`}>
     <PageSearch query={query} onQuery={setQuery} label="Search activity"
       actions={<>
-        <Button type="text" icon={<ActionIcon name="refresh" />} aria-label="Refresh" onClick={refreshActivity} />
-        <Button type="text" icon={<SlidersHorizontal size={17} />} aria-label={actor ? `Filter by person: ${actor}` : 'Filter by person'} onClick={() => setPersonOpen(true)} />
+        <Button variant="text" icon={<ActionIcon name="refresh" />} aria-label="Refresh" onClick={refreshActivity} />
+        <Button variant="text" icon={<SlidersHorizontal size={17} />} aria-label={actor ? `Filter by person: ${actor}` : 'Filter by person'} onClick={() => setPersonOpen(true)} />
       </>}
       controls={<WorkspaceFilterChips label="Activity filters" value={view} options={views} onChange={changeView}>
         {actor && <Button size="small" onClick={() => setActor(undefined)} icon={<X size={16} aria-hidden="true" />} aria-label={`Clear person filter: ${actor}`}>{actor}</Button>}
@@ -312,7 +313,7 @@ function ActivityEventCard({ event: row }: { event: ActivityEvent }) {
       {outcome ? <StatusLabel tone={outcome.tone}>{outcome.text}</StatusLabel> : null}
       {operation && binding ? <Button size="small" href={withQueryParams('/operations/activity', {
         runtimeBindingId: binding, operationId: operation
-      })}><SkinLabel>View operation</SkinLabel></Button> : null}
+      })}><>View operation</></Button> : null}
       <TechnicalDetails title="Event details" items={[
         { label: 'Action', value: row.action },
         { label: 'Time', value: new Date(row.createdAt).toLocaleString() },

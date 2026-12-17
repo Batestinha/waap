@@ -1,6 +1,7 @@
+import { useFeedback } from "#ui";
 import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
-import { App, Button, Card, Space } from '@m3/ui';
+import { Button, Card, Space } from '#ui';
 import { Play } from 'lucide-react';
 import { useOptionalPageData } from '../app/hooks';
 import { api, errorMessage } from '../api/client';
@@ -49,12 +50,12 @@ registerOperatorControlBuilder('generic.endpoint-action-panel.v1', (props) => <G
 registerOperatorControlBuilder('generic.console-view.v1', (props) => <GenericConsoleView {...props} />);
 registerOperatorControlBuilder('generic.configured-messages.v1', (props) => <GenericConfiguredMessagesBuilder {...props} />);
 registerOperatorControlBuilder('generic.structured-list.v1', (props) => <StructuredListEditor {...props} />);
-// 12-08: a group's picture (Material UI icon or uploaded photo) for plugins that make groups.
+// 12-08: a group's picture (catalog icon or uploaded photo) for plugins that make groups.
 registerOperatorControlBuilder('generic.picture.v1', (props) => <PictureBuilder {...props} />);
 registerOperatorControlBuilder('generic.endpoint-status-card.v1', (props) => <GenericEndpointStatusCard {...props} />);
 
 function GenericEndpointActionPanel(props: OperatorControlBuilderProps): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const endpoints = Object.entries(props.control.descriptor.ui.builderEndpoints ?? {});
   const run = async (key: string, endpoint: string) => {
     try {

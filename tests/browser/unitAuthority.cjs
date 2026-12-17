@@ -3,8 +3,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const puppeteer = require('puppeteer-core');
-const css = ['vendor/m3-ui/src/styles.css', 'vendor/m3-ui/src/palettes/wabp-console.css',
-  ...['styles','skins/palettes','skins/shell','skins/mobile','skins/adwaita'].map(name =>
+const css = ['vendor/topomare-ui/src/styles.css', 'vendor/topomare-ui/src/palettes/wabp-console.css',
+  ...['styles','styles/palettes','styles/shell','styles/mobile','styles/adwaita'].map(name =>
     'src/platform/operatorConsole/client/src/' + name + '.css')]
   .filter(fs.existsSync).map(file => fs.readFileSync(file, 'utf8').replace(/@import.*?;/g, '')).join('\n');
 const code = require('esbuild').buildSync({ entryPoints: ['tests/fixtures/unit-authority.jsx'],
@@ -37,7 +37,7 @@ const data = { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccoun
       const url = new URL(req.url());
       if (url.hostname !== 'test.invalid') return req.abort();
       if (req.isNavigationRequest()) return req.respond({ contentType: 'text/html; charset=utf-8',
-        body: '<html data-skin="adwaita"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+        body: '<html data-theme="dark"><meta name="viewport" content="width=device-width, initial-scale=1">' +
           '<style>body{margin:0}*{box-sizing:border-box}' + css + '</style><div id="root"></div><script src="/test.js"></script></html>' });
       if (url.pathname === '/test.js') return req.respond({ contentType: 'text/javascript', body: code });
       if (url.pathname === '/api/v1/bots' && req.method() === 'POST') {

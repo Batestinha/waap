@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Input, Popover, Space, Typography } from '@m3/ui';
+import { Alert, Button, Input, Popover, Space, BodyText } from '#ui';
 import { AtSign } from 'lucide-react';
 import {
   $getNearestNodeFromDOMNode, $createParagraphNode, $createTextNode, $createLineBreakNode, $createRangeSelection, $getNodeByKey, $getRoot, $getSelection, $setSelection,
@@ -368,7 +368,7 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
         <MentionChoices choices={choices.items} loading={choices.loading} error={choices.error} onSelect={choice => {
           insert(serializeTemplateMention(choice.reference)); setPickerOpen(false);
         }} />
-        {choices.hasMore ? <Button size="small" loading={choices.loading} onClick={choices.loadMore}>Load more</Button> : null}
+        {choices.hasMore ? <Button size="small" busy={choices.loading} onClick={choices.loadMore}>Load more</Button> : null}
       </Space>}>
         <Button size="small" disabled={Boolean(props.disabled)} icon={<AtSign size={14} />} onMouseDown={event => event.preventDefault()}>Mention</Button>
       </Popover>
@@ -377,7 +377,7 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
           editor.update(() => { const mention = new TemplateMentionNode(option.choice.reference); if (queryNode) queryNode.replace(mention); else $getSelection()?.insertNodes([mention]); mention.selectNext(); }); close();
         }} menuRenderFn={(anchor, menu) => anchor.current && options.length ? createPortal(<div className="template-mention-menu" role="listbox" aria-label="Mention suggestions">
           {options.map((option, index) => <Button key={option.key} ref={option.setRefElement} role="option" aria-selected={index === menu.selectedIndex}
-            type={index === menu.selectedIndex ? 'primary' : 'text'} onMouseEnter={() => menu.setHighlightedIndex(index)}
+            variant={index === menu.selectedIndex ? 'primary' : 'text'} onMouseEnter={() => menu.setHighlightedIndex(index)}
             onMouseDown={event => event.preventDefault()} onClick={() => menu.selectOptionAndCleanUp(option)}>{option.choice.label}</Button>)}
         </div>, anchor.current) : null} />
     </> : null}
@@ -387,9 +387,9 @@ class MentionOption extends MenuOption {
   constructor(readonly choice: MentionChoice) { super(serializeTemplateMention(choice.reference)); }
 }
 function MentionChoices(props: { choices: MentionChoice[]; loading: boolean; error: string; onSelect(choice: MentionChoice): void }): ReactElement {
-  return <><Typography.Text type="secondary">{props.loading ? 'Searching…' : !props.choices.length ? 'No matching mentions' : 'Choose a person, group or dynamic target'}</Typography.Text>
+  return <><BodyText type="secondary">{props.loading ? 'Searching…' : !props.choices.length ? 'No matching mentions' : 'Choose a person, group or dynamic target'}</BodyText>
     {props.error ? <Alert type="error" message={props.error} /> : null}
-    {props.choices.map(choice => <Button key={serializeTemplateMention(choice.reference)} type="text" className="template-mention-option" onClick={() => props.onSelect(choice)}>
+    {props.choices.map(choice => <Button key={serializeTemplateMention(choice.reference)} variant="text" className="template-mention-option" onClick={() => props.onSelect(choice)}>
       <span>{choice.label}</span>{choice.description ? <small>{choice.description}</small> : null}
     </Button>)}</>;
 }

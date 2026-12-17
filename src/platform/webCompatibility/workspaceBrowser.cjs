@@ -10,8 +10,8 @@ if (out)
     try {
         require('esbuild').buildSync({ entryPoints: ['src/platform/webCompatibility/workspaceFixture.jsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(root, 'client.js'), loader: { '.svg': 'dataurl', '.css': 'text' } });
         fs.writeFileSync(path.join(root, 'client.css'), require('node:child_process').execFileSync(process.execPath, ['scripts/console-css.mjs'], { maxBuffer: 64 * 1024 * 1024 }));
-        for (const skin of ['palettes', 'ai-routing', 'shell', 'mobile', 'adwaita'])
-            fs.appendFileSync(path.join(root, 'client.css'), fs.readFileSync('src/platform/operatorConsole/client/src/skins/' + skin + '.css'));
+        for (const stylesheet of ['palettes', 'ai-routing', 'shell', 'mobile', 'adwaita'])
+            fs.appendFileSync(path.join(root, 'client.css'), fs.readFileSync('src/platform/operatorConsole/client/src/styles/' + stylesheet + '.css'));
         fs.copyFileSync('tests/fixtures/whatsapp-web-workspace-api.js', path.join(root, 'client-fixture.js'));
         fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
@@ -287,21 +287,21 @@ if (out)
         await page.waitForSelector('[aria-label="Open WhatsApp Remote overlay"]');
         assert.equal(await page.$('.whatsapp-web-workspace'), null, 'other account tabs regain normal layout');
         assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--whatsapp-web-viewport-height')), '', 'viewport listener cleans up');
-        const skin = 'adwaita';
+        const shell = 'adwaita';
         await page.setViewport({ width: 1920, height: 940 });
         await page.goto('http://127.0.0.1:18764/platform/whatsapp-web?runtimeBindingId=fixture&choices=1');
         await page.waitForSelector('#operator-sidebar', { visible: true });
-        assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), skin);
+        assert.equal(await page.evaluate(() => document.querySelector("[data-workspace-shell]")?.dataset.workspaceShell), shell);
         await page.waitForSelector('.native-ui-choice button', { visible: true });
         assert.equal(await page.$$eval('.native-ui-choice', nodes => nodes.length), 2);
-        await page.click('.native-ui-choice [data-type="primary"]');
+        await page.click('.native-ui-choice [data-variant="primary"]');
         await page.waitForSelector('.whatsapp-web-frame');
         const viewer = await page.evaluate(() => ({
             width: document.querySelector('.whatsapp-web-frame-shell').clientWidth,
             pane: document.querySelector('.operator-content').clientWidth,
         }));
-        console.log(skin, viewer);
-        assert.ok(viewer.width > 1500 && viewer.width >= viewer.pane - 2, skin + ' uses the entire pane');
+        console.log(shell, viewer);
+        assert.ok(viewer.width > 1500 && viewer.width >= viewer.pane - 2, shell + ' uses the entire pane');
         await page.click('[aria-label="Close WhatsApp Remote"]');
         for (const width of [1440, 1024, 390]) {
             await page.setViewport({ width, height: 940 });
@@ -317,7 +317,7 @@ if (out)
                     overflow: Math.max(longLabel.scrollHeight - longLabel.clientHeight, main.scrollWidth - main.clientWidth, list.scrollWidth - list.clientWidth,
                         picker.scrollWidth - picker.clientWidth) };
             });
-            console.log(skin, width, layout);
+            console.log(shell, width, layout);
             assert.ok(layout.overflow <= 1, 'message picker fits its column');
             if (width === 1440) assert.ok(layout.gap >= 12, 'message list and editor are separated');
             if (width === 390) assert.equal(layout.gap, null, 'only the picker appears initially');

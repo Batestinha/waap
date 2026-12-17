@@ -1,7 +1,8 @@
+import { Field, AutoComplete, Button, Form, Modal, Select, Space, BodyText, Heading } from "#ui";
 import { useState } from 'react';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageChrome } from '../../components/PageSearch';
-import { AutoComplete, Button, Form, Modal, Select, Space, Typography } from '@m3/ui';
+
 import { Link, useSearchParams } from 'react-router-dom';
 import { AI_ROUTING_API, type AiRoutingPreview, type TaskRoutePreview } from '../../../../aiRoutingContract';
 import { isValidLocale } from '../../../../../i18n/locale';
@@ -85,7 +86,7 @@ function RoutePreview(props: RoutedPageProps) {
     setParams(next, { replace: true });
   }
   return <Space direction="vertical" size="middle" className="full-width">
-    <PageChrome actions={<Button type="text" aria-label="Configure route preview" onClick={() => setConfigOpen(true)}>Configure</Button>} />
+    <PageChrome actions={<Button variant="text" aria-label="Configure route preview" onClick={() => setConfigOpen(true)}>Configure</Button>} />
     {configOpen && <Modal title="Configure route preview" open footer={null} onCancel={() => setConfigOpen(false)}>
       <Space wrap>
         <Select showSearch allowClear aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
@@ -98,17 +99,17 @@ function RoutePreview(props: RoutedPageProps) {
           onChange={value => choose({ scopeId: value || '' })} />}
       </Space>
       <Form key={sourceLocale + '/' + targetLocale} layout="vertical" initialValues={{ sourceLocale, targetLocale }} onFinish={values => { choose(values); setConfigOpen(false); }}>
-        <Form.Item label="Translate from" name="sourceLocale" rules={languageRules}><AutoComplete aria-label="Source language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Form.Item>
-        <Form.Item label="To" name="targetLocale" rules={languageRules}><AutoComplete aria-label="Target language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Form.Item>
-        <Button htmlType="submit">Preview direction</Button>
+        <Field label="Translate from" name="sourceLocale" rules={languageRules}><AutoComplete aria-label="Source language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Field>
+        <Field label="To" name="targetLocale" rules={languageRules}><AutoComplete aria-label="Target language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Field>
+        <Button type="submit">Preview direction</Button>
       </Form>
     </Modal>}
-    {binding && !scopeId && <Typography.Text type="secondary" role="status">Preview is installation-wide until you choose a Bot Profile.</Typography.Text>}
-    {scopes.error && <Typography.Text type="danger">{scopes.error}</Typography.Text>}
+    {binding && !scopeId && <BodyText type="secondary" role="status">Preview is installation-wide until you choose a Bot Profile.</BodyText>}
+    {scopes.error && <BodyText type="danger">{scopes.error}</BodyText>}
     <AsyncBoundary state={preview}>{data => <Space direction="vertical" size="small" className="full-width">
-      <Typography.Title level={4}>{data.scope?.name || 'Installation-wide availability'}</Typography.Title>
-      <Typography.Text type="secondary">Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.</Typography.Text>
-      {data.scope && <Space wrap><Typography.Text>{data.scope.locality === 'local-only' ? 'Local AI only' : 'Local and cloud AI permitted'}</Typography.Text>
+      <Heading level={4}>{data.scope?.name || 'Installation-wide availability'}</Heading>
+      <BodyText type="secondary">Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.</BodyText>
+      {data.scope && <Space wrap><BodyText>{data.scope.locality === 'local-only' ? 'Local AI only' : 'Local and cloud AI permitted'}</BodyText>
         <Link to={data.scope.settingsHref}>AI policy in the Bot Profile</Link></Space>}
       <ul className="routes">{data.routes.map(row => <RouteResult key={row.pluginId + '/' + (row.declaration?.id ?? row.task)} row={row} availability={!data.scope} />)}</ul>
     </Space>}</AsyncBoundary>

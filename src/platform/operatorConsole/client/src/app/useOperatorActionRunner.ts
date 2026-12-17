@@ -1,5 +1,5 @@
+import { useFeedback } from "#ui";
 import { useCallback, useState } from 'react';
-import { App } from '@m3/ui';
 import { errorMessage, runOperatorAction } from '../api/client';
 
 export interface OperatorActionRunOptions<T = unknown> {
@@ -20,7 +20,7 @@ export function useOperatorActionRunner(defaultOnSuccess?: () => void, runtimeBi
   setResult: (value: unknown | null) => void;
   runAction: <T = unknown>(options: OperatorActionRunOptions<T>) => Promise<T | null>;
 } {
-  const { message, modal } = App.useApp();
+  const { message, modal } = useFeedback();
   const [result, setResult] = useState<unknown | null>(null);
 
   const runAction = useCallback(async <T = unknown,>(options: OperatorActionRunOptions<T>): Promise<T | null> => {
@@ -54,7 +54,7 @@ export function useOperatorActionRunner(defaultOnSuccess?: () => void, runtimeBi
       modal.confirm({
         title: options.confirmTitle ?? 'Confirm action',
         content: options.confirmContent ?? 'This action changes operator-console state.',
-        okButtonProps: { danger: true },
+        okButtonProps: { destructive: true },
         onOk: async () => {
           resolve(await execute());
         },

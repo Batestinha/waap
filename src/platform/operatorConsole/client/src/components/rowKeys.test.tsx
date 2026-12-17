@@ -76,7 +76,7 @@ describe('row keys belong to the console, not to the plugin\'s IDs', () => {
       return keyExpressions(readFileSync(file, 'utf8'))
         .filter((expression) => /structuredGet|idPath|rowId|\btoken\b|\brow\b|\.key\b/u.test(expression))
         // A sample event value is stored under its variable's token, and typing a sample value never changes the token.
-        .filter((expression) => !(name === 'timeline.tsx' && expression === 'variable.token'))
+        .filter((expression) => !(name === 'sampleEvent.tsx' && (expression === 'token' || expression === 'selected.token')))
         .map((expression) => `${name}: key={${expression}}`);
     });
     expect(offending).toEqual([]);

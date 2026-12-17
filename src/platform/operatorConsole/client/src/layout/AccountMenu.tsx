@@ -1,7 +1,8 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { Avatar, Button, Drawer, Popover, showKeyboardShortcuts } from '@m3/ui';
-import { Home, Keyboard, KeyRound, LogOut } from 'lucide-react';
+import { Avatar, Button, Drawer, Popover, showKeyboardShortcuts } from '#ui';
+import { Keyboard, KeyRound, LogOut } from "lucide-react";
+import { Home } from "#ui/icons";
 import { authCopy, observedFetch } from '../api/browser-auth';
 import type { OperatorConsoleSession } from '../types';
 import { AppearanceSettings } from './AppearanceMenu';
@@ -60,7 +61,7 @@ export function AccountMenu(props: {
   </div>;
   const menuName = 'Main Menu';
   if (props.mobileMenu) return <>
-    <Button type="text" className="account-menu-trigger" title={menuName}
+    <Button variant="text" className="account-menu-trigger" title={menuName}
       aria-label={`${menuName} · ${name}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       {avatar}
     </Button>
@@ -68,7 +69,7 @@ export function AccountMenu(props: {
       forceRender destroyOnClose title={menuName}>{content}</Drawer>
   </>;
   return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} content={content} overlayClassName="account-menu-popover">
-    <Button type="text" className="account-menu-trigger account-menu-desktop" aria-label={`${menuName} · ${name}`}>
+    <Button variant="text" className="account-menu-trigger account-menu-desktop" aria-label={`${menuName} · ${name}`}>
       {avatar}
       <span className="account-menu-name" title={name}>{name}</span>
     </Button>

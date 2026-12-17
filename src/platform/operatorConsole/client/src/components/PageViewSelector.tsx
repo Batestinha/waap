@@ -1,4 +1,4 @@
-import { WorkspaceFilterChips } from '@m3/ui';
+import { WorkspaceFilterChips } from '#ui';
 import { PageChrome } from './PageSearch';
 
 export function PageViewSelector({ label, value, options, onChange }: {

@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
-import { Button, Dropdown, Tooltip } from '@m3/ui';
-import { ChevronDown, Globe, Lock, Smartphone, type LucideIcon } from 'lucide-react';
+import { Button, Dropdown, Tooltip } from '#ui';
+import { Globe, Lock, Smartphone, type LucideIcon } from "lucide-react";
+import { ChevronDown } from "#ui/icons";
 import type { NativeUiChoice, NativeUiPlace, WhatsAppWebStatus } from '../../types';
 
 /** The operator's names for the two places an account's WhatsApp Remote shows. Icons are components: nothing renders on import. */
@@ -43,7 +44,7 @@ export function NativeUiPlacePicker(props: { status: WhatsAppWebStatus | null; b
     };
   });
   const better = NATIVE_UI_PLACE_ORDER.find(place => place !== current && nativeUiChoice(status, place)?.recommended);
-  const button = <Button className="native-ui-place-button" type="text" size="small" loading={props.busy}
+  const button = <Button className="native-ui-place-button" variant="text" size="small" busy={props.busy}
     icon={shown ? <shown.Icon size={15} /> : <Globe size={15} />} aria-label={`WhatsApp Remote place: ${shown?.label ?? 'not open'}`}>
     <span className="whatsapp-web-tool-label">{shown?.label ?? 'Choose a place'}</span><ChevronDown size={12} />
   </Button>;

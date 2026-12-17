@@ -1,8 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Tag, Typography } from '@m3/ui';
-import {
-  CalendarDays, Clock, CloudSun, MapPin, MessageCircleQuestionMark, MessagesSquare, Pencil, Send, Settings, Ticket, Users, Vote
-} from 'lucide-react';
+import { Tag, BodyText } from '#ui';
+import { CalendarDays, Clock, CloudSun, MapPin, MessageCircleQuestionMark, MessagesSquare, Send, Ticket, Users, Vote } from "lucide-react";
+import { Pencil, Settings } from "#ui/icons";
 import type { StructuredIcon, StructuredPreviewBlock } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import type { WhatsAppTextSurface } from '../../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { TextSurfaceCounter } from '../../components/GuidedBuilder';
@@ -35,7 +34,7 @@ export interface PreviewSource {
 }
 
 function Shown({ value, empty }: { value: PreviewText | undefined; empty: string }): ReactElement {
-  if (!value || !value.text.trim()) return <Typography.Text type="secondary" italic>{empty}</Typography.Text>;
+  if (!value || !value.text.trim()) return <BodyText type="secondary" italic>{empty}</BodyText>;
   return <span className={value.invalid ? 'structured-preview-invalid' : undefined}><StandInText text={value.text} /></span>;
 }
 
@@ -56,7 +55,7 @@ export function PreviewBlock({ block, source }: { block: StructuredPreviewBlock;
     case 'reply': {
       const answer = source.answer(block.variable);
       if (!answer) return null;
-      if (answer.unavailable) return <Bubble from="member"><Typography.Text type="secondary" italic>No answer</Typography.Text></Bubble>;
+      if (answer.unavailable) return <Bubble from="member"><BodyText type="secondary" italic>No answer</BodyText></Bubble>;
       return <div className="structured-preview-reply">
         {answer.choices?.length ? <div className="structured-preview-choices">{answer.choices.map((choice, index) =>
           <Tag key={index} {...(choice.chosen ? { color: 'green' } : {})}>{choice.label}</Tag>)}</div> : null}
@@ -68,7 +67,7 @@ export function PreviewBlock({ block, source }: { block: StructuredPreviewBlock;
       const options = source.rows(block.options.list).map((row) => row.text(block.options.label));
       return <div className="structured-preview-poll">
         <strong><Shown value={question} empty="No poll question" /></strong>
-        <Typography.Text type="secondary">{block.multiple && source.flag(block.multiple) ? 'Select one or more' : 'Select one'}</Typography.Text>
+        <BodyText type="secondary">{block.multiple && source.flag(block.multiple) ? 'Select one or more' : 'Select one'}</BodyText>
         <ul>{options.map((option, index) => <li key={index}><span className="structured-preview-radio" /><Shown value={option} empty="Empty choice" /></li>)}</ul>
         <Counter surface="poll-question" value={question} />
       </div>;
@@ -80,7 +79,7 @@ export function PreviewBlock({ block, source }: { block: StructuredPreviewBlock;
         <div className="structured-preview-avatar"><MessagesSquare size={18} /></div>
         <div className="structured-preview-group-text">
           <strong><Shown value={name} empty="No group name" /></strong>
-          {block.description ? <Typography.Text type="secondary"><Shown value={description} empty="No description" /></Typography.Text> : null}
+          {block.description ? <BodyText type="secondary"><Shown value={description} empty="No description" /></BodyText> : null}
           <Counter surface="group-name" value={name} />
           {block.description ? <Counter surface="group-description" value={description} /> : null}
         </div>
@@ -104,11 +103,11 @@ export function PreviewBlock({ block, source }: { block: StructuredPreviewBlock;
       return <div className="structured-preview-calendar">
         <CalendarDays size={16} />
         <div><strong><Shown value={title} empty="No title" /></strong>
-          {block.description ? <div><Typography.Text type="secondary"><Shown value={description} empty="No description" /></Typography.Text></div> : null}</div>
+          {block.description ? <div><BodyText type="secondary"><Shown value={description} empty="No description" /></BodyText></div> : null}</div>
       </div>;
     }
     case 'note':
-      return <Typography.Text type="secondary" className="structured-preview-note">{source.note(block.text)}</Typography.Text>;
+      return <BodyText type="secondary" className="structured-preview-note">{source.note(block.text)}</BodyText>;
   }
 }
 

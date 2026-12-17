@@ -1,8 +1,9 @@
+import { useFeedback } from "#ui";
 import { StringListInput } from '../../components/SchemaForm';
 import { useState } from 'react';
-import { Alert, App, Button, Checkbox, Empty, Input, Popconfirm, Select, Space, Spin, Switch, Tabs } from '@m3/ui';
+import { Alert, Button, Checkbox, Empty, Input, Popconfirm, Select, Space, Spin, Switch, Tabs } from '#ui';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, RefreshCw } from 'lucide-react';
+import { Plus, RefreshCw } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, withQueryParams } from '../../api/client';
 import { Section, EntityRow, SettingRow } from '../../components/modern';
@@ -120,7 +121,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
               .map(c => ({ value: c.chatId, label: c.name }))} />
           <Popconfirm title={'Assign ' + batch.length + ' units to ' + parties(data).find(p => p.value === selection)?.label + '?'}
             description="Each unit gets a separate default profile. All serving members start as generalists." onConfirm={assignBatch}>
-            <Button disabled={!batch.length || !selection} loading={working}>Assign selected units</Button>
+            <Button disabled={!batch.length || !selection} busy={working}>Assign selected units</Button>
           </Popconfirm>
         </Space>}
         {(!chatId || identityId) && <Space wrap>
@@ -157,7 +158,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
 function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded }: Editor & {
   unit: Unit; initial: string | undefined; requested: string | null; embedded: boolean
 }) {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [params, setParams] = useSearchParams();
   const [tab, go] = useState(initial === 'language' ? 'profiles' : initial ?? (requested ? 'profiles' : params.get('tab') || 'overview'));
   const [language, showLanguage] = useState(initial === 'language' || params.get('scopeTab') === 'language');
@@ -206,7 +207,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
         <Select aria-label={'Role for ' + m.name} value={m.profileId} disabled={busy} options={active.map(p => ({
           label: (p.id === owner.defaultProfileId ? 'Generalist · ' : 'Specialist · ') + p.name, value: p.id
         }))} onChange={id => change('role', { botId: m.botId, profileId: id === owner.defaultProfileId ? null : id })} />
-        <Button type="link" onClick={() => navigate('profiles', m.profileId)}>Edit profile</Button>
+        <Button variant="link" onClick={() => navigate('profiles', m.profileId)}>Edit profile</Button>
       </SettingRow>)}
     </Section>
   </>;
@@ -221,7 +222,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
         <Button disabled={busy || owner.defaultProfileId === profile.id}>Make default</Button>
       </Popconfirm>
       <Popconfirm title={'Retire ' + profile.name + '?'} onConfirm={() => change('retireProfile', { profileId: profile.id })}>
-        <Button danger disabled={busy || owner.defaultProfileId === profile.id || u.members.some(m => m.profileId === profile.id)}>Retire</Button>
+        <Button destructive disabled={busy || owner.defaultProfileId === profile.id || u.members.some(m => m.profileId === profile.id)}>Retire</Button>
       </Popconfirm>
     </Space>}
     <details><summary>Create, duplicate or import</summary>

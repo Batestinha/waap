@@ -1,4 +1,4 @@
-import { Alert, Button, Select, Space } from '@m3/ui';
+import { Alert, Button, Select, Space } from '#ui';
 import { asArray, asRecord, stringValue } from './value';
 import type { AsyncState } from './AsyncState';
 

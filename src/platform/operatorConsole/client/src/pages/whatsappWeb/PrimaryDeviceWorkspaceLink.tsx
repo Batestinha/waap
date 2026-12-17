@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Button } from '@m3/ui';
+import { Alert, Button } from '#ui';
 import { Link2 } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../../api/client';
 
@@ -59,7 +59,7 @@ export function PrimaryDeviceWorkspaceLink(props: { whatsAppSessionId: string; o
   };
 
   const linking = link?.state === 'linking';
-  const button = <Button size="small" icon={<Link2 size={15} />} loading={starting || linking} disabled={starting || linking} onClick={() => void start()}>
+  const button = <Button size="small" icon={<Link2 size={15} />} busy={starting || linking} disabled={starting || linking} onClick={() => void start()}>
     {linking ? 'Linking with the primary device' : 'Link with the primary device'}
   </Button>;
   const outcome = error

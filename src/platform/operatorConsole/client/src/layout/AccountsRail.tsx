@@ -1,5 +1,6 @@
-import { Button, Input, Space, Tag, Tooltip, Typography } from '@m3/ui';
-import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
+import { Button, Input, Space, Tag, Tooltip, BodyText } from '#ui';
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Plus, Search } from "#ui/icons";
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAccountContext } from '../app/AccountContext';
@@ -57,11 +58,11 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
   })();
   return <nav className={`operator-account-rail ${props.collapsed ? 'is-collapsed' : ''}`} aria-label="WhatsApp accounts">
     <div className="operator-account-rail-heading">
-      {!props.collapsed ? <Typography.Text strong>{context.settingsPage?.accountNavigation?.label ?? 'Accounts'}</Typography.Text> : null}
-      {props.onCollapse ? <Button type="text" size="small" icon={props.collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />} onClick={props.onCollapse} aria-label={props.collapsed ? 'Expand accounts' : 'Collapse accounts'} /> : null}
+      {!props.collapsed ? <BodyText strong>{context.settingsPage?.accountNavigation?.label ?? 'Accounts'}</BodyText> : null}
+      {props.onCollapse ? <Button variant="text" size="small" icon={props.collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />} onClick={props.onCollapse} aria-label={props.collapsed ? 'Expand accounts' : 'Collapse accounts'} /> : null}
     </div>
     <Tooltip title={props.collapsed ? 'Connect account' : undefined} placement="right">
-      <Button className="operator-connect-account" type="primary" block icon={<Plus size={16} />} onClick={props.onConnect} aria-label="Connect account">
+      <Button className="operator-connect-account" variant="primary" fullWidth icon={<Plus size={16} />} onClick={props.onConnect} aria-label="Connect account">
         {props.collapsed ? null : context.settingsPage?.accountNavigation?.connectLabel ?? 'Connect account'}
       </Button>
     </Tooltip>
@@ -105,13 +106,13 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
               </button>
             </Tooltip>
             <Tooltip title={props.showTooltips === false ? undefined : `${context.settingsPage?.accountNavigation?.settingsLabel ?? 'Account connections'} for ${account.displayLabel}`} placement="right">
-              <Button className="operator-account-settings" type="text" size="small" icon={navIcon(context.settingsPage?.accountNavigation?.icon)} onClick={() => select(account, true)} aria-label={`${context.settingsPage?.accountNavigation?.settingsLabel ?? 'Account connections'} for ${account.displayLabel}`} aria-pressed={selected && settingsOpen} />
+              <Button className="operator-account-settings" variant="text" size="small" icon={navIcon(context.settingsPage?.accountNavigation?.icon)} onClick={() => select(account, true)} aria-label={`${context.settingsPage?.accountNavigation?.settingsLabel ?? 'Account connections'} for ${account.displayLabel}`} aria-pressed={selected && settingsOpen} />
             </Tooltip>
-            {!props.collapsed && needsLink ? <Button className="operator-account-resume" type="link" size="small" onClick={() => select(account, true)}>Finish linking</Button> : null}
+            {!props.collapsed && needsLink ? <Button className="operator-account-resume" variant="link" size="small" onClick={() => select(account, true)}>Finish linking</Button> : null}
           </div>;
         })}
         </div>)}
-        {!accounts.length && !props.collapsed ? <Space direction="vertical"><Typography.Text type="secondary">{query ? 'No account matches.' : 'Connect a WhatsApp account to get started.'}</Typography.Text></Space> : null}
+        {!accounts.length && !props.collapsed ? <Space direction="vertical"><BodyText type="secondary">{query ? 'No account matches.' : 'Connect a WhatsApp account to get started.'}</BodyText></Space> : null}
       </div>}
     </AsyncBoundary>
   </nav>;

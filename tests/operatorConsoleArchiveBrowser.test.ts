@@ -90,7 +90,7 @@ describe('shared operator archive browser', () => {
     await operations.chatArchiveView({ runtimeBindingId: 'fixture-runtime', chatId: 'group@g.us' });
 
     expect(db.waMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
-      runtimeBindingId: { in: ['fixture-runtime'] }, fromMe: true,
+      runtimeBindingId: 'fixture-runtime', fromMe: true,
       OR: expect.arrayContaining([{ id: { in: [recordedMessage.id] } }]),
     }) }));
     expect(exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({

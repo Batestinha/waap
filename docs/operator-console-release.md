@@ -18,6 +18,10 @@ unchanged:
 `ops/release/console-component.json` lists the files behind each contract. It also lists what the console
 owns, and the shared files: console files the bots load too.
 
+## Shared appearance release
+
+Use the platform appearance cutover when the kit, shared archive and profile schema change together. Verify the archive pin and kit stamp with `npm run check:ui`. A migration of local profile settings requires the signed core release. Confirm the matching member archive is active before that release, and run archive replay and the console smoke checks under the host pacing and restart rules. Keep the matching rollback images and a scoped backup of the affected settings until verification completes.
+
 ## What a console release may change
 
 Two checks in `scripts/console-component.cjs` decide whether a change can go out as a console release:

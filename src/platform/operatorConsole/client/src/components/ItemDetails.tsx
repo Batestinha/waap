@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { DirectoryItem, Modal, type MenuItem } from '@m3/ui';
+import { DirectoryItem, Modal, type MenuItem } from '#ui';
 import { Info } from 'lucide-react';
 
 export function ItemDetails({ title, children, details, label = 'Details', actions = [] }: {

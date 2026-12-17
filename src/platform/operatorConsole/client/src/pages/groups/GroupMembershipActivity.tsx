@@ -1,10 +1,11 @@
+import { useFeedback, Alert, Button, Collapse, Space, BodyText, BodyParagraph, SearchField } from "#ui";
 import { useLinkedPanel } from '../whatsapp/useLinkedPanel';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { CollectionPreview } from '../../components/CollectionPreview';
 import { ChatPanelsContext } from '../whatsapp/ChatPanels';
 import { joinRequestRows, type PolicyRequest } from './joinRequestRows';
 import { useContext, useState } from 'react';
-import { Alert, App, Button, Collapse, Input, Space, Typography } from '@m3/ui';
+
 import { api, errorMessage, withQueryParams } from '../../api/client';
 
 interface PastMember { wid: string; at: string; reason: string }
@@ -17,7 +18,7 @@ export function GroupMembershipActivity(props: {
   requestsLinked: boolean;
   contacts: { wid: string; displayName?: string }[];
 }) {
-  const { modal } = App.useApp();
+  const { modal } = useFeedback();
   const [past, setPast] = useState<PastMember[]>();
   const [requests, setRequests] = useState<JoinRequest[]>();
   const [error, setError] = useState('');
@@ -73,7 +74,7 @@ export function GroupMembershipActivity(props: {
   const decide = (wid: string, approve: boolean) => modal.confirm({
     title: approve ? 'Approve join request?' : 'Reject join request?',
     content: name(wid),
-    okButtonProps: { danger: !approve },
+    okButtonProps: { destructive: !approve },
     onOk: async () => {
       await call({ kind: approve ? 'approve-request' : 'reject-request', participantWid: wid }, true);
       await load('group-requests');
@@ -85,29 +86,29 @@ export function GroupMembershipActivity(props: {
     {props.requestsLinked && !available && <Alert type="info" message="Join requests are unavailable for this group and account." />}
     <div ref={target}><Collapse key={linked ? 'requests' : 'local'} defaultActiveKey={linked ? ['requests'] : []} items={[
       { key: 'past', label: 'Past members', children: <>
-        <Typography.Paragraph type="secondary">Departures and removals observed in the last 60 days</Typography.Paragraph>
-        <Button loading={busy} onClick={() => void load('past-members')}>{past ? 'Refresh' : 'Load past members'}</Button>
-        {past?.length === 0 ? <Typography.Text type="secondary"> No past members recorded</Typography.Text> : null}
+        <BodyParagraph type="secondary">Departures and removals observed in the last 60 days</BodyParagraph>
+        <Button busy={busy} onClick={() => void load('past-members')}>{past ? 'Refresh' : 'Load past members'}</Button>
+        {past?.length === 0 ? <BodyText type="secondary"> No past members recorded</BodyText> : null}
         {past && <CollectionPreview rows={past} label="past members">{items => items.map(row => <div className="m-row" key={row.wid + row.at}>
           <strong>{name(row.wid)}</strong>
-          <Typography.Text type="secondary">{row.reason === 'REMOVED' ? 'Removed' : row.reason === 'LEFT' ? 'Left' : 'Departed'} · {new Date(row.at).toLocaleString()}</Typography.Text>
+          <BodyText type="secondary">{row.reason === 'REMOVED' ? 'Removed' : row.reason === 'LEFT' ? 'Left' : 'Departed'} · {new Date(row.at).toLocaleString()}</BodyText>
         </div>)}</CollectionPreview>}
       </> },
       ...(available ? [{ key: 'requests', label: 'Pending join requests',
         ...(sources.length ? { className: 'plugin-frame', extra: <span className="plugin-attributions">
           {[...new Set(sources.map(slot => slot.pluginName))].map(name => <PluginAttribution key={name} name={name} />)}
         </span> } : {}), children: <>
-        <Button loading={busy} onClick={() => void load('group-requests')}>{requests ? 'Refresh' : 'Load requests'}</Button>
-        {requests && !rows.length && !error && !busy ? <Typography.Text type="secondary"> No pending join requests</Typography.Text> : null}
-        {rows.length > 8 || query ? <Input.Search allowClear aria-label="Search join requests" placeholder="Search join requests"
+        <Button busy={busy} onClick={() => void load('group-requests')}>{requests ? 'Refresh' : 'Load requests'}</Button>
+        {requests && !rows.length && !error && !busy ? <BodyText type="secondary"> No pending join requests</BodyText> : null}
+        {rows.length > 8 || query ? <SearchField allowClear aria-label="Search join requests" placeholder="Search join requests"
           value={query} onChange={event => setQuery(event.target.value)} /> : null}
         <CollectionPreview rows={visible} key={query} label="join requests">{items => items.map(row =>
           <div className="m-row" key={row.wid}>
             <strong>{name(row.wid)}</strong>
-            <Typography.Text type="secondary">{row.labels.join(' · ')}{row.managed ? ' · Managed admission' : ''}</Typography.Text>
+            <BodyText type="secondary">{row.labels.join(' · ')}{row.managed ? ' · Managed admission' : ''}</BodyText>
             {row.live && props.canApprove && !busy && !error && <Space>
               {!row.managed && <Button onClick={() => decide(row.wid, true)}>Approve</Button>}
-              <Button danger onClick={() => decide(row.wid, false)}>Reject</Button>
+              <Button destructive onClick={() => decide(row.wid, false)}>Reject</Button>
             </Space>}
           </div>)}</CollectionPreview>
       </> }] : [])

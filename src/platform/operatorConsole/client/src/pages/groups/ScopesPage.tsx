@@ -10,9 +10,13 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, DirectoryItem, Drawer, Empty, Form, Input, List, ListSearch, Select, Space, Switch, Tabs, Tag, Tree, Typography, WorkspaceCollection } from '@m3/ui';
-import type { DataNode } from '@m3/ui';
-import { Copy, Eye, Pencil, Plus, Puzzle, Settings, Trash2 } from 'lucide-react';
+import {
+  Alert, Button, Card, DirectoryItem, Drawer, Empty, Form, List, ListSearch, Select, Space, Switch, Tabs, Tag,
+  Tree, WorkspaceCollection, BodyText, ListRowContent, ListRow, SearchField,
+} from '#ui';
+import type { DataNode } from '#ui';
+import { Eye, Puzzle } from "lucide-react";
+import { Copy, Pencil, Plus, Settings, Trash2 } from "#ui/icons";
 import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, SplitWorkspace, useIsPhone } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -103,7 +107,7 @@ export function ScopeDetail(props: {
       ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<Button href={repliesPath}>Edit profile replies and notices</Button> }] : []),
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'receipts', label:'Read receipts', children:<Space direction="vertical">
-        <Typography.Text type="secondary">Send a read receipt after the bot processes a message.</Typography.Text>
+        <BodyText type="secondary">Send a read receipt after the bot processes a message.</BodyText>
         {(['groupReadReceipts', 'privateReadReceipts'] as const).map(field =>
           <ReceiptSetting key={field} field={field} scopeId={scopeId} enabled={props.scope[field] === true} runAction={props.runAction} />)}
       </Space> },
@@ -169,7 +173,7 @@ function ScopePluginPanel(props: {
   return (
     <Space direction="vertical" size="middle" className="full-width">
       {pluginRows.length >= 8 ? (
-        <Input.Search
+        <SearchField
           allowClear
           value={query}
           placeholder="Find a plugin"
@@ -195,7 +199,7 @@ function ScopePluginPanel(props: {
                 {pluginId && scopeId && !plugin.removalPending && <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId}
                   pluginName={pluginName} profileName={stringValue(props.scope.name, 'this profile')}
                   active={enabled} runAction={props.runAction} />}
-                {!phone && props.settingsPaths.includes(pluginSettingsPath(pluginId)) && <Button size="small" type="text" icon={<Settings size={16} />} disabled={!pluginId || !scopeId}
+                {!phone && props.settingsPaths.includes(pluginSettingsPath(pluginId)) && <Button size="small" variant="text" icon={<Settings size={16} />} disabled={!pluginId || !scopeId}
                   aria-label={`${pluginName} settings`} title="Settings"
                   href={settingsUrl} />}
               </Space>}
@@ -203,8 +207,8 @@ function ScopePluginPanel(props: {
           );
         })}
       </div>
-      {!pluginRows.length ? <Typography.Text type="secondary">No downloaded plugins are available.</Typography.Text> : null}
-      {pluginRows.length && !visiblePluginRows.length ? <Typography.Text type="secondary">No matching plugins.</Typography.Text> : null}
+      {!pluginRows.length ? <BodyText type="secondary">No downloaded plugins are available.</BodyText> : null}
+      {pluginRows.length && !visiblePluginRows.length ? <BodyText type="secondary">No matching plugins.</BodyText> : null}
     </Space>
   );
 }
@@ -234,11 +238,11 @@ function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): R
         const identityLabel = quotaUsageIdentityLabel(identity);
         const identityWid = stringValue(identity.wid);
         return (
-          <List.Item key={quotaUsageRowKey(row, index)} className="quota-usage-row">
-            <List.Item.Meta
+          <ListRow key={quotaUsageRowKey(row, index)} className="quota-usage-row">
+            <ListRowContent
               title={(
                 <Space size={6} wrap>
-                  <Typography.Text strong>{formatQuotaPeriod(row)}</Typography.Text>
+                  <BodyText strong>{formatQuotaPeriod(row)}</BodyText>
                   <Tag>{providerLabel(stringValue(row.provider))}</Tag>
                   <Tag>{periodKindLabel(stringValue(row.periodKind))}</Tag>
                   <Tag>{quotaScopeLabel(row, props.scopeId)}</Tag>
@@ -247,15 +251,15 @@ function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): R
               description={(
                 <Space direction="vertical" size={0} className="quota-usage-detail">
                   <span>
-                    <Typography.Text>{identityLabel}</Typography.Text>
-                    {identityWid && identityWid !== identityLabel ? <Typography.Text type="secondary"> / {identityWid}</Typography.Text> : null}
+                    <BodyText>{identityLabel}</BodyText>
+                    {identityWid && identityWid !== identityLabel ? <BodyText type="secondary"> / {identityWid}</BodyText> : null}
                   </span>
-                  <Typography.Text type="secondary">Last request {stringValue(row.updatedAt || row.createdAt, 'unknown')}</Typography.Text>
+                  <BodyText type="secondary">Last request {stringValue(row.updatedAt || row.createdAt, 'unknown')}</BodyText>
                 </Space>
               )}
             />
-            <Typography.Text strong className="quota-usage-count">{formatRequestCount(numberValue(row.requestCount ?? row.count))}</Typography.Text>
-          </List.Item>
+            <BodyText strong className="quota-usage-count">{formatRequestCount(numberValue(row.requestCount ?? row.count))}</BodyText>
+          </ListRow>
         );
       }}
     />
@@ -268,7 +272,7 @@ function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<
   const [saving, setSaving] = useState(false);
   const source = asRecord(resolution.timezoneSource);
   return <Space direction="vertical">
-    <Typography.Text>Timezone</Typography.Text>
+    <BodyText>Timezone</BodyText>
     <TimezoneInput value={value} disabled={saving} loading={saving} onChange={(timezone) => {
       const previous = value;
       setValue(timezone);
@@ -283,11 +287,11 @@ function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<
         else setValue(previous);
       }).finally(() => setSaving(false));
     }} />
-    <Typography.Text type="secondary">
+    <BodyText type="secondary">
       Effective timezone: {stringValue(resolution.effectiveTimezone) || 'UTC'}
       {source.kind === 'ancestor' ? ' (inherited)' : source.kind === 'default' ? ' (platform default)' : ''}.
       Clear the selection to inherit. Existing deadlines stay fixed.
-    </Typography.Text>
+    </BodyText>
   </Space>;
 }
 
@@ -339,13 +343,13 @@ function ScopeAiLocalitySetting(props: { scope: JsonRecord; runAction: ReturnTyp
           }).finally(() => setSaving(false));
         }}
       />
-      <Typography.Text>Keep AI on local models</Typography.Text>
+      <BodyText>Keep AI on local models</BodyText>
       {inherited ? <Tag>Inherited from the parent Bot Profile</Tag> : null}
     </Space>
-    <Typography.Text type="secondary">
+    <BodyText type="secondary">
       When on, no group content from this Bot Profile or its children goes to a cloud AI provider. Assistant conversations need a cloud
       account, so they stop here with the assistant&apos;s failure reply, and humour recognition does not escalate.
-    </Typography.Text>
+    </BodyText>
   </Space>;
 }
 

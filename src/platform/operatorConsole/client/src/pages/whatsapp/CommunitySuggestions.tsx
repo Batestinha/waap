@@ -1,5 +1,6 @@
+import { useFeedback, Alert, Button, Checkbox, Input, Select, Space, BodyText } from "#ui";
 import { useState } from 'react';
-import { Alert, App, Button, Checkbox, Input, Select, Space, Typography } from '@m3/ui';
+
 import { api, errorMessage } from '../../api/client';
 
 interface Suggestion {
@@ -14,7 +15,7 @@ export function CommunitySuggestions(props: {
   canReview: boolean;
   onChanged: () => void;
 }) {
-  const { modal, message } = App.useApp();
+  const { modal, message } = useFeedback();
   const [hint, setHint] = useState(props.hintChoices[0]?.value);
   const [suggestions, setSuggestions] = useState<Suggestion[]>();
   const [busy, setBusy] = useState(false);
@@ -46,7 +47,7 @@ export function CommunitySuggestions(props: {
   function decide(value: Suggestion, approve: boolean) {
     modal.confirm({
       title: approve ? 'Approve this group suggestion?' : 'Reject this group suggestion?',
-      okButtonProps: { danger: !approve },
+      okButtonProps: { destructive: !approve },
       onOk: async () => {
         const result = await run<{ linked?: boolean }>({
           kind: approve ? 'approve-subgroup-suggestion' : 'reject-subgroup-suggestion',
@@ -86,12 +87,12 @@ export function CommunitySuggestions(props: {
     <Space wrap>
       <Button disabled={!hint} onClick={() => propose(false)}>Suggest new group</Button>
       <Button disabled={!hint} onClick={() => propose(true)}>Suggest existing group</Button>
-      {props.canReview ? <Button disabled={!hint} loading={busy} onClick={() => void load()}>Review suggestions</Button> : null}
+      {props.canReview ? <Button disabled={!hint} busy={busy} onClick={() => void load()}>Review suggestions</Button> : null}
     </Space>
-    {suggestions?.length === 0 ? <Typography.Text type="secondary">No pending subgroup suggestions</Typography.Text> : null}
+    {suggestions?.length === 0 ? <BodyText type="secondary">No pending subgroup suggestions</BodyText> : null}
     {suggestions?.map(value => <div key={value.childGroupJid + value.creatorJid} className="m-row">
-      <Typography.Text copyable>{value.childGroupJid}</Typography.Text>
-      <Space wrap><Button onClick={() => decide(value, true)}>Approve</Button><Button danger onClick={() => decide(value, false)}>Reject</Button></Space>
+      <BodyText copyable>{value.childGroupJid}</BodyText>
+      <Space wrap><Button onClick={() => decide(value, true)}>Approve</Button><Button destructive onClick={() => decide(value, false)}>Reject</Button></Space>
     </div>)}
   </Space>;
 }

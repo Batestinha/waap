@@ -1,7 +1,8 @@
 import { ActionIcon } from './ActionIcon';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Avatar, Button, Dropdown, Typography } from '@m3/ui';
-import { ArrowLeft, ChevronRight, Info, Puzzle, Smartphone, type LucideIcon } from 'lucide-react';
+import { Avatar, Button, Dropdown, Heading, BodyParagraph } from '#ui';
+import { ArrowLeft, Info, Puzzle, Smartphone, type LucideIcon } from "lucide-react";
+import { ChevronRight } from "#ui/icons";
 import { PluginContribution } from './PluginContribution';
 import { WaapMark } from './WaapMark';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -138,11 +139,11 @@ export function WhatsAppInfoPane(props: {
       <header className="whatsapp-info-profile">
         <Avatar size={72} src={props.avatarUrl}>{props.title.slice(0, 1)}</Avatar>
         <div className="whatsapp-info-name">
-          <Typography.Title level={3}>{props.title}</Typography.Title>
+          <Heading level={3}>{props.title}</Heading>
           {props.subtitle ? <div className="whatsapp-info-subtitle">{props.subtitle}</div> : null}
-          {props.description ? <Typography.Paragraph ellipsis={{ rows: 2, expandable: true, symbol: 'Read more' }}>
+          {props.description ? <BodyParagraph ellipsis={{ rows: 2, expandable: true, symbol: 'Read more' }}>
             {props.description}
-          </Typography.Paragraph> : null}
+          </BodyParagraph> : null}
         </div>
         <Dropdown trigger={['click']} menu={{
           items: [
@@ -151,7 +152,7 @@ export function WhatsAppInfoPane(props: {
           ],
           onClick: ({ key }) => key === 'refresh' ? props.refresh() : open(key)
         }}>
-          <Button type="text" data-info-page="technical" aria-label="Settings options" icon={<ActionIcon name="overflow" />} />
+          <Button variant="text" data-info-page="technical" aria-label="Settings options" icon={<ActionIcon name="overflow" />} />
         </Dropdown>
       </header>
       {BLOCKS.map(block => {
@@ -184,7 +185,7 @@ export function WhatsAppInfoPane(props: {
       {props.footer ? <div className="whatsapp-info-footer">{props.footer}</div> : null}
     </div>
     {active ? <header className="whatsapp-info-detail-header">
-      <Button type="text" aria-label="Back to Settings" onClick={() => open()} icon={<ArrowLeft size={20} />} />
+      <Button variant="text" aria-label="Back to Settings" onClick={() => open()} icon={<ArrowLeft size={20} />} />
       <h2 tabIndex={-1} ref={heading}>{active.title}</h2>
       {active.origin === 'wabp' && <span className="whatsapp-info-origin is-wabp">{blockIcon(active.origin)} WAAP</span>}
       {active.pluginName && <span className="whatsapp-info-origin">From {active.pluginName}</span>}

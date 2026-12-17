@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Input, Modal, Segmented } from '@m3/ui';
+import { Button, Input, Modal, Segmented } from '#ui';
 import { conversationAddress } from './conversationDirectory';
 
 export interface ConversationChoice {
@@ -42,7 +42,7 @@ export function NewConversationDialog(props: {
 
   return <Modal className="conversation-dialog new-chat-picker" open={props.open} destroyOnHidden title="New chat" onCancel={props.onClose}
     afterClose={() => { setQuery(''); setNumber(''); setByNumber(false); }}
-    footer={byNumber || target ? <Button type="primary" disabled={!target} onClick={submit}>Open chat</Button> : null}>
+    footer={byNumber || target ? <Button variant="primary" disabled={!target} onClick={submit}>Open chat</Button> : null}>
     <Segmented block aria-label="Choose a recipient" value={byNumber ? 'number' : 'directory'}
       options={[{ value: 'directory', label: 'Chats' }, { value: 'number', label: 'Phone number' }]}
       onChange={mode => setByNumber(mode === 'number')} />
@@ -57,7 +57,7 @@ export function NewConversationDialog(props: {
       {props.error && <span role="alert">{props.error}</span>}
       {matches.length ? <ul aria-label="Matching conversations" className="conversation-suggestions">
         {matches.map(choice => <li key={choice.id}>
-          <Button type="text" block onClick={() => props.onOpen(choice.id)}>
+          <Button variant="text" fullWidth onClick={() => props.onOpen(choice.id)}>
             <span>{choice.label}{choice.phone && choice.phone !== choice.label && <small>{choice.phone}</small>}</span>
           </Button>
         </li>)}

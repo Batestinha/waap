@@ -1,8 +1,9 @@
 import { createContext, Fragment, useContext, useMemo, useRef, useState, type ReactElement } from 'react';
 import { StandInText } from './StandInText';
 import { markStandIn, standsIn, withoutStandInMarks } from './standIn';
-import { Alert, Button, Checkbox, Drawer, Grid, Input, Space, Typography } from '@m3/ui';
-import { Braces, Plus } from 'lucide-react';
+import { Alert, Button, Checkbox, Drawer, Input, Space, BodyText, useBreakpoint } from '#ui';
+import { Braces } from "lucide-react";
+import { Plus } from "#ui/icons";
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { ConfiguredTextContext } from './ConfiguredTextContext';
 import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength, type WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
@@ -49,7 +50,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const [chip, setChip] = useState<string>();
   const [inline, setInline] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const phone = Grid.useBreakpoint().md === false;
+  const phone = useBreakpoint().md === false;
   const [focused, setFocused] = useState(false);
   const [samples, setSamples] = useState<Record<string, TemplateScalar>>({});
   const [missing, setMissing] = useState<Record<string, boolean>>({});
@@ -185,29 +186,29 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       {paletteGroups(props.variables.filter(field => palette.has(field.token))).map(([group, groupVariables]) => {
         const buttons = groupVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
           onMouseDown={event => event.preventDefault()} onClick={() => { editor.current?.insert(`{${field.token}}`); setChip(undefined); setPaletteOpen(false); }}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>);
-        return group ? <div key={group} className="guided-token-source"><Typography.Text type="secondary">{group}</Typography.Text>
+        return group ? <div key={group} className="guided-token-source"><BodyText type="secondary">{group}</BodyText>
           <div className="guided-token-palette">{buttons}</div></div> : <Fragment key="">{buttons}</Fragment>;
       })}
       {offered.map(item => ({ ...item, variables: item.variables.filter(field => palette.has(field.token)) })).filter(item => item.variables.length).map(({ set, variables: setVariables }) => <div key={set.id} className="guided-token-source" data-text-variable-set={set.id}>
-        <Typography.Text type="secondary">From {set.providerName}: {set.label}{set.available ? '' : ` (${set.providerName} is off here, so these stay empty until it is on)`}</Typography.Text>
+        <BodyText type="secondary">From {set.providerName}: {set.label}{set.available ? '' : ` (${set.providerName} is off here, so these stay empty until it is on)`}</BodyText>
         <div className="guided-token-palette">{setVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
           onMouseDown={event => event.preventDefault()} onClick={() => { editor.current?.insert(`{${field.token}}`); setChip(undefined); setPaletteOpen(false); }}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>)}</div>
       </div>)}
   </>;
   const draftMatches = draft && evaluateTemplatePredicate(draft.predicate, conditionValues, displayValues);
   const conditionForm = draft ? <div className="guided-builder-card template-rule-draft"><Space direction="vertical" className="full-width">
-      <Typography.Text strong>Add conditional text</Typography.Text>
+      <BodyText strong>Add conditional text</BodyText>
       <TemplatePredicateInput fields={fields} value={draft.predicate} onChange={predicate => setDraft({ ...draft, predicate })} />
       <ValueTemplateBuilder {...props} fragment={false} hidePreview surface={undefined} label="Then show" value={draft.truthySource} multiline onChange={truthySource => setDraft({ ...draft, truthySource })} onCommit={undefined} />
       <Checkbox checked={draft.hasElse} onChange={event => setDraft({ ...draft, hasElse: event.target.checked })}>Add otherwise text</Checkbox>
       {draft.hasElse ? <ValueTemplateBuilder {...props} fragment={false} hidePreview surface={undefined} label="Otherwise show" value={draft.falsySource} multiline onChange={falsySource => setDraft({ ...draft, falsySource })} onCommit={undefined} /> : null}
       {draftIssue ? <Alert type="error" message={draftIssue} /> : <div className="guided-template-preview" aria-live="polite">
-        <Typography.Text strong>Condition preview</Typography.Text>
-        <Typography.Text type="secondary">{draftMatches ? 'Sample follows Then' : draft.hasElse ? 'Sample follows Otherwise' : 'Sample skips this condition'}</Typography.Text>
+        <BodyText strong>Condition preview</BodyText>
+        <BodyText type="secondary">{draftMatches ? 'Sample follows Then' : draft.hasElse ? 'Sample follows Otherwise' : 'Sample skips this condition'}</BodyText>
         <div className="template-preview-output">{rulePreview ? <StandInText text={rulePreview} /> : 'No text from this condition'}</div>
       </div>}
       {draft.original !== props.value ? <Alert type="warning" message="The text changed. Reopen this rule." /> : null}
-      <Space wrap className="template-rule-buttons"><Button type="primary" disabled={Boolean(draftIssue) || draft.original !== props.value} onClick={() => {
+      <Space wrap className="template-rule-buttons"><Button variant="primary" disabled={Boolean(draftIssue) || draft.original !== props.value} onClick={() => {
         if (draft.range) {
           const value = props.value.slice(0, draft.range.start) + block + props.value.slice(draft.range.end);
           props.onChange(value);
@@ -225,7 +226,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   return <div className={`guided-token-template value-template-builder${props.fragment ? ' template-run' : ''}${focused || draft || chip ? ' is-active' : ''}`} onFocusCapture={() => setFocused(true)} onBlurCapture={event => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
   }}>
-    {!props.fragment && <Typography.Text strong>{props.label}</Typography.Text>}
+    {!props.fragment && <BodyText strong>{props.label}</BodyText>}
     {grouped ? <ConditionalTemplateEditor label={props.label} source={props.value} blocks={visibleBlocks!}
       fields={fields} disabled={Boolean(props.disabled)}
       status={range => evaluateTemplatePredicate(range.predicate, conditionValues, displayValues) ? 'Matches' : 'Skipped'}
@@ -246,14 +247,14 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
         onVariableClick={token => { setChip(token); setPaletteOpen(false); }} onConditionClick={editRule}
         chips={rawText || !blocks ? undefined : chips} />}
     {chip && !draft && <div className="template-chip-actions">
-      <Typography.Text code>{`{${chip}}`}</Typography.Text>
+      <BodyText code>{`{${chip}}`}</BodyText>
       {fields.length > 0 && <>
         <Button size="small" onClick={() => openRule(true)}>Replace when…</Button>
         <Button size="small" onClick={() => openRule()}>Show only when…</Button>
       </>}
       <Button size="small" onClick={() => setPaletteOpen(true)}>Change field</Button>
-      <Button size="small" danger onClick={() => { editor.current?.insert('', true); setChip(undefined); }}>Remove</Button>
-      <Button size="small" type="text" onClick={() => setChip(undefined)}>Cancel</Button>
+      <Button size="small" destructive onClick={() => { editor.current?.insert('', true); setChip(undefined); }}>Remove</Button>
+      <Button size="small" variant="text" onClick={() => setChip(undefined)}>Cancel</Button>
     </div>}
     <div className="guided-token-palette template-local-tools">
       {!grouped && <>
@@ -263,7 +264,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
         onMouseDown={event => event.preventDefault()} onClick={() => setPaletteOpen(!paletteOpen)}>{paletteOpen ? 'Hide fields' : `Insert a field (${paletteCount})`}</Button> : fieldButtons}
       {props.allowDefault ? <Button size="small" disabled={Boolean(props.disabled)} onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert('{{default}}')}>Default message</Button> : null}
       </>}
-      {!props.fragment && <Button size="small" type="link" onMouseDown={event => event.preventDefault()} onClick={toggleRaw}>{rawText ? 'Visual editor' : 'Edit source'}</Button>}
+      {!props.fragment && <Button size="small" variant="link" onMouseDown={event => event.preventDefault()} onClick={toggleRaw}>{rawText ? 'Visual editor' : 'Edit source'}</Button>}
     </div>
     {foldPalette && paletteOpen ? <div className="guided-token-drawer">
       <Input size="small" allowClear placeholder="Find a field" aria-label="Find a field" value={paletteFilter} onChange={event => setPaletteFilter(event.target.value)} />
@@ -271,16 +272,16 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
     </div> : null}
     {issues[0] ? <Alert type="error" showIcon message="Template needs attention" description={issues[0].message} /> : null}
     {draft && phone ? <Drawer open placement="bottom" height="85dvh" onClose={() => setDraft(undefined)}>{conditionForm}</Drawer> : conditionForm}
-    {!props.fragment && !props.hidePreview && <div className="guided-template-preview"><Typography.Text strong>Preview</Typography.Text>
+    {!props.fragment && !props.hidePreview && <div className="guided-template-preview"><BodyText strong>Preview</BodyText>
       {fields.filter(field => used.has(field.token)).map(field => <div key={field.token} className="template-preview-field">
-        <Typography.Text>{field.label}</Typography.Text>
+        <BodyText>{field.label}</BodyText>
         <TemplateComparisonValue field={field} value={conditionValues[field.token] ?? field.conditionSampleValue ?? field.sampleValue ?? (field.valueType === 'boolean' ? true : field.valueType === 'number' ? 0 : '')}
           onChange={value => { if (!Array.isArray(value)) setSamples({ ...samples, [field.token]: value }); }} />
         <Checkbox checked={!isMissing(field.token)} onChange={event => setMissing({ ...missing, [field.token]: !event.target.checked })}>Available</Checkbox>
       </div>)}
       <div className="template-preview-output" aria-live="polite">{preview ? <StandInText text={preview} /> : props.emptyResult === 'reject' ? 'No output — this message cannot be sent' : 'No output — message is suppressed'}</div>
-      {surface ? <Typography.Text type={previewLength > surface.maxCodepoints ? 'danger' : 'secondary'} className="template-length" data-text-surface={props.surface}>
-        {previewLength} / {surface.maxCodepoints} characters · {surface.label}</Typography.Text> : null}
+      {surface ? <BodyText type={previewLength > surface.maxCodepoints ? 'danger' : 'secondary'} className="template-length" data-text-surface={props.surface}>
+        {previewLength} / {surface.maxCodepoints} characters · {surface.label}</BodyText> : null}
       {surface && !ownWordsIssue && previewLength > surface.maxCodepoints ? <Alert type="warning" showIcon message={`Longer than a ${surface.label} allows with these sample values`}
         description={`WhatsApp keeps ${surface.maxCodepoints} characters; the bot shortens longer text to fit and ends it with “…”.`} /> : null}
     </div>}

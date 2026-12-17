@@ -1,8 +1,7 @@
 // Real components in isolation for flows opened from secondary pages.
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
-import { ConfigProvider, App, Space } from '@m3/ui';
-import { consoleTheme } from '../../src/platform/operatorConsole/client/src/app/consoleTheme';
+import { ControlScope, Application, Space } from '@topomare/ui';
 import { LoginPage } from '../../src/platform/operatorConsole/client/src/pages/LoginPage';
 import { AccountPlacementBlock } from '../../src/platform/operatorConsole/client/src/pages/primaryDevice/PlacementSection';
 import { CrewChatBots } from '../../src/platform/operatorConsole/client/src/pages/groups/CrewChatBots';
@@ -33,4 +32,4 @@ function Example({ name }) {
   </Space></div>;
 }
 const root = createRoot(document.getElementById('sample'));
-window.openExample = name => root.render(<ConfigProvider theme={consoleTheme}><App><Example key={name} name={name}/></App></ConfigProvider>);
+window.openExample = name => root.render(<ControlScope><Application><Example key={name} name={name}/></Application></ControlScope>);

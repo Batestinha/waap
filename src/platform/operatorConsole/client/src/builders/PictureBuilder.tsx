@@ -1,5 +1,6 @@
+import { useFeedback, Alert, Button, Card, Empty, Modal, Space, Spin, Tooltip, BodyText, SearchField } from "#ui";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Empty, Input, Modal, Space, Spin, Tooltip, Typography } from '@m3/ui';
+
 import { ImageUp, Shapes, Undo2 } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { asRecord, stringValue, type JsonRecord } from '../components/value';
@@ -78,11 +79,11 @@ function Preview(props: { url: string | null; label: string; loading?: boolean }
 }
 
 /**
- * generic.picture.v1 (12-08): a group's picture, an icon from the plugin's Material UI catalog or an uploaded photo.
+ * generic.picture.v1 (12-08): a group's picture, an icon from the plugin's icon catalog or an uploaded photo.
  * Picking or uploading saves the setting at once; the plugin applies it to the group.
  */
 export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const descriptor = props.control.descriptor;
   const endpoints = descriptor.ui.builderEndpoints ?? {};
   const path = configPath(props);
@@ -174,12 +175,12 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
     <Space align="start" size={16} wrap>
       <Preview url={previewUrl} label={description} loading={photoLoading || (!catalog && !catalogError && value.kind !== 'photo')} />
       <Space direction="vertical" size={8}>
-        <Typography.Text>{description}</Typography.Text>
-        {descriptor.ui.helpText ? <Typography.Text type="secondary">{descriptor.ui.helpText}</Typography.Text> : null}
+        <BodyText>{description}</BodyText>
+        {descriptor.ui.helpText ? <BodyText type="secondary">{descriptor.ui.helpText}</BodyText> : null}
         {catalogError ? <Alert type="warning" showIcon message={`The icons could not be loaded: ${catalogError}`} /> : null}
         <Space wrap>
           <Button icon={<Shapes size={15} />} disabled={!catalog || busy} onClick={() => { setQuery(''); setPicking(true); }}>Choose an icon</Button>
-          {endpoints.upload ? <Button icon={<ImageUp size={15} />} loading={busy} onClick={() => fileInput.current?.click()}>Upload a photo</Button> : null}
+          {endpoints.upload ? <Button icon={<ImageUp size={15} />} busy={busy} onClick={() => fileInput.current?.click()}>Upload a photo</Button> : null}
           {!isDefault ? <Button icon={<Undo2 size={15} />} disabled={busy} onClick={() => void save(defaultValue, 'Default picture restored.').catch(() => undefined)}>Use the default</Button> : null}
         </Space>
         <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" hidden
@@ -188,21 +189,21 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
     </Space>
     <Modal open={picking} title="Choose an icon" footer={null} width={720} onCancel={() => setPicking(false)} destroyOnHidden>
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
-        <Input.Search allowClear autoFocus placeholder={`Search ${catalog ? Object.keys(catalog.icons).length : ''} Material icons`}
+        <SearchField allowClear autoFocus placeholder={`Search ${catalog ? Object.keys(catalog.icons).length : ''} icons`}
           value={query} onChange={event => setQuery(event.target.value)} />
         {results.names.length ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(72px, 1fr))', gap: 8, maxHeight: '55vh', overflowY: 'auto' }}>
           {results.names.map(name => <Tooltip key={name} title={iconLabel(name)}>
             <button type="button" aria-label={iconLabel(name)} aria-pressed={value.kind === 'icon' && value.name === name} disabled={busy}
               onClick={() => void pickIcon(name)}
               style={{ padding: 4, borderRadius: 8, cursor: 'pointer', background: 'transparent',
-                border: value.kind === 'icon' && value.name === name ? '2px solid var(--m-accent)' : '1px solid rgba(128,128,128,0.35)' }}>
+                border: value.kind === 'icon' && value.name === name ? '2px solid var(--console-accent)' : '1px solid rgba(128,128,128,0.35)' }}>
               <img src={iconPreviewUrl(catalog!.icons[name]!)} alt="" width={56} height={56} loading="lazy" style={{ borderRadius: 6, display: 'block' }} />
             </button>
           </Tooltip>)}
         </div> : <Empty description="No icon has these words." />}
-        {results.total > results.names.length ? <Typography.Text type="secondary">
+        {results.total > results.names.length ? <BodyText type="secondary">
           Showing {results.names.length} of {results.total}. Type more of the name to narrow it down.
-        </Typography.Text> : null}
+        </BodyText> : null}
       </Space>
     </Modal>
   </Card>;

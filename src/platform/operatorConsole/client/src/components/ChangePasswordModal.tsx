@@ -1,5 +1,7 @@
+import { useForm, Field, Alert, Form, Modal, message, PasswordField } from "#ui";
+
 import { useState, type ReactElement } from 'react';
-import { Alert, Form, Input, Modal, message } from '@m3/ui';
+
 import { api } from '../api/client';
 import { authenticationLocale } from '../api/browser-auth';
 
@@ -7,7 +9,7 @@ interface Values { currentPassword: string; newPassword: string; confirm: string
 
 /** Built-in sign-in only: change the signed-in account's password (other sessions sign out). */
 export function ChangePasswordModal(props: { open: boolean; onClose: () => void }): ReactElement {
-  const [form] = Form.useForm<Values>();
+  const [form] = useForm<Values>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const text = copy();
@@ -29,20 +31,20 @@ export function ChangePasswordModal(props: { open: boolean; onClose: () => void 
     onOk={() => form.submit()} destroyOnClose>
     {error ? <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} /> : null}
     <Form<Values> form={form} layout="vertical" requiredMark={false} onFinish={(values) => void save(values)}>
-      <Form.Item name="currentPassword" label={text.current} rules={[{ required: true, message: text.required }]}>
-        <Input.Password autoComplete="current-password" />
-      </Form.Item>
-      <Form.Item name="newPassword" label={text.next} extra={text.help} rules={[{ required: true, message: text.required }, { min: 12, message: text.help }]}>
-        <Input.Password autoComplete="new-password" />
-      </Form.Item>
-      <Form.Item name="confirm" label={text.confirm} dependencies={['newPassword']} rules={[
+      <Field name="currentPassword" label={text.current} rules={[{ required: true, message: text.required }]}>
+        <PasswordField autoComplete="current-password" />
+      </Field>
+      <Field name="newPassword" label={text.next} extra={text.help} rules={[{ required: true, message: text.required }, { min: 12, message: text.help }]}>
+        <PasswordField autoComplete="new-password" />
+      </Field>
+      <Field name="confirm" label={text.confirm} dependencies={['newPassword']} rules={[
         { required: true, message: text.required },
         ({ getFieldValue }) => ({ validator: async (_rule, value) => {
           if (value && value !== getFieldValue('newPassword')) throw new Error(text.mismatch);
         } })
       ]}>
-        <Input.Password autoComplete="new-password" />
-      </Form.Item>
+        <PasswordField autoComplete="new-password" />
+      </Field>
     </Form>
   </Modal>;
 }

@@ -1,8 +1,10 @@
+import { useFeedback, Alert, Button, Collapse, Dropdown, Space, Switch, BodyText } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Collapse, Dropdown, Space, Switch, Typography } from '@m3/ui';
-import { Play, RotateCw, Server, Settings, Square } from 'lucide-react';
+
+import { Play, RotateCw, Server, Square } from "lucide-react";
+import { Settings } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import type { RuntimeContextSelection } from '../../types';
@@ -92,7 +94,7 @@ function AccountBotCard(props: {
   runtimeContext: RuntimeContextSelection;
   onChanged: () => void;
 }): ReactElement {
-  const { message } = App.useApp();
+  const { message } = useFeedback();
   const [busyAction, setBusyAction] = useState<LifecycleAction | null>(null);
   const [savingBootStart, setSavingBootStart] = useState(false);
   const [savingAlwaysOn, setSavingAlwaysOn] = useState(false);
@@ -190,12 +192,12 @@ function AccountBotCard(props: {
           { key: 'stop', label: 'Stop', icon: <Square size={16} />, disabled: !canStop, onClick: () => void requestRuntimeAction('stop') },
           { key: 'restart', label: 'Restart', icon: <RotateCw size={16} />, disabled: !canRestart, onClick: () => void requestRuntimeAction('restart') },
         ] }}>
-          <Button type="text" icon={<ActionIcon name="overflow" />} aria-label={`Actions for ${runtimeBotLabel(props.account)}`} />
+          <Button variant="text" icon={<ActionIcon name="overflow" />} aria-label={`Actions for ${runtimeBotLabel(props.account)}`} />
         </Dropdown> : undefined}
       >
         <Space wrap>
           <StatusLabel tone={statusTone(status)}>{status === 'running' ? 'Running' : status === 'stopped' ? 'Stopped' : 'Not set up'}</StatusLabel>
-          {runtime?.bot.startedAt ? <Typography.Text type="secondary">Started {formatWhen(runtime.bot.startedAt)}</Typography.Text> : null}
+          {runtime?.bot.startedAt ? <BodyText type="secondary">Started {formatWhen(runtime.bot.startedAt)}</BodyText> : null}
           {runtime && runtime.desiredRunning !== runtime.bot.running ? <StatusLabel tone="warning">{runtime.desiredRunning ? 'Should be running' : 'Should be stopped'}</StatusLabel> : null}
         </Space>
         {lifecycle && !lifecycleResolved ? <LifecycleNotice lifecycle={lifecycle} /> : null}
@@ -248,10 +250,10 @@ function LifecycleNotice(props: {
       message={`${lifecycleActionLabel(lifecycle.action)}: ${lifecycleStatusLabel(lifecycle.status)}`}
       description={(
         <Space direction="vertical" size={0}>
-          <Typography.Text>{lifecycle.message}</Typography.Text>
-          <Typography.Text type="secondary">
+          <BodyText>{lifecycle.message}</BodyText>
+          <BodyText type="secondary">
             Requested {formatWhen(lifecycle.requestedAt)}
-          </Typography.Text>
+          </BodyText>
         </Space>
       )}
     />
@@ -267,7 +269,6 @@ function lifecycleActionLabel(action: LifecycleAction): string {
   if (action === 'stop') return 'Stop';
   return 'Start';
 }
-
 
 function lifecycleSuccessMessage(action: LifecycleAction): string {
   if (action === 'start') {

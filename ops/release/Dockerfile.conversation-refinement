@@ -4,6 +4,8 @@ ARG WABP_BASE_IMAGE
 FROM ${WABP_BASE_IMAGE} AS compiler
 USER 0:0
 WORKDIR /app
+COPY vendor/topomare-ui vendor/topomare-ui
+RUN ln -sfn ../../vendor/topomare-ui node_modules/@topomare/ui
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts ./
 COPY vendor/topomare vendor/topomare
 ARG WABP_ARCHIVE_UI_ARCHIVE

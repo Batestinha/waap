@@ -8,8 +8,7 @@
     "npm:@prisma/engines-version": "prerelease",
     "npm:@rolldown/pluginutils": "prerelease",
     "npm:@topomare/contracts": "prerelease",
-    "npm:gensync": "prerelease",
-    "npm:sunflower-antd": "prerelease"
+    "npm:gensync": "prerelease"
   },
   "historicalPaths": [
     {

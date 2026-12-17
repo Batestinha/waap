@@ -1587,8 +1587,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 12px; font-weight: 700; }
     .message-menu-button { display:none; position:absolute; top:2px; right:2px; width:24px; height:24px; padding:0; border:0; border-radius:5px; color:var(--muted); background:var(--incoming); font:20px system-ui; cursor:pointer; opacity:0; }
     .archive-icon-tooltip { position:fixed; z-index:200; max-width:calc(100vw - 8px); padding:4px 8px; border-radius:4px; background:var(--text); color:var(--app); font:13px/20px Inter,system-ui,sans-serif; pointer-events:none; }
-    [data-skin="breeze"] .archive-icon-tooltip { border-radius:3px; }
-    [data-skin="adwaita"] .archive-icon-tooltip { border-radius:6px; }
+    .archive-icon-tooltip { border-radius:6px; }
     .archive-form-open { display:none; cursor:pointer; padding:6px 12px; color:inherit; border:1px solid currentColor; border-radius:6px; background:transparent; }
     .archive-hosted-controls .archive-form-open { display:block; }
     .native-form ul { margin:.25rem 0 .6rem; padding-inline-start:1.4rem; }

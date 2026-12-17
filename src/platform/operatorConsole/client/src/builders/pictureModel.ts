@@ -1,6 +1,6 @@
 /**
  * generic.picture.v1 (12-08): the picture of a group a plugin makes (Onboarding's welcome group, Bot News's updates
- * group, Event Manager's event groups). The setting's value is '' (the plugin's default), a filled Material UI icon
+ * group, Event Manager's event groups). The setting's value is '' (the plugin's default), a filled catalog icon
  * name (drawn black on light grey) or `photo:<id>`, a photo uploaded through the plugin's `upload` endpoint. The plugin
  * serves its icon catalog (`icons`), keeps uploads (`upload`) and shows them (`photo`). See
  * docs/operator-console-control-catalog.md.

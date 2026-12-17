@@ -1,5 +1,5 @@
-/* UI kit (@m3/ui) with the Chat Archive palette, for the member archive. */
+/* UI kit (@topomare/ui) with the Chat Archive palette, for the member archive. */
 @import "tailwindcss";
-@import "@m3/ui/styles.css";
-@import "@m3/ui/palettes/archive.css";
-@source "../../../../../../vendor/m3-ui/src";
+@import "@topomare/ui/styles.css";
+@import "@topomare/ui/palettes/archive.css";
+@source "../../../../../../vendor/topomare-ui/src";

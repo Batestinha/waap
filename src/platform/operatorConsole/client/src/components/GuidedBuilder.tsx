@@ -5,9 +5,10 @@ import { TemplateBuilderCapabilitiesContext, TemplateMentionEditor, type Templat
 import type { TemplateConditionVariable, TemplateMentionCapabilities } from '../../../../templates/conditionalTemplate';
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Select, Space, Tooltip, Typography } from '@m3/ui';
-import type { TextAreaRef } from '@m3/ui';
-import { HelpCircle, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Alert, Button, Checkbox, Input, Select, Space, Tooltip, BodyText, Heading, TextArea } from '#ui';
+import type { TextAreaRef } from '#ui';
+import { HelpCircle } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "#ui/icons";
 import {
   conditionalTemplateIsActive,
   conditionalTemplateBlock,
@@ -21,7 +22,6 @@ import {
   type ConditionalTemplateConditionPath
 } from '../../../../templates/conditionalTemplate';
 import { useOperatorDraftActivity } from '../app/editActivity';
-
 
 export interface BuilderTemplateVariable extends TemplateConditionVariable {}
 
@@ -39,11 +39,11 @@ export function BuilderSection(props: {
     <div className="guided-builder-section">
       <div className="guided-builder-section-head">
         <div className="guided-builder-section-title">
-          <Typography.Title level={5}>{props.title}</Typography.Title>
+          <Heading level={5}>{props.title}</Heading>
           {props.description ? (
             <Tooltip title={props.description}>
               <Button
-                type="text"
+                variant="text"
                 size="small"
                 className="guided-builder-section-help"
                 icon={<HelpCircle size={14} />}
@@ -103,8 +103,8 @@ export function TextSurfaceCounter(props: { surface?: WhatsAppTextSurface | unde
   if (!props.surface) return null;
   const surface = WHATSAPP_TEXT_SURFACES[props.surface];
   const length = whatsAppTextLength(props.text);
-  return <Typography.Text type={length > surface.maxCodepoints ? 'danger' : 'secondary'} className="template-length" data-text-surface={props.surface}>
-    {length} / {surface.maxCodepoints} characters · {surface.label}{length > surface.maxCodepoints ? ' (the bot shortens it to fit)' : ''}</Typography.Text>;
+  return <BodyText type={length > surface.maxCodepoints ? 'danger' : 'secondary'} className="template-length" data-text-surface={props.surface}>
+    {length} / {surface.maxCodepoints} characters · {surface.label}{length > surface.maxCodepoints ? ' (the bot shortens it to fit)' : ''}</BodyText>;
 }
 export function BuilderTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactElement {
   const capabilities = useContext(TemplateBuilderCapabilitiesContext);
@@ -136,7 +136,7 @@ function TokenSubstitutionTemplateInput(props: BuilderTokenTemplateInputProps): 
   const preview = props.value.replace(/\{(\w+)\}/gu,
     (_match, token: string) => props.variables.find(variable => variable.token === token)?.sampleValue ?? '');
   return <div className="guided-template-builder" data-template-builder data-operator-editor>
-    <Typography.Text strong>{props.label}</Typography.Text>
+    <BodyText strong>{props.label}</BodyText>
     <TemplateMentionEditor label={props.label} value={props.value} onChange={props.onChange} onCommit={props.onCommit}
       handleRef={editor} chips={chips} multiline={props.multiline} placeholder={props.placeholder} disabled={props.disabled} />
     <div className="template-local-tools">
@@ -151,7 +151,7 @@ function TokenSubstitutionTemplateInput(props: BuilderTokenTemplateInputProps): 
     </div>}
     {tooLong && <Alert type="error" message={`Template must be ${props.maxLength} characters or fewer.`} />}
     <div className="guided-template-preview">
-      <Typography.Text strong>Preview</Typography.Text>
+      <BodyText strong>Preview</BodyText>
       <div className="template-preview-output" aria-live="polite">{preview}</div>
       <TextSurfaceCounter surface={props.surface} text={preview} />
     </div>
@@ -337,10 +337,10 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
       }}
     >
       <div className="guided-template-head">
-        <Typography.Text strong>{props.label}</Typography.Text>
-        {props.preview ? <Typography.Text type="secondary">{props.preview}</Typography.Text> : null}
+        <BodyText strong>{props.label}</BodyText>
+        {props.preview ? <BodyText type="secondary">{props.preview}</BodyText> : null}
       </div>
-      <Input.TextArea
+      <TextArea
         ref={inputRef}
         disabled={props.disabled}
         maxLength={props.maxLength}
@@ -396,7 +396,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
         ) : null}
       </div>
       {samplePreview ? <div className="guided-template-preview">
-        <Typography.Text strong>Preview</Typography.Text>
+        <BodyText strong>Preview</BodyText>
         <div className="template-preview-output" aria-live="polite">{samplePreview}</div>
         <TextSurfaceCounter surface={props.surface} text={samplePreview} />
       </div> : props.surface && !conditionDraft && !guidedPreview ? <TextSurfaceCounter surface={props.surface} text={props.value} /> : null}
@@ -404,7 +404,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
       {conditionDraft ? (
         <BuilderItemCard>
           <Space direction="vertical" size="small" className="full-width">
-            <Typography.Text strong>{conditionDraft.mode === 'add' ? 'Add conditional text' : 'Edit conditional text'}</Typography.Text>
+            <BodyText strong>{conditionDraft.mode === 'add' ? 'Add conditional text' : 'Edit conditional text'}</BodyText>
             <label className="guided-field">
               <span>When this value is available</span>
               <Select
@@ -422,7 +422,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
             </label>
             <label className="guided-field">
               <span>Then show</span>
-              <Input.TextArea
+              <TextArea
                 autoSize={{ minRows: 2, maxRows: 6 }}
                 value={conditionDraft.truthySource}
                 onFocus={() => setConditionDraft((current) => current ? { ...current, activeBranch: 'truthy' } : current)}
@@ -438,7 +438,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
             {conditionDraft.hasElse ? (
               <label className="guided-field">
                 <span>Otherwise show</span>
-                <Input.TextArea
+                <TextArea
                   autoSize={{ minRows: 2, maxRows: 6 }}
                   value={conditionDraft.falsySource}
                   onFocus={() => setConditionDraft((current) => current ? { ...current, activeBranch: 'falsy' } : current)}
@@ -455,7 +455,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
             </div>
             {conditionDraftIssue ? <Alert type="error" showIcon message={conditionDraftIssue} /> : null}
             <Space wrap>
-              <Button type="primary" disabled={Boolean(conditionDraftIssue)} onClick={applyConditionDraft}>Apply condition</Button>
+              <Button variant="primary" disabled={Boolean(conditionDraftIssue)} onClick={applyConditionDraft}>Apply condition</Button>
               <Button onClick={() => setConditionDraft(undefined)}>Cancel</Button>
             </Space>
           </Space>
@@ -463,7 +463,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
       ) : null}
       {conditions.length > 0 ? (
         <div className="guided-condition-list">
-          <Typography.Text strong>Conditions</Typography.Text>
+          <BodyText strong>Conditions</BodyText>
           {conditions.map((condition) => {
             const pathKey = templateConditionPathKey(condition.path);
             const variable = conditionVariables.find((candidate) => candidate.token === condition.token);
@@ -471,20 +471,20 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
             return (
               <div className="guided-condition-row" key={pathKey} style={{ marginInlineStart: condition.depth * 14 }}>
                 <div>
-                  <Typography.Text>When {variable?.label ?? condition.token} has a value</Typography.Text>
-                  <Typography.Text type="secondary">{condition.hasElse ? 'With otherwise text' : 'No otherwise text'}</Typography.Text>
+                  <BodyText>When {variable?.label ?? condition.token} has a value</BodyText>
+                  <BodyText type="secondary">{condition.hasElse ? 'With otherwise text' : 'No otherwise text'}</BodyText>
                 </div>
                 {removing ? (
                   <Space wrap>
                     <Button size="small" onClick={() => removeCondition(condition.path, 'truthy')}>Keep Then</Button>
                     {condition.hasElse ? <Button size="small" onClick={() => removeCondition(condition.path, 'falsy')}>Keep Otherwise</Button> : null}
-                    <Button size="small" danger onClick={() => removeCondition(condition.path, 'none')}>Remove all text</Button>
+                    <Button size="small" destructive onClick={() => removeCondition(condition.path, 'none')}>Remove all text</Button>
                     <Button size="small" onClick={() => setRemovingPath(undefined)}>Cancel</Button>
                   </Space>
                 ) : (
                   <Space>
-                    <Button type="text" size="small" icon={<Pencil size={14} />} aria-label={`Edit ${condition.token} condition`} onClick={() => startEditingCondition(condition.path)} />
-                    <Button type="text" danger size="small" icon={<Trash2 size={14} />} aria-label={`Remove ${condition.token} condition`} onClick={() => setRemovingPath(condition.path)} />
+                    <Button variant="text" size="small" icon={<Pencil size={14} />} aria-label={`Edit ${condition.token} condition`} onClick={() => startEditingCondition(condition.path)} />
+                    <Button variant="text" destructive size="small" icon={<Trash2 size={14} />} aria-label={`Remove ${condition.token} condition`} onClick={() => setRemovingPath(condition.path)} />
                   </Space>
                 )}
               </div>
@@ -509,11 +509,11 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
               );
             })}
           </Space>
-          <Typography.Text type="secondary">
+          <BodyText type="secondary">
             Preview: {guidedPreview || (props.emptyResult === 'reject'
               ? 'No output — runtime rejects this result'
               : 'No output — message is suppressed')}
-          </Typography.Text>
+          </BodyText>
           <TextSurfaceCounter surface={props.surface} text={guidedPreview ?? ''} />
         </div>
       ) : null}
