@@ -175,7 +175,7 @@ export interface PrimaryDeviceManagementDeps {
  * The primary device as operators manage it: whether it runs and what it does now, which account each of its
  * WhatsApp slots holds, and two device steps an operator may ask for (reading the slots again, listing an
  * account's linked devices). Both steps hold the device for a minute or two, like any of its own steps: viewers
- * on Primary move to Linked device meanwhile. Connecting, linking and moving accounts stay with the onboarding service.
+ * on Primary move to Web meanwhile. Connecting, linking and moving accounts stay with the onboarding service.
  */
 /** A name a person gave, not a number or an empty string. */
 function readableName(value: string | null | undefined): string | null {

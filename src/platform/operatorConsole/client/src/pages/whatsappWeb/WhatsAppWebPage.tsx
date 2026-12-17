@@ -18,7 +18,7 @@ import { NATIVE_UI_PLACE_ORDER, NATIVE_UI_PLACES, interactLocked, nativeUiChoice
 import { readBubbleReturn, useNativeUiOverlay } from './WhatsAppWebOverlay';
 
 /**
- * The WhatsApp Remote workspace (USER 12-11): both viewers of the selected account, Primary and Linked device, in the big
+ * The WhatsApp Remote workspace (USER 12-11): both viewers of the selected account, Primary and Web, in the big
  * page. Entered from the floating window's "Open WhatsApp Remote", it opens the same viewer and offers the way back:
  * the page the operator was on, with the floating window reopened where and as it was.
  */
@@ -49,10 +49,10 @@ export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
 }
 
 /**
- * The WhatsApp Remote of one account: Primary, the primary device's own screen, or Linked device, its
- * WhatsApp Web workspace. Linked device starts a real browser on the server, so nothing opens until
+ * The WhatsApp Remote of one account: Primary, the primary device's own screen, or Web, its
+ * WhatsApp Web workspace. Web starts a real browser on the server, so nothing opens until
  * the operator asks, not when the tab is shown. A panel handoff needs WhatsApp Web's tools, so it
- * opens Linked device.
+ * opens Web.
  */
 export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; openAt?: NativeUiPlace | undefined; linkedOnly?: boolean; handoff?: { chatId: string; panel: NativeChatPanel } | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
   /** Where the operator opened the window: a place, `auto` for the recommended one, or null while closed. */
@@ -103,7 +103,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
         </div>;
         return <section className="whatsapp-web-section" aria-label="WhatsApp Remote">
           {props.toolbarHost === undefined ? toolbar : props.toolbarHost ? createPortal(toolbar, props.toolbarHost) : null}
-          {status.identityStatus === 'mismatched' ? <Alert type="error" showIcon message="Linked device (WhatsApp Web) is signed in to a different number"
+          {status.identityStatus === 'mismatched' ? <Alert type="error" showIcon message="Web is signed in to a different number"
             description={`Expected ${status.expectedAccountPhoneNumber ?? props.label}. Sign out of WhatsApp Web and link it to this account again.`} /> : null}
           {props.linkedOnly && !open && <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />}
           {open && status.display === 'web' && !status.observedWid && status.identityStatus !== 'mismatched'
@@ -136,7 +136,7 @@ function openElsewhere(status: WhatsAppWebStatus, whatsAppSessionId: string, run
 }
 
 /**
- * The ways to open WhatsApp Remote: Primary and Linked device, the recommended one first. Primary that
+ * The ways to open WhatsApp Remote: Primary and Web, the recommended one first. Primary that
  * another operator acts on opens to watch only; a place the operator may not use is disabled and
  * says why.
  */
@@ -171,7 +171,7 @@ function OpenNativeUi(props: { linkedOnly?: boolean; status: WhatsAppWebStatus; 
     })}
     {places.some(place => nativeUiChoice(props.status, place)?.recommended) &&
       <Typography.Text type="secondary">Recommendations favor a screen you can control without interrupting other viewers.</Typography.Text>}
-    {props.handoff ? <Typography.Text type="secondary">Linked device supports all available WhatsApp panel shortcuts.</Typography.Text> : null}
+    {props.handoff ? <Typography.Text type="secondary">Web supports all available WhatsApp panel shortcuts.</Typography.Text> : null}
   </div>;
 }
 

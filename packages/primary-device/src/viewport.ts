@@ -948,7 +948,7 @@ export class Viewport {
       this.device.journal('viewport', 'app-lock-failed', (error as Error).message);
       await this.unpin('control refused');
       release();
-      throw new ViewportError(409, 'not-locked', 'The primary device could not be kept inside WhatsApp, so it cannot be controlled now. Try again, or use Linked device.');
+      throw new ViewportError(409, 'not-locked', 'The primary device could not be kept inside WhatsApp, so it cannot be controlled now. Try again, or use Web.');
     }
     if (this.session !== session || session.state !== 'shown') {
       session.pinWanted = false;

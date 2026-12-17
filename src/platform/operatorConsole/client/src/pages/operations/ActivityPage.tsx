@@ -46,7 +46,7 @@ const PHRASES: Array<[RegExp, string]> = [
   [/^operator_console\.whatsapp_web\.stopped$/, 'closed WhatsApp Remote'],
   [/^operator_console\.whatsapp_web\.control\.acquired$/, 'took control of WhatsApp Remote'],
   [/^operator_console\.whatsapp_web\.control\.released$/, 'gave back WhatsApp Remote control'],
-  [/^operator_console\.whatsapp_web\.display\.switched$/, 'moved WhatsApp Remote between Primary and Linked device'],
+  [/^operator_console\.whatsapp_web\.display\.switched$/, 'moved WhatsApp Remote between Primary and Web'],
   [/^operator_console\.whatsapp_web\.waiting$/, 'waited for a free WhatsApp Remote window'],
   [/^operator_console\.assistant_account\.created$/, 'added an assistant account'],
   [/^operator_console\.assistant_account\.updated$/, 'edited an assistant account'],

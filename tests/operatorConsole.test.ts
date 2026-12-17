@@ -383,13 +383,14 @@ describe('operator console', () => {
       title: 'WhatsApp Remote',
       renderer: 'whatsAppWeb',
       path: '/native-ui',
-      workspace: { id:'native-ui', label: 'WhatsApp Remote' },
+      workspace: { id:'native-ui', label: 'WhatsApp Remote', icon: 'whatsapp' },
       contextPicker: 'account'
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([]);
     const workspaces = manifest.modules.flatMap(module => module.pages)
       .flatMap(page => !page.navHidden && page.workspace ? [page.workspace] : [])
       .sort((a, b) => a.order - b.order);
+    expect(workspaces.find((group) => group.id === 'whatsapp')?.icon).toBe('messages');
     expect([...new Set(workspaces.map(group => group.label))]).toEqual([
       'Chats', 'Bots', 'WAAPS', 'Accounts & Devices', 'WhatsApp Remote', 'Platform', 'Operations'
     ]);

@@ -113,7 +113,7 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
   return <Section title="Accounts on the device" flush
     description={`Each WhatsApp app on each Android user holds up to ${props.status.placement?.appSharing === 'never' ? 'one account by the placement policy' : 'two accounts, which then share its identity on the device'}.${lastChecked ? ` Last read from the device ${formatWhen(lastChecked)}.` : ''}`}
     actions={<Popconfirm title="Check the primary device?"
-      description={<div className="primary-device-confirm">The device opens each WhatsApp app to read which account it holds. This takes a minute or two; anyone using Primary moves to Linked device meanwhile.</div>}
+      description={<div className="primary-device-confirm">The device opens each WhatsApp app to read which account it holds. This takes a minute or two; anyone using Primary moves to Web meanwhile.</div>}
       okText="Check" onConfirm={() => void startCheck()} disabled={checking || Boolean(props.status.job)}>
       <Button icon={<ScanLine size={15} />} loading={starting || checking} disabled={checking || Boolean(props.status.job)}>
         {checking ? 'Scanning accounts' : 'Scan device accounts'}

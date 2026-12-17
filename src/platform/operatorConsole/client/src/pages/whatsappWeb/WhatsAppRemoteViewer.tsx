@@ -50,7 +50,7 @@ export function WhatsAppRemoteViewer(props: {
   toolbarTarget?: HTMLElement | null | undefined;
   /** Minimized: stay connected (keeps the window open) but skip rendering frames. */
   paused?: boolean | undefined;
-  /** Where the window opens first: Primary, Linked device, or `auto` for the recommended place. */
+  /** Where the window opens first: Primary, Web, or `auto` for the recommended place. */
   display?: 'auto' | NativeUiPlace | undefined;
   layout?: 'auto' | 'phone' | 'desktop' | undefined;
 }): ReactElement {
@@ -191,7 +191,7 @@ export function WhatsAppRemoteViewer(props: {
     });
     source.onerror = (event) => {
       // EventSource calls onerror for those reports too: only a lost connection drops the viewer's credential
-      // (12-07: after Primary failed to open, Linked device and Interact answered "Reconnect this WhatsApp viewer.").
+      // (12-07: after Primary failed to open, Web and Interact answered "Reconnect this WhatsApp viewer.").
       if (event instanceof MessageEvent) return;
       setStreamError('WhatsApp Remote disconnected.');
       setViewerCredential(viewerId);
@@ -360,7 +360,7 @@ export function WhatsAppRemoteViewer(props: {
     : status?.deviceState === 'opening' || status?.deviceState === 'showing' ? 'Bringing this account to the front on the primary device and checking it.'
     : status?.deviceState === 'busy' ? status.deviceDetail ?? 'The primary device is running another step.'
     : null;
-  // Primary (the device's screen) or Linked device (WhatsApp Web): the operator moves this window between them.
+  // Primary (the device's screen) or Web: the operator moves this window between them.
   const [switching, setSwitching] = useState(false);
   const switchDisplay = (place: NativeUiPlace) => {
     setSwitching(true);
@@ -438,7 +438,7 @@ export function WhatsAppRemoteViewer(props: {
       {props.handoff ? <div className="whatsapp-web-native-handoff">
         {onDevice && (!capabilities.openPhoneChat || props.handoff.panel !== 'chat' ||
             !/^[1-9]\d{6,14}@(s\.whatsapp\.net|c\.us)$/.test(props.handoff.chatId))
-          ? <Typography.Text type="secondary">This shortcut is unavailable on the Primary device. Choose Linked device to open it.</Typography.Text>
+          ? <Typography.Text type="secondary">This shortcut is unavailable on the Primary device. Choose Web to open it.</Typography.Text>
           : <>
         <Button size="small" type="primary" loading={handoffBusy} disabled={!canSendInput || status?.identityStatus !== 'matched'}
           onClick={() => {
@@ -645,7 +645,7 @@ export function WhatsAppRemoteViewer(props: {
             <span>{status?.placementNotice ? 'Waiting for a free window'
               : onDevice
               ? status?.state === 'failed' ? 'Primary, the primary device\'s screen, failed to open' : 'Waiting for Primary, the primary device\'s screen'
-              : status?.state === 'stopped' ? 'WhatsApp Remote is closed' : status?.state === 'failed' ? 'Linked device (WhatsApp Web) failed to start' : status?.starting ? 'Starting Linked device (WhatsApp Web)' : 'Waiting for Linked device (WhatsApp Web)'}</span>
+              : status?.state === 'stopped' ? 'WhatsApp Remote is closed' : status?.state === 'failed' ? 'Web failed to start' : status?.starting ? 'Starting Web' : 'Waiting for Web'}</span>
           </div>
         )}
       </div>

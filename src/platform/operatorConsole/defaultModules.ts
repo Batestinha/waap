@@ -432,7 +432,7 @@ function whatsAppWebModule(): OperatorConsoleModule {
     manifest: {
       id: 'whatsapp-web',
       title: 'WhatsApp Remote',
-      description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Linked device, WhatsApp Web.',
+      description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Web, WhatsApp Web.',
       navOrder: 37,
       permissions: ['operator_console.read', 'operator_console.whatsapp_web.view'],
       actions: [],
@@ -440,7 +440,7 @@ function whatsAppWebModule(): OperatorConsoleModule {
         id: 'whatsapp-web',
         title: 'WhatsApp Remote',
         navLabel: 'WhatsApp Remote',
-        description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Linked device, WhatsApp Web.',
+        description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Web, WhatsApp Web.',
         path: '/platform/whatsapp-web',
         apiPath: '/api/v1/whatsapp-web/status',
         renderer: 'whatsAppWeb',

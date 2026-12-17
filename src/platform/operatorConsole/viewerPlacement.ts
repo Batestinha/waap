@@ -3,11 +3,11 @@
  *
  * - **Primary** is the primary device's own screen. It is cheap, but one device shows one account
  *   at a time.
- * - **Linked device** is the account's WhatsApp Web workspace, a linked device. It costs a Chromium
+ * - **Web** is the account's WhatsApp Web workspace, a linked device. It costs a Chromium
  *   per window, but every account has its own.
  *
  * One account can be open in both at once: one operator acts on Primary while another acts on
- * Linked device. Primary is recommended whenever it is free.
+ * Web. Primary is recommended whenever it is free.
  *
  * Primary is locked for interacting while another operator acts on it; watching it stays
  * allowed. Showing another account there is locked while another operator looks at it, because
@@ -44,7 +44,7 @@ export interface ChoiceInput {
   deviceOffersAccount: boolean;
   /**
    * A device step (linking, a check) holds the device: nobody watches or acts on Primary until it ends, and its
-   * viewers move to Linked device (user 12-06).
+   * viewers move to Web (user 12-06).
    */
   deviceBusy: boolean;
   /** The window on the device's screen, of any account. */
@@ -142,15 +142,15 @@ export function choiceRefusal(reason: ChoiceRefusal, holder: string | null): str
     case 'device-unavailable':
       return 'Primary is unavailable: the primary device does not hold this account or cannot show its screen.';
     case 'device-busy':
-      return 'Primary is unavailable while the primary device runs a background step (linking, a check, a backup). Use Linked device until it ends.';
+      return 'Primary is unavailable while the primary device runs a background step (linking, a check, a backup). Use Web until it ends.';
     case 'display-in-use':
       return `Primary shows ${holder ?? 'another account'} for another operator.`;
     case 'display-controlled':
-      return 'Another operator is acting on Primary. You can watch, or open Linked device to act.';
+      return 'Another operator is acting on Primary. You can watch, or open Web to act.';
     case 'web-unavailable':
-      return 'Linked device is unavailable: this account\'s WhatsApp Web workspace is not linked.';
+      return 'Web is unavailable: this account\'s WhatsApp Web workspace is not linked.';
     case 'web-full':
-      return 'Every Linked device window is in use by other operators.';
+      return 'Every Web window is in use by other operators.';
   }
 }
 

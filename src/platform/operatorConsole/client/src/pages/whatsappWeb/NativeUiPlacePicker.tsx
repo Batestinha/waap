@@ -6,7 +6,7 @@ import type { NativeUiChoice, NativeUiPlace, WhatsAppWebStatus } from '../../typ
 /** The operator's names for the two places an account's WhatsApp Remote shows. Icons are components: nothing renders on import. */
 export const NATIVE_UI_PLACES: Record<NativeUiPlace, { label: string; description: string; Icon: LucideIcon }> = {
   'primary-device': { label: 'Primary', description: 'The primary device\'s own screen', Icon: Smartphone },
-  web: { label: 'Linked device', description: 'WhatsApp Web, a linked device', Icon: Globe }
+  web: { label: 'Web', description: 'WhatsApp Web', Icon: Globe }
 };
 
 export const NATIVE_UI_PLACE_ORDER: NativeUiPlace[] = ['primary-device', 'web'];
@@ -21,7 +21,7 @@ export function interactLocked(choice: NativeUiChoice | undefined): boolean {
 }
 
 /**
- * Moves the open window between Primary and Linked device. The menu marks the recommended place, and
+ * Moves the open window between Primary and Web. The menu marks the recommended place, and
  * a lock on Primary while another operator acts there: watching it stays allowed.
  */
 export function NativeUiPlacePicker(props: { status: WhatsAppWebStatus | null; busy: boolean; onPick: (place: NativeUiPlace) => void }): ReactElement | null {

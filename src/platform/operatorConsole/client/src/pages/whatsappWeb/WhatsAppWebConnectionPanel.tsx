@@ -45,7 +45,7 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
   const body = { whatsAppSessionId: props.whatsAppSessionId, display: 'web' };
   const openInNativeUi = () => { if (props.runtimeBindingId) navigate(whatsAppWebPagePath(props.runtimeBindingId, { place: 'web' })); };
   return <AsyncBoundary state={state}>{status => {
-    // The status answers for the Linked device window; another place's window is not this device's health.
+    // The status answers for the Web window; another place's window is not this device's health.
     const web = status.display === undefined || status.display === 'web';
     const lane = web ? STATE[status.state] ?? STATE.stopped : STATE.stopped;
     const open = web && status.running;
@@ -105,7 +105,7 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
           <Button danger icon={<ShieldAlert size={15} />} loading={busy === 'clear'} disabled={busy !== null}
             onClick={() => modal.confirm({
               title: 'Clear WhatsApp Web\'s sign-in?',
-              content: 'This closes WhatsApp Web and deletes its browser profile on the server. It must be linked again before WhatsApp Remote\'s Linked device works.',
+              content: 'This closes WhatsApp Web and deletes its browser profile on the server. It must be linked again before Web can open in WhatsApp Remote.',
               okText: 'Clear sign-in', okButtonProps: { danger: true },
               onOk: () => run('clear', () => api('/api/v1/whatsapp-web/profile', { method: 'DELETE', bodyJson: { whatsAppSessionId: props.whatsAppSessionId, confirm: true } }),
                 'WhatsApp Web\'s sign-in was cleared.')

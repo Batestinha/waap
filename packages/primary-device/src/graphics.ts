@@ -103,7 +103,7 @@ export class GraphicsWatch {
     if (this.current.state !== 'failing') return null;
     const since = this.current.since ? ` since ${this.current.since.slice(11, 16)} UTC` : '';
     return `Android cannot draw its screen: its graphics buffers keep failing${since}. `
-      + 'The host restarts Android within a few minutes; WhatsApp Web (Linked device) works meanwhile.';
+      + 'The host restarts Android within a few minutes; WhatsApp Web works meanwhile.';
   }
 
   async check(): Promise<GraphicsStatus> {

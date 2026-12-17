@@ -3447,7 +3447,7 @@ button.m-row-main { cursor:pointer; }
 .account-viewer-tools { display:flex; align-items:center; min-width:0; }
 .whatsapp-web-mode-menu-item { display:flex; flex-direction:column; gap:2px; }
 .whatsapp-web-mode-menu-item small { color:var(--m-text-muted); font-size:12px; font-weight:400; }
-/* The ways to open the native UI (Primary, Linked device), the recommended one first. */
+/* The ways to open the native UI (Primary, Web), the recommended one first. */
 .native-ui-chooser { display: flex; flex: 1; min-height: 0; overflow: auto; padding: 16px; }
 .native-ui-chooser > div { width: min(100%, 760px); margin: auto; text-align: center; }
 .native-ui-chooser h2 { font-size: 22px; font-weight: 600; line-height: 1.25; }

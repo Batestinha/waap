@@ -550,14 +550,14 @@ export interface WhatsAppWebStatus {
   chatOpen?: boolean;
   backAvailable?: boolean;
   navAvailable?: boolean;
-  /** Where this native UI window is open: Primary (the primary device's screen) or Linked device (WhatsApp Web). */
+  /** Where this native UI window is open: Primary (the primary device's screen) or Web. */
   display?: NativeUiPlace;
   deviceState?: 'opening' | 'showing' | 'shown' | 'busy' | 'failed' | 'closed';
   deviceDetail?: string | null;
   deviceControl?: boolean;
   /** Why this window waits instead of opening; it opens when a window is free. */
   placementNotice?: string | null;
-  /** Why the console moved this viewer from Primary to Linked device by itself (a device step took the device). */
+  /** Why the console moved this viewer from Primary to Web by itself (a device step took the device). */
   movedNotice?: string | null;
   /** Where the operator may open the account now, and which place the console recommends. */
   choices?: { primary: NativeUiChoice; linkedDevice: NativeUiChoice };
@@ -572,7 +572,7 @@ export interface WhatsAppWebStatus {
   };
 }
 
-/** Where an account's native UI shows: `primary-device` is Primary, the device's own screen; `web` is Linked device, WhatsApp Web. */
+/** Where an account's native UI shows: `primary-device` is Primary, the device's own screen; `web` is Web, WhatsApp Web. */
 export type NativeUiPlace = 'primary-device' | 'web';
 
 /** One place an account's native UI can open. */

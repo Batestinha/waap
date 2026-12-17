@@ -736,7 +736,7 @@ function installLane(service: unknown, sessionId: string, engine: unknown, patch
   return lane;
 }
 
-/** The Linked device (WhatsApp Web) window of `sessionId` inside the service. */
+/** The Web window of `sessionId` inside the service. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function laneOf(service: unknown, sessionId = 'session-a'): any {
   return (service as { lanes: Map<string, unknown> }).lanes.get(`web:${sessionId}`);

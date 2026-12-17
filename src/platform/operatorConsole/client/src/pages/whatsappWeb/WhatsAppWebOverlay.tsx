@@ -46,7 +46,7 @@ const STATUS_COPY: Record<WhatsAppWebStatus['state'], { label: string; tone: 'ok
   failed: { label: 'Failed', tone: 'error' }
 };
 
-/** The WhatsApp Remote workspace (USER 12-11): both viewers, Primary and Linked device, in the big page. */
+/** The WhatsApp Remote workspace (USER 12-11): both viewers, Primary and Web, in the big page. */
 export const NATIVE_UI_PAGE_PATH = '/native-ui';
 /** Its old path, still an alias of the workspace. */
 const WHATSAPP_WEB_PAGE_ALIAS = '/platform/whatsapp-web';
