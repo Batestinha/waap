@@ -21,8 +21,14 @@ older viewer switches it back to driving the page itself.
 | `Dockerfile` | Chromium and its helpers from one Debian snapshot. Build from the repository root. |
 | `package.json`, `package-lock.json` | Puppeteer at run time. esbuild, zod and whatsapp-web.js (its injected helpers) only to bundle the engine, at the console's versions. |
 | `context.txt` | The WABP sources the engine is bundled from; the release tool copies exactly these. |
+| `qualify.cjs` | Runs the console browser suites and Primary VP8 fixture with the candidate viewer image. |
 | `compose.yaml` | The service: same isolation, volumes and network as the runtime inside WABP. |
 | `topomare-wabp-web-viewer.service` | Starts with WABP and stops with it. A coordinated backup stops it too. |
+
+Protected account companion workers use the running viewer's image. The host replaces those
+workers during a viewer switch. Verify each replacement against the signed image, its assigned
+network route, and the same profile and IPC mounts. The rollback must restore the workers to the
+previous viewer image as well.
 
 ## Cutover order
 
