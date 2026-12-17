@@ -19,5 +19,12 @@
     "exactOptionalPropertyTypes": true,
     "types": ["vite/client"]
   },
-  "include": ["src/platform/operatorConsole/client", "vite.operator-console.config.ts"]
+  "include": [
+    "src/platform/operatorConsole/client",
+    "vite.operator-console.config.ts",
+    "vite.member-archive.config.ts",
+    "tests/fixtures/chats-composer-shots.tsx",
+    "tests/fixtures/configured-source-language.tsx",
+    "tests/fixtures/whatsapp-web-runtime.tsx"
+  ]
 }
