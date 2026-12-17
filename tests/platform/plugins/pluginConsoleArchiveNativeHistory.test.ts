@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { usableProfileWhere } from '../../../src/platform/governance/units/sharedProfiles';
 import { expect, it, vi } from 'vitest';
 import { createPluginConsoleArchive } from '../../../src/platform/operatorConsole/pluginConsoleArchive';
 import { PluginConsoleScopeDirectory } from '../../../src/platform/operatorConsole/pluginConsoleScopeDirectory';
@@ -6,14 +8,15 @@ import { PluginConsoleGroupDirectory } from '../../../src/platform/operatorConso
 it('counts what a native history share could carry only for a group the scope covers, for a member joining now', async () => {
   const db = {
     botProfile: {
-      findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
-        where.whatsAppAccountId === 'account-fixture' && where.id === 'scope-root' ? { id: 'scope-root', parentScopeId: null } : null),
+      findFirst: vi.fn(async ({ where }: { where: { id: string; OR: unknown } }) =>
+        isDeepStrictEqual(where.OR, usableProfileWhere('account-fixture').OR) && where.id === 'scope-root' ? { id: 'scope-root', parentScopeId: null } : null),
       findMany: vi.fn(async () => [])
     },
+    unitChat: { findMany: vi.fn(async ({ where }) => where.chatId ? [{ chatId: 'owned@g.us', unitId: 'unit' }] : []) },
     groupRegistry: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string; topologyCoverageGrants?: unknown } }) =>
       where.runtimeBindingId !== 'runtime-fixture' || where.topologyCoverageGrants ? [] : [{ id: 'group-fixture',
         chatId: 'owned@g.us', displayName: 'Fixture group', communityMetadata: null,
-        scopes: [{ scope: { id: 'scope-root', name: 'Fixture', kind: 'GROUP_BUNDLE' } }] }]) }
+        chatProfiles: [{ botProfileId: 'scope-root', botProfile: { id: 'scope-root', name: 'Fixture', kind: 'GROUP_BUNDLE' } }] }]) }
   };
   const groupHistoryShareCandidates = vi.fn(async () => [{ message: { messageType: 'chat', hasMedia: false, bodyText: 'hello' }, viewOnce: null }]);
   const capabilities = createPluginConsoleArchive({

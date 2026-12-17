@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { usableProfileWhere } from '../../../src/platform/governance/units/sharedProfiles';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
@@ -103,8 +105,8 @@ function capabilityFixture(access: 'read' | 'mutation' = 'mutation', authorizati
   };
   const updatedAt = new Date('2026-09-12T12:00:00Z');
   const db = {
-    botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; OR: Array<{ whatsAppAccountId?: string }> } }) =>
-      where.id === 'owned-scope' && where.OR.some(filter => filter.whatsAppAccountId === 'account-fixture')
+    botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; OR: unknown } }) =>
+      where.id === 'owned-scope' && isDeepStrictEqual(where.OR, usableProfileWhere('account-fixture').OR)
         ? { id: where.id, whatsAppAccountId: 'account-fixture', parentScopeId: null, timezone: 'Europe/Lisbon' } : null) },
     pluginInstance: {
       findUnique: vi.fn(async () => ({ id: 'instance-fixture', updatedAt,
@@ -153,7 +155,7 @@ it('binds configuration CAS to its account, plugin and unchanged revision while 
       { title: 'Changed', timezone: 'invalid-legacy-input' })).resolves.toEqual({ count: 1 });
     expect(f.db.pluginInstance.updateMany).toHaveBeenCalledWith({
       where: { id: 'instance-fixture', pluginId: 'fixture.garden', botProfileId: 'owned-scope', updatedAt: f.updatedAt,
-        botProfile: { OR: [{ whatsAppAccountId: 'account-fixture' }, { kind: { not: 'GLOBAL' } }] } },
+        botProfile: usableProfileWhere('account-fixture') },
       data: { configJson: { title: 'Changed', timezone: 'Asia/Tokyo' } }
     });
     await expect(f.context.clockFor('owned-scope')).resolves.toMatchObject({ timezone: 'Europe/Lisbon' });
