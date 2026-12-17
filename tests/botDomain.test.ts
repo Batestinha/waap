@@ -1,9 +1,11 @@
+import * as consoleSources from '../src/platform/operatorConsole/consolePluginSource';
 import { mkdirSync } from 'node:fs';
 import { cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
 import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { automationHold, observeRestriction } from '../src/platform/transport/accountRestrictions';
 import { CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
 import { changeCrewRule, joinPreview } from '../src/platform/governance/crews/profileRules';
+import { changeUnit } from '../src/platform/operatorConsole/unitDirectory';
 import { BotDirectory } from '../src/platform/operatorConsole/botDirectory';
 import { personalAssistant } from '../.cache/official-plugin-tests/legacy-assistant/personal';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
@@ -65,8 +67,14 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
     return { id: account.id, actor: actor.id };
   }
+  // Keep the historical routing cases on pre-cutover rows. Newly-created bots already own a default.
+  async function legacyBot(accountId: string) {
+    return db.bot.create({ data: { name: 'Mag', whatsAppAccountId: accountId,
+      changes: { create: { actor: 'test', toAccountId: accountId } },
+      units: { create: { kind: 'ACCOUNT', name: 'Mag', whatsAppAccountId: accountId } } } });
+  }
   async function setup() {
-    const bot = await createBot(db, { name: 'Mag', accountId: (await sender()).id });
+    const bot = await legacyBot((await sender()).id);
     const profile = await db.botProfile.create({ data: { kind: 'GROUP_BUNDLE', name: 'Independent',
       pluginInstances: { create: [heartbeat, notes, support, registration].map(p => ({ pluginId: p.manifest.pluginId, enabled: true })) } } });
     return { bot, profile };
@@ -103,7 +111,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const { bot, profile } = await setup();
     const a = bot.whatsAppAccountId;
     const b = (await sender()).id;
-    const other = await createBot(db, { name: 'Worker', accountId: b });
+    const other = await legacyBot(b);
     const actor = 'operator';
     const registry = new CrewRegistry(db, { record: vi.fn().mockResolvedValue(undefined) } as never);
     const { crewId } = await registry.create({ actor, employerBindingId: a });
@@ -206,7 +214,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
 
   it('runs without a group and separates shared configuration from data', async () => {
     const { bot, profile } = await setup();
-    const second = await createBot(db, { name: 'Giz', accountId: (await sender()).id });
+    const second = await legacyBot((await sender()).id);
     for (const botId of [bot.id, second.id]) await setBotRoute(db, { botId, profileId: profile.id, surface: 'bot' });
     const run = await runBotTask(db, heartbeat, bot.id, 'background');
     expect(run?.reply).toMatch(/^\d{4}-/);
@@ -263,7 +271,13 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
       contexts, origins: { record: async () => {}, lookup: async () => new Map() } });
     const pm = { ...message, fromMe: false, fromPrimaryPhone: false, body: '/support' };
     expect(await receive(pm)).toBe(false);
-    await setBotRoute(db, { surface: 'public_pm', botId: bot.id, profileId: profile.id });
+    const chatId = randomUUID() + '@g.us';
+    await db.groupRegistry.create({ data: { chatId, runtimeBindingId: a.id, displayName: 'Welcome', enrollmentStatus: 'ENROLLED' } });
+    const { unitId } = await changeUnit(db, { action: 'manage', chatId, party: { soloBotId: bot.id } }, 'test');
+    const unit = await db.unitAuthority.findUniqueOrThrow({ where: { unitId } });
+    await db.pluginInstance.create({ data: { botProfileId: unit.defaultProfileId, pluginId: support.manifest.pluginId, enabled: true } });
+    expect(await receive(pm)).toBe(false);
+    await changeUnit(db, { action: 'settings', unitId, revision: 1, name: 'Welcome', publicName: 'Welcome', acceptStrangers: true }, 'test');
     expect(await receive(pm)).toBe(true);
     await db.privateChatProfile.create({ data: { runtimeBindingId: a.id, identityId: person.actor } });
     expect(await receive(pm)).toBe(false);
@@ -352,7 +366,8 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const directory = new BotDirectory(db, app);
     const change = (value: unknown) => directory.change(value, 'operator');
     const bot = await change({ action: 'create', name: 'Private assistant', accountId: a.id }) as { id: string };
-    const profile = await change({ action: 'profile', name: 'Personal' }) as { id: string };
+    const profile = await db.botProfile.findFirstOrThrow({ where: { ownership: { unit: { ownerBotId: bot.id } } } });
+    await expect(change({ action: 'profile', name: 'Personal' })).rejects.toThrow('owning unit');
     await change({ action: 'account', botId: bot.id, accountId: a.id, revision: 1, confirm: true });
     await change({ action: 'route', botId: bot.id, profileId: profile.id, surface: 'self' });
     const directAssistant = personalAssistant(db, app);
@@ -366,6 +381,10 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
       origins: { record: async () => {}, lookup: async () => new Map() } });
     const question = '/assistant ' + 'x'.repeat(801);
     expect(await receive(question)).toBe(false);
+    const source = vi.spyOn(consoleSources, 'loadConsolePluginSource').mockResolvedValue({
+      verifiedConversation: true, plugin: directAssistant
+    } as Awaited<ReturnType<typeof consoleSources.loadConsolePluginSource>>);
+    try {
     await enable(true);
     expect((await directory.read()).profiles.find(p => p.id === profile.id)?.pluginInstances).toHaveLength(1);
     expect(await receive('a private note')).toBe(false);
@@ -374,5 +393,6 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     await enable(false);
     expect(await receive(question)).toBe(false);
     expect(sendText).toHaveBeenCalledTimes(1);
+    } finally { source.mockRestore(); }
   });
 });

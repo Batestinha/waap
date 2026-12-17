@@ -31,7 +31,7 @@ export interface CrewReservationMarker {
   reservedAt: string;
 }
 
-type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'runtimeSetting' | 'waMessage' | 'outboxMessage'>;
+type Db = Partial<Pick<PrismaClient, 'unitAuthority'>> & Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'runtimeSetting' | 'waMessage' | 'outboxMessage'>;
 
 interface Member { bindingId: string; accountId: string }
 
@@ -69,7 +69,12 @@ export class CrewPrivateDelivery {
    * past its delivery guard.
    */
   async route(row: OutboxMessage, payload: Record<string, unknown>): Promise<CrewRoute | undefined> {
-    const workers = await this.shareWorkers();
+    const guard = payload.deliveryGuard as { scopeId?: string } | undefined;
+    const scope = guard?.scopeId ?? payload.scopeId;
+    const authority = typeof scope === 'string' && this.options.db.unitAuthority
+      ? await this.options.db.unitAuthority.findUnique({ where: { unitId: scope } }) : null;
+    if (authority && !authority.crewId) return undefined;
+    const workers = await this.shareWorkers(authority?.crewId ?? undefined);
     if (!workers.length) return undefined;
     const now = this.now();
     const employer = this.options.employer;
@@ -157,11 +162,11 @@ export class CrewPrivateDelivery {
     return handoff.id;
   }
 
-  private async shareWorkers(): Promise<Member[]> {
+  private async shareWorkers(crewId?: string): Promise<Member[]> {
     const now = this.now();
-    if (this.crewCache && now - this.crewCache.at < CREW_CACHE_MS) return this.crewCache.workers;
+    if (!crewId && this.crewCache && now - this.crewCache.at < CREW_CACHE_MS) return this.crewCache.workers;
     const document = await readCrews(this.options.db);
-    const membership = crewRoleOf(document, this.options.employer.bindingId);
+    const membership = crewRoleOf(document, this.options.employer.bindingId, crewId);
 
     const ids = membership ? crewMembers(membership.crew).filter(id => id !== this.options.employer.bindingId && (id === membership.crew.employerBindingId || membership.crew.workers.some(worker => worker.bindingId === id && worker.duties.includes('privateMessages')))) : [];
     const bindings = ids.length ? await this.options.db.runtimeBinding.findMany({
@@ -170,7 +175,7 @@ export class CrewPrivateDelivery {
     }) : [];
     const workers = bindings.filter((binding) => READY_STATES.has(String(binding.whatsAppSession?.state)))
       .map((binding) => ({ bindingId: binding.id, accountId: binding.whatsAppAccountId }));
-    this.crewCache = { at: now, workers };
+    if (!crewId) this.crewCache = { at: now, workers };
     return workers;
   }
 

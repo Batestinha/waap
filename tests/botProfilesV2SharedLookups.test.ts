@@ -28,6 +28,7 @@ function matches(row: Row, where: Row | undefined): boolean {
     if (condition === undefined) return true;
     if (key === 'OR') return (condition as Row[]).some((part) => matches(row, part));
     if (key === 'AND') return (condition as Row[]).every((part) => matches(row, part));
+    if ((key === 'authority' || key === 'ownership') && row[key] === undefined) return condition === null;
     const value = row[key];
     if (condition !== null && typeof condition === 'object' && !(condition instanceof Date)) {
       const filter = condition as Row;

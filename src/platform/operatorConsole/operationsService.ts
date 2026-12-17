@@ -1749,6 +1749,9 @@ export class OperatorConsoleOperationsService {
 
   async attachGroupScope(input: unknown = {}) {
     const parsed = groupScopeMutationSchema.parse(input ?? {});
+    if (await this.db.unitProfile.count({ where: { profileId: parsed.scopeId } }) ||
+        await this.db.unitAuthority.count({ where: { unit: { chats: { some: { chatId: parsed.chatId } } } } }))
+      throw new Error('Configure profiles in the management unit.');
     const groups = await this.groupManagerForManagementTarget(parsed);
     await groups.attach(parsed.scopeId, parsed.chatId, parsed.displayName);
     return groups.getGroupStatus(parsed.chatId);
@@ -1756,6 +1759,9 @@ export class OperatorConsoleOperationsService {
 
   async detachGroupScope(input: unknown = {}) {
     const parsed = groupScopeMutationSchema.parse(input ?? {});
+    if (await this.db.unitProfile.count({ where: { profileId: parsed.scopeId } }) ||
+        await this.db.unitAuthority.count({ where: { unit: { chats: { some: { chatId: parsed.chatId } } } } }))
+      throw new Error('Configure profiles in the management unit.');
     const groups = await this.groupManagerForManagementTarget(parsed);
     const count = await groups.detach(parsed.scopeId, parsed.chatId);
     return {

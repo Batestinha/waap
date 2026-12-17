@@ -1,3 +1,5 @@
+import { projectUnit } from '../units/authority';
+import { CREWS_SETTING_KEY } from '../crews/crewRegistry';
 import { setTimeout as wait } from 'node:timers/promises';
 import { discoverCrewChats } from '../crews/profileRules';
 import { joinCommunityUnit, leaveCommunityUnit } from '../units/unitMembership';
@@ -1952,7 +1954,32 @@ export class GroupManager {
   ): Promise<void> {
 
     const input = { rootChatId: communityGroup.chatId, childChatId: group.chatId, pluginId: derivedByPluginId };
-    const change = owned ? await joinCommunityUnit(this.db, input) : await leaveCommunityUnit(this.db, input);
+    const move = (tx: Prisma.TransactionClient) => owned ? joinCommunityUnit(tx, input) : leaveCommunityUnit(tx, input);
+    const change = this.db.unitAuthority ? await this.db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+      const result = await move(tx);
+      if (result.kind === 'unchanged') return result;
+      const previous = result.kind === 'joined' ? result.fromUnitId : result.unitId;
+      const destination = result.kind === 'joined' ? result.unitId : result.toUnitId;
+      const ids = [previous, destination].flatMap(id => id ? [id] : []);
+      await tx.unitAuthority.updateMany({ where: { unitId: { in: ids } }, data: { revision: { increment: 1 } } });
+      if (destination && await tx.unitAuthority.findUnique({ where: { unitId: destination } })) {
+        await projectUnit(tx, destination);
+      } else if (previous) {
+        const obsolete = await tx.chatProfile.findMany({ where: {
+          group: { chatId: group.chatId }, botProfile: { ownership: { unitId: previous } }
+        }, select: { id: true } });
+        if (obsolete.length) {
+          const id = { in: obsolete.map(row => row.id) };
+          if (await tx.assistantPersonalityRoom.count({ where: { scopeGroupId: id } }))
+            throw new Error('Review historical voice rooms before moving this chat.');
+          await tx.chatProfile.deleteMany({ where: { id } });
+          await tx.operationalAssignment.updateMany({ where: { targetId: group.chatId, active: true },
+            data: { active: false, revision: { increment: 1 } } });
+        }
+      }
+      return result;
+    }, { isolationLevel: 'Serializable' }) : await move(this.db);
     if (change.kind === 'unchanged') return;
     await this.audit.record({
       groupId: group.id,

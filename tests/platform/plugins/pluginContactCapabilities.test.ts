@@ -1,3 +1,4 @@
+import { usableUnitWhere } from '../../../src/platform/governance/units/sharedProfiles';
 import { describe, expect, it, vi } from 'vitest';
 import { createPluginContactCapabilities, receiveCrewContact } from '../../../src/platform/pluginRuntime/runtime/pluginContactCapabilities';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
@@ -9,7 +10,7 @@ function fixture() {
   const state = { name: undefined as string | undefined, firstName: undefined as string | undefined, enabled: true, covered: true, member: true,
     managementMode: 'MANAGE' as 'MANAGE' | 'OBSERVE', fail: false, confirm: true, botWid: undefined as string | undefined };
   const scope = { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
-    where.id === 'scope' && where.whatsAppAccountId === 'account' ? { id: 'scope' } : null) };
+    where.id === 'scope' ? { id: 'scope' } : null) };
   const auditLog = { findMany: vi.fn().mockResolvedValue([]) };
   const transport = {
     getCurrentBotWid: async () => state.botWid ?? 'bot@c.us',
@@ -20,7 +21,7 @@ function fixture() {
     if (state.fail) throw new Error('app-state conflict');
     if (state.confirm) state.name = action.contactName;
   });
-  const input = { db: { botProfile: scope, auditLog } as never, accountId: 'account',
+  const input = { db: { unit: scope, auditLog } as never, accountId: 'account',
     manifest: { pluginId: 'official.address-book-sync', dangerousActions: ['contact.saveToAddressBook'] } as PluginManifest,
     scopes: { resolveGroupScopes: async () => state.covered ? [{ scopeId: 'child', groupId: 'group', groupWid: 'group@g.us', managementMode: state.managementMode }] : [],
       resolveEffectiveScopeIds: async () => ['scope', 'child'] },
@@ -28,7 +29,7 @@ function fixture() {
     contactLookupAddresses: (identity: Parameters<typeof identities.contactLookupAddresses>[0]) => identities.contactLookupAddresses(identity), transport, actions: { execute } as never };
   const contacts = createPluginContactCapabilities(input);
   const request = { scopeId: 'scope', groupWid: 'group@g.us', wid, contactName: 'Fixture Person (Escalada)', expectedName: null, reason: 'fixture' };
-  return { state, contacts, input, request, execute, scope, botProfile: scope, auditLog, lid };
+  return { state, contacts, input, request, execute, scope, unit: scope, auditLog, lid };
 }
 
 describe('plugin contact capability', () => {
@@ -86,7 +87,7 @@ describe('plugin contact capability', () => {
 
   it('reads only this plugin’s successful contact receipts in the authorized account scope', async () => {
     const f = fixture(); await f.contacts.readSaveReceipts('scope');
-    expect(f.botProfile.findFirst).toHaveBeenCalledWith({ where: { id: 'scope', whatsAppAccountId: 'account' }, select: { id: true } });
+    expect(f.unit.findFirst).toHaveBeenCalledWith({ where: { id: 'scope', ...usableUnitWhere('account') }, select: { id: true } });
     expect(f.auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
       scopeId: 'scope', action: 'plugin.action.executed', AND: [
         { targetJson: { path: ['pluginId'], equals: 'official.address-book-sync' } },
@@ -100,10 +101,11 @@ describe('native crew contact delivery', () => {
     const f = fixture();
     const requiredConfig = { enabled: true, audience };
     const sourceEnabled = vi.fn(async () => true);
-    const item = { id: 'item', sourceScopeId: 'original-unit', sourceBindingId: 'publisher', value: {
+    const item = { id: 'item', crewId: 'unit/original-unit', sourceScopeId: 'original-unit', sourceBindingId: 'publisher', value: {
       kind: 'saved-contact', wid: f.request.wid, name: 'Crew name', audience, requiredConfig } };
     const db = { botSetting: { findUnique: async () => ({ valueJson: {
       crews: [{ id: 'crew', employerBindingId: 'publisher', workers: [{ bindingId: 'receiver' }] }] } }) },
+      unitAuthority: { findUnique: async () => ({ crewId: 'crew' }) },
       pluginCrewItem: { findFirst: async () => item, count: async () => 1 },
       runtimeBinding: { findUniqueOrThrow: async () => ({ whatsAppAccountId: 'source-account' }) },
       whatsAppAccountContact: { findFirst: async () => ({ id: 'source-readback' }) },

@@ -1,3 +1,4 @@
+import { chatPool } from './authority';
 import { EnrollmentStatus, UnitKind, WhatsAppGroupDeparture, type PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from '../crews/crewRegistry';
 import { IdentityAddressService } from '../../identity/identityAddressService';
@@ -73,7 +74,10 @@ export async function chatServing(db: Db, input: { chatId: string; bindingId?: s
     const dismantle = dismantles.get(input.chatId);
     const present = [...new Set([...(input.bindingId ? [input.bindingId] : []), ...rows.map((row) => row.runtimeBindingId)])];
     const crews: ServingCrew[] = [];
-    for (const [key, anchor] of crewKeys(document, present)) {
+    const pool = await chatPool(db, input.chatId);
+    const anchorId = pool?.members[0]?.bindingId;
+    const parties = pool && anchorId ? new Map([[pool.owner.crewId ?? anchorId, anchorId]]) : crewKeys(document, present);
+    for (const [key, anchor] of parties) {
       const overview = await crewChatOverview(db, { bindingId: anchor, chatId: input.chatId });
       const members: ServingMember[] = [];
       for (const bot of overview.bots) {

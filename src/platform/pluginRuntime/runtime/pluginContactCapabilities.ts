@@ -65,10 +65,15 @@ export async function receiveCrewContact(input: NativeCrewContactHost, itemId: s
     if (!input.crewDb || !input.bindingId || !input.manifest.crewCollection || !input.manifest.dangerousActions.includes('contact.saveToAddressBook')) return 'preserved' as const;
     const db = input.crewDb;
     const members = await readCrews(db);
-    const membership = crewRoleOf(members, input.bindingId!);
-    if (!membership) return 'preserved' as const;
-    const item = await db.pluginCrewItem.findFirst({ where: { id: itemId, crewId: membership.crew.id, pluginId: input.manifest.pluginId, revision, deleted: false } });
-    if (!item || crewRoleOf(members, item.sourceBindingId)?.crew.id !== membership.crew.id) return 'preserved' as const;
+    const item = await db.pluginCrewItem.findFirst({ where: { id: itemId, pluginId: input.manifest.pluginId, revision, deleted: false } });
+    if (!item) return 'preserved' as const;
+    const responsible = async () => {
+      const owner = await db.unitAuthority?.findUnique({ where: { unitId: item.sourceScopeId } });
+      if (owner) return item.crewId === 'unit/' + item.sourceScopeId ? owner.crewId : null;
+      return item.crewId;
+    };
+    const crewId = await responsible();
+    if (!crewId || !crewRoleOf(members, input.bindingId!, crewId) || !crewRoleOf(members, item.sourceBindingId, crewId)) return 'preserved' as const;
     const data = contactProjection.parse(item.value);
     if (!authorizeLocal && (data.audience !== 'crew' || !Object.keys(data.requiredConfig).length)) return 'preserved' as const;
     const source = await db.runtimeBinding.findUniqueOrThrow({ where: { id: item.sourceBindingId }, select: { whatsAppAccountId: true } });
@@ -88,8 +93,8 @@ export async function receiveCrewContact(input: NativeCrewContactHost, itemId: s
     if (current.contactName === data.name) return appliedName === data.name ? 'confirmed' as const : 'preserved' as const;
     if (current.contactName && current.contactName !== appliedName) return 'preserved' as const;
     const latest = await readCrews(db);
-    if (crewRoleOf(latest, input.bindingId!)?.crew.id !== membership.crew.id
-      || crewRoleOf(latest, item.sourceBindingId)?.crew.id !== membership.crew.id || !await sourceEnabled()) return 'retry' as const;
+    if (await responsible() !== crewId || !crewRoleOf(latest, input.bindingId!, crewId)
+      || !crewRoleOf(latest, item.sourceBindingId, crewId) || !await sourceEnabled()) return 'retry' as const;
     await authorizeLocal?.();
     if (!await db.pluginCrewItem.count({ where: { id: item.id, revision, deleted: false } })) return 'retry' as const;
     await input.actions.execute({ pluginId: input.manifest.pluginId, manifest: input.manifest, scopeId: item.sourceScopeId,

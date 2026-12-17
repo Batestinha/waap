@@ -16,7 +16,7 @@ export class UnitResolver {
       select: {
         enrollmentStatus: true, whatsAppDeparture: true,
         standsAside: true,
-        chatProfiles: { select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } }
+        chatProfiles: { where: { botProfile: { ownership: null } }, select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } }
       }
     });
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED || group.standsAside || group.whatsAppDeparture) return null;
@@ -72,7 +72,7 @@ export class UnitResolver {
   async actingChats(runtimeBindingId: string = this.runtimeBindingId): Promise<Array<{ chatId: string; botProfileId: string; unitId: string | null; unitName: string | null; isUnitRoot: boolean }>> {
     const groups = await this.db.groupRegistry.findMany({
       where: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false, whatsAppDeparture: null },
-      select: { chatId: true, chatProfiles: { select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } },
+      select: { chatId: true, chatProfiles: { where: { botProfile: { ownership: null } }, select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } },
       orderBy: { chatId: 'asc' }
     });
     if (this.db.unitAuthority && this.db.bot) {
@@ -112,6 +112,10 @@ export class UnitResolver {
   async profileInContext(unitId: string): Promise<string | null> {
 
     const context = currentScopeClockContext(unitId);
+    if (context.botProfileId && this.db.unitAuthority) {
+      const active = await this.db.unitAuthority.findUnique({ where: { unitId }, select: { unitId: true } });
+      if (active) return this.profileForUnit(unitId, context.groupWid);
+    }
     return context.botProfileId ?? this.profileForUnit(unitId, context.groupWid);
   }
 

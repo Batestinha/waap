@@ -118,7 +118,7 @@ export class BotDirectory {
         if (!record || (!assistant && !record.plugin.manifest.execution)) throw new Error('Choose an installed bot plugin.');
         if (input.action === 'run') return await runBotTask(this.db, record.plugin, input.botId, 'console', actor) ?? {};
         const key = { botProfileId: input.profileId, pluginId: input.pluginId };
-        await this.db.botProfile.findFirstOrThrow({ where: { id: input.profileId, kind: { not: 'GLOBAL' } } });
+        await this.db.botProfile.findFirstOrThrow({ where: { id: input.profileId, kind: { not: 'GLOBAL' }, ownership: { retired: false, unit: { authority: { isNot: null } } } } });
         const current = await this.db.pluginInstance.findUnique({ where: { pluginId_botProfileId: key } });
         const settings = assistant ? { ...(current?.configJson as Record<string, unknown> ?? {}),
           personalMessages: input.enabled, ...(input.enabled && { enabled: true }) } : current?.configJson ?? {};

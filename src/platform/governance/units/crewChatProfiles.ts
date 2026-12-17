@@ -1,7 +1,8 @@
+import { chatPool, type AuthorityReader } from './authority';
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from '../crews/crewRegistry';
 
-type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'pluginInstance' | 'botProfile' | 'auditLog' | 'operationalAssignment'>;
+type Db = AuthorityReader & Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'pluginInstance' | 'botProfile' | 'auditLog' | 'operationalAssignment'>;
 
 export interface CrewChatBot {
   bindingId: string;
@@ -36,7 +37,8 @@ export interface CrewChatOverview {
  */
 export async function crewChatOverview(db: Db, input: { bindingId: string; chatId: string }): Promise<CrewChatOverview> {
   const document = await readCrews(db);
-  const membership = crewRoleOf(document, input.bindingId);
+  const pool = await chatPool(db, input.chatId);
+  const membership = pool && !pool.owner.crewId ? undefined : crewRoleOf(document, input.bindingId, pool?.owner.crewId ?? undefined);
   const crew = membership?.crew;
   const members: Array<{ bindingId: string; standing: CrewChatBot['standing'] }> = crew
     ? [{ bindingId: crew.employerBindingId, standing: 'employer' }, ...crew.workers.map((worker) => ({ bindingId: worker.bindingId, standing: 'worker' as const }))]

@@ -43,7 +43,7 @@ export async function createBot(db: PrismaClient, input: z.input<typeof creation
     const unit = await tx.unit.findFirstOrThrow({ where: { ownerBotId: bot.id, kind: 'ACCOUNT' } });
     const profile = await tx.botProfile.create({ data: { name: 'Default', kind: 'GROUP_BUNDLE', ownership: { create: { unitId: unit.id } } } });
     await tx.unitAuthority.create({ data: { unitId: unit.id, soloBotId: bot.id, defaultProfileId: profile.id } });
-    await projectUnit(tx, unit.id);
+    await projectUnit(tx, unit.id, false);
     await queuePresentation(tx, account.id, bot.id, { name: values.name !== account.displayName,
       picture: Boolean(values.avatar) && !importedPicture, importedPicture });
     return bot;
@@ -87,6 +87,9 @@ export async function setBotRoute(db: PrismaClient, input: z.input<typeof routeI
   const key = { botId, surface };
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+    const owner = await tx.unitAuthority.findFirst({ where: { unit: { kind: 'ACCOUNT', ownerBotId: botId } } });
+    if (surface === 'public_pm' || (owner && (surface !== 'self' || owner.defaultProfileId !== profileId)))
+      throw new Error('Change the default in the owning unit.');
     await tx.bot.update({ where: { id: botId }, data: { revision: { increment: 1 } } });
     const override = { ...key, targetId: '' };
     await tx.botAssignmentOverride.upsert({ where: { botId_surface_targetId: override }, create: override, update: {} });
@@ -194,7 +197,7 @@ export async function changeAccount(db: PrismaClient, input: {
     if (source) {
       for (const id of [source.whatsAppAccountId, target.id]) await requireReconciledFiles(input.pluginDatabaseDir, id);
       // Existing community transfer does membership, archive lineage and host-role checks.
-      if (await tx.unit.count({ where: { whatsAppAccountId: source.whatsAppAccountId, kind: { in: ['GROUP','COMMUNITY'] }, chats: { some: {} } } }))
+      if (await tx.unit.count({ where: { authority: null, whatsAppAccountId: source.whatsAppAccountId, kind: { in: ['GROUP','COMMUNITY'] }, chats: { some: {} } } }))
         throw new Error('Complete the checked community and plugin data transfers first.');
       if (await tx.privateChatProfile.count({ where: { runtimeBindingId: next.id } }))
         throw new Error('Reconcile existing private assignments on the replacement first.');
@@ -226,7 +229,7 @@ export async function changeAccount(db: PrismaClient, input: {
     if (inCrew) await reconcileSenderChats(tx, next.id, input.actor, false);
     const crewsForBot = await tx.crewMembership.findMany({ where: { botId: bot.id } });
     for (const row of await tx.unitAuthority.findMany({ where: partyFilter(bot.id, crewsForBot.map(m => m.crewId)) }))
-      await projectUnit(tx, row.unitId);
+      await projectUnit(tx, row.unitId, false);
     await tx.runtimeBinding.update({ where: { id: source.id }, data: { autoRecoverEnabled: false, desiredRunning: false } });
     await tx.whatsAppAccount.update({ where: { id: source.whatsAppAccountId }, data: { retiredAt: new Date() } });
     return bot.id;

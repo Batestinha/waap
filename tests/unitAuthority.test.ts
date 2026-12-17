@@ -1,3 +1,5 @@
+import { pluginCrewCollection } from '../src/platform/pluginRuntime/runtime/pluginCrewCollection';
+import { changeAccount } from '../src/platform/bots/botService';
 import { describe, it, expect } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { migrateUnits, reviewUnit } from '../src/platform/governance/units/migration';
@@ -47,10 +49,14 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
             ...(serves && { chatProfiles: { create: { botProfileId: chatId === rootChatId ? 'main' : 'old' } } }) } });
         }
       }
-      expect((await migrateUnits(db)).plans).toHaveLength(2);
+      await db.unit.create({ data: { id: 'review', name: 'Missing root', kind: 'COMMUNITY' } });
+      expect((await migrateUnits(db)).plans).toHaveLength(3);
+      await expect(migrateUnits(db, true)).rejects.toThrow('Review unresolved');
+      await expect(migrateUnits(db, true, { roots: { review: 'unknown' } })).rejects.toThrow('existing subgroup');
       expect(await db.unitAuthority.count()).toBe(0);
-      await migrateUnits(db, true);
-      await migrateUnits(db, true);
+      await migrateUnits(db, true, { defer: ['review'], backupReceipt: 'fixture' });
+      await migrateUnits(db, true, { defer: ['review'], backupReceipt: 'fixture' });
+      expect(await db.botSetting.count({ where: { key: { startsWith: 'unit-authority.recovery.' } } })).toBe(1);
       const directory = await unitDirectory(db);
       expect(directory.managed).toHaveLength(5);
       const one = directory.managed.find(u => u.id === 'one')!;
@@ -84,10 +90,28 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       await registry.addWorker({ crewId: 'second', workerBindingId: 'b', actor: 'test', expected: preview.revision });
       expect(await resolver.profileForChat('two@g.us')).toBe(two.owner.defaultProfileId);
       expect(await resolver.profileForChat('one@g.us')).toBe(specialist.id);
+      const collection = (binding: string) => pluginCrewCollection(db, binding, 'schedule', async () => true);
+      expect(await collection('b').put('one', 'same', 'first', 0)).toBe(true);
+      expect(await collection('b').put('two', 'same', 'second', 0)).toBe(true);
+      expect((await collection('a').get('one','same'))?.value).toBe('first');
+      expect((await collection('c').get('two','same'))?.value).toBe('second');
+      await expect(collection('c').get('one','same')).rejects.toThrow('no longer serves');
       await registry.removeWorker({ crewId: 'second', workerBindingId: 'b', actor: 'test', reason: 'test', expectedRoster: ['c','b'] });
       expect(await resolver.profileForChat('two@g.us')).toBeNull();
       expect(await resolver.profileForChat('one@g.us')).toBe(specialist.id);
       await expect(registry.removeWorker({ crewId: 'second', workerBindingId: 'c', actor: 'test', reason: 'test', expectedRoster: ['c'] })).rejects.toThrow(/last bot/);
+      await expect(collection('b').get('two','same')).rejects.toThrow('no longer serves');
+      const identity = await db.waIdentity.create({ data: { wid: 'replacement@c.us' } });
+      await db.whatsAppAccount.create({ data: { id: 'd', identityId: identity.id } });
+      await db.whatsAppSession.create({ data: { id: 'd', whatsAppAccountId: 'd', localAuthPath: 'd', readyAt: new Date() } });
+      await db.runtimeBinding.create({ data: { id: 'd', whatsAppAccountId: 'd', whatsAppSessionId: 'd' } });
+      await db.runtimeBinding.update({ where: { id: 'c' }, data: { desiredRunning: false } });
+      const bot = await db.bot.findUniqueOrThrow({ where: { id: 'c' } });
+      await changeAccount(db, { botId: 'c', accountId: 'd', revision: bot.revision, pluginDatabaseDir: '/nonexistent/waap-fixture', actor: 'test' });
+      expect(await new UnitResolver(db,'d').profileForUnit('two')).toBe(two.owner.defaultProfileId);
+      expect(await new UnitResolver(db,'d').profileForChat('two@g.us')).toBeNull();
+      expect(await new UnitResolver(db,'c').profileForUnit('two')).toBeNull();
+      expect((await collection('d').get('two','same'))?.value).toBe('second');
     } finally { await db.$disconnect(); }
   }, 25000);
 });

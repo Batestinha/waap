@@ -21,7 +21,7 @@ export async function serving(tx: Pick<Tx, 'bot' | 'unitAuthority'>, unitId: str
 }
 
 // Keep older plugin readers in sync without transferring observed permissions or reviving departed chats.
-export async function projectUnit(tx: Tx, unitId: string) {
+export async function projectUnit(tx: Tx, unitId: string, invalidate = true) {
   const pool = await serving(tx, unitId);
   if (!pool?.members.length) throw new Error('Reassign the unit before removing its last bot.');
   const { members, owner } = pool;
@@ -69,13 +69,19 @@ export async function projectUnit(tx: Tx, unitId: string) {
     const route = owner.crewId ? { routeKind: 'crew', routeId: owner.crewId } : { routeKind: 'solo', routeId: members[0]!.bindingId! };
     if (!route.routeId) throw new Error('No sender binding.');
     const existing = await tx.operationalAssignment.findMany({ where: { targetKind: { in: ['community','group'] }, targetId: { in: chatIds } } });
-    for (const old of existing) {
-      const active = old.profileId === owner.defaultProfileId;
-      if (active !== old.active || (active && (old.routeId !== route.routeId || old.routeKind !== route.routeKind)))
-        await tx.operationalAssignment.update({ where: { id: old.id }, data: { active, ...(active && route), revision: { increment: 1 } } });
+    // Preserve the work ledger when the default or the responsible party changes.
+    for (const targetId of new Set(existing.map(row => row.targetId))) {
+      const rows = existing.filter(row => row.targetId === targetId);
+      const retained = rows.find(row => row.profileId === owner.defaultProfileId) ?? rows.find(row => row.active);
+      for (const old of rows) {
+        const active = old === retained;
+        if (active !== old.active || (active && (old.profileId !== owner.defaultProfileId || old.routeId !== route.routeId || old.routeKind !== route.routeKind)))
+          await tx.operationalAssignment.update({ where: { id: old.id }, data: { active,
+            ...(active && { ...route, profileId: owner.defaultProfileId }), revision: { increment: 1 } } });
+      }
     }
   }
-  await tx.bot.updateMany({ where: { id: { in: members.map(m => m.botId) } }, data: { revision: { increment: 1 } } });
+  if (invalidate) await tx.bot.updateMany({ where: { id: { in: members.map(m => m.botId) } }, data: { revision: { increment: 1 } } });
 }
 
 export async function syncMemberships(tx: Tx, document: CrewDocument) {
@@ -90,7 +96,10 @@ export async function syncMemberships(tx: Tx, document: CrewDocument) {
   const removed = missing(current, expected);
   const added = missing(expected, current);
   if (!added.length && !removed.length) return;
-  if (added.length) await tx.crewMembership.createMany({ data: added });
+  if (added.length) {
+    await tx.crewIdentity.createMany({ data: [...new Set(added.map(m => m.crewId))].map(id => ({ id })), skipDuplicates: true });
+    await tx.crewMembership.createMany({ data: added });
+  }
   if (removed.length) {
     await tx.crewMembership.deleteMany({ where: { OR: removed } });
     await tx.bot.updateMany({ where: { id: { in: removed.map(m => m.botId) } }, data: { revision: { increment: 1 } } });

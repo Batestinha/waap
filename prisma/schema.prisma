@@ -2568,8 +2568,15 @@ model StatisticCoverage {
 }
 
 /// Stable membership. Binding-specific coordination duties remain in the crew registry.
+model CrewIdentity {
+  id String @id
+  members CrewMembership[]
+  responsibilities UnitAuthority[]
+}
+
 model CrewMembership {
   crewId String
+  crew CrewIdentity @relation(fields: [crewId], references: [id], onDelete: Restrict)
   botId String
   bot Bot @relation(fields: [botId], references: [id], onDelete: Restrict)
   @@id([crewId, botId])
@@ -2582,6 +2589,7 @@ model UnitAuthority {
   unit Unit @relation(fields: [unitId], references: [id], onDelete: Restrict)
   revision Int @default(1)
   crewId String?
+  crew CrewIdentity? @relation(fields: [crewId], references: [id], onDelete: Restrict)
   soloBotId String?
   solo Bot? @relation(fields: [soloBotId], references: [id], onDelete: Restrict)
   publicName String?

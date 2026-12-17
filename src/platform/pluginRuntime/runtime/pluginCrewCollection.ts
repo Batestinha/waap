@@ -1,3 +1,4 @@
+import { serving } from '../../governance/units/authority';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { PluginCrewCollection } from '../../../../packages/plugin-sdk/src/data-store';
 import { CREWS_SETTING_KEY, crewRoleOf, readCrews } from '../../governance/crews/crewRegistry';
@@ -8,6 +9,11 @@ export function pluginCrewCollection(db: PrismaClient, bindingId: string, plugin
     if (!await enabled(scopeId)) throw new Error('The plugin is disabled in this context.');
     return db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
+      const pool = tx.unitAuthority && await serving(tx, scopeId);
+      if (pool) {
+        if (!pool.members.some(m => m.bindingId === bindingId)) throw new Error('This bot no longer serves the unit.');
+        return operation(tx, 'unit/' + scopeId);
+      }
       const role = crewRoleOf(await readCrews(tx), bindingId);
       return operation(tx, role?.crew.id ?? 'solo/' + bindingId);
     });

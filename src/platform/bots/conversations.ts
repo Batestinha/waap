@@ -83,7 +83,7 @@ export async function dispatchConversation(input: {
     if (!choices.length) return;
     const domain = publicly ? '$contact' : undefined;
     const answer = request?.[1]?.trim().toLowerCase();
-    const matches = choices.filter(c => c.label.toLowerCase() === answer);
+    const matches = choices.filter((c, i) => c.label.toLowerCase() === answer || String(i + 1) === answer);
     if (initial && request && matches.length === 1) {
       await input.contexts.remember({ identityId: actorId, pluginId: domain, context: matches[0]! });
       await input.transport.sendText(message.chatId, matches[0]!.label);
@@ -94,7 +94,7 @@ export async function dispatchConversation(input: {
     const context = contact || (choices.length === 1 ? choices[0] : await input.contexts.rememberedChoice(actorId, domain, choices));
     if (publicly && initial && (!context || request)) {
       const t = await input.translator();
-      await input.transport.sendText(message.chatId, [t('core.privateContext.question'), ...choices.map(c => '/service ' + c.label)].join('\n'));
+      await input.transport.sendText(message.chatId, [t('core.privateContext.question'), ...choices.map((c,i) => '/service ' + (i + 1) + ' · ' + c.label)].join('\n'));
       answered = true;
       return;
     }
@@ -128,10 +128,8 @@ export async function dispatchConversation(input: {
       const active = await db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId, botProfileId: target.profileId } } });
       if (!active?.enabled || (active.configJson as { personalMessages?: boolean } | null)?.personalMessages !== true) continue;
       if (!self) {
-        const person = await db.waIdentity.findUniqueOrThrow({ where: { id: actorId }, select: { displayName: true } });
-        const unit = await db.unit.upsert({ where: { id: target.unitId }, create: { id: target.unitId, name: person.displayName || 'Private conversation',
-          kind: 'PERSONAL' }, update: {} });
-        if (unit.kind !== 'PERSONAL') continue;
+        const unit = await db.unit.findUnique({ where: { id: target.unitId }, select: { kind: true } });
+        if (unit?.kind !== 'PERSONAL') continue;
       }
     }
     const claim = pending ?? prompt;

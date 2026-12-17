@@ -108,6 +108,18 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
         unitId = link?.unitId ?? (await tx.unit.create({ data: { kind: group.communityMetadata?.isCommunity ? 'COMMUNITY' : 'GROUP',
           rootChatId: chatId, name: group.displayName, chats: { create: { chatId, origin: 'ROOT' } } } })).id;
       }
+      if (input.action === 'manage') {
+        const party = input.party;
+        const eligible = await tx.bot.findMany({ where: 'crewId' in party ? { memberships: { some: { crewId: party.crewId } } }
+          : { id: party.soloBotId }, select: { whatsAppAccountId: true } });
+        const chats = await tx.unitChat.findMany({ where: { unitId } });
+        const retired = await tx.dismantledChat.findMany({ where: { chatId: { in: chats.map(c => c.chatId) } } });
+        await tx.groupRegistry.updateMany({ where: {
+          chatId: { in: chats.map(c => c.chatId), notIn: retired.map(c => c.chatId) }, standsAside: false, whatsAppDeparture: null,
+          enrollmentStatus: 'DISCOVERED', binding: { whatsAppAccountId: { in: eligible.map(b => b.whatsAppAccountId) } },
+          capabilitySnapshots: { some: { botIsMember: true } }
+        }, data: { enrollmentStatus: 'ENROLLED' } });
+      }
       await activate(tx, unitId, input.party);
       return audit(unitId);
     }

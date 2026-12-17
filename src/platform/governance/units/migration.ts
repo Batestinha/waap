@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { copyProfileIn } from '../../bots/botService';
 import { CREWS_SETTING_KEY, readCrews } from '../crews/crewRegistry';
@@ -38,11 +39,23 @@ export async function activate(tx: Prisma.TransactionClient, unitId: string, par
   await tx.unitAuthority.create({ data: { unitId, ...party, defaultProfileId } });
   for (const source of plan?.copies ?? []) for (const botId of source.specialists)
     await tx.unitSpecialist.create({ data: { unitId, botId, profileId: profiles.get(source.id)! } });
+  // Retain item and receipt IDs. A collection moves only with a verified source unit and party.
+  const legacyParty = 'crewId' in party ? party.crewId : 'solo/' + (await tx.bot.findUniqueOrThrow({
+    where: { id: party.soloBotId }, select: { account: { select: { runtimeBinding: { select: { id: true } } } } }
+  })).account.runtimeBinding?.id;
+  if (await tx.pluginCrewItem.count({ where: { sourceScopeId: unitId, crewId: { not: legacyParty } } }))
+    throw new Error('Review conflicting plugin collection owners before activation.');
+  await tx.pluginCrewItem.updateMany({ where: { sourceScopeId: unitId, crewId: legacyParty }, data: { crewId: 'unit/' + unitId } });
   await projectUnit(tx, unitId);
 }
 
 // Preview and apply run the same analysis. Originals are retained outside the active profile namespace.
-export async function migrateUnits(db: PrismaClient, apply = false) {
+export interface MigrationReview {
+  defer?: string[];
+  roots?: Record<string, string>;
+  backupReceipt?: string;
+}
+export async function migrateUnits(db: PrismaClient, apply = false, review: MigrationReview = {}) {
   return db.$transaction(async tx => {
     if (apply) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
     else await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
@@ -75,19 +88,44 @@ export async function migrateUnits(db: PrismaClient, apply = false) {
         botId: byBinding.get(p.runtimeBindingId) ?? '', profileId: p.botProfileId!, root: true
       })) });
     }
-    const plans = rows.map(({ links, id, kind, leader }) => ({ id, kind, links,
-      decision: links.some(l => !l.botId) ? { issue: 'Unknown sender' } : reviewUnit(links, crews, leader) }));
+    const deferred = new Set(review.defer ?? []);
+    const roots = new Map(Object.entries(review.roots ?? {}));
+    for (const id of [...deferred, ...roots.keys()]) {
+      if (!rows.some(row => row.kind === 'COMMUNITY' && row.id === id) || (deferred.has(id) && roots.has(id)))
+        throw new Error('Review must identify one pending community and a single decision.');
+    }
+    const plans = rows.map(({ links, id, kind, leader }) => {
+      const root = roots.get(id);
+      if (root && (links.some(l => l.root) || !links.some(l => l.profileId === root)))
+        throw new Error('Select an existing subgroup profile for a community missing its root.');
+      const reviewed = root ? links.map(l => ({ ...l, root: l.profileId === root })) : links;
+      return { id, kind, links, deferred: deferred.has(id),
+        decision: links.some(l => !l.botId) ? { issue: 'Unknown sender' } : reviewUnit(reviewed, crews, leader) };
+    });
     const accounts = bots.map(bot => ({ botId: bot.id, units: bot.units.map(u => u.id), routes: bot.routes,
       profiles: [...new Set(bot.routes.filter(r => r.surface !== 'public_pm').map(r => r.profileId))] }));
-    const report = { crews, plans, accounts, legacy: await tx.botProfile.findMany({ where: { ownership: null }, select: { id: true, kind: true } }),
-      crewRules: await tx.crewProfileRule.findMany(), sharedItems: await tx.pluginCrewItem.groupBy({ by: ['crewId','pluginId'], _count: true }) };
+    const report = { crews, plans, accounts,
+      assignments: await tx.operationalAssignment.findMany({ where: { active: true } }),
+      chatLinks: groups.flatMap(g => g.chatProfiles.map(p => ({ id: p.id, groupId: g.id, profileId: p.botProfileId, chatId: g.chatId }))),
+      personal, overrides: await tx.botAssignmentOverride.findMany(),
+      active: await tx.unitAuthority.findMany({ include: { specialists: true } }),
+      legacy: await tx.botProfile.findMany({ where: { ownership: null }, select: { id: true, kind: true } }),
+      crewRules: await tx.crewProfileRule.findMany(), sharedItems: await tx.pluginCrewItem.groupBy({ by: ['crewId','pluginId','sourceScopeId'], _count: true }) };
     if (!apply) return report;
-    if (plans.some(p => 'issue' in p.decision && (p.kind === 'COMMUNITY' || p.links.length)) ||
+    if (plans.some(p => !p.deferred && 'issue' in p.decision && (p.kind === 'COMMUNITY' || p.links.length)) ||
         accounts.some(a => a.units.length > 1 || a.profiles.length > 1) || report.crewRules.length)
       throw new Error('Review unresolved roots, responsibilities, routes or crew rules before activation.');
+    if (plans.some(p => !p.deferred && !('issue' in p.decision)) ||
+      accounts.some(a => !report.active.some(o => a.units.includes(o.unitId)))) {
+      await tx.botSetting.create({ data: {
+        key: 'unit-authority.recovery.' + randomUUID(),
+        description: 'Pre-activation relationships and backup reference',
+        valueJson: JSON.parse(JSON.stringify({ backupReceipt: review.backupReceipt, ...report }))
+      } });
+    }
     await syncMemberships(tx, document);
-    for (const { id, kind, decision } of plans) {
-      if ('issue' in decision) continue;
+    for (const { id, kind, decision, deferred } of plans) {
+      if (deferred || 'issue' in decision) continue;
       if (kind === 'PERSONAL') {
         const identity = await tx.waIdentity.findUniqueOrThrow({ where: { id: id.slice('direct:person:'.length) } });
         await tx.unit.upsert({ where: { id }, create: { id, name: identity.displayName || 'Personal', kind }, update: {} });

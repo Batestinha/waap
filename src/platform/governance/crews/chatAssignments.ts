@@ -69,9 +69,11 @@ export async function moveOperationalRoute(db: PrismaClient, input: {
       if (!crews.crews.some(crew => crew.id === input.routeId)) throw new Error('The selected crew no longer exists.');
     } else {
       await tx.runtimeBinding.findUniqueOrThrow({ where: { id: input.routeId, account: { bot: { isNot: null }, retiredAt: null } }, select: { id: true } });
-      if (crewRoleOf(crews, input.routeId)) throw new Error('Choose the crew for a bot that belongs to a crew.');
+
     }
     const original = await tx.operationalAssignment.findUniqueOrThrow({ where: { id: input.assignmentId } });
+    if (tx.unitAuthority && await tx.unitAuthority.findFirst({ where: { unit: { chats: { some: { chatId: original.targetId } } } } }))
+      throw new Error('Hand over responsibility in the management unit.');
     const moved = await tx.operationalAssignment.updateMany({ where: { id: input.assignmentId, revision: input.revision, active: true },
       data: { routeKind: input.routeKind, routeId: input.routeId, revision: { increment: 1 } } });
     if (!moved.count) throw new Error('This assignment changed. Refresh the chat.');

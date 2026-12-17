@@ -1,14 +1,23 @@
 import { BotProfileKind, UnitKind, type Prisma } from '@prisma/client';
 
-/** Shared profile library plus this sender's account defaults. */
-export function usableProfileWhere(whatsAppAccountId: string): { OR: Prisma.BotProfileWhereInput[] } {
-  return { OR: [{ whatsAppAccountId }, { kind: { not: BotProfileKind.GLOBAL } }] };
+function serves(whatsAppAccountId: string): Prisma.UnitAuthorityWhereInput {
+  return { OR: [
+    { solo: { whatsAppAccountId } },
+    { crew: { members: { some: { bot: { whatsAppAccountId } } } } }
+  ] };
 }
 
-/**
- * The units a bot may name at runtime. A unit belongs to no bot, so any bot that acts in it may look
- * it up; only an ACCOUNT unit (another bot's own bot-wide level, its former Global profile) stays with that bot.
- */
+/** Keep the legacy reader for unconverted assignments. Owned copies require current responsibility. */
+export function usableProfileWhere(whatsAppAccountId: string): { OR: Prisma.BotProfileWhereInput[] } {
+  return { OR: [
+    { ownership: null, OR: [{ whatsAppAccountId }, { kind: { not: BotProfileKind.GLOBAL } }] },
+    { ownership: { retired: false, unit: { authority: serves(whatsAppAccountId) } } }
+  ] };
+}
+
 export function usableUnitWhere(whatsAppAccountId: string): { OR: Prisma.UnitWhereInput[] } {
-  return { OR: [{ kind: { not: UnitKind.ACCOUNT } }, { whatsAppAccountId }] };
+  return { OR: [
+    { authority: null, OR: [{ kind: { not: UnitKind.ACCOUNT } }, { whatsAppAccountId }] },
+    { authority: serves(whatsAppAccountId) }
+  ] };
 }
