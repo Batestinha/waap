@@ -98,7 +98,8 @@ and `memswap_limit` in `compose.yaml` with them.
 WhatsApp Remote starts with JPEG and upgrades to WebRTC after the browser decodes a frame.
 Primary uses the same signaling and TURN configuration as Web. The Primary encoder runs
 in a separate, resource-limited container using the viewer image. It has no Chromium profiles,
-Android shell socket or access to the viewport input socket.
+Android shell socket or access to the viewport input socket. Its environment file,
+`/etc/topomare/wabp/primary-video.env`, pins the approved image digest independently of the Web viewer.
 
 On a test host, install the matching [Weston bridge](../primary-device/README.md) and its unit
 before starting `primary-video.compose.yaml`. The bridge creates

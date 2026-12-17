@@ -8,7 +8,7 @@ RequiresMountsFor=/etc/topomare
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-EnvironmentFile=/etc/topomare/wabp/web-viewer.env
+EnvironmentFile=/etc/topomare/wabp/primary-video.env
 ExecStart=/usr/bin/docker compose -f /etc/topomare/wabp/web-viewer/primary-video.compose.yaml up -d --wait --no-build --pull never
 ExecStop=/usr/bin/docker compose -f /etc/topomare/wabp/web-viewer/primary-video.compose.yaml stop
 TimeoutStartSec=90
