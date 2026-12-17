@@ -126,6 +126,7 @@ COPY tests/wa ./tests/wa
 COPY tests/identityAddressTestDouble.ts ./tests/
 COPY tests/nativeCapabilityIntegration.test.ts tests/nativeOperationReceipts.test.ts tests/editionReleaseContext.test.ts ./tests/
 COPY tests/whatsappWeb*.test.ts tests/operatorConsoleWhatsAppWebSessionService.test.ts tests/whatsappClientFactory.test.ts \
+     tests/viewerPlacement.test.ts tests/viewerLanes.test.ts \
      tests/pollVote*.test.ts tests/messageLedger.test.ts tests/stickerPackConformance.test.ts \
      tests/transportFileLoader.test.ts ./tests/
 COPY tests/support ./tests/support

@@ -12,7 +12,7 @@ export const webCompatibilitySuites: Record<string, string[]> = {
     'tests/pollVoteOrdering.test.ts', 'tests/messageLedger.test.ts',
     'tests/stickerPackConformance.test.ts', 'tests/transportFileLoader.test.ts'],
   'viewer contracts': ['node_modules/vitest/vitest.mjs', 'run', '--maxWorkers=1', '--no-file-parallelism',
-    'tests/whatsappWeb', 'tests/operatorConsoleWhatsAppWebSessionService.test.ts',
+    'tests/whatsappWeb', 'tests/operatorConsoleWhatsAppWebSessionService.test.ts', 'tests/viewerPlacement.test.ts', 'tests/viewerLanes.test.ts',
     'src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay.test.tsx'],
   'whatsapp-web.js patches': ['--test', 'ops/dependencies/whatsapp-web-regression.test.mjs'],
   'whatsmeow native contracts': ['--test', 'ops/dependencies/whatsmeow-regression.test.mjs'],

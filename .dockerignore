@@ -28,6 +28,8 @@ tests
 !tests/support/**
 !tests/whatsappWeb*.test.ts
 !tests/operatorConsoleWhatsAppWebSessionService.test.ts
+!tests/viewerPlacement.test.ts
+!tests/viewerLanes.test.ts
 !tests/whatsappClientFactory.test.ts
 !tests/pollVote*.test.ts
 !tests/messageLedger.test.ts
