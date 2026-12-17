@@ -57,6 +57,7 @@ export interface MigrationReview {
   roots?: Record<string, string>;
   crews?: Record<string, string>;
   unassigned?: string[];
+  chatCounts?: Record<string, number>;
   backupReceipt?: string;
 }
 export async function migrateUnits(db: PrismaClient, apply = false, review: MigrationReview = {}) {
@@ -94,6 +95,10 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
       rows.push({ id, kind: 'PERSONAL', leader: undefined, links: personal.filter(p => p.identityId === identityId).map(p => ({
         botId: byBinding.get(p.runtimeBindingId) ?? '', profileId: p.botProfileId!, root: true
       })) });
+    }
+    for (const [unitId, expected] of Object.entries(review.chatCounts ?? {})) {
+      if (await tx.unitChat.count({ where: { unitId } }) !== expected)
+        throw new Error('The reviewed chat count changed. Preview the community again.');
     }
     const deferred = new Set(review.defer ?? []);
     const unassigned = new Set(review.unassigned ?? []);

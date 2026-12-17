@@ -263,7 +263,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const { bot, profile } = await setup();
     const a = await sender(), person = await sender();
     await changeAccount(db, { pluginDatabaseDir, actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
-    const sendText = vi.fn(async () => ({ messageId: randomUUID() }));
+    const sendText = vi.fn(async (_chatId: string, _body: string) => ({ messageId: randomUUID() }));
     const contexts = new PrivateContextResolver(db, a.id, new UnitResolver(db, a.id));
     const receive = (msg: NormalizedMessage) => dispatchConversation({ db, accountId: a.id, bindingId: a.id,
       actorId: msg.fromMe ? a.actor : person.actor, selfId: a.actor, peer: async () => a.actor,
@@ -279,12 +279,27 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     expect(await receive(pm)).toBe(false);
     await changeUnit(db, { action: 'settings', unitId, revision: 1, name: 'Welcome', publicName: 'Welcome', acceptStrangers: true }, 'test');
     expect(await receive(pm)).toBe(true);
+    for (const [label, accept] of [['Desk',true],['Not public',false]] as const) {
+      const other = randomUUID() + '@g.us';
+      await db.groupRegistry.create({ data: { chatId: other, runtimeBindingId: a.id, displayName: label, enrollmentStatus: 'ENROLLED' } });
+      const created = await changeUnit(db, { action: 'manage', chatId: other, party: { soloBotId: bot.id } }, 'test');
+      await changeUnit(db, { action: 'settings', unitId: created.unitId, revision: 1, name: label, publicName: label, acceptStrangers: accept }, 'test');
+    }
+    expect(await receive(pm)).toBe(true);
+    const prompt = sendText.mock.calls.at(-1)?.[1];
+    expect(prompt).toContain('Welcome');
+    expect(prompt).toContain('Desk');
+    expect(prompt).not.toContain('Not public');
+    expect(await receive({ ...pm, body: '/service Welcome' })).toBe(true);
+    expect(await receive(pm)).toBe(true);
+    expect(await db.unit.count({ where: { id: 'direct:person:' + person.actor } })).toBe(0);
+    expect(await db.identityAccessRecord.count({ where: { identityId: person.actor } })).toBe(0);
     await db.privateChatProfile.create({ data: { runtimeBindingId: a.id, identityId: person.actor } });
     expect(await receive(pm)).toBe(false);
     await setBotRoute(db, { surface: 'self', botId: bot.id, profileId: profile.id });
     expect(await receive(message)).toBe(true);
     expect(await receive({ ...message, body: 'unrelated note' })).toBe(false);
-    expect(sendText).toHaveBeenCalledTimes(2);
+    expect(sendText).toHaveBeenCalledTimes(5);
   });
   it('restricts a quoted self prompt to its original plugin, chat and profile exactly once', async () => {
     const { bot, profile } = await setup();
@@ -385,14 +400,14 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
       verifiedConversation: true, plugin: directAssistant
     } as Awaited<ReturnType<typeof consoleSources.loadConsolePluginSource>>);
     try {
-    await enable(true);
-    expect((await directory.read()).profiles.find(p => p.id === profile.id)?.pluginInstances).toHaveLength(1);
-    expect(await receive('a private note')).toBe(false);
-    expect(await receive(question)).toBe(true);
-    expect(sendText).toHaveBeenCalledWith(message.chatId, 'official.nl-assistant.questionTooLong');
-    await enable(false);
-    expect(await receive(question)).toBe(false);
-    expect(sendText).toHaveBeenCalledTimes(1);
+      await enable(true);
+      expect((await directory.read()).profiles.find(p => p.id === profile.id)?.pluginInstances).toHaveLength(1);
+      expect(await receive('a private note')).toBe(false);
+      expect(await receive(question)).toBe(true);
+      expect(sendText).toHaveBeenCalledWith(message.chatId, 'official.nl-assistant.questionTooLong');
+      await enable(false);
+      expect(await receive(question)).toBe(false);
+      expect(sendText).toHaveBeenCalledTimes(1);
     } finally { source.mockRestore(); }
   });
 });

@@ -1,0 +1,88 @@
+// Run from the repository root with PUPPETEER_EXECUTABLE_PATH set to Chromium.
+// All requests, including those from the console, are answered locally.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const puppeteer = require('puppeteer-core');
+const css = ['vendor/m3-ui/src/styles.css', 'vendor/m3-ui/src/palettes/wabp-console.css',
+  ...['styles','skins/palettes','skins/shell','skins/mobile','skins/adwaita'].map(name =>
+    'src/platform/operatorConsole/client/src/' + name + '.css')]
+  .filter(fs.existsSync).map(file => fs.readFileSync(file, 'utf8').replace(/@import.*?;/g, '')).join('\n');
+const code = require('esbuild').buildSync({ entryPoints: ['tests/fixtures/unit-authority.jsx'],
+  bundle: true, jsx: 'automatic', write: false, loader: { '.css': 'empty' }, logLevel: 'error',
+  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false' }
+}).outputFiles[0].text;
+const accounts = ['Alice','Blair','Carol'].map(id => ({ id, name: id, bot: { id, name: id },
+  running: true, desiredRunning: true, state: 'READY', linked: true, restrictions: [], bindingId: id }));
+const members = accounts.slice(0,2).map(a => ({ name: a.name, botId: a.id, profileId: 'main', ready: true,
+  coverage: [], bindingId: a.id, gaps: 0 }));
+const bindings = accounts.map(account => ({ id: account.id, account, desiredRunning: true }));
+const crews = ['West','East'].map((name,i) => ({ id: name, name, employer: bindings[2*i],
+  employerBindingId: bindings[2*i].id, workers: [{ binding: bindings[1], bindingId: 'Blair', duties: ['standby'] }] }));
+const unit = { id: 'u', name: 'Hiking Club', kind: 'COMMUNITY', owner: { defaultProfileId: 'main', crewId: 'West', revision: 1 },
+  responsible: 'West', chats: [{ id: 'chat', chatId: 'chat', name: 'Walking Group', origin: 'ROOT' }],
+  profiles: [{ id: 'main', name: 'Default', importedFrom: 'legacy' }], members, gaps: 0 };
+const data = { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccountId: a.id, routes: [] })),
+  accounts, profiles: [], units: { crews, managed: [unit], unassigned: [] } };
+
+(async () => {
+  const browser = await puppeteer.launch({ executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
+    args: ['--disable-background-networking','--disable-dev-shm-usage'] });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.setRequestInterception(true);
+    page.on('request', req => {
+      const url = new URL(req.url());
+      if (url.hostname !== 'test.invalid') return req.abort();
+      if (req.isNavigationRequest()) return req.respond({ contentType: 'text/html; charset=utf-8',
+        body: '<html data-skin="adwaita"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+          '<style>body{margin:0}*{box-sizing:border-box}' + css + '</style><div id="root"></div><script src="/test.js"></script></html>' });
+      if (url.pathname === '/test.js') return req.respond({ contentType: 'text/javascript', body: code });
+      if (url.pathname === '/api/v1/bots' && req.method() === 'POST') {
+        const input = JSON.parse(req.postData());
+        if (input.action !== 'settings' || input.unitId !== unit.id || input.revision !== unit.owner.revision)
+          return req.respond({ status: 409, body: 'Review the unit' });
+        unit.name = input.name;
+        unit.owner.revision++;
+      }
+      const payload = url.pathname === '/api/v1/bots' ? data : url.pathname.includes('crew.overview') ?
+        { result: { crews, available: [] } } : url.pathname.includes('scopes/detail') ?
+          { id: 'main', name: 'Default', kind: 'GROUP_BUNDLE' } : {};
+      return req.respond({ contentType: 'application/json', body: JSON.stringify(payload) });
+    });
+    const open = async (path, label) => {
+      await page.goto('https://test.invalid' + path);
+      await page.waitForFunction(t => document.body.innerText.includes(t), {}, label);
+    };
+    for (const width of [360,1280]) for (const theme of ['light','dark']) {
+      await page.setViewport({ width, height: 820 });
+      for (const [path,needle] of [['/bots','By crew'],['/units','Hiking Club'],['/units?unitId=u','Serving bots'],
+        ['/units?scopeId=legacy','Bot profiles'],['/chat','Garden, Schedule +2']]) {
+        await open(path, needle);
+        await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
+        await page.keyboard.press('Tab');
+        assert(await page.evaluate(() => document.activeElement !== document.body), path);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), path);
+      }
+    }
+    await open('/bots','Blair');
+    const count = () => page.evaluate(() => [...document.querySelectorAll('.roster-identities')]
+      .reduce((n, node) => n + (node.innerText.match(/Blair/g) || []).length, 0));
+    assert.equal(await count(), 1);
+    await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText === 'By crew').click());
+    await open('/bots', 'members and assigned units');
+    await page.evaluate(() => document.querySelectorAll('.roster-crew details').forEach(el => el.open = true));
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('.roster-crew')].filter(el => el.innerText.includes('Blair')).length), 2);
+    await open('/edit','Unit name');
+    await page.click('[aria-label="Unit name"]', { clickCount: 3 });
+    await page.keyboard.type('New name');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.querySelector('h2')?.textContent === 'New name');
+    await open('/units','New name');
+    assert.equal(unit.owner.revision, 2);
+    assert.deepEqual(errors, []);
+    console.log('Passed both themes and widths, keyboard focus, crew views, profile links, chat autosave and contributor counts.');
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });

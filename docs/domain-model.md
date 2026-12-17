@@ -11,7 +11,7 @@ before relying on a capability in a particular release.
 | --- | --- | --- |
 | Bot | Stable bot ID, name, optional picture, duties and crew membership | Renaming or disconnecting keeps the same bot. Retire explicitly and reconcile outstanding work first. |
 | WhatsApp account | Sender address, authentication, sessions, delivery budget, trust and observed membership | Exactly one assigned account per bot. A spare account can remain unassigned. Keep sender history on replacement. Never copy credentials, membership or contact trust. |
-| Bot Profile | Reusable configuration including enabled plugins, language and replies | Editing affects every use. Copy before customising. Removing an assignment preserves data and voice. |
+| Bot Profile | Configuration owned exclusively by a unit, including plugins, language and replies | Copy to reuse elsewhere. Reassign users before retiring a profile. |
 | Person | Stable human identity and verified communication addresses | Recheck access when addresses, grants or memberships change. |
 | Conversation | Where an interaction happens, including PM, self-chat and group chat | Moving to another chat preserves the original workflow's authority and unit. |
 | Management unit | Boundary for access and operational data, including bot-wide, personal, group and community work | Reassigning work preserves the unit. Treat erasure as a separate explicit operation. |
@@ -33,26 +33,33 @@ A replacement receives the bot's current presentation. Removing a
 picture in WAAP clears it in WhatsApp. If WhatsApp declines an update,
 the roster shows the failure and offers a retry.
 
-## Profiles in the console
+## Bots and units in the console
 
-Open **Bots → Roster** to select a bot or a crew. **Profiles** holds shared
-configuration. Check **Used by** before editing or duplicate for independent
-settings. Bots can work entirely through private messages, Message yourself,
-or background tasks.
+**Bots → Roster** shows each bot once in **By bot**, or under each crew
+it belongs to in **By crew**. Crew duties such as standby and private
+delivery are independent of a bot's role in any particular unit.
 
-A crew can assign profiles to chats, people, bot-wide tasks, self-chat and
-public PMs. In Chats, use **Change in Roster** to open the same conversation editor. Review
-which members will inherit before applying a change. Existing choices stay
-individual until the operator explicitly switches to following the crew.
-Explicit opt-outs always win. Otherwise a direct choice takes precedence over
-the crew rule, followed by community inheritance. An ordinary self-chat
-message is shared only with plugins explicitly selected for this purpose.
+**Bots → Units** lists managed and unassigned communities and groups.
+Create Personal units explicitly. Each bot has a dedicated unit for
+background tasks and optional self-chat commands. Ordinary notes require
+separate plugin consent.
 
-Crew rules are projected transactionally into the existing chat, private
-and bot routes. A member leaving a crew loses only inherited routes.
-The first assignment in a discovered group enables eligible members that
-already belong to it. Ignored and departed groups stay excluded. Eligibility
-does not transfer authority to perform an operation or deliver it twice.
+An active unit has exactly one responsible crew or solo bot. Its members
+serve every chat in the unit. A generalist uses the default profile.
+A specialist uses a different profile owned by that unit. An operator
+can import settings as an independent copy. Retired profiles are kept for
+reference. Removing a member or changing the responsible party preserves
+the unit and its data.
+
+**Chats → Settings → WAAP** opens the same unit editor. Changes apply
+throughout that unit. Community Governor determines the covered chats.
+WhatsApp membership, privileges, departures and explicit exclusions remain
+specific to the chat and account. A serving member can have coverage gaps.
+
+Every unit starts with unsolicited contact set to Ignore. An operator can
+publish a contact name for a group or community and enable Accept.
+A sender can use `/services` and `/service NAME` to choose from the public
+contacts of the bot. This choice grants no membership or administrator rights.
 
 Account restrictions, local pacing and connection health are separate.
 A confirmed companion restriction pauses automation without changing
@@ -68,10 +75,13 @@ page shows evidence and timing. A timer does not re-link a device.
    actor, original bot, plugin and unit. Disambiguate multiple valid choices.
    Recheck access, plugin activation and expiry at dispatch and before effects.
 3. For new work, resolve an eligible assignment. Private access is by explicit
-   assignment, authorised membership or an operator-enabled public PM profile.
+   assignment, authorised membership or a unit that accepts public contact.
    An explicit opt-out wins. Self-chat uses the bot unit. A personal PM has its
    own unit. Work without a chat uses a bot-wide assignment.
-4. Load behaviour by profile. Use the unit for data and access. An operator
+4. Check current membership, permissions, restrictions, availability and
+   the enabled plugins of the effective profile. Keep eligible workflow
+   owners first, then specialists, then generalists. Apply pacing and a
+   shared work claim across profiles. Use the unit for data and access. An operator
    choosing a profile does not thereby grant every plugin access to every chat.
 5. The plugin decides what to do. The host enforces generic capabilities,
    permissions and delivery policy. The assistant retrieves its voice by the

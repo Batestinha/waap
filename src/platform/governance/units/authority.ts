@@ -32,6 +32,8 @@ export async function projectUnit(tx: Tx, unitId: string, invalidate = true) {
       const key = { botId: owner.soloBotId!, surface };
       const profileId = members[0]!.profileId;
       const previous = await tx.botRoute.findUnique({ where: { botId_surface: key } });
+      // Creating a bot unit does not opt an operator into a self-chat handler.
+      if (surface === 'self' && !previous) continue;
       if (previous?.profileId !== profileId) await tx.botRoute.upsert({ where: { botId_surface: key },
         create: { ...key, profileId }, update: { profileId, inheritedCrewId: null, ordinarySelfPlugins: [] } });
     }

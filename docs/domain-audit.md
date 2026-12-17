@@ -14,6 +14,12 @@ owner must verify its exit condition before retiring the previous path.
 | 4 · console | Account and group selectors drive many settings. | Configure a bot without group selection. Distinguish shared profile edits from per-bot presentation. |
 | 5 · plugin maintainers | Existing immutable releases use legacy SDKs. | Test non-group examples, then mixed and group plugins against pinned packages. Retire adapters only after upgrade coverage. |
 
+## Unit authority rollout
+
+The [cutover guide](unit-authority.md) covers the reviewed upgrade from
+chat links to unit ownership. Keep legacy readers for unresolved units.
+The roster procedure below records the earlier release and its prerequisites.
+
 ## Roster upgrade
 
 Apply the roster and placement migrations with matching console, runtime,

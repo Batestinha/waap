@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { z } from 'zod';
 import { PrismaClient } from '@prisma/client';
 import { migrateUnits } from '../src/platform/governance/units/migration';
 
@@ -5,12 +7,19 @@ const args = process.argv.slice(2);
 const apply = args.includes('--apply');
 const backupReceipt = process.env.WAAP_VERIFIED_BACKUP_RECEIPT?.trim();
 if (apply && !backupReceipt) throw new Error('Record a verified recovery receipt before activation.');
-const roots: Record<string, string> = Object.create(null);
-const defer: string[] = [];
-const unassigned: string[] = [];
-const crews: Record<string, string> = Object.create(null);
+const id = z.string().min(1).max(256);
+const schema = z.object({
+  roots: z.record(id, id).default({}), crews: z.record(id, id).default({}),
+  defer: z.array(id).default([]), unassigned: z.array(id).default([]),
+  chatCounts: z.record(id, z.number().int().nonnegative()).default({})
+}).strict();
+const file = args.find(arg => arg.startsWith('--review='));
+if (file && args.filter(arg => !['--apply','--preview'].includes(arg)).length !== 1)
+  throw new Error('Provide either a review file or individual review options.');
+const review = schema.parse(file ? JSON.parse(readFileSync(file.slice(9), 'utf8')) : {});
+const { roots, crews, unassigned, defer } = review;
 for (const arg of args) {
-  if (arg === '--apply' || arg === '--preview' && !apply) continue;
+  if (arg === file || arg === '--apply' || arg === '--preview' && !apply) continue;
   const deferred = /^--defer=(.+)$/.exec(arg);
   if (deferred) { defer.push(deferred[1]!); continue; }
   const idle = /^--unassigned=(.+)$/.exec(arg);
@@ -22,6 +31,6 @@ for (const arg of args) {
   roots[root[1]!] = root[2]!;
 }
 const db = new PrismaClient();
-migrateUnits(db, apply, { defer, roots, crews, unassigned, ...(backupReceipt && { backupReceipt }) })
+migrateUnits(db, apply, { ...schema.parse(review), ...(backupReceipt && { backupReceipt }) })
   .then(report => console.log(JSON.stringify(report, null, 2)))
   .catch(error => { console.error(error); process.exitCode = 1; }).finally(() => db.$disconnect());

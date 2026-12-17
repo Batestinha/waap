@@ -11,6 +11,7 @@ const name = z.string().trim().min(1).max(100);
 const party = z.union([z.object({ crewId: id }).strict(), z.object({ soloBotId: id }).strict()]);
 const base = { unitId: id, revision: z.number().int().positive() };
 export const unitChange = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('selfChat'), ...base, enabled: z.boolean() }).strict(),
   z.object({ action: z.literal('personal'), identityId: id, party }).strict(),
   z.object({ action: z.literal('manage'), chatId: id, party }).strict(),
   z.object({ action: z.literal('handover'), ...base, party, confirm: z.literal(true) }).strict(),
@@ -132,6 +133,16 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
     if ('profileId' in input && input.profileId)
       await tx.unitProfile.findFirstOrThrow({ where: { unitId, profileId: input.profileId, retired: false } });
     switch (input.action) {
+      case 'selfChat': {
+        if (unit.kind !== 'ACCOUNT' || !unit.ownerBotId || unit.ownerBotId !== owner.soloBotId)
+          throw new Error('Choose a bot unit for self-chat.');
+        const key = { botId: unit.ownerBotId, surface: 'self' };
+        if (input.enabled) await tx.botRoute.upsert({ where: { botId_surface: key },
+          create: { ...key, profileId: owner.defaultProfileId }, update: { profileId: owner.defaultProfileId } });
+        else await tx.botRoute.deleteMany({ where: key });
+        await tx.bot.update({ where: { id: unit.ownerBotId }, data: { revision: { increment: 1 } } });
+        break;
+      }
       case 'handover':
         if (unit.kind === 'ACCOUNT') throw new Error('A bot unit stays with its bot.');
         patch.crewId = 'crewId' in input.party ? input.party.crewId : null;

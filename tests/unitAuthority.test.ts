@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { migrateUnits, reviewUnit } from '../src/platform/governance/units/migration';
 import { publicContacts } from '../src/platform/governance/units/publicContacts';
-import { changeUnit, unitDirectory } from '../src/platform/operatorConsole/unitDirectory';
+import { changeUnit, unitDirectory, repairCoverage } from '../src/platform/operatorConsole/unitDirectory';
 import { CrewWorkArbiter } from '../src/platform/governance/crews/crewWork';
 import { UnitResolver } from '../src/platform/governance/units/unitResolver';
 import { CREWS_SETTING_KEY, CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
@@ -64,7 +64,14 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       expect((await migrateUnits(db)).plans).toHaveLength(4);
       await expect(migrateUnits(db, true)).rejects.toThrow('Review unresolved');
       await expect(migrateUnits(db, true, { roots: { review: 'unknown' } })).rejects.toThrow('existing subgroup');
+      await expect(migrateUnits(db, true, { ...review, chatCounts: { reviewed: 5 } })).rejects.toThrow('chat count changed');
       expect(await db.unitAuthority.count()).toBe(0);
+      await db.pluginCrewItem.create({ data: { key: 'conflict', sourceBindingId: 'b', pluginId: 'schedule', sourceScopeId: 'reviewed', crewId: 'second', value: {} } });
+      await expect(migrateUnits(db, true, review)).rejects.toThrow('conflicting plugin');
+      expect(await db.unitAuthority.count()).toBe(0);
+      expect(await db.unitProfile.count()).toBe(0);
+      expect(await db.botSetting.count({ where: { key: { startsWith: 'unit-authority.recovery.' } } })).toBe(0);
+      await db.pluginCrewItem.deleteMany({ where: { key: 'conflict' } });
       await migrateUnits(db, true, review);
       await migrateUnits(db, true, review);
       expect(await db.botSetting.count({ where: { key: { startsWith: 'unit-authority.recovery.' } } })).toBe(1);
@@ -84,6 +91,28 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       expect(await resolver.profileForChat('sub-one@g.us')).toBe(one.owner.defaultProfileId);
       expect(await resolver.profileForChat('two@g.us')).toBeNull();
       const edit = (body: Parameters<typeof changeUnit>[1]) => changeUnit(db, body, 'test');
+      const self = directory.managed.find(u => u.kind === 'ACCOUNT' && u.owner.soloBotId === 'a')!;
+      expect(await db.botRoute.count({ where: { surface: 'self' } })).toBe(0);
+      await edit({ action: 'selfChat', unitId: self.id, revision: 1, enabled: true });
+      expect(await db.botRoute.findFirst({ where: { botId: 'a', surface: 'self' } })).toMatchObject({
+        profileId: self.owner.defaultProfileId, ordinarySelfPlugins: []
+      });
+      await edit({ action: 'selfChat', unitId: self.id, revision: 2, enabled: false });
+      expect(await db.botRoute.count({ where: { surface: 'self' } })).toBe(0);
+      const target = await db.waIdentity.create({ data: { wid: 'target@c.us' } });
+      await db.whatsAppAccount.update({ where: { id: 'b' }, data: { wid: target.wid, identityId: target.id } });
+      let added = 0;
+      const request = { unitId: 'one', chatId: 'one@g.us', via: 'a', botId: 'b', revision: 1, action: 'repair', operation: 'add', confirm: true };
+      const bridge = {
+        groupLiveDetail: async () => ({ observedAt: new Date().toISOString(), participants: [],
+          capabilities: { canAddMembers: true, canPromoteDemote: false } }),
+        addWhatsappGroupParticipants: async () => { added++; },
+        setWhatsappGroupParticipantAdmin: async () => { throw Error('unexpected promotion'); }
+      };
+      await expect(repairCoverage(db, { ...request, revision: 5 }, bridge)).rejects.toThrow('Review');
+      expect(added).toBe(0);
+      await expect(repairCoverage(db, request, bridge)).rejects.toThrow('not confirmed');
+      expect(added).toBe(1);
       const role = { action: 'role' as const, unitId: 'one', botId: 'b', revision: 1 };
       await expect(edit({ ...role, profileId: two.owner.defaultProfileId })).rejects.toThrow();
       await edit({ action: 'newProfile', unitId: 'one', revision: 1, source: one.owner.defaultProfileId, name: 'Events' });

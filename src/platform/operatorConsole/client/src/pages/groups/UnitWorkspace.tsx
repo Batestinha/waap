@@ -254,6 +254,10 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
   const policies = <Section title="Unit settings">
     <SettingRow label="Unit name"><Input defaultValue={u.name} aria-label="Unit name" maxLength={100}
       onBlur={e => { if (e.target.value.trim() !== u.name) void settings({ name: e.target.value }); }} /></SettingRow>
+    {u.kind === 'ACCOUNT' && <SettingRow label="Self-chat commands" help="Only selected plugins can read ordinary notes.">
+      <Switch aria-label="Enable self-chat commands" checked={!!data.bots.find(b => b.id === owner.soloBotId)?.routes.some(r => r.surface === 'self')}
+        disabled={busy} onChange={enabled => change('selfChat', { enabled })} />
+    </SettingRow>}
     {['GROUP','COMMUNITY'].includes(u.kind) && <>
       <SettingRow label="Public contact name"><Input defaultValue={owner.publicName ?? ''} maxLength={100} aria-label="Public contact name"
         onBlur={e => { const next = e.target.value.trim() || null; if (next !== owner.publicName) void settings({ publicName: next }); }} /></SettingRow>
