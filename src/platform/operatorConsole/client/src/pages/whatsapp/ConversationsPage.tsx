@@ -9,10 +9,11 @@ import { resolveChatSender } from './chatSender';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationSplitPane, useChatAvatarRefresh, useConversationSplit, type ChatAvatarUpdate } from "@topomare/archive-ui";
+import { archiveCopy } from '@topomare/archive-ui/copy';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { AdwaitaHeaderBar, AdwaitaStatusPage, Alert, App, Button, Dropdown, Input, List, Select, SkinLabel, Space, Typography } from '@m3/ui';
-import { Download, ArrowLeft, Check, ChevronDown, ChevronRight, MessageCircle, Plus, Settings, UserRound, Users } from 'lucide-react';
+import { Download, ArrowLeft, Check, ChevronDown, ChevronRight, MessageCircle, MessageSquare, Plus, Settings, UserRound, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
 import { api, withQueryParams } from '../../api/client';
@@ -206,7 +207,11 @@ export function ConversationsPage(props: RoutedPageProps) {
     update({ chatId: id }, false, ['inbox', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit']);
   };
   const showList = () => setParams(inboxListSearch(params));
-  const selectPanel = (value: string) => update({ panel: value }, false, ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'info']);
+  const selectPanel = (value: string) => update(
+    value === 'chat' ? { panel: value, section: '' } : { panel: value },
+    false,
+    ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'info']
+  );
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [recipientQuery, setRecipientQuery] = useState('');
   // Search across the crew independently of the current list's filters and pagination.
@@ -354,6 +359,14 @@ export function ConversationsPage(props: RoutedPageProps) {
   </Dropdown>;
   const paneActions = tabs.filter(item => item.id !== panel).map(item => {
     const id = stringValue(item.id);
+    if (id === 'chat' && selected?.kind !== 'community') {
+      const language = navigator.language.startsWith('pt') ? 'pt' : 'en';
+      const label = archiveCopy[language].messagesTab;
+      return <Button key={id} type="text" size="small" aria-label={label} title={label}
+        icon={<MessageSquare size={16} aria-hidden="true" />} onClick={() => selectPanel(id)}>
+        <span className="conversation-messages-label">{label}</span>
+      </Button>;
+    }
     const label = stringValue(item.label);
     return <Button key={id} type="text" aria-label={label} title={label}
       icon={id === 'chat' ? <MessageCircle size={16} /> : <Settings size={16} />}
