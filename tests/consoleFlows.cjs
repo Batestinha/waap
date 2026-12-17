@@ -807,6 +807,40 @@ async function run(browser,width,lang){
     assert.deepEqual(errors,[]);
     return;
   }
+  if (process.env.CONVERSATION_MESSAGES) {
+    fixtures.view = { ...fixtures.view, mediaTotal: 2 };
+    const label = lang.startsWith('pt') ? 'Mensagens' : 'Messages';
+    const settings = '.conversation-adwaita-header button[aria-label="Settings"]';
+    const back = `.conversation-adwaita-header button[aria-label="${label}"]`;
+    const archiveTabs = '.archive-adwaita-switcher';
+    const chat = '/chats?chatId=club%40g.us';
+    await go(chat + '&section=media');
+    await page.waitForSelector(settings, { visible: true });
+    await page.click(settings);
+    await page.waitForSelector('#panel-settings', { visible: true });
+    assert.equal(new URL(page.url()).searchParams.get('section'), 'media');
+    await page.waitForSelector(back, { visible: true });
+    const returnAction = await page.$eval(back, button => ({
+      icon: button.querySelector('svg')?.classList[1],
+      label: button.innerText.trim(),
+      wide: innerWidth >= 840 && document.querySelector('.conversation-main').clientWidth > 512,
+    }));
+    assert.equal(returnAction.icon, 'lucide-message-square');
+    assert.equal(returnAction.label, returnAction.wide ? label : '');
+    await shot('conversation-settings-messages');
+
+    await page.click(back);
+    await page.waitForSelector('#panel-chat', { visible: true });
+    await page.waitForFunction((tabs, text) => [...document.querySelectorAll(tabs + ' button[aria-pressed="true"]')].some(button =>
+      button.getClientRects().length && button.innerText.trim() === text && button.querySelector('svg.lucide-message-square')), {}, archiveTabs, label);
+    const params = new URL(page.url()).searchParams;
+    assert.equal(params.get('chatId'), 'club@g.us');
+    assert.equal(params.get('section'), null);
+    await shot('conversation-messages');
+    await browserContext.close();
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.env.CHAT_LAYOUT) {
     fixtures.appearance = { phone: { skin:'adwaita', theme: 'light' }, desktop: { skin:'adwaita', theme: 'light', density: 'compact' } };
     await page.goto('http://test.invalid/chats?inbox=list');

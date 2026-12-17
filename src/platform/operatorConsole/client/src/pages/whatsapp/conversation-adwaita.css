@@ -8,6 +8,7 @@
 [data-skin="adwaita"] .conversation-rail { background: var(--adw-sidebar); }
 [data-skin="adwaita"] .conversation-main { background: var(--adw-window); }
 [data-skin="adwaita"] .conversation-adwaita-header { flex-shrink: 0; }
+.conversation-messages-label { display: none; }
 [data-skin="adwaita"] .conversation-adwaita-header [data-adwaita-header="start"] [data-ui="avatar"] { border-radius: 50%; }
 [data-skin="adwaita"] .conversation-adwaita-title { display: grid; min-width: 0; justify-items: center; }
 [data-skin="adwaita"] .conversation-adwaita-title strong { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
@@ -25,6 +26,9 @@
 @media (min-width: 840px) {
   [data-skin="adwaita"] .conversation-main {
     container: conversation-reader / inline-size;
+  }
+  @container conversation-reader (width > 32rem) {
+    .conversation-messages-label { display: inline; }
   }
   @container conversation-reader (max-width: 32rem) {
     [data-skin="adwaita"] .conversation-adwaita-header .archive-adwaita-views-wide { display: none; }
