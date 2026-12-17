@@ -107,7 +107,8 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
   }
   const ready = option && (!person || selectedContext);
   // A profile-first settings panel is already scoped by the workspace's Bot Profile.
-  const profileHome = props.inlinePanel && kinds[0] === 'profile';
+  const profileHome = props.inlinePanel && kinds[0] === 'profile' && target === 'profile'
+    && kinds.every(kind => kind === 'profile' || kind === 'group' || kind === 'community');
   return <Space direction="vertical" className="full-width">
     {props.inlinePanel ? (!ready && <Typography.Title level={5}>{props.inlinePanel.panel.descriptor.label}</Typography.Title>) : props.pages.length === 1 ? <span>Extension · <strong>{page.title}</strong></span> :
     <Select showSearch optionFilterProp="label" aria-label="Console extension" value={page.id} options={props.pages.map(tool => ({ value: tool.id, label: tool.title }))}

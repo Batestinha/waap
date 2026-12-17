@@ -376,6 +376,26 @@ async function run(browser,width,lang){
     assert.equal(writes.filter(row => row.key === 'saveDelivery' && JSON.parse(row.data).enabled).length, 1);
     assert(workspaceCalls.length >= 3);
     for (const call of workspaceCalls) assert.deepEqual(call.slice(1), ['schedule', 'group', 'club@g.us', 'b0', 'club']);
+    // Profile-first panels open their directory without a second target selection.
+    const options = manifest.modules[1].pages.find(page => page.id === 'sample-tool').rendererOptions;
+    options.targets = ['profile', 'group'];
+    fixtures.targets = [{id:'club', label:'Club profile'}];
+    fixtures.deliveryState = {kind:'console-view.v1',blocks:[{
+      type:'table', columns:[{key:'name',label:'Name'},{key:'assignment',label:'Assignment'}],
+      directory:{search:'Search by unit',rows:[{id:'one',units:[{id:'group@g.us',name:'Riverside',kind:'group'}]}]},
+      rows:[{id:'one',cells:{name:'First plan',assignment:'Riverside'},actions:[{label:'Open',endpoint:'state',body:{item:'one'}}]}]
+    }]};
+    await page.reload();
+    await page.waitForSelector('.view-directory-title', { visible: true });
+    assert.equal(await page.$('[aria-label="Target type"]'), null);
+    assert.deepEqual(workspaceCalls.at(-1).slice(1), ['schedule','profile','club','b0','club']);
+    await page.type('input[placeholder="Search by unit"]','Riverside');
+    await Promise.all([
+      page.waitForRequest(request => request.url().includes('item=one'), {timeout:3000}),
+      page.click('.view-directory-title')
+    ]);
+    options.targets = ['group'];
+    fixtures.targets = [{id:'club@g.us',label:'Riverside club'}];
     assert.deepEqual(errors, []);
     await browserContext.close();
     return;

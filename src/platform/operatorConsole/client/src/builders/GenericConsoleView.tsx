@@ -167,7 +167,8 @@ function ViewTable(props: { block: PresentedTable; endpoints: Record<string, str
   const withActions = block.rows.some((row) => row.actions?.length);
   const buttons = (actions: ConsoleViewAction[]) => actions.map((action, index) =>
     <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />);
-  const empty = <Empty description={block.emptyText ?? 'Nothing here yet.'} />;
+  const showSearch = Boolean(directory || props.block.rows.length > 8 || search);
+  const empty = <Empty description={needle ? 'No matching results.' : block.emptyText ?? 'Nothing here yet.'} />;
   const canCompare = !directory && !phone && props.block.columns.length >= 3 && props.block.rows.length >= 2;
   const [titleColumn, ...rest] = block.columns;
   const summary = rest.slice(0, 2);
@@ -175,8 +176,8 @@ function ViewTable(props: { block: PresentedTable; endpoints: Record<string, str
   const fact = (column: { key: string; label: string }, value: ConsoleViewCell | undefined) =>
     typeof value === 'string' && value.trim() && value.length > 3 ? value : `${column.label} ${cellText(value)}`;
   return <div className="view-items-holder">
-    {directory || props.block.rows.length > 8 || search || canCompare ? <div className="view-items-tools">
-      {directory || props.block.rows.length > 8 || search ? <Input.Search allowClear aria-label={directory?.search ?? 'Search results'} placeholder={directory?.search ?? 'Search'}
+    {showSearch || canCompare ? <div className="view-items-tools">
+      {showSearch ? <Input.Search allowClear aria-label={directory?.search ?? 'Search results'} placeholder={directory?.search ?? 'Search'}
         value={search} onChange={event => setSearch(event.target.value)} /> : null}
       {canCompare ? <Segmented size="small" aria-label="Show as" value={compare ? 'compare' : 'list'} onChange={value => setCompare(value === 'compare')}
         options={[{ value: 'list', label: 'List' }, { value: 'compare', label: 'Compare' }]} /> : null}
@@ -335,8 +336,12 @@ function ViewActionButton(props: { titleText?: string | undefined; action: Conso
   const [busy, setBusy] = useState(false);
   const go = async () => { setBusy(true); try { await run(props.action); } finally { setBusy(false); } };
   if (props.action.fields?.length) return <ViewActionDialog {...props} fields={props.action.fields} />;
-  const button = <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} loading={busy} className={props.titleText ? 'view-directory-title' : undefined} type={props.titleText ? 'text' : props.action.tone === 'primary' ? 'primary' : 'default'} danger={props.action.tone === 'danger'}
-    onClick={props.action.confirm ? undefined : () => void go()}>{props.titleText ?? props.action.label}</Button>;
+  const button = <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} loading={busy}
+    className={props.titleText ? 'view-directory-title' : undefined}
+    type={props.titleText ? 'text' : props.action.tone === 'primary' ? 'primary' : 'default'}
+    danger={props.action.tone === 'danger'} onClick={props.action.confirm ? undefined : () => void go()}>
+    {props.titleText ?? props.action.label}
+  </Button>;
   return props.action.confirm
     ? <Popconfirm title={props.action.confirm.title} {...(props.action.confirm.text ? { description: props.action.confirm.text } : {})} onConfirm={() => go()}>{button}</Popconfirm>
     : button;
