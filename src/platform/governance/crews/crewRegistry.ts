@@ -1,3 +1,4 @@
+import { syncMemberships } from '../units/authority';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { reconcileDepartures, reconcileJoins } from './profileRules';
@@ -275,7 +276,7 @@ export class CrewRegistry {
     const name = input.name === undefined ? undefined : crewNameSchema.parse(input.name);
     await this.requireBinding(input.employerBindingId);
     return this.change('runtime.crew.created', input.actor, (document) => {
-      this.requireFree(document, input.employerBindingId);
+
       const crew: Crew = { id: randomUUID(), employerBindingId: input.employerBindingId, workers: [],
         ...(name ? { name } : {}),
         createdAt: this.now().toISOString(), createdBy: input.actor };
@@ -297,7 +298,7 @@ export class CrewRegistry {
     await this.requireBinding(input.workerBindingId);
     const added = await this.change('runtime.crew.worker_added', input.actor, (document) => {
       const crew = this.requireCrew(document, input.crewId);
-      this.requireFree(document, input.workerBindingId);
+      this.requireFree({ version: 1, crews: [crew] }, input.workerBindingId);
       crew.workers.push({ bindingId: input.workerBindingId, duties: normalizeDuties(input.duties ?? ['standby']),
         addedAt: this.now().toISOString(), addedBy: input.actor });
       return { crewId: crew.id, workerBindingId: input.workerBindingId };
@@ -477,6 +478,7 @@ export class CrewRegistry {
         update: { valueJson } });
       // A new member can be the first eligible bot in a chat. Its first route must belong to this crew.
       if (tx.crewProfileRule) await reconcileJoins(tx, before, document, actor, expected);
+      if (tx.crewMembership) await syncMemberships(tx, document);
       return outcome;
     }, { timeout: 30000 });
     await this.audit.record({ action, targetJson: result, metadataJson: { actor } }).catch(() => undefined);

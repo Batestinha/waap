@@ -263,6 +263,9 @@ model WhatsmeowCompanion {
 
 /// Durable actor, independent of the current transport and session.
 model Bot {
+  memberships CrewMembership[]
+  responsibilities UnitAuthority[]
+  specialties UnitSpecialist[]
   id                String @id @default(cuid())
   name              String
   avatar            String?
@@ -812,6 +815,7 @@ model WhatsAppAccountContact {
 /// A Bot Profile (formerly "scope", shown as "Shared Settings"): the settings a bot uses in a chat.
 /// Stored in the "Scope" table; units (communities/groups) still share these ids until release B splits them.
 model BotProfile {
+  ownership UnitProfile?
   crewRules CrewProfileRule[]
   routes BotRoute[]
   groupReadReceipts       Boolean @default(false)
@@ -995,6 +999,8 @@ model ChatProfile {
 /// level (the former Global profile's roles and overrides). Units made from a Bot Profile of release A keep its id,
 /// so every stored scope_id, archive link and workspace=scope: link stays valid.
 model Unit {
+  authority UnitAuthority?
+  profiles UnitProfile[]
   ownerBotId String?
   ownerBot Bot? @relation(fields: [ownerBotId], references: [id], onDelete: Restrict)
   voices AssistantScopePersonality[]
@@ -2559,4 +2565,54 @@ model StatisticImport {
 model StatisticCoverage {
   id      Int      @id
   started DateTime
+}
+
+/// Stable membership. Binding-specific coordination duties remain in the crew registry.
+model CrewMembership {
+  crewId String
+  botId String
+  bot Bot @relation(fields: [botId], references: [id], onDelete: Restrict)
+  @@id([crewId, botId])
+  @@index([botId])
+}
+
+/// A row activates unit routing. Units awaiting review have no authority row.
+model UnitAuthority {
+  unitId String @id
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  revision Int @default(1)
+  crewId String?
+  soloBotId String?
+  solo Bot? @relation(fields: [soloBotId], references: [id], onDelete: Restrict)
+  publicName String?
+  acceptStrangers Boolean @default(false)
+  defaultProfileId String
+  defaultProfile UnitProfile @relation(fields: [unitId, defaultProfileId], references: [unitId, profileId], onDelete: Restrict)
+  specialists UnitSpecialist[]
+  @@index([crewId])
+  @@index([soloBotId])
+}
+
+model UnitProfile {
+  profileId String @id
+  profile BotProfile @relation(fields: [profileId], references: [id], onDelete: Restrict)
+  unitId String
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  importedFrom String?
+  retired Boolean @default(false)
+  defaults UnitAuthority[]
+  specialists UnitSpecialist[]
+  @@unique([unitId, profileId])
+  @@index([importedFrom])
+}
+
+/// Serving members without a specialist assignment are generalists.
+model UnitSpecialist {
+  unitId String
+  authority UnitAuthority @relation(fields: [unitId], references: [unitId], onDelete: Cascade)
+  botId String
+  bot Bot @relation(fields: [botId], references: [id], onDelete: Restrict)
+  profileId String
+  profile UnitProfile @relation(fields: [unitId, profileId], references: [unitId, profileId], onDelete: Restrict)
+  @@id([unitId, botId])
 }

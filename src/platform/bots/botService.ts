@@ -1,3 +1,4 @@
+import { projectUnit, partyFilter } from '../governance/units/authority';
 import path from 'node:path';
 import { lstat, readdir } from 'node:fs/promises';
 import { pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase';
@@ -39,6 +40,10 @@ export async function createBot(db: PrismaClient, input: z.input<typeof creation
     const bot = await tx.bot.create({ data: { name: values.name, avatar: values.avatar ?? null, whatsAppAccountId: account.id,
       changes: { create: { actor, toAccountId: account.id } },
       units: { create: { kind: 'ACCOUNT', name: values.name, whatsAppAccountId: account.id } } } });
+    const unit = await tx.unit.findFirstOrThrow({ where: { ownerBotId: bot.id, kind: 'ACCOUNT' } });
+    const profile = await tx.botProfile.create({ data: { name: 'Default', kind: 'GROUP_BUNDLE', ownership: { create: { unitId: unit.id } } } });
+    await tx.unitAuthority.create({ data: { unitId: unit.id, soloBotId: bot.id, defaultProfileId: profile.id } });
+    await projectUnit(tx, unit.id);
     await queuePresentation(tx, account.id, bot.id, { name: values.name !== account.displayName,
       picture: Boolean(values.avatar) && !importedPicture, importedPicture });
     return bot;
@@ -96,10 +101,13 @@ export async function setBotRoute(db: PrismaClient, input: z.input<typeof routeI
 
 /** An explicit fork. Never copy conversations, roles, evidence, assignments or identity overrides. */
 export async function copyProfile(db: PrismaClient, id: string, label: string) {
-  return db.$transaction(async tx => {
+  return db.$transaction(tx => copyProfileIn(tx, id, label), { isolationLevel: 'RepeatableRead' });
+}
+
+export async function copyProfileIn(tx: Prisma.TransactionClient, id: string, label: string) {
     const source = await tx.botProfile.findFirstOrThrow({ where: { id, kind: { not: 'GLOBAL' } }, include: { pluginInstances: true, assistantAiPolicy: true } });
     const copy = await tx.botProfile.create({ data: {
-      name: name.parse(label), kind: source.kind, parentScopeId: source.parentScopeId,
+      name: name.parse(label), kind: source.kind, parentScopeId: null,
       timezone: source.timezone, groupReadReceipts: source.groupReadReceipts, privateReadReceipts: source.privateReadReceipts,
       settingsReview: source.settingsReview,
       ...(source.assistantAiPolicy && { assistantAiPolicy: { create: { locality: source.assistantAiPolicy.locality } } }),
@@ -121,7 +129,6 @@ export async function copyProfile(db: PrismaClient, id: string, label: string) {
     if (preferences.length) await tx.localePreference.createMany({ data: preferences.map(({ whatsAppAccountId, locale }) =>
       ({ whatsAppAccountId, subjectKind: 'SCOPE', subjectId: copy.id, locale })) });
     return copy;
-  }, { isolationLevel: 'RepeatableRead' });
 }
 
 // Preserve older and newer crew metadata byte-for-byte at the JSON value level.
@@ -217,6 +224,9 @@ export async function changeAccount(db: PrismaClient, input: {
     const previousPresentation = await readPresentation(tx, source.whatsAppAccountId, bot.id);
     await queuePresentation(tx, target.id, bot.id, { name: true, picture: bot.avatar !== null || previousPresentation?.managesPicture === true });
     if (inCrew) await reconcileSenderChats(tx, next.id, input.actor, false);
+    const crewsForBot = await tx.crewMembership.findMany({ where: { botId: bot.id } });
+    for (const row of await tx.unitAuthority.findMany({ where: partyFilter(bot.id, crewsForBot.map(m => m.crewId)) }))
+      await projectUnit(tx, row.unitId);
     await tx.runtimeBinding.update({ where: { id: source.id }, data: { autoRecoverEnabled: false, desiredRunning: false } });
     await tx.whatsAppAccount.update({ where: { id: source.whatsAppAccountId }, data: { retiredAt: new Date() } });
     return bot.id;
