@@ -91,6 +91,9 @@ export async function compareViewerDisplay(operator: Page, remote: Page) {
     };
   };
   try {
+    await operator.waitForSelector('video.whatsapp-web-media-video.decoded');
+    await operator.locator('[aria-label="Viewer media"]').click();
+    await operator.locator('[aria-label="Stop WebRTC video"]').click();
     const { textPixels: jpegText, ...jpeg } = await capture('jpeg');
     await operator.locator('[aria-label="Viewer media"]').click();
     await operator.locator('[aria-label="Start WebRTC video"]').click();

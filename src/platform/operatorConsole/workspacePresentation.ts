@@ -7,7 +7,7 @@ const workspaces = {
   bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
   plugins: { id: 'plugins', label: storeName, icon: 'extension', order: 30 },
   accounts: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts', icon: 'devices', order: 40 },
-  nativeUi: { id: 'native-ui', label: 'Native UI', icon: 'whatsapp-qr', order: 50 },
+  nativeUi: { id: 'native-ui', label: 'WhatsApp Remote', icon: 'whatsapp-qr', order: 50 },
   platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 60 },
   operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 70 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
@@ -15,7 +15,7 @@ const workspaces = {
 const pages: Record<string, { workspace: keyof typeof workspaces; label: string; order: number; home?: boolean }> = {
   'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Accounts', order: 1 },
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
-  'whatsapp-web': { workspace: 'nativeUi', label: 'Native UI', order: 3, home: false },
+  'whatsapp-web': { workspace: 'nativeUi', label: 'WhatsApp Remote', order: 3, home: false },
   'crew-chats': { workspace: 'whatsapp', label: 'Chat details', order: 9 },
   'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
   units: { workspace: 'whatsapp', label: 'Communities & groups', order: 12 },
@@ -61,9 +61,9 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
       ...(page.id === 'dovecote' && page.navHidden ? { navParentId: 'whatsapp-accounts-providers' } : {}),
       ...(['crew-chats','units','access-permissions','groups','container-runtime'].includes(page.id) ? { navHidden: true } : {}),
-      // USER 12-11: Native UI is its own workspace, with both viewers (Primary and Linked device) and the bubble's way back.
+      // USER 12-11: WhatsApp Remote is its own workspace, with both viewers (Primary and Linked device) and the bubble's way back.
       ...(page.id === 'whatsapp-web' ? { path: '/native-ui', routeAliases: [...(page.routeAliases ?? []), { path: page.path }], navHidden: false,
-        contextPicker: 'account' as const, title: 'Native UI',
+        contextPicker: 'account' as const, title: 'WhatsApp Remote',
         description: 'The account\'s own WhatsApp screens: Primary, the primary device\'s screen, and Linked device, WhatsApp Web. Messages sent here skip the bot.' } : {}),
       ...(page.id === 'scopes' ? { title: 'Units', navLabel: 'Units', runtimeContext: 'hidden' as const, path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, ...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'Manage responsibility, profiles, coverage and contact policies.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & Devices', navLabel: 'Accounts',

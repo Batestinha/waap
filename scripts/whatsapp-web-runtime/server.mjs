@@ -6,7 +6,7 @@ import os from 'node:os';
 import { spawn, execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -15,6 +15,15 @@ import puppeteer from 'puppeteer';
 import { nativeTurnServers } from './turn-tunnel.mjs';
 
 process.umask(0o077);
+const primaryVideo = process.argv.includes('--primary-video');
+const videoSource = '/run/wabp-primary-video/viewport.sock';
+const primaryAudio = '/run/wabp-primary-audio/native';
+const primaryPeers = { media: true, peers: new Map(), env: {
+  PATH: process.env.PATH, PULSE_SERVER: 'unix:' + primaryAudio, PULSE_SINK: 'playback', PULSE_SOURCE: 'microphone'
+} };
+function primaryAudioAvailable() {
+  return process.env.WABP_PRIMARY_AUDIO === '1' && statSync(primaryAudio, { throwIfNoEntry: false })?.isSocket() === true;
+}
 const socket = process.env.WABP_WEB_RUNTIME_SOCKET || '/run/wabp-web/control.sock';
 const shared = path.dirname(socket);
 const roots = (process.env.WABP_WEB_PROFILE_ROOTS || '/app/data/wwebjs_auth:/app/data/operator-console-whatsapp-web').split(':').map(p => path.resolve(p));
@@ -29,8 +38,6 @@ const maxBrowsers = (() => {
 })();
 const maxBody = 128 * 1024;
 const closeGraceMs = 8000;
-const camera = '/dev/video71';
-const blackFrame = Buffer.alloc(640 * 480 * 2, Buffer.from([16, 128, 16, 128]));
 // Protocol 2 needs the engine bundle that the viewer image builds. A runtime shipped inside the
 // WABP image has none and speaks only protocol 1, the raw DevTools pipe.
 const engineBundle = new URL('engine.mjs', import.meta.url);
@@ -98,22 +105,6 @@ async function stopChromium(instance) {
 
 async function prepareDevices(instance) {
   const { env, home } = instance;
-  env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=' + path.join(home, 'session.bus');
-  env.XDG_CURRENT_DESKTOP = 'GNOME';
-  instance.bus = start('dbus-daemon', ['--session', '--nofork', '--nopidfile', '--address=' + env.DBUS_SESSION_BUS_ADDRESS, '--print-address=1'],
-    { env, stdio: ['ignore', 'pipe', 'ignore'] });
-  await once(instance.bus.stdout, 'data', { signal: AbortSignal.timeout(3000) });
-  instance.notifications = start('/usr/bin/python3', [new URL('notifications.py', import.meta.url).pathname],
-    { env, stdio: ['ignore', 'pipe', 'ignore'] });
-  const notifications = createInterface({ input: instance.notifications.stdout });
-  const [readiness] = await once(notifications, 'line', { signal: AbortSignal.timeout(4000) });
-  if (readiness !== 'ready') throw new Error('Private notifications unavailable');
-  notifications.on('line', line => {
-    const action = /^(show|close) [0-9]{1,10}$/.exec(line)?.[1];
-    if (!action) return;
-    if (process.env.WABP_WEB_QA_TRACE === '1') console.error('Viewer notification', action, instance.listeners.size);
-    for (const sink of instance.listeners) if (!sink.write(line + '\n')) sink.destroy();
-  });
   const display = start('Xvfb', ['-displayfd', '1', '-screen', '0', '4096x2304x24', '-nolisten', 'tcp', '-noreset'],
     { env, stdio: ['ignore', 'pipe', 'ignore'] });
   instance.display = display;
@@ -145,12 +136,10 @@ async function closeBrowser(instance) {
   instance.closing = (async () => {
     clearTimeout(instance.connectDeadline);
     instance.control?.destroy();
-    for (const listener of instance.listeners) listener.end();
     instance.channel?.close();
     await Promise.allSettled([...instance.peers.keys()].map(id => closePeer(instance, id)));
-    if (instance.cameraOutput) await releaseCamera(instance, instance.cameraOutput.owner).catch(() => {});
     await stopChromium(instance);
-    await Promise.all([stop(instance.display), stop(instance.pulse), stop(instance.notifications), stop(instance.bus)]);
+    await Promise.all([stop(instance.display), stop(instance.pulse)]);
     if (instance.files) await rm(instance.files, { recursive: true, force: true });
     if (instance.home) await rm(instance.home, { recursive: true, force: true });
   })().finally(() => {
@@ -199,7 +188,7 @@ async function launch(input) {
   }
   if (workerKey && (input.companion?.key !== workerKey || input.companion?.slot !== workerSlot)) throw new Error('Wrong viewer account');
   if (!workerKey && process.env.WABP_COMPANION_ROUTING === 'enforce') throw new Error('Account route required');
-  const instance = { id: randomUUID(), profile, media: input.media === true, protocol, check, peers: new Map(), listeners: new Set() };
+  const instance = { id: randomUUID(), profile, media: input.media === true, protocol, check, peers: new Map() };
   profiles.add(profile);
   if (instance.media) interactive = true;
   try {
@@ -209,18 +198,16 @@ async function launch(input) {
       // --force-dark-mode covers pages; the window's own tabs and toolbar follow the GTK theme.
       GTK_THEME: 'Adwaita:dark' };
     if (instance.media) {
-      instance.env.WABP_SHARE_WINDOW = 'WABP shared screen ' + instance.id;
       try { await prepareDevices(instance); } catch {
-        await Promise.all([stop(instance.display), stop(instance.pulse), stop(instance.bus), stop(instance.notifications)]);
-        for (const key of ['DISPLAY', 'PULSE_SERVER', 'PULSE_SINK', 'PULSE_SOURCE', 'DBUS_SESSION_BUS_ADDRESS']) delete instance.env[key];
+        await Promise.all([stop(instance.display), stop(instance.pulse)]);
+        for (const key of ['DISPLAY', 'PULSE_SERVER', 'PULSE_SINK', 'PULSE_SOURCE']) delete instance.env[key];
         instance.media = false;
         interactive = false;
       }
     }
     const chromeArgs = puppeteer.defaultArgs({ userDataDir: profile, headless: !instance.media,
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-session-crashed-bubble', '--force-dark-mode',
-        '--remote-debugging-pipe', ...(instance.media ? ['--app=about:blank', '--window-position=0,0', '--window-size=1280,900', '--force-device-scale-factor=1',
-          '--auto-select-window-capture-source-by-title=' + instance.env.WABP_SHARE_WINDOW] : [])] })
+        '--remote-debugging-pipe', ...(instance.media ? ['--app=about:blank', '--window-position=0,0', '--window-size=1280,900', '--force-device-scale-factor=1'] : [])] })
       .filter(arg => !(instance.media && (arg === '--mute-audio' || arg === 'about:blank')));
     // Tests only: a local DevTools port lets the journey test watch a protocol 2 page.
     if (process.env.NODE_ENV === 'test' && process.env.WABP_WEB_QA_DEBUG_PORT === '1') chromeArgs.push('--remote-debugging-port=0');
@@ -260,86 +247,14 @@ async function launch(input) {
   } catch (error) { await closeBrowser(instance); throw error; }
 }
 
-function connectCamera(browser, peer, frames) {
-  let output = browser.cameraOutput;
-  if (output && (output.owner !== peer.id || output.closing)) throw new Error('Camera in use');
-  if (!output) {
-    const child = start('gst-launch-1.0', ['-q', 'fdsrc', 'fd=0', 'blocksize=' + blackFrame.length, '!', 'rawvideoparse', 'format=yuy2',
-      'width=640', 'height=480', 'framerate=30/1', '!', 'videoconvert', '!',
-      'video/x-raw,format=YUY2,width=640,height=480,framerate=30/1', '!', 'v4l2sink', 'device=' + camera, 'sync=false'],
-    { env: browser.env, stdio: ['pipe', 'ignore', 'ignore'] });
-    output = browser.cameraOutput = { child, owner: peer.id };
-    child.stdin.on('error', () => {});
-    child.stdin.write(blackFrame);
-    void child.done.then(() => {
-      if (browser.cameraOutput === output && !output.closing) void closePeer(browser, output.owner).catch(() => {});
-    });
-  }
-  clearTimeout(output.expiry);
-  const sink = output.child.stdin;
-  function resume() {
-    if (!peer.lifetime.signal.aborted) { frames.on('readable', pump); pump(); }
-  }
-  function pump() {
-    let frame;
-    // A terminated decoder can leave a partial final frame. Each new decoder
-    // starts at a frame boundary and only complete YUY2 frames reach V4L2.
-    while ((frame = frames.read(blackFrame.length)) !== null) {
-      if (frame.length === blackFrame.length && !sink.write(frame)) {
-        frames.off('readable', pump);
-        sink.once('drain', resume);
-        break;
-      }
-    }
-  }
-  frames.on('error', () => {});
-  frames.on('readable', pump);
-  peer.lifetime.signal.addEventListener('abort', () => {
-    frames.off('readable', pump);
-    sink.off('drain', resume);
-    frames.destroy();
-  }, { once: true });
-}
-
-async function releaseCamera(browser, id, replacementId) {
-  const output = browser.cameraOutput;
-  if (!output || output.owner !== id) return;
-  if (output.closing) return output.closing;
-  clearTimeout(output.expiry);
-  const sink = output.child.stdin;
-  if (replacementId && !browser.closing) {
-    output.owner = replacementId;
-    output.expiry = setTimeout(() => { void releaseCamera(browser, replacementId).catch(() => {}); }, 45000);
-    sink.write(blackFrame);
-    return;
-  }
-  output.closing = (async () => {
-    let flushed;
-    try {
-      // EOF lets GStreamer flush the black frame before releasing the device.
-      sink.end(blackFrame);
-      flushed = await Promise.race([output.child.done, delay(2000, undefined, { ref: false })]);
-    } finally {
-      await stop(output.child);
-      try {
-        if (!flushed) await execute('gst-launch-1.0', ['-q', 'videotestsrc', 'num-buffers=2', 'pattern=black', '!',
-          'video/x-raw,format=YUY2,width=640,height=480,framerate=30/1', '!', 'v4l2sink', 'device=' + camera],
-        { env: browser.env, timeout: 3000 });
-      } finally { if (browser.cameraOutput === output) delete browser.cameraOutput; }
-    }
-  })();
-  return output.closing;
-}
-
-async function closePeer(browser, id, replacementId) {
+async function closePeer(browser, id) {
   const peer = browser.peers.get(id);
-  if (!peer) return releaseCamera(browser, id);
+  if (!peer) return;
   if (peer.closing) return peer.closing;
   clearTimeout(peer.timeout);
   peer.closing = (async () => {
     peer.lifetime.abort();
     await stop(peer.child);
-    if (peer.kind === 'camera') await releaseCamera(browser, id, replacementId);
   })().finally(() => browser.peers.delete(id));
   return peer.closing;
 }
@@ -350,10 +265,12 @@ function renew(browser, peer) {
 }
 
 async function answer(browser, id, input) {
-  if (!browser.media || !['sound', 'microphone', 'camera', 'display', 'share'].includes(input.kind) ||
+  if (!browser.media || !['sound', 'microphone', 'display'].includes(input.kind) ||
+      (primaryVideo && (input.kind === 'display'
+        ? [...browser.peers.values()].filter(peer => peer.kind === 'display').length >= 2
+        : !primaryAudioAvailable())) ||
       typeof input.offer !== 'string' || input.offer.length > 65536 || browser.peers.has(id) || browser.peers.size >= 12) throw new Error('Invalid peer');
   if (input.kind !== 'display' && [...browser.peers.values()].some(p => p.kind === input.kind)) throw new Error('Device in use');
-  if (input.kind === 'camera' && !existsSync(camera)) throw new Error('No camera on this host');
   const peer = { id, kind: input.kind, lifetime: new AbortController() };
   browser.peers.set(id, peer);
   renew(browser, peer);
@@ -362,9 +279,14 @@ async function answer(browser, id, input) {
     const signal = peer.lifetime.signal;
     const iceServers = await nativeTurnServers(input.iceServers, signal);
     signal.throwIfAborted();
-    const child = start('/usr/bin/python3', [new URL('peer.py', import.meta.url).pathname], { env: { ...browser.env, GST_DEBUG: '0', WABP_WEB_QA_TRACE: process.env.WABP_WEB_QA_TRACE || '' }, stdio: ['pipe', 'pipe', 'pipe', input.kind === 'camera' ? 'pipe' : 'ignore'] });
+    const env = { ...browser.env, GST_DEBUG: '0', WABP_WEB_QA_TRACE: process.env.WABP_WEB_QA_TRACE || '' };
+    if (process.env.NODE_ENV === 'test') {
+      for (const name of ['GST_PLUGIN_PATH', 'GST_REGISTRY']) if (process.env[name]) env[name] = process.env[name];
+    }
+    const child = start('/usr/bin/python3', [new URL('peer.py', import.meta.url).pathname], {
+      env, stdio: ['pipe', 'pipe', 'pipe']
+    });
     peer.child = child;
-    if (input.kind === 'camera') connectCamera(browser, peer, child.stdio[3]);
     // Forward only our bounded diagnostics. Native stderr can contain session descriptions.
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', chunk => {
@@ -391,10 +313,14 @@ async function answer(browser, id, input) {
 }
 
 async function route(req) {
+  if (primaryVideo && req.method === 'GET' && req.url === '/primary-video/health') {
+    if (!existsSync(videoSource)) throw new Error('Primary capture unavailable');
+    return { ready: true, audio: primaryAudioAvailable() };
+  }
   if (req.method === 'GET' && req.url === '/health') return { ready: true };
-  if (req.method === 'GET' && req.url === '/hello') return hello();
+  if (!primaryVideo && req.method === 'GET' && req.url === '/hello') return hello();
   // A component release refuses to restart a viewer that someone is using.
-  if (req.method === 'GET' && req.url === '/browsers') return { open: profiles.size };
+  if (!primaryVideo && req.method === 'GET' && req.url === '/browsers') return { open: profiles.size };
   let bytes = 0;
   const chunks = [];
   for await (const chunk of req) {
@@ -403,6 +329,22 @@ async function route(req) {
     chunks.push(chunk);
   }
   const input = bytes ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+  if (primaryVideo) {
+    const match = /^\/primary-video\/([a-f0-9-]{36})\/peers\/([a-f0-9-]{36})$/.exec(req.url);
+    if (!match) throw new Error('Unknown primary video operation');
+    const [, primarySession, id] = match;
+    if (req.method === 'POST') return answer(primaryPeers, id, { ...input, primarySession });
+    if (req.method === 'DELETE') {
+      await closePeer(primaryPeers, id);
+      return {};
+    }
+    const peer = primaryPeers.peers.get(id);
+    if (req.method === 'PATCH' && peer && !peer.closing) {
+      renew(primaryPeers, peer);
+      return {};
+    }
+    throw new Error('Primary video peer expired');
+  }
   if (req.method === 'POST' && req.url === '/browsers' && !workerKey) return launch(input);
   if (req.method === 'POST' && req.url === '/worker/browsers' && workerKey) return launch(input);
   const match = /^\/browsers\/([a-f0-9-]{36})(?:\/peers\/([a-f0-9-]{36}))?$/.exec(req.url);
@@ -410,16 +352,14 @@ async function route(req) {
   if (!browser) throw new Error('Browser unavailable');
   const id = match[2];
   if (browser.closing && (req.method !== 'DELETE' || id)) throw new Error('Browser closing');
-  if (req.method === 'PUT' && id && browser.peers.get(id)?.kind === 'camera' &&
-      typeof input.replacementId === 'string' && /^[a-f0-9-]{36}$/.test(input.replacementId) && !browser.peers.has(input.replacementId)) {
-    await closePeer(browser, id, input.replacementId);
-    return {};
-  }
   if (req.method === 'DELETE') {
     if (id) await closePeer(browser, id); else await closeBrowser(browser);
     return {};
   }
-  if (id && req.method === 'POST') return answer(browser, id, input);
+  if (id && req.method === 'POST') {
+    const { primarySession: _, ...linkedInput } = input;
+    return answer(browser, id, linkedInput);
+  }
   if (id && req.method === 'PATCH') {
     const peer = browser.peers.get(id);
     if (!peer || peer.closing) throw new Error('Peer expired');
@@ -446,16 +386,6 @@ const server = http.createServer((req, res) => {
     }).catch(() => { res.writeHead(503); res.end(); });
     return;
   }
-  const eventRoute = req.method === 'GET' && /^\/browsers\/([a-f0-9-]{36})\/notifications$/.exec(req.url);
-  if (eventRoute) {
-    const browser = browsers.get(eventRoute[1]);
-    if (!browser?.media || browser.closing || browser.listeners.size >= 1) { res.writeHead(409); res.end(); return; }
-    browser.listeners.add(res);
-    res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
-    res.flushHeaders();
-    res.on('close', () => browser.listeners.delete(res));
-    return;
-  }
   void route(req).then(body => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); })
     .catch(() => { res.writeHead(409); res.end('{"error":"Runtime operation unavailable"}'); });
 });
@@ -478,6 +408,7 @@ async function shutdown() {
   for (const browser of delegated.values()) browser.close();
   server.close();
   await Promise.allSettled([...browsers.values()].map(closeBrowser));
+  await Promise.allSettled([...primaryPeers.peers.keys()].map(id => closePeer(primaryPeers, id)));
   process.exit(0);
 }
 for (const signal of ['SIGTERM', 'SIGINT', 'disconnect']) process.once(signal, shutdown);

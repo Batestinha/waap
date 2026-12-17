@@ -49,6 +49,7 @@ export const PASSING_PACKAGES: ReadonlySet<string> = new Set([
   'com.android.intentresolver',
   'com.android.permissioncontroller',
   'com.google.android.permissioncontroller',
+  'de.topomare.waap.remote', // The optional file share target stays within the WhatsApp task.
   'com.android.documentsui',
   'com.google.android.documentsui'
 ]);

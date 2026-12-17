@@ -7,6 +7,8 @@ import { Inventory } from './inventory';
 import { createPrimaryDeviceServer, listen } from './server';
 import { PrimaryDeviceService } from './service';
 import { Ui } from './ui';
+import { AndroidViewerFiles } from './viewerFiles';
+import { AndroidViewerNavigation } from './viewerNavigation';
 import { Viewport, ViewportBridge } from './viewport';
 import { WhatsAppJourneys } from './whatsapp';
 
@@ -66,7 +68,9 @@ async function main(): Promise<void> {
   const service: PrimaryDeviceService = new PrimaryDeviceService(adb, journeys, inventory, c.revision, join(c.state, 'journal.log'));
   let viewport: Viewport | undefined;
   const bridge = new ViewportBridge(c.viewportSocket, Viewport.bridgeHandlers(() => viewport, (line) => service.journal('viewport', 'note', line)));
-  viewport = new Viewport(bridge, service, c.display);
+  const viewerFiles = process.env.PRIMARY_DEVICE_REMOTE_FILES === '1' ? new AndroidViewerFiles(adb) : undefined;
+  const viewerNavigation = process.env.PRIMARY_DEVICE_REMOTE_NAVIGATION === '1' ? new AndroidViewerNavigation(adb) : undefined;
+  viewport = new Viewport(bridge, service, c.display, undefined, undefined, viewerFiles, viewerNavigation);
   bridge.start();
   const graphics = new GraphicsWatch(adb, (outcome, detail) => service.journal('graphics', outcome, detail), (problem) => viewport?.graphicsChanged(problem));
   graphics.start();

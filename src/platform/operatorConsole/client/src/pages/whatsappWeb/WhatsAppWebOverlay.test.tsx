@@ -17,7 +17,7 @@ describe('WhatsApp Web floating launcher', () => {
     expect(whatsAppWebLauncherPlacement('/settings/archive')).toBe('default');
   });
 
-  it('omits the launcher only on the Native UI workspace, which has the viewers', () => {
+  it('omits the launcher only on WhatsApp Remote workspace, which has the viewers', () => {
     expect(visible('/native-ui', true)).toBe(false);
     expect(visible('/native-ui/', true, '?runtimeBindingId=b&from=bubble')).toBe(false);
     expect(visible('/platform/whatsapp-web', true)).toBe(false);
@@ -34,13 +34,13 @@ describe('WhatsApp Web floating launcher', () => {
     expect(visible('/native-ui', true, '', true)).toBe(true);
   });
 
-  it('opens the Native UI workspace for the current bot, at a place and with the way back', () => {
+  it('opens WhatsApp Remote workspace for the current bot, at a place and with the way back', () => {
     expect(whatsAppWebPagePath('bot-wa-1')).toBe('/native-ui?runtimeBindingId=bot-wa-1');
     expect(whatsAppWebPagePath('bot-wa-1', { place: 'web', fromBubble: true })).toBe('/native-ui?runtimeBindingId=bot-wa-1&place=web&from=bubble');
   });
 });
 
-describe('the way back from the Native UI workspace', () => {
+describe('the way back from WhatsApp Remote workspace', () => {
   const store = new Map<string, string>();
   const globalWindow = globalThis as unknown as { window?: unknown };
   beforeEach(() => { store.clear(); globalWindow.window = { sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) } }; });

@@ -110,6 +110,33 @@ export class Adb {
     return result.stdout;
   }
 
+  binaryShell(args: string[], signal: AbortSignal, timeoutMs: number) {
+    signal.throwIfAborted();
+    const child = spawn(this.options.binary, ['-s', this.options.serial, 'shell', '-T', ...args], {
+      env: this.env(), stdio: ['pipe', 'pipe', 'pipe']
+    });
+    let failed = false;
+    const stop = () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    const timer = setTimeout(stop, timeoutMs);
+    child.stderr.on('data', () => { failed = true; });
+    child.stdin.on('error', () => undefined);
+    child.stdout.on('error', () => undefined);
+    const done = new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', code => {
+        if (code === 0 && !failed && !signal.aborted) resolve();
+        else reject(new AdbError('Android file stream failed.'));
+      });
+    }).finally(() => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    });
+    return { stdin: child.stdin, stdout: child.stdout, done, stop };
+  }
+
   async push(local: string, remote: string): Promise<void> {
     const result = await this.run(['-s', this.options.serial, 'push', local, remote], { timeoutMs: 30_000 });
     if (result.code !== 0) throw new AdbError(`adb push failed: ${result.stderr.trim().slice(0, 200)}`, result);

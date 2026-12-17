@@ -2,23 +2,9 @@ import type { CDPSession } from 'puppeteer';
 
 const binding = '__wabpWorkspaceEvent';
 const source = `(() => {
-  if (window !== top || location.origin !== 'https://web.whatsapp.com' || window.__wabpOneLocation) return;
+  if (window !== top || location.origin !== 'https://web.whatsapp.com' || window.__wabpExternalLinks) return;
+  window.__wabpExternalLinks = true;
   const send = data => window.${binding}(JSON.stringify(data));
-  let locationRequest;
-  window.__wabpOneLocation = (id, point) => {
-    if (!locationRequest || locationRequest.id !== id) return;
-    const pending = locationRequest;
-    locationRequest = null;
-    clearTimeout(pending.timer);
-    if (point) pending.ok({ coords: { ...point, altitude:null, altitudeAccuracy:null, heading:null, speed:null }, timestamp:Date.now() });
-    else pending.fail?.({ code:1, message:'Location request ended.' });
-  };
-  navigator.geolocation.getCurrentPosition = (ok, fail) => {
-    if (locationRequest) window.__wabpOneLocation(locationRequest.id, null);
-    const id = crypto.randomUUID();
-    locationRequest = {id,ok,fail,timer:setTimeout(() => window.__wabpOneLocation(id, null), 30000)};
-    send({kind:'location',id});
-  };
   document.addEventListener('click', e => {
     if (!e.isTrusted) return;
     const link = e.composedPath().find(el => el instanceof HTMLAnchorElement);

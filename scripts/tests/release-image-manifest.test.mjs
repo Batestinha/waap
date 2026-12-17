@@ -231,10 +231,11 @@ if "config" in remaining:
         "whatsapp-web-runtime": {
             "image": console, "pull_policy": "never", "user": "62003:62003", "cap_drop": ["ALL"], "read_only": True,
             "hostname": "wabp-whatsapp-web-runtime", "profiles": ["whatsapp-web-runtime"],
-            "security_opt": ["no-new-privileges:true"], "devices": ["/dev/video71:/dev/video71:rw"],
+            "security_opt": ["no-new-privileges:true"],
             "volumes": [{"type":"volume", "source":key, "target":target} for key, target in
                 [("whatsapp-web-ipc","/run/wabp-web"), ("whatsapp-auth","/app/data/wwebjs_auth"),
-                 ("operator-console-whatsapp-web","/app/data/operator-console-whatsapp-web")]]
+                 ("operator-console-whatsapp-web","/app/data/operator-console-whatsapp-web"),
+                 ("companion-viewers","/run/wabp-web/companions")]]
         },
         "operator-console": {
             "image": console_release,
@@ -1716,7 +1717,7 @@ test('canonical Compose and documentation expose only the reviewed release bound
   );
   assert.match(
     productionCompose,
-    /\n\s{2}topomare-browser-control:\n\s{4}name: topomare-browser-control\n\s{4}external: true\s*$/u
+    /^ {2}topomare-browser-control:\n {4}name: topomare-browser-control\n {4}external: true$/mu
   );
   assert.match(dockerDocs, /up -d --no-build --pull never/u);
   assert.match(dockerDocs, /external, internal-only `topomare-browser-control` Docker network/u);

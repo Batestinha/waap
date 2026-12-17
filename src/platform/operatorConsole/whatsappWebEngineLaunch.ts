@@ -9,7 +9,7 @@ import { activePrivateProbeRunner } from '../transport/privateProbes';
 import { BUILT_IN_REVISION } from '../transport/privateProbes/runner';
 import { LocalWhatsAppWebEngine, readWhatsAppWebWid, type EngineHost, type WhatsAppWebEngine } from './whatsappWebEngine';
 import { RemoteWhatsAppWebEngine } from './whatsappWebRemoteEngine';
-import { launchRuntimeBrowser, runtimeBrowsers, runtimeRequest, watchRuntimeNotifications } from './whatsappWebRuntime';
+import { launchRuntimeBrowser, runtimeBrowsers, runtimeRequest } from './whatsappWebRuntime';
 
 export type BrowserLauncher = Pick<typeof puppeteer, 'launch'> & { preparePage?: (page: Page) => Promise<void> };
 
@@ -44,15 +44,7 @@ export async function launchWhatsAppWebEngine(options: {
   const launcher: BrowserLauncher = options.launcher ?? puppeteer;
   mkdirSync(options.profile, { recursive: true });
   if (await engineProtocol() === 2) {
-    const notifications = new AbortController();
-    const engine = await RemoteWhatsAppWebEngine.launch({ profile: options.profile, media: options.media, host: options.host,
-      ended: () => notifications.abort() });
-    if (engine.media) {
-      watchRuntimeNotifications(engine.instance, notifications.signal, (action, id) => {
-        if (engine.isOpen) options.host.notification(action, id);
-      });
-    }
-    return engine;
+    return RemoteWhatsAppWebEngine.launch({ profile: options.profile, media: options.media, host: options.host });
   }
   const sidecar = Boolean(process.env.WABP_WEB_RUNTIME_SOCKET);
   if (!sidecar) removeStaleChromiumProfileLocks(options.profile);
@@ -64,17 +56,10 @@ export async function launchWhatsAppWebEngine(options: {
   const [existingPage] = await browser.pages();
   const page = existingPage ?? await browser.newPage();
   try { await launcher.preparePage?.(page); } catch (error) { await browser.close(); throw error; }
-  const notifications = new AbortController();
   const engine = LocalWhatsAppWebEngine.attach({
     browser, page, host: options.host, media: Boolean(runtime?.media), instance: runtime?.id ?? null, files: runtime?.files,
-    detached: () => notifications.abort(),
     closed: async () => { if (runtime) await runtimeRequest('DELETE', '/browsers/' + runtime.id).catch(() => undefined); }
   });
-  if (runtime?.media) {
-    watchRuntimeNotifications(runtime.id, notifications.signal, (action, id) => {
-      if (engine.isOpen) options.host.notification(action, id);
-    });
-  }
   return engine;
 }
 

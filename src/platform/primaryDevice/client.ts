@@ -1,5 +1,7 @@
 import http from 'node:http';
-import type { z } from 'zod';
+import { z } from 'zod';
+import type { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   errorSchema,
   helloSchema,
@@ -9,6 +11,7 @@ import {
   registrationSchema,
   SUPPORTED_PRIMARY_DEVICE_PROTOCOLS,
   viewportInputResultSchema,
+  viewportFileListSchema,
   viewportSessionSchema,
   viewportStatusSchema,
   ViewportStreamReader,
@@ -145,6 +148,59 @@ export class PrimaryDeviceClient {
 
   closeViewport(id: string): Promise<ViewportSession> {
     return this.request('DELETE', `/viewport/sessions/${encodeURIComponent(id)}`, viewportSessionSchema, undefined, 10_000);
+  }
+
+  viewportOpenChat(id: string, phone: string) {
+    return this.request('POST', '/viewport/sessions/' + encodeURIComponent(id) + '/chat',
+      z.object({ reached: z.literal('chat') }), { phone }, 15_000);
+  }
+
+  viewportFiles(id: string) {
+    return this.request('GET', this.filesPath(id), viewportFileListSchema, undefined, 9000);
+  }
+
+  viewportFilesBegin(id: string) {
+    return this.request('POST', this.filesPath(id) + '/begin', z.object({ id: z.string().uuid() }), {}, 9000);
+  }
+
+  async viewportFilesEnd(id: string): Promise<void> {
+    await this.request('POST', this.filesPath(id) + '/end', z.object({ accepted: z.literal(true) }), {}, 9000);
+  }
+
+  async viewportFilesFinish(id: string, batch: string, cancel: boolean): Promise<void> {
+    await this.request('POST', this.filesPath(id) + '/finish', z.object({ accepted: z.literal(true) }), { batch, cancel }, 9000);
+  }
+
+  async viewportFileUpload(id: string, batch: string, name: string, body: Readable, signal: AbortSignal): Promise<void> {
+    const params = new URLSearchParams({ batch, name });
+    const [request, result] = this.fileRequest('POST', this.filesPath(id) + '/upload?' + params, signal);
+    const drain = result.then(response => { response.resume(); });
+    await Promise.all([pipeline(body, request, { signal }), drain]);
+  }
+
+  async viewportFileDownload(id: string, file: string, signal: AbortSignal): Promise<Readable> {
+    const [request, response] = this.fileRequest('GET', this.filesPath(id) + '/download?' + new URLSearchParams({ id: file }), signal);
+    request.end();
+    return response;
+  }
+
+  private filesPath(id: string): string {
+    return '/viewport/sessions/' + encodeURIComponent(id) + '/files';
+  }
+
+  private fileRequest(method: 'GET' | 'POST', path: string, signal: AbortSignal): [http.ClientRequest, Promise<http.IncomingMessage>] {
+    const request = http.request({ socketPath: this.socketPath, path, method, timeout: 90_000, signal });
+    const response = new Promise<http.IncomingMessage>((resolve, reject) => {
+      request.on('timeout', () => request.destroy(new Error('Android file transfer timed out.')));
+      request.on('error', reject);
+      request.once('response', answer => {
+        if (answer.statusCode !== 200) {
+          answer.resume();
+          reject(new Error('Android file transfer is unavailable.'));
+        } else resolve(answer);
+      });
+    });
+    return [request, response];
   }
 
   /**

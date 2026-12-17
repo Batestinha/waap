@@ -1,5 +1,5 @@
 /**
- * Where an operator can open an account's native UI, and which place the console recommends.
+ * Where an operator can open an account's WhatsApp Remote, and which place the console recommends.
  *
  * - **Primary** is the primary device's own screen. It is cheap, but one device shows one account
  *   at a time.
@@ -159,5 +159,5 @@ export function waitingNotice(choices: Choices, holder: string | null): string {
   const reasons = [choices.primary.reason, choices.linkedDevice.reason]
     .filter((reason): reason is ChoiceRefusal => reason !== null)
     .map(reason => choiceRefusal(reason, holder));
-  return [...reasons, 'The native UI opens when a window is free.'].join(' ');
+  return [...reasons, 'WhatsApp Remote opens when a window is free.'].join(' ');
 }

@@ -1,0 +1,34 @@
+name: wabp-primary-video
+services:
+  primary-video:
+    image: ${WEB_VIEWER_IMAGE:?set the exact image digest}
+    pull_policy: never
+    command: ["node", "scripts/whatsapp-web-runtime/server.mjs", "--primary-video"]
+    restart: on-failure:5
+    user: "62003:62003"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - apparmor=topomare-wabp
+      - no-new-privileges:true
+    cgroup_parent: topomare-wabp.slice
+    cpus: 2.0
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 64
+    tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777,size=16m"]
+    environment:
+      WABP_WEB_RUNTIME_SOCKET: /run/wabp-web/primary-video.sock
+    healthcheck:
+      test: ["CMD", "node", "scripts/whatsapp-web-runtime/health.mjs"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [wabp]
+    volumes:
+      - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
+      - { type: bind, source: /run/wabp-primary-video, target: /run/wabp-primary-video, read_only: true, bind: { create_host_path: false } }
+volumes:
+  whatsapp-web-ipc: { external: true, name: whatsapp-bot-platform_whatsapp-web-ipc }
+networks:
+  wabp: { external: true, name: whatsapp-bot-platform_default }

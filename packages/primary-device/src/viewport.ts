@@ -1,3 +1,5 @@
+import type { AndroidViewerNavigation } from './viewerNavigation';
+import type { AndroidViewerFiles } from './viewerFiles';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
@@ -26,7 +28,7 @@ import { APPS } from './ui';
  * The bridge's protocol is in host/viewport/viewport-protocol.h; these numbers mirror it.
  */
 const BRIDGE = {
-  watch: 0x57, unwatch: 0x58, keyframe: 0x4b, input: 0x49, resize: 0x53,
+  video: 0x56, watch: 0x57, unwatch: 0x58, keyframe: 0x4b, input: 0x49, resize: 0x53,
   hello: 0x48, frame: 0x46, clipboard: 0x43, error: 0x45, resized: 0x52
 } as const;
 /** VP_RESIZE_* in the bridge's answer. */
@@ -128,6 +130,8 @@ export class ViewportBridge {
   input = false;
   /** The host can change the display's size (its resizable Weston backend runs). */
   resizable = false;
+  video = false;
+  private videoSession: string | null = null;
   watching = false;
 
   constructor(
@@ -177,6 +181,7 @@ export class ViewportBridge {
       this.width = this.height = 0;
       this.input = false;
       this.resizable = false;
+      this.video = false;
       for (const pending of this.resizes.splice(0)) {
         if (!pending.settled) pending.reject(new Error('The viewport bridge closed.'));
         pending.settled = true;
@@ -208,12 +213,16 @@ export class ViewportBridge {
         this.handlers.frame(encodeViewportMessage(VIEWPORT_MESSAGE.frame, payload));
       } else if (type === BRIDGE.hello) {
         try {
-          const hello = JSON.parse(payload.toString('utf8')) as { width?: unknown; height?: unknown; input?: unknown; resize?: unknown };
+          const hello = JSON.parse(payload.toString('utf8')) as { width?: unknown; height?: unknown; input?: unknown; resize?: unknown; video?: unknown };
           this.width = typeof hello.width === 'number' ? hello.width : 0;
           this.height = typeof hello.height === 'number' ? hello.height : 0;
           this.input = hello.input === true;
           // Bridges before resizing say nothing: a fixed size.
           this.resizable = hello.resize === true;
+          if (!this.video && hello.video === true && this.videoSession) {
+            this.send(BRIDGE.video, Buffer.from(this.videoSession));
+          }
+          this.video = hello.video === true;
         } catch {
           this.width = this.height = 0;
         }
@@ -250,6 +259,12 @@ export class ViewportBridge {
     if (this.watching === on) return;
     this.watching = on;
     this.send(on ? BRIDGE.watch : BRIDGE.unwatch, on ? Buffer.from([VIEWPORT_FPS, VIEWPORT_QUALITY]) : undefined);
+  }
+
+  authorizeVideo(session: string | null): void {
+    if (this.videoSession === session) return;
+    this.videoSession = session;
+    if (this.video) this.send(BRIDGE.video, session ? Buffer.from(session) : undefined);
   }
 
   keyframe(): void {
@@ -526,7 +541,9 @@ export class Viewport {
     private readonly device: ViewportDevice,
     display: { width: number; height: number },
     settleMs?: number,
-    private readonly guardMs = APP_GUARD_MS
+    private readonly guardMs = APP_GUARD_MS,
+    readonly files?: AndroidViewerFiles,
+    readonly navigation?: AndroidViewerNavigation
   ) {
     this.display = new DeviceDisplay(bridge, display, device.displayDensity, settleMs);
     device.onDeviceHolder((holder) => this.holderChanged(holder));
@@ -558,6 +575,9 @@ export class Viewport {
       height: this.bridge.height,
       input: this.bridge.input,
       resizable: this.bridge.resizable,
+      ...(this.bridge.video ? { video: true } : {}),
+      ...(this.files ? { files: true } : {}),
+      ...(this.navigation ? { navigation: true } : {}),
       session: this.session ? this.view(this.session) : null
     };
   }
@@ -728,6 +748,7 @@ export class Viewport {
   private setState(session: Session, state: ViewportState, detail: string | null): void {
     session.state = state;
     session.detail = detail;
+    if (state !== 'shown') void this.files?.close(session.id);
     this.updateWatch();
     this.write(session, encodeViewportMessage(VIEWPORT_MESSAGE.session, Buffer.from(JSON.stringify(this.view(session)))), true);
   }
@@ -800,7 +821,9 @@ export class Viewport {
 
   private updateWatch(): void {
     const session = this.session;
-    this.bridge.watch(Boolean(session?.stream && session.state === 'shown'));
+    const shown = session?.stream && session.state === 'shown' ? session : null;
+    this.bridge.watch(Boolean(shown));
+    this.bridge.authorizeVideo(shown?.id ?? null);
   }
 
   frame(message: Buffer): void {
@@ -834,6 +857,46 @@ export class Viewport {
       // The bridge is back: prove the account again before frames flow.
       void this.show(session);
     }
+  }
+
+  async openChat(id: string, phone: string): Promise<{ reached: 'chat' }> {
+    const session = this.find(id);
+    const app = session.app;
+    if (!this.navigation || !session.control || session.state !== 'shown' || !app || !session.lock) {
+      throw new ViewportError(403, 'unavailable', 'Control of the Android viewer is required.');
+    }
+    const before = await this.device.appLock.foreground();
+    const pkg = app.app === 'business' ? 'com.whatsapp.w4b' : 'com.whatsapp';
+    if (!before || before.user !== app.androidUser || before.pkg !== pkg || before.task !== session.lock?.task ||
+        this.session !== session || !session.control || session.state !== 'shown') {
+      throw new ViewportError(409, 'not-shown', 'Switch to the verified WhatsApp screen first.');
+    }
+    await this.navigation.openChat(app.androidUser, pkg, phone);
+    const after = await this.device.appLock.foreground();
+    if (this.session !== session || !session.control || after?.pkg !== pkg || after.user !== app.androidUser || after.task !== before.task) {
+      throw new ViewportError(409, 'not-shown', 'WhatsApp could not open this chat inside the controlled screen.');
+    }
+    this.touchIdle(session);
+    return { reached: 'chat' };
+  }
+
+  filesAccess(id: string): { user: number; app: string } {
+    const session = this.find(id);
+    if (!this.files || !session.control || session.state !== 'shown' || !session.app) {
+      throw new ViewportError(403, 'unavailable', 'Control of the Android viewer is required.');
+    }
+    return { user: session.app.androidUser, app: session.app.app === 'business' ? 'com.whatsapp.w4b' : 'com.whatsapp' };
+  }
+
+  watchLinks(id: string): void {
+    if (!this.files) return;
+    const session = this.find(id);
+    const { user, app } = this.filesAccess(id);
+    void this.files.listen(id, user, app, url => {
+      if (this.session === session && session.control && session.state === 'shown') {
+        this.write(session, encodeViewportMessage(VIEWPORT_MESSAGE.link, Buffer.from(url, 'utf8')), false);
+      }
+    }).catch(() => undefined);
   }
 
   async control(id: string, on: boolean): Promise<ViewportSession> {
@@ -909,6 +972,7 @@ export class Viewport {
     session.lock.timer.unref();
     this.touchIdle(session);
     this.device.journal('viewport', 'control', `slot ${session.slot}`);
+    this.watchLinks(session.id);
     this.write(session, encodeViewportMessage(VIEWPORT_MESSAGE.session, Buffer.from(JSON.stringify(this.view(session)))), true);
     return this.view(session);
   }
@@ -930,7 +994,7 @@ export class Viewport {
     const release = session.releaseControl;
     session.releaseControl = null;
     // The device stays held until Android unpins: the next step may start another app.
-    this.unpinning = this.unpin(why).finally(() => release?.());
+    this.unpinning = Promise.all([this.unpin(why), this.files?.close(session.id)]).then(() => undefined).finally(() => release?.());
     this.device.journal('viewport', 'control-ended', why);
     this.write(session, encodeViewportMessage(VIEWPORT_MESSAGE.session, Buffer.from(JSON.stringify(this.view(session)))), true);
     // Whoever controlled could have switched accounts or apps: prove the account before frames resume.

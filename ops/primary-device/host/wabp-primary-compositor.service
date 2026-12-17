@@ -11,7 +11,7 @@ RuntimeDirectory=wabp-primary
 RuntimeDirectoryMode=0700
 Environment=XDG_RUNTIME_DIR=/run/wabp-primary
 # Waydroid bind-mounts a PulseAudio socket; until audio is wired, an empty placeholder lets the container start.
-ExecStartPre=/bin/sh -c 'mkdir -p -m 700 /run/wabp-primary/pulse && : > /run/wabp-primary/pulse/native'
+ExecStartPre=/bin/sh -c 'mkdir -p -m 700 /run/wabp-primary/pulse && { [ -L /run/wabp-primary/pulse/native ] || touch /run/wabp-primary/pulse/native; }'
 # wabp-viewport.so (host/viewport) adds the viewport's touch and keyboard seat and lets this user capture the
 # display. A module that fails to load leaves the display as it was, without the viewport.
 # wabp-primary-weston.sh starts Weston with the viewport's resizable headless backend when it is installed for

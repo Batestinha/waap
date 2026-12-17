@@ -15,7 +15,7 @@ if (out)
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
         const page = await browser.newPage(), errors = [], measurements = [];
         async function windowOption(label) {
-            await page.click('[aria-label="Native UI window options"]');
+            await page.click('[aria-label="WhatsApp Remote window options"]');
             await page.locator('::-p-aria(' + label + ')').click();
         }
         async function interactionMode(label) {
@@ -54,7 +54,7 @@ if (out)
                 await page.tap('[aria-label="Toggle navigation"]');
                 await page.waitForSelector('.operator-mobile-nav [role="menuitem"]', { visible: true });
                 const menus = await page.$$eval('.operator-mobile-nav [role="menuitem"]', items => items.map(item => item.textContent.trim()));
-                assert.deepEqual(menus, ['Chats', 'Native UI', 'Accounts & devices', 'Operations']);
+                assert.deepEqual(menus, ['Chats', 'WhatsApp Remote', 'Accounts & devices', 'Operations']);
                 await page.waitForFunction(() => [...document.querySelectorAll('[data-ui=drawer]')].some(node => node.getBoundingClientRect().x >= -0.1));
                 await page.tap('.operator-mobile-nav [data-ui=drawer-close] button');
                 await page.waitForSelector('.ui-backdrop', { hidden: true });
@@ -68,7 +68,7 @@ if (out)
             if (width === 1440) {
                 assert.equal(await page.$$eval('.operator-sider', rails => rails.length), 1);
                 assert.equal(await page.$('.operator-context-picker'), null, 'the account detail provides its own context');
-                const info = '[aria-label="Native UI information"]';
+                const info = '[aria-label="WhatsApp Remote information"]';
                 const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
                 await page.click(info);
                 await page.locator(toggle).click();
@@ -79,7 +79,7 @@ if (out)
                 await page.click(info);
             }
             assert.equal(await page.$('.whatsapp-web-overlay-button'), null, 'no duplicate launcher on the dedicated tab');
-            await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open native UI').click());
+            await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Remote').click());
             await page.waitForSelector('.whatsapp-web-frame');
             await page.waitForFunction(() => { const n = document.querySelector('.whatsapp-web-frame-shell'); return Math.abs(n.getBoundingClientRect().bottom - innerHeight) < 2; }, { timeout: 5000 }).catch(() => { });
             const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), headerHeight: document.querySelector('.operator-header-main').getBoundingClientRect().height, headerContentOverlap: Math.max(0, document.querySelector('.operator-header-main .top-context').getBoundingClientRect().right - document.querySelector('.operator-header-actions').getBoundingClientRect().left), toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
@@ -162,7 +162,7 @@ if (out)
                         .map(b => b.getAttribute('aria-label') || b.textContent), place: n.querySelector('.native-ui-place-button')?.getAttribute('aria-label') };
                 });
                 assert.ok(tools.count >= 5, 'the full tool row is shown: ' + tools.names.join(', '));
-                assert.equal(tools.place, 'Native UI place: Linked device');
+                assert.equal(tools.place, 'WhatsApp Remote place: Linked device');
                 assert.deepEqual(tools.outside, [], 'every tool fits the window at ' + width + ' × ' + height + ' (' + preset + ')');
                 await windowOption('Restore size');
                 const grip=await page.$('.corner-se'), rect=await grip.boundingBox();
@@ -174,9 +174,9 @@ if (out)
                 });
             }
         }
-        await page.click('[aria-label="Minimize native UI overlay"]');
+        await page.click('[aria-label="Minimize WhatsApp Remote overlay"]');
         await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === false);
-        await page.click('[aria-label="Restore native UI overlay"]');
+        await page.click('[aria-label="Restore WhatsApp Remote overlay"]');
         await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === true);
         await page.setViewport({width:1440,height:1000});
         if (!await page.$('.whatsapp-web-floating.layout-desktop')) await windowOption('Switch to desktop layout');
@@ -199,7 +199,7 @@ if (out)
         assert.equal(after.width,before.width+dx,'resize crosses underlying archive iframe');
         assert.equal(after.height,before.height+dy,'both resize axes reach the pointer');
         await page.$eval('#resize-iframe-fixture',n=>n.remove());
-        await page.click('[aria-label="Close native UI overlay"]');
+        await page.click('[aria-label="Close WhatsApp Remote overlay"]');
         await page.click('a[href*="/platform/whatsapp-web"]');
         await page.waitForSelector('.whatsapp-web-workspace');
         assert.equal(await page.$('.whatsapp-web-overlay-button'), null);

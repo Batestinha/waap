@@ -1,0 +1,7 @@
+# Optional overlay for primary-video.compose.yaml after the isolated Waydroid audio service is verified.
+services:
+  primary-video:
+    environment:
+      WABP_PRIMARY_AUDIO: "1"
+    volumes:
+      - { type: bind, source: /run/wabp-primary-audio, target: /run/wabp-primary-audio, read_only: true, bind: { create_host_path: false } }

@@ -80,8 +80,6 @@ export async function hostEngine(hosted: HostedBrowser): Promise<void> {
     surfaceChanged: () => send('surface', {}),
     clipboard: text => send('clipboard', { text: text.slice(0, 65536) }),
     link: url => send('link', { url }),
-    location: id => send('location', { id }),
-    notification: () => undefined,
     displayReset: async () => send('displayReset', {}),
     controllerViewerId: () => controller
   };

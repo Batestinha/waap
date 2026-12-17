@@ -1,7 +1,7 @@
 # Standalone service, outside the signed WABP release. Updating or rolling back Chromium
 # here never restarts the console or a bot. The isolation matches the runtime that ships
 # inside WABP (docker-compose.yml, whatsapp-web-runtime); scripts/tests/web-viewer-sidecar.test.mjs
-# keeps the two aligned. Never run both: they share the socket, camera and profiles.
+# keeps the two aligned. Never run both: they share the socket and profiles.
 name: wabp-web-viewer
 services:
   web-viewer:
@@ -19,8 +19,6 @@ services:
       - apparmor=topomare-wabp
       - no-new-privileges:true
     oom_score_adj: -900
-    group_add: ["${WABP_WEB_VIDEO_GID:-44}"]
-    devices: ["/dev/video71:/dev/video71:rw"]
     mem_limit: 2g
     memswap_limit: 2560m
     cpus: 2.0

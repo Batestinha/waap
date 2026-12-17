@@ -242,6 +242,9 @@ export const viewportStatusSchema = z.object({
   input: z.boolean(),
   /** The display can change its size for the viewer (the host's resizable Weston backend runs). */
   resizable: z.boolean().default(false),
+  video: z.boolean().optional(),
+  files: z.boolean().optional(),
+  navigation: z.boolean().optional(),
   /** Android's fixed density in dpi, when requested and available. */
   density: z.number().int().positive().optional(),
   session: viewportSessionSchema.nullable()
@@ -251,6 +254,7 @@ export const viewportStatusSchema = z.object({
 // The host's backup job (ops/primary-device/host/wabp-primary-backup) waits while `session.control` is
 // true: keep the name `control` for "an operator holds control now", nowhere else in this answer.
 export type ViewportStatus = z.infer<typeof viewportStatusSchema>;
+export const viewportFileListSchema = z.array(z.object({ id: z.string().uuid(), name: z.string().min(1).max(150) })).max(10);
 export const viewportOpenRequestSchema = z.object({ number: numberSchema }).strict();
 export const viewportControlRequestSchema = z.object({ control: z.boolean() }).strict();
 /**
@@ -303,6 +307,8 @@ export const VIEWPORT_MESSAGE = {
   frame: 0x46,
   /** UTF-8 text Android copied; sent only while this session has control. */
   clipboard: 0x43,
+  /** UTF-8 web link selected in the Android app while in control. */
+  link: 0x4c,
   /** JSON: the session (viewportSessionSchema), whenever it changes. */
   session: 0x53
 } as const;

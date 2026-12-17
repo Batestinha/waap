@@ -58,7 +58,8 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
       const path = url.pathname;
       const method = request.method ?? 'GET';
       const registration = /^\/registrations\/([0-9a-f-]{36})(\/(code|pin|cancel))?$/.exec(path);
-      const viewportSession = /^\/viewport\/sessions\/([0-9a-f-]{36})(\/(control|input|stream|display))?$/.exec(path);
+      const viewportFiles = /^\/viewport\/sessions\/([0-9a-f-]{36})\/files(?:\/(begin|finish|end|upload|download))?$/.exec(path);
+      const viewportSession = /^\/viewport\/sessions\/([0-9a-f-]{36})(\/(control|input|stream|display|chat))?$/.exec(path);
       try {
         // The container health check: the process answers. Never touches the device.
         if (method === 'GET' && path === '/health') return send(response, 200, { ok: true });
@@ -101,6 +102,40 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
           const input = parse(viewportOpenRequestSchema, await body(request));
           return send(response, 200, await viewport.open(input.number));
         }
+        if (viewport?.files && viewportFiles) {
+          const [, id, action] = viewportFiles;
+          if (!id) throw new ViewportError(404, 'not-found', 'Viewer file session unavailable.');
+          const { user, app } = viewport.filesAccess(id);
+          if (method === 'GET' && !action) {
+            viewport.watchLinks(id);
+            return send(response, 200, await viewport.files.list(id, user, app));
+          }
+          if (method === 'POST' && action === 'begin') return send(response, 200, await viewport.files.begin(id, user, app));
+          if (method === 'POST' && action === 'end') {
+            await viewport.files.close(id);
+            return send(response, 200, { accepted: true });
+          }
+          if (method === 'POST' && action === 'upload') {
+            const input = parse(z.object({ batch: z.string().uuid(), name: z.string().min(1).max(512) }),
+              { batch: url.searchParams.get('batch'), name: url.searchParams.get('name') });
+            await viewport.files.upload(id, user, input.batch, input.name, request);
+            return send(response, 200, { accepted: true });
+          }
+          if (method === 'POST' && action === 'finish') {
+            const input = parse(z.object({ batch: z.string().uuid(), cancel: z.boolean() }), await body(request));
+            await viewport.files.finish(id, user, input.batch, input.cancel);
+            return send(response, 200, { accepted: true });
+          }
+          if (method === 'GET' && action === 'download') {
+            const fileId = parse(z.string().uuid(), url.searchParams.get('id'));
+            // Check the transfer is still in the active Android profile before opening its bytes.
+            const file = (await viewport.files.list(id, user, app)).find(item => item.id === fileId);
+            if (!file) throw new ViewportError(404, 'not-found', 'Viewer file unavailable.');
+            response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
+            await viewport.files.download(id, user, fileId, response);
+            return;
+          }
+        }
         if (viewport && viewportSession) {
           const [, id, , action] = viewportSession;
           if (method === 'GET' && !action) return send(response, 200, viewport.get(id!));
@@ -109,6 +144,10 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
           if (method === 'POST' && action === 'control') {
             const input = parse(viewportControlRequestSchema, await body(request));
             return send(response, 200, await viewport.control(id!, input.control));
+          }
+          if (method === 'POST' && action === 'chat') {
+            const input = parse(z.object({ phone: numberSchema }), await body(request));
+            return send(response, 200, await viewport.openChat(id!, input.phone));
           }
           if (method === 'POST' && action === 'input') {
             const input = parse(viewportInputRequestSchema, await body(request, MAX_INPUT_BODY));
@@ -121,6 +160,7 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
         }
         send(response, 404, { error: 'not-found', message: `No route ${method} ${path.replace(/\d{6,}/g, '<n>')}.` });
       } catch (error) {
+        if (response.headersSent || response.destroyed) { response.destroy(); return; }
         if (error instanceof ServiceError || error instanceof ViewportError) return send(response, error.status, { error: error.code, message: error.message });
         service.journal('request', 'error', `${method} ${path}: ${(error as Error).message}`);
         send(response, 500, { error: 'internal', message: 'The primary device could not complete the step.' });

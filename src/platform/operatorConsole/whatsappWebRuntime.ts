@@ -1,13 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import http from 'node:http';
 import net from 'node:net';
-import { createInterface } from 'node:readline';
+import path from 'node:path';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import puppeteer, { type Browser, type ConnectionTransport } from 'puppeteer';
 import { z } from 'zod';
 
-export const mediaKind = z.enum(['sound', 'microphone', 'camera', 'display', 'share']);
+export const mediaKind = z.enum(['sound', 'microphone', 'display']);
 export type MediaKind = z.infer<typeof mediaKind>;
 export type RuntimeBrowser = { id: string; endpoint: string; files: string; media: boolean };
 export const runtimeBrowsers = new WeakMap<Browser, RuntimeBrowser>();
@@ -45,8 +45,13 @@ export async function runtimeRequest(method: string, route: string, body?: unkno
     if (!companion) throw new Error('Browser launch requires an account route.');
     body = { ...z.record(z.string(), z.unknown()).parse(body), companion };
   }
+  const webSocket = process.env.WABP_WEB_RUNTIME_SOCKET;
+  const socketPath = route.startsWith('/primary-video/') && webSocket
+    ? path.join(path.dirname(webSocket), 'primary-video.sock')
+    : webSocket;
+  if (!socketPath) throw new Error('WhatsApp browser runtime unavailable.');
   return new Promise((resolve, reject) => {
-    const req = http.request({ socketPath: process.env.WABP_WEB_RUNTIME_SOCKET, path: route, method,
+    const req = http.request({ socketPath, path: route, method,
       signal: AbortSignal.timeout(22000), headers: { 'content-type': 'application/json' } }, res => {
       let response = '';
       res.setEncoding('utf8');
@@ -94,18 +99,4 @@ export async function launchRuntimeBrowser(profile: string, media: boolean, prot
     await runtimeRequest('DELETE', '/browsers/' + instance.id).catch(() => undefined);
     throw error;
   }
-}
-
-export function watchRuntimeNotifications(id: string, signal: AbortSignal, event: (kind: 'show' | 'close', id: string) => void) {
-  const req = http.get({ socketPath: process.env.WABP_WEB_RUNTIME_SOCKET, path: '/browsers/' + id + '/notifications', signal }, res => {
-    if (res.statusCode !== 200) { res.resume(); return; }
-    const lines = createInterface({ input: res });
-    lines.on('error', () => lines.close());
-    res.on('error', () => lines.close());
-    lines.on('line', line => {
-      const match = /^(show|close) ([0-9]{1,10})$/.exec(line);
-      if (match) event(match[1] === 'show' ? 'show' : 'close', id + '-' + match[2]);
-    });
-  });
-  req.on('error', () => req.destroy());
 }

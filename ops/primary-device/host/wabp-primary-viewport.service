@@ -12,8 +12,9 @@ SupplementaryGroups=topomare-wabp
 Slice=wabpdevice.slice
 Environment=XDG_RUNTIME_DIR=/run/wabp-primary WAYLAND_DISPLAY=wayland-wabp
 Environment=WABP_VIEWPORT_SOCKET=/run/wabp-primary-viewport/viewport.sock WABP_VIEWPORT_SOCKET_GROUP=62003
+Environment=WABP_VIEWPORT_VIDEO_SOCKET=/run/wabp-primary-video/viewport.sock
 Environment=WABP_VIEWPORT_CLIENT_UIDS=62003
-RuntimeDirectory=wabp-primary-viewport
+RuntimeDirectory=wabp-primary-viewport wabp-primary-video
 RuntimeDirectoryMode=0710
 # The sidecar bind-mounts this directory, so it must outlive a restart of the bridge.
 RuntimeDirectoryPreserve=yes

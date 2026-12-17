@@ -105,7 +105,7 @@ covers the Business journey: Tools below the fold of a short rail, its panels,
 the profile editor's column stacking and width, and the Business attachment items. The workspace test renders the actual Accounts page and
 console shell at desktop, phone, keyboard-height, and landscape sizes, verifies
 there is no workspace scrolling, and holds a resize response to check client
-backpressure. In the floating Native UI window it checks that each tool of the
+backpressure. In the floating WhatsApp Remote window it checks that each tool of the
 title bar's row stays inside the window; narrow windows show the place, mode and
 Media tools as icons. The touch test sends real mobile pointer gestures through the
 production viewer and service into a second browser with synthetic content. It
@@ -226,12 +226,6 @@ private volume. The runtime runs as UID/GID 62003. Both services see the same
 existing LocalAuth volumes, so account-specific paths within those volumes
 continue to resolve to the existing profiles.
 
-To share a camera, provision `/dev/video71` through the host's v4l2loopback
-configuration with `exclusive_caps=1` and add `docker-compose.camera.yml`; without
-it the runtime runs without a camera. Give the runtime's supplemental video group read and
-write access to that node and map it only into the runtime. The
-host must create the node before the signed console plane starts.
-
 In production the `whatsapp-web-runtime` service stays defined and hardened, behind its
 own Compose profile, which the canonical `up` never names. WAAP's `securityServices` in
 the signed host profile keeps listing it: a WAAP release requires that list to equal its
@@ -247,7 +241,7 @@ containing only its token. The Compose secret mounts read-only inside the
 console. Use root ownership and mode 0440 with group 62003 for the token file.
 
 Run `npm run test:whatsapp-web-runtime` in the admitted QA lane with pinned
-Chromium, GStreamer, the PulseAudio server and the loopback device. The
+Chromium, GStreamer, and the PulseAudio server. The
 scheduled compatibility monitor also runs the authenticated JPEG journey on
 image or WhatsApp Web build changes and during the daily check. JPEG remains
 available when WebRTC video stalls or its peer closes.

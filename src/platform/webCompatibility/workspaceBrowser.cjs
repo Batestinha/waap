@@ -45,12 +45,12 @@ if (out)
                 throw new Error(`Could not select ${label}: ${JSON.stringify(state)}`, { cause: error });
             });
         }
-        const windowOption = label => chooseViewerOption('[aria-label="Native UI window options"]', label);
+        const windowOption = label => chooseViewerOption('[aria-label="WhatsApp Remote window options"]', label);
         const interactionMode = label => chooseViewerOption('.whatsapp-web-mode-button', label, true);
 
         const workspaceLinks = '.workspace-navigation a';
         const workspaceLabels = () => page.$$eval(workspaceLinks, links => links.map(link => link.textContent.trim()));
-        const defaultOrder = ['Chats', 'Accounts & Devices', 'Native UI', 'Operations'];
+        const defaultOrder = ['Chats', 'Accounts & Devices', 'WhatsApp Remote', 'Operations'];
         const expectOrder = labels => page.waitForFunction((selector, expected) =>
             JSON.stringify([...document.querySelectorAll(selector)].map(link => link.textContent.trim())) === JSON.stringify(expected),
         { timeout: 5000 }, workspaceLinks, labels).catch(async () => {
@@ -114,7 +114,7 @@ if (out)
                     document.querySelector(selector)?.closest('li')?.getBoundingClientRect().top < start - 12,
                 { timeout: 5000 }, accountsGrip, accountsTop);
                 await page.mouse.up();
-                const reordered = ['Accounts & Devices', 'Chats', 'Native UI', 'Operations'];
+                const reordered = ['Accounts & Devices', 'Chats', 'WhatsApp Remote', 'Operations'];
                 await expectOrder(reordered);
                 assert.equal(page.url(), startUrl, 'dragging a handle does not open the workspace');
                 await page.reload({ waitUntil: 'networkidle0' });
@@ -132,7 +132,7 @@ if (out)
                 await expectOrder(defaultOrder);
                 assert.equal(page.url(), startUrl, 'keyboard reordering keeps the current workspace open');
                 await page.click('.workspace-edit-order');
-                const info = '[aria-label="Native UI information"]';
+                const info = '[aria-label="WhatsApp Remote information"]';
                 const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
                 await page.click(info);
                 await page.locator(toggle).click();
@@ -142,7 +142,7 @@ if (out)
                 await page.waitForFunction(s => document.querySelector(s)?.getAttribute('aria-checked') === 'false', {}, toggle);
                 await page.click(info);
             }
-            assert.equal(await page.$('[aria-label="Open native UI overlay"]'), null, 'no duplicate launcher on the dedicated tab');
+            assert.equal(await page.$('[aria-label="Open WhatsApp Remote overlay"]'), null, 'no duplicate launcher on the dedicated tab');
             await page.waitForFunction(() => [...document.querySelectorAll('.whatsapp-web-section button')].some(n => n.textContent.toLowerCase() === 'open native ui'));
             await page.evaluate(() => [...document.querySelectorAll('.whatsapp-web-section button')].find(n => n.textContent.toLowerCase() === 'open native ui').click());
             await page.waitForSelector('.whatsapp-web-frame');
@@ -195,8 +195,8 @@ if (out)
         assert.equal(await page.evaluate(() => fixture.inputs.filter(n => n.kind === 'resize').at(-1).width), 650, 'latest size is delivered');
         await page.setViewport({ width: 1440, height: 1000 });
         await page.goto('http://127.0.0.1:18764/whatsapp/archive', { waitUntil: 'networkidle0' });
-        await page.waitForSelector('[aria-label="Open native UI overlay"]');
-        await page.click('[aria-label="Open native UI overlay"]');
+        await page.waitForSelector('[aria-label="Open WhatsApp Remote overlay"]');
+        await page.click('[aria-label="Open WhatsApp Remote overlay"]');
         await page.waitForSelector('.whatsapp-web-floating');
         // The production row of tools: the place picker on Linked device, then media, tools and connected events.
         await page.evaluate(() => {
@@ -240,7 +240,7 @@ if (out)
                         .map(b => b.getAttribute('aria-label') || b.textContent), place: n.querySelector('.native-ui-place-button')?.getAttribute('aria-label') };
                 });
                 assert.ok(tools.count >= 5, 'the full tool row is shown: ' + tools.names.join(', '));
-                assert.equal(tools.place, 'Native UI place: Linked device');
+                assert.equal(tools.place, 'WhatsApp Remote place: Linked device');
                 assert.deepEqual(tools.outside, [], 'every tool fits the window at ' + width + ' × ' + height + ' (' + preset + ')');
                 await windowOption('Restore size');
                 const grip=await page.$('.corner-se'), rect=await grip.boundingBox();
@@ -252,9 +252,9 @@ if (out)
                 });
             }
         }
-        await page.click('[aria-label="Minimize native UI overlay"]');
+        await page.click('[aria-label="Minimize WhatsApp Remote overlay"]');
         await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === false);
-        await page.click('[aria-label="Restore native UI overlay"]');
+        await page.click('[aria-label="Restore WhatsApp Remote overlay"]');
         await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === true);
         await page.setViewport({width:1440,height:1000});
         if (!await page.$('.whatsapp-web-floating.layout-desktop')) await windowOption('Switch to desktop layout');
@@ -277,12 +277,12 @@ if (out)
         assert.equal(after.width,before.width+dx,'resize crosses underlying archive iframe');
         assert.equal(after.height,before.height+dy,'both resize axes reach the pointer');
         await page.$eval('#resize-iframe-fixture',n=>n.remove());
-        await page.click('[aria-label="Close native UI overlay"]');
+        await page.click('[aria-label="Close WhatsApp Remote overlay"]');
         await page.click('a[href*="/platform/whatsapp-web"]');
         await page.waitForSelector('.whatsapp-web-workspace');
-        assert.equal(await page.$('[aria-label="Open native UI overlay"]'), null);
+        assert.equal(await page.$('[aria-label="Open WhatsApp Remote overlay"]'), null);
         await page.evaluate(() => window.fixtureNavigate('/whatsapp/archive'));
-        await page.waitForSelector('[aria-label="Open native UI overlay"]');
+        await page.waitForSelector('[aria-label="Open WhatsApp Remote overlay"]');
         assert.equal(await page.$('.whatsapp-web-workspace'), null, 'other account tabs regain normal layout');
         assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--whatsapp-web-viewport-height')), '', 'viewport listener cleans up');
         const skin = 'adwaita';
@@ -300,7 +300,7 @@ if (out)
         }));
         console.log(skin, viewer);
         assert.ok(viewer.width > 1500 && viewer.width >= viewer.pane - 2, skin + ' uses the entire pane');
-        await page.click('[aria-label="Close native UI"]');
+        await page.click('[aria-label="Close WhatsApp Remote"]');
         for (const width of [1440, 1024, 390]) {
             await page.setViewport({ width, height: 940 });
             await page.goto('http://127.0.0.1:18764/fixture/messages');

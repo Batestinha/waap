@@ -380,10 +380,10 @@ describe('operator console', () => {
       contextPicker: 'account'
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
-      title: 'Native UI',
+      title: 'WhatsApp Remote',
       renderer: 'whatsAppWeb',
       path: '/native-ui',
-      workspace: { id:'native-ui', label: 'Native UI' },
+      workspace: { id:'native-ui', label: 'WhatsApp Remote' },
       contextPicker: 'account'
     });
     expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.navGroup?.label === 'Operator Console').map((page) => page.title)).toEqual([]);
@@ -391,7 +391,7 @@ describe('operator console', () => {
       .flatMap(page => !page.navHidden && page.workspace ? [page.workspace] : [])
       .sort((a, b) => a.order - b.order);
     expect([...new Set(workspaces.map(group => group.label))]).toEqual([
-      'Chats', 'Bots', 'WAAPS', 'Accounts & Devices', 'Native UI', 'Platform', 'Operations'
+      'Chats', 'Bots', 'WAAPS', 'Accounts & Devices', 'WhatsApp Remote', 'Platform', 'Operations'
     ]);
     expect(settingsPages.filter(page => page.navParentId).map(page => [page.id, page.navParentId])).toEqual([
       ['profile-replies', 'scopes'], ['dovecote', 'whatsapp-accounts-providers']

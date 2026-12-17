@@ -49,6 +49,16 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     return { service, db, page, browser, cdp, launch, root };
   }
 
+  it('seeds the JPEG preview when the newly opened page has no screencast frame', async () => {
+    const { service, cdp } = browserFixture();
+    const original = cdp.send.getMockImplementation();
+    cdp.send.mockImplementation(async (method?: string) =>
+      method === 'Page.captureScreenshot' ? { data: 'cHJldmlldw==' } as never : original?.(method));
+    await service.start({ whatsAppSessionId: 'session-a' });
+    expect(laneOf(service).lastFrame?.dataUrl).toBe('data:image/jpeg;base64,cHJldmlldw==');
+    await service.shutdown();
+  });
+
   it.each([
     ['Backspace', 'Backspace', 8, 0], ['a', 'KeyA', 65, 2],
     ['ArrowLeft', 'ArrowLeft', 37, 0], ['Tab', 'Tab', 9, 0]
@@ -111,7 +121,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('stops a paste or an action from earlier control before it reaches the page', async () => {
+  it('rejects a screenshot that finishes after control changes', async () => {
     const { service, cdp, page } = browserFixture();
     await service.start({ whatsAppSessionId: 'session-a' });
     // As if the viewer sidecar's browser had media devices.
@@ -123,27 +133,19 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     }
     await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'desktop', mode: 'interactive' });
     const earlier = laneOf(service).epoch as number;
-    let sanitized!: (html: string) => void;
-    const keyboard = { down: vi.fn(async () => undefined), press: vi.fn(async () => undefined), up: vi.fn(async () => undefined) };
-    // Sanitizing the pasted HTML waits until the test releases it; other page reads (the signed-in account) answer at once.
-    const evaluate = vi.fn((_script: unknown, argument?: unknown) => argument === '<b>x</b>'
-      ? new Promise<string>(resolve => { sanitized = resolve; }) : Promise.resolve(null));
-    const clipboardWrites = () => evaluate.mock.calls.filter(call => typeof call[1] === 'object' && call[1] !== null);
-    Object.assign(page, { keyboard, evaluate });
-    const paste = service.integration('desktop', { action: 'paste', text: 'x', html: '<b>x</b>' });
-    await vi.waitFor(() => expect(evaluate).toHaveBeenCalledWith(expect.anything(), '<b>x</b>'));
+    let finish!: (image: Uint8Array) => void;
+    const screenshot = vi.fn(() => new Promise<Uint8Array>(resolve => { finish = resolve; }));
+    Object.assign(page, { screenshot });
+    const capture = service.integration('desktop', { action: 'screenshot' });
+    const rejected = expect(capture).rejects.toMatchObject({ statusCode: 403 });
+    await vi.waitFor(() => expect(screenshot).toHaveBeenCalled());
     await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'phone', mode: 'interactive' });
-    sanitized('<b>x</b>');
-    await expect(paste).rejects.toMatchObject({ statusCode: 403 });
-    expect(clipboardWrites()).toEqual([]);
-    expect(keyboard.down).not.toHaveBeenCalled();
-    expect(keyboard.press).not.toHaveBeenCalled();
-    // An activate or screenshot issued under the earlier control is refused before any page call.
+    finish(new Uint8Array([0]));
+    await rejected;
     const engine = laneOf(service).engine;
-    await expect(engine.action(earlier, 'desktop', { action: 'activate', id: '00000000-0000-4000-8000-000000000000' })).rejects.toBeInstanceOf(StaleControlError);
     await expect(engine.action(earlier, 'desktop', { action: 'screenshot' })).rejects.toBeInstanceOf(StaleControlError);
     await expect(engine.input(earlier, { kind: 'key', type: 'down', key: 'a', code: 'KeyA' })).resolves.toEqual({ accepted: false });
-    expect(cdp.send.mock.calls.some(call => call[0] === 'DOM.focus' || call[0] === 'Input.dispatchKeyEvent')).toBe(false);
+    expect(screenshot).toHaveBeenCalledTimes(1);
     await service.shutdown();
   });
 
@@ -728,7 +730,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
 function installLane(service: unknown, sessionId: string, engine: unknown, patch: Record<string, unknown> = {}) {
   const lane = {
     key: `web:${sessionId}`, whatsAppSessionId: sessionId, display: 'web', engine, epoch: 0, starting: null,
-    controllerViewerId: null, interactiveSurface: null, lastFrame: null, lastError: null, locationRequest: null, lastInputAt: 0, ...patch
+    controllerViewerId: null, interactiveSurface: null, lastFrame: null, lastError: null, lastInputAt: 0, ...patch
   };
   (service as { lanes: Map<string, unknown> }).lanes.set(lane.key, lane);
   return lane;

@@ -1,16 +1,20 @@
 """One WebRTC peer and one authorized device. Signaling is private stdin/stdout."""
+import array
 import json
+import mmap
 import re
 import os
 import signal
+import socket
+import struct
 import sys
 import traceback
 from urllib.parse import quote
 
 import gi
-for library in ("Gst", "GstWebRTC", "GstSdp", "GstVideo"):
+for library in ("Gst", "GstWebRTC", "GstSdp"):
     gi.require_version(library, "1.0")
-from gi.repository import GLib, Gst, GstSdp, GstWebRTC, GstVideo
+from gi.repository import GLib, Gst, GstSdp, GstWebRTC
 
 Gst.init(None)
 
@@ -52,7 +56,21 @@ def parse_offer(config, outgoing, medium, codec):
     raise ValueError("Required codec unavailable")
 
 
-def output_source(kind, region):
+VIDEO_SOCKET = "/run/wabp-primary-video/viewport.sock"
+VIDEO_HEADER = struct.Struct("<HHII")
+VIDEO_FORMATS = {int.from_bytes(name, "little"): fmt for name, fmt in (
+    (b"XR24", "BGRx"), (b"AR24", "BGRA"), (b"XB24", "RGBx"), (b"AB24", "RGBA")
+)}
+VIDEO_MAX_PIXELS = 2304000
+ENCODER = ("videoconvert ! vp8enc deadline=1 cpu-used=8 threads=2 lag-in-frames=0 "
+           "target-bitrate=1600000 keyframe-max-dist=60 ! rtpvp8pay")
+
+
+def output_source(kind, region, primary_session):
+    if primary_session and kind == "display":
+        return ("appsrc name=weston is-live=true do-timestamp=true format=time "
+                "max-buffers=1 max-bytes=0 leaky-type=downstream ! "
+                "queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! " + ENCODER)
     if kind == "sound":
         return "pulsesrc device=playback.monitor ! queue ! audioconvert ! audioresample ! opusenc bitrate=48000 ! rtpopuspay"
     x, y, width, height = [int(region[key]) for key in ("x", "y", "width", "height")]
@@ -64,27 +82,77 @@ def output_source(kind, region):
             f"! vp8enc deadline=1 cpu-used=8 threads=2 lag-in-frames=0 target-bitrate=1600000 keyframe-max-dist={2 * fps} ! rtpvp8pay")
 
 
-def input_sink(kind):
-    if kind == "microphone":
-        return "queue ! rtpopusdepay ! opusdec ! audioconvert ! audioresample ! pulsesink device=injection sync=false"
-    decoder = "queue max-size-buffers=3 leaky=downstream ! rtpvp8depay ! vp8dec ! videoconvert ! videoscale"
-    if kind == "camera":
-        return decoder + " ! videorate ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! fdsink fd=3 sync=false"
-    return decoder + " ! ximagesink name=share sync=false"
+class PrimaryCapture:
+    """Receive one immutable shared memory frame at a time from the authorized viewport."""
 
+    def __init__(self, source, session, loop):
+        self.source = source
+        self.loop = loop
+        self.caps = None
+        self.client = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        try:
+            self.client.settimeout(1)
+            self.client.connect(VIDEO_SOCKET)
+            self.client.sendall(session.encode("ascii") + (b"A" if source is None else b""))
+            if source is None and self.client.recv(1) != b"A":
+                raise ValueError("Primary audio is no longer authorized")
+            self.client.setblocking(False)
+            self.watch = GLib.io_add_watch(
+                self.client.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.receive)
+        except Exception:
+            self.client.close()
+            raise
 
-def share_window(sink):
-    from Xlib import X, display
-    connection = display.Display()
-    screen = connection.screen()
-    window = screen.root.create_window(0, 0, 1280, 720, 0, screen.root_depth,
-                                       X.InputOutput, X.CopyFromParent, background_pixel=screen.black_pixel)
-    window.set_wm_name(os.environ["WABP_SHARE_WINDOW"])
-    window.map()
-    window.configure(stack_mode=X.Below)
-    connection.sync()
-    GstVideo.VideoOverlay.set_window_handle(sink, window.id)
-    return connection
+    def receive(self, _, condition):
+        try:
+            if condition & (GLib.IO_HUP | GLib.IO_ERR):
+                raise EOFError()
+            if self.source is None:
+                raise EOFError()
+            self.read_frame()
+            return True
+        except BlockingIOError:
+            return True
+        except Exception:
+            self.watch = None
+            self.loop.quit()
+            return False
+
+    def read_frame(self):
+        descriptor_size = array.array("i").itemsize
+        header, ancillary, flags, _ = self.client.recvmsg(
+            VIDEO_HEADER.size, socket.CMSG_SPACE(descriptor_size), socket.MSG_CMSG_CLOEXEC)
+        fds = array.array("i")
+        for level, kind, value in ancillary:
+            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                fds.frombytes(value[:len(value) - len(value) % descriptor_size])
+        try:
+            if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) or len(header) != VIDEO_HEADER.size or len(fds) != 1:
+                raise ValueError("Invalid viewport frame")
+            width, height, drm_format, length = VIDEO_HEADER.unpack(header)
+            fmt = VIDEO_FORMATS.get(drm_format)
+            if not fmt or not 1 <= width * height <= VIDEO_MAX_PIXELS or length != width * height * 4:
+                raise ValueError("Invalid viewport format")
+            if os.fstat(fds[0]).st_size != length:
+                raise ValueError("Invalid viewport buffer")
+            caps = f"video/x-raw,format={fmt},width={width},height={height},framerate=30/1"
+            if caps != self.caps:
+                self.caps = caps
+                self.source.set_property("caps", Gst.Caps.from_string(caps))
+            with mmap.mmap(fds[0], length, access=mmap.ACCESS_READ) as pixels:
+                frame = Gst.Buffer.new_allocate(None, length, None)
+                frame.fill(0, pixels[:])
+            if self.source.emit("push-buffer", frame) != Gst.FlowReturn.OK:
+                raise RuntimeError("Viewport encoder stopped")
+        finally:
+            for fd in fds:
+                os.close(fd)
+        self.client.sendall(b"A")
+
+    def close(self):
+        if self.watch is not None:
+            GLib.source_remove(self.watch)
+        self.client.close()
 
 
 def promise_call(rtc, method, argument):
@@ -101,6 +169,9 @@ def promise_call(rtc, method, argument):
 
 def run(config):
     kind = config["kind"]
+    primary_session = config.get("primarySession")
+    if primary_session and not re.fullmatch(r"[a-f0-9-]{36}", primary_session):
+        raise ValueError("Invalid primary viewport session")
     outgoing = kind in ("sound", "display")
     medium = "audio" if kind in ("sound", "microphone") else "video"
     codec = "OPUS" if medium == "audio" else "VP8"
@@ -111,19 +182,16 @@ def run(config):
     rtc.set_property("bundle-policy", GstWebRTC.WebRTCBundlePolicy.MAX_BUNDLE)
     pipe.add(rtc)
     set_ice(rtc, config)
-    share = None
     if outgoing:
-        source = Gst.parse_bin_from_description(output_source(kind, config.get("region")) + f" pt={payload} ! capsfilter caps=\"{caps}\"", True)
+        source = Gst.parse_bin_from_description(output_source(kind, config.get("region"), primary_session) + f" pt={payload} ! capsfilter caps=\"{caps}\"", True)
         pipe.add(source)
         pad = rtc.request_pad_simple("sink_%u")
         pad.get_property("transceiver").set_property("direction", GstWebRTC.WebRTCRTPTransceiverDirection.SENDONLY)
         if source.get_static_pad("src").link(pad) != Gst.PadLinkReturn.OK:
             raise RuntimeError("Source unavailable")
     else:
-        sink = Gst.parse_bin_from_description(input_sink(kind), True)
+        sink = Gst.parse_bin_from_description("queue ! rtpopusdepay ! opusdec ! audioconvert ! audioresample ! pulsesink device=injection sync=false", True)
         pipe.add(sink)
-        if kind == "share":
-            share = share_window(sink.get_by_name("share"))
         rtc.emit("add-transceiver", GstWebRTC.WebRTCRTPTransceiverDirection.RECVONLY, Gst.Caps.from_string(caps))
         def link_input(element, pad):
             if pad.direction == Gst.PadDirection.SRC:
@@ -133,6 +201,7 @@ def run(config):
     stage("pipeline")
     loop = GLib.MainLoop()
     sent = False
+    capture = None
 
     def gathered(require_relay=False, deadline=False):
         nonlocal sent
@@ -169,6 +238,8 @@ def run(config):
     rtc.connect("notify::connection-state", state_changed)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (loop.quit(), False)[1])
     try:
+        if primary_session:
+            capture = PrimaryCapture(source.get_by_name("weston") if kind == "display" else None, primary_session, loop)
         if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             raise RuntimeError("Device unavailable")
         promise_call(rtc, "set-remote-description", offer)
@@ -185,9 +256,9 @@ def run(config):
         stage("main-loop")
         loop.run()
     finally:
+        if capture:
+            capture.close()
         pipe.set_state(Gst.State.NULL)
-        if share:
-            share.close()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Alert, Button, Input, Modal, Popover, Space } from '@m3/ui';
-import { Accessibility, Maximize, ClipboardCopy, Camera } from 'lucide-react';
+import { useState } from 'react';
+import { Alert, Button, Popover, Space } from '@m3/ui';
+import { Settings, Maximize, Camera } from 'lucide-react';
 import { viewerApi, viewerHeaders } from './viewerConnection';
 import { applyCsrfHeader, withQueryParams } from '../../api/client';
 
@@ -22,63 +22,71 @@ export async function dropViewerFiles(viewerId: string, files: File[], point: { 
     await complete(false);
   } catch (error) { await complete(true).catch(() => undefined); throw error; }
 }
-type NodeItem = { id: string; role: string; name: string; states: Record<string, string | boolean>; actionable: boolean };
 
-export function WhatsAppWebTools({ viewerId, controller, surface }: { viewerId: string; controller: boolean; surface: HTMLElement | null }) {
-  const [tree, setTree] = useState<NodeItem[] | null>(null);
-  const [text, setText] = useState('');
+export function WhatsAppWebTools({ viewerId, controller, imageClipboard, surface }: {
+  viewerId: string;
+  controller: boolean;
+  imageClipboard: boolean;
+  surface: HTMLElement | null;
+}) {
   const [error, setError] = useState('');
-  const run = (action: () => Promise<unknown>) => { setError(''); void action().catch(e => setError(e instanceof Error ? e.message : 'Viewer action failed.')); };
-  const refresh = async () => { const result = await viewerTool<{ items: NodeItem[] }>(viewerId, 'tree'); setTree(result.items); };
-  useEffect(() => { setText(''); setTree(null); }, [viewerId, controller]);
-  async function copy() {
-    const payload = viewerTool<{ text: string; html: string }>(viewerId, 'copy');
-    if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
-      await navigator.clipboard.writeText((await payload).text);
-      return;
-    }
-    await navigator.clipboard.write([new ClipboardItem({
-      'text/plain': payload.then(p => new Blob([p.text], { type: 'text/plain' })),
-      'text/html': payload.then(p => new Blob([p.html], { type: 'text/html' }))
-    })]);
+  function run(action: () => Promise<unknown>) {
+    setError('');
+    void action().catch(problem => setError(problem instanceof Error ? problem.message : 'Viewer action failed.'));
   }
-  async function image(action: 'screenshot' | 'image') {
-    const headers = viewerHeaders(viewerId, { 'content-type': 'application/json' });
-    applyCsrfHeader(headers);
-    const png = fetch(route, { method: 'POST', headers, credentials: 'same-origin', cache: 'no-store',
-      body: JSON.stringify({ viewerId, action }) }).then(async response => {
-      if (!response.ok) throw new Error(action === 'image' ? 'Copy an image in WhatsApp first.' : 'Screenshot unavailable.');
-      return response.blob();
-    });
+
+  async function copyImage(action: 'screenshot' | 'image') {
+    const png = action === 'screenshot' ? screenshot(surface) : fetchImage(viewerId);
     if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]); return; } catch { /* Download with the same selected image. */ }
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+        return;
+      } catch {
+        // Download the same image if the browser declined clipboard access.
+      }
     }
     const href = URL.createObjectURL(await png);
-    const link = document.createElement('a'); link.href = href; link.download = action === 'image' ? 'whatsapp-image.png' : 'whatsapp-viewer.png'; link.click();
-    window.setTimeout(() => URL.revokeObjectURL(href), 30000);
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = action === 'image' ? 'whatsapp-image.png' : 'whatsapp-viewer.png';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(href), 30_000);
   }
-  return <>
-    <Popover trigger="click" title="Viewer tools" content={<Space direction="vertical">
-      <Button icon={<Accessibility size={16}/>} onClick={() => run(refresh)}>Semantic view</Button>
-      <Button disabled={!controller} icon={<ClipboardCopy size={16}/>} onClick={() => run(copy)}>Copy formatted selection</Button>
-      <Button disabled={!controller} icon={<Camera size={16}/>} onClick={() => run(() => image('screenshot'))}>Copy screenshot</Button>
-      <Button disabled={!controller} onClick={() => run(() => image('image'))}>Copy image from WhatsApp</Button>
-      {document.fullscreenEnabled && <Button icon={<Maximize size={16}/>} onClick={() => run(async () => {
-        if (document.fullscreenElement) await document.exitFullscreen(); else await surface?.requestFullscreen();
-      })}>Fullscreen</Button>}
-      {error && <Alert type="warning" message={error}/>}
-    </Space>}><Button type="text" size="small" aria-label="Viewer tools" icon={<Accessibility size={16}/>} /></Popover>
-    <Modal title="WhatsApp semantic view" open={tree !== null} onCancel={() => setTree(null)} footer={null}>
-      <Button onClick={() => run(refresh)}>Refresh controls</Button>
-      <ul>{tree?.map(n => <li key={n.id}>{n.role} · {n.name} {Object.entries(n.states).filter(([k,v]) => k !== 'focusable' && v === true).map(([k]) => k).join(', ')}
-        {controller && n.actionable && <Button size="small" onClick={() => run(async () => {
-          await viewerTool(viewerId, n.role === 'textbox' ? 'focus' : 'activate', { id: n.id }); await refresh();
-        })}>{n.role === 'textbox' ? 'Focus' : 'Activate'} {n.name}</Button>}</li>)}</ul>
-      {controller && <Space.Compact><Input aria-label="Text for focused WhatsApp control" value={text} onChange={e => setText(e.target.value)}/>
-        <Button onClick={() => run(async () => {
-          await viewerApi(viewerId, '/api/v1/whatsapp-web/input', { method: 'POST', bodyJson: { viewerId, kind: 'insertText', text } }); setText('');
-        })}>Insert text</Button></Space.Compact>}
-      {error && <Alert type="warning" message={error}/>}
-    </Modal>
-  </>;
+
+  return <Popover trigger="click" title="Viewer tools" content={<Space direction="vertical">
+    <Button disabled={!controller} icon={<Camera size={16} />} onClick={() => run(() => copyImage('screenshot'))}>Copy screenshot</Button>
+    {imageClipboard && <Button disabled={!controller} onClick={() => run(() => copyImage('image'))}>Copy image from WhatsApp</Button>}
+    {document.fullscreenEnabled && <Button icon={<Maximize size={16} />} onClick={() => run(async () => {
+      if (document.fullscreenElement === surface) await document.exitFullscreen();
+      else await surface?.requestFullscreen();
+    })}>Fullscreen</Button>}
+    {error && <Alert type="warning" message={error} />}
+  </Space>}><Button type="text" size="small" aria-label="Viewer tools" icon={<Settings size={16} />} /></Popover>;
+}
+
+async function fetchImage(viewerId: string): Promise<Blob> {
+  const headers = viewerHeaders(viewerId, { 'content-type': 'application/json' });
+  applyCsrfHeader(headers);
+  const response = await fetch(route, {
+    method: 'POST', headers, credentials: 'same-origin', cache: 'no-store',
+    body: JSON.stringify({ viewerId, action: 'image' })
+  });
+  if (!response.ok) throw new Error('Copy an image in WhatsApp first.');
+  return response.blob();
+}
+
+async function screenshot(surface: HTMLElement | null): Promise<Blob> {
+  const video = surface?.querySelector<HTMLVideoElement>('video.decoded');
+  const image = surface?.querySelector<HTMLImageElement>('img.whatsapp-web-frame');
+  const source = video?.videoWidth ? video : image;
+  if (!source) throw new Error('Wait for a viewer frame before taking a screenshot.');
+  const canvas = document.createElement('canvas');
+  canvas.width = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
+  canvas.height = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
+  const context = canvas.getContext('2d');
+  if (!context || !canvas.width || !canvas.height) throw new Error('Screenshot unavailable.');
+  context.drawImage(source, 0, 0);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Screenshot unavailable.')), 'image/png');
+  });
 }

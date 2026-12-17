@@ -238,8 +238,6 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    group_add: ["${WABP_WEB_VIDEO_GID:-44}"]
-    # The shared camera needs a v4l2loopback /dev/video71 on the host: add docker-compose.camera.yml.
     mem_limit: 2g
     memswap_limit: 2560m
     cpus: 2.0

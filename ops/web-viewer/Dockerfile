@@ -1,5 +1,5 @@
-# The WhatsApp Web browser runtime: Chromium with its private display, sound, camera and
-# notification helpers. Deliberately separate from the WABP image, so Chromium can be
+# The WhatsApp Web browser runtime has its own Chromium, display and sound devices.
+# Deliberately separate from the WABP image, so Chromium can be
 # updated or rolled back without restarting the console or a bot. It holds no database
 # URL or bot secret. Build from the repository root:
 #   docker build -f ops/web-viewer/Dockerfile .
@@ -40,7 +40,6 @@ RUN set -eux; \
   apt-get install -y --no-install-recommends \
     ca-certificates=20250419~deb12u2 \
     chromium=156.0.8078.114-1~deb12u1 \
-    dbus-daemon=1.14.10-1~deb12u1 \
     dumb-init=1.2.5-2 \
     gir1.2-gst-plugins-bad-1.0=1.22.0-4+deb12u8 \
     gir1.2-gst-plugins-base-1.0=1.22.0-3+deb12u7 \
@@ -53,7 +52,6 @@ RUN set -eux; \
     pulseaudio=16.1+dfsg1-2+b1 \
     pulseaudio-utils=16.1+dfsg1-2+b1 \
     python3-gi=3.42.2-3+b1 \
-    python3-xlib=0.33-2 \
     xvfb=2:21.1.7-3+deb12u13 \
     fonts-liberation=1:1.07.4-11 \
     fonts-noto-color-emoji=2.042-0+deb12u1 \

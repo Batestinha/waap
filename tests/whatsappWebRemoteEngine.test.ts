@@ -36,7 +36,7 @@ async function sidecar(answer: (command: string, params: any) => unknown) {
   vi.mocked(runtimeRequest).mockImplementation(async (method: string) => method === 'POST'
     ? { id: '6d0f4b1e-3c55-4f6f-9e4e-1a2b3c4d5e6f', endpoint, files, media: true, protocol: 2 } : {});
   const host = { frame: vi.fn(), failed: vi.fn(), error: vi.fn(), changed: vi.fn(), surfaceChanged: vi.fn(), clipboard: vi.fn(), link: vi.fn(),
-    location: vi.fn(), notification: vi.fn(), displayReset: vi.fn(async () => undefined), controllerViewerId: () => 'desktop' } satisfies EngineHost;
+    displayReset: vi.fn(async () => undefined), controllerViewerId: () => 'desktop' } satisfies EngineHost;
   const engine = await RemoteWhatsAppWebEngine.launch({ profile: '/profiles/a/operator-console-browser', media: true, host });
   return { engine, host, files, server, peer: () => peer, event: (name: string, data: unknown) => peer.write(encodeMessage({ event: name, data })) };
 }

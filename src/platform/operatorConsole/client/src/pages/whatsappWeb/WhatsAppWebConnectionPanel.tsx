@@ -22,7 +22,7 @@ const STATE: Record<WhatsAppWebStatus['state'], { label: string; tone: Tone }> =
 
 /**
  * Accounts → Linked devices → WhatsApp Web (USER 12-11): the health of the account's WhatsApp Web device and its
- * controls, laid out like Bot connection. The viewer itself lives in the Native UI workspace; this tab links there.
+ * controls, laid out like Bot connection. The viewer itself lives in WhatsApp Remote workspace; this tab links there.
  */
 export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string;
   refreshKey: number; onAuthLost: () => void }): ReactElement {
@@ -54,7 +54,7 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
     const choice = status.choices?.linkedDevice;
     return <div className="m-sections whatsapp-web-connection">
       <Section title="WhatsApp Web" actions={<>
-        <Button type="primary" icon={<ExternalLink size={15} />} disabled={!props.runtimeBindingId || choice?.view === false} onClick={openInNativeUi}>Open in Native UI</Button>
+        <Button type="primary" icon={<ExternalLink size={15} />} disabled={!props.runtimeBindingId || choice?.view === false} onClick={openInNativeUi}>Open WhatsApp Remote</Button>
         <Dropdown trigger={['click']} menu={{ items: [
           { key: 'reload', label: 'Reload', icon: <RotateCw size={16} />, disabled: !open || busy !== null,
             onClick: () => void run('reload', () => api('/api/v1/whatsapp-web/reload', { method: 'POST', bodyJson: body }), 'WhatsApp Web reloaded.') },
@@ -89,10 +89,10 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
         {choice?.notice ? <Alert type="info" showIcon message={choice.notice} /> : null}
         {signedIn && !mismatched ? <Alert type="success" showIcon message="Signed in to WhatsApp as this account." /> : null}
         <div className="runtime-start-options">
-          <SettingRow label="Floating Native UI window" help="Show the Native UI bubble on every page (all accounts).">
-            <Switch checked={status.settings.overlayEnabled} loading={busy === 'overlay'} aria-label="Floating Native UI window"
+          <SettingRow label="Floating WhatsApp Remote window" help="Show WhatsApp Remote bubble on every page (all accounts).">
+            <Switch checked={status.settings.overlayEnabled} loading={busy === 'overlay'} aria-label="Floating WhatsApp Remote window"
               onChange={enabled => void run('overlay', () => api('/api/v1/whatsapp-web/settings', { method: 'PATCH', bodyJson: { overlayEnabled: enabled } }),
-                enabled ? 'The Native UI bubble shows on every page.' : 'The Native UI bubble is hidden.')} />
+                enabled ? 'The WhatsApp Remote bubble shows on every page.' : 'The WhatsApp Remote bubble is hidden.')} />
           </SettingRow>
           <SettingRow label="Live compatibility checks" help="Run the release's WhatsApp Web checks on this account." stacked>
             <CompatibilityTargetSwitch key={props.whatsAppSessionId} sessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />
@@ -105,7 +105,7 @@ export function WhatsAppWebConnectionPanel(props: { whatsAppSessionId: string; r
           <Button danger icon={<ShieldAlert size={15} />} loading={busy === 'clear'} disabled={busy !== null}
             onClick={() => modal.confirm({
               title: 'Clear WhatsApp Web\'s sign-in?',
-              content: 'This closes WhatsApp Web and deletes its browser profile on the server. It must be linked again before the Native UI\'s Linked device works.',
+              content: 'This closes WhatsApp Web and deletes its browser profile on the server. It must be linked again before WhatsApp Remote\'s Linked device works.',
               okText: 'Clear sign-in', okButtonProps: { danger: true },
               onOk: () => run('clear', () => api('/api/v1/whatsapp-web/profile', { method: 'DELETE', bodyJson: { whatsAppSessionId: props.whatsAppSessionId, confirm: true } }),
                 'WhatsApp Web\'s sign-in was cleared.')

@@ -6,7 +6,7 @@ nor a bot. See [upstream-dependent components](../../docs/upstream-components.md
 
 A WABP release that contains this component no longer starts
 `whatsapp-web-runtime` in production; other installs keep it. Never run both:
-they share the control socket, `/dev/video71` and the browser profiles.
+they share the control socket and the browser profiles.
 
 Since protocol 2 the image also carries the engine (`engine.mjs`): the WhatsApp Web
 page code (compact layout, input, files, clipboard) and the live compatibility
@@ -47,7 +47,7 @@ it. So the runtime stays in both, defined but not selected.
 To roll back:
 
 1. Stop and disable `topomare-wabp-web-viewer.service`. The two runtimes share a socket,
-   camera and profiles and must never run together.
+   profiles and must never run together.
 2. Either start the old runtime by its profile for the moment (`docker compose ... --profile
    whatsapp-web-runtime up -d --no-build --pull never whatsapp-web-runtime` with the unit's
    files and env files, from `/opt/topomare/wabp/current`), or reactivate the previous WABP
@@ -78,7 +78,7 @@ The viewer runs one Chromium per open WhatsApp Web window, plus one for a compat
 refused with "Every viewer browser is in use", and a profile already open with "Browser profile is
 in use".
 
-With a primary device that shows its display in the console, this viewer is the Native UI's
+With a primary device that shows its display in the console, this viewer is the WhatsApp Remote's
 Linked device. It takes the windows that cannot use Primary, the device's display, at that moment:
 another account is on it, or another operator acts there (see `ops/primary-device/README.md`).
 So a browser runs only while Primary is taken. This viewer stays even when every account is on the
@@ -87,3 +87,28 @@ device.
 **Memory.** One WhatsApp Web session filled the container's 2 GiB limit within a minute
 (strongsidecar, 12-06), mostly page cache. Measure before raising the caps, and raise `mem_limit`
 and `memswap_limit` in `compose.yaml` with them.
+
+## Primary WebRTC
+
+WhatsApp Remote starts with JPEG and upgrades to WebRTC after the browser decodes a frame.
+Primary uses the same signaling and TURN configuration as Linked. The Primary encoder runs
+in a separate, resource-limited container using the viewer image. It has no Chromium profiles,
+Android shell socket or access to the viewport input socket.
+
+On a test host, install the matching [Weston bridge](../primary-device/README.md) and its unit
+before starting `primary-video.compose.yaml`. The bridge creates
+`/run/wabp-primary-video/viewport.sock` and only serves frames for the Primary session proved
+by the device sidecar. The media service listens on `primary-video.sock` in the existing
+viewer IPC volume. Without either component, the console keeps its JPEG stream. Limit Primary
+to two simultaneous video encoders. Additional viewers use JPEG.
+
+The optional `primary-audio.compose.yaml` overlay enables the dedicated Waydroid PulseAudio
+socket when the matching host service is installed. Qualify this with voice notes and playback
+in the managed Android profile before using it on a live account. Camera, screen sharing,
+location, viewer notifications and call shortcuts are excluded.
+
+The [synthetic capture test](../../scripts/tests/primary-video-fixture.mjs) exercises shared
+memory and VP8 delivery to Chromium without a WhatsApp session. The host acceptance pass
+should also measure scrolling FPS and input latency, test forced TURN and packet loss, and
+verify that closing or switching the Android session revokes its active streams. Roll back by
+stopping the Primary media service and keeping the existing JPEG endpoint available.

@@ -478,6 +478,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     requireViewer(req, req.query); return whatsappWeb.uploadFile(req.query, req.body);
   });
   server.post('/api/v1/whatsapp-web/files/complete', req => { requireViewer(req, req.body); return whatsappWeb.finishFiles(req.body); });
+  server.get('/api/v1/whatsapp-web/files/android', req => whatsappWeb.refreshPrimaryFiles(requireViewer(req, req.query)));
   server.get('/api/v1/whatsapp-web/files/download', (req, reply) => { requireViewer(req, req.query); return whatsappWeb.downloadFile(req.query, reply); });
   server.post('/api/v1/whatsapp-web/integration', { bodyLimit: 192 * 1024 }, async (req, reply) => {
     reply.header('cache-control', 'no-store');

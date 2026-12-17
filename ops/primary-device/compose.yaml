@@ -24,6 +24,8 @@ services:
     tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777,size=16m"]
     stop_grace_period: 20s
     environment:
+      PRIMARY_DEVICE_REMOTE_NAVIGATION: ${PRIMARY_DEVICE_REMOTE_NAVIGATION:-0}
+      PRIMARY_DEVICE_REMOTE_FILES: ${PRIMARY_DEVICE_REMOTE_FILES:-0}
       PRIMARY_DEVICE_REVISION: ${PRIMARY_DEVICE_REVISION:?set the component revision}
       PRIMARY_DEVICE_SERIAL: ${PRIMARY_DEVICE_SERIAL:-10.254.240.112:5555}
       # Android users whose WhatsApp holds accounts: the owner, then the work profile.

@@ -1,0 +1,18 @@
+[Unit]
+Description=WAAP Primary device WebRTC media sidecar
+Requires=docker.service wabp-primary-viewport.service
+After=docker.service topomare-wabp.service wabp-primary-viewport.service
+PartOf=topomare-wabp.service
+RequiresMountsFor=/etc/topomare
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/topomare/wabp/web-viewer.env
+ExecStart=/usr/bin/docker compose -f /etc/topomare/wabp/web-viewer/primary-video.compose.yaml up -d --wait --no-build --pull never
+ExecStop=/usr/bin/docker compose -f /etc/topomare/wabp/web-viewer/primary-video.compose.yaml stop
+TimeoutStartSec=90
+TimeoutStopSec=45
+
+[Install]
+WantedBy=topomare-wabp.service

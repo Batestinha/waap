@@ -81,6 +81,7 @@ enum vp_touch_action {
 enum vp_message_type {
 	/* Client to bridge. */
 	VP_MSG_WATCH = 'W',   /* u8 frames per second (1..15), u8 JPEG quality (30..90) */
+	VP_MSG_VIDEO = 'V',   /* 36-byte session UUID authorizing video clients, or empty to revoke */
 	VP_MSG_UNWATCH = 'X', /* empty: stop capturing */
 	VP_MSG_KEYFRAME = 'K',/* empty: send the next frame even if nothing changed */
 	VP_MSG_INPUT = 'I',   /* one module record */

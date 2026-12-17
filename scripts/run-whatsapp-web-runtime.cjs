@@ -10,5 +10,8 @@ const env = {
 };
 if (process.env.WABP_WEB_QA_TURN_CONFIG) env.WABP_WEB_QA_TURN_CONFIG = process.env.WABP_WEB_QA_TURN_CONFIG;
 if (process.env.WABP_WEB_QA_WORKDIR) env.WABP_WEB_QA_WORKDIR = process.env.WABP_WEB_QA_WORKDIR;
+for (const name of ['GST_PLUGIN_PATH', 'GST_REGISTRY']) {
+  if (process.env[name]) env[name] = process.env[name];
+}
 const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/test-whatsapp-web-runtime.ts', ...process.argv.slice(2)], { stdio: 'inherit', env });
 process.exitCode = result.status ?? 1;

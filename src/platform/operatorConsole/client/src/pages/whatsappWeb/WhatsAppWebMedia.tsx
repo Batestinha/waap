@@ -5,15 +5,16 @@ import { AudioLines } from 'lucide-react';
 import { viewerApi } from './viewerConnection';
 import { gatherViewerOffer } from './viewerIce';
 
-type Kind = 'sound' | 'microphone' | 'camera' | 'share' | 'display';
-const labels: Record<Kind, string> = { sound: 'Sound', microphone: 'Microphone', camera: 'Camera', share: 'Share screen', display: 'WebRTC video' };
+type Kind = 'sound' | 'microphone' | 'display';
+const labels: Record<Kind, string> = { sound: 'Sound', microphone: 'Microphone for voice notes', display: 'WebRTC video' };
 const route = '/api/v1/whatsapp-web/media/sessions';
 type Channel = { kind: Kind; lifetime: AbortController; source?: MediaStream; pc?: RTCPeerConnection;
   id?: string; renewal?: number; watch?: number; deadline?: number; active?: boolean; frameAt?: number };
 type Session = { id: string; iceServers: RTCIceServer[]; renewIceAfterMs: number; relayOnly: boolean };
 
-export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
-  viewerId: string; controller: boolean; target: HTMLElement | null; events: EventTarget;
+export function WhatsAppWebMedia({ viewerId, controller, target, events, capabilities }: {
+  viewerId: string;
+  capabilities: { display: boolean; sound: boolean; microphone: boolean }; controller: boolean; target: HTMLElement | null; events: EventTarget;
 }) {
   const channels = useRef(new Map<Kind, Channel>()).current;
   const audio = useRef<HTMLAudioElement>(null);
@@ -60,30 +61,40 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
   }, [controller, channels]);
   useEffect(() => {
     const clear = () => { for (const channel of channels.values()) close(channel); };
-    const visibility = () => { if (document.hidden) clear(); };
+    const visibility = () => {
+      if (document.hidden) clear();
+      else if (capabilities.display && !channels.has('display')) void toggle('display');
+    };
+    visibility();
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('pagehide', clear);
     return () => { document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pagehide', clear); clear(); };
-  }, [channels]);
+  }, [channels, capabilities.display]);
 
   useEffect(() => {
+    let restart: number | undefined;
     const resize = (event: Event) => {
       const display = channels.get('display');
       if (display?.id && display.id === (event as CustomEvent<{ id: string }>).detail.id) {
         close(display);
-        void toggle('display');
+        window.clearTimeout(restart);
+        // Keep the JPEG preview during resize. Giving the new size time to settle
+        // avoids spawning and cancelling encoders on every resize observation.
+        restart = window.setTimeout(() => {
+          if (capabilities.display && !document.hidden && !channels.has('display')) void toggle('display');
+        }, 500);
       }
     };
     events.addEventListener('display', resize);
-    return () => events.removeEventListener('display', resize);
-  }, [events, channels]);
+    return () => { window.clearTimeout(restart); events.removeEventListener('display', resize); };
+  }, [events, channels, capabilities.display]);
 
   async function negotiate(channel: Channel) {
     const signal = channel.lifetime.signal;
     const kind = channel.kind;
     const session = channel.id
       ? await request<Session>(route + '/' + channel.id + '/restart', 'POST', {}, signal)
-      : await request<Session>(route, 'POST', { kind }, signal);
+      : await request<Session>(route, 'POST', { kind });
     if (signal.aborted) { await request(route + '/' + session.id, 'DELETE'); return; }
     channel.id = session.id;
     const pc = new RTCPeerConnection({ iceServers: session.iceServers, iceTransportPolicy: session.relayOnly ? 'relay' : 'all' });
@@ -152,9 +163,8 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
     changed();
     try {
       // Acquire only the selected local device, directly from the button gesture.
-      if (kind === 'microphone' || kind === 'camera' || kind === 'share') {
-        const source = kind === 'share' ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-          : await navigator.mediaDevices.getUserMedia({ audio: kind === 'microphone', video: kind === 'camera' });
+      if (kind === 'microphone') {
+        const source = await navigator.mediaDevices.getUserMedia({ audio: true });
         if (channel.lifetime.signal.aborted) { source.getTracks().forEach(track => track.stop()); return; }
         channel.source = source;
         source.getTracks().forEach(track => track.addEventListener('ended', () => close(channel), { once: true }));
@@ -165,10 +175,11 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
         ? labels[kind] + ' permission was declined.' : labels[kind] + ' is unavailable.');
     }
   }
-  const active = [...channels.values()].map(channel => labels[channel.kind]);
+  const active = [...channels.values()].filter(channel => channel.kind !== 'display').map(channel =>
+    channel.kind === 'microphone' ? (channel.active ? 'Microphone on' : 'Microphone connecting') : labels[channel.kind]);
   return <>
     <Popover trigger="click" title="Viewer media" content={<Space direction="vertical">
-      {(Object.keys(labels) as Kind[]).map(kind => <Button key={kind} aria-label={(channels.has(kind) ? 'Stop ' : 'Start ') + labels[kind]} disabled={kind !== 'display' && !controller}
+      {(['sound', 'microphone', 'display'] as const).filter(kind => capabilities[kind]).map(kind => <Button key={kind} aria-label={(channels.has(kind) ? 'Stop ' : 'Start ') + labels[kind]} disabled={kind !== 'display' && !controller}
         aria-pressed={channels.has(kind)} onClick={() => void toggle(kind)}>
         {channels.has(kind) ? 'Stop ' : 'Start '}{labels[kind]}</Button>)}
       {channels.has('sound') && <Button onClick={() => void audio.current?.play().then(() => setError('')).catch(() => setError('Playback is unavailable.'))}>Play sound</Button>}

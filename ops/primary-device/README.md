@@ -400,3 +400,30 @@ account is on the device. Each account keeps its workspace as one of its four li
 - **After a number is registered again**, its old linked devices are logged out, and that
   includes the console's WhatsApp Web workspaces. Restart the runtime before relinking whatsmeow
   ("invalid use of deleted device" otherwise), and unpair Web before asking it for a new code.
+
+## WhatsApp Remote device integrations
+
+The optional Android helper in `android/remote-files` supplies the **WhatsApp Remote** document
+root and share target. Build with the Android 33 SDK and `build.sh`. Stage the APK in an isolated
+Waydroid image and install it for each approved WhatsApp profile. Install the same build with
+the image's platform signing key and set its browser role in that profile to enable direct
+link forwarding. Android 13 only gives the helper the verified activity caller when it is
+trusted by the system. The helper accepts links from the active WhatsApp package and rejects
+links without a verified caller. Keep the existing browser role when testing file transfer alone.
+
+Enable `PRIMARY_DEVICE_REMOTE_FILES=1` after testing the helper in the Android profile. While
+in control, upload or drop files from the local browser, then choose **WhatsApp Remote** in the
+Android document picker. To export a file or image, use the Android WhatsApp share menu and
+choose **WhatsApp Remote**. Shared images can be copied to the local clipboard from the viewer's
+download menu. Transfers live in the helper's private profile storage and expire when control
+ends. No upload sends a WhatsApp message.
+
+Enable `PRIMARY_DEVICE_REMOTE_NAVIGATION=1` after verifying direct phone chat shortcuts on the
+target WhatsApp builds under task pinning. This covers phone-number chats. Group, LID and
+subpanel shortcuts require Linked until an Android implementation can verify their destination.
+
+The optional `wabp-primary-audio.service` takes the place of the PulseAudio placeholder socket
+for the isolated Waydroid profile. Start it before the Android session so the HAL can connect.
+Confirm the dedicated sink and virtual microphone with the media service before enabling its
+audio overlay. Roll back by disabling the audio unit, restoring the placeholder and recycling
+the isolated Android session through the usual host lane.

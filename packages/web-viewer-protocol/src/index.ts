@@ -54,30 +54,21 @@ export const inputSchema = z.object({
 }).strict();
 export type ViewerInput = z.infer<typeof inputSchema>;
 
-export const pasteSchema = z.object({ text: z.string().max(65536), html: z.string().max(65536) }).strict();
-export const locationPointSchema = z.object({
-  latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), accuracy: z.number().nonnegative()
-}).strict();
 export const actionSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('tree') }).strict(),
   z.object({
     action: z.literal('open-chat-panel'),
     chatId: z.string().regex(/^[A-Za-z0-9_-]+@(g\.us|s\.whatsapp\.net|c\.us|lid)$/).max(128),
     expectedWid: z.string().min(1).max(128),
-    panel: z.enum(['chat', 'info', 'search', 'media', 'starred', 'privacy', 'security', 'report', 'lock', 'call'])
+    panel: z.enum(['chat', 'info', 'search', 'media', 'starred', 'privacy', 'security', 'report', 'lock'])
   }).strict(),
-  z.object({ action: z.enum(['focus', 'activate']), id: z.string().uuid() }).strict(),
-  z.object({ action: z.literal('copy') }).strict(),
-  z.object({ action: z.literal('paste'), ...pasteSchema.shape }).strict(),
   z.object({ action: z.literal('image') }).strict(),
   z.object({ action: z.literal('screenshot') }).strict(),
-  z.object({ action: z.literal('location'), id: z.string().uuid(), point: locationPointSchema.nullable() }).strict(),
   z.object({ action: z.literal('drop'), x: z.number().min(0).max(3840), y: z.number().min(0).max(2160) }).strict()
 ]);
 export type ViewerAction = z.infer<typeof actionSchema>;
 
 export const permissionSchema = z.enum([
-  'camera', 'microphone', 'notifications', 'clipboard-read', 'clipboard-sanitized-write', 'display-capture'
+  'microphone', 'clipboard-read'
 ]);
 
 export const engineLayoutSchema = z.object({
@@ -150,7 +141,6 @@ export const commandSchemas = {
   /** A new control epoch and its controller. Held buttons and touches are released before this answers. */
   control: z.object({ epoch: epochSchema, controller: viewerKeySchema.nullable() }).strict(),
   input: z.object({ epoch: epochSchema, input: inputSchema }).strict(),
-  /** `epoch` is null only for reading the semantic tree, which any viewer may do. */
   action: z.object({ epoch: epochSchema.nullable(), key: viewerKeySchema, action: actionSchema }).strict(),
   forget: z.object({ key: viewerKeySchema }).strict(),
   /** The core stored the bytes in the shared directory; the engine moves them into the chooser. */
@@ -158,7 +148,7 @@ export const commandSchemas = {
   finish: z.object({ viewerId: viewerKeySchema, requestId: z.string().uuid(), cancel: z.boolean() }).strict(),
   download: z.object({ viewerId: viewerKeySchema, id: z.string().uuid() }).strict(),
   permissions: z.object({ granted: z.array(permissionSchema).max(6) }).strict(),
-  /** The window region a display share captures. */
+  /** The window region WebRTC video captures. */
   region: empty,
   /** The account the open page is logged in as, or null. */
   account: empty,
@@ -220,11 +210,10 @@ export const eventSchemas = {
   failed: z.object({ message: z.string().max(512) }).strict(),
   /** Something went wrong that the viewer should show, but the browser runs on. */
   error: z.object({ message: z.string().max(512) }).strict(),
-  /** A popup replaced the page: earlier frames and location requests no longer apply. */
+  /** A popup replaced the page. Earlier frames no longer apply. */
   surface: empty,
   clipboard: z.object({ text: z.string().max(65536) }).strict(),
   link: z.object({ url: z.string().url().max(2048) }).strict(),
-  location: z.object({ id: z.string().uuid() }).strict(),
   displayReset: empty,
   /** During a check: the page is logged in as `wid`. Answered with the `accountAnswer` command. */
   accountQuery: z.object({ query: z.number().int().positive(), wid: z.string().min(1).max(256) }).strict(),

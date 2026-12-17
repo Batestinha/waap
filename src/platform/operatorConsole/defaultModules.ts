@@ -431,15 +431,15 @@ function whatsAppWebModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'whatsapp-web',
-      title: 'Native UI',
+      title: 'WhatsApp Remote',
       description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Linked device, WhatsApp Web.',
       navOrder: 37,
       permissions: ['operator_console.read', 'operator_console.whatsapp_web.view'],
       actions: [],
       pages: [{
         id: 'whatsapp-web',
-        title: 'Native UI',
-        navLabel: 'Native UI',
+        title: 'WhatsApp Remote',
+        navLabel: 'WhatsApp Remote',
         description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Linked device, WhatsApp Web.',
         path: '/platform/whatsapp-web',
         apiPath: '/api/v1/whatsapp-web/status',

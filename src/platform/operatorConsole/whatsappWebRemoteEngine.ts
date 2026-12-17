@@ -34,7 +34,7 @@ const LINK_TIMEOUT_MS = 7 * 60 * 1000;
 export const LINK_DEVICE_REPORT_MS = 4 * 60 * 1000;
 const NO_HOST: EngineHost = {
   frame: () => undefined, failed: () => undefined, error: () => undefined, changed: () => undefined, surfaceChanged: () => undefined,
-  clipboard: () => undefined, link: () => undefined, location: () => undefined, notification: () => undefined,
+  clipboard: () => undefined, link: () => undefined,
   displayReset: async () => undefined, controllerViewerId: () => null
 };
 
@@ -298,7 +298,6 @@ export class RemoteWhatsAppWebEngine implements WhatsAppWebEngine {
       case 'surface': host.surfaceChanged(); break;
       case 'clipboard': host.clipboard((data as EventData<'clipboard'>).text); break;
       case 'link': host.link((data as EventData<'link'>).url); break;
-      case 'location': host.location((data as EventData<'location'>).id); break;
       case 'displayReset': void host.displayReset().catch(() => undefined); break;
       case 'accountQuery': this.accountQueries?.(data as EventData<'accountQuery'>); break;
       case 'linkCode': this.linkCodes?.(data as EventData<'linkCode'>); break;

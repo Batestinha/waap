@@ -85,7 +85,7 @@ export function ConversationSettings(props: {
 
   const nativeLink = (panel: string) => withQueryParams('/native-ui', { runtimeBindingId, chatId, nativePanel: panel });
   const panels = [
-    ['call', 'Voice or video call'], ['search', 'Search this chat'], ['media', 'Media, links and documents'],
+    ['search', 'Search this chat'], ['media', 'Media, links and documents'],
     ['starred', 'Starred messages'], ['security', 'Encryption'],
     ['lock', 'Chat lock'], ['report', 'Report to WhatsApp']
   ];

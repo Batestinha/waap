@@ -7,7 +7,7 @@ import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from './whatsappW
 import { WhatsAppWebFiles, type WhatsAppWebFilesStatus } from './whatsappWebFiles';
 import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
 import { planRemoteMouse, type RemoteMouseState } from './whatsappWebMouse';
-import { copyClipboardImage, copyFormatted, openWhatsAppWebChat, pasteFormatted, WhatsAppWebSemantics } from './whatsappWebPageTools';
+import { copyClipboardImage, openWhatsAppWebChat } from './whatsappWebPageTools';
 import { browserViewportForDisplay, type WhatsAppWebViewport } from './whatsappWebViewport';
 import type { ViewerAction } from '../../../packages/web-viewer-protocol/src';
 
@@ -37,9 +37,7 @@ export type EngineInput = {
 };
 export type EngineAction =
   | Extract<ViewerAction, { action: 'open-chat-panel' }>
-  | { action: 'tree' } | { action: 'focus' | 'activate'; id: string } | { action: 'copy' } | { action: 'image' }
-  | { action: 'paste'; text: string; html: string } | { action: 'screenshot' }
-  | { action: 'location'; id: string; point: { latitude: number; longitude: number; accuracy: number } | null }
+  | { action: 'image' | 'screenshot' }
   | { action: 'drop'; x: number; y: number };
 
 /** What the engine tells the core. Nothing here names a viewer or a person. */
@@ -50,12 +48,10 @@ export interface EngineHost {
   /** Something went wrong that the viewer should show, but the browser runs on. */
   error(message: string): void;
   changed(): void;
-  /** A popup replaced the page: earlier frames and location requests no longer apply. */
+  /** A popup replaced the page. Earlier frames no longer apply. */
   surfaceChanged(): void;
   clipboard(text: string): void;
   link(url: string): void;
-  location(id: string): void;
-  notification(action: 'show' | 'close', id: string): void;
   /** The screencast restarted: media viewers must reopen their display. */
   displayReset(): Promise<void>;
   /** Only while files still live in the engine's process (protocol 1): the viewer that controls. */
@@ -71,7 +67,7 @@ export interface EngineLayout {
 
 /** What the core may ask of an engine, in this process or in the viewer sidecar. */
 export interface WhatsAppWebEngine {
-  /** Media devices, display shares and notifications are available. */
+  /** WebRTC media is available. */
   readonly media: boolean;
   /** The viewer sidecar's browser instance, for media peers; null for a local Chromium. */
   readonly instance: string | null;
@@ -138,8 +134,6 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
   private compactUnavailable = false;
   private files: WhatsAppWebFiles | null = null;
   private filesCleanup: Promise<void> = Promise.resolve();
-  private semantics = new WhatsAppWebSemantics();
-  private semanticKeys = new Map<string, object>();
   private permissionRun: Promise<void> = Promise.resolve();
   private readonly browser: Browser;
   private readonly host: EngineHost;
@@ -257,7 +251,7 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
 
   /**
    * One viewer action from the viewer `key`; it also keeps that viewer's semantic snapshot apart from another's.
-   * `epoch` is null only for reading the semantic tree, which any viewer may do.
+   * Each action checks the control epoch before reaching the active page.
    */
   async action(epoch: number | null, key: string, action: EngineAction): Promise<unknown> {
     const page = this.page;
@@ -295,20 +289,6 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
       // Leave consent, permissions and every native mutation to the operator.
       return { accepted: true, reached: action.panel };
     }
-    if (action.action === 'location') {
-      await page.evaluate(input => {
-        if (location.origin === 'https://web.whatsapp.com') (window as unknown as {
-          __wabpOneLocation: (id: string, point: typeof input.point) => void
-        }).__wabpOneLocation(input.id, input.point);
-      }, { id: action.id, point: action.point });
-      return { accepted: true };
-    }
-    if (action.action === 'tree') return this.semantics.tree(this.semanticKey(key), cdp, check);
-    if (action.action === 'focus' || action.action === 'activate') {
-      return this.semantics.act(this.semanticKey(key), page, cdp, { id: action.id, action: action.action }, check);
-    }
-    if (action.action === 'copy') return copyFormatted(page, check);
-    if (action.action === 'paste') { await pasteFormatted(page, { text: action.text, html: action.html }, check); return { accepted: true }; }
     if (action.action === 'image') return copyClipboardImage(page, check);
     if (action.action === 'screenshot') {
       const png = await page.screenshot({ type: 'png' });
@@ -319,13 +299,7 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
     return { id: await this.files.beginDrop(key, { x: action.x, y: action.y }) };
   }
 
-  private semanticKey(key: string): object {
-    let value = this.semanticKeys.get(key);
-    if (!value) { value = {}; this.semanticKeys.set(key, value); }
-    return value;
-  }
-
-  forgetViewer(key: string): void { this.semanticKeys.delete(key); }
+  forgetViewer(_key: string): void {}
 
   async uploadFile(viewerId: string, requestId: string, filename: string, body: Readable): Promise<void> {
     if (!this.files) throw new Error('File selection is unavailable.');
@@ -356,7 +330,7 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
     return run;
   }
 
-  /** The window region a display share captures. */
+  /** The window region WebRTC video captures. */
   async region(): Promise<{ x: number; y: number; width: number; height: number }> {
     if (!this.page) throw new Error('Viewer is unavailable.');
     return this.page.evaluate(() => ({
@@ -469,7 +443,6 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
     this.currentDisplayViewport = null;
     this.pendingViewport = null;
     this.currentViewport = null;
-    this.semanticKeys.clear();
     return this.browser;
   }
 
@@ -525,17 +498,30 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
     if (this.media) {
       await attachViewerEvents(cdp, raw => {
         if (this.page !== page) return;
-        const location = z.object({ kind: z.literal('location'), id: z.string().uuid() }).safeParse(raw);
-        if (location.success) { this.host.location(location.data.id); return; }
         const link = z.object({ kind: z.literal('external'), url: z.string().url().max(2048) }).safeParse(raw);
         if (link.success && /^https?:\/\//i.test(link.data.url)) this.host.link(link.data.url);
       });
     }
     await attachWhatsAppWebClipboard(cdp, text => { if (this.cdp === cdp) this.host.clipboard(text); });
+    let receivedFrame = false;
     cdp.on('Page.screencastFrame', (event) => {
-      if (this.cdp === cdp) this.handleScreencastFrame(event as ScreencastFrameEvent);
+      if (this.cdp !== cdp) return;
+      receivedFrame = true;
+      this.handleScreencastFrame(event as ScreencastFrameEvent);
     });
     await cdp.send('Page.startScreencast', SCREENCAST_OPTIONS);
+    if (!receivedFrame) {
+      // An already painted, idle page may never schedule the screencast's first frame.
+      const preview = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: SCREENCAST_OPTIONS.quality })
+        .catch(() => undefined);
+      if (preview?.data && !receivedFrame && this.cdp === cdp && this.page === page) {
+        this.host.frame({
+          data: preview.data,
+          width: this.currentViewport?.width ?? DEFAULT_VIEWPORT.width,
+          height: this.currentViewport?.height ?? DEFAULT_VIEWPORT.height
+        });
+      }
+    }
   }
 
   private handleScreencastFrame(event: ScreencastFrameEvent): void {

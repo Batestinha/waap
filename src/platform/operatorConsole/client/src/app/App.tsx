@@ -29,6 +29,13 @@ const syncAppearance: Omit<AppearanceSync, 'owner'> = {
 };
 
 export function App(): ReactElement {
+  useEffect(() => {
+    const scope = new URL('/whatsapp-web-alerts/', window.location.origin).href;
+    void navigator.serviceWorker?.getRegistration(scope).then(registration => {
+      if (registration?.scope === scope) return registration.unregister();
+      return undefined;
+    }).catch(() => undefined);
+  }, []);
   const [appearanceOwner, setAppearanceOwner] = useState<string | null>();
   return (
     <SkinProvider app="wabp-console" fixedSkin="adwaita" sync={{ ...syncAppearance, owner: appearanceOwner }}>

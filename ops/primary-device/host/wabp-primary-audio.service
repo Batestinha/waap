@@ -1,0 +1,31 @@
+[Unit]
+Description=WAAP isolated Waydroid audio
+Requires=wabp-primary-compositor.service
+After=wabp-primary-compositor.service
+Before=wabp-primary-session.service
+BindsTo=wabp-primary-compositor.service
+StartLimitBurst=3
+
+[Service]
+User=wabp-primary
+Group=topomare-wabp
+Slice=wabpdevice.slice
+RuntimeDirectory=wabp-primary-audio
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+Environment=PULSE_RUNTIME_PATH=/run/wabp-primary-audio PULSE_SERVER=unix:/run/wabp-primary-audio/native
+# Waydroid bind mounts the path in its private runtime. The media service sees only the socket directory.
+ExecStartPre=/usr/bin/ln -sfn /run/wabp-primary-audio/native /run/wabp-primary/pulse/native
+ExecStart=/usr/bin/pulseaudio --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disallow-module-loading=yes --disallow-exit=yes -n "--load=module-native-protocol-unix socket=/run/wabp-primary-audio/native auth-anonymous=1" "--load=module-null-sink sink_name=playback rate=48000" "--load=module-null-sink sink_name=injection rate=48000" "--load=module-remap-source master=injection.monitor source_name=microphone"
+ExecStartPost=/usr/bin/timeout 5 /bin/sh -eu -c 'until pactl info >/dev/null 2>&1; do sleep 0.1; done; pactl set-default-sink playback; pactl set-default-source microphone'
+ExecStopPost=-/usr/bin/unlink /run/wabp-primary/pulse/native
+Restart=on-failure
+StartLimitBurst=3
+MemoryMax=96M
+CPUQuota=30%
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=wabp-primary-session.service

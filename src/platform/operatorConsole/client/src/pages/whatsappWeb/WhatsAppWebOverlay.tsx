@@ -7,7 +7,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
 import type { OperatorConsolePageDescriptor, RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { pageIdForPath } from '../../app/paths';
-import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
+import { WhatsAppRemoteViewer } from './WhatsAppRemoteViewer';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 import { useDismissHeaderMenu, useHeaderSlot } from '../../layout/HeaderSlots';
@@ -46,11 +46,11 @@ const STATUS_COPY: Record<WhatsAppWebStatus['state'], { label: string; tone: 'ok
   failed: { label: 'Failed', tone: 'error' }
 };
 
-/** The Native UI workspace (USER 12-11): both viewers, Primary and Linked device, in the big page. */
+/** The WhatsApp Remote workspace (USER 12-11): both viewers, Primary and Linked device, in the big page. */
 export const NATIVE_UI_PAGE_PATH = '/native-ui';
 /** Its old path, still an alias of the workspace. */
 const WHATSAPP_WEB_PAGE_ALIAS = '/platform/whatsapp-web';
-/** Where the bubble's "Open in Native UI" remembers the way back: the page and the window's place and size. */
+/** Where the bubble's "Open WhatsApp Remote" remembers the way back: the page and the window's place and size. */
 const BUBBLE_RETURN_KEY = 'operator-console.native-ui.bubble-return.v1';
 /** Chats has its own composer in the bottom-right corner, so the launcher sits above it there. */
 const CHATS_PAGE_PATH = '/chats';
@@ -60,7 +60,7 @@ export function whatsAppWebLauncherPlacement(pathname: string): 'chats' | 'defau
 }
 
 /**
- * Where the floating launcher shows: on every page when the overlay setting is on, except the Native UI workspace,
+ * Where the floating launcher shows: on every page when the overlay setting is on, except WhatsApp Remote workspace,
  * which already has the viewers. Keep an existing floating window mounted while navigating.
  */
 export function whatsAppWebLauncherVisible(input: { pathname: string; search: string; overlayEnabled: boolean; open: boolean }): boolean {
@@ -69,7 +69,7 @@ export function whatsAppWebLauncherVisible(input: { pathname: string; search: st
   return input.overlayEnabled && path !== NATIVE_UI_PAGE_PATH && path !== WHATSAPP_WEB_PAGE_ALIAS;
 }
 
-/** The Native UI workspace for one bot; `place` opens that viewer at once, `fromBubble` shows the way back. */
+/** The WhatsApp Remote workspace for one bot; `place` opens that viewer at once, `fromBubble` shows the way back. */
 export function whatsAppWebPagePath(runtimeBindingId: string, options: { place?: string | undefined; fromBubble?: boolean } = {}): string {
   const params = new URLSearchParams({ runtimeBindingId });
   if (options.place) params.set('place', options.place);
@@ -148,7 +148,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     setOpen(false);
   }, [whatsAppSessionId]);
 
-  /** The bubble's "Open in Native UI": remember the page and the window, then open the same viewer in the workspace. */
+  /** The bubble's "Open WhatsApp Remote": remember the page and the window, then open the same viewer in the workspace. */
   const openInWorkspace = useCallback((overlay: OverlayState, place: string | undefined) => {
     if (!selectedBot) return;
     const pageId = props.pages ? pageIdForPath(location.pathname, props.pages) : '';
@@ -172,11 +172,11 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   // USER 12-14 review: the launcher is a header tool, not a floating button over the page; the floating window stays.
   const headerTools = useHeaderSlot('tools');
   const dismissHeaderMenu = useDismissHeaderMenu();
-  const launcherButton = <Tooltip title={`Open the native UI in a floating window (${status ? STATUS_COPY[status.state]?.label ?? 'Stopped' : 'Stopped'})`} placement="bottom">
-    <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'} aria-label="Open native UI overlay"
+  const launcherButton = <Tooltip title={`Open WhatsApp Remote in a floating window (${status ? STATUS_COPY[status.state]?.label ?? 'Stopped' : 'Stopped'})`} placement="bottom">
+    <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'} aria-label="Open WhatsApp Remote overlay"
       onClick={() => { dismissHeaderMenu?.(); setOpen(true); }}>
       <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><MessageCircle size={18} /></span>
-      <span className="whatsapp-web-overlay-button-label">Native UI</span>
+      <span className="whatsapp-web-overlay-button-label">WhatsApp Remote</span>
       <span className={`whatsapp-web-status-dot ${tone}`} aria-hidden="true" />
     </button>
   </Tooltip>;
@@ -295,7 +295,7 @@ function WhatsAppWebFloatingWindow(props: {
       className={`whatsapp-web-floating layout-${overlay.layout ?? 'desktop'} ${overlay.minimized ? 'minimized' : ''} ${moving ? 'moving' : ''}`}
       style={style}
       role="dialog"
-      aria-label="Native UI"
+      aria-label="WhatsApp Remote"
     >
       <header
         className="whatsapp-web-floating-titlebar"
@@ -319,10 +319,10 @@ function WhatsAppWebFloatingWindow(props: {
       >
         <span className="whatsapp-web-floating-app" aria-hidden="true"><WhatsAppQrIcon size={22} /></span>
         <span className="whatsapp-web-floating-heading">
-          <strong>{account || 'Native UI'}</strong>
+          <strong>{account || 'WhatsApp Remote'}</strong>
           <span className="whatsapp-web-floating-subtitle">
             <span className={`whatsapp-web-status-dot ${status.tone}`} aria-hidden="true" />
-            <span>Native UI · {status.label}</span>
+            <span>WhatsApp Remote · {status.label}</span>
             {mismatched ? <span className="whatsapp-web-floating-warning">· different account</span> : null}
           </span>
         </span>
@@ -333,19 +333,19 @@ function WhatsAppWebFloatingWindow(props: {
               label: overlay.layout === 'phone' ? 'Switch to desktop layout' : 'Switch to mobile layout',
               onClick: () => { setRestore(null); setOverlay(normalizeOverlayState({ ...overlay, layout: overlay.layout === 'phone' ? 'desktop' : 'phone', width: overlay.layout === 'phone' ? 982 : 398, height: overlay.layout === 'phone' ? 640 : 850 })); } },
             { key: 'fit', icon: restore ? <Minimize2 size={16} /> : <Maximize2 size={16} />, label: restore ? 'Restore size' : 'Fit to screen', onClick: toggleFit },
-            { key: 'page', icon: <ExternalLink size={16} />, label: 'Open in Native UI', onClick: () => props.onOpenInWorkspace(restore ?? overlay, props.status.display) }
+            { key: 'page', icon: <ExternalLink size={16} />, label: 'Open full page', onClick: () => props.onOpenInWorkspace(restore ?? overlay, props.status.display) }
           ] }}>
-            <Button type="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="Native UI window options" />
+            <Button type="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="WhatsApp Remote window options" />
           </Dropdown> : null}
-          {!overlay.minimized ? control('Open in Native UI', <Expand size={16} />, () => props.onOpenInWorkspace(restore ?? overlay, props.status.display), 'workspace',
-            'Open in the Native UI workspace (a shortcut there brings you back here)') : null}
-          {control(overlay.minimized ? 'Restore native UI overlay' : 'Minimize native UI overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (the native UI keeps running)')}
-          {control('Close native UI overlay', <X size={16} />, props.onClose, 'close', 'Close (the window closes when no other view is open)')}
+          {!overlay.minimized ? control('Open full page', <Expand size={16} />, () => props.onOpenInWorkspace(restore ?? overlay, props.status.display), 'workspace',
+            'Open in WhatsApp Remote workspace (a shortcut there brings you back here)') : null}
+          {control(overlay.minimized ? 'Restore WhatsApp Remote overlay' : 'Minimize WhatsApp Remote overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (WhatsApp Remote keeps running)')}
+          {control('Close WhatsApp Remote overlay', <X size={16} />, props.onClose, 'close', 'Close (the window closes when no other view is open)')}
         </div>
       </header>
       {/* Stays mounted while minimized: the server closes the window when its last viewer disconnects. */}
       <div className="whatsapp-web-floating-body" hidden={overlay.minimized}>
-          <RemoteWhatsAppWeb
+          <WhatsAppRemoteViewer
             surface="overlay"
             runtimeBindingId={props.selectedBot.runtimeBindingId}
             compact
@@ -362,7 +362,7 @@ function WhatsAppWebFloatingWindow(props: {
           key={corner}
           type="button"
           className={`whatsapp-web-floating-resize-grip corner-${corner}`}
-          aria-label={corner === 'se' ? 'Resize native UI overlay' : `Resize native UI overlay from the ${CORNER_NAMES[corner]} corner`}
+          aria-label={corner === 'se' ? 'Resize WhatsApp Remote overlay' : `Resize WhatsApp Remote overlay from the ${CORNER_NAMES[corner]} corner`}
           onPointerDown={(event) => {
             event.preventDefault();
             event.stopPropagation();

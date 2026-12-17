@@ -8,7 +8,7 @@ require('tsx/cjs');
 const { workspacePresentation: present } = require('../src/platform/operatorConsole/workspacePresentation.ts');
 const pages = [
   ['chat-archive','Chats','conversations'],['crews','Roster','crews'],['scopes','Bot Profiles','scopes'],
-  ['whatsapp-web','Native UI','whatsAppWeb'],['whatsapp-accounts-providers','Accounts','whatsAppAccountsProviders'],
+  ['whatsapp-web','WhatsApp Remote','whatsAppWeb'],['whatsapp-accounts-providers','Accounts','whatsAppAccountsProviders'],
   ['plugin-catalog','Plugins','pluginCatalog'],['operator-notifications','Attention','notifications'],
   ['operator-overview','Diagnostics','overview'],['operator-statistics','Statistics','statistics'],['ai-routing','AI Routing','aiRouting'],
   ['platform-language','Language','language'],['primary-device','Device pool','primaryDevice']

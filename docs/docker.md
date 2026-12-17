@@ -30,7 +30,6 @@ The services:
 | `docker-compose.yml` | The standalone base: everything above, console on `127.0.0.1:3100`, local accounts. No external network, domain or identity service. |
 | `docker-compose.dev.yml` | Development override: source bind mounts and watch commands (`npm run dev`, `dev:console`, `dev:worker`). Never for image verification. |
 | `docker-compose.host-ports.yml` | Development only: publishes Postgres and Redis on host ports you choose. |
-| `docker-compose.camera.yml` | Lets the WhatsApp Web runtime share a camera: needs a v4l2loopback `/dev/video71` on the host. Without it the runtime runs without a camera. |
 | `docker-compose.external-infra.yml` | Use Postgres and Redis you already run (`COMPOSE_INFRA_MODE=external`, with `DATABASE_URL` and `REDIS_URL`). |
 | `docker-compose.workspace-connector.yml` | Mounts the Workspace connector's OIDC client secret into `bot` and `worker`. |
 | `docker-compose.production.yml` | The maintainers' release-managed deployment: digest-pinned images, the Topomare networks and integrations (Piwigo gallery, Topomare identity, the chat archive website). Only `ops/release/image_manifest.py` loads it. |

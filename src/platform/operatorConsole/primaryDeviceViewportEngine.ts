@@ -14,7 +14,9 @@ import type { WhatsAppWebFilesStatus } from './whatsappWebFiles';
 import { WHATSAPP_WEB_COMPACT_BREAKPOINT, type WhatsAppWebViewport } from './whatsappWebViewport';
 
 export type PrimaryDeviceViewportClient = Pick<PrimaryDeviceClient,
-  'viewport' | 'inventory' | 'openViewport' | 'viewportControl' | 'viewportInput' | 'viewportDisplay' | 'closeViewport' | 'viewportStream'>;
+  'viewport' | 'inventory' | 'openViewport' | 'viewportControl' | 'viewportInput' | 'viewportDisplay' | 'closeViewport' | 'viewportStream'>
+  & Partial<Pick<PrimaryDeviceClient, 'viewportFiles' | 'viewportFilesBegin' | 'viewportFilesEnd' |
+    'viewportFilesFinish' | 'viewportFileUpload' | 'viewportFileDownload' | 'viewportOpenChat'>>;
 
 /** What the console's status adds while the viewer shows the primary device. */
 export interface PrimaryDeviceDisplayStatus {
@@ -168,6 +170,23 @@ export class PrimaryDeviceViewportUnavailableError extends Error {
 export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   readonly media = false;
   readonly instance = null;
+  private rawVideo = false;
+  private androidFiles = false;
+  private androidNavigation = false;
+  private fileScope = new AbortController();
+  private downloads: WhatsAppWebFilesStatus['downloads'] = [];
+
+  get canOpenChat(): boolean {
+    return this.androidNavigation && this.proved();
+  }
+
+  get canTransferFiles(): boolean {
+    return this.androidFiles && this.proved();
+  }
+
+  get mediaSession(): string | null {
+    return this.rawVideo && this.session?.state === 'shown' ? this.session.id : null;
+  }
   private session: ViewportSession | null = null;
   private stopStream: (() => void) | null = null;
   private closed = false;
@@ -226,6 +245,9 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     // A host without the resizable Weston backend keeps the display's size; the box shows it scaled.
     const status = await this.device.viewport(true).catch(() => this.device.viewport().catch(() => null));
     this.fixedSize = status?.resizable !== true;
+    this.rawVideo = status?.video === true;
+    this.androidFiles = status?.files === true;
+    this.androidNavigation = status?.navigation === true;
     this.density = status?.density ?? DEFAULT_DEVICE_DENSITY;
     this.wantDisplay(viewport);
     const session = await this.device.openViewport(this.number);
@@ -239,6 +261,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     this.stopStream = this.device.viewportStream(session.id, (type, payload) => this.receive(session.id, type, payload), (error) => {
       if (this.closed || this.session?.id !== session.id) return;
       this.closed = true;
+      this.clearFileScope();
       this.session = null;
       this.host.failed(error ? `The primary device display stopped: ${error.message}` : 'The primary device display closed.');
     });
@@ -257,6 +280,8 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
       this.host.frame({ data: payload.subarray(8).toString('base64'), width: this.width, height: this.height });
     } else if (type === VIEWPORT_MESSAGE.clipboard) {
       this.host.clipboard(payload.toString('utf8'));
+    } else if (type === VIEWPORT_MESSAGE.link) {
+      if (this.session.control && this.session.state === 'shown' && payload.length <= 2048) this.host.link(payload.toString('utf8'));
     } else if (type === VIEWPORT_MESSAGE.session) {
       let parsed: ViewportSession;
       try {
@@ -266,6 +291,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
       }
       const before = this.session;
       this.session = parsed;
+      if (before?.control && !parsed.control) this.clearFileScope();
       if (before?.state === 'shown' && parsed.state !== 'shown') this.host.surfaceChanged();
       if (parsed.state === 'failed' && parsed.detail) this.host.error(parsed.detail);
       if (before?.state !== parsed.state || before?.control !== parsed.control) this.host.changed();
@@ -346,7 +372,13 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
    * sidecar holds the device for it; without, the device is let go.
    */
   async control(epoch: number): Promise<void> {
+    const changed = this.epoch !== epoch;
     this.epoch = epoch;
+    if (changed) {
+      this.clearFileScope();
+      if (this.androidFiles && this.session?.control) await this.device.viewportFilesEnd?.(this.session.id).catch(() => undefined);
+    }
+    if (this.epoch !== epoch) return;
     this.pointerDown = false;
     this.wheel = 0;
     this.wantControl = this.host.controllerViewerId() !== null;
@@ -509,29 +541,80 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     }
   }
 
-  async action(_epoch: number | null, _key: string, _action: EngineAction): Promise<unknown> {
-    throw new PrimaryDeviceViewportUnavailableError('This viewer action');
+  async action(epoch: number | null, key: string, action: EngineAction): Promise<unknown> {
+    if (action.action === 'open-chat-panel') {
+      const session = this.session;
+      const number = /^([1-9]\d{6,14})@(s\.whatsapp\.net|c\.us)$/.exec(action.chatId)?.[1];
+      if (!number || action.panel !== 'chat') {
+        throw new PrimaryDeviceViewportUnavailableError('This chat panel');
+      }
+      if (!this.canOpenChat || !session?.control || !this.device.viewportOpenChat || this.host.controllerViewerId() !== key ||
+          epoch !== this.epoch || action.expectedWid !== this.number) {
+        throw new PrimaryDeviceViewportUnavailableError('Chat navigation');
+      }
+      const result = await this.device.viewportOpenChat(session.id, number);
+      if (epoch !== this.epoch || this.session?.id !== session.id || !this.proved()) throw new PrimaryDeviceViewportUnavailableError('Chat navigation');
+      return { accepted: true, reached: result.reached };
+    }
+    const sessionId = this.requireFiles(key);
+    if (action.action !== 'drop' || !this.device.viewportFilesBegin || epoch !== this.epoch) {
+      throw new PrimaryDeviceViewportUnavailableError('This viewer action');
+    }
+    const result = await this.device.viewportFilesBegin(sessionId);
+    if (this.requireFiles(key) !== sessionId || epoch !== this.epoch) throw new PrimaryDeviceViewportUnavailableError('File transfer');
+    return result;
   }
 
   forgetViewer(_key: string): void {}
 
   filesStatus(): WhatsAppWebFilesStatus | undefined {
-    return undefined;
+    return this.canTransferFiles ? { chooser: null, downloads: this.downloads, error: null } : undefined;
   }
 
   filesControlChanged(): void {}
 
-  async uploadFile(_viewerId: string, _requestId: string, _filename: string, body: Readable): Promise<void> {
-    body.resume();
-    throw new PrimaryDeviceViewportUnavailableError('File transfer');
+  async refreshFiles(viewerId: string): Promise<WhatsAppWebFilesStatus> {
+    const id = this.requireFiles(viewerId);
+    const scope = this.fileScope;
+    const items = await this.device.viewportFiles?.(id);
+    if (scope.signal.aborted || this.requireFiles(viewerId) !== id || !items) {
+      throw new PrimaryDeviceViewportUnavailableError('File transfer');
+    }
+    this.downloads = items.map(item => ({ ...item, viewerId, ready: true, bytes: 0 }));
+    return { chooser: null, downloads: this.downloads, error: null };
   }
 
-  async finishFiles(): Promise<void> {
-    throw new PrimaryDeviceViewportUnavailableError('File transfer');
+  async uploadFile(viewerId: string, requestId: string, filename: string, body: Readable): Promise<void> {
+    if (!this.device.viewportFileUpload) throw new PrimaryDeviceViewportUnavailableError('File transfer');
+    const id = this.requireFiles(viewerId);
+    await this.device.viewportFileUpload(id, requestId, filename, body, this.fileScope.signal);
   }
 
-  async downloadFile(): Promise<{ name: string; body: Readable }> {
-    throw new PrimaryDeviceViewportUnavailableError('File transfer');
+  async finishFiles(viewerId: string, requestId: string, cancel: boolean): Promise<void> {
+    if (!this.device.viewportFilesFinish) throw new PrimaryDeviceViewportUnavailableError('File transfer');
+    await this.device.viewportFilesFinish(this.requireFiles(viewerId), requestId, cancel);
+  }
+
+  async downloadFile(viewerId: string, id: string): Promise<{ name: string; body: Readable }> {
+    if (!this.device.viewportFileDownload) throw new PrimaryDeviceViewportUnavailableError('File transfer');
+    const session = this.requireFiles(viewerId);
+    const file = this.downloads.find(item => item.viewerId === viewerId && item.id === id);
+    if (!file) throw new PrimaryDeviceViewportUnavailableError('Download');
+    const body = await this.device.viewportFileDownload(session, id, this.fileScope.signal);
+    return { name: file.name, body };
+  }
+
+  private requireFiles(viewerId: string): string {
+    if (!this.canTransferFiles || !this.session?.control || this.host.controllerViewerId() !== viewerId) {
+      throw new PrimaryDeviceViewportUnavailableError('File transfer');
+    }
+    return this.session.id;
+  }
+
+  private clearFileScope(): void {
+    this.fileScope.abort();
+    this.fileScope = new AbortController();
+    this.downloads = [];
   }
 
   async setPermissions(_granted: readonly unknown[]): Promise<void> {}
@@ -548,6 +631,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.clearFileScope();
     clearTimeout(this.displayTimer);
     const session = this.session;
     this.session = null;

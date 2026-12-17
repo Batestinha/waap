@@ -5,7 +5,7 @@ import { issueTurnServers, mediaKind, runtimeRequest, type MediaKind } from './w
 
 /** The engine that owns the browser applies WhatsApp Web's permissions. */
 export type PermissionTarget = { setPermissions(granted: Permission[]): Promise<void> };
-export type ViewerMediaContext = { browser: PermissionTarget; instance: string; connection: object; controller: boolean };
+export type ViewerMediaContext = { browser: PermissionTarget; instance: string; connection: object; controller: boolean; primary?: boolean; primaryAudio?: boolean };
 const requestSchema = z.object({ viewerId: z.string().min(1).max(128), kind: mediaKind, relayOnly: z.boolean().default(false) });
 const answerSchema = z.object({ offer: z.string().min(1).max(65536) });
 const ttl = 45000;
@@ -26,15 +26,19 @@ export class WhatsAppWebPeers {
   async create(raw: unknown) {
     const { viewerId, kind, relayOnly } = requestSchema.parse(raw);
     const context = this.contextFor(viewerId);
-    if (!context || (kind !== 'display' && !context.controller)) denied();
-    if (this.peers.size >= 12 || [...this.peers.values()].some(p => p.viewerId === viewerId && p.kind === kind)) {
+    if (!context || (kind !== 'display' && (!context.controller || (context.primary && !context.primaryAudio)))) denied();
+    const previous = [...this.peers.values()].find(peer => peer.viewerId === viewerId && peer.kind === kind);
+    if ((this.peers.size >= 12 && !previous) || (previous && kind !== 'display')) {
       throw Object.assign(new Error('This viewer already has an active media request.'), { statusCode: 409 });
     }
+    // A replacement display can race cancellation during resize or a viewer remount.
+    const retired = previous ? this.remove(previous) : undefined;
     const id = randomUUID();
     const peer: Peer = { id, nativeId: id, viewerId, context, kind, relayOnly, iceServers: [], negotiated: false, state: 'offered' };
     this.peers.set(peer.id, peer);
     this.arm(peer);
     try {
+      await retired;
       return await this.issueConfiguration(peer);
     } catch (error) { await this.remove(peer); throw error; }
   }
@@ -59,16 +63,12 @@ export class WhatsAppWebPeers {
       // withdrawn. Keep this controller's lease while replacing its native transport.
       const previous = this.route(peer);
       peer.nativeId = randomUUID();
-      if (peer.kind === 'camera') await runtimeRequest('PUT', previous, { replacementId: peer.nativeId });
-      else await runtimeRequest('DELETE', previous);
+      await runtimeRequest('DELETE', previous);
       this.check(id, viewerId);
       peer.state = 'offered';
       return configuration;
     } catch (error) {
       await this.remove(peer);
-      // A handoff can close the replacement before the old camera transport
-      // finishes transferring the device. Release any late reservation as well.
-      if (peer.kind === 'camera') await runtimeRequest('DELETE', this.route(peer)).catch(() => undefined);
       throw error;
     }
   }
@@ -80,7 +80,7 @@ export class WhatsAppWebPeers {
     peer.state = 'answering';
     const route = this.route(peer);
     try {
-      const region = peer.kind === 'display' ? await this.region(viewerId) : undefined;
+      const region = peer.kind === 'display' && !peer.context.primary ? await this.region(viewerId) : undefined;
       this.check(id, viewerId);
       const result = z.object({ answer: z.string().max(65536) }).parse(await runtimeRequest('POST', route, {
         kind: peer.kind, relayOnly: peer.relayOnly, offer, iceServers: peer.iceServers, region
@@ -141,7 +141,7 @@ export class WhatsAppWebPeers {
   }
   async grant(viewerId: string, permission: Permission) {
     const context = this.contextFor(viewerId);
-    if (!context || (!context.controller && permission !== 'notifications')) denied();
+    if (!context || context.primary || !context.controller) denied();
     const grant = { viewerId, context, permission };
     this.temporary.add(grant);
     const release = async () => {
@@ -157,7 +157,8 @@ export class WhatsAppWebPeers {
     const p = this.peers.get(id);
     const current = this.contextFor(viewerId);
     if (!p || p.viewerId !== viewerId || !current || current.connection !== p.context.connection ||
-      current.browser !== p.context.browser || (p.kind !== 'display' && !current.controller)) denied();
+      current.browser !== p.context.browser || current.instance !== p.context.instance || current.primary !== p.context.primary ||
+      (p.kind !== 'display' && p.context.primary && !current.primaryAudio) || (p.kind !== 'display' && !current.controller)) denied();
     return p;
   }
   private arm(p: Peer) {
@@ -165,7 +166,9 @@ export class WhatsAppWebPeers {
     p.timer = setTimeout(() => { void this.remove(p); }, ttl);
     p.timer.unref();
   }
-  private route(p: Peer) { return '/browsers/' + p.context.instance + '/peers/' + p.nativeId; }
+  private route(p: Peer) {
+    return (p.context.primary ? '/primary-video/' : '/browsers/') + p.context.instance + '/peers/' + p.nativeId;
+  }
   private async remove(p: Peer) {
     if (!this.peers.delete(p.id)) return;
     clearTimeout(p.timer);
@@ -177,7 +180,7 @@ export class WhatsAppWebPeers {
     const run = (this.permissions.get(browser) ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const permissions = new Set<Permission>();
       for (const p of this.peers.values()) {
-        if (p.context.browser === browser && p.negotiated && (p.kind === 'microphone' || p.kind === 'camera')) permissions.add(p.kind);
+        if (p.context.browser === browser && p.negotiated && p.kind === 'microphone') permissions.add(p.kind);
       }
       for (const grant of this.temporary) if (grant.context.browser === browser) permissions.add(grant.permission);
       await browser.setPermissions([...permissions]);

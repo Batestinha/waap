@@ -1345,12 +1345,8 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
             fail("The WhatsApp Web runtime must have a read-only root, dropped capabilities and private control.")
         if "no-new-privileges:true" not in (runtime.get("security_opt") or []):
             fail("The WhatsApp Web runtime must enable no-new-privileges.")
-        devices = runtime.get("devices")
-        expected_camera = {"source": "/dev/video71", "target": "/dev/video71", "permissions": "rw"}
-        camera = devices in ([expected_camera], ["/dev/video71:/dev/video71:rw"])
-        # The camera is an overlay elsewhere (docker-compose.camera.yml); production always shares it.
-        if not camera and (mode == "production" or devices):
-            fail("The WhatsApp Web runtime must own only the dedicated camera.")
+        if runtime.get("devices"):
+            fail("The WhatsApp Web runtime must not mount host devices.")
         expected_mounts = {"whatsapp-web-ipc": "/run/wabp-web", "whatsapp-auth": "/app/data/wwebjs_auth",
                            "operator-console-whatsapp-web": "/app/data/operator-console-whatsapp-web",
                            "companion-viewers": "/run/wabp-web/companions"}

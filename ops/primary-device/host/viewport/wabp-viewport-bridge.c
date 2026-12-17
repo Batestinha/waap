@@ -51,6 +51,18 @@
 #define RETRY_MS 2000
 #define MAX_QUEUE (24u * 1024u * 1024u)
 #define MAX_CLIENT_UIDS 8
+#define MAX_VIDEO_CLIENTS 4
+#define VIDEO_TOKEN_SIZE 36
+#define VIDEO_FPS 30
+#define VIDEO_MAX_PIXELS (2304u * 1000u)
+
+struct video_client {
+	int fd;
+	bool authorized;
+	bool awaiting_ack;
+	bool audio_only;
+	long long deadline;
+};
 
 struct bridge {
 	struct wl_display *display;
@@ -74,6 +86,11 @@ struct bridge {
 	long long capture_started_ms;
 	int unchanged;
 	uint32_t seq;
+	long long next_jpeg_ms;
+	unsigned video_generation, capture_generation;
+	uint8_t video_token[VIDEO_TOKEN_SIZE];
+	int video_listener;
+	struct video_client video[MAX_VIDEO_CLIENTS];
 
 	int listen_fd;
 	int client_fd;
@@ -142,6 +159,116 @@ put_u16(uint8_t *p, uint16_t v)
 	p[1] = v >> 8;
 }
 
+static void
+close_video_client(struct video_client *client)
+{
+	if (client->fd >= 0)
+		close(client->fd);
+	*client = (struct video_client){ .fd = -1 };
+}
+
+static void
+reset_video(struct bridge *b)
+{
+	for (int i = 0; i < MAX_VIDEO_CLIENTS; i++)
+		close_video_client(&b->video[i]);
+	memset(b->video_token, 0, sizeof b->video_token);
+	b->video_generation++;
+}
+
+static bool
+video_active(struct bridge *b)
+{
+	for (int i = 0; i < MAX_VIDEO_CLIENTS; i++)
+		if (b->video[i].authorized && !b->video[i].audio_only)
+			return true;
+	return false;
+}
+
+static void
+read_video_client(struct bridge *b, struct video_client *client)
+{
+	uint8_t message[VIDEO_TOKEN_SIZE + 1];
+	ssize_t n = recv(client->fd, message, sizeof message, MSG_DONTWAIT);
+	if (n < 0 && (errno == EAGAIN || errno == EINTR))
+		return;
+
+	if (!client->authorized && (n == VIDEO_TOKEN_SIZE || (n == VIDEO_TOKEN_SIZE + 1 && message[VIDEO_TOKEN_SIZE] == 'A')) &&
+	    b->watching && b->video_token[0] &&
+	    memcmp(message, b->video_token, VIDEO_TOKEN_SIZE) == 0) {
+		client->authorized = true;
+		client->audio_only = n == VIDEO_TOKEN_SIZE + 1;
+		if (client->audio_only && send(client->fd, "A", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) {
+			close_video_client(client);
+			return;
+		}
+		b->next_capture_ms = now_ms();
+		return;
+	}
+	if (client->authorized && client->awaiting_ack && n == 1 && message[0] == 'A') {
+		client->awaiting_ack = false;
+		return;
+	}
+	close_video_client(client);
+}
+
+static bool
+video_client_ready(const struct video_client *client)
+{
+	return client->authorized && !client->audio_only && !client->awaiting_ack;
+}
+
+/* One sealed memory buffer for all peers ready for this frame. Each peer must acknowledge it
+ * before it can receive another, so a stopped encoder cannot accumulate raw frames. */
+static void
+publish_video(struct bridge *b)
+{
+	uint8_t header[12];
+	int fd;
+	bool ready = false;
+	if (b->capture_generation != b->video_generation || b->pixels_len > 4u * VIDEO_MAX_PIXELS)
+		return;
+	for (int i = 0; i < MAX_VIDEO_CLIENTS; i++)
+		ready |= video_client_ready(&b->video[i]);
+	if (!ready)
+		return;
+
+	fd = memfd_create("wabp-viewport-video", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+	if (fd < 0)
+		return;
+	if (write(fd, b->pixels, b->pixels_len) != (ssize_t)b->pixels_len ||
+	    fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) < 0) {
+		close(fd);
+		return;
+	}
+	put_u16(header, b->buffer_width);
+	put_u16(header + 2, b->buffer_height);
+	put_u32(header + 4, b->buffer_format);
+	put_u32(header + 8, (uint32_t)b->pixels_len);
+	struct iovec iov = { .iov_base = header, .iov_len = sizeof header };
+	union { struct cmsghdr align; char bytes[CMSG_SPACE(sizeof fd)]; } ancillary;
+	struct msghdr message = { .msg_iov = &iov, .msg_iovlen = 1,
+				  .msg_control = ancillary.bytes, .msg_controllen = sizeof ancillary.bytes };
+	memset(&ancillary, 0, sizeof ancillary);
+	struct cmsghdr *cmsg = CMSG_FIRSTHDR(&message);
+	cmsg->cmsg_level = SOL_SOCKET;
+	cmsg->cmsg_type = SCM_RIGHTS;
+	cmsg->cmsg_len = CMSG_LEN(sizeof fd);
+	memcpy(CMSG_DATA(cmsg), &fd, sizeof fd);
+	for (int i = 0; i < MAX_VIDEO_CLIENTS; i++) {
+		struct video_client *client = &b->video[i];
+		if (!video_client_ready(client))
+			continue;
+		if (sendmsg(client->fd, &message, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)sizeof header) {
+			client->awaiting_ack = true;
+			client->deadline = now_ms() + 3000;
+		} else if (errno != EAGAIN && errno != EINTR) {
+			close_video_client(client);
+		}
+	}
+	close(fd);
+}
+
 /* --- the client --------------------------------------------------------------------------------------- */
 
 static void
@@ -154,6 +281,7 @@ close_client(struct bridge *b)
 	b->client_in_len = 0;
 	b->out_len = b->out_sent = 0;
 	b->watching = false;
+	reset_video(b);
 	/* Whoever had control is gone: nothing may stay pressed on the device. */
 	if (b->module_fd >= 0) {
 		uint8_t release[VP_RECORD_HEADER] = { VP_REC_RELEASE, 0, 0, 0 };
@@ -206,10 +334,11 @@ send_hello(struct bridge *b)
 {
 	char json[192];
 	int len = snprintf(json, sizeof json,
-			   "{\"protocol\":%d,\"width\":%d,\"height\":%d,\"input\":%s,\"resize\":%s}",
+			   "{\"protocol\":%d,\"width\":%d,\"height\":%d,\"input\":%s,\"resize\":%s,\"video\":%s}",
 			   VP_PROTOCOL, b->have_size ? b->width : 0, b->have_size ? b->height : 0,
 			   b->module_fd >= 0 ? "true" : "false",
-			   b->module_fd >= 0 && (b->module_features & VP_FEATURE_RESIZE) ? "true" : "false");
+			   b->module_fd >= 0 && (b->module_features & VP_FEATURE_RESIZE) ? "true" : "false",
+			   b->video_listener >= 0 ? "true" : "false");
 
 	queue_message(b, VP_MSG_HELLO, json, (size_t)len, NULL, 0);
 }
@@ -345,20 +474,26 @@ frame_captured(struct bridge *b)
 {
 	bool changed = !b->have_previous || memcmp(b->pixels, b->previous, b->pixels_len) != 0;
 	long long interval;
+	bool video = video_active(b);
+	const long long jpeg_interval = 1000 / b->fps;
 
+	if (!b->watching || b->capture_generation != b->video_generation)
+		return;
+	if (video)
+		publish_video(b);
 	if (!changed && !b->keyframe) {
 		b->unchanged++;
-	} else if (b->out_len > b->out_sent) {
-		/* The client still reads the last frame: skip this one, the next capture sends what changed. */
+	} else {
 		b->unchanged = 0;
-	} else if (encode_and_queue(b)) {
-		memcpy(b->previous, b->pixels, b->pixels_len);
-		b->have_previous = true;
-		b->keyframe = false;
-		b->unchanged = 0;
+		if ((b->keyframe || b->capture_started_ms >= b->next_jpeg_ms) &&
+		    b->out_len == b->out_sent && encode_and_queue(b)) {
+			memcpy(b->previous, b->pixels, b->pixels_len);
+			b->have_previous = true;
+			b->keyframe = false;
+			b->next_jpeg_ms = b->capture_started_ms + jpeg_interval;
+		}
 	}
-	interval = b->unchanged >= UNCHANGED_BEFORE_IDLE ? IDLE_INTERVAL_MS : 1000 / (b->fps ? b->fps : 8);
-	/* The cadence counts from the request: the repaint and the encoding are part of the interval. */
+	interval = b->unchanged >= UNCHANGED_BEFORE_IDLE ? IDLE_INTERVAL_MS : 1000 / (video ? VIDEO_FPS : b->fps);
 	b->next_capture_ms = b->capture_started_ms + interval;
 }
 
@@ -438,6 +573,7 @@ maybe_capture(struct bridge *b)
 	}
 	weston_capture_source_v1_capture(b->source, b->buffer);
 	b->capture_started_ms = now_ms();
+	b->capture_generation = b->video_generation;
 	b->pending = true;
 }
 
@@ -609,8 +745,18 @@ handle_client_message(struct bridge *b, uint8_t type, const uint8_t *payload, si
 		b->unchanged = 0;
 		b->next_capture_ms = now_ms();
 		return true;
+	case VP_MSG_VIDEO:
+		if (len != 0 && len != VIDEO_TOKEN_SIZE)
+			return false;
+		if (len && memcmp(b->video_token, payload, len) == 0)
+			return true;
+		reset_video(b);
+		if (len)
+			memcpy(b->video_token, payload, len);
+		return true;
 	case VP_MSG_UNWATCH:
 		b->watching = false;
+		reset_video(b);
 		return len == 0;
 	case VP_MSG_KEYFRAME:
 		b->keyframe = true;
@@ -639,7 +785,7 @@ handle_client_message(struct bridge *b, uint8_t type, const uint8_t *payload, si
 			return false;
 		/* Input usually changes the screen: capture at full rate again. */
 		b->unchanged = 0;
-		if (b->next_capture_ms > now_ms() + 1000 / (b->fps ? b->fps : 8))
+		if (b->next_capture_ms > now_ms() + 1000 / (video_active(b) ? VIDEO_FPS : b->fps))
 			b->next_capture_ms = now_ms();
 		if (b->module_fd < 0) {
 			send_error(b, "input does not reach Weston (wabp-viewport.so not loaded?)");
@@ -694,45 +840,62 @@ read_client(struct bridge *b)
 	b->client_in_len -= offset;
 }
 
-static void
-accept_client(struct bridge *b)
+static bool
+allowed_client(struct bridge *b, int fd)
 {
 	struct ucred peer;
 	socklen_t peer_len = sizeof peer;
-	bool allowed = false;
-	int fd, i;
+	if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) != 0)
+		return false;
+	for (int i = 0; i < b->client_uid_count; i++)
+		if (peer.uid == b->client_uids[i])
+			return true;
+	return false;
+}
 
-	fd = accept4(b->listen_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+static void
+accept_video(struct bridge *b)
+{
+	int fd = accept4(b->video_listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
 	if (fd < 0)
 		return;
-	if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) == 0)
-		for (i = 0; i < b->client_uid_count; i++)
-			allowed = allowed || peer.uid == b->client_uids[i];
-	if (!allowed) {
-		log_line("refused a client with uid %u", (unsigned)peer.uid);
+	if (b->watching && b->video_token[0] && allowed_client(b, fd)) {
+		for (int i = 0; i < MAX_VIDEO_CLIENTS; i++)
+			if (b->video[i].fd < 0) {
+				b->video[i] = (struct video_client){ .fd = fd, .deadline = now_ms() + 1000 };
+				return;
+			}
+	}
+	close(fd);
+}
+
+static void
+accept_client(struct bridge *b)
+{
+	int fd = accept4(b->listen_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+	if (fd < 0)
+		return;
+	if (!allowed_client(b, fd)) {
 		close(fd);
 		return;
 	}
 	close_client(b);
 	b->client_fd = fd;
-	log_line("client connected (uid %u)", (unsigned)peer.uid);
+	log_line("viewport client connected");
 	send_hello(b);
 }
 
 static int
-open_listener(struct bridge *b)
+open_listener(const char *path, int kind)
 {
-	const char *path = getenv("WABP_VIEWPORT_SOCKET");
 	const char *group = getenv("WABP_VIEWPORT_SOCKET_GROUP");
 	struct sockaddr_un address = { .sun_family = AF_UNIX };
 	int fd;
 
-	if (!path || !*path)
-		path = "/run/wabp-primary-viewport/viewport.sock";
 	if (strlen(path) >= sizeof address.sun_path)
 		return -1;
 	strcpy(address.sun_path, path);
-	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	fd = socket(AF_UNIX, kind | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 	if (fd < 0)
 		return -1;
 	unlink(path);
@@ -795,11 +958,13 @@ read_client_uids(struct bridge *b)
 int
 main(void)
 {
-	struct bridge b = { .listen_fd = -1, .client_fd = -1, .module_fd = -1, .fps = 8, .quality = 70 };
+	struct bridge b = { .listen_fd = -1, .client_fd = -1, .module_fd = -1, .fps = 8, .quality = 70, .video_listener = -1 };
 	const char *module = getenv("WABP_VIEWPORT_INPUT_SOCKET");
 	const char *runtime = getenv("XDG_RUNTIME_DIR");
 	struct wl_registry *registry;
-	struct pollfd fds[4];
+	struct pollfd fds[5 + MAX_VIDEO_CLIENTS];
+	const char *control_path = getenv("WABP_VIEWPORT_SOCKET");
+	const char *video_path = getenv("WABP_VIEWPORT_VIDEO_SOCKET");
 	long long wait_ms, now;
 	int ready, written;
 
@@ -832,7 +997,11 @@ main(void)
 	weston_capture_source_v1_add_listener(b.source, &capture_listener, &b);
 	wl_display_roundtrip(b.display);
 
-	b.listen_fd = open_listener(&b);
+	for (int i = 0; i < MAX_VIDEO_CLIENTS; i++)
+		b.video[i].fd = -1;
+	if (video_path && *video_path)
+		b.video_listener = open_listener(video_path, SOCK_SEQPACKET);
+	b.listen_fd = open_listener(control_path && *control_path ? control_path : "/run/wabp-primary-viewport/viewport.sock", SOCK_STREAM);
 	if (b.listen_fd < 0) {
 		log_line("cannot open the viewport socket: %s", strerror(errno));
 		return 1;
@@ -859,7 +1028,14 @@ main(void)
 		fds[2] = (struct pollfd){ .fd = b.client_fd, .events = POLLIN |
 					  (b.out_len > b.out_sent ? POLLOUT : 0) };
 		fds[3] = (struct pollfd){ .fd = b.module_fd, .events = POLLIN };
-		ready = poll(fds, 4, (int)wait_ms);
+		fds[4] = (struct pollfd){ .fd = b.video_listener, .events = POLLIN };
+		for (int i = 0; i < MAX_VIDEO_CLIENTS; i++) {
+			struct video_client *client = &b.video[i];
+			if (client->fd >= 0 && (!client->authorized || client->awaiting_ack) && now >= client->deadline)
+				close_video_client(client);
+			fds[5 + i] = (struct pollfd){ .fd = client->fd, .events = POLLIN };
+		}
+		ready = poll(fds, 5 + MAX_VIDEO_CLIENTS, (int)wait_ms);
 		if (ready < 0 && errno != EINTR) {
 			wl_display_cancel_read(b.display);
 			return 1;
@@ -888,6 +1064,12 @@ main(void)
 		}
 		if (fds[3].fd >= 0 && fds[3].fd == b.module_fd && (fds[3].revents & (POLLIN | POLLHUP | POLLERR)))
 			read_module(&b);
+		for (int i = 0; i < MAX_VIDEO_CLIENTS; i++)
+			if (b.video[i].fd >= 0 && fds[5 + i].fd == b.video[i].fd &&
+			    (fds[5 + i].revents & (POLLIN | POLLHUP | POLLERR)))
+				read_video_client(&b, &b.video[i]);
+		if (fds[4].revents & POLLIN)
+			accept_video(&b);
 		flush_client(&b);
 	}
 }

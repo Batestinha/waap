@@ -28,7 +28,7 @@ it('binds the answer to the live connection and browser generation', async () =>
 it('allows display for an observer and limits devices to the controller', async () => {
   const { service, change, context } = fixture();
   change({ ...context, controller: false });
-  for (const kind of ['sound', 'microphone', 'camera', 'share']) {
+  for (const kind of ['sound', 'microphone']) {
     await expect(service.create({ viewerId: 'viewer', kind })).rejects.toMatchObject({ statusCode: 403 });
   }
   const { id } = await service.create({ viewerId: 'viewer', kind: 'display' });
@@ -76,23 +76,19 @@ it('rotates the native transport without dropping the existing capture grant', a
 it('expires capture when a replacement offer never arrives', async () => {
   vi.useFakeTimers();
   const { service, permissions } = fixture();
-  const { id } = await service.create({ viewerId: 'viewer', kind: 'camera' });
+  const { id } = await service.create({ viewerId: 'viewer', kind: 'microphone' });
   await service.answer(id, 'viewer', { offer: 'initial' });
   await service.restart(id, 'viewer');
-  const rotation = vi.mocked(runtimeRequest).mock.calls.find(([method]) => method === 'PUT');
-  expect(rotation?.[1]).toMatch(new RegExp('/' + id + '$'));
-  const replacement = (rotation?.[2] as { replacementId: string }).replacementId;
-  expect(replacement).not.toBe(id);
+  expect(runtimeRequest).toHaveBeenLastCalledWith('DELETE', '/browsers/fixture/peers/' + id);
   await vi.advanceTimersByTimeAsync(30000);
   await service.renew(id, 'viewer');
   await vi.advanceTimersByTimeAsync(15001);
   expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', []);
-  expect(runtimeRequest).toHaveBeenLastCalledWith('DELETE', '/browsers/fixture/peers/' + replacement);
   await expect(service.answer(id, 'viewer', { offer: 'late' })).rejects.toMatchObject({ statusCode: 403 });
 });
 it('revokes capture on handoff while fresh credentials are being fetched', async () => {
   const { service, permissions } = fixture();
-  const { id } = await service.create({ viewerId: 'viewer', kind: 'camera' });
+  const { id } = await service.create({ viewerId: 'viewer', kind: 'microphone' });
   await service.answer(id, 'viewer', { offer: 'initial' });
   let finish!: (value: []) => void;
   vi.mocked(issueTurnServers).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -109,13 +105,42 @@ it('expires independent device grants and refuses forced relay without a relay c
   vi.mocked(issueTurnServers).mockResolvedValueOnce([]);
   await expect(service.create({ viewerId: 'viewer', kind: 'sound', relayOnly: true })).rejects.toThrow('Relay unavailable');
   const mic = await service.create({ viewerId: 'viewer', kind: 'microphone' });
-  const camera = await service.create({ viewerId: 'viewer', kind: 'camera' });
   await service.answer(mic.id, 'viewer', { offer: 'fixture' });
-  await service.answer(camera.id, 'viewer', { offer: 'fixture' });
-  expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', ['microphone', 'camera']);
-  await service.close(mic.id, 'viewer');
-  expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', ['camera']);
+  expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', ['microphone']);
   await vi.advanceTimersByTimeAsync(45001);
   expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', []);
-  await expect(service.renew(camera.id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+  await expect(service.renew(mic.id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+});
+it('rejects removed viewer media operations', async () => {
+  const { service } = fixture();
+  for (const kind of ['camera', 'share']) {
+    await expect(service.create({ viewerId: 'viewer', kind })).rejects.toThrow();
+  }
+  expect(runtimeRequest).not.toHaveBeenCalled();
+});
+it('routes Primary video to the proved viewport and rejects peers after the session changes', async () => {
+  const { service, change, context } = fixture();
+  const primary = { ...context, instance: 'android-viewport', primary: true, controller: true };
+  change(primary);
+  await expect(service.create({ viewerId: 'viewer', kind: 'microphone' })).rejects.toMatchObject({ statusCode: 403 });
+  const display = await service.create({ viewerId: 'viewer', kind: 'display' });
+  await service.answer(display.id, 'viewer', { offer: 'fixture' });
+  expect(runtimeRequest).toHaveBeenCalledWith(
+    'POST', '/primary-video/android-viewport/peers/' + display.id, expect.objectContaining({ kind: 'display' })
+  );
+  change({ ...primary, instance: 'next-android-viewport' });
+  await expect(service.renew(display.id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+  await service.revoke();
+});
+it('replaces an abandoned display offer without affecting input devices', async () => {
+  const { service } = fixture();
+  const first = await service.create({ viewerId: 'viewer', kind: 'display' });
+  await service.answer(first.id, 'viewer', { offer: 'first' });
+  const mic = await service.create({ viewerId: 'viewer', kind: 'microphone' });
+  await service.answer(mic.id, 'viewer', { offer: 'mic' });
+  const replacement = await service.create({ viewerId: 'viewer', kind: 'display' });
+  await expect(service.renew(first.id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+  await expect(service.renew(mic.id, 'viewer')).resolves.toMatchObject({ leaseMs: 45000 });
+  await expect(service.answer(replacement.id, 'viewer', { offer: 'replacement' })).resolves.toEqual({ answer: 'fixture' });
+  await service.revoke();
 });

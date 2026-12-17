@@ -520,6 +520,14 @@ export interface WhatsAppWebSettings {
 
 export interface WhatsAppWebStatus {
   mediaAvailable?: boolean;
+  viewerCapabilities?: {
+    display: boolean;
+    sound: boolean;
+    microphone: boolean;
+    imageClipboard: boolean;
+    fileDrop: boolean;
+    openPhoneChat?: boolean;
+  };
   state: 'stopped' | 'starting' | 'running' | 'failed';
   running: boolean;
   starting: boolean;

@@ -106,6 +106,6 @@ describe('where an account\'s native UI may open', () => {
     }
     expect(choiceRefusal('display-in-use', 'Bot B')).toBe('Primary shows Bot B for another operator.');
     expect(waitingNotice(choices({ deviceWindow: window('b', 1, true), webWindows: [window('c', 1, true)] }), 'Bot B'))
-      .toBe('Primary shows Bot B for another operator. Every Linked device window is in use by other operators. The native UI opens when a window is free.');
+      .toBe('Primary shows Bot B for another operator. Every Linked device window is in use by other operators. WhatsApp Remote opens when a window is free.');
   });
 });
