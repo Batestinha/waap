@@ -162,20 +162,28 @@ async function stickers(page: Page): Promise<void> {
 }
 
 export async function discardAttachmentPreview(page: Page, editor: string, locale: FixtureLocale): Promise<void> {
-  const dialog = ':is([role="dialog"], [data-testid="confirm-popup"], [data-animate-modal-popup])';
-  const confirm = dialog + ' ::-p-aria([name="' + locale.discard + '"][role="button"])';
   await page.keyboard.press('Escape');
-  const pending = new AbortController();
-  const options = { signal: pending.signal };
-  try {
-    const confirmationShown = await Promise.race([
-      page.waitForSelector(editor, { ...options, hidden: true }).then(() => false),
-      page.waitForSelector(confirm, { ...options, visible: true }).then(() => true)
-    ]);
-    if (confirmationShown) await page.locator(confirm).click();
-  } finally { pending.abort(); }
+  const outcome = await page.waitForFunction((selector, discard) => {
+    if (!document.querySelector(selector)?.getClientRects().length) return true;
+    const buttonSelector = 'button, [role="button"]';
+    const labels = Array.from(document.querySelectorAll<HTMLElement>(buttonSelector + ', span, div'))
+      .filter(node => node.innerText.trim() === discard && node.getClientRects().length > 0);
+    // The confirmation may be a custom popup without dialog semantics. Match its visible action
+    // exactly, including when a span supplies the caption for a custom button.
+    const controls = new Set(labels.flatMap(node => {
+      const control = node.closest(buttonSelector) ?? node;
+      if (control.matches(':disabled, [aria-disabled="true"]')) return [];
+      if (control === node && !node.matches(buttonSelector) &&
+          (node.children.length > 0 || getComputedStyle(node).cursor !== 'pointer')) return [];
+      const rect = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return hit && control.contains(hit) ? [control] : [];
+    }));
+    return controls.size === 1 ? controls.values().next().value : false;
+  }, {}, editor, locale.discard);
+  try { await outcome.asElement()?.click(); }
+  finally { await outcome.dispose(); }
   await waitForDismissal(page, editor);
-  await page.waitForSelector(confirm, { hidden: true });
 }
 
 /** The preview decodes a 32×24 PNG; under host load the remote viewer can need longer than the page's 15 s default. */
