@@ -110,6 +110,7 @@ interface LiveDetail {
   nativeControls?: NativeControlsState | undefined;
   liveWarnings?: string[] | undefined;
   liveError?: string | undefined;
+  failedReads?: number;
 }
 
 interface NativeControlsState {
@@ -187,9 +188,7 @@ function NativeControlsPanel(props: {
       <Alert
         type="info"
         showIcon
-        message={props.live?.liveError
-          ? 'These settings need WhatsApp to answer first.'
-          : 'Loading WhatsApp settings…'}
+        message={props.live?.liveError ? 'Settings are unavailable until the account can verify them.' : 'Loading WhatsApp settings…'}
       />
     );
   }
@@ -570,6 +569,7 @@ export function GroupDetailWorkspace(props: {
 function unavailableGroupDetail(previous: LiveDetail | null, failure: LiveDetail): LiveDetail {
   return {
     ...failure,
+    failedReads: (previous?.failedReads ?? 0) + 1,
     metadata: previous?.metadata ?? failure.metadata,
     participants: previous?.participants,
     contacts: previous?.contacts,
@@ -577,6 +577,17 @@ function unavailableGroupDetail(previous: LiveDetail | null, failure: LiveDetail
     nativeControls: undefined,
     capabilities: undefined
   };
+}
+
+function groupReadFailure(error: string): string {
+  if (/too many (clients|database connections)|connection pool/i.test(error)) return 'WAAP is busy. Try again in a moment.';
+  if (/not ready|not linked|session closed|runtime bridge|account is stopped/i.test(error))
+    return 'Check that the selected account is running and connected to WhatsApp.';
+  if (/timed? out|timeout/i.test(error)) return 'The account took too long to return the settings.';
+  if (/stable identity|bot identity/i.test(error)) return 'WAAP could not verify the account or group members.';
+  if (/participants:/i.test(error)) return 'The account could not read the member list.';
+  if (/metadata:/i.test(error)) return 'The account could not read the group details.';
+  return 'Check the selected account or open Technical details for more information.';
 }
 
 const IDENTITY_SECTIONS = ['Group Identity', 'Community Identity'];
@@ -615,7 +626,10 @@ function EmbeddedGroupSettings(props: {
   const groupType = props.kind === 'child' && live?.metadata?.isHidden === true ? 'Hidden group' : kindLabel(props.kind);
   const title = typeof live?.metadata?.displayName === 'string' ? live.metadata.displayName : group.displayName;
   const description = recordValue(live?.metadata?.raw)?.description;
-  const retry = () => void props.loadLive();
+  const retry = () => {
+    if (!props.loading) void props.loadLive();
+  };
+  const failedReads = live?.failedReads ?? 0;
   const controlProps = {
     chatId: group.chatId, runtimeBindingId: props.runtimeBindingId, live,
     nativeControls: live?.nativeControls, catalogControls: props.nativeCatalogControls,
@@ -671,7 +685,12 @@ function EmbeddedGroupSettings(props: {
       {count ? ` · ${count}` : ''}</>}
     description={typeof description === 'string' ? description : undefined}
     loading={props.loading} refresh={retry} pages={pages}
-    feedback={live?.liveError ? <Alert type="error" showIcon message={participants ? 'WhatsApp did not answer. Showing the last verified details.' : 'WhatsApp did not answer'} action={<Button onClick={retry}>Retry</Button>} /> : null}
+    feedback={live?.liveError ? <Alert type={props.loading ? 'info' : 'error'} showIcon role="status"
+      message={props.loading ? 'Checking WhatsApp settings…'
+        : failedReads > 1 ? `Retry ${failedReads - 1} failed` : 'Could not load WhatsApp settings'}
+      description={<>{!props.loading && groupReadFailure(live.liveError)}
+        {participants && ' Showing the last verified details.'}</>}
+      action={<Button loading={props.loading} onClick={retry}>{props.loading ? 'Retrying…' : 'Retry'}</Button>} /> : null}
     technical={<Space direction="vertical" className="full-width">
       <Typography.Text copyable>{group.chatId}</Typography.Text>
       {live?.liveError ? <Typography.Text>{live.liveError}</Typography.Text> : null}

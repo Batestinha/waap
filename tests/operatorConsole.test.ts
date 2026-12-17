@@ -3834,6 +3834,20 @@ describe('operator console', () => {
     }
   });
 
+  it('shows retry progress and diagnostics for live group settings', () => {
+    const app = operatorClientSource();
+    expect(app).toContain('Could not load WhatsApp settings');
+    // Live-detail feedback lives in the WhatsApp info pane: a retry on failure, the error and warnings under Technical details.
+    expect(app).toContain('Showing the last verified details.');
+    expect(app).toContain('action={<Button loading={props.loading} onClick={retry}>');
+    expect(app).toContain('{live?.liveError ? <Typography.Text>{live.liveError}</Typography.Text> : null}');
+    expect(app).toContain('live?.liveWarnings?.map(warning =>');
+    expect(app).toContain('loading={props.loading} refresh={retry}');
+    expect(app).toContain("label: 'Refresh from WhatsApp'");
+    expect(app).toContain('{ signal: request.signal }');
+    expect(app).not.toContain('Refresh live details to load native WhatsApp controls.');
+  });
+
   it('renders expanded scope dump data in the operator-console scopes page', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
@@ -3874,16 +3888,6 @@ describe('operator console', () => {
     expect(app).toContain('memberOptionPathsForNativeControl(control)');
     expect(app).toContain('optionsByPath[path] = options');
     expect(app).toContain('optionFilterProp="label"');
-    expect(app).toContain('WhatsApp did not answer');
-    // Live-detail feedback lives in the WhatsApp info pane: a retry on failure, the error and warnings under Technical details.
-    expect(app).toContain("message={participants ? 'WhatsApp did not answer. Showing the last verified details.' : 'WhatsApp did not answer'}");
-    expect(app).toContain('action={<Button onClick={retry}>Retry</Button>}');
-    expect(app).toContain('{live?.liveError ? <Typography.Text>{live.liveError}</Typography.Text> : null}');
-    expect(app).toContain('live?.liveWarnings?.map(warning =>');
-    expect(app).toContain('loading={props.loading} refresh={retry}');
-    expect(app).toContain("label: 'Refresh from WhatsApp'");
-    expect(app).toContain('{ signal: request.signal }');
-    expect(app).not.toContain('Refresh live details to load native WhatsApp controls.');
     expect(app).toContain('Add to a Bot Profile');
     expect(modules).toContain('Groups & Communities');
     expect(modules).toContain('/api/v1/groups/:chatId/enrollment');

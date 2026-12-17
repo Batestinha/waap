@@ -163,6 +163,8 @@ async function run(browser,width,lang){
     }
   }
   let inboxReads = 0, communityReads = 0;
+  let groupReads = 0;
+  const retryResponse = Promise.withResolvers();
   let avatarReads = 0;
   const avatar = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   if (process.env.ACCOUNT_AVATAR) {
@@ -228,6 +230,16 @@ async function run(browser,width,lang){
       const example = payload.result.items[0].chat;
       const chat = { ...example, id: 'unlisted@g.us', title: 'Unlisted ' + 'x'.repeat(85) };
       payload = { result: { ...payload.result, items: [{ type: 'chat', chat }] } };
+    }
+    if (process.env.GROUP_RETRY && f === 'api/v1/groups/club%40g.us/live') {
+      assert.equal(url.searchParams.get('runtimeBindingId'), 'b1');
+      groupReads++;
+      if (groupReads === 2) return retryResponse.promise.then(() => req.respond({
+        status: 503, contentType: 'application/json', body: JSON.stringify({error:'runtime bridge unavailable'})
+      }));
+      payload = groupReads === 1 ? { liveError:'metadata: missing' } : {
+        metadata:{displayName:'Verified Riverside club'},participants:[],nativeControls:{targetKind:'group',role:{},controls:[]}
+      };
     }
     if (checkCommunity && f === communityLivePath) {
       communityReads++;
@@ -892,6 +904,32 @@ async function run(browser,width,lang){
     if (width < 760) await page.setViewport({ width, height: 800 });
     assert.deepEqual(errors, []);
     await browserContext.close();
+    return;
+  }
+  if (process.env.GROUP_RETRY) {
+    await go('/chats?chatId=club%40g.us');
+    await page.locator('button[aria-label="Settings"]').click();
+    const status = text => page.waitForFunction(t => document.body.innerText.includes(t), {timeout:5000}, text);
+    await status('Could not load WhatsApp settings');
+    await button('Permissions');
+    const retry = '[role="status"] button';
+    await page.click(retry);
+    await status('Checking WhatsApp settings');
+    assert(await page.$eval(retry, el => el.disabled && el.getAttribute('aria-busy') === 'true'));
+    await page.click(retry);
+    assert.equal(groupReads, 2);
+    retryResponse.resolve();
+    await status('Retry 1 failed');
+    await status('Check that the selected account');
+    await page.click(retry);
+    await page.waitForSelector(retry, {hidden:true, timeout:5000});
+    assert.equal(groupReads, 3);
+    assert.equal(new URL(page.url()).searchParams.get('info'), 'permissions');
+    await page.click('button[aria-label="Back to Settings"]');
+    await status('Verified Riverside club');
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    console.log('Settings retry verified at', width);
     return;
   }
   if (checkCommunity) {
