@@ -82,6 +82,7 @@ RUN set -eux; \
     pulseaudio=16.1+dfsg1-2+b1 \
     pulseaudio-utils=16.1+dfsg1-2+b1 \
     python3-gi=3.42.2-3+b1 \
+    python3-xlib=0.33-2 \
     xvfb=2:21.1.7-3+deb12u13 \
     fonts-liberation=1:1.07.4-11 \
     fonts-noto-color-emoji=2.042-0+deb12u1 \
