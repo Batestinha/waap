@@ -181,7 +181,8 @@ export async function discardAttachmentPreview(page: Page, editor: string, local
     }));
     return controls.size === 1 ? controls.values().next().value : false;
   }, {}, editor, locale.discard);
-  try { await outcome.asElement()?.click(); }
+  const control = outcome.asElement() as ElementHandle<Element> | null;
+  try { await control?.click(); }
   finally { await outcome.dispose(); }
   await waitForDismissal(page, editor);
 }
