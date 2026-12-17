@@ -2180,7 +2180,7 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/pairing-code');
     expect(app).toContain('const result = await api<WhatsAppSessionLinkState>');
     expect(app).toContain('waitForResult: false');
-    expect(app).toContain('loading={requesting || Boolean(props.pending)}');
+    expect(app).toContain('busy={requesting || Boolean(props.pending)}');
     expect(app).toContain('Pairing code request accepted. The code will appear here automatically.');
     expect(app).toContain('Pairing code received.');
     expect(app).not.toContain('pairing code requested.');
@@ -3840,7 +3840,7 @@ describe('operator console', () => {
     expect(app).toContain('Could not load WhatsApp settings');
     // Live-detail feedback lives in the WhatsApp info pane: a retry on failure, the error and warnings under Technical details.
     expect(app).toContain('Showing the last verified details.');
-    expect(app).toContain('action={<Button loading={props.loading} onClick={retry}>');
+    expect(app).toContain('action={<Button busy={props.loading} onClick={retry}>');
     expect(app).toContain('{live?.liveError ? <BodyText>{live.liveError}</BodyText> : null}');
     expect(app).toContain('live?.liveWarnings?.map(warning =>');
     expect(app).toContain('loading={props.loading} refresh={retry}');

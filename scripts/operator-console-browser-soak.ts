@@ -325,7 +325,7 @@ const FRONTEND_BUILD_RESPONSE_HEADER = 'x-operator-console-served-frontend-build
 const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
 const FRONTEND_UPDATE_NOTICE_MESSAGE = 'Operator console update available';
 
-const VIEWPORTS: Record<string, ViewportProfile> = {
+const VIEWPORTS: Record<string, ViewportProfile> & { desktop: ViewportProfile } = {
   desktop: { name: 'desktop', width: 1440, height: 1000, isMobile: false, hasTouch: false },
   mobile: { name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true }
 };
@@ -1389,7 +1389,8 @@ async function exerciseUploads(
     if (!handle) {
       continue;
     }
-    await handle.uploadFile(uploadProbe);
+    const input = await handle.toElement("input");
+    await input.uploadFile(uploadProbe);
     visit.uploadsAttached += 1;
     await settleAfterInteraction(page, config);
   }

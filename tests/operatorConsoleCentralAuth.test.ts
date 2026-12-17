@@ -967,7 +967,7 @@ function testServer(
   });
 }
 
-function authenticatedHeaders(origin: string): Record<string, string> {
+function authenticatedHeaders(origin: string) {
   return {
     host: new URL(origin).host,
     origin,

@@ -16,7 +16,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 
 function memoryDb() {
   type Row = Record<string, unknown>;
-  const tables: Record<string, Row[]> = { archiveSignInLink: [], archiveMemberSession: [], federatedSubjectLink: [] };
+  const tables: Record<'archiveSignInLink' | 'archiveMemberSession' | 'federatedSubjectLink', Row[]> = { archiveSignInLink: [], archiveMemberSession: [], federatedSubjectLink: [] };
   let id = 0;
   const flatten = (where: Row = {}): Row => Object.fromEntries(Object.entries(where).flatMap(([key, value]) =>
     key.includes('_') && value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)
@@ -29,13 +29,13 @@ function memoryDb() {
     }
     return (row[key] ?? null) === value;
   });
-  const delegate = (name: string) => ({
-    create: async ({ data }: { data: Row }) => { const row = { id: `${name}-${++id}`, revokedAt: null, usedAt: null, ...data }; tables[name]!.push(row); return row; },
-    findUnique: async ({ where }: { where: Row }) => tables[name]!.find((row) => matches(row, where)) ?? null,
-    findFirst: async ({ where }: { where: Row }) => [...tables[name]!].reverse().find((row) => matches(row, where)) ?? null,
-    update: async ({ where, data }: { where: Row; data: Row }) => Object.assign(tables[name]!.find((row) => matches(row, where))!, data),
+  const delegate = (name: keyof typeof tables) => ({
+    create: async ({ data }: { data: Row }) => { const row = { id: `${name}-${++id}`, revokedAt: null, usedAt: null, ...data }; tables[name].push(row); return row; },
+    findUnique: async ({ where }: { where: Row }) => tables[name].find((row) => matches(row, where)) ?? null,
+    findFirst: async ({ where }: { where: Row }) => [...tables[name]].reverse().find((row) => matches(row, where)) ?? null,
+    update: async ({ where, data }: { where: Row; data: Row }) => Object.assign(tables[name].find((row) => matches(row, where))!, data),
     updateMany: async ({ where, data }: { where: Row; data: Row }) => {
-      const rows = tables[name]!.filter((row) => matches(row, where)); rows.forEach((row) => Object.assign(row, data)); return { count: rows.length };
+      const rows = tables[name].filter((row) => matches(row, where)); rows.forEach((row) => Object.assign(row, data)); return { count: rows.length };
     },
     deleteMany: async () => ({ count: 0 })
   });
