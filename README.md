@@ -169,7 +169,7 @@ when it suits you.
 
 ### Statistics
 
-Open **Operations → Statistics** for the selected account. Full operators can also
+Open **Operations → History → Statistics** for the selected account. Full operators can also
 choose a crew or all accounts. Production, Fixtures and Unclassified each have
 separate counts. Mark a dedicated fixture account or configure its unique fixture
 group in the WhatsApp Web session information. Test programs that use the live
