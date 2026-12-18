@@ -16,10 +16,12 @@ it.skipIf(!databaseUrl)('isolates local and OIDC operators and updates BotSettin
     const appearance = new OperatorAppearanceService(db, { issuer: 'https://oidc.test.invalid/one' });
     const otherIssuer = new OperatorAppearanceService(db, { issuer: 'https://oidc.test.invalid/two' });
     const defaults = await appearance.get(principal, request);
-    await Promise.all([appearance.patch(principal, request, 'desktop', { theme: "light" }),
+    expect(defaults).toEqual({ phone: { theme: 'system' }, desktop: { theme: 'system', density: 'compact' } });
+    await appearance.patch(principal, request, 'desktop', { theme: 'dark' });
+    await Promise.all([
       appearance.patch(principal, request, 'desktop', { density: 'comfortable' }),
-      appearance.patch(principal, request, 'phone', { theme: 'system' })]);
-    expect(await appearance.get(principal, request)).toEqual({ phone: { theme: 'system' },
+      appearance.patch(principal, request, 'phone', { theme: 'light' })]);
+    expect(await appearance.get(principal, request)).toEqual({ phone: { theme: 'light' },
       desktop: { theme: 'light', density: 'comfortable' } });
     const oidc = { ...principal, provider: 'oidc' as const };
     await appearance.patch(oidc, request, 'phone', { theme: "light" });

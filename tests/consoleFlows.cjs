@@ -289,6 +289,10 @@ async function run(browser,width,lang){
         }else payload={started:true};
       }
     }
+    if(process.env.HIG_WORKFLOWS && key==='power' && req.method()==='PATCH'){
+      fixtures['operator-notifications']={...fixtures['operator-notifications'],notifications:[]};
+      payload={ok:true};
+    }
     if(key==='operator-notifications'&&url.searchParams.get('q'))payload={...payload,notifications:[]};
     if(req.method()!=='GET')writes.push({key,status,data:req.postData()});
     if(!payload)missing.add(f);
@@ -301,19 +305,71 @@ async function run(browser,width,lang){
     else await page.evaluate(path=>{history.pushState(null,'',path);dispatchEvent(new PopStateEvent('popstate'))},path);
     await wait(340);
   };
+  const openPageActions = async () => {
+    await page.click('[data-main-menu]');
+    await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
+  };
+  if (process.env.HIG_WORKFLOWS) {
+    page.setDefaultTimeout(5000);
+    await go(installedPluginsPath + '?view=updates');
+    await page.locator('::-p-text(Review updates)').filter(el => el.tagName === 'BUTTON').wait();
+    await page.evaluate(() => Array.from(document.querySelectorAll('button')).find(el => el.innerText.includes('Review updates')).focus());
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-ui=modal][role=dialog][aria-modal=true][data-open]', {visible:true});
+    await wait();
+    const focused = () => page.evaluate(() => document.activeElement?.textContent?.trim().slice(0,40));
+    assert.equal(await focused(), 'Cancel');
+    assert(await page.$eval('[data-ui=modal][role=dialog][aria-modal=true][data-open]', node =>
+      document.getElementById(node.getAttribute('aria-describedby'))?.textContent.includes('restart bots')));
+    for (let i=0; i<6; i++) {
+      await page.keyboard.press('Tab');
+      await page.waitForFunction(() => document.activeElement.closest('[aria-modal=true]') !== null);
+      assert(await page.evaluate(() => Boolean(document.activeElement.closest('[aria-modal=true]'))));
+    }
+    await page.keyboard.press('Escape');
+    await wait();
+    assert.match(await focused(), /^Review updates/);
+    await go('/operator-notifications');
+    if (width < 760) await openPageActions();
+    await page.click('[aria-label="Attention options"]');
+    await page.locator('::-p-text(Filters)').click();
+    const severity = '[role=combobox][aria-label=Severity]';
+    await page.waitForSelector(severity, {visible:true});
+    await wait();
+    await page.focus(severity);
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Severity");
+    await page.keyboard.press('ArrowDown');
+    await page.waitForSelector('[role=option][data-highlighted]', {visible:true});
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    await wait();
+    assert.match(await page.$eval(severity, el => el.textContent), /Critical|Warning|Information/);
+    await page.keyboard.press('Escape');
+    await wait();
+    if (await page.$('[data-ui=drawer][data-open]')) { await page.keyboard.press("Escape"); await wait(); }
+    await page.click('[aria-label="Actions for Service unavailable"]');
+    await page.locator('::-p-text(Dismiss)').filter(el => el.closest('[role=menuitem],button')).click();
+    await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Attention summary');
+    assert.deepEqual(errors, []);
+    console.log('Plugin review, notification filters and dismissal passed at ' + width);
+    await browserContext.close();
+    return;
+  }
   if (process.env.ACCOUNT_AVATAR) {
     await go('/chats?account=a0&runtimeBindingId=b0&inbox=list');
-    const trigger = '.account-menu-trigger';
-    await page.waitForSelector(trigger + ' img', { visible: true, timeout: 5000 });
-    assert.equal(await page.$eval(trigger + ' img', img => img.getAttribute('src')), avatar);
-    assert.equal(await page.$eval(trigger, elem => elem.getAttribute('aria-label')), 'Main Menu · Alex Operator');
+    const trigger = '[data-main-menu]';
+    await page.waitForSelector(trigger, { visible: true, timeout: 5000 });
+    assert.equal(await page.$eval(trigger, elem => elem.getAttribute('aria-label')), 'Main Menu');
     if (width <= 760) {
       const bounds = await page.$eval(trigger, elem => elem.getBoundingClientRect().toJSON());
-      assert(bounds.width >= 44 && bounds.right <= width, 'the avatar is a visible touch target within the phone header');
+      assert(bounds.width >= 44 && bounds.right <= width, 'the menu fits the phone header');
       await page.tap(trigger);
     } else await page.click(trigger);
+    const accountItem = '[data-ui=main-menu] [role=menuitem]:nth-child(' + (width<=760?2:1) + ')';
+    await page.locator(accountItem).setTimeout(4000).click();
     await page.waitForSelector('.account-menu-identity img', { visible: true, timeout: 5000 });
     assert.deepEqual(errors, []);
+    assert.equal(await page.$eval('.account-menu-identity img', img => img.getAttribute('src')), avatar);
     console.log('Account avatar and menu verified at ' + width);
     await browserContext.close();
     return;
@@ -518,7 +574,7 @@ async function run(browser,width,lang){
     }));
     await go('/chats?inbox=list');
     if (phone) {
-      await page.tap('.account-menu-trigger');
+      await openPageActions();
       await visible('[aria-label="Sync chats and contacts"]');
       assert.equal(await page.$eval('[aria-label="Sync chats and contacts"]',el=>el.innerText.trim()),'Sync chats and contacts');
     }
@@ -527,34 +583,37 @@ async function run(browser,width,lang){
     return;
   }
   if (process.env.ADWAITA_APPEARANCE) {
-    // Existing profiles also serve other applications. A console theme change must
-    // send only the edited preference, preserving the other profile.
+    // The theme is shared. Only the edited preference is sent.
     const device = width < 840 ? 'phone' : 'desktop';
     fixtures.session.operatorId = 'example';
     fixtures.appearance = {phone:{theme:'light'},desktop:{theme:'light',density:'comfortable'}};
     fixtures[device] = {...fixtures.appearance[device],theme:'dark'};
     await page.evaluateOnNewDocument(profiles=>{
       document.cookie='wabp-csrf=fixture; path=/';
-      localStorage.setItem('wabp-console-appearance-profiles-v1',JSON.stringify({owner:'oidc:example',profiles}));
+      localStorage.setItem('wabp-console-appearance-profiles-v2',JSON.stringify({owner:'oidc:example',profiles}));
       window.themesSeen = [];
       new MutationObserver(records => {
         for(const record of records) if(record.attributeName==='data-theme') window.themesSeen.push(record.target.dataset.theme);
       }).observe(document,{attributes:true,subtree:true,attributeFilter:['data-theme']});
     },fixtures.appearance);
     await page.goto('http://test.invalid/chats?inbox=list');
-    await page.waitForSelector('.account-menu-trigger',{visible:true});
-    await page.click('.account-menu-trigger');
-    await page.waitForSelector('.appearance-menu [aria-label="Theme"] button:not(:disabled)',{visible:true});
-    assert.equal(await page.$('.appearance-menu [aria-label="Skin"]'),null);
+    await page.waitForSelector('[data-main-menu]',{visible:true});
+    await page.keyboard.press('F10');
+    await page.locator('::-p-text(Preferences)').click();
+    await page.waitForSelector('[role="combobox"][aria-label="Theme"]:not(:disabled)',{visible:true});
+    assert.equal(await page.$('[aria-label="Skin"]'),null);
     assert.equal(await page.$eval('html',el=>el.dataset.theme),'light');
-    assert.equal(!!await page.$('.appearance-menu [aria-label="Density"]'), device==='desktop');
+    assert.equal(!!await page.$('[role="combobox"][aria-label="Desktop density"]'), device==='desktop');
     if(device==='desktop') assert.equal(await page.$eval('html',el=>el.dataset.appearanceDensity),'comfortable');
     assert.deepEqual(await page.evaluate(()=>[...new Set(window.themesSeen)]),['light']);
-    await page.click('.appearance-menu [aria-label="Theme"] button:nth-child(2)');
+    await page.click('[role="combobox"][aria-label="Theme"]');
+    await page.locator('::-p-text(Dark)').filter(el => el.closest('[role=option]')).click();
     await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
     await wait();
     assert.deepEqual(writes.filter(w=>['phone','desktop'].includes(w.key)).map(w=>[w.key,JSON.parse(w.data)]),[[device,{theme:'dark'}]]);
     assert.deepEqual(await page.evaluate(()=>[...new Set(window.themesSeen)]),['light','dark']);
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('wabp-console-appearance-profiles-v2')).profiles);
+    assert.deepEqual(stored, { phone: { theme:'dark' }, desktop: { theme:'dark',density:'comfortable' } });
     assert.equal(await page.$eval('[data-workspace-shell]',el=>el.dataset.workspaceShell),'adwaita');
     await shot('adwaita-appearance');
     await browserContext.close();
@@ -596,7 +655,7 @@ async function run(browser,width,lang){
     await shot('consistent-statistics');
 
     await go('/operator-notifications');
-    if (mobile) await page.click('.account-menu-trigger');
+    if (mobile) await openPageActions();
     const attention = 'button[aria-label="Attention options"]';
     await page.waitForSelector(attention, { visible: true });
     assert(await page.$eval(attention, element => !!element.querySelector('.lucide-ellipsis')));
@@ -606,7 +665,7 @@ async function run(browser,width,lang){
     const attentionSize = await page.$eval(attentionRead, icon => icon.getBoundingClientRect().width);
     await cancel();
     const bell = 'button[aria-label="Notifications"]';
-    if (mobile && !await page.$(bell)) await page.click('.account-menu-trigger');
+    if (mobile && !await page.$(bell)) await openPageActions();
     await page.click(bell);
     const bellRead = 'button:has(.lucide-check-check)';
     await page.waitForSelector(bellRead, { visible: true });
@@ -632,7 +691,7 @@ async function run(browser,width,lang){
     fixtures.notifications = fixtures['operator-notifications'];
     await page.goto('http://test.invalid/chats?inbox=list');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
-    if (mobile) await press('.account-menu-trigger');
+    if (mobile) await openPageActions();
     await press(bell);
     await page.waitForSelector(item,{visible:true,timeout:4000});
     assert.equal(await page.$eval(bell,el=>el.getAttribute('aria-expanded')),'true');
@@ -999,7 +1058,7 @@ async function run(browser,width,lang){
   if(!baseline){
     assert.match(reply,/Send as\s*Birch\s*Alba is not in this group/);
     const crewPicker = '.operator-context-switcher';
-    if (width <= 760) { await go('/chats?inbox=list'); await page.tap('.operator-phone-app-bar .account-menu-trigger'); await wait(); }
+    if (width <= 760) { await go('/chats?inbox=list'); await openPageActions(); await wait(); }
     await page.click(crewPicker);
     await wait();
     await page.focus('input[aria-label="Find a crew or bot"]');

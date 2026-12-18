@@ -21,3 +21,4 @@ export * from "./components/directory.js";
 export * from "./components/adwaita.js";
 export * from "./components/keyboard-shortcuts.js";
 export * from "./components/primitives.js";
+export * from "./components/main-menu.js";

@@ -16,6 +16,7 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
 }): ReactElement {
   const policy = usePageData<PluginUpdatePolicy>(props.policyPath, props.refreshKey, props.onAuthLost);
   const [pending, setPending] = useState<'policy' | 'update' | null>(null);
+  const reviewTrigger = useRef<HTMLButtonElement>(null);
   const [review, setReview] = useState<ReviewedPluginUpdate[]>();
   const [error, setError] = useState('');
   const running = policy.data?.running === true;
@@ -82,11 +83,12 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
           ...data.exemptPluginIds.filter(id => !next.includes(id)).map(pluginId => ({ pluginId, exempt: false }))
         )} />
     </div>
-    <Space wrap><Button variant="primary" busy={pending === 'update' || running} disabled={!count || pending !== null || running}
+    <Space wrap><Button ref={reviewTrigger} variant="primary" busy={pending === 'update' || running} disabled={!count || pending !== null || running}
       onClick={() => void preview()}>Review updates{count ? ` (${count})` : ''}</Button>
       <BodyText type="secondary">Manual updates include exempt plugins.</BodyText>
     </Space>
-    <ConfirmationDialog confirm={{ label: `Update all (${review?.length ?? 0})`, onPress: updateAll, busy: pending === 'update', disabled: !review?.length || running, destructive: true }} open={Boolean(review)} title="Update plugins across all accounts?"
+    <ConfirmationDialog finalFocus={reviewTrigger} cancelButton={{ disabled: pending === 'update' }} closable={!pending}
+      confirm={{ label: `Update all (${review?.length ?? 0})`, onPress: updateAll, busy: pending === 'update', disabled: !review?.length || running, destructive: true }} open={Boolean(review)} title="Update plugins across all accounts?"
       onDismiss={() => { if (!pending) { setReview(undefined); setError(''); } }}>
       <p>Updates may restart bots and interrupt delivery. This includes plugins excluded from automatic updates.</p>
       {!review?.length && <p>No compatible updates are currently available.</p>}

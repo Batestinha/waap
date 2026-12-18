@@ -5,7 +5,7 @@ import { sessionDrafts } from './sessionDrafts';
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt, setAuthProductLabel } from "../api/browser-auth";
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Application, useFeedback, Button, Result, AppearanceProvider, LoadingIndicator, type AppearanceSync } from '#ui';
+import { Application, AdwaitaBanner, Button, Result, AppearanceProvider, LoadingIndicator, type AppearanceSync } from '#ui';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection, RuntimeContextState } from '../types';
 import { ApiError, api, errorMessage, onFrontendStale } from '../api/client';
@@ -18,7 +18,7 @@ import { PageRouter } from './routes';
 import { OperatorEditActivityProvider, useOperatorEditActivity } from './editActivity';
 
 const RUNTIME_SELECTION_STORAGE_KEY = 'operator-console.selectedRuntimeBindingId';
-const FRONTEND_UPDATE_NOTIFICATION_KEY = 'operator-console.frontend-update';
+
 const FRONTEND_STALE_CHECK_INTERVAL_MS = 60000;
 
 const appearancePath = '/api/v1/operator-console/appearance';
@@ -68,7 +68,7 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
   const [runtimeContextLoading, setRuntimeContextLoading] = useState(false);
   const [selectedRuntimeBindingId, setSelectedRuntimeBindingIdState] = useState<string>(() => readSelectedRuntimeBindingId());
   const location = useLocation();
-  const { toast } = useFeedback();
+  const [updateAvailable, setUpdateAvailable] = useState(false);
   const { isActive: isOperatorEditingActive } = useOperatorEditActivity();
 
   const applyRuntimeContext = useCallback((nextContext: RuntimeContextState) => {
@@ -160,19 +160,7 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
     };
   }, [reloadBootstrap]);
 
-  useEffect(() => onFrontendStale(() => {
-    toast.post({
-      tone: "warning",
-      id: FRONTEND_UPDATE_NOTIFICATION_KEY,
-      text: 'Console update available',
-      timeoutMs: 0,
-      actions: (
-        <Button variant="primary" icon={<ActionIcon name="refresh" />} onClick={() => window.location.replace(window.location.href)}>
-          Refresh
-        </Button>
-      )
-    });
-  }), [toast]);
+  useEffect(() => onFrontendStale(() => setUpdateAvailable(true)), []);
 
   useEffect(() => {
     const handle = window.setInterval(() => {
@@ -267,6 +255,8 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
           session={session}
           runtimeContext={accountRuntimeSelection}
         >
+          {updateAvailable && <AdwaitaBanner action={<Button icon={<ActionIcon name="refresh" />}
+            onClick={() => window.location.reload()}>Refresh</Button>}>Console update available</AdwaitaBanner>}
           <WhatsAppWebOverlayProvider runtimeContext={accountRuntimeSelection} pages={pages}>
             <Routes>
               <Route path="/" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />

@@ -383,7 +383,7 @@ export function OperatorLayout(props: {
     <div className="operator-frame">
     <WorkspaceShell className={`operator-shell${density ? ` operator-density-${density}` : ''}${sidebarHidden && !isMobile ? ' sidebar-hidden' : ''}`} mobile={isMobile} detail={!isMobile && isDetail} adwaita={{
         sidebar: <div id="operator-sidebar">
-          <AdwaitaHeaderBar title={
+          <AdwaitaHeaderBar end={!isMobile && !sidebarHidden && accountMenu} title={
             <div className="operator-sidebar-brand">
               <WaapMark size={24} />
               <div>
@@ -409,7 +409,7 @@ export function OperatorLayout(props: {
             <div className="operator-chrome-actions" ref={setChromeSlot} />
             <div className="operator-header-tools" ref={setToolsSlot} />
             {!machineRead && <NotificationBell pages={props.pages} isMobile={isMobile} />}
-            {accountMenu}
+            {sidebarHidden && accountMenu}
           </>} />,
         bottom: sectionBar,
       }}

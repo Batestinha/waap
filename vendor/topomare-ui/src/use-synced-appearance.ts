@@ -55,10 +55,15 @@ export function useSyncedAppearance(app: string, { owner, load, patch }: Appeara
     const request = { owner, abort: new AbortController(), version: 0, reading: false, writing: false };
     active.current = request;
     const loadCurrent = () => { void refresh(); };
+    const visible = () => { if (!document.hidden) loadCurrent(); };
+    const timer = window.setInterval(visible, 60_000);
+    document.addEventListener("visibilitychange", visible);
     loadCurrent();
     window.addEventListener("focus", loadCurrent);
     window.addEventListener("pageshow", loadCurrent);
     return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visible);
       active.current = null;
       request.abort.abort();
       window.removeEventListener("focus", loadCurrent);
@@ -73,18 +78,24 @@ export function useSyncedAppearance(app: string, { owner, load, patch }: Appeara
     // Capture the device at the action, so a resize during the save cannot redirect a write.
     const profile = device;
     const { density, ...appearance } = fields;
-    const changes = profile === "desktop" && density ? { ...appearance, density } : appearance;
-    if (!Object.keys(changes).length) return;
+    const changes: AppearancePatch = profile === "desktop" && density ? { ...appearance, density } : appearance;
+    if ((!changes.theme || changes.theme === before.profiles.desktop.theme) &&
+        (!changes.density || changes.density === before.profiles.desktop.density)) return;
     request.writing = true;
     ++request.version;
-    const optimistic = { ...before.profiles, [profile]: { ...before.profiles[profile], ...changes } };
+    const optimistic = {
+      phone: { ...before.profiles.phone, ...appearance },
+      desktop: { ...before.profiles.desktop, ...changes },
+    };
     show({ ...before, profiles: optimistic, saving: true, error: false });
     void (async () => {
       try {
         const saved = await patch(profile, changes, request.abort.signal);
-        const profiles = parseAppearanceProfiles({ ...before.profiles, [profile]: saved });
+        const profiles = parseAppearanceProfiles({ ...optimistic, [profile]: saved });
         if (!profiles) throw new Error("Invalid appearance profile.");
         if (active.current !== request) return;
+        const theme = profiles[profile].theme;
+        profiles.desktop.theme = profiles.phone.theme = theme;
         writeAppearanceCache(app, request.owner, profiles);
         show({ ...before, profiles, error: false });
       } catch {

@@ -668,7 +668,7 @@ select {
 }
 .whatsapp-web-floating.moving .whatsapp-web-floating-titlebar { cursor: grabbing; }
 .whatsapp-web-floating.minimized .whatsapp-web-floating-titlebar { border-bottom: 0; }
-.whatsapp-web-floating-app { flex: 0 0 26px; width: 26px; height: 26px; border-radius: var(--console-r-7); color: var(--wa-accent-foreground); background: var(--wa-accent); }
+.whatsapp-web-floating-app { flex: 0 0 26px; width: 26px; height: 26px; border-radius: var(--console-r-7); color: var(--ui-accent-fg); background: var(--adw-accent-fill); }
 .whatsapp-web-floating-heading { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.2; }
 .whatsapp-web-floating-heading strong { color: var(--console-text); font-size: 13.5px; font-weight: 650; }
 .whatsapp-web-floating-subtitle { display: flex; align-items: center; gap: 6px; min-width: 0; overflow:hidden; color: var(--console-text-soft); font-size: 12px; white-space: nowrap; }
@@ -3900,9 +3900,9 @@ button.m-row-main { cursor:pointer; }
 .conversation-settings[hidden] { display:none; }
 .people-filter-fields { width:100%; min-width:0; }
 .people-filter-fields label { display:grid; grid-template-columns:minmax(0, 1fr); gap:3px; font-size:13px; min-width:0; }
-.plugin-open-link { display:inline-flex; align-items:center; justify-content:center; padding:5px 16px; background:var(--wa-primary); color:var(--console-on-accent); border-radius:var(--console-r-9); font-weight:600; }
+.plugin-open-link { display:inline-flex; align-items:center; justify-content:center; padding:5px 16px; background:var(--adw-accent-fill); color:var(--console-on-accent); border-radius:var(--console-r-9); font-weight:600; }
 .plugin-open-link:hover { color:var(--console-on-accent-soft); background:var(--console-accent-soft); }
-.operator-shell :where(button, a, [tabindex]):focus-visible, .context-picker-panel button:focus-visible { outline:2px solid var(--wa-ring); outline-offset:2px; }
+.operator-shell :where(button, a, [tabindex]):focus-visible, .context-picker-panel button:focus-visible { outline:2px solid var(--adw-accent); outline-offset:2px; }
 @media (max-width:760px) {
   .crew-bar.is-crew .crew-bar-member.is-active .crew-bar-member-role { display:block; font-size:11px; }
   .crew-bar.is-crew .crew-bar-crew { display:none; }

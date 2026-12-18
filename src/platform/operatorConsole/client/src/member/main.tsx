@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Alert, Button, Application, AppearanceProvider, Result, ComboBox, LoadingIndicator } from '#ui';
+import { Alert, Button, Application, MainMenu, useAppearance, AppearanceProvider, Result, ComboBox, LoadingIndicator } from '#ui';
 import { LogIn, LogOut, Link2 } from 'lucide-react';
 import { ArchiveBrowser, type ArchiveAdapter } from '@topomare/archive-ui';
 import './ui.css';
@@ -77,6 +77,7 @@ function App(): ReactElement {
   const [error, setError] = useState('');
   const [search, setSearch] = useState(window.location.search);
   const text = copy[language];
+  const { resolvedTheme } = useAppearance();
   const params = new URLSearchParams(search);
   const reason = params.get('signin');
 
@@ -137,20 +138,17 @@ function App(): ReactElement {
     </main>;
   }
   return <div className="member-app">
-    <header className="member-header">
-      <h1>{text.title}</h1>
-      <div className="member-header-actions">
-        {languagePicker}
-        {session.oidc && !session.oidc.connected ? <Button icon={<Link2 size={16} />} href="/auth/oidc/start?mode=connect">
-          {text.connect(session.oidc.label)}</Button> : null}
-        <Button icon={<LogOut size={16} />} onClick={() => void signOut()}>{text.signOut}</Button>
-      </div>
-    </header>
     {params.get('connected') === '1' ? <Alert tone="success" withIcon dismissible title={text.connected} className="member-notice" /> : null}
-    <ArchiveBrowser adapter={adapter} language={language} colorMode="dark" locationSearch={search} onNavigate={onNavigate} />
+    <ArchiveBrowser adapter={adapter} language={language} colorMode={resolvedTheme}
+      mainMenu={<MainMenu app={text.title} description={text.signInHelp} language={language} languagePicker={languagePicker}
+        account={<div className="member-header-actions">
+          {session.oidc && !session.oidc.connected ? <Button icon={<Link2 size={16} />} href="/auth/oidc/start?mode=connect">
+            {text.connect(session.oidc.label)}</Button> : null}
+          <Button icon={<LogOut size={16} />} onClick={() => void signOut()}>{text.signOut}</Button>
+        </div>} />} locationSearch={search} onNavigate={onNavigate} />
   </div>;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-  <AppearanceProvider app="member-archive"><Application><App /></Application></AppearanceProvider>
+  <AppearanceProvider app="member-archive-v2" fallback={{ theme: "system" }}><Application><App /></Application></AppearanceProvider>
 </StrictMode>);

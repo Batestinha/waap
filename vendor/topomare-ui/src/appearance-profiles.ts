@@ -10,7 +10,7 @@ export const THEMES: readonly ThemeChoice[] = ["dark", "light", "system"];
 const DENSITIES: readonly DesktopDensity[] = ["comfortable", "compact"];
 export const APPEARANCE_DESKTOP_QUERY = "(min-width: 840px)";
 export const defaultAppearanceProfiles: AppearanceProfiles = {
-  phone: { theme: "dark" }, desktop: { theme: "dark", density: "compact" },
+  phone: { theme: "system" }, desktop: { theme: "system", density: "compact" },
 };
 
 export function resolvedTheme(choice: ThemeChoice): "dark" | "light" {
@@ -40,7 +40,7 @@ export function parseAppearanceProfiles(value: unknown): AppearanceProfiles | un
   return phone && desktop && DENSITIES.includes(density) ? { phone, desktop: { ...desktop, density } } : undefined;
 }
 
-const cacheKey = (app: string) => `${app}-appearance-profiles-v1`;
+const cacheKey = (app: string) => `${app}-appearance-profiles-v2`;
 const signedOutPath = /^\/(?:login|signed-out)(?:\/|$)/u;
 const sessionCookie = /(?:^|;\s*)(?:__Host-topomare-csrf|topomare_csrf|__Host-wabp-csrf|wabp-csrf)=/u;
 
@@ -74,7 +74,7 @@ export function appearanceProfilesBootScript(app: string): string {
         if (typeof cache?.owner === "string") profile = cache.profiles?.[device];
       }
     } catch { /* Optional display cache. */ }
-    const theme = ${JSON.stringify(THEMES)}.includes(profile?.theme) ? profile.theme : "dark";
+    const theme = ${JSON.stringify(THEMES)}.includes(profile?.theme) ? profile.theme : "system";
     root.dataset.theme = theme === "system" ? (match("(prefers-color-scheme: light)") ? "light" : "dark") : theme;
     root.style.colorScheme = root.dataset.theme;
     if (device === "desktop") root.dataset.appearanceDensity = ${JSON.stringify(DENSITIES)}.includes(profile?.density) ? profile.density : "compact";

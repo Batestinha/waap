@@ -71,7 +71,7 @@ export function installRovingFocus(document: Document): () => void {
   };
   const keydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     const item = event.target as HTMLElement;
     if (!item?.closest || (item.hasAttribute('aria-haspopup') && item.getAttribute('aria-expanded') === 'true') || item.isContentEditable) return;
     const group = groupOf(item);
@@ -80,8 +80,11 @@ export function installRovingFocus(document: Document): () => void {
     if (!group || !entries || index < 0) return;
     // Arrow keys belong to native editors when editing. The row’s focusable label is their entry point.
     if (item.matches('input:not([type="checkbox"]), textarea, select')) return;
+    const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+    if (horizontal && !group.matches('[aria-orientation="horizontal"], [data-ui="workspace-mobile-bar"], [data-ui="workspace-tabs"], [data-variant="bottom"], [data-variant="inline"]')) return;
+    const forward = horizontal ? (event.key === 'ArrowRight') !== (getComputedStyle(group).direction === 'rtl') : event.key === 'ArrowDown';
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1
-      : Math.max(0, Math.min(entries.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+      : Math.max(0, Math.min(entries.length - 1, index + (forward ? 1 : -1)));
     event.preventDefault();
     activate(group, entries[next]!);
     entries[next]!.focus();

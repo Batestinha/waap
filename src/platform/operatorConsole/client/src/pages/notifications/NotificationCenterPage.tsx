@@ -2,7 +2,7 @@ import { useFeedback, Alert, Button, DirectoryItem, DrawerPanel, ActionMenu, Dia
 import { ActionIcon } from '../../components/ActionIcon';
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AlertTriangle, BellOff, Archive, Database, KeyRound, Puzzle, RotateCw, Server, Smartphone } from "lucide-react";
 import { Check, Settings } from "#ui/icons";
@@ -111,10 +111,16 @@ function NotificationCenterContent(props: {
   const [params, setParams] = useSearchParams();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const changed = (dismissed: boolean) => {
+    setAnnouncement(dismissed ? 'Notification dismissed' : 'Notification restored');
+    summaryRef.current?.focus();
+  };
   const requested = params.get('notification');
   const quiet = props.data.notifications.filter(item => item.dismissedAt || item.resolvedAt || item.archivedAt || item.severity === 'info');
   const todo = props.data.notifications.filter(item => !quiet.includes(item));
-  const showTask = (item: OperatorConsoleNotification) => <NotificationTask key={item.id} notification={item}
+  const showTask = (item: OperatorConsoleNotification) => <NotificationTask key={item.id} notification={item} changed={changed}
     expanded={requested === item.id} onToggle={() => select(requested === item.id ? null : item.id)} reload={props.reload} />;
   const select = (id: string | null) => {
     const next = new URLSearchParams(params);
@@ -170,12 +176,15 @@ function NotificationCenterContent(props: {
           <ComboBox clearable value={props.domain} onChange={props.setDomain} options={DOMAIN_OPTIONS} placeholder="Any area" aria-label="Area" />
         </Space>
       </DialogPanel>}
-      <Space wrap aria-label="Attention summary">
+      <div tabIndex={-1} ref={summaryRef} role="group" aria-label="Attention summary">
+      <span role="status" className="sr-only">{announcement}</span>
+      <Space wrap>
         <StatusLabel tone={summary.critical ? 'critical' : props.fresh ? 'ok' : 'neutral'}>{!summary.critical && !props.fresh ? 'Checking critical alerts' : summary.critical ? `${summary.critical} critical` : 'Nothing critical'}</StatusLabel>
         <StatusLabel tone={summary.warning ? 'warning' : 'neutral'}>{summary.warning} {summary.warning === 1 ? 'warning' : 'warnings'}</StatusLabel>
         <StatusLabel tone={summary.unread ? 'info' : 'neutral'}>{summary.unread} unread</StatusLabel>
         <BodyText type="secondary">Updated {formatWhen(props.data.generatedAt)}</BodyText>
       </Space>
+      </div>
       <>
         {todo.length > 0 && <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section>}
         {!props.data.notifications.length && <EmptyState compact icon={<BellOff size={22} />} title={title} description={emptyDescription}
@@ -211,6 +220,7 @@ function stateLabel(notification: OperatorConsoleNotification): string {
 }
 
 function NotificationTask(props: {
+  changed: (dismissed: boolean) => void;
   notification: OperatorConsoleNotification; expanded: boolean; onToggle: () => void; reload: () => void;
 }): ReactElement {
   const { toast } = useFeedback();
@@ -224,6 +234,7 @@ function NotificationTask(props: {
     setBusy(true);
     try {
       await api(`/api/v1/operator-console/notifications/${encodeURIComponent(item.id)}`, { method: 'PATCH', bodyJson: body });
+      if (typeof body.dismissed === 'boolean') props.changed(body.dismissed);
       notificationsChanged();
       props.reload();
     } catch (error) {

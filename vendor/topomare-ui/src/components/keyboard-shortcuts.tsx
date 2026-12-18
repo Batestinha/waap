@@ -9,12 +9,12 @@ export function showKeyboardShortcuts() {
 
 const copy = {
   en: { title: 'Keyboard shortcuts', rows: [
-    ['Tab / Shift+Tab', 'Move between controls'], ['↑ / ↓', 'Move between list items'], ['Home / End', 'First or last list item'],
+    ['F10', 'Main Menu'], ['Tab / Shift+Tab', 'Move between controls'], ['↑ / ↓', 'Move between list items'], ['Home / End', 'First or last list item'],
     ['Enter', 'Open the focused item'], ['Escape', 'Close the current view or menu'], ['Shift+F10', 'Open item actions'],
     ['/ or Ctrl+K', 'Focus search'], ['Ctrl+Enter', 'Send the message'], ['?', 'Show keyboard shortcuts'],
   ], done: 'Done' },
   pt: { title: 'Atalhos de teclado', rows: [
-    ['Tab / Shift+Tab', 'Mover entre controlos'], ['↑ / ↓', 'Mover entre itens da lista'], ['Home / End', 'Primeiro ou último item'],
+    ['F10', 'Menu principal'], ['Tab / Shift+Tab', 'Mover entre controlos'], ['↑ / ↓', 'Mover entre itens da lista'], ['Home / End', 'Primeiro ou último item'],
     ['Enter', 'Abrir o item focado'], ['Escape', 'Fechar a vista ou o menu atual'], ['Shift+F10', 'Abrir as ações do item'],
     ['/ ou Ctrl+K', 'Focar a pesquisa'], ['Ctrl+Enter', 'Enviar a mensagem'], ['?', 'Mostrar atalhos de teclado'],
   ], done: 'Concluir' },
@@ -33,7 +33,14 @@ export function KeyboardShortcuts({ language = 'en', canSend = false, onDismiss 
       if (event.defaultPrevented || event.isComposing || event.altKey || event.repeat) return;
       const target = event.target instanceof Element ? event.target : null;
       const editing = Boolean(target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="combobox"]'));
-      if (target?.closest('[role="menu"], [role="listbox"], [role="dialog"], [aria-modal="true"]') || open) return;
+      if (!['F10', 'Escape', '?', '/'].includes(event.key) &&
+          !((event.ctrlKey || event.metaKey) && ['k', 'f'].includes(event.key.toLowerCase()))) return;
+      if (firstVisible('[aria-modal="true"], [role="menu"], [role="listbox"]') || target?.closest('[role="menu"], [role="listbox"], [role="dialog"], [aria-modal="true"]') || open) return;
+      if (event.key === 'F10' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        const menu = firstVisible<HTMLButtonElement>('[data-main-menu]');
+        if (menu) { event.preventDefault(); menu.focus(); menu.click(); }
+        return;
+      }
       if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey) {
         if (onDismiss?.()) event.preventDefault();
         else {
@@ -47,7 +54,8 @@ export function KeyboardShortcuts({ language = 'en', canSend = false, onDismiss 
         setOpen(true);
         return;
       }
-      if (!((event.key === '/' && !editing && !event.ctrlKey && !event.metaKey) || (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k')) return;
+      if (!((event.key === '/' && !editing && !event.ctrlKey && !event.metaKey) || (event.ctrlKey || event.metaKey) && !event.shiftKey &&
+        (event.key.toLowerCase() === 'k' || (event.key.toLowerCase() === 'f' && matchMedia('(display-mode: standalone)').matches)))) return;
       const search = firstVisible<HTMLInputElement>('[data-ui="directory-search"] input, [data-keyboard-search] input, input[type="search"]');
       if (search) { event.preventDefault(); search.focus(); search.select(); return; }
       const trigger = firstVisible<HTMLButtonElement>('[data-ui="directory-search-trigger"], [data-keyboard-search-trigger]');

@@ -47,18 +47,21 @@ export interface DialogPanelProps {
   zIndex?: number | undefined;
   bodyStyle?: React.CSSProperties | undefined;
   alertDialog?: boolean | undefined;
+  descriptionId?: string | undefined;
+  initialFocus?: React.ComponentProps<typeof Dialog.Popup>["initialFocus"];
+  finalFocus?: React.ComponentProps<typeof Dialog.Popup>["finalFocus"];
   children?: React.ReactNode;
 }
 
 export function DialogPanel({
   open = false, title, onDismiss, actions, width = 520, closable = true, dismissOnOutsidePress = true,
-  unmountOnClose, onClosed, className, rootClassName, zIndex, bodyStyle, alertDialog, children,
+  unmountOnClose, onClosed, className, rootClassName, zIndex, bodyStyle, alertDialog, initialFocus, finalFocus, descriptionId, children,
 }: DialogPanelProps) {
   const container = usePortalContainer();
   const base = usePopupZ();
   const layer = zIndex ?? base;
   return (
-    <Dialog.Root
+    <Dialog.Root modal
       open={open}
       onOpenChange={(next, details) => {
         if (next) return;
@@ -70,6 +73,10 @@ export function DialogPanel({
       <Dialog.Portal keepMounted={!unmountOnClose} container={container}>
         <Dialog.Backdrop className={cn("ui-backdrop", rootClassName)} style={{ zIndex: layer }} />
         <Dialog.Popup
+          aria-modal="true"
+          {...(initialFocus ? { initialFocus } : {})}
+          {...(finalFocus ? { finalFocus } : {})}
+          {...(descriptionId ? { "aria-describedby": descriptionId } : {})}
           data-ui="modal"
           data-adwaita-alert-dialog={alertDialog || undefined}
           {...(alertDialog ? { role: "alertdialog" } : {})}
@@ -120,7 +127,11 @@ function ConfirmationButtons({ confirm, cancelLabel = "Cancel", cancelButton, on
 export interface ConfirmationDialogProps extends Omit<DialogPanelProps, "actions">, ConfirmationButtonsProps {}
 
 export function ConfirmationDialog({ confirm, cancelLabel, cancelButton, singleAction, onDismiss, ...panel }: ConfirmationDialogProps) {
-  return <DialogPanel {...panel} onDismiss={onDismiss}
+  const descriptionId = React.useId();
+  const body = React.useRef<HTMLDivElement>(null);
+  return <DialogPanel {...panel} onDismiss={onDismiss} descriptionId={panel.descriptionId ?? descriptionId}
+    children={<div ref={body} id={descriptionId}>{panel.children}</div>}
+    initialFocus={panel.initialFocus ?? (() => body.current?.closest('[data-ui="modal"]')?.querySelector<HTMLElement>('[data-ui="modal-footer"] button:enabled') ?? true)}
     actions={<ConfirmationButtons confirm={confirm} cancelLabel={cancelLabel} cancelButton={cancelButton}
       onDismiss={onDismiss} singleAction={singleAction} />} />;
 }
@@ -354,7 +365,7 @@ export function DrawerPanel({ open = false, onDismiss, title, headerActions, act
       <BaseDrawer.Portal keepMounted={keepMounted} container={container}>
         {modal ? <BaseDrawer.Backdrop className={cn("ui-backdrop", rootClassName)} style={{ zIndex: layer }} /> : null}
         <BaseDrawer.Viewport className="fixed inset-0 pointer-events-none" style={{ zIndex: layer + 1 }}>
-          <BaseDrawer.Popup
+          <BaseDrawer.Popup aria-modal={modal || undefined}
             id={id}
             data-ui="drawer"
             data-placement={side}

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { Select } from "@base-ui/react/select";
 import { Combobox } from "@base-ui/react/combobox";
 import { Check, ChevronDown, X } from "../icons.js";
 import { cn } from "../lib/cn.js";
@@ -140,6 +141,53 @@ export function ComboBox<V = any, O extends object = ComboBoxOption>(props: Comb
     </Combobox.List>
   );
 
+  // Fixed choices use one select trigger. The editable combobox keeps its input and result list.
+  if (!canSearch) {
+    const chosen = selectedValues[0];
+    return <Select.Root value={chosen ?? null} disabled={disabled} onOpenChange={onOpenChange}
+      onValueChange={next => emit(next == null ? [] : [next])}>
+      <div ref={fieldRef} data-ui="select" title={title} style={style} data-size={fieldSize}
+        data-disabled={disabled || undefined} data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined}
+        className={cn("ui-field relative cursor-pointer gap-1", variant === "borderless" && "border-transparent", className)}>
+        <Select.Trigger id={id} autoFocus={autoFocus} aria-label={control["aria-label"]} aria-labelledby={control["aria-labelledby"]}
+          aria-invalid={control["aria-invalid"]} onFocus={onFocus} onBlur={onBlur}
+          className="flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent py-1 text-start text-inherit outline-none">
+          {prefix}
+          <span className="min-w-0 flex-1 truncate">
+            {selectedValues.length
+              ? renderSelection ? renderSelection({ value: chosen, label: labelFor(chosen) }) : labelFor(chosen)
+              : <span data-ui="select-placeholder" className="text-muted">{placeholder}</span>}
+          </span>
+          {suffixIcon ?? <ChevronDown size={16} aria-hidden />}
+        </Select.Trigger>
+        {clearable && selectedValues.length && !disabled ? <button type="button" aria-label="Clear"
+          className="inline-flex size-7 shrink-0 items-center justify-center" onClick={() => {
+            fieldRef.current?.querySelector("button")?.focus();
+            emit([]);
+          }}><X size={16} aria-hidden /></button> : null}
+      </div>
+      <Select.Portal container={container}>
+        <Select.Positioner alignItemWithTrigger={false} anchor={fieldRef} sideOffset={4} align="start" style={{ zIndex: popupZ }}>
+          <Select.Popup data-ui="select-menu" className="ui-menu outline-none"
+            style={{ minWidth: "var(--anchor-width)", ...(typeof menuWidth === "number" ? { width: menuWidth } : {}) }}>
+            {(() => {
+              const choices = <Select.List>
+                {!listItems.length && <div className="px-3 py-2">{loading ? "Loading…" : emptyMessage ?? "No matches"}</div>}
+                {listItems.map((option, index) => <Select.Item key={String(option.value)} value={option.value}
+                  disabled={option.disabled} title={option.title} data-ui="select-option" className="ui-menu-item">
+                  <Select.ItemText className="min-w-0 flex-1 truncate">{renderOption
+                    ? renderOption({ data: option, value: option.value, label: option.label }, { index })
+                    : option.label ?? String(option.value)}</Select.ItemText>
+                  <Select.ItemIndicator><Check size={16} aria-hidden /></Select.ItemIndicator>
+                </Select.Item>)}
+              </Select.List>;
+              return renderMenu ? renderMenu(choices) : choices;
+            })()}
+          </Select.Popup>
+        </Select.Positioner>
+      </Select.Portal>
+    </Select.Root>;
+  }
   return (
     <Combobox.Root
       items={listItems.map((o) => o.value)}
@@ -195,8 +243,6 @@ export function ComboBox<V = any, O extends object = ComboBoxOption>(props: Comb
         {multiple && typeof visibleSelectionLimit === "number" && selectedValues.length > visibleSelectionLimit ? (
           <span className="inline-flex h-6 items-center rounded-sm bg-popover-bg px-2 text-caption">+{selectedValues.length - visibleSelectionLimit}</span>
         ) : null}
-        {canSearch ? (
-
           <span className="relative flex min-w-16 flex-1">
             {!multiple && selectedValues.length && !shownQuery ? (
               <span data-ui="select-selection" aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center truncate py-1">
@@ -215,21 +261,6 @@ export function ComboBox<V = any, O extends object = ComboBoxOption>(props: Comb
               onBlur={onBlur as React.FocusEventHandler<HTMLInputElement>}
             />
           </span>
-        ) : (
-          <Combobox.Trigger
-            autoFocus={autoFocus}
-            id={id}
-            aria-label={control["aria-label"]}
-            aria-labelledby={control["aria-labelledby"]}
-            className="min-w-0 flex-1 truncate border-0 bg-transparent py-1 text-start text-inherit outline-none"
-            onFocus={onFocus as React.FocusEventHandler<HTMLButtonElement>}
-            onBlur={onBlur as React.FocusEventHandler<HTMLButtonElement>}
-          >
-            {selectedValues.length
-              ? renderSelection ? renderSelection({ value: selectedValues[0], label: labelFor(selectedValues[0]) }) : labelFor(selectedValues[0])
-              : <span data-ui="select-placeholder" className="text-muted">{placeholder}</span>}
-          </Combobox.Trigger>
-        )}
         </div>
         {clearable && selectedValues.length && !disabled ? (
           <button type="button" aria-label="Clear" className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-dim-fg hover:bg-hover [&_svg]:size-4"

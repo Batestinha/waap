@@ -1,34 +1,34 @@
-/* Console colour aliases from the WhatsApp roles shared with Chat Archive. */
+/* Console colour aliases from the Adwaita roles shared with Chat Archive. */
 :root {
-  --console-ink: var(--wa-foreground);
-  --console-bg: var(--wa-background);
-  --console-surface: var(--wa-card);
+  --console-ink: var(--adw-text);
+  --console-bg: var(--adw-window);
+  --console-surface: var(--adw-view);
   --console-surface-2: var(--ui-card-bg);
   --console-surface-3: var(--ui-view-bg);
   --console-raised: var(--ui-hover-bg);
-  --console-header: var(--wa-sidebar);
-  --console-hover: var(--wa-hover);
-  --console-selected: var(--wa-secondary);
-  --console-accent: var(--wa-primary-text);
-  --console-highlight: var(--wa-primary);
-  --console-on-highlight: var(--wa-primary-foreground);
-  --console-on-accent: var(--wa-primary-foreground);
-  --console-accent-soft: var(--wa-secondary);
-  --console-on-accent-soft: var(--wa-primary-text);
-  --console-border: var(--wa-frame);
-  --console-border-strong: var(--wa-frame);
-  --console-border-raised: var(--wa-frame);
-  --console-divider: var(--wa-border);
-  --console-text: var(--wa-foreground);
-  --console-text-soft: var(--wa-muted-text);
-  --console-text-muted: var(--wa-muted-text);
-  --console-text-faint: var(--wa-muted-text);
-  --console-ok: var(--wa-success-text);
-  --console-warning: var(--wa-warning-text);
-  --console-critical: var(--wa-error-text);
-  --console-info: var(--wa-info-text);
-  --console-branch-2: var(--wa-info-text);
-  --console-branch-3: var(--wa-warning-text);
+  --console-header: var(--adw-sidebar);
+  --console-hover: var(--adw-hover);
+  --console-selected: var(--ui-accent-tint);
+  --console-accent: var(--adw-accent-text);
+  --console-highlight: var(--adw-accent-fill);
+  --console-on-highlight: var(--ui-accent-fg);
+  --console-on-accent: var(--ui-accent-fg);
+  --console-accent-soft: var(--ui-accent-tint);
+  --console-on-accent-soft: var(--adw-accent-text);
+  --console-border: var(--ui-frame);
+  --console-border-strong: var(--ui-frame);
+  --console-border-raised: var(--ui-frame);
+  --console-divider: var(--adw-divider);
+  --console-text: var(--adw-text);
+  --console-text-soft: var(--adw-dim);
+  --console-text-muted: var(--adw-dim);
+  --console-text-faint: var(--adw-dim);
+  --console-ok: var(--adw-success-text);
+  --console-warning: var(--adw-warning-text);
+  --console-critical: var(--adw-error-text);
+  --console-info: var(--adw-accent-text);
+  --console-branch-2: var(--adw-accent-text);
+  --console-branch-3: var(--adw-warning-text);
 }
 
 :root[data-theme] body { color: var(--console-text); }
@@ -57,7 +57,7 @@
   --chat-list-selected: var(--console-selected); --chat-list-surface: var(--console-surface); --chat-list-muted: var(--console-text-muted);
   --chat-list-soft: var(--console-text-soft); --chat-list-text: var(--console-text); --chat-list-raised: var(--console-surface-2);
   /* Count badges: a neutral pill that keeps the row text readable on it. */
-  --chat-list-muted-strong: var(--wa-muted);
+  --chat-list-muted-strong: var(--adw-sidebar);
   --chat-list-test: var(--console-accent); --chat-list-test-border: var(--console-accent);
   --chat-list-plugin: var(--console-text-soft); --chat-list-plugin-border: var(--console-border);
 }

@@ -22,6 +22,6 @@ export const SheetDescription = Dialog.Description;
 export function SheetContent({ className, ...props }: ComponentProps<typeof Dialog.Popup>) {
   return <Dialog.Portal>
     <Dialog.Backdrop className="ui-backdrop fixed inset-0 z-[1000]" />
-    <Dialog.Popup {...props} className={typeof className === 'string' ? 'adw-sheet ' + className : 'adw-sheet'} />
+    <Dialog.Popup aria-modal="true" {...props} className={typeof className === 'string' ? 'adw-sheet ' + className : 'adw-sheet'} />
   </Dialog.Portal>;
 }

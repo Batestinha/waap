@@ -1,11 +1,10 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { Avatar, Button, DrawerPanel, Popover, showKeyboardShortcuts } from '#ui';
-import { Keyboard, KeyRound, LogOut } from "lucide-react";
+import { Avatar, DrawerPanel, MainMenu } from '#ui';
+import { KeyRound, LogOut } from "lucide-react";
 import { Home } from "#ui/icons";
 import { authCopy, observedFetch } from '../api/browser-auth';
 import type { OperatorConsoleSession } from '../types';
-import { AppearanceSettings } from './AppearanceMenu';
 
 function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -40,37 +39,23 @@ export function AccountMenu(props: {
   const avatar = <Avatar key={account?.avatarDataUrl ?? name} size={30} alt="" src={account?.avatarDataUrl}>{initials(name)}</Avatar>;
   const local = props.session?.provider === 'local';
   const oidc = props.session?.provider === 'oidc';
-  const content = <div className="account-menu" role="menu" aria-label="Account and appearance">
+  const content = <div className="account-menu">
     <div className="account-menu-identity">
       {avatar}
       <span className="account-menu-name">{name}</span>
     </div>
-    {props.mobileMenu?.content}
-    <div className="account-menu-section" aria-label="Appearance"><div className="account-menu-heading">Appearance</div><AppearanceSettings />
-    </div>
     <div className="account-menu-items">
-      <button type="button" role="menuitem" className="account-menu-item" aria-keyshortcuts="?"
-        onClick={() => { setOpen(false); showKeyboardShortcuts(); }}>
-        <Keyboard size={18} aria-hidden="true" /><span>Keyboard shortcuts</span><kbd>?</kbd>
-      </button>
-      {local ? <button type="button" role="menuitem" className="account-menu-item" onClick={() => { setOpen(false); props.onChangePassword(); }}>
+      {local ? <button type="button" className="account-menu-item" onClick={() => { setOpen(false); props.onChangePassword(); }}>
         <KeyRound size={18} aria-hidden="true" /><span>Change password</span></button> : null}
-      {!local && !oidc ? <a role="menuitem" className="account-menu-item" href="/api/v1/auth/hub"><Home size={18} aria-hidden="true" /><span>{authCopy().hub}</span></a> : null}
-      <button type="button" role="menuitem" className="account-menu-item" onClick={props.logout}><LogOut size={18} aria-hidden="true" /><span>{authCopy().logout}</span></button>
+      {!local && !oidc ? <a className="account-menu-item" href="/api/v1/auth/hub"><Home size={18} aria-hidden="true" /><span>{authCopy().hub}</span></a> : null}
+      <button type="button" className="account-menu-item" onClick={props.logout}><LogOut size={18} aria-hidden="true" /><span>{authCopy().logout}</span></button>
     </div>
   </div>;
-  const menuName = 'Main Menu';
-  if (props.mobileMenu) return <>
-    <Button variant="text" className="account-menu-trigger" title={menuName}
-      aria-label={`${menuName} · ${name}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      {avatar}
-    </Button>
-    <DrawerPanel open={open} onDismiss={() => setOpen(false)} side="bottom" height="auto" title={menuName}>{content}</DrawerPanel>
+  return <>
+    <MainMenu app="WAAP" description="Manage conversations, accounts and automation." account={content}
+      {...(props.mobileMenu ? { pageActions: () => setOpen(true) } : {})} />
+    {props.mobileMenu && <DrawerPanel open={open} onDismiss={() => setOpen(false)} side="bottom" height="auto" title="Page Actions">
+      {props.mobileMenu.content}
+    </DrawerPanel>}
   </>;
-  return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} content={content} overlayClassName="account-menu-popover">
-    <Button variant="text" className="account-menu-trigger account-menu-desktop" aria-label={`${menuName} · ${name}`}>
-      {avatar}
-      <span className="account-menu-name" title={name}>{name}</span>
-    </Button>
-  </Popover>;
 }

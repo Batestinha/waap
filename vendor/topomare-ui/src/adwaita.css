@@ -1,79 +1,4 @@
-/* Libadwaita: window, view, header bar and card colours. The same roles serve both archive hosts. */
-:root[data-theme] {
-  color-scheme: light;
-  --adw-window: #fafafb;
-  --adw-view: #fff;
-  --adw-header: #fff;
-  --adw-sidebar: #ebebed;
-  --adw-card: #fff;
-  --adw-popover: #fff;
-  --adw-border: rgba(0, 0, 6, .15);
-  --adw-divider: rgba(0, 0, 6, .09);
-  --adw-text: #242424;
-  --adw-dim: #5e5e61;
-  --adw-hover: rgba(0, 0, 6, .07);
-  --adw-selected: rgba(0, 0, 6, .13);
-  --adw-accent: #3584e4;
-  --adw-accent-text: #1a5fb4;
-  --adw-accent-fill: #2672cc;
-  --adw-destructive: #e01b24;
-  --adw-error-text: #ab1a22;
-  --adw-success: #2ec27e;
-  --adw-success-text: #176f45;
-  --adw-warning: #e5a50a;
-  --adw-warning-text: #795300;
-  --adw-card-shadow: 0 1px 3px rgba(0, 0, 6, .14), 0 1px 1px rgba(0, 0, 6, .06);
-  --adw-font: "Adwaita Sans", Cantarell, Inter, system-ui, sans-serif;
-  --ui-window-bg: var(--adw-window);
-  --ui-view-bg: var(--adw-view);
-  --ui-card-bg: var(--adw-card);
-  --ui-popover-bg: var(--adw-popover);
-  --ui-hover-bg: var(--adw-hover);
-  --ui-window-fg: var(--adw-text);
-  --ui-dim-fg: var(--adw-dim);
-  --ui-muted-fg: var(--adw-dim);
-  --ui-frame: var(--adw-border);
-  --ui-divider: var(--adw-divider);
-  --ui-accent: var(--adw-accent-fill);
-  --ui-accent-fg: #fff;
-  --ui-accent-tint: color-mix(in srgb, var(--adw-accent) 18%, var(--adw-view));
-  --ui-accent-ink: var(--adw-accent-text);
-  --ui-error: var(--adw-error-text);
-  --ui-error-container: color-mix(in srgb, var(--adw-destructive) 15%, var(--adw-view));
-  --ui-warning: var(--adw-warning-text);
-  --ui-success: var(--adw-success-text);
-  --ui-info: var(--adw-accent-text);
-  --ui-info-container: var(--ui-accent-tint);
-  --ui-hover: var(--adw-hover);
-  --ui-selected: var(--adw-selected);
-  --ui-focus: var(--adw-accent);
-  --ui-scrim: rgba(0, 0, 0, .45);
-  --adw-radius-xs: 6px;
-  --adw-radius-sm: 6px;
-  --adw-radius-md: 12px;
-  --adw-radius-lg: 12px;
-  --adw-radius-xl: 15px;
-}
-:root[data-theme][data-theme="dark"] {
-  color-scheme: dark;
-  --adw-window: #222226;
-  --adw-view: #1d1d20;
-  --adw-header: #2e2e32;
-  --adw-sidebar: #2e2e32;
-  --adw-card: rgba(255, 255, 255, .08);
-  --adw-popover: #36363a;
-  --adw-border: rgba(255, 255, 255, .16);
-  --adw-divider: rgba(255, 255, 255, .10);
-  --adw-text: #f6f5f4;
-  --adw-dim: #c0bfbc;
-  --adw-hover: rgba(255, 255, 255, .09);
-  --adw-selected: rgba(255, 255, 255, .18);
-  --adw-accent-text: #99c1f1;
-  --adw-error-text: #ff9a9e;
-  --adw-success-text: #8ff0a4;
-  --adw-warning-text: #f8e45c;
-  --adw-card-shadow: 0 1px 3px rgba(0, 0, 0, .30);
-}
+@import "./palettes/adwaita.css";
 
 [data-theme] body { color: var(--adw-text); font-family: var(--adw-font); }
 [data-theme] :is([data-ui="button"], [data-ui="input"], [data-ui="input-number"], [data-ui="select"], [data-ui="segmented"]) {
@@ -321,3 +246,29 @@
 }
 [data-theme] [data-workspace-shell="adwaita"] > [hidden] { display: none; }
 [data-theme] [data-workspace-area="adwaita-stack"] { min-height: 0; overflow: auto; }
+
+[data-ui="main-menu"] { min-inline-size: 13rem; max-inline-size: calc(100vw - 24px); }
+[data-ui="main-menu"] .ui-menu-item { min-block-size: 34px; padding-inline: 12px; }
+[data-theme] :is(button, a, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--adw-accent);
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  [data-theme] :is(.adw-button, .ui-field, .ui-menu-item) { min-block-size: 44px; }
+  [data-theme] .adw-button[data-icon-only] { min-inline-size: 44px; }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  [data-theme] :is(.ui-field, .adw-button, .ui-menu, [data-ui="adwaita-boxed-list"]) {
+    outline: 1px solid currentColor;
+    outline-offset: -1px;
+  }
+  [data-theme] :focus-visible { outline: 3px solid Highlight !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-theme] *, [data-theme] *::before, [data-theme] *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}

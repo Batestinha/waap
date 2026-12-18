@@ -13,7 +13,7 @@ const desktopSchema = phoneSchema.extend({ density: z.enum(['comfortable', 'comp
 const profilesSchema = z.object({ phone: phoneSchema, desktop: desktopSchema }).strict();
 type Profile = z.infer<typeof profileSchema>;
 type Patch = z.infer<ReturnType<typeof desktopSchema.partial>>;
-const defaults = profilesSchema.parse({ phone: { theme: 'dark' }, desktop: { theme: 'dark', density: 'compact' } });
+const defaults = profilesSchema.parse({ phone: { theme: 'system' }, desktop: { theme: 'system', density: 'compact' } });
 
 export function parseAppearancePatch(profile: Profile, body: unknown) {
   return (profile === 'desktop' ? desktopSchema : phoneSchema).partial().strict()
@@ -29,23 +29,27 @@ export class OperatorAppearanceService {
 
   async get(principal: OperatorConsolePrincipal, request: FastifyRequest) {
     if (usesCentralAppearance(principal.provider)) return this.proxy(principal, request);
-    const [phone, desktop] = await Promise.all([
-      this.db.botSetting.findUnique({ where: { key: this.key(principal, 'phone') } }),
+    const [account, desktop] = await Promise.all([
+      this.db.botSetting.findUnique({ where: { key: this.key(principal, 'account') } }),
       this.db.botSetting.findUnique({ where: { key: this.key(principal, 'desktop') } })
     ]);
+    const legacy = desktopSchema.catch(defaults.desktop).parse(desktop?.valueJson);
+    const current = desktopSchema.catch({ ...defaults.desktop, density: legacy.density }).parse(account?.valueJson);
     return {
-      phone: phoneSchema.catch(defaults.phone).parse(phone?.valueJson),
-      desktop: desktopSchema.catch(defaults.desktop).parse(desktop?.valueJson)
+      phone: { theme: current.theme },
+      desktop: current
     };
   }
 
   async patch(principal: OperatorConsolePrincipal, request: FastifyRequest, profile: Profile, fields: Patch) {
     if (usesCentralAppearance(principal.provider)) return this.proxy(principal, request, profile, fields);
-    const key = this.key(principal, profile);
+    const key = this.key(principal, 'account');
     return this.db.$transaction(async tx => {
+      const legacy = await tx.botSetting.findUnique({ where: { key: this.key(principal, 'desktop') } });
+      const { density } = desktopSchema.catch(defaults.desktop).parse(legacy?.valueJson);
       const [row] = await tx.$queryRaw<Array<{ valueJson: unknown }>>`
         INSERT INTO "BotSetting" AS current (key, "valueJson", "description", "updatedAt")
-        VALUES (${key}, ${JSON.stringify({ ...defaults[profile], ...fields })}::jsonb, 'Operator appearance profile', CURRENT_TIMESTAMP)
+        VALUES (${key}, ${JSON.stringify({ ...defaults.desktop, density, ...fields })}::jsonb, 'Operator appearance profile', CURRENT_TIMESTAMP)
         ON CONFLICT (key) DO UPDATE SET
           "valueJson" = current."valueJson" || ${JSON.stringify(fields)}::jsonb, "updatedAt" = CURRENT_TIMESTAMP
         RETURNING "valueJson"
@@ -57,7 +61,7 @@ export class OperatorAppearanceService {
     });
   }
 
-  private key(principal: OperatorConsolePrincipal, profile: Profile) {
+  private key(principal: OperatorConsolePrincipal, profile: 'desktop' | 'account') {
     const owner = JSON.stringify([principal.provider, principal.provider === 'oidc' ? this.options.issuer : null, principal.operatorId]);
     return `operator-console.appearance.v1.${createHash('sha256').update(owner).digest('hex')}.${profile}`;
   }
