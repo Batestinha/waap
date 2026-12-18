@@ -445,9 +445,9 @@ async function run(browser,width,lang){
     await frame.waitForSelector('html.archive-hosted-controls');
     const message = '.archive-timeline-entry[tabindex="-1"]';
     for (const [key, modifiers, target, name] of [
-      ['Comma', ['Control'], '[role="dialog"]', 'Preferences'],
-      ['Slash', ['Control', 'Shift'], '[role="dialog"]', 'Keyboard shortcuts'],
-      ['F10', [], '[role="menu"]', 'Main Menu'],
+      ['Comma', ['Control'], '[data-ui="modal"][role="dialog"][data-open]', 'Preferences'],
+      ['Slash', ['Control', 'Shift'], '[data-ui="modal"][role="dialog"][data-open]', 'Keyboard shortcuts'],
+      ['F10', [], '[data-ui="main-menu"][role="menu"][data-open]', 'Main Menu'],
     ]) {
       await frame.focus(message);
       for (const modifier of modifiers) await page.keyboard.down(modifier);
