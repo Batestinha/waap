@@ -1182,7 +1182,7 @@ export class OperatorConsoleOperationsService {
     });
     if (!first) return { members, unread };
     const isGroup = chatId.endsWith('@g.us');
-    const context = isGroup ? (await this.resolveCrewInbox(crewId)).context : await this.runtimeContextFromBody(target);
+    const context = isGroup ? (await this.resolveCrewInbox(crewId)).context : await this.resolveRuntimeContext({ runtimeBindingId });
     const archive = this.chatArchiveForRuntime(context, isGroup ? undefined : 'account');
     const page = await archive.locateMessagePage({ chatId, messageId: first.message.waMsgId, order: 'desc', pageSize: 50 });
     return { members, unread: { ...unread, archiveBindingId: context.runtimeBindingId, page } };
