@@ -122,8 +122,8 @@ describe('plugin scope settings', () => {
     configure: vi.fn(async () => {}),
     clockFor: vi.fn(async () => ({}) as never),
     listEnabledScopes: vi.fn(async () => [
-      { unitId: 'walking', kind: 'GROUP_BUNDLE' as never, name: 'Walking club' },
-      { unitId: 'group5', kind: 'SINGLE_GROUP' as never, name: 'Group 5' }
+      { profileId: 'walking', kind: 'GROUP_BUNDLE' as never, name: 'Walking club' },
+      { profileId: 'group5', kind: 'SINGLE_GROUP' as never, name: 'Group 5' }
     ])
   });
 
@@ -144,8 +144,8 @@ describe('plugin scope settings', () => {
     });
     const scoped = new PluginScopeSettings(new UnitResolver(db as never, 'giz'), settings());
     expect(await scoped.listEnabledScopes('p')).toEqual([
-      { unitId: 'unit-walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-walking' },
-      { unitId: 'unit-solo', kind: 'GROUP_BUNDLE', name: 'Unit unit-solo' }
+      { unitId: 'unit-walking', profileId: 'walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-walking' },
+      { unitId: 'unit-solo', profileId: 'walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-solo' }
     ]);
   });
 
