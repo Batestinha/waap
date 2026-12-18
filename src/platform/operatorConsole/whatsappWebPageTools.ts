@@ -14,6 +14,7 @@ export async function openWhatsAppWebChat(
     type Modules = {
       WAWebWidFactory: { createWid(id: string): Wid };
       WAWebCollections: { Chat: { get(wid: Wid): Chat | undefined } };
+      WAWebApiContact: { getCurrentLid(wid: Wid): Wid | undefined; getPhoneNumber(wid: Wid): Wid | undefined };
       WAWebFindChatAction: { findOrCreateLatestChat(wid: Wid): Promise<{ chat?: Chat }> };
       WAWebCmd: { Cmd: { openChatBottom(args: { chat: Chat }): unknown; openDrawerMid(chat: Chat): unknown; chatSearch(chat: Chat): unknown } };
     };
@@ -21,11 +22,21 @@ export async function openWhatsAppWebChat(
     const wid = load('WAWebWidFactory').createWid(id);
     const { Chat: chats } = load('WAWebCollections');
     const { Cmd } = load('WAWebCmd');
-    const chat: Chat | undefined = chats.get(wid) ?? (await Promise.race([
+    let alias: Wid | undefined;
+    let chat = chats.get(wid);
+    if (chat?.id._serialized !== id && (id.endsWith('@c.us') || id.endsWith('@lid'))) {
+      const contacts = load('WAWebApiContact');
+      alias = id.endsWith('@lid') ? contacts.getPhoneNumber(wid) : contacts.getCurrentLid(wid);
+      if (!chat && alias) chat = chats.get(alias);
+    }
+    chat ??= (await Promise.race([
       load('WAWebFindChatAction').findOrCreateLatestChat(wid),
       new Promise<undefined>(resolve => setTimeout(resolve, 4_000))
     ]))?.chat;
-    if (!chat || chat.id._serialized !== id) throw new Error('WhatsApp Web could not find the requested chat.');
+    if (!chat || (chat.id._serialized !== id && chat.id._serialized !== alias?._serialized)) {
+      throw new Error('WhatsApp Web could not find the requested chat.');
+    }
+    const targetChat = chat;
     const title = chat.formattedTitle;
     const header = '#main header [data-testid="conversation-info-header-chat-title"]';
     return {
@@ -33,7 +44,7 @@ export async function openWhatsAppWebChat(
         // The native command can keep waiting for history after the conversation is already open.
         // Watch the header change while the command settles so the rest of the navigation can proceed.
         const previous = document.querySelector(header)?.textContent;
-        const reached = Promise.resolve(Cmd.openChatBottom({ chat }));
+        const reached = Promise.resolve(Cmd.openChatBottom({ chat: targetChat }));
         let observer: MutationObserver | undefined;
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -56,7 +67,7 @@ export async function openWhatsAppWebChat(
       panel(panel: 'info' | 'search') {
         // These commands address the verified model directly. Their promises can remain pending
         // during history fetches, so the caller checks the native panel separately.
-        const opening = panel === 'info' ? Cmd.openDrawerMid(chat) : Cmd.chatSearch(chat);
+        const opening = panel === 'info' ? Cmd.openDrawerMid(targetChat) : Cmd.chatSearch(targetChat);
         void Promise.resolve(opening).catch(() => undefined);
       }
     };

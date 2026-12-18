@@ -4,7 +4,7 @@ import { openWhatsAppWebChat } from '../src/platform/operatorConsole/whatsappWeb
 
 const requestedId = '12345@g.us';
 
-function viewer(modelId = requestedId) {
+function viewer(modelId = requestedId, contactAddress?: string) {
   const model = { id: { _serialized: modelId }, formattedTitle: 'Fixture group' };
   const header = { textContent: 'Previous group' };
   const open = vi.fn(() => {
@@ -17,6 +17,7 @@ function viewer(modelId = requestedId) {
   const modules = {
     WAWebWidFactory: { createWid: (id: string) => ({ _serialized: id }) },
     WAWebCollections: { Chat: { get: () => model } },
+    WAWebApiContact: { getCurrentLid: () => contactAddress ? { _serialized: contactAddress } : undefined },
     WAWebFindChatAction: { findOrCreateLatestChat: find },
     WAWebCmd: { Cmd: { openChatBottom: open, openDrawerMid: showInfo, chatSearch: showSearch } }
   };
@@ -55,6 +56,13 @@ it('does not open a different chat returned by the browser', async () => {
   await expect(openWhatsAppWebChat(view.page, requestedId, 'info', () => {})).rejects.toThrow('could not find the requested chat');
   expect(view.open).not.toHaveBeenCalled();
   expect(view.showInfo).not.toHaveBeenCalled();
+});
+
+it('opens a phone shortcut whose native conversation uses the verified linked identifier', async () => {
+  const view = viewer('12345@lid', '12345@lid');
+  await openWhatsAppWebChat(view.page, '12345@s.whatsapp.net', 'chat', () => {});
+  expect(view.open).toHaveBeenCalledWith({ chat: view.model });
+  expect(view.find).not.toHaveBeenCalled();
 });
 
 it('does not invoke the next native command after control is revoked', async () => {
