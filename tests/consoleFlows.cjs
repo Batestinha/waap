@@ -570,9 +570,15 @@ async function run(browser,width,lang){
       for (const [label,extra] of labels) assert.equal(extra,0,label+' overflow');
       for (const label of expected) assert(labels.some(([value])=>value===label),JSON.stringify(labels));
     };
+    // A problem dismissed from the list but still happening stays visible in Health; a stopped bot shows once, in its own row.
+    fixtures.overview.incidents = [['workflows-stalled','Workflows are stalled'],['runtime-stopped-'+bots[0].runtimeBindingId,'Bot runtime is stopped']]
+      .map(([id,title])=>({id,title,severity:'warning',domain:'runtime',detail:'Still happening.',actions:[]}));
     await go('/operator-notifications?focus=health');
     await shot('diagnostics');
     await visible('.diagnostics-list .m-row-trailing');
+    const health = await page.$eval('.diagnostics-page',el=>el.innerText);
+    assert.match(health,/Also happening now[\s\S]*Workflows are stalled/);
+    assert.doesNotMatch(health,/Bot runtime is stopped/);
     await labelsFit(['Queues']);
     if (phone) assert(await page.$eval('.diagnostics-list .m-row:has(.m-row-trailing)',row=>{
       const text=row.querySelector('.m-row-subtitle').getBoundingClientRect();

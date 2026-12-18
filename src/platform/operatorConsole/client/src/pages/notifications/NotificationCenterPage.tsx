@@ -68,6 +68,9 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
   }), [props.page.apiPath, status, severity, domain, query]);
   const state = useNotificationPages(path, props.refreshKey, props.onAuthLost);
   const [healthRefresh, setHealthRefresh] = useState(0);
+  const listed = state.data || state.error
+    ? (state.data?.notifications ?? []).filter(item => !item.dismissedAt && !item.resolvedAt && !item.archivedAt).map(item => item.sourceId)
+    : undefined;
   return (<>
     <AsyncBoundary state={state}>
       {(data) => (
@@ -92,7 +95,7 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
       )}
     </AsyncBoundary>
     <div className="m-page attention-health">
-      <HealthPanel focused={params.get('focus') === 'health'} refreshKey={props.refreshKey + healthRefresh}
+      <HealthPanel focused={params.get('focus') === 'health'} listed={listed} refreshKey={props.refreshKey + healthRefresh}
         onAuthLost={props.onAuthLost} reloadRuntimes={() => void props.runtimeContext.reload()} />
     </div>
   </>);
