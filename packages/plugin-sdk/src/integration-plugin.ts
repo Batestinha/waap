@@ -36,6 +36,8 @@ export interface PluginAccountStickers {
 }
 
 export interface IntegrationCommandContext<Configuration> extends PluginCommandContext, PluginStateContext, PluginJobContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   config: Configuration;
   i18n: PluginIdentityI18n;
   mediaStore?: PluginMediaStore | undefined;
@@ -47,10 +49,14 @@ export interface IntegrationCommandContext<Configuration> extends PluginCommandC
 }
 
 export interface IntegrationServiceContext<Configuration> extends ServicePluginContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   config: Configuration;
 }
 
 export interface IntegrationRuntimeContext<Configuration> extends IntegrationServiceContext<Configuration> {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   getIdentityProfilePicture?: ((identityId: string) => Promise<import('./transport').ProfilePictureResult>) | undefined;
   logger: PluginDiagnosticLogger;
   dataStore: PluginDataStore;

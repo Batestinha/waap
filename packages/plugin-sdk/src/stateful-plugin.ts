@@ -5,6 +5,8 @@ import type { PluginFlowEngine } from './flow-engine';
 import type { TranslateFn } from './i18n';
 
 export interface PluginStateContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   pluginId?: string | undefined;
   manifest?: PluginManifest | undefined;
   dataStore?: PluginDataStore | undefined;
@@ -12,6 +14,8 @@ export interface PluginStateContext {
 }
 
 export interface StatefulPluginCommandContext extends PluginCommandContext, PluginStateContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   flowEngine: PluginFlowEngine;
   i18n: PluginCommandContext['i18n'] & {
     translatorForIdentity(identityId: string, scopeId?: string): Promise<TranslateFn>;

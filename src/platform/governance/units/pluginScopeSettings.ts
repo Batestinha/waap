@@ -85,7 +85,8 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
     for (const chat of chats) {
       const profile = byProfile.get(chat.botProfileId);
       if (!profile || !chat.unitId || units.has(chat.unitId)) continue;
-      units.set(chat.unitId, { ...profile, scopeId: chat.unitId, name: chat.unitName ?? profile.name });
+      const enabled = { ...profile, unitId: chat.unitId, profileId: chat.botProfileId, scopeId: chat.unitId, name: chat.unitName ?? profile.name };
+      units.set(chat.unitId, enabled);
     }
     return [...units.values()];
   }

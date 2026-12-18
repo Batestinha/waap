@@ -1100,7 +1100,7 @@ async function main(): Promise<void> {
   const pluginServiceRegistry = new PluginServiceRegistry({
     conversationPluginId: assistantManifest?.pluginId,
     // Registries ask whether a plugin is on in the unit a call names: the profile this bot uses there.
-    pluginManager: { isEnabled: (pluginId, scopeId) => serviceSettings(pluginId, scopeId).isEnabled(pluginId, scopeId) },
+    pluginManager: { profileFor: (unitId, chatId) => scopeSettings.profileFor(unitId, chatId), isEnabled: (pluginId, scopeId) => serviceSettings(pluginId, scopeId).isEnabled(pluginId, scopeId) },
     identityAddresses,
     audit: new PrismaAuditLogger(prisma),
     logger,

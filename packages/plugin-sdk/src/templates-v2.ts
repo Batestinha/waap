@@ -33,6 +33,8 @@ export interface TemplateFragment {
   segments: Array<{ kind: 'text'; text: string } | { kind: 'mention'; reference: TemplateMentionReference }>;
 }
 export interface ValueTemplateContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   displayValues: Readonly<Record<string, string | TemplateFragment | undefined>>;
   conditionValues?: Readonly<Record<string, TemplateScalar | null | undefined>> | undefined;
   defaultSource?: string | undefined;

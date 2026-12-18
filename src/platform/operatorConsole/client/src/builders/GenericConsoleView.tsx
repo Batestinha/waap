@@ -43,12 +43,13 @@ const ReadPanel = createContext<(params: Record<string, string>) => void>(() => 
 
 function extensionQuery(context: Record<string, string>) {
   const { target, targetId, consoleExtension, contextKey, memberWid } = context;
-  return target && targetId ? { target, targetId, consoleExtension, contextKey, memberWid } : {};
+  return target && targetId ? { target, targetId, consoleExtension, contextKey, memberWid, profileId: context.scopeId } : {};
 }
 
 export function GenericConsoleView(props: OperatorControlBuilderProps): ReactElement {
   const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
   const context = useMemo(() => ({
+    unitId: stringValue(props.context.unitId) || '_target',
     target: stringValue(props.context.target),
     targetId: stringValue(props.context.targetId),
     consoleExtension: stringValue(props.context.consoleExtension ?? props.context.consoleTool),
@@ -56,7 +57,7 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
     memberWid: stringValue(props.context.memberWid),
     scopeId: stringValue(props.context.scopeId),
     runtimeBindingId: stringValue(props.context.runtimeBindingId)
-  }), [props.context.memberWid, props.context.scopeId, props.context.runtimeBindingId, props.context.target,
+  }), [props.context.unitId, props.context.memberWid, props.context.scopeId, props.context.runtimeBindingId, props.context.target,
     props.context.targetId, props.context.consoleExtension, props.context.consoleTool, props.context.contextKey]);
   const [query, setQuery] = useState<Record<string, string>>({});
   const statePath = endpoints.state && context.scopeId
@@ -401,7 +402,7 @@ function postViewAction(props: Pick<ViewOperations, 'endpoints' | 'context'>, ac
 function panelParams(values: Record<string, unknown>) {
   const params: Record<string, string> = {};
   for (const [key, value] of Object.entries(values)) {
-    if (key !== 'scopeId' && key !== 'runtimeBindingId' && (typeof value === 'string' || typeof value === 'number')) params[key] = String(value);
+    if (key !== 'unitId' && key !== 'scopeId' && key !== 'runtimeBindingId' && (typeof value === 'string' || typeof value === 'number')) params[key] = String(value);
   }
   return params;
 }

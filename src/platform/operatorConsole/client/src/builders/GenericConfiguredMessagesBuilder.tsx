@@ -60,7 +60,7 @@ export function GenericConfiguredMessagesBuilder(props: OperatorControlBuilderPr
   const endpoint = props.control.descriptor.ui.builderEndpoints?.capabilities;
   const scopeId = stringValue(props.context.scopeId);
   const path = endpoint && scopeId
-    ? withQueryParams(endpoint.replace(':scopeId', encodeURIComponent(scopeId)), { runtimeBindingId: stringValue(props.context.runtimeBindingId) })
+    ? withQueryParams(endpoint.replace(':unitId', encodeURIComponent(stringValue(props.context.unitId) || '_target')).replace(':scopeId', encodeURIComponent(scopeId)), { profileId: scopeId, runtimeBindingId: stringValue(props.context.runtimeBindingId) })
     : null;
   const state = useOptionalPageData<unknown>(path, props.refreshKey, props.onAuthLost);
   const parsed = useMemo(() => state.data === null || state.data === undefined ? undefined : parseTextCapabilities(state.data), [state.data]);

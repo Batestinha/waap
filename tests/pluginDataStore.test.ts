@@ -42,12 +42,14 @@ describe('PluginDataStore list', () => {
       {
         id: 'record-1',
         scopeId: null,
+        unitId: undefined,
         key: 'global-state',
         valueJson: { version: 1 }
       },
       {
         id: 'record-3',
         scopeId: 'scope-a',
+        unitId: 'scope-a',
         key: 'scoped-state',
         valueJson: ['one', 'two']
       }
@@ -64,27 +66,36 @@ describe('PluginDataStore list', () => {
     });
   });
 
-  it('limits account-bound enumeration to global records and scopes owned by that WhatsApp account', async () => {
-    const findScopes = vi.fn(async () => [{ id: 'scope-owned-a' }, { id: 'scope-owned-b' }]);
+  it('enumerates account-bound unit records and global records', async () => {
+    const findLinks = vi.fn(async () => [
+      { group: { chatId: 'group-a@g.us' } }, { group: { chatId: 'group-b@g.us' } }
+    ]);
+    const findMemberships = vi.fn(async () => [{ unitId: 'unit-a' }, { unitId: 'unit-b' }]);
     const findMany = vi.fn(async () => []);
     const store = new PrismaPluginDataStore('official.example-a', {
-      botProfile: { findMany: findScopes },
+      chatProfile: { findMany: findLinks },
+      unitChat: { findMany: findMemberships },
       pluginDataRecord: { findMany }
     } as never, { whatsAppAccountId: 'account-a' });
 
     await expect(store.list()).resolves.toEqual([]);
 
-    expect(findScopes).toHaveBeenCalledWith({
-      where: { whatsAppAccountId: 'account-a' },
-      select: { id: true },
-      orderBy: { id: 'asc' }
+    expect(findLinks).toHaveBeenCalledWith({
+      where: { botProfile: { whatsAppAccountId: 'account-a' } },
+      select: { group: { select: { chatId: true } } }
+    });
+    expect(findMemberships).toHaveBeenCalledWith({
+      where: { chatId: { in: ['group-a@g.us', 'group-b@g.us'] } },
+      select: { unitId: true },
+      distinct: ['unitId'],
+      orderBy: { unitId: 'asc' }
     });
     expect(findMany).toHaveBeenCalledWith({
       where: {
         pluginId: 'official.example-a',
         OR: [
           { scopeId: null },
-          { scopeId: { in: ['scope-owned-a', 'scope-owned-b'] } }
+          { scopeId: { in: ['unit-a', 'unit-b'] } }
         ]
       },
       select: {

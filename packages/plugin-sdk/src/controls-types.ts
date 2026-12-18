@@ -216,6 +216,9 @@ export interface CatalogResponse {
 
 export interface ControlReadContext {
   runtimeBindingId?: string | undefined;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
 }
 
@@ -232,6 +235,9 @@ export interface PatchControlInput {
   clear?: boolean | undefined;
   confirm?: boolean | undefined;
   runtimeBindingId?: string | undefined;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
 }
 
@@ -241,6 +247,9 @@ export interface ControlPatchMutationResult {
   auditContext: {
     clear: boolean;
     runtimeBindingId?: string | undefined;
+    unitId?: string | undefined;
+    profileId?: string | undefined;
+    /** @deprecated Use unitId for data and profileId for settings. */
     scopeId?: string | undefined;
   };
 }

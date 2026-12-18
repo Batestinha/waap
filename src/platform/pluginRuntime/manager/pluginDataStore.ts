@@ -1,3 +1,4 @@
+import { currentInvocationScopeId, currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import type { PluginDataStoreRecord, PluginDataStore } from '../../../../packages/plugin-sdk/src/data-store';
 export type { PluginDataStoreRecord, PluginDataStore } from '../../../../packages/plugin-sdk/src/data-store';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -8,6 +9,13 @@ export interface PrismaPluginDataStoreAccountBinding {
 }
 
 export class PrismaPluginDataStore implements PluginDataStore {
+  get unitId() { return currentInvocationScopeId(); }
+  get profileId() {
+    const unit = this.unitId;
+    return unit ? currentScopeClockContext(unit).botProfileId : undefined;
+  }
+  get scopeId() { return this.unitId; }
+
   constructor(
     private readonly pluginId: string,
     private readonly db: PrismaClient = prisma,
@@ -27,7 +35,7 @@ export class PrismaPluginDataStore implements PluginDataStore {
 
   async list(): Promise<PluginDataStoreRecord[]> {
     const accountScopeIds = await this.accountScopeIds();
-    return this.db.pluginDataRecord.findMany({
+    const rows = await this.db.pluginDataRecord.findMany({
       where: accountScopeIds === undefined
         ? { pluginId: this.pluginId }
         : {
@@ -45,18 +53,24 @@ export class PrismaPluginDataStore implements PluginDataStore {
       },
       orderBy: { id: 'asc' }
     });
+    return rows.map(row => ({ ...row, unitId: row.scopeId ?? undefined }));
   }
+
+  accountUnitIds() { return this.accountScopeIds(); }
 
   async accountScopeIds(): Promise<string[] | undefined> {
     if (!this.accountBinding) {
       return undefined;
     }
-    const scopes = await this.db.botProfile.findMany({
-      where: { whatsAppAccountId: this.accountBinding.whatsAppAccountId },
-      select: { id: true },
-      orderBy: { id: 'asc' }
+    const links = await this.db.chatProfile.findMany({
+      where: { botProfile: { whatsAppAccountId: this.accountBinding.whatsAppAccountId } },
+      select: { group: { select: { chatId: true } } }
     });
-    return scopes.map((scope) => scope.id);
+    const memberships = await this.db.unitChat.findMany({
+      where: { chatId: { in: links.map(link => link.group.chatId) } },
+      select: { unitId: true }, distinct: ['unitId'], orderBy: { unitId: 'asc' }
+    });
+    return memberships.map(row => row.unitId);
   }
 
   async compareAndSet(key: string, expected: unknown, value: unknown, scopeId?: string): Promise<boolean> {

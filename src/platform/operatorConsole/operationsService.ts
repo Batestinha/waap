@@ -41,6 +41,7 @@ import type { PluginConsoleOperationDeclaration } from '../../../packages/plugin
 import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginConsoleOperations';
 import { readPluginStoredMedia } from '../pluginRuntime/runtime/pluginMediaStore';
 import { parsePluginInlineImage, stagedPluginInlineImage } from './pluginInlineImage';
+import { UnitResolver } from '../governance/units/unitResolver';
 import { createPluginConsoleContext } from './pluginConsoleContext';
 import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
 import { scopeTimezoneSchema } from '../governance/scopes/scopeClock';
@@ -3804,10 +3805,18 @@ export class OperatorConsoleOperationsService {
     const invocation = !toolContext && fields && ('consoleExtension' in fields || 'consoleTool' in fields) && authorization === 'operator'
       ? await resolvePluginExtensionInvocation(this.db, runtime, pluginId, operationId.slice(pluginId.length + 1), fields, profileId => loaded.manager.isEnabled(pluginId, profileId))
       : null;
+    const tool = toolContext ?? invocation?.toolContext;
+    const unitId = tool
+      ? tool.unitId ?? (['group', 'community', 'person'].includes(tool.target) ? tool.domainId : undefined)
+      : (typeof fields?.unitId === 'string' ? fields.unitId : typeof fields?.scopeId === 'string' ? fields.scopeId : undefined);
+    const profileId = tool?.profileId ?? (unitId
+      ? await new UnitResolver(this.db, runtime.runtimeBindingId).profileForUnit(unitId) ?? undefined : undefined);
+    const bound = { unitId, profileId };
     return executePluginConsoleOperation({ plugin: loaded.source.plugin,
-      operationId, authorization, access, payload: invocation?.payload ?? payload,
+      operationId, authorization, access, payload: fields && unitId
+        ? { ...(invocation?.payload ?? fields), unitId, scopeId: unitId } : invocation?.payload ?? payload,
       createContext: async declaration => createPluginConsoleContext({
-        tool: toolContext ?? invocation?.toolContext,
+        tool, ...bound,
         db: this.db, manifest: loaded.source.plugin.manifest, declaration, runtime,
         databaseHome: loaded.manager.dataHomeFor(loaded.source.plugin, undefined, (toolContext ?? invocation?.toolContext)?.domainId),
         databaseRoot: config.PLUGIN_DATABASE_DIR, publicOrigin: this.operatorConsolePublicOrigin(), manager: loaded.manager,

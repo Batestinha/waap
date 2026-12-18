@@ -340,6 +340,7 @@ export const pluginPackageManifestSchema = z.object({
   description: z.string().min(1).max(1000),
   kind: z.enum(['managed_group', 'bot']),
   version: semverSchema,
+  sdkVersion: semverSchema.optional(),
   coreApiRange: semverRangeSchema,
   entrypoint: pluginEntrypointSchema,
   messageNamespace: messageNamespaceSchema,
@@ -507,7 +508,7 @@ export const pluginPackageManifestSchema = z.object({
   const installationPanelIds = new Set((manifest.operatorConsole.extensions ?? [])
     .filter(extension => extension.targets.length === 1 && extension.targets[0] === 'installation')
     .flatMap(extension => extension.panelIds));
-  const operationPrefix = `/api/v1/plugins/${manifest.pluginId}/:scopeId/operations/`;
+  const operationPrefix = `/api/v1/plugins/${manifest.pluginId}/:${manifest.sdkVersion ? "unitId" : "scopeId"}/operations/`;
   for (const [index, panel] of manifest.operatorConsole.panels.entries()) {
     if (!installationPanelIds.has(panel.id)) continue;
     const valid = panel.builderId === 'generic.console-view.v1'
@@ -663,6 +664,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     kind: packageManifest.kind,
     execution: packageManifest.execution,
     version: packageManifest.version,
+    ...(packageManifest.sdkVersion ? { sdkVersion: packageManifest.sdkVersion } : {}),
     coreApiRange: packageManifest.coreApiRange,
     messageNamespace: packageManifest.messageNamespace,
     descriptionKey: packageManifest.descriptionKey,
@@ -774,6 +776,7 @@ export function assertRuntimeManifestMatchesPackage(
       if (!key.startsWith(messageNamespace + '.') || typeof value !== 'string') throw new Error(`Invalid source message in ${pluginId}: ${key}`);
     }
   }
+  compareField('sdkVersion', runtimeManifest.sdkVersion ?? '', packageManifest.sdkVersion ?? '');
   compareField('coreApiRange', runtimeManifest.coreApiRange, packageManifest.coreApiRange);
   compareArray('commands', runtimeManifest.commands, packageManifest.commands);
   compareArray('eventSubscriptions', runtimeManifest.eventSubscriptions ?? [], packageManifest.eventSubscriptions);
@@ -956,7 +959,7 @@ export function pluginPanelProblems(
   if (operations.get(`${manifest.pluginId}.${panel.stateOperation}`) !== 'read') {
     problems.push(`Panel state operation ${panel.stateOperation} is not a declared read operation`);
   }
-  const prefix = `/api/v1/plugins/${manifest.pluginId}/:scopeId/operations/`;
+  const prefix = `/api/v1/plugins/${manifest.pluginId}/:${panel.builderEndpoints.state?.includes("/:unitId/") ? "unitId" : "scopeId"}/operations/`;
   for (const [name, endpoint] of Object.entries(panel.builderEndpoints)) {
     if (GENERIC_PANEL_HOST_ENDPOINTS.has(endpoint)) continue;
     const match = endpoint.startsWith(prefix) ? /^([A-Za-z][A-Za-z0-9_-]*)(\?[A-Za-z0-9_]+=:[A-Za-z0-9_]+(&[A-Za-z0-9_]+=:[A-Za-z0-9_]+)*)?$/.exec(endpoint.slice(prefix.length)) : null;

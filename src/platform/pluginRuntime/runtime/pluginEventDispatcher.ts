@@ -15,7 +15,7 @@ import type { TransportFile } from '../../transport/transportTypes';
 import { arrivalAction, type ArrivalRequests } from './arrivalKind';
 import type { PluginAccountStickers } from '../../../../packages/plugin-sdk/src/integration-plugin';
 import type { ScopeClockContext } from '../../governance/scopes/scopeClock';
-import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import { currentInvocationScopeId, currentScopeClockContext, withScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import { botSendOriginForPlugin, withBotSendOrigin } from '../../delivery/sendOrigin';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -1119,7 +1119,7 @@ export class PluginEventDispatcher {
     const groupJob = input.groupWid && input.queuedJob ? input.queuedJob : undefined;
     const operational = replay ? [operationalDispatchScope(replay.route, false)]
       : groupJob ? await this.operationalGroupScopes(input.groupWid!) : undefined;
-    let scopes = operational?.filter(scope => !input.scopeId || scope.scopeId === input.scopeId || scope.botProfileId === input.scopeId)
+    let scopes = operational?.filter(scope => !input.scopeId || scope.scopeId === input.scopeId)
       ?? await this.resolveJobScopes(input);
     if (operational && input.scopeId && scopes.length > 1) {
       const profile = (await this.deps.scopeResolver.resolveScope(input.scopeId))?.botProfileId;
@@ -1258,18 +1258,20 @@ export class PluginEventDispatcher {
       return;
     }
     // Settings come from the profile each scope (unit) resolved to.
-    const profileOf = (scope: DispatchScope) => scope.botProfileId ?? scope.scopeId;
+    const profileOf = (scope: DispatchScope) => scope.botProfileId;
     // Crew requests: a plugin answers one request once even when several profiles (routes) of the chat enable it.
     const crewRequestScoped = new Set<string>();
     const dispatchConfigs = await this.deps.pluginManager.resolveDispatchConfigs({
       pluginIds: candidatePlugins.map((plugin) => plugin.manifest.pluginId),
-      scopeIds: input.scopes.map(profileOf),
-      clockContexts: new Map(input.scopes.map((scope) => [profileOf(scope), { scopeId: profileOf(scope), groupWid: scope.groupWid }]))
+      scopeIds: input.scopes.flatMap(scope => scope.botProfileId ? [scope.botProfileId] : []),
+      clockContexts: new Map(input.scopes.flatMap(scope => scope.botProfileId
+        ? [[scope.botProfileId, { scopeId: scope.botProfileId, groupWid: scope.groupWid }] as const] : []))
     });
       for (const scope of input.scopes) {
       for (const plugin of candidatePlugins) {
         const pluginId = plugin.manifest.pluginId;
-        const configResolution = dispatchConfigs.get(profileOf(scope))?.get(pluginId);
+        const profileId = profileOf(scope);
+        const configResolution = profileId ? dispatchConfigs.get(profileId)?.get(pluginId) : undefined;
         const installedJobDispatch = input.subscription === 'plugin.job'
           && input.targetPluginId === pluginId
           && plugin.manifest.backgroundJobAvailability === 'installed'
@@ -1312,7 +1314,7 @@ export class PluginEventDispatcher {
             triggerMessageId: input.sourceMessage?.id,
             scheduled: input.subscription === 'plugin.job'
           });
-          const invokeHook = async () => withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => hook(input.buildEvent(plugin, scope) as never)));
+          const invokeHook = async () => withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => hook({ ...input.buildEvent(plugin, scope), unitId: scope.scopeId, profileId, scopeId: scope.scopeId } as never)));
           const hookResult = installedJobDispatch
             && input.targetJobName
             && this.deps.services?.runWithInstalledJob
@@ -1475,7 +1477,7 @@ export class PluginEventDispatcher {
     pluginId: string,
     context: PrivateContext
   ): Promise<void> {
-    const privateContext = { source: context.source, unitId: context.unitId, botProfileId: context.botProfileId, label: context.label };
+    const privateContext = { source: context.source, unitId: context.unitId, profileId: context.botProfileId, botProfileId: context.botProfileId, label: context.label };
     await this.dispatchToPlugins({
       subscription: 'private.profile.message',
       hookName: 'onMessage',
@@ -1632,6 +1634,9 @@ export class PluginEventDispatcher {
     const exportChatArchiveSet = this.deps.exportChatArchiveSet;
     const countNativeHistory = this.deps.countNativeHistory;
     return {
+      get unitId() { return currentInvocationScopeId(); },
+      get scopeId() { return currentInvocationScopeId(); },
+      get profileId() { const id = currentInvocationScopeId(); return id ? currentScopeClockContext(id).botProfileId : undefined; },
       pluginId,
       manifest: plugin.manifest,
       config: pluginDeploymentConfig(this.deps.config, pluginId, plugin.manifest),

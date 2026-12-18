@@ -2,6 +2,9 @@ export interface PluginJobInput {
   jobName: string;
   /** User-visible continuation work may retain interactive queue priority after a delay. */
   executionClass?: 'interactive' | 'maintenance' | undefined;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -13,6 +16,8 @@ export interface PluginJobInput {
 }
 
 export interface PluginJobContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   pluginId?: string | undefined;
   enqueuePluginJob?: ((input: PluginJobInput) => Promise<void>) | undefined;
 }

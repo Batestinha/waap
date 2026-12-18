@@ -21,6 +21,9 @@ export interface PluginExternalActionCallContext {
   actionId: string;
   access: PluginExternalActionAccess;
   scope: PluginExternalActionScope;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
   signal: AbortSignal;
 }

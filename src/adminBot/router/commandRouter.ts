@@ -416,6 +416,8 @@ export class CommandRouter {
           })
         : undefined;
       const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid, botProfileId: decision.botProfileId ?? (effectiveScopeId ? currentScopeClockContext(effectiveScopeId).botProfileId : undefined) }, () => registration.handler({
+        unitId: effectiveScopeId,
+        profileId: decision.botProfileId ?? (effectiveScopeId ? currentScopeClockContext(effectiveScopeId).botProfileId : undefined),
         ...actorContext,
         ...(commandConversation ? { commandConversation } : {}),
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),

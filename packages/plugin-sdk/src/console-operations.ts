@@ -85,6 +85,8 @@ export interface PluginConsoleMediaStore {
 
 /** Server-side capabilities, bound by the host to one account, plugin and invocation. */
 export interface PluginConsoleContext {
+  profileId?: string | undefined;
+  unitId?: string | undefined;
   readonly extension?: import('./console-extensions').ConsoleExtensionContext | undefined;
   /** Legacy name for extension. */
   readonly tool?: import('./console-extensions').ConsoleExtensionContext | undefined;
@@ -133,6 +135,8 @@ export interface PluginConsoleOperationRegistration {
 
 /** Operations on an installed package that do not require a bot's runtime or profile. */
 export interface PluginInstallationConsoleContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   readonly pluginId: string;
   readonly accountAccess?: import('./account-delivery').AccountAccessConsole;
 }
@@ -140,4 +144,10 @@ export interface PluginInstallationConsoleContext {
 export interface ConsolePlugin {
   registerInstallationConsoleOperations?: ((context: PluginInstallationConsoleContext) => PluginConsoleOperationRegistration[]) | undefined;
   registerConsoleOperations?: ((context: PluginConsoleContext) => PluginConsoleOperationRegistration[]) | undefined;
+}
+
+export function requireConsoleProfile(context: Pick<PluginConsoleContext, 'profileId' | 'tool' | 'extension'>): string {
+  const id = context.profileId ?? context.extension?.profileId ?? context.tool?.profileId;
+  if (!id) throw new Error('This operation requires a bound Bot Profile.');
+  return id;
 }

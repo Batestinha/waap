@@ -46,6 +46,7 @@ export const registrySourceSchema = z.object({
 
 export const registryPluginVersionSchema = z.object({
   version: semverSchema,
+  sdkVersion: semverSchema.optional(),
   coreApiRange: semverRangeSchema,
   dataVersion: z.string().min(1).optional(),
   aiTasks: pluginAiTasksSchema.optional(),
