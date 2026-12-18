@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, symlinkSync, existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PluginPackageSourceService } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { cleanupDir, createArchiveFromDirectory, createPluginDb, createPluginPackage, createTarGzArchive, makeTempDir } from './pluginLifecycleTestUtils';
@@ -88,6 +88,39 @@ describe('immutable plugin artifacts', () => {
     await expect(service.prepare({ source: { kind: 'directory', uri: valid.packageDir }, trustLevel: 'OFFICIAL' }))
       .rejects.toThrow('requires an immutable archive');
   });
+  it('uses the verified local copy of a private HTTPS archive and retains its published source', async () => {
+    const { archive } = fixture();
+    const installDir = temp();
+    const cache = path.join(installDir, '.archive-cache');
+    const checksumSha256 = checksum(archive);
+    mkdirSync(cache);
+    const cachedArchive = path.join(cache, checksumSha256 + '.tgz');
+    writeFileSync(cachedArchive, readFileSync(archive));
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 404 }));
+    const service = new PluginPackageSourceService({ installDir, policy, fetchImpl });
+    const source = { kind: 'archive' as const, uri: 'https://example.test/private/plugin.tgz', checksumSha256 };
+
+    await expect(service.prepare({ source })).resolves.toMatchObject({
+      sourceUri: source.uri, checksumSha256, trustLevel: 'VERIFIED'
+    });
+    writeFileSync(cachedArchive, 'different archive');
+    await expect(service.prepare({ source })).rejects.toThrow('checksum mismatch');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('uses HTTPS when a local archive is absent or the source has no checksum', async () => {
+    const { archive } = fixture();
+    const installDir = temp();
+    const fetchImpl = vi.fn(async () => new Response(new Uint8Array(readFileSync(archive)), { status: 200 }));
+    const service = new PluginPackageSourceService({ installDir, policy, fetchImpl });
+    const uri = 'https://example.test/public/plugin.tgz';
+    await expect(service.prepare({ source: { kind: 'archive', uri, checksumSha256: checksum(archive) } }))
+      .resolves.toMatchObject({ sourceUri: uri, trustLevel: 'VERIFIED' });
+    await expect(service.prepare({ source: { kind: 'archive', uri } }))
+      .resolves.toMatchObject({ sourceUri: uri, trustLevel: 'UNSAFE' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects local compressed and expanded size violations without publishing an artifact', async () => {
     const { archive } = fixture();
     const installDir = temp();

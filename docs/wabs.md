@@ -205,6 +205,8 @@ Supported sideload source kinds are `directory`, `archive`, `npm`, and `git`. Fo
 
 ## Immutable release preparation
 
+For private releases, an operator can stage the exact release archive at `PLUGIN_INSTALL_DIR/.archive-cache/<sha256>.tgz`. Use the lowercase digest from WAAPS and make the cache readable only by the deployment. The installer uses a staged copy only for a checksum-pinned HTTPS source, verifies its bytes, and keeps the original release URL in the installation record. If the archive is absent, the installer requests the published HTTPS URL.
+
 Archive and Git packages are prepared privately and published by atomic rename under `PLUGIN_INSTALL_DIR/.artifacts/<plugin-id>/<version>/<source-sha256>-<content-sha256>`. The stored installation path binds the exact source artifact and extracted files. Preparing a candidate never replaces an existing version directory. Identical preparations reuse verified contents; changed bytes get a distinct path, and the manager rejects reuse of an already installed immutable version with a different source digest before importing code or running hooks. Legacy source-backed paths and local development directories remain readable.
 
 Verification retains the pinned source checksum. It checks extracted files against their content identity and reports drift without adopting the changed checksum. Unreferenced prepared candidates may remain on disk after validation failure; release-aware retention must protect every active, previous and retained release before removing unreferenced artifacts.

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { constants, createReadStream } from 'node:fs';
+import { type FileHandle, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -199,9 +199,9 @@ export class PluginPackageSourceService {
     sourceKindOverride?: PrismaPluginSourceKind | undefined,
     sourceUriOverride?: string | undefined
   ): Promise<PreparedPluginPackage> {
-    const archivePath = await this.resolveArchivePath(source.uri, tempDir);
-    const checksumSha256 = await hashFile(archivePath);
     const expectedChecksum = source.checksumSha256 ?? registryVersion?.checksumSha256;
+    const archivePath = await this.resolveArchivePath(source.uri, tempDir, expectedChecksum);
+    const checksumSha256 = await hashFile(archivePath);
     if (expectedChecksum && expectedChecksum.toLowerCase() !== checksumSha256.toLowerCase()) {
       throw new Error(`Plugin archive checksum mismatch for ${source.uri}.`);
     }
@@ -297,19 +297,37 @@ export class PluginPackageSourceService {
     return realpath(await mkdtemp(path.join(installDir, '.tmp-plugin-')));
   }
 
-  private async resolveArchivePath(uri: string, tempDir: string): Promise<string> {
+  private async resolveArchivePath(uri: string, tempDir: string, checksum?: string): Promise<string> {
     if (uri.startsWith('http://')) {
       throw new Error('Remote plugin archive downloads require HTTPS.');
     }
     if (uri.startsWith('https://')) {
+      const url = new URL(uri);
+      const cached = checksum && /^[a-f0-9]{64}$/i.test(checksum) ? await this.openCachedArchive(checksum) : undefined;
+      if (cached) return this.snapshotLocalArchive(cached, tempDir);
       return downloadHttpsArchive({
-        uri,
+        uri: url.href,
         tempDir,
         maxPackageBytes: this.maxPackageBytes,
         fetchImpl: this.fetchImpl
       });
     }
-    const source = await open(localPath(uri), 'r');
+    return this.snapshotLocalArchive(await open(localPath(uri), 'r'), tempDir);
+  }
+
+  private async openCachedArchive(checksum: string): Promise<FileHandle | undefined> {
+    const directory = path.join(this.options.installDir, '.archive-cache');
+    try {
+      if (!(await lstat(directory)).isDirectory()) throw new Error('Plugin archive cache must be a directory');
+      return await open(path.join(directory, checksum.toLowerCase() + '.tgz'),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return undefined;
+    }
+  }
+
+  private async snapshotLocalArchive(source: FileHandle, tempDir: string): Promise<string> {
     const destination = path.join(tempDir, 'local-plugin-archive.tgz');
     try {
       const stat = await source.stat();
