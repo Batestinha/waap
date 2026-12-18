@@ -85,4 +85,21 @@ describe('crew inbox filters and pages', () => {
     expect(pageInbox(items, { pageSize: 2, cursor: 'o4' }).nextCursor).toBeNull();
     expect(pageInbox(items, { pageSize: 2, cursor: 'garbage' }).items).toEqual(items.slice(0, 2));
   });
+
+  it('adds every archived row to the first page without using an active slot', () => {
+    const archived = ['Alba', 'Bruno', 'Cris'].map(id => one(chat(id, { archived: true })));
+    const sorted = sortInbox([...items, ...archived], 'za');
+    const first = pageInbox(sorted, { pageSize: 2 });
+    expect(ids(first.items)).toEqual(['zé', 'root@g.us', 'Cris', 'Bruno', 'Alba']);
+    expect(first.nextCursor).toBe('o2');
+    const second = pageInbox(sorted, { pageSize: 2, cursor: first.nextCursor! });
+    expect(ids(second.items)).toEqual(['g@g.us', 'bia']);
+    expect(second.nextCursor).toBe('o4');
+    expect(pageInbox(sorted, { pageSize: 2, cursor: second.nextCursor! })).toEqual({ items: [items[0]], nextCursor: null });
+  });
+
+  it('returns all archived rows with no continuation when there are no active rows', () => {
+    const archived = ['Alba', 'Bruno', 'Cris'].map(id => one(chat(id, { archived: true })));
+    expect(pageInbox(archived, { pageSize: 1 })).toEqual({ items: archived, nextCursor: null });
+  });
 });
