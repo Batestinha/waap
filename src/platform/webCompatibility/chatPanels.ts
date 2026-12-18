@@ -161,8 +161,22 @@ async function stickers(page: Page): Promise<void> {
   });
 }
 
-export async function discardAttachmentPreview(page: Page, editor: string, locale: FixtureLocale): Promise<void> {
-  await page.keyboard.press('Escape');
+/**
+ * WhatsApp can miss an Escape while the editor settles after a size change (12-18, ar_AR: the editor stayed open and
+ * no confirmation appeared for 30 s). Escape also closes an open confirmation, so it is pressed again only after a
+ * wait that found neither the confirmation nor the closed editor.
+ */
+export async function discardAttachmentPreview(page: Page, editor: string, locale: FixtureLocale, retryMs = 8_000): Promise<void> {
+  for (let presses = 1; ; presses++) {
+    await page.keyboard.press('Escape');
+    try { return await confirmDiscard(page, editor, locale, presses < 3 ? { timeout: retryMs } : {}); }
+    catch (error) { if (presses >= 3 || !(error instanceof DiscardNotOffered)) throw error; }
+  }
+}
+
+class DiscardNotOffered extends Error {}
+
+async function confirmDiscard(page: Page, editor: string, locale: FixtureLocale, options: { timeout?: number }): Promise<void> {
   const outcome = await page.waitForFunction((selector, discard) => {
     if (!document.querySelector(selector)?.getClientRects().length) return true;
     const buttonSelector = 'button, [role="button"]';
@@ -180,7 +194,12 @@ export async function discardAttachmentPreview(page: Page, editor: string, local
       return hit && control.contains(hit) ? [control] : [];
     }));
     return controls.size === 1 ? controls.values().next().value : false;
-  }, {}, editor, locale.discard);
+  }, options, editor, locale.discard).catch((error: unknown) => {
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      throw new DiscardNotOffered('Escape neither closed the attachment editor nor offered to discard it', { cause: error });
+    }
+    throw error;
+  });
   const control = outcome.asElement() as ElementHandle<Element> | null;
   try { await control?.click(); }
   finally { await outcome.dispose(); }
