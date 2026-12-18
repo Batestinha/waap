@@ -15,6 +15,8 @@ export interface ResolvedTemplateMessage extends TemplateMessageMentions { text:
 export type TemplateMentionResolver = (reference: Exclude<TemplateMentionReference, { kind: 'all' }>) => Promise<ResolvedTemplateSegment[] | undefined>;
 
 export interface PluginTemplateMentionContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   resolveStableIdentityById?: ((id: string) => Promise<StableIdentityAddressResolution>) | undefined;
   resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
@@ -26,6 +28,9 @@ export interface TemplatePersonTarget { identityId?: string | undefined; wid?: s
 export async function resolvePluginTemplateMentions(fragment: TemplateFragment, input: {
   context: PluginTemplateMentionContext;
   chatId: string;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   /** Logical source group for a body delivered privately, such as a history caption. */
   currentGroupId?: string | undefined;

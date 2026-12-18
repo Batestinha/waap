@@ -75,6 +75,8 @@ export interface PluginReleaseEvidence {
  */
 export interface PluginCommunitySetup { facts: string[] }
 export interface PluginReleaseContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   read(input: { since: string; checkpoints: Record<string, PluginReleaseCheckpoint>; signal?: AbortSignal }): Promise<PluginReleaseEvidence[]>;
   /** Core API 0.3.74 (absent before): the executing scope's setup. */
   setup?(input?: { signal?: AbortSignal }): Promise<PluginCommunitySetup>;

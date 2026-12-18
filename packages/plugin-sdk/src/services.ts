@@ -41,6 +41,9 @@ export interface PluginServiceDeclaration {
 
 /** Delivery audience bound by the host at the original user invocation. */
 export interface PluginInvocationAudience {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   actorIdentityId: string;
   surface: 'group' | 'private';
@@ -55,6 +58,9 @@ export interface PluginServiceCallContext {
   providerPluginId: string;
   serviceId: string;
   method: string;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   actorIdentityId?: string | undefined;
   actorWid?: string | undefined;
@@ -84,6 +90,9 @@ export interface PluginServiceRegistration {
 export interface PluginServiceCallInput {
   serviceId: string;
   method: string;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   actorIdentityId?: string | undefined;
   groupId?: string | undefined;

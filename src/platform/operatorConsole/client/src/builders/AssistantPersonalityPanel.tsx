@@ -15,10 +15,10 @@ import { PersonalitySemanticHumour } from './PersonalitySemanticHumour';
 export function AssistantPersonalityPanel({ control, context, config }: OperatorControlBuilderProps) {
   const template = control.descriptor.ui.builderEndpoints?.state;
   if (!template || !context.scopeId || !context.runtimeBindingId) return null;
-  const profile = template.replace(':scopeId', encodeURIComponent(String(context.scopeId)));
+  const profile = template.replace(':unitId', ':scopeId').replace(':scopeId', encodeURIComponent(String(context.scopeId)));
   const binding = String(context.runtimeBindingId);
   return <UnitPicker key={profile + binding} list={withQueryParams(profile + '/units', { runtimeBindingId: binding })}
-    render={unit => <ScopePersonality key={unit} endpoint={withQueryParams(template.replace(':scopeId', encodeURIComponent(unit)),
+    render={unit => <ScopePersonality key={unit} endpoint={withQueryParams(template.replace(':unitId', ':scopeId').replace(':scopeId', encodeURIComponent(unit)),
       { runtimeBindingId: binding })} replyStyle={config.replyStyle} title={control.descriptor.label} modes={control.descriptor.schema.enum ?? []} />} />;
 }
 

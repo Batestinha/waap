@@ -19,6 +19,9 @@ export interface VerifiedFederatedSubject {
 }
 
 export interface PluginIdentityScopeMembership {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   groupId: string;
   groupWid: string;

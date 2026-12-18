@@ -38,6 +38,9 @@ export interface PluginPermissionExplanation { allowed: boolean; reasons: string
 export interface PluginPermissionRequest {
   actorIdentityId: string;
   action: string;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   pluginId?: string | undefined;
   groupId?: string | undefined;
@@ -69,6 +72,8 @@ export interface DurablePluginCapabilities {
 }
 
 export interface DurablePluginCommandContext<Configuration = unknown> extends PluginCommandContext, PluginStateContext, PluginJobContext, DurablePluginCapabilities {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   config: Configuration;
   i18n: PluginScopedI18n;
   flowEngine: DurableFlowEngine;
@@ -78,6 +83,8 @@ export interface DurablePluginCommandContext<Configuration = unknown> extends Pl
 }
 
 export interface DurablePluginRuntimeContext<Configuration = unknown> extends IntegrationRuntimeContext<Configuration>, DurablePluginCapabilities {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   i18n: PluginScopedI18n;
   audit: PluginAuditLogger;
   logger: { warn(fields: Record<string, unknown>, message: string): void; error(fields: Record<string, unknown>, message: string): void };
@@ -85,6 +92,8 @@ export interface DurablePluginRuntimeContext<Configuration = unknown> extends In
 }
 
 export interface DurablePluginServiceContext<Configuration = unknown> extends DurablePluginRuntimeContext<Configuration> {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   platform: { transport: Pick<TransportAdapter, 'getGroupCapabilities' | 'sendPoll' | 'getPollSendReceipt' | 'releasePollSendReceipt'> };
 }
 

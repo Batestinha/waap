@@ -46,6 +46,9 @@ export interface MessageSlotAttachment {
 export interface MessageSlotRef {
   /** Catalog message key, or the editor id of a localized WhatsApp message. */
   key: string;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | null | undefined;
 }
 

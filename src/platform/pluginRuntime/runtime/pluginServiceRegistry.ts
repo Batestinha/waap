@@ -20,6 +20,7 @@ import { requireStableIdentityAddress } from '../../identity/messageActor';
 import type { IdentityAddressService } from '../../identity/identityAddressService';
 
 type PluginManagerForServices = {
+  profileFor?(unitId: string, chatId?: string | undefined): Promise<string | null>;
   isEnabled(pluginId: string, scopeId: string): Promise<boolean>;
 };
 
@@ -264,6 +265,10 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
     input: PluginServiceCallInput,
     member: boolean
   ): Promise<Output> {
+    if (input.unitId) {
+      if (input.scopeId && input.scopeId !== input.unitId) throw new PluginServiceNotInvokedError('Conflicting unit identifiers.');
+      input = { ...input, scopeId: input.unitId };
+    }
     const record = this.resolveCallRecord(input);
     if (member !== Boolean(record.memberOffer)) throw new PluginServiceNotInvokedError('Subscription methods require a member invocation.');
     const label = `${input.serviceId}.${input.method}`;
@@ -377,6 +382,8 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       const actorId = input.actorIdentityId;
       if (member && (!actorId || !actorAddress)) throw new Error('A verified member is required.');
       const context: PluginServiceCallContext = {
+        unitId: input.scopeId,
+        profileId: await this.deps.pluginManager.profileFor?.(input.scopeId, input.groupWid) ?? currentScopeClockContext(input.scopeId).botProfileId,
         invocationAudience: invocationAudience(input.scopeId, input.actorIdentityId),
         callerPluginId,
         ...(member && setting && actorId && this.deps.setMemberBoolean ? {

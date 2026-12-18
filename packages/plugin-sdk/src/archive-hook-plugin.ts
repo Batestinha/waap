@@ -9,6 +9,8 @@ import type {
 
 /** Host-owned archive export and recipient locale capabilities. */
 export interface ArchiveHookPluginContext extends PluginHookContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   logger: PluginDiagnosticLogger;
   i18n: Partial<PluginTranslationService> & { translatorForIdentity(identityId: string, scopeId?: string | undefined): Promise<TranslateFn> };
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;

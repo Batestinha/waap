@@ -54,6 +54,9 @@ export interface FlowSessionSnapshot {
   originChatId?: string | undefined;
   conversationChatId?: string | undefined;
   identityId: string;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
   state: FlowState;
   expiresAt: Date;
@@ -91,6 +94,9 @@ export interface FlowStartOptions {
   /** Immutable text delivered immediately before the first prompt. */
   initialPromptPreface?: string | undefined;
   initialPromptPrefaceMentions?: TemplateMessageMentions | undefined;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
   /** Validated opaque choice ids for callers that already resolved a scope. */
   preselectedScopeChoiceIds?: string[] | undefined;
@@ -152,6 +158,9 @@ export interface EventAnnouncementCard {
  * appears and keeps it matching the event: call it again with the new details after every change.
  */
 export interface EventAnnouncementInput {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   /** The plugin's own stable key for this event. */
   eventKey: string;

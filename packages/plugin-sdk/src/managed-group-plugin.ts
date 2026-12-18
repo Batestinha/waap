@@ -25,6 +25,8 @@ export interface PluginSubgroupLinkProbeInput {
 }
 
 export interface ManagedGroupExternalActionContext<Configuration = unknown> extends ManagedGroupRuntimeContext<Configuration> {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   releaseContext?: import('./ai').PluginReleaseContext | undefined;
   commandContext?: (() => ManagedGroupOperationContext<Configuration>) | undefined;
   runtimeContext?: (() => ManagedGroupRuntimeContext<Configuration>) | undefined;
@@ -73,17 +75,26 @@ export interface ManagedGroupCapabilities {
     autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup?(input: {
+    unitId?: string | undefined;
+    profileId?: string | undefined;
+    /** @deprecated Use unitId for data and profileId for settings. */
     scopeId: string;
     chatId: string;
     displayName?: string | undefined;
   }): Promise<void>;
   detachManagedGroup?(input: {
+    unitId?: string | undefined;
+    profileId?: string | undefined;
+    /** @deprecated Use unitId for data and profileId for settings. */
     scopeId: string;
     chatId: string;
   }): Promise<void>;
   removeParticipant?(chatId: string, participantWid: string): Promise<void>;
   leaveGroup?(chatId: string): Promise<void>;
   dismantleManagedGroup?(input: {
+    unitId?: string | undefined;
+    profileId?: string | undefined;
+    /** @deprecated Use unitId for data and profileId for settings. */
     scopeId: string;
     chatId: string;
     reason?: string | undefined;
@@ -110,15 +121,21 @@ export interface ManagedGroupCapabilities {
   currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;
 }
 export interface ManagedGroupCommandContext<Configuration = unknown> extends DurablePluginCommandContext<Configuration>, ManagedGroupCapabilities {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   logger?: PluginLogger | undefined;
   /** Core API 0.3.64. WhatsApp group and community administration for an authorized command. */
   whatsappAdministration?: PluginWhatsAppAdministration | undefined;
 }
 export type ManagedGroupOperationContext<Configuration = unknown> = Omit<ManagedGroupCommandContext<Configuration>, 'router'>;
 export interface ManagedGroupRuntimeContext<Configuration = unknown> extends DurablePluginRuntimeContext<Configuration>, ManagedGroupCapabilities {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   logger: PluginLogger;
 }
 export interface ManagedGroupServiceContext<Configuration = unknown> extends DurablePluginServiceContext<Configuration>, ManagedGroupCapabilities {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   logger: PluginLogger;
   platform: { transport: DurablePluginServiceContext['platform']['transport']; communityOperations?: PluginCommunityOperations | undefined;
     workflowTransport?: Pick<TransportAdapter, 'sendText' | 'deleteMessage' | 'setGroupSubject'> | undefined };
