@@ -31,6 +31,25 @@ export const groupMessageSentSchema = z.object({
   recipientCount: z.number().int().nonnegative().max(2147483647)
 });
 
+export const chatOrganizationCollections = ['favorites', 'lists'] as const;
+const actionAt = z.number().int().nonnegative().safe();
+export const chatOrganizationActionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('favorites'), at: actionAt, chats: z.array(address).max(20_000) }),
+  z.object({ kind: z.literal('list'), at: actionAt, id: address, name: z.string().max(200).nullable() }),
+  z.object({ kind: z.literal('membership'), at: actionAt, id: address, chatId: address, member: z.boolean() })
+]);
+
+export const chatOrganizationSnapshotSchema = z.object({
+  collection: z.enum(chatOrganizationCollections),
+  version: z.string().regex(/^[1-9]\d{0,19}$/),
+  startedAt: actionAt,
+  actions: z.array(chatOrganizationActionSchema)
+}).refine(value => value.actions.every(action => (action.kind === 'favorites') === (value.collection === 'favorites')));
+
+export type ChatOrganizationAction = z.infer<typeof chatOrganizationActionSchema>;
+export type ChatOrganizationSnapshot = z.infer<typeof chatOrganizationSnapshotSchema>;
+export type ChatOrganizationCollection = typeof chatOrganizationCollections[number];
+
 export type GroupMessageSent = z.infer<typeof groupMessageSentSchema>;
 export type ChatReceipt = z.infer<typeof chatReceiptSchema>;
 export type ChatStateObservation = z.infer<typeof chatStateObservationSchema>;
@@ -38,4 +57,5 @@ export interface ChatStateObserver {
   onReceipts(receipts: ChatReceipt[]): Promise<void>;
   onGroupMessageSent(sent: GroupMessageSent): Promise<void>;
   onState(observations: ChatStateObservation[]): Promise<void>;
+  onOrganization?(observation: ChatOrganizationAction[] | ChatOrganizationSnapshot): Promise<void>;
 }

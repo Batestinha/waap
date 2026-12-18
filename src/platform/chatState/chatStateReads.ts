@@ -107,13 +107,12 @@ export async function readInboxListState(db: PrismaClient, chats: InboxAccountRe
   }]));
 }
 
-/** One bounded set of account/chat ranges, selected by the inbox after paging. */
-export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccountRead[], includeUnread = true): Promise<Map<string, InboxAccountFacts>> {
-  if (!chats.length) return new Map();
+/** Shared by the inbox and the PostgreSQL plan check, with the original bound parameters. */
+export function inboxAccountFactsQuery(chats: InboxAccountRead[], includeUnread = true): Prisma.Sql {
   const input = JSON.stringify(chats.map(chat => ({
     id: chat.chatId, binding: chat.bindingId, addresses: chatAddresses(chat), preview: chat.searchDocumentId
   })));
-  const rows = await db.$queryRaw<InboxFactRow[]>`
+  return Prisma.sql`
     ${requested(input)}${chatState}, account_addresses AS MATERIALIZED (
       SELECT rb.id, ARRAY(
         SELECT DISTINCT regexp_replace(wid, ':[0-9]+@', '@')
@@ -159,6 +158,12 @@ export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccoun
       AND delivery."waMsgId" = CASE WHEN preview."waMsgId" ~ '^(true|false)_[^_]+_[^_]+'
         THEN split_part(preview."waMsgId", '_', 3) ELSE preview."waMsgId" END
       AND delivery."chatId" = ANY(r.addresses)`;
+}
+
+/** One bounded set of account/chat ranges, selected by the inbox after paging. */
+export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccountRead[], includeUnread = true): Promise<Map<string, InboxAccountFacts>> {
+  if (!chats.length) return new Map();
+  const rows = await db.$queryRaw<InboxFactRow[]>(inboxAccountFactsQuery(chats, includeUnread));
   const now = Date.now();
   return new Map(rows.map(row => [row.id, {
     ...(includeUnread ? { unreadCount: row.unreadCount } : {}),

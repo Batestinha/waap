@@ -1,6 +1,7 @@
+import { writeChatOrganization } from './chatOrganizationStore';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { ChatEventPublisher } from '../chatEvents/chatEvents';
-import type { ChatReceipt, ChatStateObservation, GroupMessageSent } from '../transport/chatStateEvents';
+import type { ChatOrganizationAction, ChatOrganizationSnapshot, ChatReceipt, ChatStateObservation, GroupMessageSent } from '../transport/chatStateEvents';
 
 type Stage = ChatReceipt['type'];
 type Recipient = Partial<Record<Stage, string>> & { lid?: string };
@@ -239,6 +240,22 @@ export class ChatStateStore {
         return rows.map(row => row.chatId);
       });
       for (const chatId of changed) this.events.publish(chatId, 'state');
+    }
+  }
+
+  async onOrganization(observation: ChatOrganizationAction[] | ChatOrganizationSnapshot): Promise<void> {
+    if (!Array.isArray(observation)) {
+      if (await writeChatOrganization(this.db, this.bindingId, observation.collection, observation)) {
+        this.events.publish('chat-organization', 'state');
+      }
+      return;
+    }
+    const favorites = observation.filter(action => action.kind === 'favorites');
+    const lists = observation.filter(action => action.kind !== 'favorites');
+    for (const [collection, actions] of [['favorites', favorites], ['lists', lists]] as const) {
+      if (actions.length && await writeChatOrganization(this.db, this.bindingId, collection, actions)) {
+        this.events.publish('chat-organization', 'state');
+      }
     }
   }
 

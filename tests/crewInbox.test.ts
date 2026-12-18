@@ -1,4 +1,4 @@
-import { InboxOrganizationCache } from '../src/platform/operatorConsole/inboxOrganization';
+import { InboxContactBlocks, readInboxOrganization } from '../src/platform/operatorConsole/inboxOrganization';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConsoleChat, CrewChats } from '../src/platform/governance/units/crewConsole';
@@ -221,16 +221,23 @@ describe('live list state before paging', () => {
     expect(accountFacts).toHaveBeenCalledWith(expect.any(Array), false);
   });
 
-  it('filters favourites and named list membership by default sender and aliases across pages', async () => {
-    const cache = new InboxOrganizationCache();
-    cache.observe('mag', {
-      version: '1', favorites: ['book@g.us', '351910000002@c.us', '351910000003@c.us'],
-      lists: [{ id: '17', name: 'Trips', chats: ['book@g.us', '351910000002@c.us', '351910000003@c.us'] }]
-    }, 1);
-    cache.observe('giz', {
-      version: '1', favorites: ['1234@lid'], lists: [{ id: '17', name: 'Clubs', chats: ['book@g.us', '1234@lid', '351910000003@c.us'] }]
-    }, 1);
-    const organization = (ids: string[], listKey?: string) => cache.forInbox(ids, listKey);
+  it('filters persisted favorites and list membership across pages with a fresh console reader', async () => {
+    const mag = ['book@g.us', '351910000002@c.us', '351910000003@c.us'];
+    const giz = ['book@g.us', '1234@lid', '351910000003@c.us'];
+    const list = (runtimeBindingId: string, name: string, chats: string[]) => ({
+      runtimeBindingId, collection: 'lists', state: {
+        snapshot: { version: '2', startedAt: 5 },
+        actions: [{ kind: 'list', id: '17', name, at: 2 },
+          ...chats.map(chatId => ({ kind: 'membership', chatId, id: '17', member: true, at: 3 }))]
+      }
+    });
+    const query = vi.fn(async () => [
+      list('mag', 'Trips', mag), list('giz', 'Clubs', giz),
+      { runtimeBindingId: 'mag', collection: 'favorites', state: { actions: [{ kind: 'favorites', at: 3, chats: mag }] } },
+      { runtimeBindingId: 'giz', collection: 'favorites', state: { actions: [{ kind: 'favorites', at: 3, chats: ['1234@lid'] }] } }
+    ]);
+    const database = { $queryRaw: query } as never;
+    const organization = (ids: string[], listKey?: string) => readInboxOrganization(database, new InboxContactBlocks(), ids, listKey);
     expect(await twoPages({ filter: 'favourites' }, deps().archive, organization)).toEqual([
       ['351910000001@s.whatsapp.net', 'book@g.us'], ['351910000002@s.whatsapp.net', '351910000003@s.whatsapp.net']
     ]);
@@ -240,20 +247,7 @@ describe('live list state before paging', () => {
     expect(await twoPages({ listKey: JSON.stringify(['giz', '17']) }, deps().archive, organization)).toEqual([
       ['351910000001@s.whatsapp.net', 'book@g.us'], ['351910000003@s.whatsapp.net']
     ]);
-  });
-
-  it('keeps verified snapshots account-scoped and discards stale results after a failed mutation', () => {
-    const cache = new InboxOrganizationCache();
-    cache.observe('mag', { version: '2', lists: [{ id: '17', name: 'Trips', chats: ['1234@lid'] }] }, 2);
-    cache.observe('mag', { version: '4', favorites: ['1234@lid'] }, 1);
-    cache.observeContact('mag', '1234@lid', true, 3);
-    const read = { chatId: '351910000001@c.us', aliases: ['1234@lid'], bindingId: 'mag' };
-    const listKey = JSON.stringify(['mag', '17']);
-    expect(cache.forInbox(['mag', 'giz'], listKey).match(read)).toEqual({ blocked: true, favourite: true, listKeys: [listKey] });
-    expect(cache.forInbox(['mag', 'giz']).match({ ...read, bindingId: 'giz' })).toEqual({});
-    cache.forget('mag', 'favourites', 4);
-    cache.observe('mag', { version: '3', favorites: [] }, 3);
-    expect(cache.forInbox(['mag'], listKey).match(read)).toEqual({ blocked: true, listKeys: [listKey] });
+    expect(query).toHaveBeenCalledTimes(6);
   });
 
   it('keeps the normal inbox entry point on local reads, including thumbnails', async () => {
@@ -272,13 +266,13 @@ describe('live list state before paging', () => {
         }),
         crewInboxAvatarArchive: async () => ({ conversationAvatarDataUrls, getProfilePicture: provider }),
         crewInboxCounts: { get: async () => new Map() },
-        inboxOrganization: new InboxOrganizationCache(),
+        inboxContactBlocks: new InboxContactBlocks(),
         executeRuntimeBridgeActionForBinding: bridge
       });
     await service.executeImplementedOperatorConsoleAction('crew.inbox', { crewId: 'crew-1', filter: 'favourites' });
     await service.executeImplementedOperatorConsoleAction('crew.inbox', { crewId: 'crew-1', filter: 'people', pageSize: 2 });
     expect(conversationAvatarDataUrls).toHaveBeenCalledExactlyOnceWith(expect.any(Array));
-    expect(database.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(database.$queryRaw).toHaveBeenCalledTimes(5);
     expect(bridge).not.toHaveBeenCalled();
     expect(provider).not.toHaveBeenCalled();
   });

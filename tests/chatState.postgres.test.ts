@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
-import { readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../src/platform/chatState/chatStateReads';
+import { inboxAccountFactsQuery, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../src/platform/chatState/chatStateReads';
+import { readChatOrganization } from '../src/platform/chatState/chatOrganizationStore';
 import { ChatStateStore } from '../src/platform/chatState/chatStateStore';
 
 const url = process.env.WABP_CHAT_STATE_TEST_DATABASE_URL;
 describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () => {
   it('reads unknown and capped unread, tracks only phone read-through, and preserves account boundaries', async () => {
     const db = new PrismaClient({ datasourceUrl: url!, log: [{ emit: 'event', level: 'query' }] });
-    const statements: Array<{ query: string; params: string }> = [];
+    const statements: Array<{ query: string }> = [];
     db.$on('query', event => statements.push(event));
     const at = (second: number) => new Date(Date.UTC(2026, 11, 18, 12, 0, second));
     const chatId = '123@g.us';
@@ -79,10 +80,9 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
       expect((await readInboxAccountFacts(db, request)).get(chatId)?.unreadCount).toBe(100);
       expect((await readInboxAccountFacts(db, [{ chatId, bindingId: mag, aliases: [] }])).get(chatId)?.unreadCount).toBeNull();
 
-      const query = statements.findLast(statement => statement.query.includes('WITH requested AS MATERIALIZED'))!;
       const explain = await db.$transaction(async tx => {
         await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
-        return tx.$queryRawUnsafe<Array<{ 'QUERY PLAN': string }>>('EXPLAIN (COSTS OFF) ' + query.query, ...JSON.parse(query.params));
+        return tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(Prisma.sql`EXPLAIN (COSTS OFF) ${inboxAccountFactsQuery(request)}`);
       });
       const plan = explain.map(row => row['QUERY PLAN']).join('\n');
       expect(plan).toMatch(/WaMessage_(?:runtimeBindingId_)?chatId_timestamp_idx/u);
@@ -91,7 +91,23 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
       publish.mockClear();
       await store.onReceipts([{ chatId, type: 'read', messageIds: ['own'], participant: '333@lid', at: at(8).toISOString() }]);
       expect(publish).not.toHaveBeenCalled();
+      await store.onOrganization([{ kind: 'favorites', at: 100, chats: [chatId] }]);
+      const restarted = new ChatStateStore(db, giz, { publish });
+      await restarted.onOrganization([{ kind: 'favorites', at: 99, chats: [] }]);
+      await restarted.onOrganization({
+        collection: 'lists', version: '2', startedAt: 110,
+        actions: [{ kind: 'list', at: 101, id: '17', name: 'Trips' },
+          { kind: 'membership', at: 102, id: '17', chatId, member: true }]
+      });
+      const organization = await readChatOrganization(db, [mag, giz]);
+      expect(organization).toEqual(expect.arrayContaining([
+        expect.objectContaining({ runtimeBindingId: giz, collection: 'favorites', state: { actions: [{ kind: 'favorites', at: 100, chats: [chatId] }] } }),
+        expect.objectContaining({ runtimeBindingId: giz, collection: 'lists' })
+      ]));
+      expect(organization).toHaveLength(2);
+      expect(publish).toHaveBeenCalledTimes(2);
       await db.runtimeBinding.delete({ where: { id: giz } });
+      expect(await readChatOrganization(db, [mag, giz])).toEqual([]);
       expect(await db.waChatState.count({ where: { runtimeBindingId: giz } })).toBe(0);
       expect(await db.waMessageDelivery.count({ where: { runtimeBindingId: giz } })).toBe(0);
     } finally {

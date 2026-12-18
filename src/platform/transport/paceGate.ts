@@ -109,7 +109,10 @@ export const TRANSPORT_PACE_RULES = {
   operateContact: GOVERNED,
   operateNativeAccount: GOVERNED,
   operateNativeContact: GOVERNED,
-  operateNativeChatSettings: GOVERNED,
+  operateNativeChatSettings: { lane: 'by-arguments', resolve: ([, operation]) => ({
+    lane: 'governed',
+    ...(isRecord(operation) && (operation.kind === 'chat-favorites' || operation.kind === 'chat-lists') ? { paceClass: 'lookup' } : {})
+  }) },
   operateNativeGroupSettings: GOVERNED,
   operateChat: { lane: 'by-arguments', resolve: chatOperationRule },
   setAccountDisplayName: GOVERNED,

@@ -66,7 +66,7 @@ describe('Chats row actions', () => {
     expect(actions(noSender)[0]?.disabledReason).toMatch(/No crew account/);
     const disconnected = { runtimeBindingId: 'default', running: true, whatsAppSessionState: 'DISCONNECTED' } as RuntimeContextBot;
     expect(actions(group, { runtimes: [disconnected] })[0]?.disabledReason).toMatch(/disconnected/);
-    expect(actions(direct).find(action => action.key === 'favourite')?.disabledReason).toMatch(/Load favorite status/);
+    expect(actions(direct).find(action => action.key === 'favourite')?.disabledReason).toMatch(/Favorite status is unavailable/);
     expect(actions({ ...direct, favourite: false }).find(action => action.key === 'favourite')?.disabledReason).toBeUndefined();
   });
 

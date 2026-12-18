@@ -469,6 +469,7 @@ model RuntimeBinding {
   waMessages                 WaMessage[]
   waMessageDeliveries        WaMessageDelivery[]
   waChatStates               WaChatState[]
+  waChatOrganization          WaChatOrganization[]
   waMessageMedia             WaMessageMedia[]
   waMessageReactions         WaMessageReaction[]
   waObjectStateEvents        WaObjectStateEvent[]
@@ -2018,6 +2019,15 @@ model WaChatState {
   binding           RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
 
   @@id([runtimeBindingId, chatId])
+}
+
+model WaChatOrganization {
+  runtimeBindingId String
+  collection       String
+  state            Json
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@id([runtimeBindingId, collection])
 }
 
 model WaMessageReply {

@@ -17,7 +17,7 @@ export interface ChatListFilters {
   listKey: string; savedBy: string; inboundTo: string; profileSource: string; profileId: string;
 }
 
-function entry(chat: InboxChat): ChatListEntry {
+export function chatListEntry(chat: InboxChat): ChatListEntry {
   const state = chat.ignored ? 'Ignored' : chat.dismantled ? 'Dismantled' : chat.departure ? STATE_LABEL[chat.departure] : undefined;
   const tags: ChatListTag[] = [
     ...(chat.fixture ? [{ label: 'Test', tone: 'test' as const }] : []),
@@ -27,11 +27,12 @@ function entry(chat: InboxChat): ChatListEntry {
   const draft = chat.actionBindingId
     ? [chat.id, ...(chat.aliases ?? [])].map(id => sessionDrafts.get(`${chat.actionBindingId}:${id}`).trim()).find(Boolean)
     : undefined;
+  const markedUnread = chat.unreadCount == null && chat.markedUnread !== true ? undefined : chat.markedUnread;
   return {
     id: chat.id, kind: chat.kind === 'personal' ? 'person' : chat.kind === 'community' ? 'community' : 'group',
     title: readableChatTitle(chat.title, chat.id), avatarDataUrl: chat.avatarDataUrl, lastMessage: chat.lastMessage, lastMessageAt: chat.lastMessageAt,
     unreadCount: chat.former ? 0 : chat.unreadCount,
-    markedUnread: !chat.former && chat.markedUnread === true, mentioned: !chat.former && chat.mentioned === true,
+    markedUnread: chat.former ? false : markedUnread, mentioned: !chat.former && chat.mentioned === true,
     pinned: chat.pinned, muted: Boolean(chat.mutedUntil && Date.parse(chat.mutedUntil) > Date.now()), archived: chat.archived,
     draft, openable: chat.openable,
     messageCount: chat.messageCount, members: chat.members, phone: chat.phone, role: chat.role, former: chat.former, tags
@@ -40,9 +41,9 @@ function entry(chat: InboxChat): ChatListEntry {
 
 function block(community: InboxCommunity): ChatListBlock {
   return {
-    type: 'community', root: entry(community.root), children: community.children.map(entry),
+    type: 'community', root: chatListEntry(community.root), children: community.children.map(chatListEntry),
     folds: community.former.map(group => ({ key: `${group.pluginId ?? ''}:${group.label}`, label: group.label, badge: group.pluginId,
-      plugin: Boolean(group.pluginId), chats: group.chats.map(entry) }))
+      plugin: Boolean(group.pluginId), chats: group.chats.map(chatListEntry) }))
   };
 }
 
@@ -84,12 +85,12 @@ export function ChatList(props: {
     const byId = new Map<string, InboxChat>();
     const remember = (chat: InboxChat) => { byId.set(chat.id, chat); return chat; };
     const list = (props.inbox?.items ?? []).map((item): ChatListBlock => {
-      if (item.type === 'chat') return { type: 'chat', chat: entry(remember(item.chat)) };
+      if (item.type === 'chat') return { type: 'chat', chat: chatListEntry(remember(item.chat)) };
       [item.community.root, ...item.community.children, ...item.community.former.flatMap(group => group.chats)].forEach(remember);
       return block(item.community);
     });
     if (props.focusedChat && !byId.has(props.focusedChat.id)) {
-      list.push({ type: 'chat', chat: entry(remember(props.focusedChat)) });
+      list.push({ type: 'chat', chat: chatListEntry(remember(props.focusedChat)) });
     }
     return { blocks: list, chats: byId };
   }, [props.inbox, props.focusedChat, draftRevision]);
@@ -137,7 +138,7 @@ export function ChatList(props: {
       {filters.listKey && !lists.some(list => list.key === filters.listKey)
         ? <BodyText role="status" type="secondary">This WhatsApp list is unavailable locally.</BodyText> : null}
     </> : organization?.listsAvailable === false
-      ? <BodyText type="secondary">WhatsApp lists are unavailable locally. Load chat lists in Settings to use this filter.</BodyText> : null}
+      ? <BodyText type="secondary">WhatsApp lists are unavailable locally.</BodyText> : null}
     {peopleFilters ? <>
       <BodyText strong>People</BodyText>
       <PeopleFilters bots={bots} state={props.profileState} profiles={props.profiles} values={filters}
@@ -148,7 +149,7 @@ export function ChatList(props: {
   </Space>;
 
   const favouritesUnavailable = filters.filter === 'favourites' && organization?.favouritesAvailable === false
-    ? <BodyText role="status">Favourites are unavailable locally. Load favorite status in Settings to use this filter.</BodyText> : undefined;
+    ? <BodyText role="status">Favorites are unavailable locally.</BodyText> : undefined;
   const { resolvedTheme } = useAppearance();
   const headerSearch = !phone || !props.selectedId;
   const trigger = <Button size="small" variant={extraFilters ? 'primary' : 'text'}

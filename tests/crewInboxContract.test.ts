@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterInbox, pageInbox, sortInbox, type InboxChat, type InboxItem } from '../src/platform/operatorConsole/crewInboxContract';
+import { filterInbox, pageInbox, separateArchivedInboxChats, sortInbox, type InboxChat, type InboxItem } from '../src/platform/operatorConsole/crewInboxContract';
 
 const chat = (id: string, extra: Partial<InboxChat> = {}): InboxChat => ({ id, kind: 'personal', title: id, lastMessageAt: null, messageCount: 0,
   bots: [], fixture: false, former: false, dismantled: false, ignored: false, ...extra });
@@ -61,6 +61,21 @@ describe('crew inbox filters and pages', () => {
     const hidden = [one(chat('x', { ignored: true }))];
     expect(filterInbox(hidden, { crewId: 'c' })).toEqual([]);
     expect(ids(filterInbox(hidden, { crewId: 'c', state: 'ignored' }))).toEqual(['x']);
+  });
+  it('preserves ignored community children without a chat filter', () => {
+    const ignored = chat('ignored@g.us', { ignored: true, unreadCount: 2, favourite: true, listKeys: ['trips'] });
+    const matching = chat('match@g.us', { unreadCount: 2, favourite: true, listKeys: ['trips'] });
+    const block: InboxItem = { type: 'community', community: { ...community.community, children: [ignored, matching] } };
+    expect(filterInbox([block], { crewId: 'c' })[0]).toBeDefined();
+    for (const filters of [{}, { filter: 'community' }] as const) {
+      const query = { crewId: 'c', ...filters };
+      expect(separateArchivedInboxChats(filterInbox([block], query), query)).toEqual([block]);
+    }
+    for (const filters of [{ filter: 'unread' }, { filter: 'favourites' }, { listKey: 'trips' }] as const) {
+      expect(filterInbox([block], { crewId: 'c', ...filters })).toMatchObject([
+        { community: { children: [{ id: matching.id }] } }
+      ]);
+    }
   });
   it('pages with an opaque offset cursor', () => {
     const first = pageInbox(items, { pageSize: 2 });

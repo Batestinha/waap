@@ -1,4 +1,4 @@
-import { InboxOrganizationCache } from './inboxOrganization';
+import { InboxContactBlocks, readInboxOrganization } from './inboxOrganization';
 import { readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
 import { panelTask } from './chatSurfacesContract';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
@@ -746,7 +746,7 @@ export class OperatorConsoleOperationsService {
   private readonly operatorConsoleOwner: OperatorConsoleOwner;
   private readonly operatorConsoleActorWid: string;
   private readonly nativeControlOperations: NativeControlOperationService;
-  private readonly inboxOrganization = new InboxOrganizationCache();
+  private readonly inboxContactBlocks = new InboxContactBlocks();
   private readonly crewInboxCounts = createKeyedResultCache<Map<string, number>>({
     ttlMs: 30_000, maxEntries: 32, staleWhileRevalidate: false
   });
@@ -1100,12 +1100,12 @@ export class OperatorConsoleOperationsService {
       const result = await this.executeRuntimeBridgeActionForBinding('operator.contact', { chatId: body.chatId, operation: body.operation },
         context.runtimeBindingId, { requireWhatsappReady: true });
       if (result && typeof result === 'object' && 'blocked' in result && typeof result.blocked === 'boolean') {
-        this.inboxOrganization.observeContact(context.runtimeBindingId, body.chatId, result.blocked, startedAt);
+        this.inboxContactBlocks.observeContact(context.runtimeBindingId, body.chatId, result.blocked, startedAt);
       }
       return result;
     } catch (error) {
       if (kind === 'block' || kind === 'unblock') {
-        this.inboxOrganization.observeContact(context.runtimeBindingId, body.chatId, undefined, startedAt);
+        this.inboxContactBlocks.observeContact(context.runtimeBindingId, body.chatId, undefined, startedAt);
       }
       throw error;
     }
@@ -1135,26 +1135,8 @@ export class OperatorConsoleOperationsService {
     }
     if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup','delete-chat-list'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
     if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings' && body.operation.kind !== 'subgroup-suggestions' && body.operation.kind !== 'group-requests' && body.operation.kind !== 'past-members' && body.operation.kind !== 'chat-favorites' && body.operation.kind !== 'chat-lists') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
-    const kind = body.operation.kind;
-    const organization = kind === 'chat-favorites' || kind === 'set-chat-favorite' ? 'favourites'
-      : kind === 'chat-lists' || ['set-chat-list-member', 'create-chat-list', 'rename-chat-list', 'delete-chat-list'].includes(kind) ? 'lists' : undefined;
-    const organizationMutation = kind !== 'chat-favorites' && kind !== 'chat-lists' ? organization : undefined;
-    const startedAt = performance.now();
-    try {
-      const result = await this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId: body.chatId, operation: body.operation },
-        context.runtimeBindingId, { requireWhatsappReady: true });
-      if (organization && result && typeof result === 'object' && 'organization' in result) {
-        const { organization: snapshot, ...chatResult } = result;
-        const observed = this.inboxOrganization.observe(context.runtimeBindingId, snapshot, startedAt);
-        if (!observed && organizationMutation) this.inboxOrganization.forget(context.runtimeBindingId, organizationMutation, startedAt);
-        return chatResult;
-      }
-      if (organizationMutation) this.inboxOrganization.forget(context.runtimeBindingId, organizationMutation, startedAt);
-      return result;
-    } catch (error) {
-      if (organizationMutation) this.inboxOrganization.forget(context.runtimeBindingId, organizationMutation, startedAt);
-      throw error;
-    }
+    return this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId: body.chatId, operation: body.operation },
+      context.runtimeBindingId, { requireWhatsappReady: true });
   }
 
   async operatorAttachmentContent(input: unknown) {
@@ -3456,7 +3438,7 @@ export class OperatorConsoleOperationsService {
       listState: (chats, includeUnread) => readInboxListState(this.db, chats, includeUnread),
       accountFacts: (chats, includeUnread) => readInboxAccountFacts(this.db, chats, includeUnread)
     };
-    return crewInbox(this.db, input, { archive, organization: (ids, listKey) => this.inboxOrganization.forInbox(ids, listKey), relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
+    return crewInbox(this.db, input, { archive, organization: (ids, listKey) => readInboxOrganization(this.db, this.inboxContactBlocks, ids, listKey), relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
       (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: employer },
         { runtimeBindingId: employer }, 'operator', 'read')) });
   }

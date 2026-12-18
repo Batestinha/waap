@@ -161,6 +161,7 @@ const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
 
 type Server struct {
 	chatReceiptBatch       chatReceiptBatch
+	chatOrganizationBatch  chatOrganizationBatch
 	startMu                sync.Mutex
 	companionStore         *sql.DB
 	companion              *companionDevice
@@ -2954,6 +2955,7 @@ func selectWhatsmeowDevice(devices []*store.Device, phoneNumber string, createNe
 
 func (s *Server) Stop() {
 	s.flushChatReceipts()
+	s.flushChatOrganization()
 	s.mu.Lock()
 	client := s.client
 	qrCancel := s.qrCancel
@@ -3326,6 +3328,9 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "disconnected", Reason: "WhatsApp rejected the client version (405); restart the runtime to refresh it"})
 	case *events.AppState:
 		s.noteFavoriteSticker(event.Index, event.GetStickerAction())
+		if organization := mapChatOrganizationAction(event); organization != nil && organization.At > 0 {
+			s.queueChatOrganization(*organization)
+		}
 	case *events.AppStateSyncComplete:
 		s.noteAppStateSync(event)
 	case *events.AppStateSyncError:

@@ -3017,6 +3017,22 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(onGroupMessageSent).toHaveBeenCalledExactlyOnceWith(sent);
   });
 
+  it('persists organization events and verified Settings readbacks through the account observer', async () => {
+    const onOrganization = vi.fn(async () => {});
+    const action = { kind: 'favorites', at: 123, chats: ['123@g.us'] };
+    const organization = { collection: 'favorites', version: '2', startedAt: 125, actions: [action] };
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ complete: true, favorite: true, organization }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl,
+      chatStateObserver: { onOrganization, onGroupMessageSent: vi.fn(), onReceipts: vi.fn(), onState: vi.fn() } });
+    const handle = (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent.bind(adapter);
+    await handle({ type: 'chat_organization', chatOrganization: [action] });
+    expect(onOrganization).toHaveBeenNthCalledWith(1, [action]);
+    await expect(adapter.operateNativeChatSettings('123@g.us', { kind: 'set-chat-favorite', enabled: true }))
+      .resolves.toEqual({ complete: true, favorite: true });
+    expect(onOrganization).toHaveBeenNthCalledWith(2, organization);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it('reconciles local chat settings on each SSE connection', async () => {
     let connections = 0;
     let closeFirst: (() => void) | undefined;

@@ -1,3 +1,5 @@
+import { missingChatOrganization } from '../../platform/chatState/chatOrganizationStore';
+import { createChatOrganizationSeed } from './chatOrganizationSeed';
 import { ChatStateStore } from '../../platform/chatState/chatStateStore';
 import { createRedisChatEventPublisher, type ChatEventPublisher } from '../../platform/chatEvents/chatEvents';
 import { archiveLiveMessage } from '../../platform/chatEvents/liveArchive';
@@ -2021,6 +2023,13 @@ async function main(): Promise<void> {
     }
   };
 
+  const chatOrganizationSeed = createChatOrganizationSeed({
+    missing: () => missingChatOrganization(prisma, config.RUNTIME_BINDING_ID),
+    transport: runtimeTransport,
+    isReady: () => runtimeStatus.whatsappReady && !runtimeDraining,
+    onError: error => logger.warn({ error: describeRuntimeError(error) }, 'WhatsApp organization seed did not complete')
+  });
+
   const handleTransportReady = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<void> => {
     if (runtimeDraining) {
       return;
@@ -2053,6 +2062,7 @@ async function main(): Promise<void> {
       }
       runtimeStatus.whatsappReady = true;
       runtimeStatus.state = 'ready';
+      chatOrganizationSeed.ready(normalizedBotWid);
       runtimeStatus.botWid = normalizedBotWid;
       runtimeStatus.lastReadyAt = new Date().toISOString();
       delete runtimeStatus.pairingCode;
@@ -3624,6 +3634,7 @@ async function main(): Promise<void> {
         await handleTransportReady(botWid, "ready-event", info);
       },
       onDisconnected: async (reason) => {
+        chatOrganizationSeed.cancel();
         currentBotWid = undefined;
         currentBotIdentityId = undefined;
         runtimeStatus.whatsappReady = false;
@@ -4025,7 +4036,9 @@ async function main(): Promise<void> {
         await worker?.close();
         await assistantWorker?.close();
         await outboxWorker?.close();
+        chatOrganizationSeed.cancel();
         await transport.stop();
+        await chatOrganizationSeed.settled();
         await stopCrewContactDelivery();
         await pluginEventDispatcher?.shutdown();
         await queue.close();
@@ -4316,11 +4329,7 @@ function createRuntimeAdminActions(input: {
               operation.kind === 'set-chat-list-member' || operation.kind === 'create-chat-list' ||
               operation.kind === 'rename-chat-list' || operation.kind === 'delete-chat-list') {
             if (!input.transport.operateNativeChatSettings) throw httpError(501, 'Synchronized chat organization is unavailable.');
-            const result = await input.transport.operateNativeChatSettings(chatId, operation);
-            if (operation.kind === 'set-chat-favorite' && objectValue(result).complete === true) {
-              input.chatEvents.publish(chatId, 'state');
-            }
-            return result;
+            return input.transport.operateNativeChatSettings(chatId, operation);
           }
           if (operation.kind === 'inspect-settings') {
             if (input.transport.operateNativeChatSettings) {

@@ -60,10 +60,21 @@ type ChatState struct {
 	Archived   *bool    `json:"archived,omitempty"`
 }
 
+type ChatOrganizationAction struct {
+	Kind   string    `json:"kind"`
+	At     int64     `json:"at"`
+	Chats  *[]string `json:"chats,omitempty"`
+	ID     string    `json:"id,omitempty"`
+	Name   *string   `json:"name"`
+	ChatID string    `json:"chatId,omitempty"`
+	Member *bool     `json:"member,omitempty"`
+}
+
 type Event struct {
-	GroupMessageSent *GroupMessageSent `json:"groupMessageSent,omitempty"`
-	Receipts         []ChatReceipt     `json:"receipts,omitempty"`
-	ChatStates       []ChatState       `json:"chatStates,omitempty"`
+	ChatOrganization []ChatOrganizationAction `json:"chatOrganization,omitempty"`
+	GroupMessageSent *GroupMessageSent        `json:"groupMessageSent,omitempty"`
+	Receipts         []ChatReceipt            `json:"receipts,omitempty"`
+	ChatStates       []ChatState              `json:"chatStates,omitempty"`
 
 	Type               string                            `json:"type"`
 	At                 string                            `json:"at"`

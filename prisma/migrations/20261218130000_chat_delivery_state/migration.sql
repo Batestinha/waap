@@ -37,4 +37,13 @@ CREATE TABLE "WaChatState" (
         REFERENCES "RuntimeBinding"("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
+CREATE TABLE "WaChatOrganization" (
+    "runtimeBindingId" TEXT NOT NULL,
+    "collection" TEXT NOT NULL,
+    "state" JSONB NOT NULL,
+    CONSTRAINT "WaChatOrganization_pkey" PRIMARY KEY ("runtimeBindingId", "collection"),
+    CONSTRAINT "WaChatOrganization_runtimeBindingId_fkey" FOREIGN KEY ("runtimeBindingId")
+        REFERENCES "RuntimeBinding"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
 COMMIT;

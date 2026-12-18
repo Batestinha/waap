@@ -1,4 +1,4 @@
-import { chatReceiptSchema, chatStateObservationSchema, groupMessageSentSchema, type ChatStateObserver } from './chatStateEvents';
+import { chatOrganizationActionSchema, chatOrganizationSnapshotSchema, chatReceiptSchema, chatStateObservationSchema, groupMessageSentSchema, type ChatStateObserver } from './chatStateEvents';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { companionRoutingRequired, type CompanionBinding } from '../whatsapp/companion';
@@ -361,6 +361,7 @@ interface RpcEvent {
   receipts?: unknown;
   groupMessageSent?: unknown;
   chatStates?: unknown;
+  chatOrganization?: unknown;
   participantChange?: RpcParticipantChangeEvent | undefined;
   reachoutTimelock?: { active?: unknown; endsAt?: unknown; enforcementType?: unknown } | undefined;
 }
@@ -1549,8 +1550,18 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
   }
 
-  operateNativeChatSettings(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown> {
-    return this.request('POST', '/v1/chats/settings', { chatId, ...operation });
+  async operateNativeChatSettings(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown> {
+    const result = await this.request<Record<string, unknown>>('POST', '/v1/chats/settings', { chatId, ...operation }, 30_000, false, 'operateNativeChatSettings');
+    if (result && typeof result === 'object' && 'organization' in result) {
+      const { organization, ...settings } = result;
+      try {
+        await this.chatStateObserver?.onOrganization?.(chatOrganizationSnapshotSchema.parse(organization));
+      } catch (error) {
+        logger.warn({ error }, 'Could not persist the verified WhatsApp organization snapshot');
+      }
+      return settings;
+    }
+    return result;
   }
 
   operateNativeGroupSettings(chatId: string, operation: NativeGroupSettingsOperation): Promise<unknown> {
@@ -2931,6 +2942,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
     if (event.type === 'receipt' && this.chatStateObserver) {
       await this.chatStateObserver.onReceipts(chatReceiptSchema.array().parse(event.receipts));
+      return;
+    }
+    if (event.type === 'chat_organization' && this.chatStateObserver?.onOrganization) {
+      await this.chatStateObserver.onOrganization(chatOrganizationActionSchema.array().parse(event.chatOrganization));
       return;
     }
     if (event.type === 'chat_state' && this.chatStateObserver) {

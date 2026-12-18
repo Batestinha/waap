@@ -61,7 +61,7 @@ function departureOf(chat: ConsoleChat): InboxChat['departure'] {
  * `crew.inbox` (USER 12-11): the Chats composer's list for one crew. Communities with their groups nested under the
  * root, standalone groups and every person the crew knows, with or without messages; filtered, sorted and paged here.
  */
-export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: InboxArchive; relations?: InboxRelations | undefined; organization?: (bindingIds: string[], listKey?: string) => { summary: InboxOrganization; match: (read: InboxAccountRead) => Pick<InboxChat, 'favourite' | 'listKeys' | 'blocked'> } }): Promise<CrewInbox> {
+export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: InboxArchive; relations?: InboxRelations | undefined; organization?: (bindingIds: string[], listKey?: string) => Promise<{ summary: InboxOrganization; match: (read: InboxAccountRead) => Pick<InboxChat, 'favourite' | 'listKeys' | 'blocked'> }> }): Promise<CrewInbox> {
   const base = await crewChats(db, { crewId: input.crewId, directory: true, peopleLimit: 20000, savedBy: input.savedBy, inboundTo: input.inboundTo,
     profileId: input.profileId, profileSource: input.profileSource });
   const ids = base.bots.map(bot => bot.bindingId);
@@ -187,7 +187,7 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
   const all = [...communities.flatMap(block => [block.root, ...block.children, ...block.former.flatMap(row => row.chats)]), ...groups, ...people];
   const employer = base.bots.find(bot => bot.standing === 'employer')?.bindingId ?? ids[0] ?? '';
   const reads = new Map<InboxChat, InboxAccountRead>();
-  const organization = deps.organization?.(ids, input.listKey);
+
   for (const chat of all) {
     if (!chat.id.includes('@')) continue;
     const { sendAs, reader } = resolveChatSender(base.bots, chat, employer, '', '');
@@ -195,11 +195,14 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
     if (!reader) continue;
     const read = { chatId: chat.id, aliases: chat.aliases ?? [], bindingId: reader };
     reads.set(chat, read);
-    Object.assign(chat, organization?.match(read));
+
   }
   const includeUnread = input.filter === 'unread';
-  const listState = await deps.archive.listState?.([...reads.values()], includeUnread);
-  for (const chat of all) Object.assign(chat, listState?.get(chat.id));
+  const [listState, organization] = await Promise.all([
+    deps.archive.listState?.([...reads.values()], includeUnread),
+    deps.organization?.(ids, input.listKey)
+  ]);
+  for (const [chat, read] of reads) Object.assign(chat, listState?.get(chat.id), organization?.match(read));
   const filtered = sortInbox(separateArchivedInboxChats(filterInbox(items, input), input), input.sort ?? 'recent');
   const page = pageInbox(filtered, input);
 

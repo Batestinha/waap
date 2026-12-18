@@ -71,7 +71,7 @@ export function useChatRowActions(props: {
     const muted = Boolean(chat.mutedUntil && Date.parse(chat.mutedUntil) > Date.now());
     const favouriteReason = disabledReason ?? (caps?.nativeMethods && !caps.nativeMethods.includes('operateNativeChatSettings')
       ? 'Synchronized chat organization is unavailable for this account.'
-      : chat.favourite === undefined ? 'Load favorite status in Settings first.' : undefined);
+      : chat.favourite === undefined ? 'Favorite status is unavailable locally.' : undefined);
     const blockReason = disabledReason ?? (caps?.contactActions === false && !caps.nativeMethods?.includes('operateNativeContact')
       ? 'Contact operations are unavailable for this account.' : undefined);
     const leaveReason = disabledReason ?? (caps?.group?.botIsMember === false ? 'The WhatsApp account is no longer in this group.' : undefined);

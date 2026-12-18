@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChatStateStore, deliveryTick, mergeChatState, mergeReceipts } from '../src/platform/chatState/chatStateStore';
 import { Prisma } from '@prisma/client';
-import { readInboxAccountFacts, readInboxListState } from '../src/platform/chatState/chatStateReads';
+import { inboxAccountFactsQuery, readInboxAccountFacts, readInboxListState } from '../src/platform/chatState/chatStateReads';
 import type { ChatReceipt, ChatStateObservation } from '../src/platform/transport/chatStateEvents';
 import { createKeyedResultCache } from '../src/platform/operatorConsole/keyedResultCache';
 
@@ -139,14 +139,22 @@ describe('delivery and chat-state writes', () => {
     expect(result.get('456@g.us')).toEqual({ unreadCount: 100, delivery: 'read', mentioned: true });
   });
 
+  it('keeps JSON input bound when composing the PostgreSQL EXPLAIN statement', () => {
+    const query = inboxAccountFactsQuery([{ chatId: '123@g.us', bindingId: 'account', aliases: ['quoted"identifier@lid'] }]);
+    const explain = Prisma.sql`EXPLAIN (COSTS OFF) ${query}`;
+    expect(explain.text).toBe('EXPLAIN (COSTS OFF) ' + query.text);
+    expect(explain.values).toEqual(query.values);
+    expect(JSON.parse(String(explain.values[0]))[0].addresses).toContain('quoted"identifier@lid');
+  });
+
   it('only reads crew-wide message ranges for the unread filter', async () => {
-    const $queryRaw = vi.fn(async (_strings: TemplateStringsArray, ..._values: unknown[]) => []);
+    const $queryRaw = vi.fn(async (_strings: TemplateStringsArray | Prisma.Sql, ..._values: unknown[]) => []);
     const db = { $queryRaw } as never;
     const chats = [{ chatId, bindingId: 'one', aliases: ['999@lid'] }];
     await readInboxListState(db, chats, false);
     await readInboxListState(db, chats, true);
     await readInboxAccountFacts(db, chats, false);
-    const queries = $queryRaw.mock.calls.map(([strings, ...values]) => Prisma.sql(strings, ...values).sql);
+    const queries = $queryRaw.mock.calls.map(([strings, ...values]) => ('sql' in strings ? strings : Prisma.sql(strings, ...values)).sql);
     expect(queries[0]).toContain('JOIN "WaChatState"');
     expect(queries[0]).not.toContain('FROM "WaMessage"');
     expect(queries[1]).toContain('FROM "WaMessage"');
