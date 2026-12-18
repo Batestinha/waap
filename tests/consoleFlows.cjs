@@ -934,7 +934,7 @@ async function run(browser,width,lang){
     assert.deepEqual(errors,[]);
     return;
   }
-  if (process.env.ACCOUNT_SECTION_LAYOUT) {
+  if (process.env.SECTION_CONSISTENCY) {
     fixtures['cloud-binding'] = {
       account: { appType: 'business' }, source: 'none', revision: 0, callbackPath: '/webhooks/whatsapp/flows/fixture',
     };
@@ -967,6 +967,24 @@ async function run(browser,width,lang){
     const links = await page.$$eval('.account-connections a', nodes => nodes.map(node => new URL(node.href).searchParams.get('tab')));
     assert.deepEqual(links, ['telephony', 'primary', 'linked', 'linked']);
     await shot('account-section-layout');
+
+    fixtures.sample0 = { plugin: { pluginId: 'sample0', installed: true }, enabledProfiles: [] };
+    await go(installedPluginsPath + '?plugin=sample0');
+    await page.waitForSelector('.plugin-detail-page .m-section-box', { visible: true });
+    const pluginSections = await page.$$eval('.plugin-detail-page section[aria-labelledby]', sections => sections.map(section => {
+      const title = document.getElementById(section.getAttribute('aria-labelledby'));
+      const box = section.querySelector(':scope > .m-section-box');
+      return { title: title.textContent.trim(), size: getComputedStyle(title).fontSize, border: getComputedStyle(box).borderTopWidth };
+    }));
+    assert.deepEqual(pluginSections.map(({ title }) => title), ['Used by', 'What it may do', 'Works with']);
+    assert(pluginSections.every(({ size, border }) => size === wanted[0].size && border === '1px'));
+    await shot('plugin-section-layout');
+
+    await go('/ai-routing?previewBot=b0');
+    const routing = await page.waitForSelector('section[aria-labelledby] .m-section-box:has(.routes)', { visible: true });
+    const heading = await routing.evaluate(list => document.getElementById(list.closest('section').getAttribute('aria-labelledby')).textContent);
+    assert.equal(heading, 'Installation-wide availability');
+    await shot('routing-section-layout');
     assert.deepEqual(errors, []);
     await browserContext.close();
     return;
