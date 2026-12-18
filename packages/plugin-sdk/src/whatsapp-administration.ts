@@ -17,6 +17,9 @@ export type WhatsAppAdministrationResult =
 
 /** Call from an authorized command with the group and Shared Settings resolved by the command router. */
 export type PluginWhatsAppAdministration = (input: {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   groupWid: string;
   actorIdentityId: string;

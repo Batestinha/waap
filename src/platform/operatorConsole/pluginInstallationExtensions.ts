@@ -53,7 +53,7 @@ export class PluginInstallationExtensions {
     const declaration = manifest.consoleOperations.find(op => op.operationId === operationId);
     const endpoint = `/api/v1/plugins/${pluginId}/:scopeId/operations/${operation}`;
     if (!declaration || !operations.has(operationId) ||
-      !panels.some(panel => Object.values(panel.builderEndpoints).some(url => url.split('?')[0] === endpoint))) {
+      !panels.some(panel => Object.values(panel.builderEndpoints).some(url => url.replace('/:unitId/', '/:scopeId/').split('?')[0] === endpoint))) {
       throw error(404, 'Operation unavailable in this extension.');
     }
     if (readOnly && declaration.access !== 'read') throw error(405, 'Use POST for this operation.');

@@ -69,6 +69,9 @@ export interface DurableStartOptions {
   executionClass?: 'interactive' | 'maintenance' | undefined;
   /** The run's chat, for the pace gate and the console. */
   groupWid?: string | undefined;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
 }
 
@@ -117,6 +120,8 @@ export interface PluginDurable {
 }
 
 export interface PluginDurableContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   /** Core API 0.3.95: present when the host runs durable functions (`call` since 0.3.96). */
   durable?: PluginDurable | undefined;
 }

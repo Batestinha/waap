@@ -11,6 +11,9 @@ import type { PluginExternalActionRegistration } from './external-actions';
 export type PluginMemberScopeFor = (scopeId: string) => Promise<{ id: string; name: string }>;
 
 export interface PluginCoveredGroup {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   groupId: string;
   groupWid: string;
@@ -20,6 +23,8 @@ export interface PluginCoveredGroup {
 
 /** Capabilities supplied by the host; no host configuration or account database is imported. */
 export interface PluginHookContext extends ServicePluginContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   /** A narrow admission grant never authorizes other management operations. */
   canApproveMembership?: ((scopeId: string, groupWid: string) => Promise<boolean>) | undefined;
   crewCollection?: import('./data-store').PluginCrewCollection | undefined;

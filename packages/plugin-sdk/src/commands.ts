@@ -34,6 +34,9 @@ export type CommandResponse =
 export interface PrivateManagedTargetChoice {
   id: string;
   label: string;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
 }
 
@@ -47,12 +50,17 @@ export interface CommandRouteInput {
   command: ParsedCommand;
   transport: TransportAdapter;
   actor?: MessageActor | undefined;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
   privateManagedTargetId?: string | undefined;
   signal?: AbortSignal | undefined;
 }
 
 export interface CommandContext extends CommandRouteInput {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   commandConversation?: CommandConversationContext | undefined;
   locale: string;
   t: TranslateFn;
@@ -79,6 +87,9 @@ export type CommandHandler = (context: CommandContext) => Promise<CommandResult>
 export interface RoutedCommandResult extends CommandResult {
   commandConversation?: CommandConversationContext | undefined;
   metadata: ResolvedCommandMetadata;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -113,4 +124,10 @@ export function requireScopeId(context: Pick<CommandContext, 'targets' | 'scopeI
   const scopeId = context.targets?.scope?.id ?? context.scopeId;
   if (!scopeId) throw new Error('This plugin command requires a managed group scope.');
   return scopeId;
+}
+
+export function requireUnitId(context: Pick<CommandContext, 'targets' | 'unitId'>): string {
+  const unitId = context.unitId ?? context.targets?.scope?.id;
+  if (!unitId) throw new Error('This plugin command requires a managed group scope.');
+  return unitId;
 }

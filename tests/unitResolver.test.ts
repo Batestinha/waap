@@ -144,8 +144,8 @@ describe('plugin scope settings', () => {
     });
     const scoped = new PluginScopeSettings(new UnitResolver(db as never, 'giz'), settings());
     expect(await scoped.listEnabledScopes('p')).toEqual([
-      { scopeId: 'unit-walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-walking' },
-      { scopeId: 'unit-solo', kind: 'GROUP_BUNDLE', name: 'Unit unit-solo' }
+      { scopeId: 'unit-walking', unitId: 'unit-walking', profileId: 'walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-walking' },
+      { scopeId: 'unit-solo', unitId: 'unit-solo', profileId: 'walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-solo' }
     ]);
   });
 

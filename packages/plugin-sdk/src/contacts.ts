@@ -14,6 +14,9 @@ export interface PluginContactSaveReceipt {
 }
 
 export interface PluginContactSaveInput {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   groupWid: string;
   wid: string;

@@ -135,6 +135,9 @@ export function isChatArchiveExportTooLargeError(error: unknown): error is ChatA
 
 
 export interface PluginChatArchiveExportInput {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   actorWid: string;
   chatId: string;
@@ -166,6 +169,9 @@ export interface ChatArchiveNativeHistoryCount {
 }
 
 export interface PluginNativeHistoryCountInput {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   chatId: string;
   /** When the member joined. Default: now. */
@@ -191,6 +197,9 @@ export interface PluginArchivedSticker {
 }
 
 export interface PluginArchivedStickerListInput {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   chatId: string;
   /** Return stickers whose mediaId sorts after this one. */
@@ -200,6 +209,9 @@ export interface PluginArchivedStickerListInput {
 }
 
 export interface PluginArchivedStickerStageInput {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   chatId: string;
   mediaId: string;

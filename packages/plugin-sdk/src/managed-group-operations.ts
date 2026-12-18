@@ -3,6 +3,9 @@ import type { CreatedGroup } from './transport';
 import type { ChatArchiveReplayResult } from './archive-policy';
 import type { DismantleManagedGroupStep } from './group-lifecycle';
 export interface CommunitySuggestionTargetInput {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   communityJid?: string | undefined;
 }
@@ -24,17 +27,26 @@ export interface PluginCommunityOperations extends PluginCommunitySubgroupOperat
     autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup(input: {
+    unitId?: string | undefined;
+    profileId?: string | undefined;
+    /** @deprecated Use unitId for data and profileId for settings. */
     scopeId: string;
     chatId: string;
     displayName?: string | undefined;
   }): Promise<void>;
   detachManagedGroup(input: {
+    unitId?: string | undefined;
+    profileId?: string | undefined;
+    /** @deprecated Use unitId for data and profileId for settings. */
     scopeId: string;
     chatId: string;
   }): Promise<void>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
   dismantleManagedGroup(input: {
+    unitId?: string | undefined;
+    profileId?: string | undefined;
+    /** @deprecated Use unitId for data and profileId for settings. */
     scopeId: string;
     chatId: string;
     reason?: string | undefined;

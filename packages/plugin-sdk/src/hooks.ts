@@ -6,6 +6,9 @@ import type { PluginAction } from './actions';
 /** Core API 0.3.39: a delivery the plugin planned, re-checked when it is about to be sent. */
 export interface PluginDeliveryAuthorizationInput {
   kind: 'history-delivery';
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   /** The archived chat whose history is being delivered. */
   sourceChatId: string;
@@ -19,6 +22,7 @@ export interface PluginDeliveryAuthorizationInput {
  * group the person is in (GROUP), a community they belong to (COMMUNITY), or was given to the person alone (PRIVATE).
  */
 export interface PluginPrivateContext {
+  profileId?: string | undefined;
   source: 'GROUP' | 'COMMUNITY' | 'PRIVATE';
   /** The unit (community or group) whose data the context uses; `direct:person:<identityId>` for a private-only profile. */
   unitId: string;
@@ -30,6 +34,9 @@ export interface PluginPrivateContext {
 export interface PluginBaseEvent {
   pluginId: string;
   /** The unit (community or group) the event belongs to; with Bot Profiles, the same as privateContext.unitId. */
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -72,12 +79,18 @@ export interface PluginPrivateMessageRoutingEnvelope {
 
 export type PluginPrivateMessageRoute =
   | {
+      unitId?: string | undefined;
+      profileId?: string | undefined;
+      /** @deprecated Use unitId for data and profileId for settings. */
       scopeId: string;
       groupWid: string;
       groupId?: string | undefined;
     }
   | {
       /** Handler-authorized direct scope, bound to the exact originating chat. */
+      unitId?: string | undefined;
+      profileId?: string | undefined;
+      /** @deprecated Use unitId for data and profileId for settings. */
       scopeId: `direct:${string}`;
       privateChatId: string;
     };
@@ -95,6 +108,9 @@ export interface PluginPrivatePollVoteRoutingEnvelope {
 }
 
 export interface PluginPrivatePollVoteRoute {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   groupWid: string;
   groupId?: string | undefined;
