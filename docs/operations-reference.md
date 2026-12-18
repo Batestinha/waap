@@ -699,7 +699,7 @@ inspection before retrying. WhatsApp Web feature-gap operations require its
 linked provider. The standalone Chat Archive application remains read-only.
 
 Platform → Plugins contains the tabs Installed, Updates and Sources. In **Updates**, the owner can update all eligible packages, enable hourly automatic updates, or exempt individual plugins from automatic updates. Open plugin settings in Bots → Bot Profiles → Plugins or follow a profile link from the installed package. Operations → Attention lists unresolved
-warnings and errors; Diagnostics shows the health of the bots, their connections, the database and plugins.
+warnings and errors, with the health of the bots, their connections, the database and plugins below. History holds Activity and Statistics.
 
 Operator drafts stay in the current browser tab per account and conversation, including attachment references and reply selection, until sign-out. Attachments expire after 24 hours; queued deliveries retain their files. Manual sends expose queue/provider-acceptance status and require inspection after an uncertain failure. Failed manual sends appear in Attention with the exact conversation link. Group invite joins distinguish confirmed membership from requests awaiting approval; join-request controls require actual WhatsApp administrator capabilities.
 

@@ -442,15 +442,13 @@ export function OperatorLayout(props: {
 }
 
 const VIEW_ICONS: Partial<Record<OperatorConsolePageDescriptor['renderer'], Parameters<typeof navIcon>[0]>> = {
-  activity: 'activity',
   chatArchive: 'database',
   controls: 'settings',
   conversations: 'messages',
   notifications: 'attention',
-  overview: 'diagnostics',
   pluginCatalog: 'plugins',
   scopes: 'bot',
-  statistics: 'statistics',
+  statistics: 'activity',
   whatsAppAccountsProviders: 'devices',
 };
 

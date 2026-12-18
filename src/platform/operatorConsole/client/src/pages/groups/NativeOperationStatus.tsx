@@ -49,8 +49,8 @@ export function NativeOperationStatus(props: OperationTarget) {
   return <Space direction="vertical" className="full-width">
     {operation ? <Alert withIcon tone={status === 'failed' ? 'error' : status === 'succeeded' ? 'success' : 'info'}
       title={`${label} · ${status}`} detail={operation.error}
-      action={chatId ? <Button size="small" href={withQueryParams('/operations/activity', {
-        runtimeBindingId, operationId: operation.operationId
+      action={chatId ? <Button size="small" href={withQueryParams('/operations/history', {
+        view: 'activity', runtimeBindingId, operationId: operation.operationId
       })}>View in Activity</Button> : null} /> : null}
     {error ? <Alert tone="warning" title="Could not read the operation" detail={error}
       action={<Button size="small" onClick={() => setRevision(value => value + 1)}>Retry</Button>} /> : null}

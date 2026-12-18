@@ -311,8 +311,8 @@ function ActivityEventCard({ event: row }: { event: ActivityEvent }) {
       </div>
       <p>{[who.label, ...context].join(' · ')}</p>
       {outcome ? <StatusLabel tone={outcome.tone}>{outcome.text}</StatusLabel> : null}
-      {operation && binding ? <Button size="small" href={withQueryParams('/operations/activity', {
-        runtimeBindingId: binding, operationId: operation
+      {operation && binding ? <Button size="small" href={withQueryParams('/operations/history', {
+        view: 'activity', runtimeBindingId: binding, operationId: operation
       })}><>View operation</></Button> : null}
       <TechnicalDetails title="Event details" items={[
         { label: 'Action', value: row.action },
