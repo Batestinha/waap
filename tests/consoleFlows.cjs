@@ -186,6 +186,7 @@ async function run(browser,width,lang){
     </body></html>` };
   }
   let messageMenuReads = 0;
+  let dismissed = false;
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
@@ -290,8 +291,12 @@ async function run(browser,width,lang){
       }
     }
     if(process.env.HIG_WORKFLOWS && key==='power' && req.method()==='PATCH'){
-      fixtures['operator-notifications']={...fixtures['operator-notifications'],notifications:[]};
+      dismissed = JSON.parse(req.postData()).dismissed;
       payload={ok:true};
+    }
+    if (process.env.HIG_WORKFLOWS && key === 'operator-notifications' && dismissed) {
+      payload = {...payload,notifications:url.searchParams.get('status') === 'dismissed'
+        ? payload.notifications.map(item => ({...item,dismissedAt:now})) : []};
     }
     if(key==='operator-notifications'&&url.searchParams.get('q'))payload={...payload,notifications:[]};
     if(req.method()!=='GET')writes.push({key,status,data:req.postData()});
@@ -351,7 +356,14 @@ async function run(browser,width,lang){
     await page.locator('::-p-text(Dismiss)').filter(el => el.closest('[role=menuitem],button')).click();
     await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Attention summary');
     assert.deepEqual(errors, []);
-    console.log('Plugin review, notification filters and dismissal passed at ' + width);
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Actions for Service unavailable"]'));
+    await go('/operator-notifications?status=dismissed');
+    await page.click('[aria-label="Actions for Service unavailable"]');
+    await page.locator('::-p-text(Restore)').filter(el => el.closest('[role=menuitem],button')).click();
+    await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Attention summary' &&
+      document.activeElement.textContent.includes('restored'));
+    assert.deepEqual(errors, []);
+    console.log('Plugin review, notification filters, dismissal and restore passed at ' + width);
     await browserContext.close();
     return;
   }
