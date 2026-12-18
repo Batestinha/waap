@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useFeedback } from '#ui';
-import { ShieldAlert, Trash2 } from 'lucide-react';
+import { ShieldAlert, Trash2 } from '../../components/ActionSymbols';
 import type { ChatListRowAction } from './conversationDirectory';
 import type { InboxChat } from '../../../../crewInboxContract';
 import type { RuntimeContextBot } from '../../types';

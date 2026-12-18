@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Input, ConfirmAction, ComboBox, Space, Switch } from '#ui';
 import { Link } from 'react-router-dom';
-import { Play, Square } from 'lucide-react';
+import { Play, Square } from '../../components/ActionSymbols';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { Section, SettingRow } from '../../components/modern';
 import { option, postBot, surfaceNames, type Account, type Directory } from './CrewRuleEditor';

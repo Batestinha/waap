@@ -2,7 +2,7 @@ import { useFeedback } from "#ui";
 import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { Button, Card, Space } from '#ui';
-import { Play } from 'lucide-react';
+import { Play } from '../components/ActionSymbols';
 import { useOptionalPageData } from '../app/hooks';
 import { api, errorMessage } from '../api/client';
 import { AsyncBoundary } from '../components/AsyncState';

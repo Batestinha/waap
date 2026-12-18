@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Alert, Button, Popover, Space } from '#ui';
-import { Maximize, Camera } from "lucide-react";
+import { Maximize, Camera } from "../../components/ActionSymbols";
 import { Settings } from "#ui/icons";
 import { viewerApi, viewerHeaders } from './viewerConnection';
 import { applyCsrfHeader, withQueryParams } from '../../api/client';

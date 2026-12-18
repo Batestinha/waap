@@ -3,7 +3,7 @@ import { WhatsAppIcon } from './WaapMark';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
-export { QrCode as AccountQrIcon, ArrowLeftRight as TransportProvidersIcon } from 'lucide-react';
+export { QrCode as AccountQrIcon, ArrowLeftRight as TransportProvidersIcon } from './ActionSymbols';
 
 /** Decorative QR mark with the WhatsApp symbol; contains no pairing data. */
 export function WhatsAppQrIcon({ size = 22, ...props }: IconProps) {

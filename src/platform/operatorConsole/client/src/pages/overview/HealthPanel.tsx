@@ -73,9 +73,9 @@ function HealthContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'>
   const bridge = data.health.runtimeBridge;
   const unlisted = unlistedIncidents(data, props.listed);
   return <>
-    <StatusLabel tone={data.overallStatus === 'ok' && data.runtimes.some(needsAttention) ? 'warning' : overallTone(data.overallStatus)}>
+    <p className="m-section-description"><StatusLabel tone={data.overallStatus === 'ok' && data.runtimes.some(needsAttention) ? 'warning' : overallTone(data.overallStatus)}>
       {healthMessage(data)}
-    </StatusLabel>
+    </StatusLabel></p>
     <div className="diagnostics-sections">
       {unlisted.length ? <Section title="Also Happening Now" description="Dismissed above, or too recent for a notification." flush>
         <div className="m-list diagnostics-list">

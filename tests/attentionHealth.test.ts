@@ -15,6 +15,12 @@ describe('Attention health summary', () => {
     expect(attentionHealth({ ...overview({}), overallStatus: 'critical' }, false)).toBe('Something is down');
   });
 
+  it('does not clear a stopped bot omitted from the latest overview', () => {
+    const bots = [{ label: 'Test Bot', running: false, runtimeBindingId: 'missing' }];
+    expect(attentionHealth(overview({}), false, bots)).toBe('Test Bot · Stopped · Health unavailable');
+    expect(attentionHealth(overview(), false, [...bots, { ...bots[0]!, runtimeBindingId: 'other' }])).toBe('Health unavailable for 2 bots');
+  });
+
   it('reports a stopped bot once even when the overview says ok', () => {
     const data = overview({ running: false, bridgeActionsAvailable: false, lastError: 'https://internal.invalid' });
     expect(attentionHealth(data, false)).toBe('Test Bot · Stopped · Bot service unreachable');

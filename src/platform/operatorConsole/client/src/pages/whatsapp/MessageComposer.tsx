@@ -13,7 +13,7 @@ import type { ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 
-import { Mic, Square, Send, Upload, Smile, Reply, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from "lucide-react";
+import { Mic, Square, Send, Upload, Smile, Reply, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from "../../components/ActionSymbols";
 import { X } from "#ui/icons";
 import { WhatsAppText, whatsAppPlainText } from '@topomare/archive-ui';
 import { applyComposerFormat, composerShortcut, type ComposerFormat } from './composerFormatting';

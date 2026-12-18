@@ -842,7 +842,7 @@ async function run(browser,width,lang){
     await page.waitForSelector(bellRead, { visible: true });
     const [label, bellSize] = await page.$eval(bellRead, button =>
       [button.innerText.trim(), button.querySelector('svg').getBoundingClientRect().width]);
-    assert.equal(label, 'Mark all read');
+    assert.equal(label, 'Mark All Read');
     assert.equal(bellSize, attentionSize);
     await browserContext.close();
     assert.deepEqual(errors, []);

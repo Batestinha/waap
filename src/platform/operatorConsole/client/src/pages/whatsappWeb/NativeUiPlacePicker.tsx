@@ -1,11 +1,11 @@
 import type { ReactElement } from 'react';
 import { Button, ActionMenu, Tooltip } from '#ui';
-import { Globe, Lock, Smartphone, type LucideIcon } from "lucide-react";
+import { Globe, Lock, Smartphone, type ActionSymbol } from "../../components/ActionSymbols";
 import { ChevronDown } from "#ui/icons";
 import type { NativeUiChoice, NativeUiPlace, WhatsAppWebStatus } from '../../types';
 
 /** The operator's names for the two places an account's WhatsApp Remote shows. Icons are components: nothing renders on import. */
-export const NATIVE_UI_PLACES: Record<NativeUiPlace, { label: string; description: string; Icon: LucideIcon }> = {
+export const NATIVE_UI_PLACES: Record<NativeUiPlace, { label: string; description: string; Icon: ActionSymbol }> = {
   'primary-device': { label: 'Primary', description: 'The primary device\'s own screen', Icon: Smartphone },
   web: { label: 'Web', description: 'WhatsApp Web', Icon: Globe }
 };

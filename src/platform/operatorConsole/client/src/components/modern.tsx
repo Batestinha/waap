@@ -2,8 +2,8 @@ import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode, Ref } from 'react';
 import { useEffect, useId, useState } from 'react';
 import { AdwaitaStatusPage, Button, Input, ListDetail, Tooltip, BodyText } from '#ui';
-import { ArrowLeft, SlidersHorizontal } from "lucide-react";
-import { ChevronDown, ChevronRight, Search } from "#ui/icons";
+import { ArrowLeft, SlidersHorizontal } from "./ActionSymbols";
+import { ChevronRight, Search } from "#ui/icons";
 
 /**
  * Shared building blocks for console pages, written down from the 11-06 redesign:
@@ -122,17 +122,13 @@ export function FactList(props: { facts: Fact[]; className?: string | undefined;
 }
 
 export function TechnicalDetails(props: { items: Fact[]; title?: string | undefined }): ReactElement {
-  const [open, setOpen] = useState(false);
-  return <div className={`m-technical ${open ? 'open' : ''}`}>
-    <button type="button" className="m-technical-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{props.title ?? 'Technical details'}
-    </button>
-    {open ? <dl className="m-facts m-facts-technical">
+  return <ExpanderRow title={props.title ?? 'Technical Details'} className="m-technical">
+    <dl className="m-facts m-facts-technical">
       {props.items.map(item => <div className="m-fact" key={item.label}><dt>{item.label}</dt><dd>
         {item.copy ? <BodyText code copyable={{ text: item.copy }}>{isBlank(item.value) ? item.copy : item.value}</BodyText> : item.value}
       </dd></div>)}
-    </dl> : null}
-  </div>;
+    </dl>
+  </ExpanderRow>;
 }
 
 export function SettingsSection(props: { title: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; id?: string | undefined }): ReactElement {
@@ -149,6 +145,24 @@ export function SettingRow(props: { label: ReactNode; help?: ReactNode; children
     </div>
     <div className="m-setting-control">{props.children}</div>
   </div>;
+}
+
+type FieldRowProps = Parameters<typeof SettingRow>[0];
+
+export function ComboRow(props: FieldRowProps) {
+  return <SettingRow {...props}><div className="pref-combo">{props.children}</div></SettingRow>;
+}
+
+export function EntryRow({ label, children }: Pick<FieldRowProps, 'label' | 'children'>) {
+  return <label className="pref-entry"><span>{label}</span>{children}</label>;
+}
+
+export function ButtonRow({ children }: { children: ReactNode }) {
+  return <div className="pref-button">{children}</div>;
+}
+
+export function ExpanderRow({ title, children, className = '' }: { title: ReactNode; children: ReactNode; className?: string }) {
+  return <details className={`pref-expander ${className}`}><summary>{title}</summary>{children}</details>;
 }
 
 export function DangerZone(props: { title?: ReactNode; description?: ReactNode; children: ReactNode }): ReactElement {

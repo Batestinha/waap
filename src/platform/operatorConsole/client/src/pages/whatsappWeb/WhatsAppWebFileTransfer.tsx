@@ -1,7 +1,7 @@
 import { useFeedback, Button, DialogPanel, Popover, Space, LoadingIndicator, BodyText, BodyParagraph } from "#ui";
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
-import { Upload } from "lucide-react";
+import { Upload } from "../../components/ActionSymbols";
 import { Download } from "#ui/icons";
 import { viewerApi, viewerHeaders } from './viewerConnection';
 import { dropViewerFiles } from './WhatsAppWebTools';
