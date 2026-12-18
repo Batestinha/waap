@@ -4,7 +4,7 @@ import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { ElementHandle, Page } from 'puppeteer';
 import { runtimeBrowsers } from '../operatorConsole/whatsappWebRuntime';
-import { atCompactSizes, checkControl, control, fits, steadyClick, waitForDismissal } from './panelControls';
+import { atCompactSizes, checkControl, control, fits, scrolledControl, steadyClick, waitForDismissal } from './panelControls';
 import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
 import { checkBusinessAttachments, checkBusinessContactInfo } from './businessTools';
 
@@ -280,9 +280,7 @@ export async function checkContactInfo(page: Page, business = false): Promise<vo
   await atCompactSizes(page, async () => {
     await fits(page, drawer);
     await checkControl(page, drawer + ' header button');
-    const starred = drawer + ' [data-testid="block-starred-messages"]';
-    await page.$eval(starred, n => n.scrollIntoView({ block: 'center', behavior: 'instant' }));
-    await checkControl(page, starred);
+    await scrolledControl(page, drawer + ' [data-testid="block-starred-messages"]');
     if (business) await checkBusinessContactInfo(page, drawer);
   });
   await checkControl(page, drawer + ' header button', true);
