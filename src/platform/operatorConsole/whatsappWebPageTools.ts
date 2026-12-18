@@ -82,7 +82,7 @@ export async function openWhatsAppWebChat(
     // Both drawers are native columns. The information drawer has a stable test id and
     // search supplies the input in the drawer header.
     await page.waitForSelector(panel === 'info' ? '[data-testid="chat-info-drawer"]' :
-      '[data-wabp-part="drawer"] :is(input[type="text"], [contenteditable="true"][role="textbox"])', {
+      '[data-wabp-part="drawer"]:has(header) input[role="textbox"]', {
       visible: true, timeout: 4_000
     }).catch(() => { throw new Error('WhatsApp Web did not show the requested panel.'); });
     check();

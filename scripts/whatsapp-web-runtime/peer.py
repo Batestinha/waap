@@ -79,14 +79,18 @@ def output_source(kind, region, primary_session):
     fps = 40
     convert = "videoconvert"
     pixels = width * height
+    damage = "false"
     if pixels > 1_200_000:
         # Bound encoder work on larger displays while keeping the browser's full input viewport.
         ratio = (800_000 / pixels) ** 0.5
         encoded_width = max(2, int(width * ratio) & ~1)
         encoded_height = max(2, int(height * ratio) & ~1)
-        convert = ("videoconvertscale n-threads=2 method=bilinear ! "
+        interpolation = "bilinear"
+        if pixels > 2_000_000:
+            fps, damage, interpolation = 32, "true", "nearest-neighbour"
+        convert = (f"videoconvertscale n-threads=2 method={interpolation} ! "
                    f"video/x-raw,format=I420,width={encoded_width},height={encoded_height}")
-    return (f"ximagesrc use-damage=false show-pointer=false startx={x} starty={y} endx={x+width-1} endy={y+height-1} "
+    return (f"ximagesrc use-damage={damage} show-pointer=false startx={x} starty={y} endx={x+width-1} endy={y+height-1} "
             f"! video/x-raw,framerate={fps}/1 ! queue max-size-buffers=1 leaky=downstream ! {convert} "
             f"! vp8enc deadline=1 cpu-used=8 threads=2 lag-in-frames=0 target-bitrate=1600000 keyframe-max-dist={2 * fps} ! rtpvp8pay")
 
