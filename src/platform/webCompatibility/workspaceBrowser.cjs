@@ -48,7 +48,7 @@ if (out)
         const windowOption = label => chooseViewerOption('[aria-label="WhatsApp Remote window options"]', label);
         const interactionMode = label => chooseViewerOption('.whatsapp-web-mode-button', label, true);
 
-        const workspaceLinks = '.workspace-navigation a';
+        const workspaceLinks = '#operator-sidebar .workspace-navigation a';
         const workspaceLabels = () => page.$$eval(workspaceLinks, links => links.map(link => link.textContent.trim()));
         const defaultOrder = ['Operations', 'Chats', 'WhatsApp Remote', 'Accounts & Devices'];
         const expectOrder = labels => page.waitForFunction((selector, expected) =>
@@ -56,6 +56,29 @@ if (out)
         { timeout: 5000 }, workspaceLinks, labels).catch(async () => {
             assert.deepEqual(await workspaceLabels(), labels);
         });
+
+        const preferencesEditor = '[role="dialog"] .workspace-navigation.is-editing';
+        async function openNavigationPreferences() {
+            await page.click('[data-main-menu]');
+            const accountChoices = '[data-ui=main-menu] [role=menuitem]';
+            await page.waitForSelector(accountChoices, { visible: true });
+            await page.$$eval(accountChoices, items => {
+                const account = items.find(item => item.textContent.trim() === 'Account');
+                if (!account) throw new Error('The main menu has no Account item');
+                account.click();
+            });
+            await page.waitForSelector('.account-menu-item', { visible: true });
+            await page.$$eval('.account-menu-item', items => {
+                const preferences = items.find(item => item.textContent.trim() === 'Navigation Preferences…');
+                if (!preferences) throw new Error('The account menu has no Navigation Preferences item');
+                preferences.click();
+            });
+            await page.waitForSelector(preferencesEditor, { visible: true });
+        }
+        async function closeNavigationPreferences() {
+            await page.keyboard.press('Escape');
+            await page.waitForSelector(preferencesEditor, { hidden: true });
+        }
 
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
         await page.setRequestInterception(true);
@@ -72,8 +95,6 @@ if (out)
                 const menus = await page.$$eval('.operator-mobile-nav .workspace-navigation a', items => items.map(item => item.textContent.trim()));
                 assert.deepEqual(menus, defaultOrder);
                 assert.equal(await page.$('.operator-mobile-nav .workspace-drag-handle'), null);
-                await page.tap('.operator-mobile-nav .workspace-edit-order');
-                assert.equal(await page.$$('.operator-mobile-nav .workspace-drag-handle').then(handles => handles.length), menus.length);
                 await page.waitForFunction(() => [...document.querySelectorAll('[data-ui=drawer]')].some(node => node.getBoundingClientRect().x >= -0.1));
                 await page.tap('.operator-mobile-nav [data-ui=drawer-close] button');
                 await page.waitForSelector('.ui-backdrop', { hidden: true });
@@ -83,6 +104,9 @@ if (out)
                 }));
                 assert.equal(layout.tooltips, 0, 'closed workspace drawer leaves no tooltip');
                 assert.ok(layout.header <= 88, 'mobile account header stays compact');
+                await openNavigationPreferences();
+                assert.equal((await page.$$(preferencesEditor + ' .workspace-drag-handle')).length, menus.length);
+                await closeNavigationPreferences();
             }
             if (width === 1440) {
                 const widthBefore = await page.$eval('.whatsapp-web-workspace', el => el.clientWidth);
@@ -94,8 +118,7 @@ if (out)
                 await page.waitForSelector('#operator-sidebar', { visible: true });
                 assert.deepEqual(await workspaceLabels(), defaultOrder);
                 assert.equal(await page.$('.workspace-drag-handle'), null);
-                await page.click('.workspace-edit-order');
-                assert.equal(await page.$('[aria-label="Reorder workspaces"]'), null);
+                await openNavigationPreferences();
                 const chatsGrip = '[aria-label="Drag Chats"]';
                 const neighbourGrip = '[aria-label="Drag WhatsApp Remote"]';
                 const from = await page.$eval(chatsGrip, button => button.getBoundingClientRect().toJSON());
@@ -114,12 +137,13 @@ if (out)
                     document.querySelector(selector)?.closest('li')?.getBoundingClientRect().top < start - 12,
                 { timeout: 5000 }, neighbourGrip, neighbourTop);
                 await page.mouse.up();
+                await closeNavigationPreferences();
                 const reordered = ['Operations', 'WhatsApp Remote', 'Chats', 'Accounts & Devices'];
                 await expectOrder(reordered);
                 assert.equal(page.url(), startUrl, 'dragging a handle does not open the workspace');
                 await page.reload({ waitUntil: 'networkidle0' });
                 await expectOrder(reordered);
-                await page.click('.workspace-edit-order');
+                await openNavigationPreferences();
                 await page.focus(chatsGrip);
                 await page.keyboard.press('Space');
                 await page.waitForSelector('.workspace-nav-row.is-dragging');
@@ -129,9 +153,9 @@ if (out)
                     document.querySelector(selector)?.closest('li')?.getBoundingClientRect().top > start + 12,
                 { timeout: 5000 }, neighbourGrip, neighbourRowTop);
                 await page.keyboard.press('Space');
+                await closeNavigationPreferences();
                 await expectOrder(defaultOrder);
                 assert.equal(page.url(), startUrl, 'keyboard reordering keeps the current workspace open');
-                await page.click('.workspace-edit-order');
                 const info = '[aria-label="WhatsApp Remote information"]';
                 const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
                 await page.click(info);
